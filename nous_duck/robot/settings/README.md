@@ -84,7 +84,7 @@
 | `duck_settings/web/index.html` | 頁面（單一檔案，樣式與程式內嵌，不從網路載入任何東西；沒有建置步驟） |
 | `duck_settings/moves.py` | 語音動作的對應表（`moves.json`）：格式、驗證、讀寫、歷史版本、變更紀錄、內建 8 筆。只用標準函式庫（見下面「語音動作的對應表」） |
 | `duck_settings/cli.py` | 本機命令列：`list`／`get`／`set`／`reset`／`import-doa` |
-| `tests/` | 單元測試、HTTP、對模擬聲源方位服務的端到端、語音動作對應表（87 項） |
+| `tests/` | 單元測試、HTTP、對模擬聲源方位服務的端到端、語音動作對應表（89 項） |
 | `tests/web/check_settings.cjs` | 無頭瀏覽器檢查與截圖（自己啟動設定頁＋模擬的 duckd 與聲源方位服務） |
 | [`../deploy/pi4/deploy_settings.sh`](../deploy/pi4/deploy_settings.sh) | 部署到 Pi、systemd 服務 `duck-settings` |
 
@@ -98,7 +98,7 @@
 
 規則（不合格就整批拒絕，錯誤逐筆逐欄說明，**不偷偷夾限**）：
 
-- 代號只能小寫英數與底線；自訂的不能和動作庫的動作（`look_around`、`nod`、`shake`、`tilt`）同名。
+- 代號只能小寫英數與底線；自訂的不能和動作庫的動作同名（代號就是送給 Nous 的 `name`，和 `gesture` 的動作名稱共用名稱空間）。內建的 `nod`、`shake`、`tilt` 刻意同名、對應同名的動作，允許。動作庫有哪些動作**由呼叫端傳入**（`gestures=`，duckd 回報的名稱），不寫死；不知道時，有 gesture 步驟的動作存不進去。
 - 每句說法 1～20 字；同一句（忽略大小寫與空白）不能出現在兩筆裡，錯誤會說是哪一筆佔用了。
 - 角度用**呼叫端給的頭部上限**（duckd 回報的 `Limits.head_range`，用 `head_limits_from_rad` 換成度）檢查，超出就拒絕；不知道上限時，有角度的動作一律存不進去。duckd 執行時還會再夾一次。
 - 內建 8 筆不能刪、不能改代號，只能改名稱、說法、步驟或停用。
@@ -110,10 +110,10 @@
 
 | 名稱 | 做什麼 |
 |---|---|
-| `load_moves(dir, head_limits=None)` → `MovesView` | 讀表，永遠不丟例外。壞掉的那一筆拿掉、內建的退回預設，原因放在 `problems`。`head_limits` 給了就連角度一起檢查（超出就拿掉，不夾限） |
+| `load_moves(dir, head_limits=None, gestures=None)` → `MovesView` | 讀表，永遠不丟例外。壞掉的那一筆拿掉、內建的退回預設，原因放在 `problems`。`head_limits` 給了就連角度一起檢查（超出就拿掉，不夾限）；`gestures` 給了就檢查動作名稱與重名 |
 | `MovesView.moves`／`.enabled()`／`.by_id()`／`.public()`／`.revision` | `public()` 是給 Nous 的樣子：`[{name, label, phrases}]`，只有啟用的 |
-| `MovesStore(dir).save(moves, source, head_limits=, base_revision=)` | 整張表換掉；另有 `upsert`、`delete`、`set_enabled`、`restore_previous`，都走 `save` |
-| `normalize_move(move, head_limits=)`／`validate_moves(moves, head_limits=)` | 只檢查不存（試播還沒存的內容時用） |
+| `MovesStore(dir).save(moves, source, head_limits=, gestures=, base_revision=)` | 整張表換掉；另有 `upsert`、`delete`、`set_enabled`、`restore_previous`，都走 `save` |
+| `normalize_move(move, head_limits=, gestures=)`／`validate_moves(moves, head_limits=, gestures=)` | 只檢查不存（試播還沒存的內容時用） |
 | `MoveError` | 被拒絕。`errors`：`{"<id>.<欄位>": 原因}`（例如 `look_left.steps[0].head_yaw_deg`、`wave_hi.phrases[1]`），`code`：`invalid`／`conflict`／`io`；什麼都沒寫進去 |
 
 ## 在電腦上試（不碰硬體）

@@ -57,8 +57,21 @@ MOVES_MAX = 40
 DURATION_RANGE_S = (0.2, 5.0)  # pose／home 的到位時間
 HOLD_RANGE_S = (0.0, 10.0)  # pose 的停留時間（look 的上限也是 10 秒）
 
-#: 動作庫（`duckd/duckd/library/*.json`）裡的動作。tests/test_moves.py 會核對 duckd 的資料夾。
-LIBRARY_GESTURES: tuple[str, ...] = ("look_around", "nod", "shake", "tilt")
+# 動作庫（`duckd/duckd/library/*.json`）有哪些動作**由呼叫端傳入**（`gestures=`，duckd 回報的名稱），這裡不寫死：
+# 具名動作的 `id` 和動作庫的名稱共用同一個名稱空間（duck-link 的 `gesture.name`），動作庫加了新動作也要擋得到。
+
+
+class _AnyName:
+    """讀檔時不知道動作庫有哪些：`gesture` 步驟的名稱先不檢查（播放時 duckd 會再擋）。"""
+
+    def __contains__(self, _name: object) -> bool:
+        return True
+
+    def __iter__(self):
+        return iter(())
+
+
+_ANY = _AnyName()
 #: pose 的欄位 → duckd 的關節名稱
 POSE_AXES: dict[str, str] = {
     "neck_pitch_deg": "neck_pitch",
@@ -134,7 +147,7 @@ def _check_range(errors: dict, where: str, name: str, v: Any, lo: float, hi: flo
     return x
 
 
-def _step(raw: Any, where: str, errors: dict, head_limits: HeadLimits | None, gestures: Iterable[str]) -> dict | None:
+def _step(raw: Any, where: str, errors: dict, head_limits: HeadLimits | None, gestures) -> dict | None:
     if not isinstance(raw, dict):
         errors[where] = "每一步要是一個物件"
         return None
@@ -151,9 +164,10 @@ def _step(raw: Any, where: str, errors: dict, head_limits: HeadLimits | None, ge
     n_err = len(errors)
     if kind == "gesture":
         name = raw.get("name")
-        names = tuple(gestures)
-        if name not in names:
-            errors[f"{where}.name"] = f"動作庫裡沒有 {name!r}（有：{'、'.join(names)}）"
+        if gestures is None:
+            errors[f"{where}.name"] = "不知道動作庫有哪些動作（duckd 沒有回報），不能存有 gesture 步驟的動作；先讓 duckd 跑起來"
+        elif not isinstance(name, str) or name not in gestures:
+            errors[f"{where}.name"] = f"動作庫裡沒有 {name!r}（有：{'、'.join(gestures) or '—'}）"
         else:
             out["name"] = name
     else:
@@ -179,9 +193,16 @@ def _step(raw: Any, where: str, errors: dict, head_limits: HeadLimits | None, ge
     return out if len(errors) == n_err else None
 
 
-def normalize_move(raw: Any, *, head_limits: HeadLimits | None, gestures: Iterable[str] = LIBRARY_GESTURES,
+def _names(gestures):
+    return gestures if gestures is None or gestures is _ANY else tuple(sorted(set(gestures)))
+
+
+def normalize_move(raw: Any, *, head_limits: HeadLimits | None, gestures: Iterable[str] | None,
                    where: str | None = None) -> dict:
     """檢查一筆並整理成存檔的樣子。不合格丟 `MoveError`（列出每一欄的原因）。
+
+    `gestures`：duckd 回報的動作庫名稱。自訂的 `id` 不能和它們同名（內建的 nod／shake／tilt 刻意同名，允許）；
+    `None`＝不知道，有 gesture 步驟就存不進去。
 
     `builtin`、`placeholder` 由這裡依 `id` 決定，呼叫端給的值不算。"""
     errors: dict[str, str] = {}
@@ -191,9 +212,9 @@ def normalize_move(raw: Any, *, head_limits: HeadLimits | None, gestures: Iterab
     tag = where or (f"{mid}" if isinstance(mid, str) and mid else "新的一筆")
     if not isinstance(mid, str) or not ID_RE.match(mid):
         errors[f"{tag}.id"] = f"代號 {mid!r} 不合格：只能用小寫英文、數字、底線，1～48 字"
-    gestures = tuple(gestures)
+    gestures = _names(gestures)
     builtin = mid in BUILTIN_IDS
-    if not builtin and mid in gestures:
+    if not builtin and gestures is not None and gestures is not _ANY and mid in gestures:
         errors[f"{tag}.id"] = f"代號 {mid!r} 和動作庫的動作同名（動作名稱與代號共用一個名稱空間），換一個"
     label = raw.get("label")
     if not isinstance(label, str) or not 1 <= len(label.strip()) <= LABEL_MAX:
@@ -237,13 +258,13 @@ def normalize_move(raw: Any, *, head_limits: HeadLimits | None, gestures: Iterab
     return move
 
 
-def validate_moves(raw: Any, *, head_limits: HeadLimits | None, gestures: Iterable[str] = LIBRARY_GESTURES) -> list[dict]:
+def validate_moves(raw: Any, *, head_limits: HeadLimits | None, gestures: Iterable[str] | None) -> list[dict]:
     """檢查整張表：每一筆、`id` 不重複、說法不跨筆重複、內建的都還在。不合格丟 `MoveError`（全部原因）。"""
     if not isinstance(raw, list):
         raise MoveError({"_": "對應表要是一個清單"})
     if len(raw) > MOVES_MAX:
         raise MoveError({"_": f"最多 {MOVES_MAX} 筆"})
-    gestures = tuple(gestures)
+    gestures = _names(gestures)
     errors: dict[str, str] = {}
     out: list[dict] = []
     ids: dict[str, str] = {}
@@ -313,13 +334,15 @@ def _read_doc(path: Path) -> tuple[dict | None, list[str]]:
 
 
 def load_moves(directory: Path | None = None, *, head_limits: HeadLimits | None = None,
-               gestures: Iterable[str] = LIBRARY_GESTURES) -> MovesView:
+               gestures: Iterable[str] | None = None) -> MovesView:
     """讀對應表。永遠不丟例外。
+
+    `gestures` 給了就檢查 gesture 步驟的名稱與自訂 `id` 有沒有和動作庫重名；沒給就不檢查這兩項。
 
     `head_limits` 給了就順便檢查角度：超出上限的那一筆**拿掉**（不夾限），內建的退回預設；沒給就不檢查角度
     （設定頁在 duckd 沒回報上限時用這個顯示清單）。"""
     directory = Path(directory) if directory else default_dir()
-    gestures = tuple(gestures)
+    gestures = _ANY if gestures is None else _names(gestures)
     doc, problems = _read_doc(directory / MOVES_FILE)
     rev = doc.get("revision", 0) if doc else 0
     rev = rev if isinstance(rev, int) and not isinstance(rev, bool) else 0
@@ -383,11 +406,11 @@ class MovesStore:
         self.clock = clock
         self._lock = threading.Lock()
 
-    def load(self, head_limits: HeadLimits | None = None, gestures: Iterable[str] = LIBRARY_GESTURES) -> MovesView:
+    def load(self, head_limits: HeadLimits | None = None, gestures: Iterable[str] | None = None) -> MovesView:
         return load_moves(self.directory, head_limits=head_limits, gestures=gestures)
 
     def save(self, moves: Any, source: str, *, head_limits: HeadLimits | None, base_revision: int | None = None,
-             gestures: Iterable[str] = LIBRARY_GESTURES, note: str = "", client: str = "") -> MovesSaveResult:
+             gestures: Iterable[str] | None, note: str = "", client: str = "") -> MovesSaveResult:
         """整張表換掉。任何一筆不合格就**整批不寫**（`MoveError`，列出每一筆每一欄的原因）。
 
         `head_limits`：duckd 回報的頭部上限（度）；`None` 時有角度的動作一律存不進去。
@@ -398,7 +421,7 @@ class MovesStore:
             raise MoveError({"_": "語音動作的對應只能在設定頁或鴨子本機改"})
         new = validate_moves(moves, head_limits=head_limits, gestures=gestures)
         with self._lock:
-            cur = self.load(gestures=gestures)
+            cur = self.load()
             if base_revision is not None and base_revision != cur.revision:
                 raise MoveError({"_": "語音動作在你打開頁面之後被別人改過了。重新載入再改一次"}, code="conflict")
             old = cur.by_id()
@@ -413,9 +436,9 @@ class MovesStore:
             return result
 
     def upsert(self, move: Any, source: str, *, head_limits: HeadLimits | None, base_revision: int | None = None,
-               gestures: Iterable[str] = LIBRARY_GESTURES, client: str = "") -> MovesSaveResult:
+               gestures: Iterable[str] | None, client: str = "") -> MovesSaveResult:
         """新增或修改一筆（用 `id` 找；新的接在最後）。"""
-        cur = self.load(gestures=gestures)
+        cur = self.load()
         mid = move.get("id") if isinstance(move, dict) else None
         moves = [m for m in cur.moves]
         idx = next((i for i, m in enumerate(moves) if m["id"] == mid), None)
@@ -427,18 +450,18 @@ class MovesStore:
                          note="upsert", client=client)
 
     def delete(self, move_id: str, source: str, *, head_limits: HeadLimits | None, base_revision: int | None = None,
-               gestures: Iterable[str] = LIBRARY_GESTURES, client: str = "") -> MovesSaveResult:
+               gestures: Iterable[str] | None, client: str = "") -> MovesSaveResult:
         if move_id in BUILTIN_IDS:
             raise MoveError({f"{move_id}.id": f"內建動作「{_BUILTIN_BY_ID[move_id]['label']}」不能刪，只能停用"})
-        cur = self.load(gestures=gestures)
+        cur = self.load()
         if move_id not in cur.by_id():
             raise MoveError({f"{str(move_id)[:48]}.id": "沒有這一筆"})
         return self.save([m for m in cur.moves if m["id"] != move_id], source, head_limits=head_limits,
                          base_revision=base_revision, gestures=gestures, note="delete", client=client)
 
     def set_enabled(self, move_id: str, enabled: bool, source: str, *, head_limits: HeadLimits | None,
-                    base_revision: int | None = None, gestures: Iterable[str] = LIBRARY_GESTURES, client: str = "") -> MovesSaveResult:
-        cur = self.load(gestures=gestures)
+                    base_revision: int | None = None, gestures: Iterable[str] | None, client: str = "") -> MovesSaveResult:
+        cur = self.load()
         if move_id not in cur.by_id():
             raise MoveError({f"{str(move_id)[:48]}.id": "沒有這一筆"})
         moves = [{**m, "enabled": enabled} if m["id"] == move_id else m for m in cur.moves]
@@ -452,7 +475,7 @@ class MovesStore:
                 return doc
         return None
 
-    def restore_previous(self, source: str, *, head_limits: HeadLimits | None, gestures: Iterable[str] = LIBRARY_GESTURES,
+    def restore_previous(self, source: str, *, head_limits: HeadLimits | None, gestures: Iterable[str] | None,
                          client: str = "") -> MovesSaveResult:
         """還原成上一版。上一版放到現在的上限下不合格（例如上限變小了）就拒絕並說明，不夾限。"""
         prev = self.previous()
@@ -502,7 +525,7 @@ class MovesStore:
 
 
 __all__ = [
-    "MOVES_FILE", "BUILTIN_IDS", "LIBRARY_GESTURES", "POSE_AXES", "MoveError", "MovesView", "MovesStore",
+    "MOVES_FILE", "BUILTIN_IDS", "POSE_AXES", "MoveError", "MovesView", "MovesStore",
     "MovesSaveResult", "builtin_moves", "head_limits_from_rad", "load_moves", "normalize_move", "phrase_key",
     "validate_moves",
 ]
