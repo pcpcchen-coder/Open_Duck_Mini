@@ -213,6 +213,7 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
 - 接手失敗（舵機控制台占著匯流排、緊急停止、跌倒、低電壓、過熱）時 30 秒後再試，原因在 `duckd-ctl status` 的 `auto_engage`。
 - 本機 `duckd-ctl engage` 的不會被自動放開。
 - 聽聲轉頭只在對話中轉，對話外頭停住（`tracking_paused`）。
+- 對話中轉向說話的人（ADR-0014 補充 §E；2026-11-29）：不用 Nous 送 `track`，鴨子「在聽」時跟著 `duck-doa` 的方向轉頭，想事情／說話時維持面向，對話結束回正。狀態看 `duckd-ctl status` 的 `voice_follow`。單元測試（mock）通過，**實機還沒試到**。
 - `duckd-ctl status` 多了 `commands_by_action`、`presence_log`、`speech_level_seen`、`settings_inactive`；設定頁用 `settings_inactive` 顯示「已讀到，但現在不會動」。
 
 ## 原地蹲低／起立（`--legs`，開發用）
