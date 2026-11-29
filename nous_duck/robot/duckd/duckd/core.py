@@ -605,6 +605,37 @@ class Duckd:
                 self._posture_log(now, "done", posture=p.state)
         return target
 
+    def local_look(self, targets: dict[str, float], hold_s: float, now: float) -> dict:
+        """本機的 look（`duckd-ctl look`，給量測與之後的試播用）：不需要 Nous 的租約，其他檢查照仲裁器。
+
+        一樣夾限、限速；停留 hold_s 秒（0.5～30）期間對話小動作不接手（ADR-0014 補充 §F）。
+        """
+        with self.lock:
+            a = self.arbiter
+            if not a.head_enabled:
+                return {"ok": False, "error": "head is not engaged（先 duckd-ctl engage）"}
+            if self._releasing_until is not None:
+                return {"ok": False, "error": "head is being released"}
+            gate = a._gate(now)
+            if gate is not None and gate.reason != "link_degraded":
+                return {"ok": False, "error": gate.reason + (f": {gate.detail}" if gate.detail else "")}
+            bad = [n for n in targets if n not in HEAD_JOINTS]
+            if bad or not targets:
+                return {"ok": False, "error": f"只接受 {', '.join(HEAD_JOINTS)}（收到 {bad or '沒有角度'}）"}
+            if any(not math.isfinite(float(v)) for v in targets.values()):
+                return {"ok": False, "error": "non-finite angle"}
+            goal, clamped = a._clamp_head({n: float(v) for n, v in targets.items()})
+            self._cancel_gesture("interrupted")
+            self._end_tracking()
+            a.local_head_goal(goal)
+            hold = min(max(float(hold_s), 0.5), 30.0)
+            need = max((abs(goal[n] - a.head_cmd[n]) for n in goal), default=0.0) / a.limits.head_max_speed
+            self._set_hold("look", now + need + hold, "local")
+            log.info("本機 look：%s，停留 %.1f 秒%s", _fmt_angles(goal), hold, "（有夾限）" if clamped else "")
+            bounds = {n: [round(math.degrees(x), 1) for x in a.head_bounds(n)] for n in goal}
+            return {"ok": True, "goal_deg": {n: round(math.degrees(v), 1) for n, v in goal.items()},
+                    "clamped": clamped, "bounds_deg": bounds, "reach_s": round(need, 2), "hold_s": hold}
+
     def begin_release(self, now: float) -> bool:
         """開始釋放：頭先以限速回到接手時的位置，到位（或逾時）後恢復扭力狀態、放開匯流排。"""
         with self.lock:

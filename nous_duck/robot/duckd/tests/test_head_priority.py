@@ -157,3 +157,58 @@ def test_link_lost_clears_hold():
     r.h.heartbeats = False
     r.run(2.5)
     assert r.h.core.head_hold is None
+
+
+# ------------------------------------------------------------ 本機 look（duckd-ctl look，量測與試播用）
+from duckd.localctl import handle  # noqa: E402
+
+
+def local(r, **fields):
+    return handle(r.h.core, None, {"cmd": "look", **fields}, now=r.h.t)
+
+
+def test_local_look_moves_and_holds_against_presence():
+    r = Rig()
+    r.presence("listening")
+    rep = local(r, targets_deg={"head_pitch": 10}, hold_s=2.0)
+    assert rep["ok"] and rep["goal_deg"] == {"head_pitch": 10.0} and not rep["clamped"]
+    r.presence("speaking")
+    r.run(0.2 + rep["reach_s"] + 1.5)
+    assert r.head("head_pitch") == pytest.approx(D(10), abs=0.01)
+    r.run(2.5)
+    assert r.h.core.head_hold is None  # 停留結束交還
+
+
+def test_local_look_clamps_and_reports_bounds():
+    r = Rig()
+    rep = local(r, targets_deg={"head_pitch": 40}, hold_s=1.0)
+    assert rep["ok"] and rep["clamped"]
+    assert rep["goal_deg"]["head_pitch"] == pytest.approx(math.degrees(0.3), abs=0.2)  # ADR-0009 §2.5 上限
+    assert rep["bounds_deg"]["head_pitch"][1] == pytest.approx(math.degrees(0.3), abs=0.2)
+
+
+def test_local_look_needs_engaged_head_and_refuses_on_estop():
+    r = Rig()
+    r.h.core.local_estop("test", r.h.t)
+    rep = local(r, targets_deg={"head_pitch": 5})
+    assert not rep["ok"] and rep["error"].startswith("estop_latched")
+    h2 = make_harness(engage=False)
+    rep = handle(h2.core, None, {"cmd": "look", "targets_deg": {"head_pitch": 5}}, now=h2.t)
+    assert not rep["ok"] and "not engaged" in rep["error"]
+
+
+def test_local_look_rejects_leg_joints_and_bad_input():
+    r = Rig()
+    assert not local(r, targets_deg={"left_knee": 5})["ok"]
+    assert not local(r, targets_deg={})["ok"]
+    assert not local(r, targets_deg={"head_pitch": "up"})["ok"]
+
+
+def test_local_look_works_without_nous_lease():
+    r = Rig()
+    r.h.heartbeats = False
+    r.run(2.5)  # 租約斷了
+    rep = local(r, targets_deg={"head_pitch": 8}, hold_s=1.0)
+    assert rep["ok"], rep
+    r.run(1.5)
+    assert r.head("head_pitch") == pytest.approx(D(8), abs=0.01)
