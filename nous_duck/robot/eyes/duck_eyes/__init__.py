@@ -41,19 +41,22 @@ def _pool():
     return _POOL
 
 
-def render_frame(frame: Frame, device: DeviceState, t: float, renderer: EyeRenderer | None = None, parallel: bool = True):
+def render_frame(frame: Frame, device: DeviceState, t: float, renderer: EyeRenderer | None = None, parallel: bool = True,
+                 brightness: float = 1.0):
     """把一幀畫成兩張 240×240 uint8 影像（畫面左眼、畫面右眼）。
 
     同樣的參數畫出同樣的畫面；`renderer` 記住最近畫過的表情層，參數沒變就直接沿用（不影響結果）。
     parallel=True 時右眼在另一個執行緒畫（結果相同，只是比較快）。
+    `brightness`（0～1，設定頁的畫面亮度）調暗表情層與狀態環；「鏡頭開著」的青色環有最低亮度（`status.CAMERA_MIN_LEVEL`）。
     """
     r = renderer or _RENDERER
-    ring = ring_spec(device, t)
+    brightness = min(1.0, max(0.0, float(brightness)))
+    ring = ring_spec(device, t, brightness)
     ov_l = [o for i, o in frame.overlays if i == 0]
     ov_r = [o for i, o in frame.overlays if i == 1]
     if parallel:
-        fut = _pool().submit(r.render, frame.right, ov_r, 1.0, ring, device.night)
-        left = r.render(frame.left, ov_l, -1.0, ring, night=device.night)
+        fut = _pool().submit(r.render, frame.right, ov_r, 1.0, ring, device.night, brightness)
+        left = r.render(frame.left, ov_l, -1.0, ring, night=device.night, dim=brightness)
         return left, fut.result()
-    left = r.render(frame.left, ov_l, -1.0, ring, night=device.night)
-    return left, r.render(frame.right, ov_r, 1.0, ring, night=device.night)
+    left = r.render(frame.left, ov_l, -1.0, ring, night=device.night, dim=brightness)
+    return left, r.render(frame.right, ov_r, 1.0, ring, night=device.night, dim=brightness)

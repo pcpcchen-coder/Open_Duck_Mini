@@ -86,3 +86,47 @@ def test_brightness_and_fps_reach_child(proc):
     eyes.set_brightness(0.3)
     eyes.set_fps(5)
     assert wait_for(lambda: eyes.stats().get("brightness") == 0.3 and eyes.stats().get("fps_target") == 5.0)
+
+
+# ---- 渲染心跳（ADR-0013 §2.3）：感知用 duckd-ctl status 的 eyes.panel 與 eyes.last_sent_age_s ----
+from fake_panels import open_fake  # noqa: E402
+
+
+def heartbeat_ok(st, max_age=1.0):
+    """D 線要用的判斷：實體螢幕在用，且最後一次送進 SPI 在 max_age 秒內。"""
+    age = st.get("last_sent_age_s")
+    return st.get("panel") == "gc9a01" and age is not None and age <= max_age
+
+
+def test_heartbeat_ok_while_frames_reach_panels(proc):
+    eyes = proc(hw_kwargs={}, hw_factory=open_fake)
+    assert wait_for(lambda: heartbeat_ok(eyes.stats()))
+    for _ in range(8):  # 回報每 0.25 秒一次，加上幀間隔，年齡維持在 1 秒內
+        time.sleep(0.25)
+        assert heartbeat_ok(eyes.stats(), 0.6), eyes.stats()
+
+
+def test_heartbeat_fails_when_child_dies(proc, monkeypatch):
+    monkeypatch.setattr(eyes_proc, "RESTART_S", 60.0)  # 不要馬上重啟，看心跳怎麼變
+    eyes = proc(hw_kwargs={}, hw_factory=open_fake)
+    assert wait_for(lambda: heartbeat_ok(eyes.stats()))
+    eyes._proc.kill()
+    assert wait_for(lambda: not heartbeat_ok(eyes.stats()), timeout=1.5)
+    time.sleep(1.2)
+    st = eyes.stats()
+    assert st["last_sent_age_s"] > 1.0 and st["panel"] == "virtual_png"  # 年齡由父行程重算，一直變大
+
+
+def test_heartbeat_fails_when_spi_send_fails(proc):
+    eyes = proc(hw_kwargs={"mode": "fail", "after": 5}, hw_factory=open_fake)
+    assert wait_for(lambda: eyes.stats().get("hardware_error"))
+    st = eyes.stats()
+    assert st["panel"] == "virtual_png" and "send failed" in st["hardware_error"] and not heartbeat_ok(st)
+
+
+def test_heartbeat_fails_when_spi_hangs_even_though_child_still_reports(proc):
+    eyes = proc(hw_kwargs={"mode": "hang", "after": 5}, hw_factory=open_fake)
+    assert wait_for(lambda: heartbeat_ok(eyes.stats()))
+    assert wait_for(lambda: not heartbeat_ok(eyes.stats()), timeout=3.0)
+    st = eyes.stats()
+    assert st["panel"] == "gc9a01" and st["process"]["alive"]  # 子行程還活著、還在回報，只有心跳年齡看得出來

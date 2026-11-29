@@ -60,6 +60,8 @@ class EyesOutput:
         self.hardware = hardware
         self.hardware_error: str | None = None  # 實體螢幕打不開或送失敗的原因
         self._png_at = -float("inf")
+        self.last_hw_sent: float | None = None  # 最後一次把一幀送進實體螢幕的 time.monotonic()；螢幕被放棄後保留，年齡會一直變大
+        self.ring = "none"  # 最近一幀的狀態環（status.RingSpec.name）
         self.frames = 0
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
@@ -151,10 +153,9 @@ class EyesOutput:
             device = self._device
             brightness = self.brightness
         t0 = time.perf_counter()
-        left, right = self._de.render_frame(frame, device, t)
-        if brightness < 1.0:
-            k = int(round(brightness * 256))
-            left, right = ((img.astype(self._np.uint16) * k >> 8).astype(self._np.uint8) for img in (left, right))
+        # 亮度在渲染時套用：表情層與狀態環一起調暗，但「鏡頭開著」的青色環有最低亮度（ADR-0006 §4.2.2）
+        left, right = self._de.render_frame(frame, device, t, brightness=brightness)
+        self.ring = self._de.ring_spec(device, t, brightness).name
         self.render_ms.append((time.perf_counter() - t0) * 1000.0)
         if len(self.render_ms) > 200:
             del self.render_ms[:100]
@@ -181,6 +182,7 @@ class EyesOutput:
         if self.hardware is not None:
             t0 = time.perf_counter()
             self.hardware.show(left, right)
+            self.last_hw_sent = time.monotonic()
             self.send_ms.append((time.perf_counter() - t0) * 1000.0)
             if len(self.send_ms) > 200:
                 del self.send_ms[:100]
@@ -267,8 +269,10 @@ class EyesOutput:
                 logging.getLogger("duckd.eyes").exception("關閉實體螢幕失敗")
 
     def stats(self) -> dict:
+        with self._lock:
+            camera = bool(self._device.camera_streaming)
         out: dict = {"panel": self.panel_kind, "frames": self.frames, "expression": self.expression,
-                     "brightness": self.brightness, "fps_target": self.fps}
+                     "brightness": self.brightness, "fps_target": self.fps, "camera_streaming": camera, "ring": self.ring}
         recent = [t for t in self._shown_at if time.monotonic() - t <= 3.0]
         if len(recent) >= 2:
             out["fps_actual"] = round((len(recent) - 1) / (recent[-1] - recent[0]), 1)  # 最近 3 秒
@@ -284,7 +288,9 @@ class EyesOutput:
         if hw is not None and getattr(hw, "frames", 0):
             out["px_per_frame"] = round(hw.pixels_sent / hw.frames)  # 兩眼合計
             out["blits_per_frame"] = round(getattr(hw, "blits", 0) / hw.frames, 1)
-        last = getattr(self.hardware, "last_sent", None)
+        last = self.last_hw_sent
         if last is not None:
-            out["last_sent_age_s"] = round(time.monotonic() - last, 2)  # 渲染心跳（ADR-0013 §2.3）
+            # 渲染心跳（ADR-0013 §2.3）：最後一次把一幀送進實體螢幕的 SPI 到現在幾秒。面板沒有回讀，送出不等於畫面亮著。
+            out["last_sent_mono"] = last
+            out["last_sent_age_s"] = round(time.monotonic() - last, 2)
         return out

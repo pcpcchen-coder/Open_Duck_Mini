@@ -23,13 +23,13 @@ from .eyes_out import EyesOutput
 log = logging.getLogger("duckd.eyes")
 
 SNAPSHOT_PERIOD_S = 0.05
-STATUS_PERIOD_S = 1.0
+STATUS_PERIOD_S = 0.25  # 心跳要 ≤ 1 秒就看得出來（ADR-0013 §2.3），所以回報要比 1 秒密
 STALE_S = 3.0
 RESTART_S = 5.0
 CHILD_NICE = 5  # 和 Pi 上的 chromium 一樣
 
 
-def _child_main(conn, panel_path, fps, hw_kwargs) -> None:  # pragma: no cover - 在子行程跑；測試從父行程觀察
+def _child_main(conn, panel_path, fps, hw_kwargs, hw_factory=None) -> None:  # pragma: no cover - 在子行程跑；測試從父行程觀察
     """子行程：只有渲染、傳送、回報。父行程那端關掉（duckd 結束）就跟著結束。"""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s duckd.eyes-proc %(message)s")
     import signal
@@ -48,9 +48,10 @@ def _child_main(conn, panel_path, fps, hw_kwargs) -> None:  # pragma: no cover -
             from ._paths import ensure_sibling_packages
 
             ensure_sibling_packages()
-            from duck_eyes.gc9a01 import open_eyes
+            if hw_factory is None:
+                from duck_eyes.gc9a01 import open_eyes as hw_factory
 
-            hardware = open_eyes(**hw_kwargs)
+            hardware = hw_factory(**hw_kwargs)
         except Exception as exc:  # noqa: BLE001
             error = f"open failed: {exc}"[:150]
             logging.error("實體眼睛螢幕打不開（%s）；只寫虛擬面板", exc)
@@ -82,16 +83,20 @@ def _child_main(conn, panel_path, fps, hw_kwargs) -> None:  # pragma: no cover -
 class EyesProcess(EyesOutput):
     """`EyesOutput` 的狀態介面，渲染與螢幕在子行程。"""
 
-    def __init__(self, panel_path: Path | None = None, fps: float = 15.0, seed: int = 0, hw_kwargs: dict | None = None, ctx=None):
+    def __init__(self, panel_path: Path | None = None, fps: float = 15.0, seed: int = 0, hw_kwargs: dict | None = None, ctx=None,
+                 hw_factory=None):
+        """`hw_factory`：打開螢幕的函式（預設 `duck_eyes.gc9a01.open_eyes`）；測試用假螢幕時換掉，要能被 spawn 匯入。"""
         super().__init__(None, fps=fps, seed=seed)  # 父行程不寫 PNG、不開螢幕
         self._child_panel_path = str(panel_path) if panel_path else None
         self._hw_kwargs = hw_kwargs
+        self._hw_factory = hw_factory
         self._ctx = ctx or mp.get_context("spawn")
         self._proc = None
         self._conn = None
         self._child_stats: dict | None = None
         self._child_stats_at = -float("inf")
         self.restarts = 0
+        self._last_sent_mono: float | None = None  # 子行程最後一次送進實體螢幕的時間；子行程死掉後保留
         self._proc_error: str | None = None
         self._mgr: threading.Thread | None = None
         self._mgr_stop = threading.Event()
@@ -133,7 +138,7 @@ class EyesProcess(EyesOutput):
     def _spawn(self) -> None:
         parent, child = self._ctx.Pipe()
         proc = self._ctx.Process(
-            target=_child_main, args=(child, self._child_panel_path, self.fps, self._hw_kwargs), name="duckd-eyes-proc", daemon=True
+            target=_child_main, args=(child, self._child_panel_path, self.fps, self._hw_kwargs, self._hw_factory), name="duckd-eyes-proc", daemon=True
         )
         proc.start()
         child.close()
@@ -171,6 +176,8 @@ class EyesProcess(EyesOutput):
                     kind, payload = self._conn.recv()
                     if kind == "stats":
                         self._child_stats, self._child_stats_at = payload, now
+                        if payload.get("last_sent_mono") is not None:
+                            self._last_sent_mono = payload["last_sent_mono"]
             except (BrokenPipeError, EOFError, OSError) as exc:
                 self._reap(f"pipe closed ({exc.__class__.__name__})")
                 dead_at = now
@@ -209,6 +216,15 @@ class EyesProcess(EyesOutput):
 
     def stats(self) -> dict:
         st = dict(self._fresh_stats() or {"panel": "virtual_png", "frames": 0})
+        # 心跳的年齡由父行程用「現在」重算（CLOCK_MONOTONIC 兩個行程共用）：子行程死掉、卡住或回報斷了，年齡照樣一直變大
+        last = self._last_sent_mono
+        if last is not None:
+            st["last_sent_mono"] = last
+            st["last_sent_age_s"] = round(time.monotonic() - last, 2)
+        else:
+            st.pop("last_sent_age_s", None)
+        with self._lock:
+            st["camera_streaming"] = bool(self._device.camera_streaming)
         st["process"] = {
             "pid": self._proc.pid if self._proc is not None else None,
             "alive": bool(self._proc is not None and self._proc.is_alive()),

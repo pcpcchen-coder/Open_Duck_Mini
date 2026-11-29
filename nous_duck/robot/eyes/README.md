@@ -18,7 +18,7 @@
 | `duck_eyes/params.py` | 單眼參數 `EyeParams`、調色盤（青色保留）、插值 |
 | `duck_eyes/expressions.py` | 25 個表情與音效代號 |
 | `duck_eyes/animator.py` | 過場、自動眨眼、眼睛飄動、動作型表情（眨單眼） |
-| `duck_eyes/status.py` | 狀態環：依實際裝置狀態決定顏色（ADR-0006 §4.2） |
+| `duck_eyes/status.py` | 狀態環：依實際裝置狀態決定顏色（ADR-0006 §4.2）；整體調暗時「鏡頭開著」不低於 `CAMERA_MIN_LEVEL` |
 | `duck_eyes/render.py` | 畫出表情層，再疊上狀態環（最上層）；每個形狀只算自己的範圍、`EyeRenderer` 沿用沒變的表情層 |
 | `duck_eyes/policy.py` | 誠實規則：Nous 能叫哪些表情；鏡頭開著時不閉眼 |
 | `duck_eyes/panel.py` | 轉 RGB565、算局部更新範圍（單一矩形 `dirty_rect`、格子 `dirty_spans`） |
