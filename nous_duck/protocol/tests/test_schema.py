@@ -47,9 +47,11 @@ def test_moves_carry_no_motion_details():
     assert item["additionalProperties"] is False
 
 
-def test_versions_are_one_major():
-    # 0.1 與 0.2 同一個主版本：兩端都要收；0.2 只是加欄位
-    versions = SCHEMA["properties"]["protocol_version"]["enum"]
-    assert versions == ["0.1", "0.2"]
-    old_hello = _lines("valid.jsonl")[0]
-    assert old_hello["protocol_version"] == "0.1" and not list(VALIDATOR.iter_errors(old_hello))
+
+def test_moves_are_additive_to_v0_1():
+    # 具名動作不升版號：舊的一端遇到不認得的版本會丟訊息或斷線（duckd 丟掉 heartbeat 會因租約到期而停下），
+    # 所以只加「舊的一端會忽略」的 hello 欄位；對應表改了就重送 hello
+    assert SCHEMA["properties"]["protocol_version"] == {"const": "0.1"}
+    assert "moves" in SCHEMA["$defs"]["hello"]["properties"]
+    assert "moves" not in SCHEMA["$defs"]["capabilities"]["propertyNames"]["enum"]
+    assert "moves_changed" not in SCHEMA["$defs"]["event"]["properties"]["event"]["enum"]
