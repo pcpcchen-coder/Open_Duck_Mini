@@ -8,7 +8,7 @@ Status: **v0 draft usable** (2026-11-25): [`schemas/duck-link.v0.schema.json`](s
 
 | Path | Contents |
 |---|---|
-| [`schemas/duck-link.v0.schema.json`](schemas/duck-link.v0.schema.json) | One file, six message types: `hello`, `heartbeat`, `command`, `ack`, `state`, `event`; `protocol_version` is `"0.1"` or `"0.2"` (0.2 adds named moves, see below) |
+| [`schemas/duck-link.v0.schema.json`](schemas/duck-link.v0.schema.json) | One file, six message types: `hello`, `heartbeat`, `command`, `ack`, `state`, `event`; `protocol_version` is fixed at `"0.1"` (the optional `hello.moves` was added on 2026-11-29, see below) |
 | [`examples/valid.jsonl`](examples/valid.jsonl), [`examples/invalid.jsonl`](examples/invalid.jsonl) | One message per line; shared by the tests on both ends |
 | [`tests/test_schema.py`](tests/test_schema.py) | Every valid example passes and every invalid example is rejected; confirms the protocol has no torque-off, reboot, or offset-writing operations |
 
@@ -26,15 +26,14 @@ Key points of v0:
 - **`capabilities`**: each capability reports `available` / `degraded` / `unsupported` / `mock`. Hardware that is absent or unverified must not be reported as `available`.
 - A simulated or mock end must set `mock: true` in `hello` and `state`.
 
-## 0.2: named moves (2026-11-29)
+## Named moves (2026-11-29, no version bump)
 
-The user configures "what you say → which move" on the duck settings page ([proposal](../nous_adapter/docs/voice-move-mapping-proposal.en.md)). 0.2 only adds fields and shares the major version with 0.1:
+The user configures "what you say → which move" on the duck settings page ([proposal](../nous_adapter/docs/voice-move-mapping-proposal.en.md)). The protocol only gains one field that **older ends ignore**, and `protocol_version` stays `"0.1"`:
 
-- **`hello.moves`** (duck only): the enabled named moves, each carrying only `name`, `label` and `phrases` (what the user may say). **No angles or timing**; those stay on the duck (ADR-0001). It sits next to `gestures`, not inside `capabilities` (each `capabilities` entry means "can it be used", and putting it there would make a 0.1 validator reject the whole message).
-- **Event `moves_changed`**: after the mapping is changed on the settings page, the duck sends the whole new list (`data.moves`), with no reconnect.
-- **Execution reuses `gesture`**: `name` can be a move-library name or a named move's `name` (one name space; the duck's `gestures` must list the named moves too).
-- **Version compatibility**: `protocol_version` can be `"0.1"` or `"0.2"`; both ends must accept both and ignore fields they do not know. The duck sends `moves_changed` only when the Nous `hello` says `"0.2"` (a 0.1 end does not know this event).
-- **Rollout order**: AIOS currently accepts only exactly its own version, so AIOS must be updated **first** (to accept 0.1 and 0.2) before duckd may start sending 0.2.
+- **`hello.moves`** (duck only, optional): the enabled named moves, each carrying only `name`, `label` and `phrases` (what the user may say). **No angles or timing**; those stay on the duck (ADR-0001). It sits next to `gestures`, not inside `capabilities` (each `capabilities` entry means "can it be used", and putting it there would make an older validator reject the whole message).
+- **When the mapping changes, the duck re-sends `hello`** (the whole new `moves` and `gestures`), with no reconnect and no new event. AIOS already updates its record from a re-sent `hello` (`server/duck/link.ts`).
+- **Execution reuses `gesture`**: `name` can be a move-library name or a named move's `name` (one name space; named moves must also be listed in `gestures`).
+- **Why no version bump**: today both ends refuse a version they do not know: AIOS closes the connection; duckd drops the message, and dropping `heartbeat` makes it stop when the lease expires. A version bump first needs version negotiation, which this change does not need.
 
 The "planned contents" below are the original 2026-11-12 plan, kept as a record; v0 merges command / state / event / mission into one file.
 
