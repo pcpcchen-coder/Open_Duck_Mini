@@ -187,6 +187,28 @@ def test_inactive_reason_replaces_applied(served, store):
     assert by()["features.presence_head_motion"]["state"] == "applied"
 
 
+def test_service_alerts_are_shown_and_follow_the_process(served, store):
+    """duck-voice 回報「麥克風沒有聲音」：狀態頁列出來、相關設定不寫「已生效」；問題消失或行程不在就不顯示。"""
+    c, _ = served(services={"duck-voice": "active"})
+    st = lambda: c.call("/api/state")[1]  # noqa: E731
+    assert st()["alerts"] == []
+    w = Watcher(store.directory, "duck-voice")
+    msg = "麥克風沒有聲音：自動恢復失敗，喚醒詞現在聽不到。請把麥克風的 USB 拔插一次"
+    w.report({"features.wake_word": True, "privacy.wake_listening": True}, inactive={"features.wake_word": msg}, alerts=[msg])
+    s = st()
+    assert [(a["service"], a["text"]) for a in s["alerts"]] == [("duck-voice", msg)]
+    e = {x["key"]: x["effect"] for x in s["settings"]}
+    assert e["features.wake_word"]["state"] == "inactive" and "已生效" not in e["features.wake_word"]["label"]
+    w.report({"features.wake_word": True, "privacy.wake_listening": True})  # 恢復了
+    assert st()["alerts"] == []
+    w.report({"features.wake_word": True}, alerts=[msg])
+    path = store.directory / "applied" / "duck-voice.json"
+    doc = json.loads(path.read_text())
+    doc["pid"] = 2 ** 22 + 12345  # 回報的行程已經不在
+    path.write_text(json.dumps(doc))
+    assert st()["alerts"] == []
+
+
 def test_head_auto_engage_defaults_off():
     from duck_settings import schema
 

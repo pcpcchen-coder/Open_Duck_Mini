@@ -113,6 +113,17 @@ def pi_summary() -> dict:
     return out
 
 
+def alerts(directory: Path, services: dict[str, dict]) -> list[dict]:
+    """各服務自己回報、要明確顯示的問題（例如 duck-voice 的「麥克風沒有聲音」）。回報的行程已經不在就不算。"""
+    out: list[dict] = []
+    for unit, label in SERVICES:
+        rep = read_applied(directory, unit)
+        if not rep or not pid_alive(rep.get("pid")) or not isinstance(rep.get("alerts"), list):
+            continue
+        out += [{"service": unit, "label": label, "text": str(a)[:200]} for a in rep["alerts"][:5]]
+    return out
+
+
 def effects(view: View, directory: Path, services: dict[str, dict]) -> dict[str, dict]:
     """每一項設定「生效了沒」。依各服務自己回報的值判斷，不是用猜的。"""
     reports: dict[str, tuple[dict | None, bool]] = {}

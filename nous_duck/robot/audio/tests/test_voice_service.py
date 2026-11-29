@@ -252,8 +252,99 @@ def test_wake_mode_sends_wake_word_plays_cue_and_never_uplinks(tmp_path, monkeyp
 def test_no_file_writing_in_voice_modules():
     """紅線：收音、喚醒、服務這幾個模組的原始碼裡沒有任何寫音訊檔的呼叫。"""
     pkg = Path(vs.__file__).parent
-    for name in ("capture.py", "voice_service.py", "session.py", "kws.py", "mock_nous.py"):
+    for name in ("capture.py", "voice_service.py", "session.py", "kws.py", "mock_nous.py", "mic_health.py", "xvf3800.py"):
         text = (pkg / name).read_text(encoding="utf-8")
         for banned in ("write_wav", "wave.open", "np.save", ".tofile(", "write_bytes", "write_text"):
             assert banned not in text, f"{name} 不應該有 {banned}"
         assert not re.search(r"(?<![.\w])open\(", text), f"{name} 不應該直接開檔"
+
+
+# ---------------------------------------------------------------- 麥克風卡住時的自動恢復（假的麥克風與假的晶片重開）
+
+
+class _FakeEngine:
+    def __init__(self, cfg, spotter):
+        pass
+
+    def reset(self):
+        pass
+
+    def accept(self, chunk, quiet=None):
+        return []
+
+    def group_of(self, k):
+        return k
+
+
+def _mic_harness(tmp_path, monkeypatch, sources, probes):
+    """`sources`：每次開收音用哪一種假麥克風（"stall"／"ok"）；`probes`：每次開之前看到的封包間隔。"""
+    from duck_audio import kws, mic_health
+    from duck_audio.capture import CaptureStalled
+
+    monkeypatch.setattr(mic_health, "HEALTHY_AFTER_S", 0.2)
+    monkeypatch.setattr(vs, "WakeEngine", _FakeEngine)
+    monkeypatch.setattr(kws, "build_spotter", lambda cfg, models_dir=None: None)
+    d = tmp_path / "settings"
+    d.mkdir()
+    svc = vs.VoiceService("ws://127.0.0.1:9/duck-voice", d, mode="wake", wake_udp=None, control_udp=None)
+    svc.perform(svc.apply_settings(0.0))
+    opened, reboots = [], []
+
+    class FakeSource:
+        def __init__(self, *a, **kw):
+            self.kind = sources[min(len(opened), len(sources) - 1)]
+            opened.append(self.kind)
+
+        def read(self):
+            if self.kind == "stall":
+                raise CaptureStalled("麥克風沒有聲音：3 秒內只收到 0 bytes（duck_mic）")
+            time.sleep(0.005)
+            return np.zeros((320, 2), np.float32)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(vs, "ArecordSource", FakeSource)
+    monkeypatch.setattr(svc, "_probe_mic", lambda: (True, probes[min(len(reboots), len(probes) - 1)]))
+    monkeypatch.setattr(svc, "_reboot_mic", lambda: reboots.append(svc.health.detail))
+    return svc, opened, reboots
+
+
+def _run_mic(svc, until_cond, timeout=5.0):
+    import threading
+
+    th = threading.Thread(target=svc.mic_thread, daemon=True)
+    th.start()
+    wait(until_cond, timeout)
+    svc.stop.set()
+    th.join(2)
+
+
+def test_mic_in_known_bad_mode_is_rebooted_then_reported_healthy(tmp_path, monkeypatch):
+    svc, opened, reboots = _mic_harness(tmp_path, monkeypatch, ["ok"], [125, 500])
+    seen = []
+    orig = svc._health_changed
+    monkeypatch.setattr(svc, "_health_changed", lambda: (seen.append(svc.health.state), orig()))
+    _run_mic(svc, lambda: svc.health.state == "ok")
+    assert len(reboots) == 1 and "125" in reboots[0] and opened == ["ok"]
+    assert "recovering" in seen and seen[-1] == "ok"
+
+
+def test_stalled_mic_reopens_then_recovers_without_reboot(tmp_path, monkeypatch):
+    svc, opened, reboots = _mic_harness(tmp_path, monkeypatch, ["stall", "ok"], [500])
+    _run_mic(svc, lambda: svc.health.state == "ok")
+    assert opened[:2] == ["stall", "ok"] and reboots == []
+
+
+def test_mic_that_stays_silent_is_shown_on_the_settings_page(tmp_path, monkeypatch):
+    """救不回來：設定頁的 alerts 寫「麥克風沒有聲音」，喚醒詞的設定不顯示「已生效」。不假裝在聽。"""
+    svc, opened, reboots = _mic_harness(tmp_path, monkeypatch, ["stall"], [500])
+    monkeypatch.setattr(vs.time, "sleep", lambda s: None)  # 跳過「等 10 秒再試」
+    _run_mic(svc, lambda: svc.health.state == "silent")
+    from duck_audio import mic_health
+
+    assert len(reboots) == mic_health.MAX_QUICK_REBOOTS
+    svc._report()
+    applied = json.loads((tmp_path / "settings" / "applied" / "duck-voice.json").read_text(encoding="utf-8"))
+    assert applied["alerts"] and "麥克風沒有聲音" in applied["alerts"][0] and "拔插" in applied["alerts"][0]
+    assert "麥克風沒有聲音" in applied["inactive"]["features.wake_word"]

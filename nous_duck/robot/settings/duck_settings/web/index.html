@@ -295,6 +295,7 @@ function sysBody() {
 function render() {
   const y = window.scrollY;
   const main = $("main"); main.textContent = "";
+  (state.alerts || []).forEach((a) => main.append(h("div", { class: "banner bad", role: "alert" }, h("div", { class: "label" }, a.label), a.text)));
   if (stale) main.append(h("div", { class: "banner warn" }, "設定被別的地方改過了（另一支手機，或本機指令）。你還沒儲存的修改是照舊的值做的。 ", h("button", { class: "small", onclick: () => { dirty = {}; errors = {}; stale = false; render(); refreshSavebar(); } }, "放棄我的修改並重新載入")));
   state.sections.forEach((sec) => main.append(sectionEl(sec)));
   main.append(systemEl());

@@ -10,7 +10,9 @@
 from __future__ import annotations
 
 import os
+import select
 import subprocess
+import time
 
 import numpy as np
 
@@ -20,30 +22,47 @@ MIC_RATE = 16000
 MIC_CHANNELS = 2
 
 
+#: 幾秒沒有收到一整框就算「卡住」。正常每 20 ms 一框；開機後 XVF3800 偶爾起在異常模式，arecord 開得起來但一直沒有資料
+#: （`docs/validation/mic-stuck-2026-11-29.md`）。
+STALL_S = 3.0
+
+
 class CaptureError(RuntimeError):
     pass
 
 
-class ArecordSource:
-    """`read()` 每次回傳一框（frames×channels 的 float32，−1～1）。裝置消失或 arecord 結束時丟 CaptureError。"""
+class CaptureStalled(CaptureError):
+    """裝置開著、arecord 也還在，但 `stall_s` 秒內沒有收到一整框（麥克風沒有聲音）。"""
 
-    def __init__(self, device: str = MIC_DEVICE, rate: int = MIC_RATE, channels: int = MIC_CHANNELS, frame_ms: int = 20) -> None:
+
+class ArecordSource:
+    """`read()` 每次回傳一框（frames×channels 的 float32，−1～1）。
+
+    裝置消失或 arecord 結束時丟 `CaptureError`；`stall_s` 秒內湊不滿一框丟 `CaptureStalled`（不會無限期卡在讀取上，
+    否則服務看起來在聽、其實什麼都聽不到）。`argv` 只給測試換掉 arecord 用。
+    """
+
+    def __init__(self, device: str = MIC_DEVICE, rate: int = MIC_RATE, channels: int = MIC_CHANNELS, frame_ms: int = 20,
+                 stall_s: float = STALL_S, argv: list[str] | None = None) -> None:
         self.device, self.rate, self.channels = device, rate, channels
         self.frame = rate * frame_ms // 1000
         self._bytes = self.frame * channels * 2
+        self.stall_s = stall_s
+        cmd = argv or ["arecord", "-q", "-D", device, "-t", "raw", "-f", "S16_LE", "-r", str(rate), "-c", str(channels),
+                       "--buffer-time", "100000", "-"]
         try:
-            self._proc = subprocess.Popen(
-                ["arecord", "-q", "-D", device, "-t", "raw", "-f", "S16_LE", "-r", str(rate), "-c", str(channels),
-                 "--buffer-time", "100000", "-"],
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
-            )
+            self._proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
         except FileNotFoundError as e:
             raise CaptureError("找不到 arecord（需要 alsa-utils）") from e
 
     def read(self) -> np.ndarray:
         assert self._proc.stdout is not None
         buf = b""
+        deadline = time.monotonic() + self.stall_s
         while len(buf) < self._bytes:
+            left = deadline - time.monotonic()
+            if left <= 0 or not select.select([self._proc.stdout], [], [], left)[0]:
+                raise CaptureStalled(f"麥克風沒有聲音：{self.stall_s:g} 秒內只收到 {len(buf)} bytes（{self.device}）")
             chunk = self._proc.stdout.read(self._bytes - len(buf))
             if not chunk:
                 err = (self._proc.stderr.read() or b"").decode("utf-8", "replace").strip() if self._proc.stderr else ""

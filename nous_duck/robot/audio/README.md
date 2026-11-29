@@ -80,7 +80,8 @@ Chromium 語音終端（B 線）同時讀 duck_mic、直接播到喇叭；對話
 | 檔案 | 內容 |
 |---|---|
 | `duck_audio/voice_service.py` | 常駐服務。`--mode wake`（預設）＝上面這條；`--mode native`＝實驗的原生上下行通道（未採用，見下） |
-| `duck_audio/capture.py` | `arecord` 收音（只經管線進記憶體） |
+| `duck_audio/capture.py` | `arecord` 收音（只經管線進記憶體）；3 秒湊不滿一框就丟 `CaptureStalled`，不會無限期卡住 |
+| `duck_audio/mic_health.py`、`duck_audio/xvf3800.py` | 麥克風卡住時的自動恢復：規則（純邏輯）與 XVF3800 的 USB 控制介面（`REBOOT`、版本；標準函式庫 usbfs，不需要 sudo） |
 | `alsa/duck-audio.conf` | ALSA dsnoop 的共用麥克風 `duck_mic`：喚醒服務與 Chromium 同時讀 |
 | `config/wake_keywords.json` | 喚醒詞清單與組合（`YAZI_EN`＝Hello 鴨子＋Hey 鴨子）；用哪一組由設定頁決定 |
 | `tools/measure_mic.py`、`tools/acoustic_wake_test.py` | 實機量測（底噪、回授、合成語音經喇叭、環境誤觸發） |
@@ -93,6 +94,11 @@ Chromium 語音終端（B 線）同時讀 duck_mic、直接播到喇叭；對話
 - 叫醒一次後先不偵測：有人把對話狀態送到 `127.0.0.1:8794`（`{"v":1,"kind":"presence","state":"speaking"}`）時，非 `idle` 就不偵測；沒人送就固定 8 秒（`audio.wake_holdoff_s`）。
 - systemd 單元另外限制：整個檔案系統唯讀（只有 `~/duck/settings/applied` 可寫）、網路只允許 loopback。
 - 手動觸發（測事件有沒有送出）：`sudo systemctl kill -s USR1 duck-voice`。
+- **麥克風卡住會自己處理、照實回報**：XVF3800（韌體 2.0.6）開機後偶爾起在異常模式（收音封包間隔 125 µs，正常 500 µs；開得起來但沒有資料）。
+  服務開收音前看到 125 µs、或收音 3 秒沒有資料，就送晶片自己的 `REBOOT`（只有麥克風從 USB 掉線約 2 秒，舵機驅動板與喇叭不受影響），
+  最多連續 3 次；救不回來就在設定頁頂端顯示紅色的「麥克風沒有聲音」，喚醒詞相關設定不寫「已生效」，之後每 10 分鐘再試一次。
+  手動查：`~/duck/audio-venv/bin/python -m duck_audio.xvf3800`（在 `~/duck/voice` 下；唯讀）；加 `--reboot` 會讓麥克風掉線再回來。
+  見 [`mic-stuck-2026-11-29.md`](../../docs/validation/mic-stuck-2026-11-29.md)（**服務自己在開機後救回來的完整流程還沒在實機上看過**）。
 - 設定都在「鴨子設定」：`audio.wake_keyword`、`audio.wake_sensitivity`、`audio.wake_holdoff_s`、`audio.volume`／`volume_cap_day`／`mute`（**只管本機提示音**，管不到 Chromium 播的對話聲音）、`features.wake_word`、`features.sound_effects`、`privacy.wake_listening`。變聲的三項標成「路線 2 不適用」。
 
 在 Pi 上試：
