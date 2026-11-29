@@ -66,7 +66,7 @@
 ### 3.1 duck-link 協定（B 線寫提案，先改 schema 升版）
 
 v0 加兩個欄位，舊的一端忽略它們也能用：
-- `hello.capabilities` 加 `moves`：`[{ "name": "look_up", "label": "抬頭", "phrases": ["抬頭", …] }]`，只列 `enabled` 的。
+- `hello` 加 `moves`（實作時從 `hello.capabilities` 改到 `hello` 頂層，和 `gestures` 並列；放進 `capabilities` 會讓 0.1 的驗證整則拒收，見[協定 README](../../protocol/README.md)）：`[{ "name": "look_up", "label": "抬頭", "phrases": ["抬頭", …] }]`，只列 `enabled` 的。
 - 新事件 `moves_changed`：設定頁改了對應後，duckd 送出新的 `moves` 清單（不用重連）。
 - **執行沿用 `gesture`**：`gesture` 的 `name` 可以是動作庫的名稱，也可以是具名動作的 `id`（兩者同一個名稱空間，設定頁擋重名）。這樣 AIOS 不用新工具，Dispatcher 與回讀規則都不變。
 
