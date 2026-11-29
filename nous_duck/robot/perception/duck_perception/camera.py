@@ -8,9 +8,7 @@
 
 影像只在記憶體裡傳遞（`Frame.left`／`Frame.right` 是 numpy 陣列）；這個模組沒有任何寫檔功能。
 
-真的鏡頭來源（Waveshare AR0144 雙目 USB，UVC，2560×720 MJPG 左右併排）**沒有實作**：
-鏡頭還沒到貨，沒有硬體可以對照，這裡不放假驅動。到貨後要做的事寫在 README「等硬體」一節。
-目前唯一的來源是 `synthetic.SyntheticStereoSource`（合成畫面，`mock=True`）。
+來源：`uvc.UvcStereoSource`（真的 USB 雙目鏡頭，2026-11-29 接上）與 `synthetic.SyntheticStereoSource`（合成畫面，`mock=True`）。
 
 內參與基線目前都是**名目值、未校準**（`calibrated=False`）；數字與
 `nous_duck/tools/stereo_geometry.py` 相同。

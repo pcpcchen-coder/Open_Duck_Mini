@@ -110,7 +110,7 @@ def test_reproducible_and_closed_source_raises():
 def test_perception_code_never_writes_images():
     """感知模組的原始碼裡沒有寫影像檔的呼叫（影像只在記憶體）。"""
     pkg = Path(__file__).resolve().parents[1] / "duck_perception"
-    banned = ("imwrite", "VideoWriter", "np.save", "tofile(", "imencode")
+    banned = ("imwrite", "VideoWriter", "np.save", "tofile(", "imencode", "imshow", "savez")
     for py in pkg.glob("*.py"):
         text = py.read_text(encoding="utf-8")
         for b in banned:

@@ -26,6 +26,18 @@ class FaceDetection:
     width_px: float
     height_px: float
     score: float
+    #: YuNet 的 5 個特徵點（右眼、左眼、鼻尖、右嘴角、左嘴角，各 (u, v)；以照片裡的人為準）。
+    #: 只拿來檢查畫面是不是上下顛倒，不算臉部特徵、不做身分辨識。
+    landmarks: tuple[tuple[float, float], ...] | None = None
+
+
+def eyes_above_mouth(det: FaceDetection) -> bool | None:
+    """兩眼的平均高度在嘴角上面＝畫面正立；沒有特徵點回 None。影像的 v 往下增加。"""
+    if not det.landmarks or len(det.landmarks) < 5:
+        return None
+    eyes_v = (det.landmarks[0][1] + det.landmarks[1][1]) / 2
+    mouth_v = (det.landmarks[3][1] + det.landmarks[4][1]) / 2
+    return eyes_v < mouth_v
 
 
 class ModelMissing(RuntimeError):
@@ -59,5 +71,6 @@ class YuNetDetector:
         out = []
         for r in faces:
             x, y, bw, bh = (float(v) for v in r[:4])
-            out.append(FaceDetection(u=x + bw / 2, v=y + bh / 2, width_px=bw, height_px=bh, score=float(r[14])))
+            marks = tuple((float(r[4 + 2 * i]), float(r[5 + 2 * i])) for i in range(5))
+            out.append(FaceDetection(u=x + bw / 2, v=y + bh / 2, width_px=bw, height_px=bh, score=float(r[14]), landmarks=marks))
         return out
