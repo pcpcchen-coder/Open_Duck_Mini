@@ -10,6 +10,7 @@ from conftest import PROTOCOL, REPO, make_harness
 
 from duckd import core as core_mod
 from duckd.body import MockBody
+from duckd.limits import HEAD_YAW_MAX
 
 
 def test_hello_is_valid_and_honest(h):
@@ -117,7 +118,7 @@ def test_look_moves_mock_head_and_state_reads_back(h):
 
 def test_look_out_of_range_reports_clamped(h):
     ack = h.cmd("look", {"head_yaw": 3.0})
-    assert ack["clamped"] is True and ack["applied"]["head_yaw"] == 0.5
+    assert ack["clamped"] is True and ack["applied"]["head_yaw"] == round(HEAD_YAW_MAX, 4)
 
 
 def test_state_at_least_once_per_second_and_after_accepted_command(h):

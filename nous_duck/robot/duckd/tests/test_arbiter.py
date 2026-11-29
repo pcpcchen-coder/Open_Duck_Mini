@@ -4,7 +4,7 @@ import math
 import pytest
 
 from duckd.arbiter import SafetyArbiter, clamp_velocity
-from duckd.limits import HEAD_JOINTS, Limits
+from duckd.limits import HEAD_JOINTS, HEAD_YAW_MAX, Limits
 
 ZERO = {n: 0.0 for n in HEAD_JOINTS}
 DT = 0.02
@@ -37,7 +37,7 @@ def test_look_clamps_to_range_and_reports_applied():
     a = arb()
     d = a.request_look({"head_yaw": 2.0, "head_pitch": -0.1}, 3000, 0.0)
     assert d.accepted and d.clamped
-    assert d.applied["head_yaw"] == pytest.approx(0.5) and d.applied["head_pitch"] == pytest.approx(-0.1)
+    assert d.applied["head_yaw"] == pytest.approx(HEAD_YAW_MAX, abs=1e-4) and d.applied["head_pitch"] == pytest.approx(-0.1)
     d = a.request_look({"head_roll": 0.1}, 3000, 0.0)
     assert d.accepted and not d.clamped
 
@@ -86,7 +86,7 @@ def test_window_limits_motion_around_engage_pose():
     a = SafetyArbiter(Limits(head_window=math.radians(15)))
     a.enable_head({**ZERO, "head_yaw": 0.9})
     a.heartbeat(0.0)
-    assert a.request_look({"head_yaw": 0.9}, 3000, 0.0).applied["head_yaw"] == pytest.approx(0.5)
+    assert a.request_look({"head_yaw": 0.9}, 3000, 0.0).applied["head_yaw"] == pytest.approx(HEAD_YAW_MAX, abs=1e-4)
 
 
 def test_look_rejected_without_head_or_lease():

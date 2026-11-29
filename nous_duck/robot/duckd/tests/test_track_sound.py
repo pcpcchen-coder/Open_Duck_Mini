@@ -6,6 +6,7 @@ import pytest
 from conftest import make_harness
 
 from duckd.percept import Observation, PerceptInput
+from duckd.limits import HEAD_YAW_MAX
 from duckd.track import SoundTrackConfig, SoundTracker
 
 D = math.radians
@@ -56,7 +57,7 @@ def test_wraparound_uses_circular_mean():
 
 
 def test_beyond_head_range_goes_to_limit_and_flags_it():
-    tr = SoundTracker()
+    tr = SoundTracker(SoundTrackConfig(yaw_limit=0.5))
     tr.reset(0.0)
     t, out = feed(tr, 0.0, 120, n=2)
     assert out[-1] == (0.5, "turn") and tr.at_limit and tr.bearing == pytest.approx(D(120))
@@ -65,7 +66,7 @@ def test_beyond_head_range_goes_to_limit_and_flags_it():
 
 
 def test_bearings_heard_while_head_moves_are_ignored():
-    tr = SoundTracker()
+    tr = SoundTracker(SoundTrackConfig(yaw_limit=0.5))
     tr.reset(0.0)
     t, out = feed(tr, 0.0, -40, n=4, moving=True)  # 頭在動：可能是舵機的聲音
     assert all(o == (0.0, None) for o in out) and tr.ignored_self_noise == 4
@@ -144,9 +145,9 @@ def test_track_sound_turns_head_reports_limit_and_recenters():
     ev = r.h.events("tracking_acquired")[0]["data"]
     assert ev["target"] == "sound" and ev["at_limit"] is False and ev["mock"] is True
     r.run(3.0, speak_deg=-100)  # 在頭轉不到的地方
-    assert r.h.body.head["head_yaw"] == pytest.approx(-0.5, abs=0.02)
+    assert r.h.body.head["head_yaw"] == pytest.approx(-HEAD_YAW_MAX, abs=0.02)
     last = r.h.events("tracking_acquired")[-1]["data"]
-    assert last["at_limit"] is True and last["head_yaw_rad"] == -0.5 and last["bearing_rad"] == pytest.approx(D(-100), abs=0.01)
+    assert last["at_limit"] is True and last["head_yaw_rad"] == round(-HEAD_YAW_MAX, 3) and last["bearing_rad"] == pytest.approx(D(-100), abs=0.01)
     assert r.h.core.sound.ignored_self_noise > 0  # 轉頭途中的方位被丟掉
     assert r.h.core.tracking == "sound"
     r.run(10.5)  # 安靜：不算追丟，8 s 後回正
@@ -201,7 +202,7 @@ def test_head_mounted_mic_bearing_is_converted_with_current_head_yaw():
             rel = person - r.h.body.head["head_yaw"]  # 麥克風（頭）看到的方位
             r.p.feed(datagram(math.degrees(rel), frame="head"))
         r.h.run(0.02)
-    assert r.h.body.head["head_yaw"] == pytest.approx(D(30) if D(30) <= 0.5 else 0.5, abs=0.03)
+    assert r.h.body.head["head_yaw"] == pytest.approx(D(30), abs=0.03)
     assert len(r.h.events("tracking_acquired")) == 1
 
 
