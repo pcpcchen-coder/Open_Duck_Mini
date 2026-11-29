@@ -62,6 +62,9 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
                 "tracking_paused": getattr(core, "tracking_paused", None),
                 "voice_follow": dict(getattr(core, "voice_follow", {})),
                 "head_hold": _hold_view(getattr(core, "head_hold", None)),
+                "moves": core.moves_status() if hasattr(core, "moves_status") else None,
+                "try_move": core.try_view() if hasattr(core, "try_view") else None,
+                "hello_resends": getattr(core, "hello_resends", None),
                 "settings_inactive": core.settings_inactive() if hasattr(core, "settings_inactive") else None,
             }
     if cmd == "express":
@@ -100,6 +103,12 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
                 except (TypeError, ValueError):
                     return {"ok": False, "error": "duration_s is not a number"}
             return core.posture_command(str(request.get("target")), duration, now)
+        if cmd == "try_move":
+            if not isinstance(request.get("move", {}), dict) or ("move" not in request and not isinstance(request.get("id"), str)):
+                return {"ok": False, "code": "invalid", "error": "要給 id（已存的動作）或 move（一筆還沒存的內容）"}
+            return core.try_move(request, now)
+        if cmd == "try_move_stop":
+            return core.try_move_stop(now)
         if cmd == "look":
             raw = request.get("targets_deg") or {}
             try:

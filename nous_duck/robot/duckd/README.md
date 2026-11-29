@@ -257,6 +257,32 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
 - **頭部的優先順序**（ADR-0014 補充 §F；2026-11-29）：安全與 `stop` 永遠最先；其次是 Nous 的 `look`（停留到 ttl 與「到位＋3 秒」較晚者）與動作（播完為止）；最後才是對話小動作、轉向說話的人、說話點頭。停留期間 presence 照樣更新眼睛，只是不搶頭；停留結束交還。`duckd-ctl status` 的 `head_hold` 看得到。duckd 的 log 會記 `look` 的角度與動作名稱（不記對話）。本機可以用 `duckd-ctl look --head-pitch 10 --hold 3` 直接試角度（要先接手；回覆帶實際可動範圍 `bounds_deg`）。方向（2026-11-29 實機）：`head_pitch` 正＝抬頭、`neck_pitch` 正＝往後仰。放開時頭往前垂下的問題（[紀錄 §4](../../docs/validation/duckd-look-priority-2026-11-29.md)）已改成放開時保持扭力（ADR-0014 補充 §G）。
 - `duckd-ctl status` 多了 `commands_by_action`、`presence_log`、`speech_level_seen`、`settings_inactive`；設定頁用 `settings_inactive` 顯示「已讀到，但現在不會動」。
 
+## 語音動作（具名動作，`moves.json`）
+
+設計：[提案](../../nous_adapter/docs/voice-move-mapping-proposal.md) §3.3；對應表的格式、驗證與讀寫是 [`duck_settings.moves`](../settings/duck_settings/moves.py)（E 線）。驗證層級：**單元測試（mock）**，實機沒有試。
+
+- 讀 `~/duck/settings/moves.json`（要帶 `--settings-dir`），帶 duckd 的頭部上限與動作庫名稱檢查；每秒看一次檔案有沒有變。
+  不合格的那一筆不用，原因列在 `duckd-ctl status` 的 `moves.problems`；`duck_settings` 沒有 `moves`（設定頁還是舊版）時照常運作，只是沒有具名動作。
+- `hello.moves`（頂層，不在 capabilities 裡）：啟用中、可以播的具名動作，只有名稱、標籤、說法（不帶角度）；同一批名稱也列在 `gestures`。
+  頭有出力、或開著「對話時讓頭出力」時才列。清單變了（對應表改了、頭接手或放開）就**重送 hello**（協定沒有 `moves_changed`）。
+- `gesture` 的 `name` 是具名動作時依 `steps` 播：
+  - 起點是當下的頭部位置；`pose` 沒給的軸不動。
+  - 角度照「程式上限 ∩ 接手位置 ± 視窗」再夾一次，`ack.clamped`。
+  - 到位時間在 30°/s 限速下做不到時拉長。
+  - `gesture` 步驟播動作庫的動作，頭不在 0 時先回正。
+  - 總長上限 20 秒，超過就拒絕；ttl 只管多久內要開始。
+  - 停用的內建 nod／shake／tilt 退回同名的動作庫動作。
+  - 動作庫動作沒有實機驗證過的具名動作不列出。
+- 每一個開始的 `gesture`（動作庫或具名）最後都送 `gesture_done`：播完 `completed: true`；中止 `completed: false` 帶 `reason`（`stop`、`interrupted`、`estop`、`link_lost`）。`ack.applied.duration_s` 是預估總長。
+- 本機試播（設定頁）：
+
+```bash
+~/duck/duckd/duckd-ctl status   # moves：head_limits_deg、gestures、revision、problems、bounds_now_deg（頭有出力時）；try_move：play_id、state、reason、step
+```
+
+  socket 請求 `{"cmd":"try_move","id":"look_up"}` 或 `{"cmd":"try_move","move":{…}}`，立刻回 `{"ok":true,"play_id",…,"clamp_detail",…}`；失敗回 `code`：`not_found`／`invalid`（`errors`）／`disabled`／`busy`／`blocked`／`engage_failed`／`unavailable`（沒有對應表）。`{"cmd":"try_move_stop"}` 停在目前位置。
+  頭沒出力時短暫接手，播完或中止後放開（回到接手位置，扭力保持）。不需要 Nous 的租約。試播不送 `gesture_done` 給 Nous。
+
 ## 原地蹲低／起立（`--legs`，開發用）
 
 設計：[ADR-0020 草案](../../docs/adr/ADR-0020-crouch-and-stand.md)；驗證：[模擬](../../docs/validation/posture-crouch-sim-2026-11-28.md)、[duckd 姿勢功能](../../docs/validation/duckd-posture-2026-11-28.md)（單元測試＋MuJoCo；**實機**：架高 2 次、著地扶著 1 次、著地不扶 2 次，都是 6 秒版，使用者在場）。
