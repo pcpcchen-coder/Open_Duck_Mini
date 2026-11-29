@@ -2,7 +2,7 @@
 
 這些操作**刻意不在 duck-link 上**：接手／釋放硬體、緊急停止、解除緊急停止，以及腿：
 `engage-legs`、`posture`（`{"cmd": "posture", "target": "crouch"|"stand", "duration_s": 3}`）、`posture-stop`
-（ADR-0020 草案；只有 `--legs` 啟動時有效）。
+（ADR-0020 草案；只有 `--legs` 啟動時有效），以及 `eyes-reinit`（`{"cmd": "eyes-reinit", "hard": true}`，重新初始化眼睛螢幕）。
 一行 JSON 請求、一行 JSON 回覆：`{"cmd": "engage"}` → `{"ok": true, ...}`。
 """
 from __future__ import annotations
@@ -75,6 +75,8 @@ def handle(core, link, request: dict) -> dict:
             return {"ok": False, "error": "duration_s is not a number"}
         core.eyes.express(name, seconds)
         return {"ok": True, "expression": name, "seconds": seconds, "panel": core.eyes.panel_kind}
+    if cmd == "eyes-reinit":
+        return eyes_reinit(core.eyes, bool(request.get("hard", True)))
     try:
         if cmd == "engage":
             actual = core.engage(now)
@@ -107,6 +109,27 @@ def handle(core, link, request: dict) -> dict:
     except EngageError as exc:
         return {"ok": False, "error": str(exc)}
     return {"ok": False, "error": f"unknown cmd {cmd!r}"}
+
+
+def eyes_reinit(eyes, hard: bool, timeout_s: float = 3.0) -> dict:
+    """要求重新初始化眼睛螢幕，等送的那一端回報做完（`panel_reinits.manual` 變大）。
+
+    `confirmed` 只代表初始化指令與整幀畫面送進了 SPI；面板沒有回讀，畫面有沒有回來要人看。
+    """
+    if eyes is None:
+        return {"ok": False, "error": "eyes renderer is not running"}
+    if eyes.panel_kind != "gc9a01":
+        return {"ok": False, "error": f"no hardware panel (panel: {eyes.panel_kind})", "hardware_error": eyes.hardware_error}
+    before = (eyes.stats().get("panel_reinits") or {}).get("manual", 0)
+    eyes.request_panel_reinit(hard)
+    end = time.monotonic() + timeout_s
+    while time.monotonic() < end:
+        st = eyes.stats()
+        if (st.get("panel_reinits") or {}).get("manual", 0) > before:
+            return {"ok": True, "status": "confirmed", "hard": hard, "reinit_ms_max": st.get("reinit_ms_max"),
+                    "note": "sent to SPI; the panel has no readback, check the screen"}
+        time.sleep(0.1)
+    return {"ok": False, "status": "unknown", "hard": hard, "error": f"no report within {timeout_s:g} s"}
 
 
 class LocalControl:

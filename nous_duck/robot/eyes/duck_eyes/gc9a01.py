@@ -65,6 +65,7 @@ INIT_SEQUENCE: list[tuple[int, bytes]] = [
     (0x21, b""),  # 顯示反相（標準序列裡就有；實機顏色正確）
 ]
 CASET, RASET, RAMWR, MADCTL_CMD, SLPOUT, DISPON = 0x2A, 0x2B, 0x2C, 0x36, 0x11, 0x29
+SLPOUT_WAIT_S, DISPON_WAIT_S = 0.12, 0.02
 
 
 # ---- 硬體後端 ----
@@ -159,14 +160,18 @@ class Panel:
             self.gpio.set(self.pins.dc, True)
             self.spi.write(data)
 
-    def init(self) -> None:
+    def send_registers(self) -> None:
+        """初始化序列＋方向＋SLPOUT（之後要等 120 ms 才能 DISPON，等待交給呼叫端，兩片可以一起等）。"""
         for cmd, data in INIT_SEQUENCE:
             self.command(cmd, data)
         self.command(MADCTL_CMD, bytes([MADCTL[self.rotation]]))
         self.command(SLPOUT)
-        time.sleep(0.12)
+
+    def init(self) -> None:
+        self.send_registers()
+        time.sleep(SLPOUT_WAIT_S)
         self.command(DISPON)
-        time.sleep(0.02)
+        time.sleep(DISPON_WAIT_S)
 
     def blit(self, rgb: np.ndarray, x0: int = 0, y0: int = 0) -> None:
         """把 uint8 H×W×3 放到 (x0, y0)。"""
@@ -197,6 +202,8 @@ class EyePanels:
         self.last_sent: float | None = None  # time.monotonic()，渲染心跳
         self.frames = 0
         self.pixels_sent = 0
+        self.reinits = 0
+        self.last_reinit: float | None = None
 
     def start(self) -> None:
         """重設（兩片共用 RES，只做一次）→ 兩片各自初始化。背光保持關。"""
@@ -205,9 +212,31 @@ class EyePanels:
             for v, dt in ((True, 0.01), (False, 0.01), (True, 0.12)):
                 self.gpio.set(self.pins.rst, v)
                 time.sleep(dt)
-        self.left.init()
-        self.right.init()
+        self._init_both()
+
+    def _init_both(self) -> None:
+        """兩片一起送初始化、一起等 SLPOUT 的 120 ms；之後下一幀整幀重送。"""
+        for p in (self.left, self.right):
+            p.send_registers()
+        time.sleep(SLPOUT_WAIT_S)
+        for p in (self.left, self.right):
+            p.command(DISPON)
+        time.sleep(DISPON_WAIT_S)
         self._prev = [None, None]
+
+    def reinit(self, hard: bool = False) -> None:
+        """重新初始化兩片，下一幀整幀重送。面板沒有回讀，看不出控制器有沒有被重置（3.3 V 或 RES 瞬斷、接觸不良），
+        所以呼叫端定期做（2026-11-29 實機：背光亮、畫面全黑，duckd 卻一直在送局部更新）。
+
+        - `hard=False`：不拉 RES、不關背光，只重送暫存器（正常的控制器收到一樣的值，畫面不變）。
+        - `hard=True`：和開機一樣先拉 RES，背光關到下一幀送完；會黑一下。
+        """
+        if hard:
+            self.start()
+        else:
+            self._init_both()
+        self.reinits += 1
+        self.last_reinit = time.monotonic()
 
     def backlight(self, on: bool) -> None:
         if self.pins.blk is not None:

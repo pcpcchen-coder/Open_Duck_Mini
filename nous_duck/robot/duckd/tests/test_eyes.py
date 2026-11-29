@@ -240,3 +240,74 @@ def test_bad_ring_values_from_settings_file_fall_back():
     h = make_harness(eyes=eyes)
     applied = h.core.apply_settings({"eyes.ring.width": 1, "eyes.ring.palette": "cyan", "eyes.ring.level": "x"})
     assert applied["eyes.ring.width"] == 4 and applied["eyes.ring.palette"] == "standard" and applied["eyes.ring.level"] == 1.0
+
+
+class ReinitPanels(FakePanels):
+    def __init__(self, fail_reinit=False):
+        super().__init__()
+        self.reinit_calls, self.fail_reinit = [], fail_reinit
+
+    def reinit(self, hard=False):
+        if self.fail_reinit:
+            raise OSError("spi gone during reinit")
+        self.reinit_calls.append(hard)
+
+
+def test_panels_are_soft_reinitialized_every_refresh_s(tmp_path, monkeypatch):
+    """面板沒有回讀：控制器被重置（11-29 實機黑屏、背光亮）看不出來，所以定期重送初始化（軟：不拉 RES）。"""
+    import duckd.eyes_out as eo
+
+    now = [1000.0]
+    monkeypatch.setattr(eo.time, "monotonic", lambda: now[0])
+    hw = ReinitPanels()
+    eyes = EyesOutput(None, hardware=hw)
+    frame = eyes.render_once()
+    eyes.show(*frame)
+    assert hw.reinit_calls == []  # 剛開螢幕時已經初始化過
+    now[0] += eo.REFRESH_S - 0.1
+    eyes.show(*frame)
+    assert hw.reinit_calls == []
+    now[0] += 0.2
+    eyes.show(*frame)
+    assert hw.reinit_calls == [False]
+    eyes.show(*frame)
+    assert hw.reinit_calls == [False]  # 重新起算
+    st = eyes.stats()
+    assert st["panel_reinits"] == {"auto": 1, "manual": 0} and st["refresh_s"] == eo.REFRESH_S
+
+
+def test_manual_reinit_is_hard_by_default_and_refresh_can_be_turned_off(tmp_path, monkeypatch):
+    import duckd.eyes_out as eo
+
+    now = [0.0]
+    monkeypatch.setattr(eo.time, "monotonic", lambda: now[0])
+    hw = ReinitPanels()
+    eyes = EyesOutput(None, hardware=hw)
+    eyes.set_refresh_s(0)
+    frame = eyes.render_once()
+    now[0] += 10_000
+    eyes.show(*frame)
+    assert hw.reinit_calls == []  # 0＝不定期做
+    eyes.request_panel_reinit()
+    eyes.request_panel_reinit(hard=False)  # 硬的要求不會被後來的軟要求蓋掉
+    now[0] += 0.1
+    eyes.show(*frame)
+    assert hw.reinit_calls == [True]
+    assert eyes.stats()["panel_reinits"] == {"auto": 0, "manual": 1}
+    eyes.set_refresh_s(1)
+    assert eyes.refresh_s == 5.0  # 夾在範圍內
+
+
+def test_reinit_failure_drops_to_virtual_panel(tmp_path):
+    hw = ReinitPanels(fail_reinit=True)
+    eyes = EyesOutput(None, hardware=hw)
+    eyes.request_panel_reinit()
+    eyes._send_one(*eyes.render_once())
+    assert eyes.panel_kind == "virtual_png" and "reinit" in eyes.hardware_error and hw.closed
+
+
+def test_panels_without_reinit_still_work(tmp_path):
+    eyes = EyesOutput(None, hardware=FakePanels())
+    eyes.request_panel_reinit()
+    eyes.show(*eyes.render_once())
+    assert "panel_reinits" not in eyes.stats()
