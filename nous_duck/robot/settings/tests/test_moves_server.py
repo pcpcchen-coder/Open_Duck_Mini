@@ -1,0 +1,141 @@
+"""設定頁的「語音動作」API 與試播：對假的 duckd（mock，tests/fake_duckd_moves.py）。不碰硬體。"""
+import copy
+import json
+import os
+import tempfile
+from pathlib import Path
+
+import pytest
+
+from duck_settings import moves as mv
+from fake_duckd_moves import FakeDuckd
+
+
+
+@pytest.fixture
+def duck(store):
+    with tempfile.TemporaryDirectory(dir="/tmp") as d:  # UNIX socket 路徑有長度上限
+        fake = FakeDuckd(os.path.join(d, "duckd.sock"), str(store.directory), play_s=0.3)
+        yield fake
+        fake.close()
+
+
+def custom(**over):
+    m = {"id": "wave_hi", "label": "打招呼", "phrases": ["打招呼"], "enabled": True,
+         "steps": [{"kind": "pose", "head_roll_deg": 10, "duration_s": 0.5, "hold_s": 1.0}, {"kind": "home", "duration_s": 0.5}]}
+    m.update(over)
+    return m
+
+
+def test_state_lists_builtins_and_duckd_limits(served, duck):
+    c, _ = served(duckd_sockets=(duck.path,))
+    m = c.call("/api/state")[1]["moves"]
+    assert [x["id"] for x in m["list"]] == list(mv.BUILTIN_IDS)
+    assert m["head_limits_deg"]["head_yaw"] == [-45.0, 45.0] and "nod" in m["gestures"]
+    assert m["duckd_reports_moves"] and m["revision"] == 0
+    assert m["rules"]["phrases_max"] == 8 and m["rules"]["steps_max"] == 6
+
+
+def test_without_duckd_angles_cannot_be_saved(served):
+    c, _ = served()
+    m = c.call("/api/state")[1]["moves"]
+    assert m["head_limits_deg"] is None and m["gestures"] is None and not m["duckd_reports_moves"]
+    status, r = c.call("/api/moves_save", {"move": custom(), "base_revision": 0})
+    assert status == 400 and "duckd 沒有回報" in json.dumps(r["errors"], ensure_ascii=False)
+
+
+def test_add_edit_disable_delete(served, duck, store):
+    c, _ = served(duckd_sockets=(duck.path,))
+    status, r = c.call("/api/moves_save", {"move": custom(), "base_revision": 0})
+    assert status == 200 and r["added"] == ["wave_hi"] and r["revision"] == 1
+    up = copy.deepcopy(c.call("/api/state")[1]["moves"]["list"][0])
+    up["phrases"].append("看天花板")
+    status, r = c.call("/api/moves_save", {"move": up, "base_revision": 1})
+    assert status == 200 and r["changed"] == ["look_up"]
+    assert c.call("/api/moves_enable", {"id": "tilt", "enabled": False, "base_revision": 2})[0] == 200
+    status, r = c.call("/api/moves_delete", {"id": "nod", "base_revision": 3})
+    assert status == 400 and "只能停用" in r["error"] + json.dumps(r["errors"], ensure_ascii=False)
+    assert c.call("/api/moves_delete", {"id": "wave_hi", "base_revision": 3})[0] == 200
+    view = mv.load_moves(store.directory)
+    assert "wave_hi" not in view.by_id() and view.by_id()["tilt"]["enabled"] is False
+    assert "看天花板" in view.by_id()["look_up"]["phrases"]
+    # 變更紀錄有來源 IP
+    log = [json.loads(x) for x in (store.directory / "changes.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert all(e["from"] == "127.0.0.1" and e["file"] == "moves.json" for e in log)
+    assert c.call("/api/moves_restore_previous", {})[0] == 200
+
+
+def test_duplicate_phrase_names_the_owner(served, duck):
+    c, _ = served(duckd_sockets=(duck.path,))
+    status, r = c.call("/api/moves_save", {"move": custom(phrases=["抬頭"])})
+    assert status == 400
+    assert "「抬頭」已經是「抬頭」（look_up）的說法" in r["errors"]["wave_hi.phrases[0]"]
+
+
+def test_out_of_range_rejected_with_limits_from_duckd(served, duck):
+    c, _ = served(duckd_sockets=(duck.path,))
+    status, r = c.call("/api/moves_save", {"move": custom(steps=[{"kind": "pose", "head_yaw_deg": 60}])})
+    assert status == 400 and "超出範圍（-45～45°）" in r["errors"]["wave_hi.steps[0].head_yaw_deg"]
+
+
+def test_conflict(served, duck):
+    c, _ = served(duckd_sockets=(duck.path,))
+    c.call("/api/moves_save", {"move": custom(), "base_revision": 0})
+    status, r = c.call("/api/moves_save", {"move": custom(label="嗨"), "base_revision": 0})
+    assert status == 409 and r["code"] == "conflict"
+
+
+def test_try_saved_and_draft(served, duck):
+    c, _ = served(duckd_sockets=(duck.path,))
+    status, r = c.call("/api/try_move", {"id": "look_up"})
+    assert status == 200 and r["source"] == "saved" and r["engaged_temporarily"] is True and r["clamped"] is False
+    assert duck.requests[-1] == {"cmd": "try_move", "id": "look_up"}
+    st = c.call("/api/try_move_status")[1]
+    assert st["try_move"]["play_id"] == r["play_id"]
+    status, r = c.call("/api/try_move", {"move": custom()})
+    assert status == 200 and r["source"] == "draft" and duck.requests[-1]["cmd"] == "try_move"
+    assert c.call("/api/try_move_stop", {})[0] == 200
+    assert c.call("/api/try_move_status")[1]["try_move"]["state"] == "aborted"
+
+
+def test_try_draft_out_of_range_never_reaches_duckd(served, duck):
+    c, _ = served(duckd_sockets=(duck.path,))
+    n = len(duck.requests)
+    status, r = c.call("/api/try_move", {"move": custom(steps=[{"kind": "pose", "head_pitch_deg": 30}])})
+    assert status == 400 and "head_pitch_deg" in json.dumps(r["errors"])
+    assert not any(q.get("cmd") == "try_move" for q in duck.requests[n:])
+
+
+@pytest.mark.parametrize("mode, words", [
+    ("engage_failed", "舵機控制台占著匯流排"), ("busy", "已經有一個動作在播"), ("blocked", "過熱保護"),
+    ("disabled", "具名動作在設定裡關著"), ("no_moves", "還沒有試播的功能"),
+])
+def test_try_failure_is_reported_not_success(served, duck, mode, words):
+    duck.mode_override = mode
+    c, _ = served(duckd_sockets=(duck.path,))
+    status, r = c.call("/api/try_move", {"id": "look_up"})
+    assert status == 409 and r["ok"] is False and r["code"] == "try_failed"
+    assert words in r["error"] and "頭不會動" in r["error"]
+    if mode != "no_moves":
+        assert r["duckd_code"] == mode
+
+
+def test_try_clamped_is_passed_through(served, duck):
+    duck.mode_override = "clamp"
+    c, _ = served(duckd_sockets=(duck.path,))
+    r = c.call("/api/try_move", {"id": "look_up"})[1]
+    assert r["clamped"] is True and r["clamp_detail"]["head_pitch_deg"] == {"asked": 30, "applied": 17.2}
+
+
+def test_try_without_duckd(served):
+    c, _ = served()
+    status, r = c.call("/api/try_move", {"id": "look_up"})
+    assert status == 503 and "duckd 沒在跑" in r["error"]
+
+
+def test_moves_writes_need_page_headers(served, duck):
+    c, _ = served(duckd_sockets=(duck.path,))
+    status, _ = c.call("/api/moves_save", {"move": custom()}, headers={"X-Duck-Settings": "0"})
+    assert status == 403
+    status, _ = c.call("/api/try_move", {"id": "look_up"}, headers={"Origin": "http://evil.example"})
+    assert status == 403

@@ -23,6 +23,7 @@
 | 眼睛表情 | 8 個 presence 狀態各用哪個表情、畫面亮度、每秒幀數；25 個表情的預覽圖；在鴨子上預覽 | 10 項接上 duckd，即時。GC9A01 螢幕已在桌上點亮（duckd `--eyes-hw`），還沒裝上頭；亮度是軟體調暗（背光沒有 PWM，不省電）。自動眨眼停用 |
 | 隱私 | 讀取聲源方向、常駐喚醒聆聽；固定規則（沒有開關） | 2 項接上（`duck-doa`、`duck-voice`；關掉就不開麥克風）；模式、鏡頭、臉部辨識停用。**這一頁只能收緊** |
 | 機體量測值 | 麥克風裝在哪、正前方校正值、角度方向、是否校正過 | 4 項接上 `duck-doa`；要先勾確認才能改；回復預設不會動它 |
+| 語音動作 | 哪幾句話對應哪個動作：清單、新增／修改／刪除（內建 8 筆只能停用）、說法與步驟可增減、角度用滑桿＋數字、試播 | 存在 `moves.json`。角度範圍取自 duckd 回報的頭部上限，duckd 沒回報就只能看；**試播會讓頭動**。duckd 讀表、試播指令（A 線）與 Nous 端（B 線）還沒接，頁面目前只對假的 duckd（mock）測過 |
 | 系統狀態（唯讀） | 五個服務（duckd、duck-doa、duck-voice、duck-console、duck-settings）有沒有在跑、duckd 狀態、各服務回報的警告（例如麥克風沒有聲音）、Pi 溫度與負載、設定檔版本與問題、還原上一版、不在這一頁的東西、最近的變更 | 只讀，不啟動也不停止任何東西 |
 
 共 54 項，其中 42 項可以設定（有程式在讀：duckd 22、duck-doa 10、duck-voice 10）、12 項顯示但停用。
@@ -84,15 +85,16 @@
 | `duck_settings/web/index.html` | 頁面（單一檔案，樣式與程式內嵌，不從網路載入任何東西；沒有建置步驟） |
 | `duck_settings/moves.py` | 語音動作的對應表（`moves.json`）：格式、驗證、讀寫、歷史版本、變更紀錄、內建 8 筆。只用標準函式庫（見下面「語音動作的對應表」） |
 | `duck_settings/cli.py` | 本機命令列：`list`／`get`／`set`／`reset`／`import-doa` |
-| `tests/` | 單元測試、HTTP、對模擬聲源方位服務的端到端、語音動作對應表（89 項） |
-| `tests/web/check_settings.cjs` | 無頭瀏覽器檢查與截圖（自己啟動設定頁＋模擬的 duckd 與聲源方位服務） |
+| `tests/` | 單元測試、HTTP、對模擬聲源方位服務的端到端、語音動作對應表與 API（105 項） |
+| `tests/web/check_settings.cjs` | 無頭瀏覽器檢查與截圖（自己啟動設定頁＋模擬的 duckd 與聲源方位服務；語音動作區另外對假的 duckd） |
+| `tests/fake_duckd_moves.py` | 假的 duckd 本機控制介面（mock）：回報頭部上限與動作庫、試播、各種失敗情境 |
 | [`../deploy/pi4/deploy_settings.sh`](../deploy/pi4/deploy_settings.sh) | 部署到 Pi、systemd 服務 `duck-settings` |
 
 其他模組裡跟設定有關的檔案：[`../duckd/duckd/settings_in.py`](../duckd/duckd/settings_in.py)（duckd 讀設定）、[`../audio/duck_audio/doa.py`](../audio/duck_audio/doa.py) 的 `DoaSettings`。
 
 ## 語音動作的對應表（`moves.json`）
 
-狀態：**只有資料層**（2026-11-29，批次一）。頁面上還沒有這一區（批次二），duckd 還沒有讀它（A 線），Nous 還拿不到（B 線）。驗證層級：單元測試。設計見 [語音動作提案](../../nous_adapter/docs/voice-move-mapping-proposal.md) §2.2、§3.4。
+狀態：資料層（批次一）與設定頁的「語音動作」區、試播（批次二，2026-11-29）。duckd 還沒有讀它、也還沒有試播指令（A 線），Nous 還拿不到（B 線）。驗證層級：單元測試、對**假的 duckd**（`tests/fake_duckd_moves.py`，mock，照 A 線定的格式）的 HTTP 與無頭瀏覽器。**沒有實機。**設計見 [語音動作提案](../../nous_adapter/docs/voice-move-mapping-proposal.md) §2.2、§3.4。
 
 一筆＝一個具名動作：代號（`id`）、名稱、使用者會說的 1～8 句說法、1～6 步動作（`pose` 頭的姿態／`gesture` 動作庫的動作／`home` 回正）、啟用與否。存在 `~/duck/settings/moves.json`，每次儲存前的上一版放 `history/moves-NNNNNN.json`（留 20 份），變更記在同一個 `changes.jsonl`（key 是 `moves.<id>`，含來源 IP）。
 
@@ -104,7 +106,7 @@
 - 內建 8 筆不能刪、不能改代號，只能改名稱、說法、步驟或停用。
 - 只有設定頁（`web`）與鴨子本機（`local_cli`）能寫；duck-link（Nous）不能。
 
-內建 8 筆：抬頭、低頭、看左邊、看右邊、看前面、點頭、搖頭、歪頭。**角度（上 15°、下 20°、左右 40°、停 2 秒）是佔位值，還沒有調，等使用者在場調**（提案 §5.2）；檔案裡標 `placeholder: true`，內建動作的步驟被改過就變成 false（表示「改過」，不表示「實機驗證過」）。`head_yaw` 往鴨子的左邊為正、`head_pitch` 正＝抬頭，**兩個方向都還沒有在實機確認**。
+內建 8 筆：抬頭、低頭、看左邊、看右邊、看前面、點頭、搖頭、歪頭。**角度（上 15°、下 20°、左右 40°、停 2 秒）是佔位值，還沒有調，等使用者在場調**（提案 §5.2）；檔案裡標 `placeholder: true`，內建動作的步驟被改過就變成 false（表示「改過」，不表示「實機驗證過」）。方向：`head_yaw` 正＝轉向鴨子自己的左、`head_pitch` 正＝抬頭、`head_roll` 正＝頭頂往左倒，2026-11-26 使用者在場目視確認（[實機紀錄 §5](../../docs/validation/duckd-head-hardware-2026-11-26.md)）；`neck_pitch` 的方向**還沒有在實機確認**。
 
 給 duckd 與設定頁用的介面（`duck_settings.moves`）：
 
@@ -201,11 +203,18 @@ ssh duck-pi4 '~/duck/settings/duck-settings set privacy.sound_direction true'
 
 ## API
 
-`GET /api/state`、`GET /api/expressions`、`POST /api/save {changes, base_revision, confirm_measurements}`、`POST /api/reset {keys}`、`POST /api/restore_previous`、`POST /api/preview_expression {name}`、`GET /healthz`。被拒絕時回 400（不合格，`errors` 逐項說明）、409（別人先改過了）、403（存取限制）、503（duckd 沒在跑，不能預覽）、500（寫不進檔案，附原因）。
+`GET /api/state`、`GET /api/expressions`、`POST /api/save {changes, base_revision, confirm_measurements}`、`POST /api/reset {keys}`、`POST /api/restore_previous`、`POST /api/preview_expression {name}`、`GET /healthz`。
+
+語音動作：`POST /api/moves_save {move, base_revision}`、`POST /api/moves_delete {id, base_revision}`、`POST /api/moves_enable {id, enabled, base_revision}`、`POST /api/moves_restore_previous`、`POST /api/try_move {id}` 或 `{move}`、`POST /api/try_move_stop`、`GET /api/try_move_status`。`/api/state` 多一塊 `moves`（清單、版本、duckd 回報的頭部上限與動作庫、duckd 讀到的版本）。
+
+被拒絕時回 400（不合格，`errors` 逐項說明）、409（別人先改過了；或 duckd 沒有試播，`duckd_code` 是 duckd 給的原因代碼）、403（存取限制）、503（duckd 沒在跑，不能預覽或試播）、500（寫不進檔案，附原因）。
+
+設定頁從 duckd 的 `status` 讀兩塊（A 線實作，格式 2026-11-29 定）：`moves = {head_limits_deg: {關節: [下限°, 上限°]}, gestures: [動作庫名稱], revision: 讀到的 moves.json 版本, problems: [...]}`；`try_move = {play_id, state: engaging|playing|releasing|done|aborted, reason, step}`。
 
 ## 已知問題
 
-- **儲存途中改的值會被清掉**（2026-11-29 修 PR #86 的 CI 時發現）：按下「儲存」到伺服器回應之間（通常不到 1 秒）如果又改了別的欄位，回應一到頁面會清掉所有未儲存的修改（`web/index.html` 的 `save()` 裡 `dirty = {}`），剛改的那一項不會存、儲存列也會消失。只影響頁面、不會寫進錯的值。要不要修由使用者決定；修法大概是儲存時只清掉這次送出的 key。
+- ~~儲存途中改的值會被清掉~~：2026-11-29 修好（只清掉這次送出、而且之後沒再改的項目），無頭瀏覽器檢查會把儲存延遲 1.2 秒、途中改另一項來驗證。
+- duckd 沒在跑（或還是舊版）時，語音動作區只能看：每次儲存都會檢查整張表的角度與動作庫，而這兩樣一定要用 duckd 自己回報的值。
 
 ## 還沒做
 
@@ -215,5 +224,5 @@ ssh duck-pi4 '~/duck/settings/duck-settings set privacy.sound_direction true'
 - 隱私模式、鏡頭、常駐聆聽：等對應的服務與硬體。
 - Nous 經 duck-link 讀設定、收緊設定：只有[提案](../../protocol/proposals/e-settings-over-duck-link.md)。
 - presence 各狀態的個別角度、人臉追蹤的增益、聽聲轉頭的平滑視窗：還在程式裡。
-- 語音動作：設定頁的「語音動作」區與試播（批次二）、duckd 讀表與播放（A 線）、Nous 拿到名稱與說法（B 線）。內建角度要使用者在場調。
+- 語音動作：duckd 讀表、試播與播放（A 線）、Nous 拿到名稱與說法（B 線）；都接上之後在實機上試播、補驗證紀錄。內建角度要使用者在場調。
 - 頁面只有繁體中文。
