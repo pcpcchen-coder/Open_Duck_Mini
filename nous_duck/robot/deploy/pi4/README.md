@@ -2,6 +2,8 @@
 
 狀態：**實機通過（第一版腳本＋`--clean`）**。設定檔已在雲端容器用映像內附的 cloud-init 與 netplan 檢查過（見 [靜態檢查紀錄](../../../docs/validation/pi4-sd-image-2026-11-22.md)）。2026-11-22 用第一版腳本在 Mac 上燒卡，Pi 4 開機連上 Wi-Fi，`check_pi4.sh --clean` 後重開機，27 項全部通過（見 [實機紀錄](../../../docs/validation/pi4-firstboot-2026-11-22.md)）。修正後的腳本（首次開機就清掉全部快取明文）還沒有燒過實機。
 
+**Pi 現在的樣子**（哪些服務開機啟動、`config.txt` 手動加了什麼、只存在 Pi 上的校正檔、照 repo 重建的順序）：見 [Pi 現況快照 2026-11-29](pi-state-2026-11-29.md)。
+
 ## 做什麼
 
 [`flash_sd_macos.sh`](flash_sd_macos.sh) 在 macOS 上：
