@@ -108,8 +108,8 @@ def test_on_engages_at_conversation_start_and_releases_after_idle(tmp_path):
     assert all(opens.bus.torque[i] for i in LEG_SERVO_IDS)
 
 
-def test_head_was_limp_before_auto_engage_is_restored_to_limp(tmp_path):
-    """接手前頭沒出力：自動接手時才開扭力，放開時先回到接手時的位置再關扭力（和本機 engage 一樣）。"""
+def test_head_was_limp_before_auto_engage_keeps_torque_after_release(tmp_path):
+    """接手前頭沒出力：自動接手時才開扭力；放開時回到接手時的位置、**扭力保持**（2026-11-29 起；恢復成「關」頭會往前垂下）。"""
     opens = Opens(head_torque=False)
     h, body, _ = harness(tmp_path, auto=True, opens=opens)
     h.cmd("presence", {"state": "wake"})
@@ -118,7 +118,7 @@ def test_head_was_limp_before_auto_engage_is_restored_to_limp(tmp_path):
     h.cmd("presence", {"state": "idle"})
     h.run(core_mod.AUTO_RELEASE_IDLE_S + 10.0)
     assert not h.core.engaged
-    assert not any(opens.bus.torque[i] for i in HEAD_IDS)
+    assert all(opens.bus.torque[i] for i in HEAD_IDS)
 
 
 def test_bus_busy_blocks_and_retries(tmp_path):

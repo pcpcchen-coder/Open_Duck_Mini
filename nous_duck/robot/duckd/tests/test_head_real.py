@@ -50,7 +50,7 @@ class Clock:
         return self.t
 
 
-def make_body(tmp_path, *, legs_on=True, head_on=False, port_users=lambda: [], limits=None, offsets=None):
+def make_body(tmp_path, *, legs_on=True, head_on=False, port_users=lambda: [], limits=None, offsets=None, restore_torque=False):
     bus = SpyBus(ALL_IDS, start_deg={32: 3.0})
     for i in LEG_SERVO_IDS:
         bus.torque[i] = legs_on
@@ -59,7 +59,8 @@ def make_body(tmp_path, *, legs_on=True, head_on=False, port_users=lambda: [], l
     cfg = tmp_path / "duck_config.json"
     cfg.write_text(json.dumps({"joints_offsets": offsets or {"head_yaw": 0.0}}))
     clock = Clock()
-    body = HeadBody(limits or Limits(), lambda: bus, cfg, port_users=port_users, clock=clock, mock=True)
+    body = HeadBody(limits or Limits(), lambda: bus, cfg, port_users=port_users, clock=clock, mock=True,
+                    restore_torque=restore_torque)
     return body, bus, clock
 
 
@@ -146,8 +147,25 @@ def test_full_session_never_writes_legs(tmp_path):
     assert body.bus.blocked == 0  # 沒有任何一次嘗試被擋：上層本來就沒去碰腿
 
 
-def test_engage_enables_head_torque_without_jump_and_release_restores(tmp_path):
+def test_release_keeps_head_torque_by_default(tmp_path):
+    """2026-11-29 實機：接手前沒出力，release 恢復成「關」→ 頭往前垂下。預設改成保持出力。"""
     body, bus, clock = make_body(tmp_path, head_on=False)
+    body.engage()
+    body.release()
+    assert all(bus.torque[i] for i in HEAD_IDS)  # 扭力保持，頭停在原地
+    assert bus.torque_calls == [((30, 31, 32, 33), True)]  # 沒有關扭力的呼叫
+    assert not bus.is_open
+
+
+def test_estop_still_relaxes_head_immediately(tmp_path):
+    body, bus, clock = make_body(tmp_path, head_on=False)
+    body.engage()
+    body.estop("test")
+    assert not any(bus.torque[i] for i in HEAD_IDS)
+
+
+def test_engage_enables_head_torque_without_jump_and_release_restores(tmp_path):
+    body, bus, clock = make_body(tmp_path, head_on=False, restore_torque=True)
     actual = body.engage()
     assert actual["head_yaw"] == pytest.approx(math.radians(3.0), abs=0.002)
     assert all(bus.torque[i] for i in HEAD_IDS)
@@ -157,7 +175,7 @@ def test_engage_enables_head_torque_without_jump_and_release_restores(tmp_path):
     assert not any(bus.torque[i] for i in HEAD_IDS)  # 恢復成接手前（沒出力）
     assert not bus.is_open
     # 原本就在出力：接手不改、釋放也不改
-    body, bus, clock = make_body(tmp_path, head_on=True)
+    body, bus, clock = make_body(tmp_path, head_on=True, restore_torque=True)
     body.engage()
     body.release()
     assert bus.torque_calls == [] and all(bus.torque[i] for i in HEAD_IDS)

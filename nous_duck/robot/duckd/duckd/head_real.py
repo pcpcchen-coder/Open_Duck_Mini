@@ -129,7 +129,7 @@ class HeadBody:
         config_path: Path,
         port_users: Callable[[], list[tuple[int, str]]] = lambda: [],
         clock: Callable[[], float] | None = None,
-        restore_torque: bool = True,
+        restore_torque: bool = False,
         mock: bool = False,
         legs: bool = False,
     ):
@@ -216,7 +216,9 @@ class HeadBody:
         return {n: float(self.controller.joints[n].actual) for n in LEG_JOINTS}
 
     def release(self) -> None:
-        """恢復頭部 4 顆接手前的扭力狀態，釋放序列埠。腿的扭力不碰（`--legs` 也一樣：站著時關掉會倒）。"""
+        """釋放序列埠。頭部扭力預設**保持**（2026-11-29：接手前沒出力時，恢復成「關」會讓頭往前垂下）；
+        `restore_torque=True`（`--release-torque restore`）才恢復接手前的扭力狀態。緊急停止不走這裡，由 Controller 立刻放鬆。
+        腿的扭力不碰（`--legs` 也一樣：站著時關掉會倒）。"""
         self.legs_engaged = False
         if not self.engaged:
             return
