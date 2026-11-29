@@ -76,3 +76,18 @@ bash nous_duck/tools/mac_duck_menubar/build.sh && "nous_duck/tools/mac_duck_menu
 2026-11-28，使用者在 H 線說「可以安裝」後執行 `bash nous_duck/tools/mac_duck_menubar/install.sh`：自我測試 44 項通過、建置、裝到 `~/Applications/Nous Duck.app`、`com.nousduck.menubar.plist` 通過 `plutil -lint` 並載入。`install.sh --status`：App 在、LaunchAgent 已載入、選單列圖示在跑，App 看到的狀態和 §3.2 相同（Pi 仍關機）。8791 的 Nous 沒有被重啟（pid 56695 不變）。
 
 使用者親手試（2026-11-28，Pi 仍關機）：使用者回報「正常」。範圍是選單列圖示與狀態、「Nous 設定…」視窗；「鴨子設定…」在 Pi 關機時是灰的，**實際打開 Pi 的設定頁、區網權限提示、圖示變實心還沒試**（等 Pi 開機）。
+
+## 6. 補驗：Pi 開機、鴨子連上時（2026-11-29）
+
+整合線請 H 線盤點時補做，用不打擾使用者的方式（不點選單、不在頁面上存任何設定、不重啟 8791 與通道）：
+
+1. **安裝的版本和 repo 一致**：從 `origin/v2`（`d35ed0b`）用 `git archive` 取出 `tools/mac_duck_menubar/` 另外建置一次，和 `~/Applications/Nous Duck.app` 裡的執行檔與 `Info.plist` 用 `cmp` 比對：**位元組完全相同**。合併後沒有再改過 App。
+2. **狀態**（`install.sh --status`）：七行全部是綠燈——Nous（8791）在跑（pid 56695，和 11-28 相同，沒被重啟）、AI 引擎 ChatGPT、ChatGPT 已登入、即時語音可用、**鴨子：已連線**（不是 mock）、**通道：連著**、**鴨子設定頁：連得到（duck-pi4.local）**。照程式的判斷，鴨子已連線時圖示是實心（`bird.fill`）；選單列本身沒有截圖。
+3. **「鴨子設定…」視窗**：用安裝好的 App 執行 `--open duck --snapshot <png>`（另開一個行程，存完畫面就結束）。視窗載入 Pi 的設定頁：標題「鴨子設定　已連上 duck-pi4・v0.1.0」、八個分頁（功能開關、語音與聲音、聽聲轉頭門檻、頭部動作、眼睛、隱私、機體量測值、系統狀態），「功能開關」各項顯示目前值、預設值、生效狀態（例如「已生效」）。視窗副標是空的（沒有走到離線頁）。`curl http://duck-pi4.local:8081/healthz` 回 200，0.04 秒。截圖只存在本機暫存區，沒有放進 repo。
+
+仍然沒有驗證的：
+
+- 在這個視窗裡**存設定**（會改到鴨子的設定，沒有做）。設定頁的寫入要求 `Origin` 是頁面自己；WebView 開的是頁面本身，照理會通過，但沒有實際存過。
+- macOS 的「允許尋找區域網路上的裝置」提示：這次直接載入成功，看不出是使用者之前已經允許、還是這台 Mac 沒有問。
+- 選單列圖示變實心：只有程式判斷，沒有人眼確認。
+
