@@ -17,7 +17,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-from .limits import HEAD_JOINTS, Limits
+from .limits import HEAD_JOINTS, Limits, rest_range
 
 
 @dataclass
@@ -221,6 +221,20 @@ class SafetyArbiter:
         self.head_source = "stream"
         self.head_deadline = math.inf
         return True, clamped
+
+    def rest_goal(self, targets: dict[str, float], speed: float) -> bool:
+        """放到休息姿勢（ADR-0014 §G）：只有這裡可以超出一般的頭部範圍（脖子到 REST_NECK_MIN），不受接手視窗限制。
+        一樣要緊急停止、跌倒時不動；速度用給的（比上限慢）。"""
+        if not self.head_enabled or self.estop_reason or self.fallen:
+            return False
+        rng = rest_range(self.limits.head_range)
+        for n, v in targets.items():
+            if n in HEAD_JOINTS:
+                self.head_goal[n] = _clip(float(v), *rng[n])
+                self.head_speed[n] = min(speed, self.limits.head_max_speed)
+        self.head_source = "local"
+        self.head_deadline = math.inf
+        return True
 
     def local_head_goal(self, targets: dict[str, float], speed: float | None = None) -> bool:
         """本機操作（例如釋放前回到接手時的位置）：不需要租約，但緊急停止、跌倒時不動；一樣夾限、限速。

@@ -54,6 +54,23 @@ ROBOT_XML_MARGIN_RAD = math.radians(2.0)  # 跟舵機控制台一樣往內縮 2�
 HEAD_YAW_MAX = math.radians(45.0)
 
 
+#: 休息姿勢（ADR-0014 §G）：2026-11-29 晚上使用者在實機上找的——頭部扭力關掉、用手把頭放下去，
+#: 頭垂到機構上自然靠住、沒拉到眼睛線束、兩片螢幕都亮著（使用者原話「頭很穩 可以卡住沒拉到線 眼睛都亮著」）。
+#: 唯讀讀到（原始角度減 duck_config 的偏移）：neck_pitch −63.5°、head_pitch −0.2°、head_yaw 0.1°、head_roll 0.0°。
+#: 比一般的頭部範圍（neck_pitch 下限 −18°，robot.xml −20°）低很多：只有「放到休息姿勢」可以超出，見 REST_RANGE。
+REST_POSE_DEFAULT: dict[str, float] = {"neck_pitch": math.radians(-63.5), "head_pitch": 0.0, "head_yaw": 0.0, "head_roll": 0.0}
+#: 放到休息姿勢時允許的脖子下限（實機休息位置再多 2.5°）。其他軸照一般範圍。
+REST_NECK_MIN = math.radians(-66.0)
+
+
+def rest_range(head_range: dict[str, tuple[float, float]]) -> dict[str, tuple[float, float]]:
+    """只給「放到休息姿勢」與舵機控制台核心（第二道夾限）用：脖子下限放到 REST_NECK_MIN。"""
+    out = dict(head_range)
+    lo, hi = out["neck_pitch"]
+    out["neck_pitch"] = (min(lo, REST_NECK_MIN), hi)
+    return out
+
+
 def default_head_range() -> dict[str, tuple[float, float]]:
     """ADR-0009 §2.5（head_yaw 換成 HEAD_YAW_MAX）與（robot.xml 內縮 2°）的交集。"""
     out = {}

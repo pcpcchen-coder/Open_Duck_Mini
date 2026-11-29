@@ -26,7 +26,7 @@ from .arbiter import Decision, SafetyArbiter
 from .body import BodyReading, EngageError
 from .gestures import GestureLibrary, GesturePlayer
 from .moves import MoveCompileError, compile_move
-from .limits import HEAD_JOINTS
+from .limits import HEAD_JOINTS, REST_POSE_DEFAULT
 from .posture import PostureMotion
 from .presence import CONVERSATION_STATES, EXPRESSION, PresenceState, head_target
 from .protocol import PROTOCOL_VERSION, Protocol
@@ -130,8 +130,8 @@ class Duckd:
         self._home: dict[str, float] | None = None
         self._release_target: dict[str, float] | None = None
         self._release_relax = False
-        #: 休息姿勢（rad；--rest-pose）。None＝還沒在實機找到：退回接手時的位置
-        self.rest_pose: dict[str, float] | None = None
+        #: 休息姿勢（rad；--rest-pose 可以改）。預設是 2026-11-29 實機找的（limits.REST_POSE_DEFAULT）；None＝退回接手時的位置
+        self.rest_pose: dict[str, float] | None = dict(REST_POSE_DEFAULT) if not body.mock else None
         self.park_idle_s = PARK_IDLE_S
         self.parked_since: float | None = None
         #: 保持扭力時誰在監看（status 的 hold_watch）：
@@ -748,7 +748,10 @@ class Duckd:
                 self.hold_watch.update(state="resting", reason=why, since=round(now, 2))
                 log.info("頭部放到休息姿勢後放鬆（%s）%s", why or "—", "" if self.rest_pose else "；還沒設休息姿勢，用接手時的位置")
             if self._release_target:
-                self.arbiter.local_head_goal(self._release_target, speed=REST_SPEED if relax else None)
+                if relax:
+                    self.arbiter.rest_goal(self._release_target, REST_SPEED)
+                else:
+                    self.arbiter.local_head_goal(self._release_target)
             return True
 
     def _finish_release(self, now: float) -> None:

@@ -112,3 +112,23 @@ def test_rest_from_active_control():
     h.run(10.0)
     assert not body.engaged and body.relaxed
     assert body.head["head_pitch"] == pytest.approx(D(-15), abs=0.03)
+
+
+def test_rest_may_go_below_normal_neck_limit_but_nothing_else_can():
+    """休息姿勢（實機 −63.5°）在一般範圍（−18°）之外：只有 rest 可以到。"""
+    from duckd.limits import REST_POSE_DEFAULT
+    body = MockBody()
+    h = make_harness(body=body)
+    assert h.cmd("look", {"neck_pitch": D(-60)})["clamped"] is True  # 一般指令照舊夾在範圍內
+    h.core.rest_pose = dict(REST_POSE_DEFAULT)
+    h.core.rest(h.t, "test")
+    h.run(12.0)
+    assert not body.engaged and body.relaxed
+    assert body.head["neck_pitch"] == pytest.approx(D(-63.5), abs=0.03)
+
+
+def test_controller_second_limit_allows_rest_pose():
+    from duckd.head_real import head_joint_infos
+    from duckd.limits import Limits
+    neck = next(j for j in head_joint_infos(Limits()) if j.name == "neck_pitch")
+    assert neck.lo <= D(-63.5) and Limits().head_range["neck_pitch"][0] > D(-20)

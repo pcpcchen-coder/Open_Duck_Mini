@@ -31,6 +31,7 @@ from .limits import (
     ROBOT_XML_LEG_RANGE,
     ROBOT_XML_MARGIN_RAD,
     TEMP_REFUSE_C,
+    rest_range,
     VOLT_REFUSE_V,
     Limits,
 )
@@ -106,7 +107,10 @@ class HeadOnlyBus:
 
 
 def head_joint_infos(limits: Limits) -> list[JointInfo]:
-    return [JointInfo(n, HEAD_SERVO_IDS[n], ZH[n], "head", *limits.head_range[n]) for n in HEAD_JOINTS]
+    # 第二道夾限用 rest_range：脖子要能慢慢放到休息姿勢（−63.5°），從休息姿勢接手時也不會被一下子拉回 −18°。
+    # 一般動作的範圍由仲裁器管（第一道），沒有放寬。
+    rng = rest_range(limits.head_range)
+    return [JointInfo(n, HEAD_SERVO_IDS[n], ZH[n], "head", *rng[n]) for n in HEAD_JOINTS]
 
 
 def leg_joint_infos() -> list[JointInfo]:
