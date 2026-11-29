@@ -70,6 +70,17 @@ def decode_target(data: bytes) -> dict[str, Any]:
     return msg
 
 
+def encode_status(source: str, ok: bool, mock: bool, detail: str = "") -> bytes:
+    """來源狀態（duckd `percept.parse_status` 的格式）：`{"v":1,"kind":"status","source":"face","ok":…,"mock":…,"detail":"…"}`。
+
+    感知每秒送一次，讓 duckd 知道鏡頭開著、壞了還是關了；`detail` 最多 80 字。
+    """
+    if source not in KINDS:
+        raise ValueError(f"source 必須是 {KINDS}")
+    return json.dumps({"v": PROTOCOL_VERSION, "kind": "status", "source": source, "ok": bool(ok), "mock": bool(mock), "detail": detail[:80]},
+                      ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
 class UdpTargetSender:
     def __init__(self, host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> None:
         if not ipaddress.ip_address(host).is_loopback:
@@ -88,6 +99,14 @@ class UdpTargetSender:
             self.errors += 1
             return False
         self.sent += 1
+        return True
+
+    def send_status(self, source: str, ok: bool, mock: bool, detail: str = "") -> bool:
+        try:
+            self._sock.sendto(encode_status(source, ok, mock, detail), self.addr)
+        except OSError:
+            self.errors += 1
+            return False
         return True
 
     def close(self) -> None:
