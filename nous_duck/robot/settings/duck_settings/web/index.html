@@ -91,6 +91,18 @@ ul.plain { margin: 6px 0 0; padding-left: 18px; font-size: 14px; color: var(--mu
 code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .92em; background: var(--chip); padding: 1px 5px; border-radius: 5px; word-break: break-all; }
 .confirm { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; }
 .confirm input { width: 22px; height: 22px; margin-top: 1px; accent-color: var(--accent); flex: none; }
+.mv-phrases { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.mv-steps { margin: 8px 0 0; padding-left: 20px; font-size: 14px; color: var(--muted); }
+.edit-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+.edit-row > label.f { min-width: 72px; color: var(--muted); font-size: 14px; }
+input[type=text] { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; min-height: 42px; flex: 1 1 160px; min-width: 0; }
+.step { border: 1px solid var(--line); border-radius: 12px; padding: 10px; margin-top: 10px; }
+.step .axis { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+.step .axis > label { flex: 1 1 100%; font-size: 14px; display: flex; gap: 6px; align-items: center; }
+.step .axis input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--accent); }
+.try { margin-top: 10px; font-size: 14px; }
+.try .note { color: var(--muted); font-size: 13px; }
+.errlist { color: var(--bad); font-size: 14px; margin: 8px 0 0; padding-left: 18px; font-weight: 600; }
 @media (max-width: 480px) { body { font-size: 15.5px; } .card { padding: 12px; } input[type=number] { width: 108px; } }
 </style>
 </head>
@@ -107,6 +119,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .
 const $ = (id) => document.getElementById(id);
 const token = (location.hash.match(/[#&]t=([^&]+)/) || [])[1] || "";
 let state = null, dirty = {}, errors = {}, expressions = null, confirmCal = false, lastRev = "", saving = false, stale = false, needsRender = false;
+let moveDrafts = {}, moveErrors = {}, tries = {}, moveBusy = false;  // 語音動作：編輯中的草稿（key＝id，新的是 "__new__"）、錯誤、試播狀態
 
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
@@ -289,8 +302,13 @@ function sysBody() {
   frag.append(h("div", { class: "card" }, h("div", { class: "label" }, "最近的變更"), !ch.length ? h("div", { class: "desc" }, "還沒有變更紀錄。") :
     h("table", {}, h("tbody", {}, ch.map((c) => h("tr", {}, h("th", {}, new Date(c.at * 1000).toLocaleString("zh-TW", { hour12: false })),
       h("td", {}, ({ web: "設定頁", local_cli: "本機指令", duck_link: "Nous" })[c.source] || c.source, c.from ? " " + c.from : "", c.note ? "（" + c.note + "）" : "", "：",
-        Object.entries(c.changes).map(([k, v]) => k + " " + JSON.stringify(v.from) + " → " + JSON.stringify(v.to)).join("；"))))))));
+        Object.entries(c.changes).map(([k, v]) => changeText(k, v)).join("；"))))))));
   return frag;
+}
+function changeText(k, v) {
+  if (!k.startsWith("moves.")) return k + " " + JSON.stringify(v.from) + " → " + JSON.stringify(v.to);
+  const id = k.slice(6), name = ((v.to || v.from) || {}).label || id;
+  return "語音動作「" + name + "」（" + id + "）" + (v.from == null ? "新增" : v.to == null ? "刪除" : "修改");
 }
 function render() {
   const y = window.scrollY;
@@ -298,13 +316,14 @@ function render() {
   (state.alerts || []).forEach((a) => main.append(h("div", { class: "banner bad", role: "alert" }, h("div", { class: "label" }, a.label), a.text)));
   if (stale) main.append(h("div", { class: "banner warn" }, "設定被別的地方改過了（另一支手機，或本機指令）。你還沒儲存的修改是照舊的值做的。 ", h("button", { class: "small", onclick: () => { dirty = {}; errors = {}; stale = false; render(); refreshSavebar(); } }, "放棄我的修改並重新載入")));
   state.sections.forEach((sec) => main.append(sectionEl(sec)));
+  main.append(movesEl());
   main.append(systemEl());
   const nav = $("nav"); nav.textContent = "";
-  state.sections.concat([{ id: "system", label: "系統狀態" }]).forEach((s) => nav.append(h("a", { href: "#sec-" + s.id, onclick: (ev) => { ev.preventDefault(); document.getElementById("sec-" + s.id).scrollIntoView(); } }, s.label)));
+  state.sections.concat([{ id: "moves", label: "語音動作" }, { id: "system", label: "系統狀態" }]).forEach((s) => nav.append(h("a", { href: "#sec-" + s.id, onclick: (ev) => { ev.preventDefault(); document.getElementById("sec-" + s.id).scrollIntoView(); } }, s.label)));
   window.scrollTo(0, y);
 }
 function mergeState(next) {
-  const rev = JSON.stringify(next.revision);
+  const rev = JSON.stringify([next.revision, next.moves && next.moves.revision]);
   const changed = rev !== lastRev;
   state = next; lastRev = rev;
   if (changed && Object.keys(dirty).length) stale = true;
@@ -320,6 +339,7 @@ async function load(full) {
     if (full || !$("sysbody") || (needsRender && !active)) { needsRender = false; render(); }
     else {  // 沒有新版本：只更新生效狀態與系統狀態，不動正在編輯的欄位
       next.settings.forEach((s) => { const c = document.querySelector('[data-effect="' + s.key + '"]'); if (c) c.replaceWith(effectChip(s)); });
+      const mh = $("moves-head"); if (mh) mh.replaceWith(movesHead());
       const body = $("sysbody"); body.textContent = ""; body.append(sysBody());
     }
   } catch (e) {
@@ -346,9 +366,11 @@ async function save() {
   const tightening = state.settings.filter((s) => s.key in dirty && s.privacy && s.tighten.indexOf(dirty[s.key]) > s.tighten.indexOf(s.value));
   if (tightening.length && !confirm("要收緊這些隱私設定嗎？\n\n" + tightening.map((s) => "・" + s.label + " → " + fmt(s, dirty[s.key])).join("\n") + "\n\n收緊之後，這一頁不能再放寬，要登入鴨子本機才能改回來。")) return;
   saving = true; refreshSavebar();
+  const sent = { ...dirty };  // 送出的這一份；儲存途中又改的值不能被清掉
   try {
-    const r = await api("/api/save", { changes: dirty, base_revision: state.revision, confirm_measurements: confirmCal });
-    dirty = {}; errors = {}; stale = false;
+    const r = await api("/api/save", { changes: sent, base_revision: state.revision, confirm_measurements: confirmCal });
+    for (const [k, v] of Object.entries(sent)) if (k in dirty && dirty[k] === v) { delete dirty[k]; delete errors[k]; }
+    stale = false;
     await load(true);
     const n = Object.keys(r.changed).length;
     const restart = state.settings.filter((s) => s.key in r.changed && s.apply === "restart").map((s) => s.consumer);
@@ -379,9 +401,258 @@ async function previewOnDuck(e) {
   try { const r = await api("/api/preview_expression", { name: e.id }); toast("duckd 已顯示「" + e.name + "」" + r.seconds + " 秒（" + (r.panel === "virtual_png" ? "虛擬面板，不是實體螢幕" : r.panel) + "）。"); }
   catch (err) { toast("不能預覽：" + (err.error || "原因不明"), true); }
 }
+// ---------------------------------------------------------------- 語音動作（moves.json）
+const KIND_LABEL = { pose: "頭擺到一個姿態", gesture: "播動作庫的動作", home: "回正" };
+const GESTURE_LABEL = { nod: "點頭", shake: "搖頭", tilt: "歪頭", look_around: "環顧" };
+const phraseKey = (s) => String(s).normalize("NFKC").replace(/\s+/g, "").toLowerCase();
+const M = () => state.moves;
+const clone = (o) => JSON.parse(JSON.stringify(o));
+function stepText(st) {
+  if (st.kind === "gesture") return "播「" + (GESTURE_LABEL[st.name] || st.name) + "」";
+  if (st.kind === "home") return "回正（" + st.duration_s + " 秒）";
+  const ax = M().axes.filter((a) => a.field in st).map((a) => a.label.replace(/（.*）/, "") + " " + st[a.field] + "°");
+  return ax.join("、") + "（到位 " + st.duration_s + " 秒、停 " + st.hold_s + " 秒）";
+}
+function movesHead() {
+  const m = M();
+  const el = h("div", { id: "moves-head" });
+  const lim = m.head_limits_deg;
+  if (!lim || !m.gestures) el.append(h("div", { class: "banner warn" }, "duckd 沒有回報頭部上限與動作庫（沒在跑，或還是舊版程式），現在只能看，不能儲存或試播：角度範圍一定要用 duckd 自己的上限檢查。"));
+  else el.append(h("div", { class: "sec-desc" }, "角度範圍取自 duckd 回報的頭部上限：" + m.axes.filter((a) => lim[a.joint]).map((a) => a.label + " " + lim[a.joint][0] + "～" + lim[a.joint][1] + "°").join("；") + "。超出範圍不能存，也不會被偷偷改小。"));
+  const chip = !m.duckd_reports_moves ? h("span", { class: "chip off" }, "duckd 沒有回報有讀這張表（沒在跑或還是舊版）")
+    : m.duckd_revision === m.revision ? h("span", { class: "chip ok" }, "duckd 已讀到這一版（第 " + m.revision + " 版）")
+    : h("span", { class: "chip warn" }, "等 duckd 讀到第 " + m.revision + " 版（它回報的是第 " + m.duckd_revision + " 版）");
+  el.append(h("div", { class: "meta" }, chip, h("span", { class: "chip" }, "共 " + m.list.length + " 筆、啟用 " + m.list.filter((x) => x.enabled).length + " 筆")));
+  const probs = (m.problems || []).concat(m.duckd_problems || []);
+  if (probs.length) el.append(h("div", { class: "banner bad" }, h("div", { class: "label" }, "對應表有問題"), h("ul", { class: "plain" }, probs.map((p) => h("li", {}, p)))));
+  return el;
+}
+function movesEl() {
+  const el = h("section", { id: "sec-moves" });
+  el.append(h("div", { class: "sec-head" }, h("h2", {}, "語音動作"),
+    h("span", {}, h("button", { class: "small", disabled: !M().has_previous, onclick: movesRestore }, "還原上一版"), " ",
+      h("button", { class: "small primary", id: "move-add", disabled: "__new__" in moveDrafts, onclick: () => { moveDrafts.__new__ = { id: "", label: "", phrases: [""], enabled: true, steps: [{ kind: "home", duration_s: 0.8 }] }; render(); focusDraft("__new__"); } }, "新增一筆"))));
+  el.append(h("div", { class: "sec-desc" }, "在對話中對鴨子說這些話，鴨子就做對應的動作（要 Nous 那邊也接好；Nous 只拿到名稱和說法，角度留在鴨子上）。同一句話不能對應兩個動作。內建的 8 筆不能刪，只能停用。"));
+  el.append(movesHead());
+  if ("__new__" in moveDrafts) el.append(moveCard("__new__"));
+  M().list.forEach((m) => el.append(moveCard(m.id)));
+  return el;
+}
+function focusDraft(key) { const c = document.getElementById("move-" + key); if (c) { c.scrollIntoView({ block: "center" }); const i = c.querySelector("input[type=text]"); if (i) i.focus(); } }
+function refreshMove(key) { const old = document.getElementById("move-" + key); if (old) old.replaceWith(moveCard(key)); }
+function moveCard(key) {
+  const saved = M().list.find((m) => m.id === key);
+  const draft = moveDrafts[key];
+  const el = h("div", { class: "card" + (draft ? " dirty" : "") + (saved && !saved.enabled ? " blocked" : ""), id: "move-" + key, "data-move": key });
+  if (draft) { el.append(moveEditor(key, draft, saved)); return el; }
+  const m = saved;
+  const canEdit = !!(M().head_limits_deg && M().gestures);
+  el.append(h("div", { class: "row" }, h("div", {}, h("div", { class: "label" }, m.label, " ", h("code", {}, m.id)),
+    h("div", { class: "mv-phrases" }, m.phrases.map((p) => h("span", { class: "chip" }, "「" + p + "」")))),
+    h("label", { class: "switch", title: "啟用" }, h("input", { type: "checkbox", role: "switch", "aria-label": "啟用 " + m.label, checked: m.enabled, disabled: moveBusy || !canEdit, onchange: (ev) => moveEnable(m, ev.target.checked) }), h("span"))));
+  el.append(h("ol", { class: "mv-steps" }, m.steps.map((s) => h("li", {}, stepText(s)))));
+  const meta = h("div", { class: "meta" }, h("span", { class: "chip" }, m.builtin ? "內建" : "自訂"), h("span", { class: "chip " + (m.enabled ? "ok" : "off") }, m.enabled ? "啟用" : "停用"));
+  if (m.placeholder) meta.append(h("span", { class: "chip warn long" }, "角度是預設的佔位值，還沒調"));
+  meta.append(h("button", { class: "link", onclick: () => { moveDrafts[key] = clone({ id: m.id, label: m.label, phrases: m.phrases, enabled: m.enabled, steps: m.steps }); delete moveErrors[key]; refreshMove(key); focusDraft(key); } }, "編輯"));
+  if (!m.builtin) meta.append(h("button", { class: "link", onclick: () => moveDelete(m) }, "刪除"));
+  el.append(meta);
+  el.append(tryEl(key, { id: m.id }, "試播"));
+  if (moveErrors[key]) el.append(errList(moveErrors[key]));
+  return el;
+}
+function errList(list) { return h("ul", { class: "errlist", role: "alert" }, list.map((e) => h("li", {}, e))); }
+function moveEditor(key, d, saved) {
+  const R = M().rules, isNew = key === "__new__";
+  const frag = document.createDocumentFragment();
+  frag.append(h("div", { class: "label" }, isNew ? "新增一筆語音動作" : "編輯「" + saved.label + "」", saved && saved.builtin ? "（內建：代號不能改）" : ""));
+  frag.append(h("div", { class: "edit-row" }, h("label", { class: "f" }, "名稱"),
+    h("input", { type: "text", "aria-label": "名稱", maxlength: R.label_max + 5, value: d.label, placeholder: "例如：打招呼", oninput: (ev) => { d.label = ev.target.value; } })));
+  if (isNew) frag.append(h("div", { class: "edit-row" }, h("label", { class: "f" }, "代號"),
+    h("input", { type: "text", "aria-label": "代號", value: d.id, placeholder: "小寫英文、數字、底線，例如 wave_hi", autocapitalize: "off", autocomplete: "off", spellcheck: "false", oninput: (ev) => { d.id = ev.target.value; } })));
+  frag.append(h("div", { class: "edit-row" }, h("label", { class: "f" }, "說法"), h("span", { class: "unit" }, "1～" + R.phrases_max + " 句，每句 1～" + R.phrase_max_chars + " 字")));
+  d.phrases.forEach((p, i) => frag.append(h("div", { class: "edit-row" },
+    h("input", { type: "text", "aria-label": "說法 " + (i + 1), value: p, maxlength: R.phrase_max_chars + 10, oninput: (ev) => { d.phrases[i] = ev.target.value; } }),
+    h("button", { class: "small", disabled: d.phrases.length <= 1, onclick: () => { d.phrases.splice(i, 1); refreshMove(key); } }, "刪掉這句"))));
+  frag.append(h("div", { class: "edit-row" }, h("button", { class: "small", disabled: d.phrases.length >= R.phrases_max, onclick: () => { d.phrases.push(""); refreshMove(key); focusLast(key); } }, "加一句")));
+  frag.append(h("div", { class: "edit-row" }, h("label", { class: "f" }, "步驟"), h("span", { class: "unit" }, "1～" + R.steps_max + " 步，照順序做")));
+  d.steps.forEach((st, i) => frag.append(stepEditor(key, d, st, i)));
+  frag.append(h("div", { class: "edit-row" }, h("button", { class: "small", disabled: d.steps.length >= R.steps_max, onclick: () => { d.steps.push({ kind: "home", duration_s: 0.8 }); refreshMove(key); } }, "加一步")));
+  if (moveErrors[key]) frag.append(errList(moveErrors[key]));
+  frag.append(h("div", { class: "edit-row" }, h("button", { class: "primary", disabled: moveBusy, onclick: () => moveSave(key) }, "儲存這一筆"),
+    h("button", { onclick: () => { delete moveDrafts[key]; delete moveErrors[key]; delete tries[key]; if (isNew) render(); else refreshMove(key); } }, "取消")));
+  frag.append(tryEl(key, null, "試播這個版本（還沒存）"));
+  return frag;
+}
+function focusLast(key) { const c = document.getElementById("move-" + key); const ins = c ? c.querySelectorAll('input[aria-label^="說法"]') : []; if (ins.length) ins[ins.length - 1].focus(); }
+function numInput(label, value, min, max, step, onset, unit) {
+  return [h("input", { type: "number", inputmode: "decimal", "aria-label": label, value, min, max, step, onchange: (ev) => onset(ev.target.value) }), unit ? h("span", { class: "unit" }, unit) : null];
+}
+function stepEditor(key, d, st, i) {
+  const m = M(), R = m.rules;
+  const box = h("div", { class: "step", "data-step": i });
+  const kinds = h("select", { "aria-label": "第 " + (i + 1) + " 步的種類", onchange: (ev) => {
+    const k = ev.target.value;
+    d.steps[i] = k === "pose" ? { kind: "pose", duration_s: 0.8, hold_s: 1.0 } : k === "gesture" ? { kind: "gesture", name: (m.gestures || ["nod"])[0] } : { kind: "home", duration_s: 0.8 };
+    refreshMove(key);
+  } }, Object.entries(KIND_LABEL).map(([v, l]) => h("option", { value: v, selected: st.kind === v }, l)));
+  box.append(h("div", { class: "edit-row" }, h("span", { class: "label" }, "第 " + (i + 1) + " 步"), kinds,
+    h("button", { class: "small", disabled: i === 0, onclick: () => { d.steps.splice(i - 1, 0, d.steps.splice(i, 1)[0]); refreshMove(key); } }, "上移"),
+    h("button", { class: "small", disabled: d.steps.length <= 1, onclick: () => { d.steps.splice(i, 1); refreshMove(key); } }, "刪掉這步")));
+  const toNum = (v) => (v === "" ? v : Number(v));
+  if (st.kind === "gesture") {
+    const names = m.gestures || [st.name];
+    box.append(h("div", { class: "edit-row" }, h("label", { class: "f" }, "動作"), h("select", { "aria-label": "動作庫的動作", disabled: !m.gestures, onchange: (ev) => { st.name = ev.target.value; } },
+      names.map((n) => h("option", { value: n, selected: n === st.name }, (GESTURE_LABEL[n] || n) + "（" + n + "）")))));
+    return box;
+  }
+  box.append(h("div", { class: "edit-row" }, h("label", { class: "f" }, "到位時間"), numInput("第 " + (i + 1) + " 步的到位時間", st.duration_s, R.duration_s[0], R.duration_s[1], 0.1, (v) => { st.duration_s = toNum(v); }, "秒")));
+  if (st.kind === "home") return box;
+  box.append(h("div", { class: "edit-row" }, h("label", { class: "f" }, "停留"), numInput("第 " + (i + 1) + " 步的停留時間", st.hold_s, R.hold_s[0], R.hold_s[1], 0.1, (v) => { st.hold_s = toNum(v); }, "秒")));
+  const lim = m.head_limits_deg;
+  m.axes.forEach((a) => {
+    const on = a.field in st, rng = lim && lim[a.joint];
+    const row = h("div", { class: "axis", "data-axis": a.field });
+    row.append(h("label", {}, h("input", { type: "checkbox", "aria-label": "動" + a.label, checked: on, disabled: !rng, onchange: (ev) => { if (ev.target.checked) st[a.field] = 0; else delete st[a.field]; refreshMove(key); } }),
+      a.label + (rng ? "（" + rng[0] + "～" + rng[1] + "°）" : "（duckd 沒有回報上限）")));
+    if (on && rng) {
+      const num = h("input", { type: "number", inputmode: "decimal", "aria-label": a.label + " 角度", value: st[a.field], step: 1 });
+      const range = h("input", { type: "range", "aria-hidden": "true", tabindex: "-1", min: rng[0], max: rng[1], step: 0.5, value: st[a.field] });
+      range.addEventListener("input", () => { num.value = range.value; st[a.field] = Number(range.value); });
+      num.addEventListener("change", () => { st[a.field] = toNum(num.value); if (Number.isFinite(Number(num.value))) range.value = num.value; });
+      row.append(range, num, h("span", { class: "unit" }, "°"));
+    }
+    box.append(row);
+  });
+  return box;
+}
+function checkDraft(key, d) {  // 和鴨子上的規則一樣先檢查一次；鴨子儲存時會再檢查（以鴨子的為準）
+  const m = M(), R = m.rules, out = [];
+  const id = key === "__new__" ? d.id.trim() : key;
+  if (key === "__new__") {
+    if (!new RegExp(R.id_pattern).test(id)) out.push("代號只能用小寫英文、數字、底線，1～48 字");
+    else if (m.list.some((x) => x.id === id)) out.push("代號「" + id + "」已經有一筆了（「" + m.list.find((x) => x.id === id).label + "」）");
+    else if ((m.gestures || []).includes(id)) out.push("代號「" + id + "」和動作庫的動作同名，換一個");
+  }
+  const label = d.label.trim();
+  if (!label || label.length > R.label_max) out.push("名稱要 1～" + R.label_max + " 字");
+  const seen = {};
+  d.phrases.forEach((p, i) => {
+    const t = p.trim();
+    if (!t || t.length > R.phrase_max_chars) { out.push("第 " + (i + 1) + " 句說法要 1～" + R.phrase_max_chars + " 字"); return; }
+    const k = phraseKey(t);
+    if (k in seen) { out.push("「" + t + "」在這一筆裡重複了"); return; }
+    seen[k] = 1;
+    const owner = m.list.find((x) => x.id !== id && x.phrases.some((q) => phraseKey(q) === k));
+    if (owner) out.push("「" + t + "」已經是「" + owner.label + "」（" + owner.id + "）的說法，同一句不能對應兩個動作");
+  });
+  d.steps.forEach((st, i) => {
+    const n = "第 " + (i + 1) + " 步";
+    if (st.kind !== "gesture" && !(Number.isFinite(st.duration_s) && st.duration_s >= R.duration_s[0] && st.duration_s <= R.duration_s[1])) out.push(n + "：到位時間要在 " + R.duration_s[0] + "～" + R.duration_s[1] + " 秒");
+    if (st.kind !== "pose") return;
+    if (!(Number.isFinite(st.hold_s) && st.hold_s >= R.hold_s[0] && st.hold_s <= R.hold_s[1])) out.push(n + "：停留時間要在 " + R.hold_s[0] + "～" + R.hold_s[1] + " 秒");
+    const axes = m.axes.filter((a) => a.field in st);
+    if (!axes.length) out.push(n + "：至少勾一軸角度");
+    axes.forEach((a) => {
+      const rng = (m.head_limits_deg || {})[a.joint], v = st[a.field];
+      if (!rng) out.push(n + "：duckd 沒有回報" + a.label + "的上限，不能存");
+      else if (!Number.isFinite(v)) out.push(n + "：" + a.label + "要是數字");
+      else if (v < rng[0] || v > rng[1]) out.push(n + "：" + a.label + " " + v + "° 超出範圍（" + rng[0] + "～" + rng[1] + "°），不能存");
+    });
+  });
+  return { id, out, move: { id, label, phrases: d.phrases.map((p) => p.trim()), enabled: d.enabled, steps: d.steps } };
+}
+async function moveSave(key) {
+  const d = moveDrafts[key], c = checkDraft(key, d);
+  if (c.out.length) { moveErrors[key] = c.out; refreshMove(key); toast("沒有儲存：" + c.out[0], true); return; }
+  moveBusy = true;
+  try {
+    const r = await api("/api/moves_save", { move: c.move, base_revision: M().revision });
+    moveBusy = false;
+    delete moveDrafts[key]; delete moveErrors[key]; delete tries[key];
+    await load(true);
+    toast(r.added.length ? "已新增「" + c.move.label + "」。" : r.changed.length ? "已儲存「" + c.move.label + "」。" : "沒有改變，沒有東西要存。");
+    if (r.added.length) focusDraft(c.id);
+  } catch (e) {
+    moveErrors[key] = Object.values(e.errors || {}).length ? Object.values(e.errors) : [e.error || "原因不明"];
+    if (e.code === "conflict") moveErrors[key] = [e.error + "（你的修改還在，重新載入後再存一次）"];
+    moveBusy = false;
+    refreshMove(key); toast("沒有儲存：" + moveErrors[key][0], true);
+  }
+  moveBusy = false;
+}
+async function moveEnable(m, on) {
+  moveBusy = true;
+  try { await api("/api/moves_enable", { id: m.id, enabled: on, base_revision: M().revision }); moveBusy = false; await load(true); toast((on ? "已啟用" : "已停用") + "「" + m.label + "」。"); }
+  catch (e) { moveErrors[m.id] = Object.values(e.errors || {}).length ? Object.values(e.errors) : [e.error || "原因不明"]; moveBusy = false; await load(true); toast("沒有改：" + moveErrors[m.id][0], true); }
+  moveBusy = false;
+}
+async function moveDelete(m) {
+  if (!confirm("刪除語音動作「" + m.label + "」嗎？（可以用「還原上一版」救回來）")) return;
+  try { await api("/api/moves_delete", { id: m.id, base_revision: M().revision }); await load(true); toast("已刪除「" + m.label + "」。"); }
+  catch (e) { toast("沒有刪除：" + (e.error || "原因不明"), true); }
+}
+async function movesRestore() {
+  if (!confirm("把語音動作還原成上一版嗎？")) return;
+  try { await api("/api/moves_restore_previous", {}); moveDrafts = {}; moveErrors = {}; await load(true); toast("已還原語音動作。"); }
+  catch (e) { toast("沒有還原：" + (Object.values(e.errors || {})[0] || e.error || "原因不明"), true); }
+}
+// 試播：頭會動。duckd 決定能不能接手；失敗就照實顯示原因，不顯示成功。
+const TRY_WORD = { engaging: "duckd 正在接手頭部…", playing: "播放中", releasing: "播完了，正在放開頭部…", done: "播完了", aborted: "中止了" };
+function tryEl(key, body, label) {
+  const m = M(), t = tries[key];
+  const can = !!(m.head_limits_deg && m.gestures) && !(t && t.running);
+  const wrap = h("div", { class: "try", "data-try": key });
+  wrap.append(h("div", { class: "edit-row" }, h("button", { class: "small", disabled: !can, onclick: () => startTry(key, body) }, label),
+    t && t.running ? h("button", { class: "small", onclick: stopTry }, "停止") : null));
+  wrap.append(h("div", { class: "note" }, "按了鴨子的頭會動。頭沒出力時 duckd 會短暫接手，播完約 1 秒後放開；控制台占著匯流排、緊急停止、過熱或低電壓時不會動，會照實說原因。"));
+  if (t) {
+    if (t.error) wrap.append(h("div", { class: "err", role: "alert" }, t.error));
+    else wrap.append(h("div", { class: "meta" }, h("span", { class: "chip status " + (t.state === "done" ? "ok" : t.state === "aborted" || t.unknown ? "bad" : "warn") },
+      t.unknown ? "沒有收到播完的回報，不知道有沒有播完" : (TRY_WORD[t.state] || "送出中…") + (t.state === "playing" && t.step != null ? "（第 " + (t.step + 1) + " 步）" : "") + (t.reason ? "：" + t.reason : "")),
+      t.engaged_temporarily ? h("span", { class: "chip" }, "頭原本沒出力，duckd 暫時接手，播完會放開") : null));
+    if (t.clamped) wrap.append(h("div", { class: "err", role: "alert" }, "有被夾到（duckd 執行時把角度限制在上限內）：" +
+      Object.entries(t.clamp_detail || {}).map(([k, v]) => k + " 要 " + v.asked + "°，實際 " + v.applied + "°").join("；")));
+  }
+  return wrap;
+}
+function refreshTry(key) { const old = document.querySelector('[data-try="' + key + '"]'); if (!old) return; const d = moveDrafts[key]; old.replaceWith(tryEl(key, d ? null : { id: key }, d ? "試播這個版本（還沒存）" : "試播")); }
+async function startTry(key, body) {
+  if (!body) {
+    const c = checkDraft(key, moveDrafts[key]);
+    if (c.out.length) { moveErrors[key] = c.out; refreshMove(key); toast("不能試播：" + c.out[0], true); return; }
+    body = { move: c.move };
+  }
+  tries[key] = { running: true, state: null }; refreshTry(key);
+  try {
+    const r = await api("/api/try_move", body);
+    tries[key] = { running: true, play_id: r.play_id, state: "engaging", engaged_temporarily: r.engaged_temporarily, clamped: r.clamped, clamp_detail: r.clamp_detail, t0: Date.now(), limit: 1000 * ((r.duration_s || 5) + 15) };
+    refreshTry(key); pollTry(key);
+  } catch (e) {
+    const detail = Object.entries(e.errors || {}).filter(([k]) => k !== "_").map(([, v]) => v);
+    tries[key] = { error: (e.error || "沒有試播（原因不明）") + (detail.length ? "（" + detail.join("；") + "）" : "") };
+    refreshTry(key);
+  }
+}
+async function pollTry(key) {
+  const t = tries[key];
+  if (!t || !t.running) return;
+  try {
+    const r = await api("/api/try_move_status");
+    const p = r.try_move;
+    if (p && p.play_id === t.play_id) { t.state = p.state; t.step = p.step; t.reason = p.reason; }
+    if (!r.reachable) { t.running = false; t.error = "試播途中連不上 duckd，不知道有沒有播完"; }
+  } catch (e) { /* 下一輪再問 */ }
+  if (t.state === "done" || t.state === "aborted") t.running = false;
+  else if (t.running && Date.now() - t.t0 > t.limit) { t.running = false; t.unknown = true; }
+  refreshTry(key);
+  if (t.running) setTimeout(() => pollTry(key), 400);
+}
+async function stopTry() {
+  try { await api("/api/try_move_stop", {}); } catch (e) { toast("沒有停：" + (e.error || "原因不明"), true); }
+}
 $("save").addEventListener("click", save);
 $("discard").addEventListener("click", () => { dirty = {}; errors = {}; stale = false; render(); refreshSavebar(); });
-window.addEventListener("beforeunload", (ev) => { if (Object.keys(dirty).length) { ev.preventDefault(); ev.returnValue = ""; } });
+window.addEventListener("beforeunload", (ev) => { if (Object.keys(dirty).length || Object.keys(moveDrafts).length) { ev.preventDefault(); ev.returnValue = ""; } });
 load(true).then(loadExpressions);
 setInterval(() => { if (!saving && !document.hidden) load(false); }, 3000);
 </script>

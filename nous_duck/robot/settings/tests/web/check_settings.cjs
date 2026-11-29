@@ -6,6 +6,8 @@
 //   1. 設定頁伺服器（真的）
 //   2. 聲源方位服務，用模擬麥克風（`--mock-angle`，訊息帶 mock: true）
 //   3. duckd，用模擬身體（`--body mock`），不連 hub、不碰硬體
+//   4. 第二個設定頁＋假的 duckd 本機控制介面（`tests/fake_duckd_moves.py`，mock），測「語音動作」區與試播：
+//      真的 duckd 還沒有試播與回報上限（A 線批次二），所以照 A 線定的格式用假的
 // 驗證層級：無頭瀏覽器＋模擬服務。不是實機。
 const path = require("node:path");
 const fs = require("node:fs");
@@ -80,7 +82,7 @@ const card = (page, key) => page.locator(`[id="card-${key}"]`);
 
   // ---------------------------------------------------------------- 桌面
   const page = await open({ width: 1280, height: 900 });
-  ok("七個分區加系統狀態都在", (await page.locator("nav a").allInnerTexts()).join("|") === "功能開關|語音與聲音|聽聲轉頭門檻|頭部動作|眼睛|隱私|機體量測值|系統狀態");
+  ok("七個分區加系統狀態都在", (await page.locator("nav a").allInnerTexts()).join("|") === "功能開關|語音與聲音|聽聲轉頭門檻|頭部動作|眼睛|隱私|機體量測值|語音動作|系統狀態");
   ok("表情預覽 25 張都畫出來了", await page.evaluate(() => [...document.querySelectorAll(".expr img")].every((i) => i.complete && i.naturalWidth === 200)));
   ok("已實作的設定顯示「已生效」", (await chip(page, "hearing.min_speech_energy")) === "已生效" && (await chip(page, "eyes.presence.thinking")) === "已生效");
   // 模擬的 duckd 沒有接手頭部：頭部相關的項目不能寫「已生效」，要照實說現在不會動與原因（ADR-0014 補充 §C）
@@ -218,6 +220,132 @@ const card = (page, key) => page.locator(`[id="card-${key}"]`);
   await page.reload();
   await page.waitForSelector('[id="card-hearing.min_speech_energy"]');
   ok("回報拿掉之後警告消失", (await page.locator('main > .banner.bad[role="alert"]').count()) === 0);
+
+  // ---------------------------------------------------------------- 儲存途中又改了別的欄位：剛改的不能被清掉（F 線發現）
+  await page.route("**/api/save", async (r) => { await sleep(1200); await r.continue(); });
+  const e2 = card(page, "hearing.min_speech_energy").locator("input[type=number]");
+  await e2.fill("250000");
+  await e2.blur();
+  await page.click("#save");
+  const rc = card(page, "hearing.recenter_s").locator("input[type=number]");
+  await rc.fill("9");
+  await rc.blur();
+  await page.waitForFunction(() => /已儲存 1 項/.test(document.getElementById("toast").textContent), null, { timeout: 10000 });
+  ok("儲存途中改的值還在、還標成沒儲存", /1 項還沒儲存/.test(await page.locator("#dirtycount").innerText())
+    && (await card(page, "hearing.recenter_s").locator("input[type=number]").inputValue()) === "9"
+    && (await api("/api/state")).settings.find((s) => s.key === "hearing.min_speech_energy").value === 250000, await page.locator("#dirtycount").innerText());
+  await page.unroute("**/api/save");
+  await page.click("#save");
+  ok("之後再按儲存，途中改的那一項也存進去", await until(async () => (await api("/api/state")).settings.find((s) => s.key === "hearing.recenter_s").value === 9, 5000));
+
+  // ---------------------------------------------------------------- 語音動作（第二個設定頁＋假的 duckd，mock）
+  const port2 = await freePort();
+  const dir2 = path.join(work, "settings2");
+  const sock2 = path.join(work, "fd.sock");
+  const base2 = `http://127.0.0.1:${port2}`;
+  run("fakeduckd", path.join(robot, "settings"), ["tests/fake_duckd_moves.py", "--socket", sock2, "--settings-dir", dir2], {});
+  run("settings2", path.join(robot, "settings"), ["-m", "duck_settings", "--dir", dir2, "--bind", "127.0.0.1", "--port", String(port2), "--display-name", "duck-sim（模擬）"], { DUCKD_SOCKET: sock2 });
+  const api2 = async (p) => (await fetch(base2 + p)).json();
+  ok("第二個設定頁連上假的 duckd，拿到頭部上限", await until(async () => { const m = (await api2("/api/state")).moves; return m.head_limits_deg && m.head_limits_deg.head_yaw[1] === 45; }));
+  const setMode = (m) => fs.writeFileSync(sock2 + ".mode", m);
+  const mp = await browser.newPage({ viewport: { width: 1280, height: 900 }, locale: "zh-TW" });
+  mp.on("pageerror", (e) => consoleErrors.push(String(e)));
+  mp.on("request", (r) => { const u = r.url(); if (!u.startsWith(base2) && !u.startsWith("data:")) external.push(u); });
+  await mp.goto(base2 + "/");
+  await mp.waitForSelector("#sec-moves [data-move=look_up]");
+  const mcard = (id) => mp.locator(`[id="move-${id}"]`);
+  const moves2 = () => JSON.parse(fs.readFileSync(path.join(dir2, "moves.json"), "utf8")).moves;
+  ok("語音動作區列出內建 8 筆", (await mp.locator("#sec-moves [data-move]").count()) === 8);
+  ok("內建角度標明是佔位值、還沒調", /佔位值，還沒調/.test(await mcard("look_up").innerText()));
+  ok("角度範圍取自 duckd 回報的上限", /頭左右（正＝往鴨子的左） -45～45°/.test(await mp.locator("#moves-head").innerText()), await mp.locator("#moves-head").innerText());
+  ok("試播按鈕旁寫明頭會動", /按了鴨子的頭會動/.test(await mcard("look_up").innerText()));
+  await mp.locator("#sec-moves").scrollIntoViewIfNeeded();
+  await mp.screenshot({ path: path.join(outDir, "moves-desktop-list.png") });
+
+  // 新增一筆
+  await mp.click("#move-add");
+  const nw = mcard("__new__");
+  await nw.locator('input[aria-label="名稱"]').fill("打招呼");
+  await nw.locator('input[aria-label="代號"]').fill("wave_hi");
+  await nw.locator('input[aria-label="說法 1"]').fill("跟我打招呼");
+  await nw.locator('select[aria-label="第 1 步的種類"]').selectOption("pose");
+  await nw.locator('input[aria-label="動頭側傾（正＝頭頂往左倒）"]').check();
+  await nw.locator('input[aria-label="頭側傾（正＝頭頂往左倒） 角度"]').fill("10");
+  await nw.locator('input[aria-label="頭側傾（正＝頭頂往左倒） 角度"]').blur();
+  await nw.locator("button", { hasText: "加一步" }).click();
+  await nw.screenshot({ path: path.join(outDir, "moves-desktop-new.png") });
+  await nw.locator("button", { hasText: "儲存這一筆" }).click();
+  await mp.waitForFunction(() => /已新增「打招呼」/.test(document.getElementById("toast").textContent), null, { timeout: 8000 });
+  const saved = moves2().find((m) => m.id === "wave_hi");
+  ok("新增一筆：存進 moves.json", saved && saved.phrases[0] === "跟我打招呼" && saved.steps[0].head_roll_deg === 10 && saved.steps[1].kind === "home", saved);
+  ok("新增的那一筆出現在清單", (await mp.locator("#sec-moves [data-move]").count()) === 9 && /跟我打招呼/.test(await mcard("wave_hi").innerText()));
+
+  // 改說法
+  await mcard("look_up").locator("button", { hasText: "編輯" }).click();
+  await mcard("look_up").locator("button", { hasText: "加一句" }).click();
+  await mcard("look_up").locator('input[aria-label="說法 3"]').fill("看天花板");
+  await mcard("look_up").locator("button", { hasText: "儲存這一筆" }).click();
+  await mp.waitForFunction(() => /已儲存「抬頭」/.test(document.getElementById("toast").textContent), null, { timeout: 8000 });
+  ok("改說法：存進 moves.json，角度仍標佔位值", moves2().find((m) => m.id === "look_up").phrases.includes("看天花板") && /佔位值/.test(await mcard("look_up").innerText()));
+
+  // 重名被擋
+  await mcard("wave_hi").locator("button", { hasText: "編輯" }).click();
+  await mcard("wave_hi").locator('input[aria-label="說法 1"]').fill("抬頭");
+  await mcard("wave_hi").locator("button", { hasText: "儲存這一筆" }).click();
+  ok("重名被擋下，並說是哪一筆", await until(async () => /「抬頭」已經是「抬頭」（look_up）的說法/.test(await mcard("wave_hi").innerText()), 3000), await mcard("wave_hi").innerText());
+  ok("重名的沒有寫進去", moves2().find((m) => m.id === "wave_hi").phrases[0] === "跟我打招呼");
+  const dup = await mp.evaluate(async () => (await fetch("/api/moves_save", { method: "POST", headers: { "Content-Type": "application/json", "X-Duck-Settings": "1" },
+    body: JSON.stringify({ move: { id: "wave_hi", label: "打招呼", phrases: ["抬頭"], steps: [{ kind: "home", duration_s: 0.8 }] } }) })).json());
+  ok("繞過頁面直接打 API，重名也被鴨子擋下", dup.ok === false && /look_up/.test(JSON.stringify(dup.errors)), dup);
+  await mcard("wave_hi").locator('input[aria-label="說法 1"]').fill("跟我打招呼");
+
+  // 超出角度被擋
+  await mcard("wave_hi").locator('input[aria-label="頭側傾（正＝頭頂往左倒） 角度"]').fill("40");
+  await mcard("wave_hi").locator('input[aria-label="頭側傾（正＝頭頂往左倒） 角度"]').blur();
+  await mcard("wave_hi").locator("button", { hasText: "儲存這一筆" }).click();
+  ok("超出角度被擋下，並說明範圍", await until(async () => /頭側傾（正＝頭頂往左倒） 40° 超出範圍（-28～28°），不能存/.test(await mcard("wave_hi").innerText()), 3000), await mcard("wave_hi").innerText());
+  ok("超出的角度沒有寫進去（也沒有被偷偷改小）", moves2().find((m) => m.id === "wave_hi").steps[0].head_roll_deg === 10);
+  const big = await mp.evaluate(async () => (await fetch("/api/moves_save", { method: "POST", headers: { "Content-Type": "application/json", "X-Duck-Settings": "1" },
+    body: JSON.stringify({ move: { id: "wave_hi", label: "打招呼", phrases: ["嗨"], steps: [{ kind: "pose", head_roll_deg: 40, duration_s: 0.5, hold_s: 1 }] } }) })).json());
+  ok("繞過頁面直接打 API，超出角度也被鴨子擋下", big.ok === false && /超出範圍/.test(JSON.stringify(big.errors)), big);
+  await mcard("wave_hi").screenshot({ path: path.join(outDir, "moves-desktop-rejected.png") });
+  await mcard("wave_hi").locator("button", { hasText: "取消" }).click();
+
+  // 試播失敗：照實顯示原因，不顯示成功
+  setMode("engage_failed");
+  await mcard("look_up").locator("button", { hasText: /^試播$/ }).click();
+  ok("試播失敗：顯示原因，不顯示成功", await until(async () => { const s = await mcard("look_up").innerText(); return /舵機控制台占著匯流排/.test(s) && /頭不會動/.test(s) && !/播完了/.test(s); }, 5000), await mcard("look_up").innerText());
+  await mcard("look_up").screenshot({ path: path.join(outDir, "moves-desktop-try-failed.png") });
+  setMode("blocked");
+  await mcard("look_up").locator("button", { hasText: /^試播$/ }).click();
+  ok("過熱保護中：試播被拒並說明", await until(async () => /過熱保護/.test(await mcard("look_up").innerText()), 5000));
+  // 試播成功（模擬）：進度一路到播完，並說明暫時接手
+  setMode("ok");
+  await mcard("look_up").locator("button", { hasText: /^試播$/ }).click();
+  ok("試播成功（模擬）：顯示暫時接手、最後播完", await until(async () => { const s = await mcard("look_up").innerText(); return /播完了/.test(s) && /暫時接手/.test(s); }, 8000), await mcard("look_up").innerText());
+  // 被夾到：照實顯示
+  setMode("clamp");
+  await mcard("look_up").locator("button", { hasText: /^試播$/ }).click();
+  ok("duckd 執行時夾到角度：照實顯示要多少、實際多少", await until(async () => /有被夾到.*head_pitch_deg 要 30°，實際 17.2°/.test(await mcard("look_up").innerText()), 5000), await mcard("look_up").innerText());
+  // 停用內建
+  await mcard("tilt").locator('input[role="switch"]').uncheck({ force: true });
+  ok("停用內建動作：存進 moves.json", await until(() => moves2().find((m) => m.id === "tilt").enabled === false, 5000));
+  ok("內建動作沒有刪除按鈕", (await mcard("tilt").locator("button", { hasText: "刪除" }).count()) === 0);
+  // 刪除自訂
+  mp.once("dialog", (d) => d.accept());
+  await mcard("wave_hi").locator("button", { hasText: "刪除" }).click();
+  ok("刪除自訂的一筆", await until(() => !moves2().some((m) => m.id === "wave_hi"), 5000));
+  ok("變更紀錄寫成看得懂的話", await until(async () => /語音動作「打招呼」（wave_hi）刪除/.test(await mp.locator("#sec-system").innerText()), 5000));
+  // 手機寬度：編輯中也沒有水平捲動
+  const mphone = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: "zh-TW" });
+  await mphone.goto(base2 + "/");
+  await mphone.waitForSelector("#sec-moves [data-move=look_up]");
+  await mphone.locator('[id="move-look_up"] button', { hasText: "編輯" }).click();
+  await mphone.locator('[id="move-look_up"]').scrollIntoViewIfNeeded();
+  ok("手機寬度編輯語音動作時沒有水平捲動", await mphone.evaluate(() => document.documentElement.scrollWidth <= 391));
+  await mphone.screenshot({ path: path.join(outDir, "moves-phone-edit.png") });
+  await mphone.close();
+  await mp.close();
 
   // ---------------------------------------------------------------- 手機寬度
   const phone = await open({ width: 390, height: 844 }, true);

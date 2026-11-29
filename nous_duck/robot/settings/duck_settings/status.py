@@ -97,7 +97,34 @@ def duckd_summary(sockets=None) -> dict:
         "mode": st.get("mode"), "mock": bool(st.get("mock")), "presence": st.get("presence"), "tracking": st.get("tracking"),
         "expression": st.get("expression"), "faults": st.get("faults") or [], "has_eyes": reply.get("eyes") is not None,
         "can_preview_expression": bool(reply.get("can_express")), "settings": reply.get("settings"),
+        "moves": moves_info(reply.get("moves")), "try_move": reply.get("try_move") if isinstance(reply.get("try_move"), dict) else None,
     }
+
+
+def moves_info(raw) -> dict | None:
+    """duckd 回報的「語音動作」資訊：頭部上限（度）、動作庫名稱、它讀到的 moves.json 版本。格式不對就當沒回報。
+
+    `{"head_limits_deg": {"head_yaw": [-45, 45], ...}, "gestures": ["nod", ...], "revision": n, "problems": [...]}`
+    """
+    if not isinstance(raw, dict):
+        return None
+    out: dict = {"head_limits_deg": None, "gestures": None, "revision": None, "problems": []}
+    lim = raw.get("head_limits_deg")
+    if isinstance(lim, dict):
+        ok = {}
+        for joint, pair in lim.items():
+            if (isinstance(joint, str) and isinstance(pair, (list, tuple)) and len(pair) == 2
+                    and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in pair) and pair[0] <= pair[1]):
+                ok[joint] = (float(pair[0]), float(pair[1]))
+        out["head_limits_deg"] = ok or None
+    g = raw.get("gestures")
+    if isinstance(g, list) and all(isinstance(x, str) for x in g):
+        out["gestures"] = sorted(set(g))
+    if isinstance(raw.get("revision"), int) and not isinstance(raw.get("revision"), bool):
+        out["revision"] = raw["revision"]
+    if isinstance(raw.get("problems"), list):
+        out["problems"] = [str(x)[:200] for x in raw["problems"][:10]]
+    return out
 
 
 def pi_summary() -> dict:

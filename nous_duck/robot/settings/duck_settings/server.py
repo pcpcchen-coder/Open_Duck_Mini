@@ -7,6 +7,13 @@
 - POST /api/reset             {keys, base_revision}
 - POST /api/restore_previous  {}
 - POST /api/preview_expression {name}   請 duckd 在眼睛上顯示幾秒（duckd 沒有這個能力就回報不能）
+- POST /api/moves_save        {move, base_revision}         新增或修改一筆語音動作（`moves.json`）
+- POST /api/moves_delete      {id, base_revision}           刪除一筆自訂的（內建的不能刪）
+- POST /api/moves_enable      {id, enabled, base_revision}  啟用或停用
+- POST /api/moves_restore_previous {}
+- POST /api/try_move          {id} 或 {move}                請 duckd 試播（**頭會動**；duckd 決定能不能接手）
+- POST /api/try_move_stop     {}
+- GET  /api/try_move_status                                 duckd 回報的試播進度
 - GET  /healthz
 
 存取範圍（ADR-0019 §2.4）：
@@ -32,6 +39,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import __version__, schema, status
+from . import moves as mv
 from .eyes_preview import ExpressionPreviews
 from .store import SaveError, Store
 
@@ -77,6 +85,7 @@ class SettingsApp:
     def __init__(self, store: Store, *, token: str | None = None, html: bytes | None = None, service_runner=None,
                  duckd_sockets=None, allow_hosts: tuple[str, ...] = (), display_name: str | None = None):
         self.store = store
+        self.moves = mv.MovesStore(store.directory)
         self.token = token
         self.html = html if html is not None else (WEB_DIR / "index.html").read_bytes()
         self.html_gz = gzip.compress(self.html, compresslevel=6)
@@ -116,7 +125,88 @@ class SettingsApp:
             "changes": self.store.changes(20), "has_previous": self.store.previous() is not None,
             "access": {"token_required": self.token is not None, "lan_only": True},
             "directory": str(self.store.directory),
+            "moves": self._moves_state(duckd),
         }
+
+    # ---------------------------------------------------------------- 語音動作
+    def _limits(self, duckd: dict | None = None) -> tuple[dict | None, tuple | None]:
+        """duckd 回報的頭部上限（度）與動作庫名稱。duckd 沒在跑或沒回報就是 None（有角度或動作庫的動作存不進去）。"""
+        if duckd is None:
+            duckd = self._system()[1]
+        info = duckd.get("moves") if duckd.get("reachable") else None
+        if not info:
+            return None, None
+        return info.get("head_limits_deg"), (tuple(info["gestures"]) if info.get("gestures") is not None else None)
+
+    def _moves_state(self, duckd: dict) -> dict:
+        limits, gestures = self._limits(duckd)
+        view = self.moves.load(head_limits=limits, gestures=gestures)
+        info = duckd.get("moves") if duckd.get("reachable") else None
+        return {
+            "list": view.moves, "revision": view.revision, "problems": list(view.problems), "from_file": view.from_file,
+            "has_previous": self.moves.previous() is not None,
+            "head_limits_deg": {j: list(v) for j, v in limits.items()} if limits else None,
+            "gestures": list(gestures) if gestures is not None else None,
+            "duckd_revision": info.get("revision") if info else None,
+            "duckd_problems": info.get("problems", []) if info else [],
+            "duckd_reports_moves": info is not None,
+            "axes": [{"field": f, "joint": j, "label": mv.AXIS_LABEL[j]} for f, j in mv.POSE_AXES.items()],
+            "rules": {"phrases_max": mv.PHRASES_MAX, "phrase_max_chars": mv.PHRASE_MAX_CHARS, "steps_max": mv.STEPS_MAX,
+                      "label_max": mv.LABEL_MAX, "duration_s": list(mv.DURATION_RANGE_S), "hold_s": list(mv.HOLD_RANGE_S),
+                      "id_pattern": mv.ID_RE.pattern, "builtin_ids": list(mv.BUILTIN_IDS)},
+            "try_move": duckd.get("try_move"),
+        }
+
+    def _moves_command(self, action: str, body: dict, client: str) -> dict:
+        limits, gestures = self._limits()
+        rev = body.get("base_revision")
+        if rev is not None and (not isinstance(rev, int) or isinstance(rev, bool)):
+            raise mv.MoveError({"_": "base_revision 的格式不對"})
+        kw = {"head_limits": limits, "gestures": gestures, "client": client}
+        if action == "moves_save":
+            r = self.moves.upsert(body.get("move"), "web", base_revision=rev, **kw)
+        elif action == "moves_delete":
+            r = self.moves.delete(body.get("id"), "web", base_revision=rev, **kw)
+        elif action == "moves_enable":
+            if not isinstance(body.get("enabled"), bool):
+                raise mv.MoveError({"_": "enabled 要是 true 或 false"})
+            r = self.moves.set_enabled(body.get("id"), body["enabled"], "web", base_revision=rev, **kw)
+        else:
+            r = self.moves.restore_previous("web", **kw)
+        return {"revision": r.revision, "added": r.added, "removed": r.removed, "changed": r.changed}
+
+    def _try_move(self, body: dict) -> dict:
+        if "move" in body:
+            limits, gestures = self._limits()
+            # 先在這裡檢查一次（說明比較清楚），duckd 收到後會用它自己的上限再檢查、執行時再夾一次
+            mv.normalize_move(body["move"], head_limits=limits, gestures=gestures)
+            req = {"cmd": "try_move", "move": body["move"]}
+        elif isinstance(body.get("id"), str):
+            req = {"cmd": "try_move", "id": body["id"]}
+        else:
+            raise SaveError({"_": "要給 id（已存的）或 move（還沒存的）"})
+        reply = status.duckd_request(req, self.duckd_sockets, timeout=5.0)
+        if reply is None:
+            raise SaveError({"_": "duckd 沒在跑（或連不上它的本機控制介面），不能試播；頭不會動"}, code="unavailable")
+        if not reply.get("ok"):
+            why = str(reply.get("error") or "沒有說明原因")
+            if reply.get("code") == "unknown_cmd" or "unknown cmd" in why:
+                why = "執行中的 duckd 還沒有試播的功能（舊版）"
+            err = SaveError({**{str(k)[:80]: str(v)[:200] for k, v in (reply.get("errors") or {}).items()}, "_": f"duckd 沒有試播：{why}；頭不會動"},
+                            code="try_failed")
+            err.extra = {"duckd_code": str(reply.get("code") or "")}
+            raise err
+        with self._status_lock:
+            self._status = None  # 下一次讀狀態要問到最新的試播進度
+        keep = ("play_id", "source", "engaged_temporarily", "duration_s", "clamped", "clamp_detail")
+        return {k: reply.get(k) for k in keep}
+
+    def try_move_status(self) -> dict:
+        reply = status.duckd_request({"cmd": "status"}, self.duckd_sockets)
+        if reply is None:
+            return {"reachable": False, "try_move": None}
+        tm = reply.get("try_move")
+        return {"reachable": True, "try_move": tm if isinstance(tm, dict) else None}
 
     def command(self, action: str, body: dict, client: str = "") -> dict:
         if action == "save":
@@ -131,6 +221,17 @@ class SettingsApp:
             r = self.store.restore_previous("web", client=client)
         elif action == "preview_expression":
             return self._preview(body.get("name"))
+        elif action in ("moves_save", "moves_delete", "moves_enable", "moves_restore_previous"):
+            return self._moves_command(action, body, client)
+        elif action == "try_move":
+            return self._try_move(body)
+        elif action == "try_move_stop":
+            reply = status.duckd_request({"cmd": "try_move_stop"}, self.duckd_sockets)
+            if reply is None:
+                raise SaveError({"_": "duckd 沒在跑，沒有試播可以停"}, code="unavailable")
+            if not reply.get("ok"):
+                raise SaveError({"_": f"duckd 沒有停：{reply.get('error', '沒有說明原因')}"}, code="try_failed")
+            return {"stopped": True}
         else:
             raise KeyError(action)
         return {"changed": r.changed, "skipped": r.skipped, "revision": r.revision}
@@ -208,6 +309,9 @@ def make_handler(app: SettingsApp):
             elif path == "/api/expressions":
                 if self._gate(api=True):
                     self._json(HTTPStatus.OK, {"ok": True, **app.previews.get()})
+            elif path == "/api/try_move_status":
+                if self._gate(api=True):
+                    self._json(HTTPStatus.OK, {"ok": True, **app.try_move_status()})
             else:
                 self._json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "找不到"})
 
@@ -246,15 +350,16 @@ def make_handler(app: SettingsApp):
                 self._json(HTTPStatus.NOT_FOUND, {"ok": False, "error": f"沒有這個動作：{action}"})
                 return
             except SaveError as exc:
-                code = {"conflict": HTTPStatus.CONFLICT, "io": HTTPStatus.INTERNAL_SERVER_ERROR,
+                code = {"conflict": HTTPStatus.CONFLICT, "io": HTTPStatus.INTERNAL_SERVER_ERROR, "try_failed": HTTPStatus.CONFLICT,
                         "unavailable": HTTPStatus.SERVICE_UNAVAILABLE}.get(exc.code, HTTPStatus.BAD_REQUEST)
-                self._json(code, {"ok": False, "error": str(exc), "errors": exc.errors, "code": exc.code})
+                self._json(code, {"ok": False, "error": exc.errors.get("_") or str(exc), "errors": exc.errors, "code": exc.code,
+                                  **getattr(exc, "extra", {})})
                 return
             except Exception as exc:  # noqa: BLE001
                 log.exception("%s 失敗", action)
                 self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": f"伺服器錯誤：{exc}"})
                 return
-            if action != "preview_expression":
+            if action not in ("preview_expression", "try_move", "try_move_stop"):
                 log.info("%s：改了 %s", action, sorted(result.get("changed", {})))
             self._json(HTTPStatus.OK, {"ok": True, **result})
 

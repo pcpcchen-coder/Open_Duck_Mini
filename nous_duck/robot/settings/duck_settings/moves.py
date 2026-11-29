@@ -21,7 +21,8 @@
     `duration_s`（到位時間）、`hold_s`（停留時間）。角度用**呼叫端給的頭部上限**（度）檢查，超出就拒絕。
   - `gesture`：`name` 是動作庫裡的動作。
   - `home`：回正，`duration_s`。
-- 角度方向：`head_yaw` 往鴨子的左邊為正（同 `duckd/percept.py`）；`head_pitch` 正＝抬頭——**兩者都還沒在實機確認**。
+- 角度方向：`head_yaw` 正＝轉向鴨子自己的左、`head_pitch` 正＝抬頭、`head_roll` 正＝頭頂往鴨子的左邊倒——2026-11-26 使用者在場目視確認
+  （`docs/validation/duckd-head-hardware-2026-11-26.md` §5）。`neck_pitch` 的方向**還沒在實機確認**（模擬推的是正＝往後仰）。
 - 內建 8 筆的角度是**佔位值，還沒有調**（`placeholder: true`），要使用者在場調（提案 §5.2）。
   內建動作的步驟被改過之後 `placeholder` 自動變成 false（表示「使用者改過」，不表示「實機驗證過」）。
 
@@ -79,7 +80,7 @@ POSE_AXES: dict[str, str] = {
     "head_yaw_deg": "head_yaw",
     "head_roll_deg": "head_roll",
 }
-AXIS_LABEL = {"neck_pitch": "脖子俯仰", "head_pitch": "頭上下（正＝抬頭）", "head_yaw": "頭左右（正＝往左）", "head_roll": "頭側傾"}
+AXIS_LABEL = {"neck_pitch": "脖子俯仰（方向未實機確認）", "head_pitch": "頭上下（正＝抬頭）", "head_yaw": "頭左右（正＝往鴨子的左）", "head_roll": "頭側傾（正＝頭頂往左倒）"}
 STEP_KINDS = ("pose", "gesture", "home")
 #: 寫入對應表的來源。duck-link（Nous／模型）不能改對應表：提案裡 Nous 只讀名稱與說法。
 WRITE_SOURCES = ("web", "local_cli")
