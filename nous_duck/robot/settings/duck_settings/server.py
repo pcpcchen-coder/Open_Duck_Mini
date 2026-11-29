@@ -152,7 +152,7 @@ class SettingsApp:
             "duckd_reports_moves": info is not None,
             "axes": [{"field": f, "joint": j, "label": mv.AXIS_LABEL[j]} for f, j in mv.POSE_AXES.items()],
             "rules": {"phrases_max": mv.PHRASES_MAX, "phrase_max_chars": mv.PHRASE_MAX_CHARS, "steps_max": mv.STEPS_MAX,
-                      "label_max": mv.LABEL_MAX, "duration_s": list(mv.DURATION_RANGE_S), "hold_s": list(mv.HOLD_RANGE_S),
+                      "label_max": mv.LABEL_MAX, "total_max_s": mv.TOTAL_MAX_S, "text_pattern": mv.TEXT_PATTERN, "text_rule": mv.TEXT_RULE, "duration_s": list(mv.DURATION_RANGE_S), "hold_s": list(mv.HOLD_RANGE_S),
                       "id_pattern": mv.ID_RE.pattern, "builtin_ids": list(mv.BUILTIN_IDS)},
             "try_move": duckd.get("try_move"),
         }
