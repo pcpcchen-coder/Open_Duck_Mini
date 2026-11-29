@@ -444,7 +444,12 @@ function moveCard(key) {
   const saved = M().list.find((m) => m.id === key);
   const draft = moveDrafts[key];
   const el = h("div", { class: "card" + (draft ? " dirty" : "") + (saved && !saved.enabled ? " blocked" : ""), id: "move-" + key, "data-move": key });
-  if (draft) { el.append(moveEditor(key, draft, saved)); return el; }
+  if (draft) {
+    el.append(moveEditor(key, draft, saved));
+    const upd = () => { const x = el.querySelector("[data-total]"); if (x) x.replaceWith(totalEl(draft)); };
+    el.addEventListener("input", upd); el.addEventListener("change", upd);
+    return el;
+  }
   const m = saved;
   const canEdit = !!(M().head_limits_deg && M().gestures);
   el.append(h("div", { class: "row" }, h("div", {}, h("div", { class: "label" }, m.label, " ", h("code", {}, m.id)),
@@ -470,6 +475,7 @@ function moveEditor(key, d, saved) {
   if (isNew) frag.append(h("div", { class: "edit-row" }, h("label", { class: "f" }, "代號"),
     h("input", { type: "text", "aria-label": "代號", value: d.id, placeholder: "小寫英文、數字、底線，例如 wave_hi", autocapitalize: "off", autocomplete: "off", spellcheck: "false", oninput: (ev) => { d.id = ev.target.value; } })));
   frag.append(h("div", { class: "edit-row" }, h("label", { class: "f" }, "說法"), h("span", { class: "unit" }, "1～" + R.phrases_max + " 句，每句 1～" + R.phrase_max_chars + " 字")));
+  frag.append(h("div", { class: "why", "data-text-rule": "1" }, "名稱和說法" + R.text_rule + "（這些字會送到 Nous 的語音模型，所以不收換行、引號、括號等符號）。"));
   d.phrases.forEach((p, i) => frag.append(h("div", { class: "edit-row" },
     h("input", { type: "text", "aria-label": "說法 " + (i + 1), value: p, maxlength: R.phrase_max_chars + 10, oninput: (ev) => { d.phrases[i] = ev.target.value; } }),
     h("button", { class: "small", disabled: d.phrases.length <= 1, onclick: () => { d.phrases.splice(i, 1); refreshMove(key); } }, "刪掉這句"))));
@@ -477,11 +483,19 @@ function moveEditor(key, d, saved) {
   frag.append(h("div", { class: "edit-row" }, h("label", { class: "f" }, "步驟"), h("span", { class: "unit" }, "1～" + R.steps_max + " 步，照順序做")));
   d.steps.forEach((st, i) => frag.append(stepEditor(key, d, st, i)));
   frag.append(h("div", { class: "edit-row" }, h("button", { class: "small", disabled: d.steps.length >= R.steps_max, onclick: () => { d.steps.push({ kind: "home", duration_s: 0.8 }); refreshMove(key); } }, "加一步")));
+  frag.append(totalEl(d));
   if (moveErrors[key]) frag.append(errList(moveErrors[key]));
   frag.append(h("div", { class: "edit-row" }, h("button", { class: "primary", disabled: moveBusy, onclick: () => moveSave(key) }, "儲存這一筆"),
     h("button", { onclick: () => { delete moveDrafts[key]; delete moveErrors[key]; delete tries[key]; if (isNew) render(); else refreshMove(key); } }, "取消")));
   frag.append(tryEl(key, null, "試播這個版本（還沒存）"));
   return frag;
+}
+function knownTotal(steps) {  // pose／home 的到位＋停留加總；動作庫動作的長度只有 duckd 知道
+  return Math.round(steps.filter((s) => s.kind !== "gesture").reduce((a, s) => a + (Number(s.duration_s) || 0) + (s.kind === "pose" ? Number(s.hold_s) || 0 : 0), 0) * 1000) / 1000;
+}
+function totalEl(d) {
+  const max = M().rules.total_max_s, tot = knownTotal(d.steps), g = d.steps.some((s) => s.kind === "gesture");
+  return h("div", { class: "meta", "data-total": "1" }, h("span", { class: "chip " + (tot > max ? "bad" : "") }, "目前總長 " + tot + " 秒" + (g ? "＋動作庫動作的長度（由 duckd 算）" : "") + "，上限 " + max + " 秒"));
 }
 function focusLast(key) { const c = document.getElementById("move-" + key); const ins = c ? c.querySelectorAll('input[aria-label^="說法"]') : []; if (ins.length) ins[ins.length - 1].focus(); }
 function numInput(label, value, min, max, step, onset, unit) {
@@ -525,6 +539,12 @@ function stepEditor(key, d, st, i) {
   });
   return box;
 }
+function badChar(s) {  // 和鴨子上的 bad_char 同一份規則（rules.text_pattern）
+  const one = new RegExp(M().rules.text_pattern.replace("^[", "^[").replace("]+$", "]$"), "u");
+  let i = 0;
+  for (const c of s) { i++; if (!one.test(c)) return "第 " + i + " 個字" + (/^[\p{L}\p{N}\p{P}\p{S}]$/u.test(c) ? "「" + c + "」" : "（看不見的字元）") + "（U+" + c.codePointAt(0).toString(16).toUpperCase().padStart(4, "0") + "）不能用"; }
+  return null;
+}
 function checkDraft(key, d) {  // 和鴨子上的規則一樣先檢查一次；鴨子儲存時會再檢查（以鴨子的為準）
   const m = M(), R = m.rules, out = [];
   const id = key === "__new__" ? d.id.trim() : key;
@@ -535,10 +555,12 @@ function checkDraft(key, d) {  // 和鴨子上的規則一樣先檢查一次；�
   }
   const label = d.label.trim();
   if (!label || label.length > R.label_max) out.push("名稱要 1～" + R.label_max + " 字");
+  else if (badChar(d.label)) out.push("名稱" + badChar(d.label) + "；" + R.text_rule);
   const seen = {};
   d.phrases.forEach((p, i) => {
     const t = p.trim();
     if (!t || t.length > R.phrase_max_chars) { out.push("第 " + (i + 1) + " 句說法要 1～" + R.phrase_max_chars + " 字"); return; }
+    if (badChar(p)) { out.push("第 " + (i + 1) + " 句說法的" + badChar(p) + "；" + R.text_rule); return; }
     const k = phraseKey(t);
     if (k in seen) { out.push("「" + t + "」在這一筆裡重複了"); return; }
     seen[k] = 1;
@@ -559,6 +581,8 @@ function checkDraft(key, d) {  // 和鴨子上的規則一樣先檢查一次；�
       else if (v < rng[0] || v > rng[1]) out.push(n + "：" + a.label + " " + v + "° 超出範圍（" + rng[0] + "～" + rng[1] + "°），不能存");
     });
   });
+  const tot = knownTotal(d.steps);
+  if (tot > R.total_max_s) out.push("總長 " + tot + " 秒超過上限 " + R.total_max_s + " 秒（各步的到位時間＋停留時間加總" + (d.steps.some((s) => s.kind === "gesture") ? "，還沒算動作庫動作的長度" : "") + "）");
   return { id, out, move: { id, label, phrases: d.phrases.map((p) => p.trim()), enabled: d.enabled, steps: d.steps } };
 }
 async function moveSave(key) {
