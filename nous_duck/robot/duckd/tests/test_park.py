@@ -132,3 +132,14 @@ def test_controller_second_limit_allows_rest_pose():
     from duckd.limits import Limits
     neck = next(j for j in head_joint_infos(Limits()) if j.name == "neck_pitch")
     assert neck.lo <= D(-66.2) and Limits().head_range["neck_pitch"][0] > D(-20)
+
+
+def test_rest_moves_all_joints_together():
+    """使用者：「除了脖子 頭也要慢慢放」→ 各軸同時到位，頭不會比脖子先放到底。"""
+    body = MockBody(lag=1.0)
+    h = make_harness(body=body)
+    h.core.rest_pose = {"neck_pitch": D(-60), "head_pitch": D(-15), "head_yaw": 0.0, "head_roll": 0.0}
+    h.core.rest(h.t, "test")
+    h.run(1.0)  # 最遠的脖子要 4 s（60° ÷ 15°/s）；1 s 時兩軸都大約走了 1/4
+    assert body.head["neck_pitch"] == pytest.approx(D(-15), abs=D(2))
+    assert body.head["head_pitch"] == pytest.approx(D(-3.75), abs=D(1))

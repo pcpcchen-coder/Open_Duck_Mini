@@ -228,10 +228,13 @@ class SafetyArbiter:
         if not self.head_enabled or self.estop_reason or self.fallen:
             return False
         rng = rest_range(self.limits.head_range)
-        for n, v in targets.items():
-            if n in HEAD_JOINTS:
-                self.head_goal[n] = _clip(float(v), *rng[n])
-                self.head_speed[n] = min(speed, self.limits.head_max_speed)
+        goal = {n: _clip(float(v), *rng[n]) for n, v in targets.items() if n in HEAD_JOINTS}
+        # 同步：每一軸用自己的速度，全部同時到位（最遠的那軸用 speed）；頭不會比脖子先「掉」下去（使用者 2026-11-29）
+        v = min(speed, self.limits.head_max_speed)
+        far = max((abs(goal[n] - self.head_cmd[n]) for n in goal), default=0.0)
+        for n, g in goal.items():
+            self.head_goal[n] = g
+            self.head_speed[n] = v * abs(g - self.head_cmd[n]) / far if far > 1e-6 else v
         self.head_source = "local"
         self.head_deadline = math.inf
         return True
