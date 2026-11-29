@@ -5,6 +5,7 @@
     python -m duckd.ctl release       # 頭回到接手時的位置、恢復扭力狀態、放開匯流排
     python -m duckd.ctl estop         # 緊急停止（頭部關扭力並鎖住）
     python -m duckd.ctl clear-estop   # 解除緊急停止（只有本機能做；之後要 release 再 engage）
+    python -m duckd.ctl look --head-pitch 10 --hold 3   # 頭轉到指定角度（度）停 3 秒；要先接手，照樣夾限、限速
     python -m duckd.ctl eyes-reinit   # 眼睛螢幕黑掉（背光亮著）時：拉 RES、重新初始化、整幀重畫；不碰舵機
                                       # --soft：不拉 RES（不會黑一下）
 
@@ -30,10 +31,13 @@ def main() -> int:
     p.add_argument(
         "cmd",
         choices=["status", "engage", "release", "estop", "clear-estop", "reset-fallen", "engage-legs", "posture", "posture-stop",
-                 "eyes-reinit"],
+                 "look", "eyes-reinit"],
     )
     p.add_argument("target", nargs="?", choices=["crouch", "stand"], help="posture 的目標")
     p.add_argument("--duration", type=float, default=None, help="posture 走完整條路徑的秒數（3～10）")
+    for j in ("neck_pitch", "head_pitch", "head_yaw", "head_roll"):
+        p.add_argument("--" + j.replace("_", "-"), type=float, default=None, help=f"look：{j}（度）")
+    p.add_argument("--hold", type=float, default=3.0, help="look：到位後停留秒數（0.5～30）")
     p.add_argument("--soft", action="store_true", help="eyes-reinit 不拉 RES（不會黑一下；控制器真的被重置時可能不夠）")
     p.add_argument("--socket", type=Path, default=None)
     args = p.parse_args()
@@ -44,6 +48,12 @@ def main() -> int:
         fields["target"] = args.target
         if args.duration is not None:
             fields["duration_s"] = args.duration
+    elif args.cmd == "look":
+        fields["targets_deg"] = {j: v for j in ("neck_pitch", "head_pitch", "head_yaw", "head_roll")
+                                 if (v := getattr(args, j)) is not None}
+        if not fields["targets_deg"]:
+            p.error("look 至少要給一個角度，例如 --head-pitch 10")
+        fields["hold_s"] = args.hold
     elif args.cmd == "eyes-reinit":
         fields["hard"] = not args.soft
     if args.cmd != "posture" and args.target is not None:

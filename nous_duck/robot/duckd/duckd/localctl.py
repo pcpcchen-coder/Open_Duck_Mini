@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import socket
 import threading
@@ -30,9 +31,10 @@ def default_socket_path() -> Path:
     return Path(base) / "duckd.sock"
 
 
-def handle(core, link, request: dict) -> dict:
+def handle(core, link, request: dict, now: float | None = None) -> dict:
+    """now 只給測試用（假時間）；實際執行時是 time.monotonic()，和控制迴圈同一個時鐘。"""
     cmd = request.get("cmd")
-    now = time.monotonic()
+    now = time.monotonic() if now is None else now
     if cmd == "status":
         with core.lock:
             s = core.state_fields()
@@ -59,6 +61,7 @@ def handle(core, link, request: dict) -> dict:
                 "speech_level_seen": getattr(core, "speech_level_seen", None),
                 "tracking_paused": getattr(core, "tracking_paused", None),
                 "voice_follow": dict(getattr(core, "voice_follow", {})),
+                "head_hold": _hold_view(getattr(core, "head_hold", None)),
                 "settings_inactive": core.settings_inactive() if hasattr(core, "settings_inactive") else None,
             }
     if cmd == "express":
@@ -97,6 +100,14 @@ def handle(core, link, request: dict) -> dict:
                 except (TypeError, ValueError):
                     return {"ok": False, "error": "duration_s is not a number"}
             return core.posture_command(str(request.get("target")), duration, now)
+        if cmd == "look":
+            raw = request.get("targets_deg") or {}
+            try:
+                targets = {str(n): math.radians(float(v)) for n, v in raw.items()}
+                hold = float(request.get("hold_s", 3.0))
+            except (TypeError, ValueError, AttributeError):
+                return {"ok": False, "error": "targets_deg 要是 {關節: 度}、hold_s 要是數字"}
+            return core.local_look(targets, hold, now)
         if cmd == "posture-stop":
             return core.posture_stop(now, "local operator")
         if cmd == "estop":
@@ -192,3 +203,11 @@ def request(cmd: str, path: Path | None = None, timeout: float = 15.0, **fields)
         s.connect(str(path or default_socket_path()))
         s.sendall((json.dumps({"cmd": cmd, **fields}) + "\n").encode("utf-8"))
         return json.loads(s.makefile("r", encoding="utf-8").readline())
+
+
+def _hold_view(hold: dict | None) -> dict | None:
+    """頭部停留（look／具名動作）給 status 看；動作的停留沒有固定結束時間（播完為止）時 until 是 null。"""
+    if hold is None:
+        return None
+    until = hold.get("until")
+    return {**hold, "until": None if until is None or until == float("inf") else round(until, 2)}

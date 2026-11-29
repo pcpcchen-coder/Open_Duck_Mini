@@ -47,6 +47,9 @@ TRACK_GAIN = 0.6
 WAKE_FRESH_S = 2.0  # 喚醒放超過這麼久就不轉給 Nous（控制迴圈卡住時不補送舊的）
 WAKE_BEARING_FRESH_S = 2.0  # 補方位時，聲音方位最多可以多舊
 WAKE_LOCAL_HOLD_S = 8.0  # Nous 沒有接手 presence 時，本機設的 wake 最多維持這麼久（同喚醒服務的退路時間）
+#: look 到位後至少停留這麼久，期間對話小動作、轉向說話的人、說話點頭都不接手頭部（2026-11-29 診斷：
+#: Nous 送的 ttl 只有「到位時間＋1 秒」，Nous 一開口回話 presence 就變，頭被拉回正面）
+LOOK_HOLD_S = 3.0
 MISSION_ACTIONS = ("where", "places", "go_to", "find_person", "return_home", "follow_me", "wait_here")
 
 
@@ -85,6 +88,9 @@ class Duckd:
         self.player = GesturePlayer()
         self.presence = PresenceState()
         self.presence_motion = False
+        #: 頭部優先順序（ADR-0014 補充 §F）：look／具名動作的停留期間，presence 不接手。
+        #: {"kind": "look"|"gesture", "until": 時間, "request_id": …}；None＝沒有
+        self.head_hold: dict | None = None
         self._local_wake_until: float | None = None  # 本機因喚醒詞設的 wake，等 Nous 接手；到期回 idle
         self.wake_stats = {"received": 0, "forwarded": 0, "dropped_no_link": 0, "dropped_stale": 0}
         #: 鴨子設定（ADR-0019）給的功能開關與幅度；沒有設定來源時就是這些內建預設
@@ -359,6 +365,7 @@ class Duckd:
         d = self.arbiter.stop(now)
         self._cancel_gesture("stop")
         self.presence_motion = False
+        self._clear_hold("stop")
         self._end_tracking()
         return d
 
@@ -380,8 +387,11 @@ class Duckd:
         d = self.arbiter.request_look(params, ttl_ms, now)
         if d.accepted:
             self._cancel_gesture("interrupted")
-            self.presence_motion = False  # 明確的 look 蓋過 presence 的頭部編排，直到 presence 狀態改變
             self._end_tracking()
+            # 明確的 look 蓋過 presence 的頭部編排，停留到 ttl 與「到位＋LOOK_HOLD_S」較晚的那個；之後交還
+            hold = max(ttl_ms / 1000.0, float(d.applied.get("duration_s", 0.0)) + LOOK_HOLD_S)
+            self._set_hold("look", now + hold, rid)
+            log.info("look：%s，停留到 %.1f 秒後%s", _fmt_angles(d.applied), hold, "（有夾限）" if d.clamped else "")
         return d
 
     def _do_gesture(self, params, ttl_ms, now, rid):
@@ -406,6 +416,8 @@ class Duckd:
             return Decision(False, "invalid", f"busy: gesture {self.player.gesture.id} in progress")
         self.player.start(g, rid, now)
         self._end_tracking()
+        self._set_hold("gesture", math.inf, rid)  # 播完（gesture_done）才交還
+        log.info("gesture：%s（%.1f 秒）", name, g.duration_s)
         return Decision(True, applied={"name": name, "duration_s": round(g.duration_s, 3)})
 
     def _do_express(self, params, ttl_ms, now, rid):
@@ -442,7 +454,8 @@ class Duckd:
         changed = state != self.presence.state
         self.presence.set(state, speech_level, now)
         if changed:
-            self.presence_motion = True
+            if self.head_hold is None:  # 停留中不打開；停留結束時 _clear_hold 會交還
+                self.presence_motion = True
             self._state_dirty = True
             if self.eyes is not None:
                 self.eyes.clear_express()
@@ -467,6 +480,7 @@ class Duckd:
         if gate:
             return gate
         self._cancel_gesture("interrupted")
+        self._clear_hold("track")
         self.tracking = target
         self._track_until = now + float(params.get("timeout_s", 600.0))
         self._track_acquired = False
@@ -591,6 +605,37 @@ class Duckd:
                 self._posture_log(now, "done", posture=p.state)
         return target
 
+    def local_look(self, targets: dict[str, float], hold_s: float, now: float) -> dict:
+        """本機的 look（`duckd-ctl look`，給量測與之後的試播用）：不需要 Nous 的租約，其他檢查照仲裁器。
+
+        一樣夾限、限速；停留 hold_s 秒（0.5～30）期間對話小動作不接手（ADR-0014 補充 §F）。
+        """
+        with self.lock:
+            a = self.arbiter
+            if not a.head_enabled:
+                return {"ok": False, "error": "head is not engaged（先 duckd-ctl engage）"}
+            if self._releasing_until is not None:
+                return {"ok": False, "error": "head is being released"}
+            gate = a._gate(now)
+            if gate is not None and gate.reason != "link_degraded":
+                return {"ok": False, "error": gate.reason + (f": {gate.detail}" if gate.detail else "")}
+            bad = [n for n in targets if n not in HEAD_JOINTS]
+            if bad or not targets:
+                return {"ok": False, "error": f"只接受 {', '.join(HEAD_JOINTS)}（收到 {bad or '沒有角度'}）"}
+            if any(not math.isfinite(float(v)) for v in targets.values()):
+                return {"ok": False, "error": "non-finite angle"}
+            goal, clamped = a._clamp_head({n: float(v) for n, v in targets.items()})
+            self._cancel_gesture("interrupted")
+            self._end_tracking()
+            a.local_head_goal(goal)
+            hold = min(max(float(hold_s), 0.5), 30.0)
+            need = max((abs(goal[n] - a.head_cmd[n]) for n in goal), default=0.0) / a.limits.head_max_speed
+            self._set_hold("look", now + need + hold, "local")
+            log.info("本機 look：%s，停留 %.1f 秒%s", _fmt_angles(goal), hold, "（有夾限）" if clamped else "")
+            bounds = {n: [round(math.degrees(x), 1) for x in a.head_bounds(n)] for n in goal}
+            return {"ok": True, "goal_deg": {n: round(math.degrees(v), 1) for n, v in goal.items()},
+                    "clamped": clamped, "bounds_deg": bounds, "reach_s": round(need, 2), "hold_s": hold}
+
     def begin_release(self, now: float) -> bool:
         """開始釋放：頭先以限速回到接手時的位置，到位（或逾時）後恢復扭力狀態、放開匯流排。"""
         with self.lock:
@@ -601,6 +646,7 @@ class Duckd:
             self._cancel_gesture("interrupted")
             self._end_tracking()
             self.presence_motion = False
+            self._clear_hold("release")
             self._releasing_until = now + RELEASE_TIMEOUT_S
             if self._home:
                 self.arbiter.local_head_goal(self._home)
@@ -791,6 +837,32 @@ class Duckd:
             name, rid, clamped = self.player.finish()
             self._event("gesture_done", request_id=rid, reason=reason, data={"name": name, "completed": False, "clamped": clamped})
 
+    def _set_hold(self, kind: str, until: float, rid: str | None) -> None:
+        self.head_hold = {"kind": kind, "until": until, "request_id": rid}
+        self.presence_motion = False
+
+    def _clear_hold(self, why: str) -> None:
+        """停留結束（或被取代）。到期／播完時交還給 presence；stop、釋放、斷線時不交還（頭停在原地）。"""
+        if self.head_hold is None:
+            return
+        self.head_hold = None
+        if why in ("expired", "gesture_done"):
+            self.presence_motion = True
+
+    def _hold_active(self, now: float) -> bool:
+        h = self.head_hold
+        if h is None:
+            return False
+        if h["kind"] == "gesture":
+            if not self.player.active:
+                self._clear_hold("gesture_done")
+                return False
+            return True
+        if now >= h["until"]:
+            self._clear_hold("expired")
+            return False
+        return True
+
     def _end_tracking(self, lost: bool = False) -> None:
         if self.tracking != "none":
             if lost:
@@ -976,6 +1048,7 @@ class Duckd:
             if r.estop and not a.estop_reason:
                 a.estop(r.estop, now)
                 self._cancel_gesture("estop")
+                self._clear_hold("estop")
                 self._end_tracking()
             a.set_block(*(r.block or (None, "")))
             self._wake_step(now)
@@ -1010,7 +1083,9 @@ class Duckd:
                         targets = self._track_step(now)
                         if targets:
                             a.stream_head(targets, now)
-                elif self.presence_motion:  # look 會把它關掉；presence 狀態改變才再打開
+                elif self._hold_active(now):
+                    pass  # look 停留中：仲裁器自己走向 look 的目標，presence 不接手（ADR-0014 補充 §F）
+                elif self.presence_motion:  # 停留結束、或 presence 狀態改變時打開
                     self._follow_voice(now)
                     a.stream_head(head_target(
                         self.presence, now, amplitude=self.presence_amplitude,
@@ -1021,6 +1096,7 @@ class Duckd:
             for name, fields in out.events:
                 if name == "link_lost":
                     self._cancel_gesture("link_lost")
+                    self._clear_hold("link_lost")
                     self._end_tracking()
                     self.presence.set("idle", None, now)
                     self.presence_motion = False
@@ -1051,6 +1127,12 @@ class Duckd:
                 self._last_state, self._state_dirty = now, False
                 self._out.append(self.protocol.make("state", **self.state_fields()))
             return self._flush()
+
+
+def _fmt_angles(applied: dict) -> str:
+    """給 log 看的角度（度）；只有關節角度與時間，沒有對話內容。"""
+    parts = [f"{n} {math.degrees(v):+.0f}°" for n, v in applied.items() if n in HEAD_JOINTS]
+    return "、".join(parts) or "沒有角度"
 
 
 def _cpu_temp() -> float | None:

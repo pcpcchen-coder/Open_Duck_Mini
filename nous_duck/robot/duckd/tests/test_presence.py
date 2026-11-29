@@ -69,7 +69,9 @@ def test_speaking_bobs_only_while_speech_level_is_fresh(h):
     assert all(abs(s["head_pitch"]) < 1e-3 for s in h.body.setpoints[-20:])
 
 
-def test_explicit_look_overrides_presence_until_state_changes(h):
+def test_explicit_look_overrides_presence_until_hold_ends(h):
+    """2026-11-29 起：presence 狀態改變也不搶 look，停留（ttl 與到位＋LOOK_HOLD_S 較晚者）結束才交還（ADR-0014 補充 §F）。"""
+    from duckd.core import LOOK_HOLD_S
     h.cmd("presence", {"state": "thinking"})
     h.run(0.5)
     h.cmd("look", {"head_yaw": 0.3})
@@ -78,8 +80,11 @@ def test_explicit_look_overrides_presence_until_state_changes(h):
     h.cmd("presence", {"state": "thinking"})  # 狀態沒變：不搶回來
     h.run(0.5)
     assert h.body.head["head_yaw"] == pytest.approx(0.3, abs=0.01)
-    h.cmd("presence", {"state": "listening"})
-    h.run(1.5)
+    h.cmd("presence", {"state": "listening"})  # 狀態變了：停留中，還是不搶
+    h.run(0.5)
+    assert h.body.head["head_yaw"] == pytest.approx(0.3, abs=0.01)
+    h.run(LOOK_HOLD_S + 1.5)  # 停留結束：交還給 presence
+    assert h.core.head_hold is None
     assert h.body.head["head_yaw"] == pytest.approx(0.0, abs=0.01)
 
 
