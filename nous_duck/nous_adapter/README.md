@@ -122,6 +122,8 @@ npm test
 
 2026-11-26 的結果：145 項通過（`validator` 33、`hub` 25、`duck-adapter` 51、`terminal` 18、`cli` 18），約 4 秒。測試只連本機的臨時埠，不碰 8791，也不連執行中的 Nous。測試工具與 AIOS 相同：vitest 5.0.3、tsx 4.23.15、TypeScript 7.0.2。
 
+2026-11-29：加回實驗的 `/duck-voice`（`duck-voice` 26 項）後共 171 項通過。
+
 對 A 線 duckd（mock 身體）的端到端檢查：
 
 ```bash
@@ -198,6 +200,9 @@ npx tsx scripts/e2e-duckd.ts --port 18792
 | `docs/aios-integration-plan.md` | 搬進 AIOS 的計畫（檔案與函式層級） |
 | `docs/voice-path.md` | 語音路徑設計 |
 | `docs/voice-test.md` | 給使用者照做的語音實測步驟（用說的讓鴨子轉頭、點頭、搖頭；§7 是路線 2：對鴨子說「Hey 鴨子」開始對話） |
+| `docs/duck-voice.md` | **實驗，未採用**：語音媒體通道 `/duck-voice` 的 Nous 端（線上格式、規則、還差什麼）。語音走路線 2，這條不是鴨子的能力 |
+| `hub/duck-voice-hub.ts`、`shared/duck-voice.ts` | **實驗，未採用**：`/duck-voice` 的 Nous 端（回合制；音訊只在記憶體）。只在 `duckctl hub` 裡，沒有後端時每次喚醒都回 `no_backend` |
+| `mock/echo-voice-backend.ts`、`mock/mock-duck-voice.ts` | **模擬**的回放後端（不是語音模型）與模擬的鴨子音訊端（合成音訊）；只給上面的實驗通道用 |
 
 ## 沿用的 AIOS 慣例
 

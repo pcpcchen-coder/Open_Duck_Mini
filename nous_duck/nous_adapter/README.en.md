@@ -122,6 +122,8 @@ npm test
 
 Results on 2026-11-26: 145 passed (`validator` 33, `hub` 25, `duck-adapter` 51, `terminal` 18, `cli` 18), about 4 seconds. The tests connect only to ephemeral local ports, do not touch 8791, and do not connect to the running Nous. The test tooling is the same as AIOS's: vitest 5.0.3, tsx 4.23.15, TypeScript 7.0.2.
 
+2026-11-29: with the experimental `/duck-voice` added back (`duck-voice` 26), 171 passed in total.
+
 End-to-end check against line A's duckd (mock body):
 
 ```bash
@@ -198,6 +200,9 @@ Tools not done yet: `app.duck.announce` (whether to do it depends on the voice p
 | `docs/aios-integration-plan.md` | The plan for moving into AIOS (file and function level) |
 | `docs/voice-path.md` | Voice path design |
 | `docs/voice-test.md` | Step-by-step voice test for the user to follow (telling the duck by voice to turn its head, nod and shake its head; §7 is route 2: say 「Hey 鴨子」 ("Hey duck") to the duck to start a conversation) |
+| `docs/duck-voice.md` | **Experimental, not adopted**: the Nous side of the voice media channel `/duck-voice` (wire format, rules, what is missing). Voice goes by route 2; this is not a capability of the duck |
+| `hub/duck-voice-hub.ts`, `shared/duck-voice.ts` | **Experimental, not adopted**: the Nous side of `/duck-voice` (turn-based; audio only in memory). Only inside `duckctl hub`; with no backend every wake gets `no_backend` |
+| `mock/echo-voice-backend.ts`, `mock/mock-duck-voice.ts` | **Mock** replay backend (not a voice model) and mock duck audio end (synthetic audio); only for the experimental channel above |
 
 ## AIOS conventions followed
 

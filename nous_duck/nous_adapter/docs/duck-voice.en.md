@@ -2,7 +2,7 @@
 
 # duck-voice: the voice media channel (Nous side)
 
-> **Experimental, not adopted.** On 2026-11-26 the user decided voice goes by route 2 (Chromium on the Pi opens the Nous page; see [`voice-path.md` §8](voice-path.en.md#8-the-2026-11-26-decision-route-2)). This channel stays in `v2` only so that it can be tested as a pair with line D's `--mode native`; it is **off by default** (without `--voice`, `duckctl hub` has no `/duck-voice`), it is in no service or boot-persistent setup, and it is not a capability of the duck.
+> **Experimental, not adopted.** On 2026-11-26 the user decided voice goes by route 2 (Chromium on the Pi opens the Nous page; see [`voice-path.md` §8](voice-path.en.md#8-the-2026-11-26-decision-route-2)). This channel stays in `v2` only so that it can be tested as a pair with line D's `--mode native`; it is **off by default**: it exists only in the development `duckctl hub` (the boot-persistent Nous is AIOS's, which has no such channel); without `--voice`, `duckctl hub` still accepts connections on `/duck-voice` but answers every wake with `session_end: no_backend`, capturing nothing and replying nothing. It is in no service or boot-persistent setup, and it is not a capability of the duck.
 
 Status (2026-11-26): **the Nous side of the channel is built and tested; real conversation does not work yet.** There is only an "echo" (replay) backend here, marked mock (it plays back the sound it heard; it is not a speech model). Connecting it to Nous's realtime voice requires changing AIOS, and is waiting for the user's decision on which route to take (§7).
 

@@ -2,7 +2,7 @@
 
 # duck-voice：語音媒體通道（Nous 端）
 
-> **實驗，未採用。** 使用者 2026-11-26 決定語音走路線 2（Pi 上的 Chromium 開 Nous 頁面，見 [`voice-path.md` §8](voice-path.md#8-2026-11-26-的決定路線-2)）。這條通道留在 `v2` 只是為了和 D 線的 `--mode native` 成對可測；**預設不啟用**（`duckctl hub` 不加 `--voice` 就沒有 `/duck-voice`），不在任何服務或常駐設定裡，也不是鴨子的能力。
+> **實驗，未採用。** 使用者 2026-11-26 決定語音走路線 2（Pi 上的 Chromium 開 Nous 頁面，見 [`voice-path.md` §8](voice-path.md#8-2026-11-26-的決定路線-2)）。這條通道留在 `v2` 只是為了和 D 線的 `--mode native` 成對可測；**預設不啟用**：它只在開發用的 `duckctl hub` 裡（常駐的是 AIOS 的 Nous，沒有這條通道）；`duckctl hub` 不加 `--voice` 時 `/duck-voice` 仍接受連線，但每次喚醒都回 `session_end: no_backend`，不收音、不回話。它不在任何服務或常駐設定裡，也不是鴨子的能力。
 
 狀態（2026-11-26）：**通道的 Nous 端做好並測過；真正的對話還不能用。** 這裡只有標示 mock 的「回放」後端（把聽到的聲音放回去，不是語音模型）。把它接到 Nous 的即時語音要改 AIOS，等使用者決定走哪條路線（§7）。
 
