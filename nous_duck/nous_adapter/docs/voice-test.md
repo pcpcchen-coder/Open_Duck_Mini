@@ -182,16 +182,16 @@ ssh duck-pi4 '~/duck/duckd/duckd-ctl engage'
 
 §1～§3 是「在 Mac 的頁面說話、鴨子做動作」。這一節是 2026-11-26 你決定的路線 2：**對鴨子說話、鴨子的喇叭回話**——Pi 上的 Chromium 開 Nous 頁面當終端，鴨子本機偵測「Hello 鴨子」「Hey 鴨子」來開始對話。設計與還沒解決的事見 [`voice-path.md` §8](voice-path.md#8-2026-11-26-的決定路線-2)。
 
-**這一節的前提還沒有全部到位**，寫這份文件時：
+前提（2026-11-29 更新：**都到位了**）：
 
 | 需要 | 狀態 |
 |---|---|
-| AIOS 的 DUCK-2（[pcpcchen-coder/AIOS#158](https://github.com/pcpcchen-coder/AIOS/pull/158)）合併，或你用那個分支啟動 Nous | PR 待審 |
-| 鴨子本機的喚醒詞偵測（D 線的 `duck-voice` 服務，預設不啟用） | D 線已做成設定，兩句都有效 |
-| 喚醒送到 duck-link（D 線 → duckd → `wake_word` 事件） | 還沒接：duckd 現在會忽略 D 線送來的喚醒，要 A 線補上 |
-| 麥克風共用：D 線的 `~/duck/voice/alsa/duck-audio.conf` 在 Pi 上，且 `~/duck/terminal-spike` 裡的 `run_nous_terminal.sh` 是有 `--alsa-config`／`--mic`／`--speaker` 的新版（重跑一次 `setup_terminal.sh` 更新） | D 線實測共用可行；新版腳本帶這些選項**還沒有執行過** |
+| AIOS 的 DUCK-2（[pcpcchen-coder/AIOS#158](https://github.com/pcpcchen-coder/AIOS/pull/158)） | 已併進 AIOS main；Mac 上的開發實例跑的就是它 |
+| 鴨子本機的喚醒詞偵測（D 線的 `duck-voice` 服務） | 開機啟動；「Hello 鴨子」「Hey 鴨子」 |
+| 喚醒送到 duck-link（D 線 → duckd → `wake_word` 事件） | A 線已接（2026-11-27）；實機用過 |
+| 麥克風共用（`duck_mic`）與新版終端腳本 | 2026-11-27 實機對話用過；終端已是開機常駐的 `duck-terminal` 服務 |
 
-這四項沒有全部到位之前，可以先做 7.2 的一次性設定與 7.4 的「不靠喚醒詞」檢查。
+（2026-11-26 寫的：這四項沒有全部到位之前，可以先做 7.2 的一次性設定與 7.4 的「不靠喚醒詞」檢查。）
 
 ### 7.1 誰做什麼
 
@@ -229,6 +229,8 @@ ssh duck-pi4 '~/duck/duckd/duckd-ctl engage'
    - **DevTools 畫面上的中文是方塊**（Pi 沒裝中文字型），不影響語音；同意框的按鈕是左「啟用語音」、右「不要」。
 
 ### 7.3 每次實測
+
+2026-11-29：Mac 的 Nous 開發實例與通道（LaunchAgent）、Pi 的 duckd、`duck-voice`、`duck-terminal` 都已經開機常駐，**平常直接對鴨子說「Hey 鴨子」就好**，下面 1～5 步只在手動重來或排查時用。頭要跟著動，鴨子設定頁的「對話時讓頭出力」要開著（duckd 自動接手，不用 `engage`）。檢查狀態：`bash nous_duck/tools/mac_launch_agents.sh --status`、`bash nous_duck/robot/deploy/pi4/deploy_terminal_service.sh --status`。
 
 1. Mac：啟動 Nous（§2.1）。log 要有 `鴨子：duck-link 已開在 ws://127.0.0.1:8791/duck-link…；語音終端頁面：http://localhost:8791/?terminal=duck`。
 2. Mac：開通道（§2.2）。

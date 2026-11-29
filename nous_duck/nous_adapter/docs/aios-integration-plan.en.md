@@ -2,12 +2,23 @@
 
 # AIOS integration plan: connecting the duck to Nous
 
-Status: **D1, D2 and D4a have been implemented on an AIOS branch and a PR has been opened (2026-11-26; flag off by default, not merged yet, not tried with real voice); D3, D4b and D5–D7 are still a plan.** Date: 2026-11-25, updated 2026-11-26 (§0). Until it is merged and verified in AIOS, nowhere is it claimed that "the duck is integrated into Nous".
+Status (2026-11-29): **D1, D2, D4a and route 2's DUCK-2 have been merged into AIOS main (#156, #157, #158), and a conversation by real voice has been held on the real hardware (2026-11-27). D4b was done by DUCK-2's "the page reports listening／thinking／speaking"; `speech_level` is not sent yet (proposal: [`speech-level-proposal.md`](speech-level-proposal.en.md)); D3 and D5–D7 are still a plan.** From §0 onward below is the plan and the state at the time, written on 2026-11-25／11-26, not rewritten section by section.
 
 - AIOS consulted: `pcpcchen-coder/AIOS` `main`, commit `c85307861f7562803fb3776407493da49cdc8a83` (2026-11-24), `git clone`d into a temporary directory and inspected **read-only**; nothing was run, nothing was modified, and no request was sent to the running Nous.
 - Unless noted otherwise, paths are relative to AIOS's `prototype/ambient-shell/`; `file:line` are line numbers at that commit.
 - A "fact" is read directly from the code; a "recommendation" or "inference" is this document's judgement and is marked explicitly.
 - For the current state of this repo's side see [`../README.md`](../README.en.md); for how voice reaches the duck see also [`voice-path.md`](voice-path.en.md).
+
+## 0'. 2026-11-29 current state
+
+| Item | Current state |
+|---|---|
+| D1, D2, D4a | Merged into AIOS main (pcpcchen-coder/AIOS#156; #157 fixes events being treated as duplicates after a duckd restart) |
+| Route 2 (DUCK-2) | Merged into AIOS main (#158): the duck's `wake_word` → the duck terminal page starts a conversation; the page reports listening／thinking／speaking → `presence`. Conversation on the real hardware succeeded on 2026-11-27 |
+| D4b (the page reports phase → accurate `presence`) | Done by DUCK-2 (only the duck terminal's page reports) |
+| `speech_level` | **Not sent yet.** §6 originally recommended "compute it on the duck", but route 2's sound is played directly by Chromium and does not go through the duck's audio layer; changed to measuring it in the AIOS page, see [`speech-level-proposal.md`](speech-level-proposal.en.md) |
+| The model using the `app.duck.*` motion tools | Registered (6 tools in the first stage); duckd's counters read on 2026-11-29 show no motion command received since this start, only `presence` |
+| Persistent running | Mac: the development instance plus the tunnel, via LaunchAgent (`nous_duck/tools/mac_launch_agents.sh`); Pi: the `duck-terminal` service |
 
 ## 0. 2026-11-26 update: D1, D2 and D4a implemented on an AIOS branch
 

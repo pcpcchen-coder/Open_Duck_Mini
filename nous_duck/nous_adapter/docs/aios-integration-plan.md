@@ -2,12 +2,23 @@
 
 # AIOS 整合計畫：把鴨子接進 Nous
 
-狀態：**D1、D2、D4a 已在 AIOS 的分支實作並開 PR（2026-11-26，旗標預設關閉，還沒合併、沒有用真實語音試過）；D3、D4b、D5～D7 仍是計畫。** 日期：2026-11-25，2026-11-26 更新（§0）。在 AIOS 合併並驗證之前，不在任何地方宣稱「鴨子已整合進 Nous」。
+狀態（2026-11-29）：**D1、D2、D4a 與路線 2 的 DUCK-2 已併進 AIOS main（#156、#157、#158），並在實機上用真實語音對話過（2026-11-27）。D4b 由 DUCK-2 的「頁面回報聽／想／說」做掉了；`speech_level` 還沒送（提案：[`speech-level-proposal.md`](speech-level-proposal.md)）；D3、D5～D7 仍是計畫。** 下面 §0 以後是 2026-11-25／11-26 寫的計畫與當時的狀態，沒有逐段改寫。
 
 - 查閱的 AIOS：`pcpcchen-coder/AIOS` `main`，commit `c85307861f7562803fb3776407493da49cdc8a83`（2026-11-24），`git clone` 到暫存目錄**唯讀**查閱；沒有執行、沒有修改、沒有對執行中的 Nous 發請求。
 - 除非另外註明，路徑都相對於 AIOS 的 `prototype/ambient-shell/`；`檔案:行號` 是該 commit 的行號。
 - 「事實」是直接從程式碼讀到的；「建議」「推論」是本文件的判斷，會明確標示。
 - 本 repo 這一端的現況見 [`../README.md`](../README.md)；語音怎麼到鴨子另見 [`voice-path.md`](voice-path.md)。
+
+## 0'. 2026-11-29 現況
+
+| 項目 | 現況 |
+|---|---|
+| D1、D2、D4a | 已併進 AIOS main（pcpcchen-coder/AIOS#156；#157 修 duckd 重啟後事件被當重複） |
+| 路線 2（DUCK-2） | 已併進 AIOS main（#158）：鴨子的 `wake_word` → 鴨子終端頁面開始對話；頁面回報聽／想／說 → `presence`。2026-11-27 實機對話成功 |
+| D4b（頁面回報 phase → 準確的 `presence`） | 由 DUCK-2 做掉了（只有鴨子終端的頁面回報） |
+| `speech_level` | **還沒送**。§6 原本建議「在鴨子上算」，但路線 2 的聲音是 Chromium 直接播，不經過鴨子的音訊層；改成在 AIOS 頁面量，見 [`speech-level-proposal.md`](speech-level-proposal.md) |
+| 模型用 `app.duck.*` 動作工具 | 已註冊（第一階段 6 個工具）；2026-11-29 讀 duckd 計數，這次啟動以來沒有收過動作指令，只有 `presence` |
+| 常駐 | Mac：開發實例＋通道用 LaunchAgent（`nous_duck/tools/mac_launch_agents.sh`）；Pi：`duck-terminal` 服務 |
 
 ## 0. 2026-11-26 更新：D1、D2、D4a 已在 AIOS 分支實作
 

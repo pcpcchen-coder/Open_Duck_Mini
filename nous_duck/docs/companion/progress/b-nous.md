@@ -1,8 +1,21 @@
 # B 線進度：Nous 端（`nous_adapter/`）
 
-最後更新：2026-11-26 深夜。前三批都已經併進 `v2`（PR #39、#43）；AIOS 的 #156、#157 已經併進 AIOS main。這一批（語音路線 2）的兩個 PR 都還沒合併。
+最後更新：2026-11-29。路線 2 的 AIOS 改動（#158）已併進 AIOS main；本 repo 的 #46、#55、#56、#61 已併進 `v2`。
 
-一句話：**Nous 這一端的程式（本 repo 與 AIOS 分支）都寫好了、fixture 測試全過，和 duckd 的模擬身體端到端講得通；還沒有人用真實語音試過，也還沒有對真的鴨子下過指令。**
+一句話：**路線 2 能用說的和鴨子對話，並且開機常駐（2026-11-27 實機第一次對話成功）；說話時跟著音量點頭還不會動（`speech_level` 沒送），模型也還沒有對真的鴨子下過動作指令。**
+
+## 2026-11-27～11-29：第一次實機對話、常駐、盤點
+
+| 項目 | 狀態 | 在哪 |
+|---|---|---|
+| 第一次實機對話（手動開始、說「Hey 鴨子」開始各一次） | 成功；聲音從鴨子喇叭出來 | [驗證紀錄](../../validation/duck-first-voice-call-2026-11-27.md)、PR #55 |
+| Pi 的終端改成開機常駐的 `duck-terminal` 服務 | 已裝、在跑；重開 Pi 後沒驗證 | `robot/deploy/pi4/deploy_terminal_service.sh`、PR #56 |
+| Mac 的 Nous 開發實例＋通道改成 LaunchAgent | 已裝、在跑；要登入 Mac 後才跑；重開 Mac 後沒驗證 | `tools/mac_launch_agents.sh`、PR #56 |
+| Pi 裝中文字型 | 已裝 | `setup_terminal.sh`、PR #61 |
+| 實驗的 `/duck-voice` 併進 `v2`（未採用、預設不啟用） | PR 待審 | PR #76 |
+| 文件對齊現況、從零重建的步驟、`speech_level` 提案 | PR 待審 | 這一批 |
+
+從零重建的順序寫在 [`robot/deploy/pi4/README.md`](../../../robot/deploy/pi4/README.md) 的「從零重建路線 2」。`speech_level` 的提案（要改 AIOS，待使用者同意）：[`nous_adapter/docs/speech-level-proposal.md`](../../../nous_adapter/docs/speech-level-proposal.md)。
 
 ## 2026-11-26 深夜：語音互動走路線 2（鴨子當語音終端）
 

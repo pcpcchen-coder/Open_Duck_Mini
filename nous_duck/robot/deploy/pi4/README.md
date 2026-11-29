@@ -141,6 +141,27 @@ bash nous_duck/robot/deploy/pi4/deploy_terminal_service.sh
 
 Mac 那一半（Nous 開發實例與通道）用 [`tools/mac_launch_agents.sh`](../../../tools/mac_launch_agents.sh) 常駐，兩半都在跑時鴨子才叫得醒。
 
+### 從零重建路線 2（Mac＋Pi）
+
+照這個順序，每一步都是 repo 裡的腳本；金鑰、登入、同意都由使用者自己做。
+
+1. **Pi**：`setup_runtime.sh`、`deploy_duckd.sh`（A 線）→ `deploy_voice.sh`（D 線，喚醒服務與共用麥克風設定 `duck-audio.conf`）→ `setup_terminal.sh`（Chromium、Xvfb、中文字型）→ `deploy_terminal_service.sh`（`duck-terminal` 服務）。`duckd`、`duck-voice` 的 enable 方式見各自的 README。
+2. **Mac：AIOS 的 clone**（不要用平常在跑的 `~/AIOS`）：
+
+   ```bash
+   git clone https://github.com/pcpcchen-coder/AIOS.git ~/AIOS-duck-link
+   ```
+
+   ```bash
+   cd ~/AIOS-duck-link/prototype/ambient-shell && npm ci
+   ```
+
+   2026-11-29 用的是 `main` 的 `607db1d`（含 #157、#158）。不寫 `.env`：需要的環境變數都在 LaunchAgent 裡。
+3. **Mac：常駐**：`bash nous_duck/tools/mac_launch_agents.sh`（Nous 開發實例 8791＋到 Pi 的通道；設定目錄 `~/.config/nous-duck-dev`）。
+4. **登入**（使用者）：開 `http://localhost:8791/` → 設定 → 即時語音 →「用 ChatGPT 方案登入」。聊天登入和即時語音登入是分開的。
+5. **同意**（使用者，每個 Chromium 設定檔一次）：照 [`voice-test.md` §7.2](../../../nous_adapter/docs/voice-test.md) 第 3 步，暫時開除錯埠，在鴨子的頁面按即時語音的同意；做完拿掉除錯埠。
+6. 鴨子設定頁打開「對話時讓頭出力」，頭才會在對話時動。
+
 狀態：`--status`；移除：`--uninstall`。驗證紀錄：[duck-first-voice-call-2026-11-27.md](../../../docs/validation/duck-first-voice-call-2026-11-27.md)。
 
 ## 聲音（duck-voice、duck-doa，開機常駐）
