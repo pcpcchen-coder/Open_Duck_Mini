@@ -88,3 +88,15 @@
 - 在 Pi 上用設定頁的 API（和頁面送的一樣）存 `eyes.brightness=0.5`、`eyes.fps=8`：約 1 秒內 duckd 回報 `brightness 0.5`、`fps_target 8`、**實際 8.0 fps**；設定頁兩項都顯示「已生效」。改回 `eyes.fps=15`：實際 15.0 fps。頭**沒接手**。
 - 亮度留在 0.5 給使用者目視：使用者回覆「Dimmer, works」（兩片眼睛確實變暗）。
 - 無頭瀏覽器（Mac，模擬的 duckd）：改亮度、改幀率都顯示「已生效」，幀率 30 被拒絕。
+
+## 8. 2026-11-29 盤點：Pi 上手動做過、目前的狀態（唯讀檢查，沒有動硬體）
+
+| 項目 | 現況 | repo 裡在哪 |
+|---|---|---|
+| `/boot/firmware/config.txt` | 第 9 行 `dtparam=spi=on`（11-27 加，使用者同意）；備份 `config.txt.bak-20261127-pre-spi`。檔案 11-28 21:05 又被改過（另一條線把 `i2c_arm` 換成 `i2c-gpio`，備份 `config.txt.bak-20261128-i2c`），不是眼睛這條線改的 | 本紀錄、[eyes-render-speed-2026-11-27 §2](eyes-render-speed-2026-11-27.md) |
+| duckd-venv 的 `spidev` | 3.6，由 `deploy_duckd.sh` 安裝（gpiod 2.6.0 沿用 runtime-venv） | `robot/deploy/pi4/deploy_duckd.sh` |
+| duckd 服務 | enabled；`--eyes-hw --eyes-fps 15 --eyes-panel /run/duckd/eyes.png`；眼睛在子行程（nice 5） | 同上 |
+| 眼睛設定（`~/duck/settings/settings.json`） | `eyes.brightness` 1.0、`eyes.fps` 10（設定頁會蓋過命令列的 15）。變更紀錄：11-28 16:22 設 0.5／8（本線驗證）、16:22 改回 15、16:32 使用者在設定頁改成亮度 1.0、幀率 10。duckd 回報實際 10.1 fps | 本表 |
+| 沒在用的暫存目錄 | `~/duck/eyes-venv`（11-27 點亮用的 Python 3.13 環境）、`~/duck/eyes-smoke`（點亮與動畫測試腳本）、`~/duck/eyes-driver`（驅動的手動副本）。服務都不用；之後可以刪 | 本表 |
+
+還沒做、也還沒量的：子行程降優先權（nice 5）後對話中的 overrun；31.25 MHz 以上的畫面品質；頭接手或舵機在動時的影響；A 驗收（同長度線＋舵機、≥ 25 MHz 30 分鐘）；裝上頭；到貨量測（電流、外框）。
