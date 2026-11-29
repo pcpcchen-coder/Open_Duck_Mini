@@ -143,3 +143,17 @@ def test_rest_moves_all_joints_together():
     h.run(1.0)  # 最遠的脖子要 4 s（60° ÷ 15°/s）；1 s 時兩軸都大約走了 1/4
     assert body.head["neck_pitch"] == pytest.approx(D(-15), abs=D(2))
     assert body.head["head_pitch"] == pytest.approx(D(-3.75), abs=D(1))
+
+
+def test_rest_pose_from_settings_page():
+    """設定頁「機體量測值」的休息姿勢：即時生效、回報已生效、夾在 rest_range 內。"""
+    body = MockBody()
+    h = make_harness(body=body)
+    applied = h.core.apply_settings({"calibration.rest.neck_pitch_deg": -50.0, "calibration.rest.head_pitch_deg": -20.0})
+    assert applied["calibration.rest.neck_pitch_deg"] == -50.0 and applied["calibration.rest.head_pitch_deg"] == -20.0
+    h.core.rest(h.t, "test")
+    h.run(12.0)
+    assert body.head["neck_pitch"] == pytest.approx(D(-50), abs=0.03)
+    assert body.head["head_pitch"] == pytest.approx(D(-20), abs=0.03)
+    h.core.apply_settings({"calibration.rest.neck_pitch_deg": -90.0, "calibration.rest.head_pitch_deg": -20.0})
+    assert h.core.rest_pose["neck_pitch"] == pytest.approx(D(-68), abs=1e-6)  # 檔案被改壞也夾住
