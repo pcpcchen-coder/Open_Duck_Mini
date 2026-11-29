@@ -85,7 +85,7 @@
 | `duck_settings/web/index.html` | 頁面（單一檔案，樣式與程式內嵌，不從網路載入任何東西；沒有建置步驟） |
 | `duck_settings/moves.py` | 語音動作的對應表（`moves.json`）：格式、驗證、讀寫、歷史版本、變更紀錄、內建 8 筆。只用標準函式庫（見下面「語音動作的對應表」） |
 | `duck_settings/cli.py` | 本機命令列：`list`／`get`／`set`／`reset`／`import-doa` |
-| `tests/` | 單元測試、HTTP、對模擬聲源方位服務的端到端、語音動作對應表與 API（105 項） |
+| `tests/` | 單元測試、HTTP、對模擬聲源方位服務的端到端、語音動作對應表與 API（148 項） |
 | `tests/web/check_settings.cjs` | 無頭瀏覽器檢查與截圖（自己啟動設定頁＋模擬的 duckd 與聲源方位服務；語音動作區另外對假的 duckd） |
 | `tests/fake_duckd_moves.py` | 假的 duckd 本機控制介面（mock）：回報頭部上限與動作庫、試播、各種失敗情境 |
 | [`../deploy/pi4/deploy_settings.sh`](../deploy/pi4/deploy_settings.sh) | 部署到 Pi、systemd 服務 `duck-settings` |
