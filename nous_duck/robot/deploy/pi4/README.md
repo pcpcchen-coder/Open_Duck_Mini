@@ -143,7 +143,7 @@ Mac 那一半（Nous 開發實例與通道）用 [`tools/mac_launch_agents.sh`](
 
 ## 舵機控制台（網頁）
 
-[`deploy_settings.sh`](deploy_settings.sh) 把[鴨子設定頁](../../settings/README.md)（[ADR-0019](../../../docs/adr/ADR-0019-duck-settings-page.md)）裝成 systemd 服務 `duck-settings`（埠 8081）。預設**不 enable、不啟動**；`--start` 啟動、`--enable` 開機自動啟動。服務看不到硬體裝置（`PrivateDevices=true`），不會啟動或停止其他服務。2026-11-26 在 Pi 上跑過 `--start`（[紀錄 §4](../../../docs/validation/settings-2026-11-26.md)）；`--enable` 與 `--uninstall` 還沒跑過。duckd 與 duck-doa 要重新部署並重啟後才會讀這份設定：
+[`deploy_settings.sh`](deploy_settings.sh) 把[鴨子設定頁](../../settings/README.md)（[ADR-0019](../../../docs/adr/ADR-0019-duck-settings-page.md)）裝成 systemd 服務 `duck-settings`（埠 8081）。不加參數只複製檔案、**不啟動也不重啟**（服務已在跑時，執行中的仍是舊版程式）；`--start` 複製後重啟（沒在跑就啟動），不改 enable；`--enable` 再加上開機自動啟動。服務看不到硬體裝置（`PrivateDevices=true`），不會啟動或停止其他服務。2026-11-26 在 Pi 上跑過 `--start`（[紀錄 §4](../../../docs/validation/settings-2026-11-26.md)）；`--enable` 與 `--uninstall` 還沒跑過。duckd 與 duck-doa 要重新部署並重啟後才會讀這份設定：
 
 ```bash
 bash nous_duck/robot/deploy/pi4/deploy_settings.sh --start

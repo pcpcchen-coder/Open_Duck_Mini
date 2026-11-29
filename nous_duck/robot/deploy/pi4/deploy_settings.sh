@@ -2,10 +2,13 @@
 # 部署「鴨子設定頁」（nous_duck/robot/settings，ADR-0019）到 Pi 4，裝成 systemd 服務 duck-settings。
 #
 # 用法（在 repo 的 checkout 裡）：
-#   bash nous_duck/robot/deploy/pi4/deploy_settings.sh [host]              # 安裝；**不 enable、不啟動**。預設 host = duck-pi4
-#   bash nous_duck/robot/deploy/pi4/deploy_settings.sh --start [host]      # 安裝後啟動（這次開機有效，重開機後不會自己起來）
-#   bash nous_duck/robot/deploy/pi4/deploy_settings.sh --enable [host]     # 安裝、啟動，並設成開機自動啟動
+#   bash nous_duck/robot/deploy/pi4/deploy_settings.sh [host]              # 只複製檔案、寫服務檔；**不啟動、不重啟、不改 enable**。預設 host = duck-pi4
+#   bash nous_duck/robot/deploy/pi4/deploy_settings.sh --start [host]      # 複製後**重啟**（沒在跑就啟動）；不改 enable
+#   bash nous_duck/robot/deploy/pi4/deploy_settings.sh --enable [host]     # 複製後重啟，並設成開機自動啟動
 #   bash nous_duck/robot/deploy/pi4/deploy_settings.sh --uninstall [host]
+#
+# 注意：服務已經在跑時，不加參數只會換掉磁碟上的檔案，**執行中的設定頁還是舊版程式**（之後才載入的模組可能是新的，
+# 新舊混用），直到重啟。要換成新版請用 --start。重啟只會讓設定頁斷線一兩秒，不影響其他服務。
 #
 # 前提：先跑過 deploy_duckd.sh（用它的 ~/duck/duckd-venv：Python 3.11、numpy 與 duck_eyes 給表情預覽圖用）。
 #
@@ -123,13 +126,17 @@ ssh "$HOST" "sudo systemctl daemon-reload"
 case "$HOST" in *.*) WEB_HOST="$HOST" ;; *) WEB_HOST="$HOST.local" ;; esac
 URL="http://$WEB_HOST:$PORT/"
 if [ "$MODE" = install ]; then
-  cat <<MSG
-
-安裝完成。服務沒有 enable、沒有啟動。
-  啟動：        ssh $HOST 'sudo systemctl start $UNIT'      然後開 $URL
-  開機自動啟動：ssh $HOST 'sudo systemctl enable --now $UNIT'
-  本機指令：    ssh $HOST '~/duck/settings/duck-settings list'
-MSG
+  ACTIVE="$(ssh "$HOST" "systemctl is-active $UNIT 2>/dev/null || true")"
+  ENABLED="$(ssh "$HOST" "systemctl is-enabled $UNIT 2>/dev/null || true")"
+  echo
+  echo "檔案已複製，服務檔已寫好。這次沒有啟動、重啟或改 enable：現在 $UNIT 是 $ACTIVE、$ENABLED。"
+  if [ "$ACTIVE" = active ]; then
+    echo "  注意：執行中的設定頁還是舊版程式。要換成新版：bash $0 --start $HOST（會重啟，設定頁斷線一兩秒）"
+  else
+    echo "  啟動：        ssh $HOST 'sudo systemctl start $UNIT'      然後開 $URL"
+  fi
+  [ "$ENABLED" = enabled ] || echo "  開機自動啟動：ssh $HOST 'sudo systemctl enable --now $UNIT'"
+  echo "  本機指令：    ssh $HOST '~/duck/settings/duck-settings list'"
   exit 0
 fi
 
@@ -151,4 +158,8 @@ else
   echo "設定頁已啟動（不用密碼；只接受區網內的裝置）：$URL"
   echo "手機認不得 .local 名稱時，改用 Pi 的 IP（ssh $HOST hostname -I）：http://<IP>:$PORT/"
 fi
-[ "$MODE" = enable ] && echo "已設成開機自動啟動。" || echo "沒有設成開機自動啟動：Pi 重開機後要再啟動一次（或改用 --enable）。"
+if [ "$(ssh "$HOST" "systemctl is-enabled $UNIT 2>/dev/null || true")" = enabled ]; then
+  echo "開機自動啟動：是。"
+else
+  echo "開機自動啟動：否（Pi 重開機後要再啟動一次；要自動啟動用 --enable）。"
+fi
