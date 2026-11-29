@@ -122,6 +122,13 @@ def moves_info(raw) -> dict | None:
         out["gestures"] = sorted(set(g))
     if isinstance(raw.get("revision"), int) and not isinstance(raw.get("revision"), bool):
         out["revision"] = raw["revision"]
+    now = raw.get("bounds_now_deg")  # 頭有出力時，以接手位置算出的實際可動範圍
+    if isinstance(now, dict):
+        b = {j: [float(v[0]), float(v[1])] for j, v in now.items() if isinstance(j, str) and isinstance(v, (list, tuple)) and len(v) == 2
+             and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in v) and v[0] <= v[1]}
+        out["bounds_now_deg"] = b or None
+    else:
+        out["bounds_now_deg"] = None
     if isinstance(raw.get("problems"), list):
         out["problems"] = [str(x)[:200] for x in raw["problems"][:10]]
     return out

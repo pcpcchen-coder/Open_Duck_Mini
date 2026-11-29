@@ -109,6 +109,7 @@ def test_try_draft_out_of_range_never_reaches_duckd(served, duck):
 @pytest.mark.parametrize("mode, words", [
     ("engage_failed", "舵機控制台占著匯流排"), ("busy", "已經有一個動作在播"), ("blocked", "過熱保護"),
     ("disabled", "具名動作在設定裡關著"), ("no_moves", "還沒有試播的功能"),
+    ("unavailable", "讀不到語音動作對應表"),
 ])
 def test_try_failure_is_reported_not_success(served, duck, mode, words):
     duck.mode_override = mode
@@ -173,3 +174,33 @@ def test_try_without_duckd_is_logged(served, store):
     c, _ = served()
     c.call("/api/try_move", {"id": "look_up"})
     assert [(e["event"], e["result"]) for e in _events(store)] == [("try_move", "unavailable")]
+
+
+def test_slowed_steps_and_real_duration_passed_through(served, duck):
+    """限速下做不到設定的到位時間：duckd 拉長並回報哪幾步（A 線例子：look_left 轉 40° 實際約 2.5 秒）。"""
+    c, _ = served(duckd_sockets=(duck.path,))
+    r = c.call("/api/try_move", {"id": "look_left"})[1]
+    assert r["slowed_steps"] == [0, 1] and r["duration_s"] == 7.0  # 2.5 秒到位＋停 2 秒＋2.5 秒回正
+    r = c.call("/api/try_move", {"id": "nod"})[1]
+    assert r["slowed_steps"] == []
+
+
+def test_bounds_now_only_when_head_engaged(served, duck):
+    c, app = served(duckd_sockets=(duck.path,))
+    assert c.call("/api/state")[1]["moves"]["bounds_now_deg"] is None
+    duck.mode_override = "engaged"
+    app._status = None
+    m = c.call("/api/state")[1]["moves"]
+    assert m["bounds_now_deg"]["head_pitch"] == [-14.2, 17.2]
+    # 存檔照舊用程式上限：超出「現在」範圍、但在上限內的角度存得進去
+    status, _ = c.call("/api/moves_save", {"move": custom(steps=[{"kind": "pose", "head_yaw_deg": 40, "duration_s": 3, "hold_s": 1}])})
+    assert status == 200
+
+
+def test_tested_range_is_a_hint_not_a_limit(served, duck):
+    c, _ = served(duckd_sockets=(duck.path,))
+    rules = c.call("/api/state")[1]["moves"]["rules"]
+    assert rules["tested_range_deg"]["head_pitch"] == [-14.6, 16.7]
+    # 內建「低頭」−20° 超出實機試過的範圍，但在程式上限內，照樣合格
+    assert mv.validate_moves(mv.builtin_moves(), head_limits={k: tuple(v) for k, v in c.call("/api/state")[1]["moves"]["head_limits_deg"].items()},
+                             gestures=c.call("/api/state")[1]["moves"]["gestures"])

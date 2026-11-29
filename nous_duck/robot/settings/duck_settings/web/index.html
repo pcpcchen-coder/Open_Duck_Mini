@@ -420,6 +420,36 @@ function stepText(st) {
   const ax = M().axes.filter((a) => a.field in st).map((a) => a.label.replace(/（.*）/, "") + " " + st[a.field] + "°");
   return ax.join("、") + "（到位 " + st.duration_s + " 秒、停 " + st.hold_s + " 秒）";
 }
+function untested(st) {  // 超出實機試過範圍的角度：標出來，但不擋（存檔看的是程式上限）
+  if (st.kind !== "pose") return [];
+  const tr = M().rules.tested_range_deg || {};
+  return M().axes.filter((a) => a.field in st && tr[a.joint] && (st[a.field] < tr[a.joint][0] || st[a.field] > tr[a.joint][1]))
+    .map((a) => a.label.replace(/（.*）/, "") + " " + st[a.field] + "° 還沒在實機試過（試過 " + tr[a.joint][0] + "～" + tr[a.joint][1] + "°）");
+}
+function headSpeed() { const s = state.settings.find((x) => x.key === "head.speed_deg_s"); return s ? Number(s.value) : 30; }
+function speedNeeds(steps) {  // 依限速預估每一步至少要幾秒（和 duckd 同一個公式：1.875 × 距離 ÷ 角速度；從 0° 起算，只是預估）
+  const fields = M().axes.map((a) => a.field), sp = headSpeed();
+  let cur = Object.fromEntries(fields.map((f) => [f, 0]));
+  return steps.map((st) => {
+    if (st.kind === "gesture") { cur = Object.fromEntries(fields.map((f) => [f, 0])); return null; }
+    const goal = Object.fromEntries(fields.map((f) => [f, st.kind === "pose" && Number.isFinite(Number(st[f])) && f in st ? Number(st[f]) : st.kind === "pose" ? cur[f] : 0]));
+    const need = 1.875 * Math.max(...fields.map((f) => Math.abs(goal[f] - cur[f]))) / sp;
+    cur = goal;
+    return Math.round(need * 10) / 10;
+  });
+}
+function stepHints(d, i) {
+  const st = d.steps[i], out = [];
+  const need = speedNeeds(d.steps)[i];
+  if (need != null && Number(st.duration_s) < need) out.push(h("span", { class: "chip warn long" }, "在限速 " + headSpeed() + "°/s 下大約要 " + need + " 秒才轉得到，duckd 會自動拉長（從 0° 起算的預估）"));
+  const bn = M().bounds_now_deg;
+  if (st.kind === "pose" && bn) M().axes.filter((a) => a.field in st && bn[a.joint]).forEach((a) => {
+    const v = Number(st[a.field]), b = bn[a.joint];
+    if (v < b[0] || v > b[1]) out.push(h("span", { class: "chip warn long" }, a.label.replace(/（.*）/, "") + " 現在實際只能到 " + b[0] + "～" + b[1] + "°，" + v + "° 會被夾到"));
+  });
+  untested(st).forEach((u) => out.push(h("span", { class: "chip warn long" }, u)));
+  return h("div", { class: "meta", "data-hint-step": i }, out);
+}
 function movesHead() {
   const m = M();
   const el = h("div", { id: "moves-head" });
@@ -429,6 +459,10 @@ function movesHead() {
   const chip = !m.duckd_reports_moves ? h("span", { class: "chip off" }, "duckd 沒有回報有讀這張表（沒在跑或還是舊版）")
     : m.duckd_revision === m.revision ? h("span", { class: "chip ok" }, "duckd 已讀到這一版（第 " + m.revision + " 版）")
     : h("span", { class: "chip warn" }, "等 duckd 讀到第 " + m.revision + " 版（它回報的是第 " + m.duckd_revision + " 版）");
+  const d = state.duckd || {}, sv = (k) => (state.settings.find((s) => s.key === k) || {}).value;
+  if (d.reachable && sv("features.gestures") === false) el.append(h("div", { class: "banner warn", "data-nous-hint": "1" }, "現在 Nous 看不到這些動作：「具名動作」功能開關關著。"));
+  else if (d.reachable && !d.engaged && sv("features.head_auto_engage") !== true) el.append(h("div", { class: "banner warn", "data-nous-hint": "1" }, "現在 Nous 看不到這些動作：頭沒有出力，也沒開「對話時讓頭出力」。在這一頁試播不受影響。"));
+  if (m.bounds_now_deg) el.append(h("div", { class: "sec-desc", "data-bounds-now": "1" }, "頭現在有出力，以接手位置算，實際可動範圍是：" + m.axes.filter((a) => m.bounds_now_deg[a.joint]).map((a) => a.label.replace(/（.*）/, "") + " " + m.bounds_now_deg[a.joint][0] + "～" + m.bounds_now_deg[a.joint][1] + "°").join("；") + "。超出的角度存得進去，但做的時候會被夾到。"));
   el.append(h("div", { class: "meta" }, chip, h("span", { class: "chip" }, "共 " + m.list.length + " 筆、啟用 " + m.list.filter((x) => x.enabled).length + " 筆")));
   const probs = (m.problems || []).concat(m.duckd_problems || []);
   if (probs.length) el.append(h("div", { class: "banner bad" }, h("div", { class: "label" }, "對應表有問題"), h("ul", { class: "plain" }, probs.map((p) => h("li", {}, p)))));
@@ -453,7 +487,10 @@ function moveCard(key) {
   const el = h("div", { class: "card" + (draft ? " dirty" : "") + (saved && !saved.enabled ? " blocked" : ""), id: "move-" + key, "data-move": key });
   if (draft) {
     el.append(moveEditor(key, draft, saved));
-    const upd = () => { const x = el.querySelector("[data-total]"); if (x) x.replaceWith(totalEl(draft)); };
+    const upd = () => {
+      const x = el.querySelector("[data-total]"); if (x) x.replaceWith(totalEl(draft));
+      el.querySelectorAll("[data-hint-step]").forEach((n) => n.replaceWith(stepHints(draft, Number(n.dataset.hintStep))));
+    };
     el.addEventListener("input", upd); el.addEventListener("change", upd);
     return el;
   }
@@ -462,7 +499,7 @@ function moveCard(key) {
   el.append(h("div", { class: "row" }, h("div", {}, h("div", { class: "label" }, m.label, " ", h("code", {}, m.id)),
     h("div", { class: "mv-phrases" }, m.phrases.map((p) => h("span", { class: "chip" }, "「" + p + "」")))),
     h("label", { class: "switch", title: "啟用" }, h("input", { type: "checkbox", role: "switch", "aria-label": "啟用 " + m.label, checked: m.enabled, disabled: moveBusy || !canEdit, onchange: (ev) => moveEnable(m, ev.target.checked) }), h("span"))));
-  el.append(h("ol", { class: "mv-steps" }, m.steps.map((s) => h("li", {}, stepText(s)))));
+  el.append(h("ol", { class: "mv-steps" }, m.steps.map((s) => h("li", {}, stepText(s), untested(s).flatMap((u) => [" ", h("span", { class: "chip warn long" }, u)])))));
   const meta = h("div", { class: "meta" }, h("span", { class: "chip" }, m.builtin ? "內建" : "自訂"), h("span", { class: "chip " + (m.enabled ? "ok" : "off") }, m.enabled ? "啟用" : "停用"));
   if (m.placeholder) meta.append(h("span", { class: "chip warn long" }, "角度是預設的佔位值，還沒調"));
   meta.append(h("button", { class: "link", onclick: () => { moveDrafts[key] = clone({ id: m.id, label: m.label, phrases: m.phrases, enabled: m.enabled, steps: m.steps }); delete moveErrors[key]; refreshMove(key); focusDraft(key); } }, "編輯"));
@@ -527,7 +564,7 @@ function stepEditor(key, d, st, i) {
     return box;
   }
   box.append(h("div", { class: "edit-row" }, h("label", { class: "f" }, "到位時間"), numInput("第 " + (i + 1) + " 步的到位時間", st.duration_s, R.duration_s[0], R.duration_s[1], 0.1, (v) => { st.duration_s = toNum(v); }, "秒")));
-  if (st.kind === "home") return box;
+  if (st.kind === "home") { box.append(stepHints(d, i)); return box; }
   box.append(h("div", { class: "edit-row" }, h("label", { class: "f" }, "停留"), numInput("第 " + (i + 1) + " 步的停留時間", st.hold_s, R.hold_s[0], R.hold_s[1], 0.1, (v) => { st.hold_s = toNum(v); }, "秒")));
   const lim = m.head_limits_deg;
   m.axes.forEach((a) => {
@@ -541,9 +578,12 @@ function stepEditor(key, d, st, i) {
       range.addEventListener("input", () => { num.value = range.value; st[a.field] = Number(range.value); });
       num.addEventListener("change", () => { st[a.field] = toNum(num.value); if (Number.isFinite(Number(num.value))) range.value = num.value; });
       row.append(range, num, h("span", { class: "unit" }, "°"));
+      const bn = (m.bounds_now_deg || {})[a.joint];
+      if (bn) row.append(h("span", { class: "unit" }, "現在實際只能到 " + bn[0] + "～" + bn[1] + "°"));
     }
     box.append(row);
   });
+  box.append(stepHints(d, i));
   return box;
 }
 function badChar(s) {  // 和鴨子上的 bad_char 同一份規則（rules.text_pattern）
@@ -641,6 +681,8 @@ function tryEl(key, body, label) {
     else wrap.append(h("div", { class: "meta" }, h("span", { class: "chip status " + (t.state === "done" ? "ok" : t.state === "aborted" || t.unknown ? "bad" : "warn") },
       t.unknown ? "沒有收到播完的回報，不知道有沒有播完" : (TRY_WORD[t.state] || "送出中…") + (t.state === "playing" && t.step != null ? "（第 " + (t.step + 1) + " 步）" : "") + (t.reason ? "：" + t.reason : "")),
       t.engaged_temporarily ? h("span", { class: "chip" }, "頭原本沒出力，duckd 暫時接手，播完會放開") : null));
+    if ((t.slowed || []).length) wrap.append(h("div", { class: "why", "data-slowed": "1" }, t.slowed.map((i) => "第 " + (i + 1) + " 步").join("、") + "在限速下做不到設定的時間，已自動拉長；實際總長約 " + t.duration_s + " 秒。"));
+    else if (t.duration_s != null && !t.error) wrap.append(h("div", { class: "why" }, "實際總長約 " + t.duration_s + " 秒。"));
     if (t.clamped) wrap.append(h("div", { class: "err", role: "alert" }, "有被夾到（duckd 執行時把角度限制在上限內）：" +
       Object.entries(t.clamp_detail || {}).map(([k, v]) => k + " 要 " + v.asked + "°，實際 " + v.applied + "°").join("；")));
   }
@@ -656,7 +698,7 @@ async function startTry(key, body) {
   tries[key] = { running: true, state: null }; refreshTry(key);
   try {
     const r = await api("/api/try_move", body);
-    tries[key] = { running: true, play_id: r.play_id, state: "engaging", engaged_temporarily: r.engaged_temporarily, clamped: r.clamped, clamp_detail: r.clamp_detail, t0: Date.now(), limit: 1000 * ((r.duration_s || 5) + 15) };
+    tries[key] = { running: true, play_id: r.play_id, state: "engaging", engaged_temporarily: r.engaged_temporarily, clamped: r.clamped, clamp_detail: r.clamp_detail, slowed: r.slowed_steps || [], duration_s: r.duration_s, t0: Date.now(), limit: 1000 * ((r.duration_s || 5) + 15) };
     refreshTry(key); pollTry(key);
   } catch (e) {
     const detail = Object.entries(e.errors || {}).filter(([k]) => k !== "_").map(([, v]) => v);

@@ -150,9 +150,11 @@ class SettingsApp:
             "duckd_revision": info.get("revision") if info else None,
             "duckd_problems": info.get("problems", []) if info else [],
             "duckd_reports_moves": info is not None,
+            "bounds_now_deg": info.get("bounds_now_deg") if info else None,
             "axes": [{"field": f, "joint": j, "label": mv.AXIS_LABEL[j]} for f, j in mv.POSE_AXES.items()],
             "rules": {"phrases_max": mv.PHRASES_MAX, "phrase_max_chars": mv.PHRASE_MAX_CHARS, "steps_max": mv.STEPS_MAX,
-                      "label_max": mv.LABEL_MAX, "total_max_s": mv.TOTAL_MAX_S, "text_pattern": mv.TEXT_PATTERN, "text_rule": mv.TEXT_RULE, "duration_s": list(mv.DURATION_RANGE_S), "hold_s": list(mv.HOLD_RANGE_S),
+                      "label_max": mv.LABEL_MAX, "total_max_s": mv.TOTAL_MAX_S, "text_pattern": mv.TEXT_PATTERN, "text_rule": mv.TEXT_RULE,
+                      "tested_range_deg": {j: list(v) for j, v in mv.TESTED_RANGE_DEG.items()}, "tested_source": mv.TESTED_SOURCE, "duration_s": list(mv.DURATION_RANGE_S), "hold_s": list(mv.HOLD_RANGE_S),
                       "id_pattern": mv.ID_RE.pattern, "builtin_ids": list(mv.BUILTIN_IDS)},
             "try_move": duckd.get("try_move"),
         }
@@ -219,13 +221,15 @@ class SettingsApp:
             why = str(reply.get("error") or "沒有說明原因")
             if reply.get("code") == "unknown_cmd" or "unknown cmd" in why:
                 why = "執行中的 duckd 還沒有試播的功能（舊版）"
+            elif reply.get("code") == "unavailable":
+                why = f"duckd 讀不到語音動作對應表（{why}）。通常是 Pi 上的設定頁程式比 duckd 舊，要先部署設定頁"
             err = SaveError({**{str(k)[:80]: str(v)[:200] for k, v in (reply.get("errors") or {}).items()}, "_": f"duckd 沒有試播：{why}；頭不會動"},
                             code="try_failed")
             err.extra = {"duckd_code": str(reply.get("code") or "")}
             raise err
         with self._status_lock:
             self._status = None  # 下一次讀狀態要問到最新的試播進度
-        keep = ("play_id", "source", "engaged_temporarily", "duration_s", "clamped", "clamp_detail")
+        keep = ("play_id", "source", "engaged_temporarily", "duration_s", "clamped", "clamp_detail", "slowed_steps")
         return {k: reply.get(k) for k in keep}
 
     def try_move_status(self) -> dict:
