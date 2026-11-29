@@ -101,6 +101,10 @@ class Duckd:
         base = sound_track or SoundTrackConfig()
         self._sound_yaw_limit = min(base.yaw_limit, -lo, hi)
         self.sound = SoundTracker(SoundTrackConfig(**{**base.__dict__, "yaw_limit": self._sound_yaw_limit}))
+        #: 對話中自己轉向說話的人（ADR-0014 補充 §E）：Nous 不必送 track；只在「在聽」時更新方向
+        self._follow_active = False
+        self.voice_follow = {"active": False, "turns": 0, "last_bearing_deg": None, "face_yaw_deg": 0.0,
+                             "at_limit": False, "ignored_self_noise": 0}
         self.reading = BodyReading()
         self._home: dict[str, float] | None = None
         self._releasing_until: float | None = None
@@ -850,6 +854,47 @@ class Duckd:
             self._event("tracking_lost", reason="quiet", data={"target": "sound", "recentered": True})
         return {"head_yaw": yaw, "head_pitch": 0.0, "head_roll": 0.0, "neck_pitch": 0.0}
 
+    def _follow_voice(self, now: float) -> None:
+        """對話中轉向說話的人（ADR-0014 補充 §E）：更新 presence 的 `face_yaw`，頭部小動作照樣疊在上面。
+
+        - 只在 `listening`（對方在講話）時採用新方向；`thinking`／`speaking` 維持面向，因為那時聽到的
+          是鴨子自己的喇叭或頭在晃的舵機聲。對話一結束 `face_yaw` 就清掉（PresenceState.set）。
+        - 頭在動或剛停下 `settle_s` 內的方位一律丟掉（SoundTracker）。
+        - 安靜不回正：對方停下來想事情時，頭還是朝著他。
+        """
+        st = self.presence.state
+        fs = self.voice_follow
+        if st not in CONVERSATION_STATES or not self.features["track_sound"] or not self.features["presence_head_motion"]:
+            self._follow_active = fs["active"] = False
+            return
+        src = self.percept.source("sound", 5.0) if self.percept else None
+        if src is None or not src.ok:
+            fs["active"] = False
+            return
+        if not self._follow_active:
+            self._follow_active = fs["active"] = True
+            lo, hi = self.arbiter.head_bounds("head_yaw")
+            self.sound.cfg = replace(self.sound.cfg, yaw_limit=max(0.0, min(self._sound_yaw_limit, -lo, hi)))
+            self.sound.reset(now, self.presence.face_yaw)
+            self.sound.ignored_self_noise = 0
+        if st != "listening":
+            return
+        obs = self.percept.get("sound", TRACK_FRESH_S)
+        if obs is not None and obs.frame == "head":
+            head = self.reading.head or self.arbiter.head_cmd
+            obs = replace(obs, yaw=(obs.yaw + head["head_yaw"] + math.pi) % (2 * math.pi) - math.pi)
+        yaw, what = self.sound.update(obs, now, not self.arbiter.head_settled(tol=0.002))
+        fs["ignored_self_noise"] = self.sound.ignored_self_noise
+        if what == "turn":
+            self.presence.face_yaw = yaw
+            fs["turns"] += 1
+            fs["last_bearing_deg"] = round(math.degrees(self.sound.bearing), 1)
+            fs["face_yaw_deg"] = round(math.degrees(yaw), 1)
+            fs["at_limit"] = self.sound.at_limit
+            log.info("轉向說話的人：方位 %.0f°，頭 %.0f°%s", fs["last_bearing_deg"], fs["face_yaw_deg"],
+                     "（到極限）" if fs["at_limit"] else "")
+        # what == "recenter"：對話中不回正，忽略
+
     def _sound_bearing(self, max_age_s: float) -> tuple[float, str, bool] | None:
         """最新的聲音方位：（rad、座標 "body"｜"head"、是不是合成的）。沒有夠新的就 None。
 
@@ -952,6 +997,7 @@ class Duckd:
                         if targets:
                             a.stream_head(targets, now)
                 elif self.presence_motion:  # look 會把它關掉；presence 狀態改變才再打開
+                    self._follow_voice(now)
                     a.stream_head(head_target(
                         self.presence, now, amplitude=self.presence_amplitude,
                         motion=self.features["presence_head_motion"], speaking_bob=self.features["speaking_bob"],
