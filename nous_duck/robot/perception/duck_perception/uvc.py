@@ -15,7 +15,8 @@
 
 鏡頭狀態：開著時每秒送一次給 duckd（UDP `127.0.0.1:8793`，`{"v":1,"kind":"status","source":"face","ok":…,"mock":false,"detail":…}`），
 `detail` 開頭是 `streaming`（`ok:true`，只有這個是開著）、`off`、`blocked: <原因>`、`lost: <原因>`。眼睛外環照這個顯示；
-收的一方要把「超過 3 秒沒收到新的」當成沒開（每秒送一次；多久算過期由 F 線決定）。
+duckd（F 線 PR #85）：`ok:true` 且 `mock:false` 才算開著，3 秒內沒再收到就當沒開，收到 `ok:false` 立刻熄。
+狀態不管呼叫端有沒有要送方位都會送。
 
 隱私：已知限制（面板沒有回讀、硬體指示燈沒裝，見 `eyes_gate`）解決之前，鏡頭只在使用者知情的測試時開
 （`duck_perception.live`、`duck_perception.camera_check`），不做常駐服務。

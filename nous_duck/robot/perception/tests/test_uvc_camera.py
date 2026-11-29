@@ -361,17 +361,23 @@ def _eyes(**kw):
 
 def test_judge_rules():
     assert judge(_eyes()).ok and judge(_eyes()).heartbeat_age_s == pytest.approx(0.45)
+    assert judge(_eyes(last_sent_age_s=None)).reason == "no eyes heartbeat"
+    no_field = _eyes()
+    del no_field["eyes"]["last_sent_age_s"]  # 從沒送過幀時沒有這個欄位
+    assert judge(no_field).reason == "no eyes heartbeat"
     assert judge(None).reason == "duckd unreachable"
     assert not judge({"ok": True, "eyes": None}).ok
     assert "virtual_png" in judge(_eyes(panel="virtual_png")).reason
     assert "hardware error" in judge(_eyes(hardware_error="SPI open failed")).reason
     assert "not alive" in judge(_eyes(process={"alive": False, "stats_age_s": 0.1})).reason
     assert judge(_eyes(last_sent_age_s=None)).reason == "no eyes heartbeat"
-    # 心跳年齡＝子行程回報的 last_sent_age_s ＋ 回報本身的年齡
-    stale = judge(_eyes(last_sent_age_s=0.5, process={"alive": True, "stats_age_s": 1.6}))
-    assert not stale.ok and "stale (2.1 s)" in stale.reason
-    # 2026-11-29 Pi 上量到的最大正常值 1.17 秒要過
-    assert judge(_eyes(last_sent_age_s=0.14, process={"alive": True, "stats_age_s": 1.03})).ok
+    # PR #85 之後的 duckd（有 last_sent_mono）：last_sent_age_s 已經是父行程重算的，直接用，門檻 1.0 秒
+    new = {"last_sent_mono": 123.0, "process": {"alive": True, "stats_age_s": 0.9}}
+    assert judge(_eyes(last_sent_age_s=0.8, **new)).ok
+    assert "stale (1.2 s)" in judge(_eyes(last_sent_age_s=1.2, **new)).reason
+    # PR #85 之前的 duckd（沒有 last_sent_mono）：要加上回報本身的年齡，子行程卡住才看得出來
+    stale = judge(_eyes(last_sent_age_s=0.1, process={"alive": True, "stats_age_s": 1.5}))
+    assert not stale.ok and "stale (1.6 s)" in stale.reason
 
 
 def test_query_duckd_unreachable_is_none(tmp_path):
@@ -417,14 +423,14 @@ def test_camera_does_not_open_without_eyes(tmp_path):
 
 def test_camera_closes_when_eyes_stop(tmp_path):
     cap = FakeCapture(frames=[side_by_side(1, 1)] * 100)
-    gate = FakeGate(GateResult(True), GateResult(True), GateResult(False, "eyes heartbeat stale (2.5 s)"))
+    gate = FakeGate(GateResult(True), GateResult(True), GateResult(False, "eyes heartbeat stale (1.5 s)"))
     said = Announcements()
     src = make_source(tmp_path, cap, eyes_gate=gate, announce=said, clock=FakeClock(step=0.3))
     with pytest.raises(CameraBlocked, match="stale"):
         for _ in range(50):
             src.read()
     assert cap.released and src._closed
-    assert said[0] == (True, "streaming") and said[-1] == (False, "blocked: eyes heartbeat stale (2.5 s)")
+    assert said[0] == (True, "streaming") and said[-1] == (False, "blocked: eyes heartbeat stale (1.5 s)")
     with pytest.raises(CameraError):
         src.read()
     src.close()

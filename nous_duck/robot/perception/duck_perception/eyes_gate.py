@@ -8,11 +8,16 @@
 
 - `panel` 要是 `gc9a01`（實體螢幕；`virtual_png` 只是預覽圖，外環沒人看得到）。
 - 沒有 `hardware_error`；眼睛子行程（`process.alive`）要活著。
-- **心跳年齡**＝`last_sent_age_s`（子行程回報時，最後一幀送出多久了）＋`process.stats_age_s`（那份回報是多久前的）。
-  要 ≤ `MAX_HEARTBEAT_AGE_S`。
+- **心跳年齡** `last_sent_age_s` 要存在、而且 ≤ `MAX_HEARTBEAT_AGE_S`（1.0 秒，F 線 PR #85 定的；正常時 ≤ 0.8 秒）。
+  SPI 卡住時 `panel` 仍是 `gc9a01`，只有年齡看得出來，所以兩個都看。從沒送過幀時沒有這個欄位＝不合格。
 
-門檻 2.0 秒（ADR-0013 寫 1.0 秒當起點）：2026-11-29 在 Pi 上每 0.25 秒查 60 次，眼睛正常時心跳年齡中位數 0.57 秒、
-最大 1.17 秒（子行程大約每秒回報一次狀態），1.0 秒會誤關。串流中每秒查一次，所以眼睛停掉後最慢約 3 秒鏡頭會關。
+兩種 duckd：
+- **PR #85 之後**：父行程用「現在」重算 `last_sent_age_s`（回覆裡有 `last_sent_mono`），子行程卡住或死掉年齡照樣變大，直接用它。
+- **PR #85 之前**（回覆裡沒有 `last_sent_mono`）：`last_sent_age_s` 是子行程回報那一刻的值，子行程卡住時會停在一個小數字；
+  要加上 `process.stats_age_s` 才是真的年齡。2026-11-29 在這種 duckd 上量到正常時相加最大 1.17 秒，所以舊版 duckd 偶爾會被誤關
+  （寧可誤關，不會誤開）。
+
+串流中每秒查一次，所以眼睛停掉後最慢約 2 秒鏡頭會關。
 
 **測不到的事（已知限制）**：面板沒有回讀。螢幕斷電或排線鬆了、duckd 還在送，心跳照樣是新的——2026-11-29 下午
 兩片螢幕全暗時就是這樣。硬體直連的鏡頭指示燈也還沒裝。所以在這兩件事解決之前，鏡頭只在使用者知情的測試時開。
@@ -27,7 +32,7 @@ from pathlib import Path
 
 DUCKD_SOCKET = Path("/run/duckd/duckd.sock")
 #: 心跳年齡上限（秒）。
-MAX_HEARTBEAT_AGE_S = 2.0
+MAX_HEARTBEAT_AGE_S = 1.0
 #: 串流中多久查一次（秒）。
 CHECK_EVERY_S = 1.0
 _TIMEOUT_S = 0.5
@@ -62,8 +67,8 @@ def judge(status: dict | None, max_age_s: float = MAX_HEARTBEAT_AGE_S) -> GateRe
     if not isinstance(last, (int, float)):
         return GateResult(False, "no eyes heartbeat")
     age = float(last)
-    if isinstance(proc, dict) and isinstance(proc.get("stats_age_s"), (int, float)):
-        age += float(proc["stats_age_s"])
+    if "last_sent_mono" not in eyes and isinstance(proc, dict) and isinstance(proc.get("stats_age_s"), (int, float)):
+        age += float(proc["stats_age_s"])  # PR #85 之前的 duckd：回報本身的年齡也要算
     if age > max_age_s:
         return GateResult(False, f"eyes heartbeat stale ({age:.1f} s)", round(age, 2))
     return GateResult(True, "", round(age, 2))

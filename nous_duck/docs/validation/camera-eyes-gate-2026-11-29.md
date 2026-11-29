@@ -17,8 +17,9 @@
 | 送到哪 | UDP `127.0.0.1:8793`（duckd 的感知埠，和 `face`／`sound` 同一個） |
 | 格式 | `{"v":1,"kind":"status","source":"face","ok":布林,"mock":false,"detail":"…"}`（duckd `percept.parse_status` 已經認得；`detail` 最多 80 字） |
 | 什麼時候送 | 開成功：`ok:true`、`detail:"streaming"`；**串流中每 1 秒重送一次**；關掉：`ok:false`、`"off"`；不准開或被關：`ok:false`、`"blocked: <原因>"`；掉線：`ok:false`、`"lost: <原因>"` |
-| 開著的定義 | 只有 `ok:true` 而且 `detail` 是 `streaming`。**超過 3 秒沒收到新的，請當成沒開**（建議值；每秒送一次，掉兩則還在範圍內） |
-| 誰送 | `UvcStereoSource` 自己送。所有用鏡頭的程式（`live`、`camera_check`）都經過它 |
+| 開著的定義 | F 線（PR #85）的 duckd：`ok:true` 且 `mock:false` 才算開著；**3 秒內沒再收到就當沒開**；收到 `ok:false` 立刻熄。這邊每秒送一次，掉兩則還在範圍內 |
+| 誰送 | `UvcStereoSource` 自己送，**不管 `live` 有沒有加 `--send`**（`--send` 只管方位）。所有開鏡頭的路徑（`live`、`camera_check` 的 stats／cover／aspect）都經過它 |
+| 實機核對 | PR #85 之後 `duckd-ctl status` 的 `eyes.camera_streaming`、`eyes.ring` |
 
 `blocked` 的原因（固定的英文字串，方便 F 線顯示或記錄）：`duckd unreachable`、`duckd status not ok`、`duckd has no eyes`、
 `eyes panel is <panel>, not gc9a01`、`eyes hardware error: …`、`eyes renderer process not alive`、`no eyes heartbeat`、`eyes heartbeat stale (<秒> s)`。
@@ -29,13 +30,17 @@
 
 1. `panel` 是 `gc9a01`；
 2. 沒有 `hardware_error`，`process.alive` 不是 false；
-3. **心跳年齡**＝`last_sent_age_s`＋`process.stats_age_s` ≤ **2.0 秒**。
+3. **心跳年齡** `last_sent_age_s` 存在、而且 ≤ **1.0 秒**（F 線 PR #85 定的；正常時 ≤ 0.8 秒）。SPI 卡住時 `panel` 仍是 `gc9a01`，只有年齡看得出來，所以兩個都看；從沒送過幀時沒有這個欄位＝不合格。
 
 不合格：還沒開就**連裝置都不開**；已經開了就立刻關（放開裝置），兩種都送 `blocked`、丟 `CameraBlocked`。duckd 連不到也算不合格。
 沒有旁路：沒有參數或旗標可以關掉這道檢查（單元測試掃原始碼）；建構子的 `eyes_gate`／`announce` 只給測試放假的。
 
-**為什麼是兩個欄位相加、門檻 2.0 秒**：眼睛在 duckd 的子行程裡畫；`last_sent_age_s` 是子行程回報狀態**那一刻**最後一幀送出多久了，
-回報本身大約每秒一次，所以要加上 `stats_age_s`。16:2x 在 Pi 上每 0.25 秒查一次、共 60 次，眼睛正常時：
+**兩種 duckd**：眼睛在 duckd 的子行程裡畫。
+
+- **PR #85 之後**：父行程用「現在」重算 `last_sent_age_s`，回覆裡有 `last_sent_mono`；子行程卡住或死掉，年齡照樣變大。直接用它，門檻 1.0 秒。
+- **PR #85 之前**（現在 Pi 上的 duckd，回覆裡沒有 `last_sent_mono`）：`last_sent_age_s` 是子行程回報**那一刻**的值，子行程約每秒回報一次。子行程卡住時這個數字會停在一個小值，所以要再加上 `process.stats_age_s`。
+
+16:2x 在 PR #85 之前的 duckd 上，每 0.25 秒查一次、共 60 次，眼睛正常時：
 
 | | 最小 | 中位數 | 最大 |
 |---|---|---|---|
@@ -44,7 +49,8 @@
 | 其中 `last_sent_age_s` | — | — | 0.14 s |
 | 查一次 duckd 的時間 | — | 2.8 ms | 13.2 ms |
 
-ADR-0013 的起點是 1.0 秒，照這個分布會誤關，所以用 2.0 秒。眼睛停掉之後最慢約 2.0＋1.0＝3 秒鏡頭會關。
+在 PR #85 之前的 duckd 上，相加最大 1.17 秒，用 1.0 秒門檻偶爾會誤關。改成 1.0 秒後在同一台 Pi 上再查 60 次（不開鏡頭）：**4 次判成過期**（1.0～1.1 s）。也就是寧可誤關、不會誤開；PR #85 部署後父行程重算年齡、回報改成每 0.25 秒一次，應該就不會了（**還沒在實機上看過**）。
+§3 的實機測試是在門檻 2.0 秒的版本上做的（後來照 F 線的介面改成 1.0 秒，單元測試涵蓋）。眼睛停掉之後最慢約 1.0＋1.0＝2 秒鏡頭會關。
 
 ## 3. 實機測試（16:2x，使用者在場）
 
