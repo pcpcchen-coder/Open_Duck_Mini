@@ -151,6 +151,31 @@ const card = (page, key) => page.locator(`[id="card-${key}"]`);
   ok("幀率超出範圍被拒絕", /超出範圍 2～20/.test(await card(page, "eyes.fps").innerText()));
   await page.click("#discard");
 
+  // 眼睛外環：外觀可以挑，duckd 即時套用；「鏡頭開著」的提示不能從這頁關掉
+  ok("眼睛區寫明鏡頭開著的青色外環不能關", /鏡頭開著.*不能從這裡關掉/.test(await page.locator("#sec-eyes .sec-desc").first().innerText()));
+  await card(page, "eyes.ring.palette").locator("select").selectOption("warm");
+  await card(page, "eyes.ring.conversation").locator("select").selectOption("solid");
+  await page.click("#save");
+  // 要等頁面畫出儲存後的值（「目前 暖色…」）：只看「已生效」會在儲存回來前就用舊值成立（CI 上抓到的競態）
+  ok("外環配色與對話樣式改了，duckd 即時套用", await until(async () => /目前 暖色/.test(await card(page, "eyes.ring.palette").innerText())
+    && /目前 實心常亮/.test(await card(page, "eyes.ring.conversation").innerText())
+    && (await chip(page, "eyes.ring.palette")) === "已生效" && (await chip(page, "eyes.ring.conversation")) === "已生效"
+    && (await api("/api/state")).settings.find((s) => s.key === "eyes.ring.palette").value === "warm", 8000), await card(page, "eyes.ring.palette").innerText());
+  const duckdApplied = JSON.parse(fs.readFileSync(path.join(settingsDir, "applied", "duckd.json"), "utf8")).values;
+  ok("duckd 回報的外環值就是新的值", duckdApplied["eyes.ring.palette"] === "warm" && duckdApplied["eyes.ring.conversation"] === "solid", JSON.stringify(duckdApplied["eyes.ring.palette"]));
+  ok("配色選項只有三組預設、沒有任意色碼", (await card(page, "eyes.ring.palette").locator("option").count()) === 3 && (await card(page, "eyes.ring.palette").locator("input").count()) === 0);
+  const width = card(page, "eyes.ring.width").locator("input[type=number]");
+  await width.fill("2");
+  await width.blur();
+  await page.locator("#save").waitFor({ state: "visible", timeout: 5000 });
+  await page.click("#save");
+  await page.waitForFunction(() => /沒有儲存/.test(document.getElementById("toast").textContent));
+  ok("外環調得比 4 px 細被拒絕", /超出範圍 4～7/.test(await card(page, "eyes.ring.width").innerText()));
+  await page.click("#discard");
+  ok("外環亮度最低 0.3（不能調到看不見）", (await page.evaluate(async () => (await fetch("/api/save", { method: "POST", headers: { "Content-Type": "application/json", "X-Duck-Settings": "1" }, body: JSON.stringify({ changes: { "eyes.ring.level": 0 } }) })).status)) === 400);
+  await card(page, "eyes.ring.width").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(outDir, "settings-desktop-eyes-ring.png") });
+
   // 在鴨子上預覽（模擬的 duckd：虛擬面板）
   await page.locator(".expr", { hasText: "happy" }).first().locator("button").click();
   await page.waitForFunction(() => /虛擬面板/.test(document.getElementById("toast").textContent));

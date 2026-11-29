@@ -29,12 +29,12 @@ from .params import (
     WHITE_WARM,
     EyeParams,
 )
-from .status import NIGHT_SCALE, RingSpec
+from .status import NIGHT_SCALE, RING_WIDTH_MAX, RING_WIDTH_MIN, RingSpec
 
 SIZE = 240
 VISIBLE_R = 120.0  # 有效顯示區半徑（Ø32.4 mm）
 RING_OUTER = 119.0
-RING_INNER = 112.0
+RING_INNER = RING_OUTER - RING_WIDTH_MAX  # 112：最寬時的內緣（設定頁可以調細到 RING_WIDTH_MIN，外緣不動）
 EXPR_R = 109.0  # 表情層的外緣（和狀態環之間留 3 px 黑邊）
 LOOK_X_PX = 24.0
 LOOK_Y_PX = 20.0
@@ -380,18 +380,27 @@ def render_expression_layer(p: EyeParams, overlays=(), side: float = 1.0) -> np.
     return _finish(_draw(p, overlays, side), p.brightness)
 
 
-# 狀態環：位置與覆蓋率固定，只存那幾千個像素
-_RING_COV = sdf.coverage(np.maximum(np.hypot(_X, _Y) - RING_OUTER, RING_INNER - np.hypot(_X, _Y)))
-_VISIBLE_COV = sdf.coverage(np.hypot(_X, _Y) - VISIBLE_R)
-_RING_W_FULL = (_RING_COV * _VISIBLE_COV).astype(np.float32)
-_RING_IDX = np.flatnonzero(_RING_W_FULL.ravel() > 0)
-_RING_W = _RING_W_FULL.ravel()[_RING_IDX][:, None]
+# 狀態環：每種寬度的位置與覆蓋率固定，只存那幾千個像素。整個「最寬的環」範圍每次都重填（寬度變細時外側以外清成黑）
+_R = np.hypot(_X, _Y)
+_VISIBLE_COV = sdf.coverage(_R - VISIBLE_R)
+
+
+def _ring_cov(width: int) -> np.ndarray:
+    return sdf.coverage(np.maximum(_R - RING_OUTER, (RING_OUTER - width) - _R))
+
+
+_RING_COV = _ring_cov(RING_WIDTH_MAX)
+_RING_IDX = np.flatnonzero((_RING_COV * _VISIBLE_COV).ravel() > 0)  # 最寬的環涵蓋的像素
+_RING_W_BY_WIDTH = {
+    w: (_ring_cov(w) * _VISIBLE_COV).astype(np.float32).ravel()[_RING_IDX][:, None] for w in range(RING_WIDTH_MIN, RING_WIDTH_MAX + 1)
+}
 # 表情層（半徑 < EXPR_R + 0.5）和狀態環（半徑 > RING_INNER − 0.5）不重疊，合成時可以直接各自填入
 assert not (_EXPR_COV.ravel()[_RING_IDX] > 0).any()
 
 
 def _ring_values(ring: RingSpec) -> np.ndarray:
-    v = _RING_W * np.asarray(ring.rgb, np.float32)
+    w = _RING_W_BY_WIDTH[int(min(RING_WIDTH_MAX, max(RING_WIDTH_MIN, ring.width_px)))]
+    v = w * np.asarray(ring.rgb, np.float32)
     return (np.clip(v, 0, 1) * 255 + 0.5).astype(np.uint8)
 
 
@@ -441,9 +450,9 @@ class EyeRenderer:
         return _put_ring(expr.copy(), ring)
 
 
-def ring_mask() -> np.ndarray:
+def ring_mask(width: int = RING_WIDTH_MAX) -> np.ndarray:
     """狀態環所在的像素（覆蓋率 > 0.99），測試用。"""
-    return _RING_COV > 0.99
+    return _ring_cov(width) > 0.99
 
 
 def expression_mask() -> np.ndarray:
