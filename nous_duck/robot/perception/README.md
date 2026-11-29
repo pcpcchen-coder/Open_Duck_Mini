@@ -1,14 +1,11 @@
 # robot/perception：鏡頭、人臉方位、視覺連動、雙目估距
 
-> **鏡頭要換（2026-11-29 使用者決定，見 [頭殼 §3.2](../../hardware/head_shell/README.md#32-鏡頭)）**：鴨子改用 Waveshare AR0144 Stereo USB Camera (A)，現在頭上這台「微控」400 萬像素雙目（`1bcf:2d4f`）換給 Nous。使用者**還沒換**。
-> 下面所有實機量測（實際 10 fps、整張鏡像、每眼是 1280×720 裁中間、YUYV 640×240 的選擇、CPU、`fx＝fy＝335`）**只適用於被換掉的那台**，換成 AR0144 後要全部重新確認，不能沿用。
-> 程式裡寫死的也一樣：`uvc.find_camera` 用 USB ID `1bcf:2d4f` 找鏡頭（換了會找不到）、`MEASURED_MIRRORED`、`MEASURED_FIT`、`DEFAULT_MODE`。等使用者換好、說一聲再改；眼睛心跳檢查與狀態回報（`eyes_gate.py`）和鏡頭型號無關。
-
-狀態（2026-11-29）：**真的雙目鏡頭接上了**（USB `1bcf:2d4f`，UVC；感光元件型號不知道）。`UvcStereoSource` 在 Pi 上開得起來，人臉 → 方位在實機上跑過（只偵測左眼、每秒 5 次、一顆核心的 28%），左右、鏡像、上下用只含數字的檢查確認過。
+狀態（2026-11-29 晚上）：**鏡頭換成 Waveshare AR0144 Stereo USB Camera (A)**（USB `26e0:ccb1`「CCB Camera」，[頭殼 §3.2](../../hardware/head_shell/README.md#32-鏡頭)），重新量過：YUYV 1280×360（每眼 640×360、完整視角）19.9 fps；整張鏡像、正立；人臉先縮到 320×180 再偵測，每秒 5 次、41 ms、一顆核心的 25%（[`camera-ar0144-2026-11-29.md`](../../docs/validation/camera-ar0144-2026-11-29.md)）。縮小後的偵測率**沒有量清楚**。
+之前那台「微控」（`1bcf:2d4f`）換給 Nous；它的量測（[`camera-uvc-2026-11-29.md`](../../docs/validation/camera-uvc-2026-11-29.md)）只適用於它，`find_camera` 也不再認它。
 **眼睛沒在顯示就不開鏡頭**（問 duckd 眼睛的心跳，串流中每秒再查；不合格就不開或立刻關），鏡頭狀態每秒送給 duckd（[`camera-eyes-gate-2026-11-29.md`](../../docs/validation/camera-eyes-gate-2026-11-29.md)）。
 **還沒有**：眼睛外環的顯示（F 線）、雙目校正與估距。頭跟著臉轉使用者決定先不做（11-29），鏡頭之後主要用在定位導航。面板沒有回讀、硬體指示燈沒裝，所以鏡頭只在使用者知情的測試時開，不是常駐服務。
-驗證層級：單元測試（96 項）＋合成資料模擬＋**Pi 4 實機（使用者在場，只看數字）**。內參是名目值、**未校準**。
-紀錄：[`camera-uvc-2026-11-29.md`](../../docs/validation/camera-uvc-2026-11-29.md)（真鏡頭）、[`perception-2026-11-25.md`](../../docs/validation/perception-2026-11-25.md)（合成資料）。
+驗證層級：單元測試（99 項）＋合成資料模擬＋**Pi 4 實機（使用者在場，只看數字）**。內參是名目值、**未校準**。
+紀錄：[`camera-ar0144-2026-11-29.md`](../../docs/validation/camera-ar0144-2026-11-29.md)（現在的鏡頭）、[`camera-uvc-2026-11-29.md`](../../docs/validation/camera-uvc-2026-11-29.md)（換掉的鏡頭）、[`perception-2026-11-25.md`](../../docs/validation/perception-2026-11-25.md)（合成資料）。
 
 ## 職責
 
@@ -64,9 +61,10 @@ Python：numpy 2.5.x 需要 3.12 以上；Pi 4（Debian 13）是 3.13.5，Mac �
 
 `FrameSource.read() -> Frame | None`。`Frame`：`seq`、`t_capture`（秒，單調時鐘）、`left`／`right`（BGR uint8；單眼時 `right=None`）、`mock`。鏡頭壞掉要丟例外，不能回傳舊畫面。
 
-### 真的鏡頭（2026-11-29）
+### 真的鏡頭（AR0144，2026-11-29）
 
-`duck_perception.uvc.UvcStereoSource`：預設 YUYV 640×240（每眼 320×240），開完回讀確認模式；**整張翻回鏡像**（這支鏡頭送出的影像是鏡像的）、每眼是原生 1280×720 裁中間（`fit="crop"`，名目 fx＝fy＝335，未校準）。連續讀不到或節點消失丟 `CameraLost`。
+`duck_perception.uvc.UvcStereoSource`：只認 USB `26e0:ccb1`；預設 YUYV 1280×360（每眼 640×360），開完回讀確認模式；**整張翻回鏡像**（這支鏡頭送出的影像是鏡像的）、每眼是原生 1280×720 整張縮小（`fit="squash"`，名目 fx＝fy＝502、水平 65°，未校準）。OpenCV 的緩衝設 2（設 1 只拿到一半幀率）。連續讀不到或節點消失丟 `CameraLost`。
+`live` 偵測前把左眼縮到 `--detect-width`（預設 320）寬，結果換回 640×360 的座標。
 
 使用者在場時才跑（只印數字，不存影像）：
 
@@ -78,7 +76,7 @@ ssh duck-pi4 'cd ~/duck/d-line/perception && ~/duck/perception-venv/bin/python -
 ssh duck-pi4 'cd ~/duck/d-line/perception && ~/duck/perception-venv/bin/python -m duck_perception.live --seconds 30'
 ```
 
-`camera_check cover`（請人遮鴨子的一邊鏡頭，用清晰度判斷）、`camera_check aspect`（裁切或壓扁）；`live --send` 會把方位與來源狀態送給 duckd（這一批沒在實機上用過）。
+`camera_check cover`（請人遮鴨子的一邊鏡頭，用清晰度判斷）、`camera_check aspect`（整張縮小、裁中間或只取中間）；`live --send` 會把方位與來源狀態送給 duckd（這一批沒在實機上用過）。
 
 ### 給 duckd 的 UDP（D2；A 線約定）
 

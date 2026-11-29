@@ -1,11 +1,12 @@
 """真的鏡頭：USB（UVC）雙目，左右兩眼併排在同一張影像裡。
 
-鴨子 2026-11-29 接上的是 USB `1bcf:2d4f`「DECXIN Camera」（uvcvideo，480M）。感光元件型號從 USB 看不出來，
-**是不是 AR0144 沒有確認**；所以內參只是名目值（`calibrated=False`），水平視角也是假設。
+鴨子的鏡頭 2026-11-29 換成 Waveshare AR0144 Stereo USB Camera (A)：USB `26e0:ccb1`「CCB Camera」（uvcvideo，480M）。
+感光元件型號從 USB 看不出來，是照使用者說的；內參只是 AR0144 的名目值（`calibrated=False`），水平視角 65° 也沒量過。
+之前那台「微控」400 萬像素（`1bcf:2d4f`）2026-11-29 量的數字只適用於它，換給 Nous 了。
 
 - 用 OpenCV 的 V4L2 後端開 `/dev/videoN`，要求格式、解析度、幀率，**開完回讀確認**；拿到的不是要的就照實報錯，不默默改用別的模式。
-- 每一張併排影像切成左右兩半，`Frame.left` 是鴨子自己的左眼。這支鏡頭送出的影像是左右鏡像的（2026-11-29 實機：
-  遮鴨子左邊的鏡頭、人站到鴨子左邊，兩個數字檢查都指向同一件事），所以預設 `mirror=True` 整張翻回來。
+- 每一張併排影像切成左右兩半，`Frame.left` 是鴨子自己的左眼。這支鏡頭送出的影像也是左右鏡像的（2026-11-29 實機：
+  遮鴨子左邊的鏡頭時原始影像的右半變暗、人移到鴨子左邊時沒翻回來的方位是負的，兩個檢查都指向整張鏡像），所以預設 `mirror=True` 整張翻回來。
   檢查工具：`python -m duck_perception.camera_check`。
 - 讀不到：連續 `max_failures` 次就丟 `CameraLost`（例如 USB 掉線），**不回傳舊畫面**。
 - 影像只在記憶體裡（`Frame.left`／`Frame.right`），這個模組沒有寫檔、編碼或傳送影像的功能。
@@ -34,19 +35,20 @@ import numpy as np
 from .camera import AR0144_BASELINE_M, CameraModel, Frame, StereoRig
 from .eyes_gate import CHECK_EVERY_S
 
-VENDOR_ID = "1bcf"
-PRODUCT_ID = "2d4f"
+VENDOR_ID = "26e0"
+PRODUCT_ID = "ccb1"
 SYSFS_V4L = Path("/sys/class/video4linux")
 
-#: 名目水平視角（度）。沿用 AR0144 模組的規格；這支鏡頭的實際值**沒量過**。
+#: 名目水平視角（度）。AR0144 模組的規格；這支鏡頭的實際值**沒量過**。
 NOMINAL_HFOV_DEG = 65.0
-#: 假設每一眼的原生畫面是 1280×720（併排模式最大 2560×720 時每眼的大小）。
+#: 每一眼的原生畫面是 1280×720（併排模式最大 2560×720 時每眼的大小）。
 NATIVE_EYE = (1280, 720)
-#: 2026-11-29 實機量到（`docs/validation/camera-uvc-2026-11-29.md`）：這支鏡頭送出的整張併排影像是**左右鏡像**的
+#: 2026-11-29 實機量到（`docs/validation/camera-ar0144-2026-11-29.md`）：整張併排影像是**左右鏡像**的
 #: （像自拍鏡頭）。鏡像會讓左右兩半對調、每一眼也左右相反，方位的正負號就反了。預設把整張翻回來。
 MEASURED_MIRRORED = True
-#: 同一天量到：640×240 的每一眼是原生 1280×720 **裁中間 4:3 再縮小**（不是整張壓扁）。
-MEASURED_FIT = "crop"
+#: 同一天量到：1280×360 的每一眼是原生 1280×720 **整張縮小**（寬高比相同，視角不變）；
+#: 1280×480、1600×600 則是裁中間 4:3 再縮小（`crop`）。
+MEASURED_FIT = "squash"
 
 
 class CameraError(RuntimeError):
@@ -82,8 +84,12 @@ class StereoMode:
         return self.width // 2, self.height
 
 
-#: 預設：不壓縮、Pi 4 不必解 JPEG；每眼 320×240、20 fps（2026-11-29 列出的格式）。
-DEFAULT_MODE = StereoMode(640, 240, "YUYV", 20)
+#: 預設：不壓縮、Pi 4 不必解 JPEG；每眼 640×360（完整 16:9 視角）、20 fps。2026-11-29 實機量到 19.9 fps。
+#: 這支鏡頭最小的併排模式就是 1280×360（640×240 沒有，要了會給 640×352 單張）。
+DEFAULT_MODE = StereoMode(1280, 360, "YUYV", 20)
+DEFAULT_MODE_TEXT = f"{DEFAULT_MODE.width}x{DEFAULT_MODE.height}:{DEFAULT_MODE.fourcc}:{DEFAULT_MODE.fps}"
+#: 偵測前把左眼縮到這個寬度（`live --detect-width`）。
+DETECT_WIDTH = 320
 
 
 @dataclass(frozen=True)
@@ -114,8 +120,8 @@ def find_camera(sysfs: Path = SYSFS_V4L, vendor: str = VENDOR_ID, product: str =
 def eye_model(eye_size: tuple[int, int], fit: str = "squash", hfov_deg: float = NOMINAL_HFOV_DEG) -> CameraModel:
     """每一眼的名目內參（未校準）。
 
-    `fit` 是「小解析度的畫面怎麼從原生 1280×720 來的」：`squash`＝整張縮小（寬高比例不同，fx≠fy）、
-    `crop`＝先裁中間 4:3 再縮小。哪一個對要在實機上量（`tools/camera_check.py --aspect`）。
+    `fit` 是「小解析度的畫面怎麼從原生 1280×720 來的」：`squash`＝整張縮小（寬高比例不同時 fx≠fy）、
+    `crop`＝先裁中間成同樣寬高比再縮小。哪一個對要在實機上量（`python -m duck_perception.camera_check aspect`）。
     """
     nw, nh = NATIVE_EYE
     native = CameraModel.from_hfov(nw, nh, hfov_deg)
@@ -149,7 +155,8 @@ def open_cv_capture(node: Path, mode: StereoMode):  # pragma: no cover - 需要�
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, mode.width)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, mode.height)
     cap.set(cv2.CAP_PROP_FPS, mode.fps)
-    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    # 不能設 1：2026-11-29 實機量到設 1 時每個模式都只拿到標示幀率的一半（20→10、30→15、60→30），設 2 或不設就正常。
+    cap.set(cv2.CAP_PROP_BUFFERSIZE, 2)
     return cap
 
 

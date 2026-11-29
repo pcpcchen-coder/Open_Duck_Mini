@@ -113,7 +113,8 @@ def covered_half(before: tuple[float, float], after: tuple[float, float], min_dr
 def aspect_fit(native_eye: np.ndarray, small_eye: np.ndarray) -> dict[str, float]:
     """小解析度的一眼（例如 320×240）是怎麼從原生的一眼（例如 1280×720）來的。
 
-    回傳兩個假設和實際小畫面的相關係數：`squash`＝整張縮小（寬高比例變了）、`crop`＝先裁中間成同樣寬高比再縮小。
+    回傳各個假設和實際小畫面的相關係數：`squash`＝整張縮小（寬高比例變了）、`crop`＝先裁中間成同樣寬高比再縮小、
+    `center`＝不縮放、只取中間同樣大小的一塊（小畫面放得進原生畫面時才有）。寬高比相同時 `squash` 和 `crop` 一樣。
     兩張要是同一個靜止場景、幾乎同時拍的；高的那個就是。兩個都低（< 0.5）表示場景在動或判斷不了。
     """
     import cv2
@@ -126,4 +127,8 @@ def aspect_fit(native_eye: np.ndarray, small_eye: np.ndarray) -> dict[str, float
     x0 = max(0, (nw - cw) // 2)
     crop = cv2.resize(src[:, x0 : x0 + cw], (sw, sh), interpolation=cv2.INTER_AREA)
     s = small_eye.astype(np.float32)
-    return {"squash": round(correlation(squash, s), 3), "crop": round(correlation(crop, s), 3)}
+    out = {"squash": round(correlation(squash, s), 3), "crop": round(correlation(crop, s), 3)}
+    if sw <= nw and sh <= nh:  # 不縮放、只取中間同樣大小的一塊（視角變小）
+        y0, x1 = (nh - sh) // 2, (nw - sw) // 2
+        out["center"] = round(correlation(src[y0 : y0 + sh, x1 : x1 + sw], s), 3)
+    return out

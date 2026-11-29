@@ -1,7 +1,7 @@
 # 驗證紀錄：真的雙目鏡頭接進感知程式（UVC 來源、人臉方位）— 2026-11-29
 
-> **只適用於被換掉的那台鏡頭**（2026-11-29 補記）：使用者決定鴨子改用 Waveshare AR0144 Stereo USB Camera (A)，這份紀錄量的「微控」400 萬像素雙目（`1bcf:2d4f`）換給 Nous（[頭殼 §3.2](../../hardware/head_shell/README.md#32-鏡頭)）。
-> 這裡的幀率、鏡像、裁切、格式選擇、CPU、方位正負號與上下，換成 AR0144 後**都要重量**，不能沿用；`find_camera` 認的 USB ID 也要改。量測方法（§3 的數字檢查）可以照用。
+> **只適用於被換掉的那台鏡頭**（2026-11-29 補記）：這份紀錄量的「微控」400 萬像素雙目（`1bcf:2d4f`）換給 Nous，鴨子現在用 Waveshare AR0144 (A)（[頭殼 §3.2](../../hardware/head_shell/README.md#32-鏡頭)）。
+> AR0144 重量的結果在 [`camera-ar0144-2026-11-29.md`](camera-ar0144-2026-11-29.md)。另外，這裡的「實際 10 fps（標示 20）」多半是我們的程式把 OpenCV 緩衝設成 1 造成的（AR0144 上量到每個模式都剛好一半，改成 2 就正常），不是這台鏡頭的問題。
 
 - 範圍：使用者接上的 USB 雙目鏡頭 → `robot/perception` 的 `UvcStereoSource` → 人臉偵測（左眼）→ 方位 → 可選送給 duckd 的 `face` 觀測。
 - 程式：[`duck_perception/uvc.py`](../../robot/perception/duck_perception/uvc.py)（來源）、

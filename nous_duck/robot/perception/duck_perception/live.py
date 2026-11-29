@@ -26,7 +26,7 @@ from .face_detect import eyes_above_mouth
 from .link import UdpTargetSender
 from .pipeline import FacePipeline
 from .target import FaceTargetTracker
-from .uvc import CameraError, StereoMode, UvcStereoSource
+from .uvc import DEFAULT_MODE_TEXT, DETECT_WIDTH, MEASURED_FIT, CameraError, StereoMode, UvcStereoSource
 
 MAX_SECONDS = 600.0
 
@@ -122,7 +122,7 @@ def run(source, detector, seconds: float, detect_hz: float, sender: UdpTargetSen
 
 
 def parse_mode(text: str) -> StereoMode:
-    """`640x240:YUYV:20` → StereoMode。"""
+    """`1280x360:YUYV:20` → StereoMode。"""
     size, fourcc, fps = text.split(":")
     w, h = (int(x) for x in size.lower().split("x"))
     return StereoMode(w, h, fourcc.upper(), int(fps))
@@ -132,18 +132,19 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - 需要真�
     ap = argparse.ArgumentParser(description="真鏡頭的限時人臉方位測試（使用者知情時才跑；不存任何影像）")
     ap.add_argument("--seconds", type=float, default=60.0, help=f"跑多久（最多 {MAX_SECONDS:g} 秒）")
     ap.add_argument("--detect-hz", type=float, default=5.0)
-    ap.add_argument("--mode", default="640x240:YUYV:20", help="併排影像的模式，例如 640x240:YUYV:20、1280x480:MJPG:30")
-    ap.add_argument("--no-mirror", dest="mirror", action="store_false", help="不把鏡頭的左右鏡像翻回來（預設翻回來，2026-11-29 實機量到）")
+    ap.add_argument("--mode", default=DEFAULT_MODE_TEXT, help="併排影像的模式，例如 1280x360:YUYV:20、1280x360:MJPG:30")
+    ap.add_argument("--no-mirror", dest="mirror", action="store_false", help="不把鏡頭的左右鏡像翻回來（預設翻回來，AR0144 2026-11-29 實機量到）")
     ap.add_argument("--swap-eyes", action="store_true", help="左右兩半對調（遮鏡頭檢查的結果）")
     ap.add_argument("--rotate-180", action="store_true", help="畫面轉 180°（畫面上下顛倒時）")
-    ap.add_argument("--fit", choices=("squash", "crop"), default="crop", help="小畫面怎麼從原生畫面來的（camera_check --aspect 的結果）")
+    ap.add_argument("--fit", choices=("squash", "crop"), default=MEASURED_FIT, help="小畫面怎麼從原生畫面來的（camera_check aspect 的結果）")
+    ap.add_argument("--detect-width", type=int, default=DETECT_WIDTH, help="偵測前把左眼縮到這個寬度（照原比例；不放大）")
     ap.add_argument("--threads", type=int, default=1, help="OpenCV 執行緒數（Pi 上 CPU 很緊，預設 1）")
     ap.add_argument("--send", action="store_true", help="把方位與來源狀態送給 duckd（UDP 127.0.0.1:8793）")
     a = ap.parse_args(argv)
 
     import cv2
 
-    from .face_detect import ModelMissing, YuNetDetector
+    from .face_detect import DownscaledDetector, ModelMissing, YuNetDetector, detect_size
 
     cv2.setNumThreads(a.threads)
     try:
@@ -152,12 +153,12 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - 需要真�
         print(f"鏡頭開不起來：{e}", file=sys.stderr)
         return 2
     try:
-        det = YuNetDetector(src.mode.eye_size)
+        det = DownscaledDetector(YuNetDetector(detect_size(src.mode.eye_size, a.detect_width)), src.mode.eye_size)
     except ModelMissing as e:
         src.close()
         print(str(e), file=sys.stderr)
         return 2
-    print(f"鏡頭 {src.node}：{src.actual}；每眼 {src.mode.eye_size}，名目 fx={src.model.fx:.0f} fy={src.model.fy:.0f}（未校準）", file=sys.stderr)
+    print(f"鏡頭 {src.node}：{src.actual}；每眼 {src.mode.eye_size}，名目 fx={src.model.fx:.0f} fy={src.model.fy:.0f}（未校準）；偵測用 {det.small_size}", file=sys.stderr)
     sender = UdpTargetSender() if a.send else None
     summary = run(src, det, a.seconds, a.detect_hz, sender)
     print(json.dumps(summary, ensure_ascii=False))

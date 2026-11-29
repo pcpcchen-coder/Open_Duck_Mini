@@ -2,7 +2,7 @@
 
     python -m duck_perception.camera_check stats  [--seconds 3]   # 幀率、兩眼亮度與清晰度、左右相關、左右位移的正負號
     python -m duck_perception.camera_check cover  [--eye left]    # 請人遮住鴨子的一邊鏡頭，看哪一半變暗（決定 --swap-eyes）
-    python -m duck_perception.camera_check aspect                 # 640×240 的每一眼是「整張縮小」還是「裁中間」（決定 --fit）
+    python -m duck_perception.camera_check aspect [--mode …]      # 每一眼是「整張縮小」「裁中間再縮小」還是「只取中間」（決定 --fit）
 
 畫面正不正（上下顛倒）用 `duck_perception.live` 的 `upright`／`inverted` 計數：有人站在鏡頭前時，偵測到的兩眼應該在嘴角上面。
 """
@@ -16,7 +16,7 @@ import sys
 import time
 
 from . import camera_checks as cc
-from .uvc import CameraError, StereoMode, UvcStereoSource
+from .uvc import DEFAULT_MODE_TEXT, CameraError, StereoMode, UvcStereoSource
 from .live import parse_mode
 
 
@@ -109,19 +109,24 @@ def _one_left_eye(mode: StereoMode, rotate_180: bool, frames: int = 8):
 
 
 def cmd_aspect(a) -> dict:
-    big = StereoMode(2560, 720, "MJPG", 30)
+    big = StereoMode(2560, 720, "MJPG", 30)  # AR0144 與之前那台都有；每眼原生 1280×720
     small = parse_mode(a.mode)
     n1 = _one_left_eye(big, a.rotate_180)
     s = _one_left_eye(small, a.rotate_180)
     n2 = _one_left_eye(big, a.rotate_180)
     still = cc.correlation(n1, n2)
     fit = cc.aspect_fit(n1, s)
-    best = max(fit, key=fit.get)
+    same_aspect = n1.shape[0] * s.shape[1] == n1.shape[1] * s.shape[0]
+    cand = {k: v for k, v in fit.items() if not (same_aspect and k == "crop")}  # 寬高比相同時 crop＝squash
+    ranked = sorted(cand, key=cand.get, reverse=True)
+    best = ranked[0]
     out = {"native_eye": list(n1.shape[::-1]), "small_eye": list(s.shape[::-1]), "scene_still": round(still, 3), **fit}
     if still < 0.9 or fit[best] < 0.5:
         out["result"] = "判斷不了（場景在動或太暗）：對著不動的東西再試"
-    elif abs(fit["squash"] - fit["crop"]) < 0.03:
-        out["result"] = "兩個差不多，判斷不了"
+    elif len(ranked) > 1 and cand[best] - cand[ranked[1]] < 0.03:
+        out["result"] = "差不多，判斷不了"
+    elif best == "center":
+        out["result"] = "只取中間、沒縮放（視角變小）：這個模式不建議用"
     else:
         out["result"] = f"--fit {best}"
     return out
@@ -130,7 +135,7 @@ def cmd_aspect(a) -> dict:
 def main(argv: list[str] | None = None) -> int:  # pragma: no cover - 需要真的鏡頭
     ap = argparse.ArgumentParser(description="真鏡頭的數字檢查（只印數字；使用者在場時跑）")
     ap.add_argument("what", choices=("stats", "cover", "aspect"))
-    ap.add_argument("--mode", default="640x240:YUYV:20")
+    ap.add_argument("--mode", default=DEFAULT_MODE_TEXT)
     ap.add_argument("--seconds", type=float, default=3.0)
     ap.add_argument("--eye", choices=("left", "right"), default="left", help="cover：請人遮鴨子的哪一邊")
     ap.add_argument("--wait", type=float, default=6.0, help="cover：給人去遮的時間（秒）")

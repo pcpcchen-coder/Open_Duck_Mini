@@ -69,6 +69,10 @@ def side_by_side(left_val: int, right_val: int, h=240, w=640) -> np.ndarray:
     return img
 
 
+#: 測試用的小模式（fixture）：640×240、每眼 320×240。
+SMALL_MODE = StereoMode(640, 240, "YUYV", 20)
+
+
 class FakeGate:
     """假的眼睛心跳檢查（fixture）：照 `results` 依序回答，用完就一直回最後一個。"""
 
@@ -90,6 +94,7 @@ class Announcements(list):
 
 def make_source(tmp_path, cap, **kw) -> UvcStereoSource:
     kw.setdefault("mirror", False)  # 大部分測試看原始切法；鏡像另外測
+    kw.setdefault("mode", SMALL_MODE)  # 合成畫面用小一點的模式（和預設模式無關的規則）
     kw.setdefault("eyes_gate", FakeGate())
     kw.setdefault("announce", Announcements())
     node = tmp_path / "video0"
@@ -99,7 +104,7 @@ def make_source(tmp_path, cap, **kw) -> UvcStereoSource:
 
 # ---- 找裝置 ----
 
-def _fake_sysfs(tmp_path: Path, vid="1bcf", pid="2d4f") -> Path:
+def _fake_sysfs(tmp_path: Path, vid="26e0", pid="ccb1") -> Path:
     usb = tmp_path / "usb" / "1-1.1"
     for idx, name in ((0, "video0"), (1, "video1")):
         intf = usb / f"1-1.1:1.{idx}"
@@ -107,7 +112,7 @@ def _fake_sysfs(tmp_path: Path, vid="1bcf", pid="2d4f") -> Path:
         v = tmp_path / "v4l" / name
         v.mkdir(parents=True)
         (v / "index").write_text(f"{idx}\n")
-        (v / "name").write_text("DECXIN Camera: DECXIN Camera\n")
+        (v / "name").write_text("CCB Camera: CCB Camera\n")
         (v / "device").symlink_to(intf)
     (usb / "idVendor").write_text(vid + "\n")
     (usb / "idProduct").write_text(pid + "\n")
@@ -116,11 +121,16 @@ def _fake_sysfs(tmp_path: Path, vid="1bcf", pid="2d4f") -> Path:
 
 def test_find_camera_picks_capture_node_not_metadata(tmp_path):
     d = find_camera(_fake_sysfs(tmp_path))
-    assert d is not None and d.node == Path("/dev/video0") and "DECXIN" in d.name
+    assert d is not None and d.node == Path("/dev/video0") and "CCB" in d.name
 
 
 def test_find_camera_none_when_other_device(tmp_path):
     assert find_camera(_fake_sysfs(tmp_path, pid="0000")) is None
+
+
+def test_find_camera_ignores_the_replaced_camera(tmp_path):
+    # 換給 Nous 的「微控」那台（1bcf:2d4f）量到的鏡像、裁切都不適用，不能被當成鴨子的鏡頭
+    assert find_camera(_fake_sysfs(tmp_path, vid="1bcf", pid="2d4f")) is None
     assert find_camera(tmp_path / "nope") is None
 
 
@@ -147,16 +157,18 @@ def test_swap_eyes_and_rotate(tmp_path):
 
 
 def test_mirror_is_default_and_fixes_eye_order_and_direction(tmp_path):
-    """2026-11-29 實機：鏡頭送出的整張影像是鏡像的。翻回來之後兩半對調、每一眼也左右轉正。"""
-    img = side_by_side(10, 200)
-    img[:, 300] = 255  # 原始左半靠右邊的一條線
+    """2026-11-29 實機（AR0144）：鏡頭送出的整張影像是鏡像的。翻回來之後兩半對調、每一眼也左右轉正。"""
+    img = side_by_side(10, 200, h=360, w=1280)
+    img[:, 600] = 255  # 原始左半靠右邊的一條線
     node = tmp_path / "video0"
     node.write_text("")
-    src = UvcStereoSource(UvcDevice(node, "fake"), open_capture=lambda n, m: FakeCapture(frames=[img]), eyes_gate=FakeGate(), announce=Announcements())
-    assert src.mirror is True and src.model.fx == pytest.approx(src.model.fy)  # 預設：翻回來、裁中間（crop）
+    cap = FakeCapture(width=1280, height=360, frames=[img])
+    src = UvcStereoSource(UvcDevice(node, "fake"), open_capture=lambda n, m: cap, eyes_gate=FakeGate(), announce=Announcements())
+    assert src.mode == DEFAULT_MODE and src.mirror is True  # 預設：1280×360、翻回來
+    assert src.model.fx == pytest.approx(src.model.fy) and math.degrees(src.model.hfov_rad) == pytest.approx(65.0)  # 整張縮小，視角不變
     f = src.read()
     assert f.right.mean() < 50 and f.left.mean() > 150  # 原始左半變成右眼
-    assert (f.right[:, 19] == 255).all()  # 那條線翻到右眼靠左邊（320−1−(300−0)＝19）
+    assert (f.right[:, 39] == 255).all()  # 那條線翻到右眼靠左邊（640−1−600＝39）
 
 
 def test_wrong_mode_is_refused_and_released(tmp_path):
@@ -207,7 +219,8 @@ def test_eye_model_squash_vs_crop():
 
 
 def test_parse_mode():
-    assert parse_mode("640x240:yuyv:20") == DEFAULT_MODE
+    assert parse_mode("1280x360:yuyv:20") == DEFAULT_MODE
+    assert DEFAULT_MODE.eye_size == (640, 360)
     assert parse_mode("1280x480:MJPG:30") == StereoMode(1280, 480, "MJPG", 30)
 
 
@@ -243,6 +256,17 @@ def test_aspect_fit_tells_squash_from_crop():
     b = cc.aspect_fit(native, crop)
     assert a["squash"] > 0.9 > a["crop"]
     assert b["crop"] > 0.9 > b["squash"]
+
+
+def test_aspect_fit_tells_scaled_from_center_window():
+    # 寬高比相同（1280×720 → 640×360）：整張縮小 vs 只取中間 640×360（視角減半）
+    native = texture(720, 1280, seed=3)
+    scaled = cv2.resize(native, (640, 360), interpolation=cv2.INTER_AREA)
+    window = native[180:540, 320:960]
+    a = cc.aspect_fit(native, scaled)
+    b = cc.aspect_fit(native, window)
+    assert a["squash"] > 0.9 > a["center"]
+    assert b["center"] > 0.9 > b["squash"]
 
 
 def test_eyes_above_mouth():
@@ -451,3 +475,33 @@ def test_no_gate_bypass_in_source():
         text = (root / name).read_text(encoding="utf-8").lower()
         for banned in ("no-eyes", "skip_gate", "skip-gate", "no_gate", "bypass=", "--force", "allow_without_eyes"):
             assert banned not in text, f"{name} 有 {banned}"
+
+
+# ---- 偵測前縮小 ----
+
+class _RecordingDetector:
+    """假的偵測器：記下收到的影像大小，回一張固定位置的臉（以縮小後的座標）。"""
+
+    def __init__(self, size):
+        self.input_size = size
+        self.seen = []
+
+    def detect(self, img):
+        self.seen.append(img.shape[1::-1])
+        marks = ((70.0, 40.0), (90.0, 40.0), (80.0, 50.0), (72.0, 60.0), (88.0, 60.0))
+        return [FaceDetection(80.0, 50.0, 20.0, 24.0, 0.9, marks)]
+
+
+def test_downscaled_detector_maps_back_to_full_pixels():
+    from duck_perception.face_detect import DownscaledDetector, detect_size
+
+    assert detect_size((640, 360), 320) == (320, 180)
+    assert detect_size((320, 240), 640) == (320, 240)  # 不放大
+    inner = _RecordingDetector((320, 180))
+    det = DownscaledDetector(inner, (640, 360))
+    (d,) = det.detect(np.zeros((360, 640, 3), np.uint8))
+    assert inner.seen == [(320, 180)]
+    assert (d.u, d.v, d.width_px, d.height_px) == (160.0, 100.0, 40.0, 48.0)
+    assert d.landmarks[0] == (140.0, 80.0) and eyes_above_mouth(d) is True
+    with pytest.raises(ValueError):
+        det.detect(np.zeros((240, 320, 3), np.uint8))
