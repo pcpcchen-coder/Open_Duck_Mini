@@ -16,7 +16,8 @@
   自訂的不能和動作庫的動作同名（`gesture` 的名稱空間共用，提案 §3.1）。
 - `label`：1～20 字。
 - `phrases`：1～8 句，每句 1～20 字（去掉前後空白後算）；同一句不能出現在兩筆裡（比對時忽略大小寫與空白）。
-- `label` 與說法只能用字母（含中日韓文字）、數字、半形空白與 ，、。！？・-（`TEXT_PATTERN`，提案 §7）：
+- `label` 與說法只能用 ASCII 英數、半形空白、漢字、假名、韓文與 ，、。！？,.!?-（`TEXT_PATTERN`，提案 §7.1；
+  單一來源是 `protocol/examples/move-text.json`，測試逐一核對）：
   這些字會進到給 Nous 模型看的工具說明，設定頁又是區網開放沒有密碼。不合格就拒絕並說是哪個字。
 - `steps`：1～6 步，三種：
   - `pose`：`neck_pitch_deg`／`head_pitch_deg`／`head_yaw_deg`／`head_roll_deg`（至少一軸；沒給的軸不動）、
@@ -60,13 +61,17 @@ STEPS_MIN, STEPS_MAX = 1, 6
 MOVES_MAX = 40
 DURATION_RANGE_S = (0.2, 5.0)  # pose／home 的到位時間
 HOLD_RANGE_S = (0.0, 10.0)  # pose 的停留時間（look 的上限也是 10 秒）
-#: `label` 與說法能用的字元（提案 §7，2026-11-29）：字母（含中日韓文字）、數字、半形空白，和這幾個標點。
+#: `label` 與說法能用的字元（提案 §7.1，2026-11-29 整合線同意）：ASCII 英數、半形空白（U+0020）、漢字（U+3400–4DBF、
+#: U+4E00–9FFF）、平假名、片假名（含・ー）、諺文音節，和 ，、。！？,.!?- 這幾個標點。
 #: 這些字會經 duckd 的 hello.moves 進到給 Nous 模型看的工具說明，而設定頁在區網開放、沒有密碼，
-#: 所以擋掉換行、tab、控制字元、零寬字元、引號、括號、<>、{}、反斜線等。不合格就拒絕並說是哪個字，不偷偷改掉。
-#: 協定 schema 與 AIOS 用同一份規則；寫成正規表示式（JavaScript 要 u 旗標）是：
-TEXT_PATTERN = r"^[\p{L}\p{N} ，、。！？・-]+$"
-TEXT_PUNCT = " ，、。！？・-"
-TEXT_RULE = "只能用字母（含中文）、數字、空白和 ，、。！？・- 這幾個標點"
+#: 所以擋掉換行、tab、控制字元、零寬字元、引號、括號、<>、{}、反斜線、冒號、全形空白等。不合格就拒絕並說是哪個字，不偷偷改掉。
+#: **單一來源是 `nous_duck/protocol/examples/move-text.json`**（協定 schema、AIOS 同一份）；這裡的值要和它一樣
+#: （tests/test_moves.py 核對，並跑它的 accept／reject 樣本）。部署到 Pi 時只帶 duck_settings，所以這裡留一份常數。
+#: 檢查的是**原始字串**（前後的 tab、全形空白、換行也算），長度則是去掉前後空白後 1～20 字。
+TEXT_PATTERN = (r"^[A-Za-z0-9 \u3400-\u4DBF\u4E00-\u9FFF\u3040-\u309F\u30A0-\u30FF\uAC00-\uD7AF"
+                r"\u3001\u3002\uFF01\uFF0C\uFF1F,.!?-]+$")
+_TEXT_CHAR = re.compile(TEXT_PATTERN[:-2] + "$")  # 一個字元
+TEXT_RULE = "只能用中文、日文假名、韓文、英文字母、數字、半形空白和 ，、。！？,.!?- 這幾個標點"
 
 #: 一筆的總長上限（各步到位＋停留加總，秒）。duckd 超過就整筆拒絕、不截短（A 線 2026-11-29）。
 #: gesture 步驟的長度只有 duckd 知道，這裡不算；含 gesture 時以 duckd 存檔或試播時的回覆為準。
@@ -143,7 +148,7 @@ class MoveError(SaveError):
 def bad_char(text: str) -> str | None:
     """第一個不能用的字元的說明（例如「第 3 個字 '"'（U+0022）」）；全部合格回 None。看得見的字照印，看不見的只印代碼。"""
     for i, c in enumerate(text):
-        if c in TEXT_PUNCT or unicodedata.category(c)[0] in ("L", "N"):
+        if _TEXT_CHAR.match(c):
             continue
         shown = f"「{c}」" if c.isprintable() and not c.isspace() and unicodedata.category(c) != "Cf" else "（看不見的字元）"
         return f"第 {i + 1} 個字{shown}（U+{ord(c):04X}）不能用"

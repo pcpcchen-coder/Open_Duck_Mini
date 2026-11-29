@@ -302,8 +302,15 @@ function sysBody() {
   frag.append(h("div", { class: "card" }, h("div", { class: "label" }, "最近的變更"), !ch.length ? h("div", { class: "desc" }, "還沒有變更紀錄。") :
     h("table", {}, h("tbody", {}, ch.map((c) => h("tr", {}, h("th", {}, new Date(c.at * 1000).toLocaleString("zh-TW", { hour12: false })),
       h("td", {}, ({ web: "設定頁", local_cli: "本機指令", duck_link: "Nous" })[c.source] || c.source, c.from ? " " + c.from : "", c.note ? "（" + c.note + "）" : "", "：",
-        Object.entries(c.changes).map(([k, v]) => changeText(k, v)).join("；"))))))));
+        c.event ? eventText(c) : Object.entries(c.changes || {}).map(([k, v]) => changeText(k, v)).join("；"))))))));
   return frag;
+}
+function eventText(c) {  // 試播紀錄：誰（來源 IP）在什麼時候讓頭動了
+  const tg = c.target || {};
+  const what = c.event === "try_move_stop" ? "按了停止試播" : "試播" + (tg.draft ? "還沒存的版本" + (tg.id ? "（" + tg.id + "）" : "") : "「" + (tg.id || "?") + "」");
+  const res = { started: "頭開始動" + (c.engaged_temporarily ? "（duckd 暫時接手）" : "") + (c.clamped ? "，有被夾到" : ""), stopped: "已停止",
+    rejected: "被擋下，頭沒動", failed: "duckd 沒有做，頭沒動", unavailable: "duckd 沒在跑，頭沒動" }[c.result] || c.result;
+  return what + "：" + res + (c.detail && c.result !== "started" ? "（" + c.detail + "）" : "");
 }
 function changeText(k, v) {
   if (!k.startsWith("moves.")) return k + " " + JSON.stringify(v.from) + " → " + JSON.stringify(v.to);

@@ -316,24 +316,27 @@ def test_total_duration_over_20s_rejected_not_shortened(ms):
     assert all(mv.known_duration_s(b["steps"]) <= mv.TOTAL_MAX_S for b in mv.builtin_moves())
 
 
-SAMPLES = json.loads((Path(__file__).parent / "fixtures" / "moves_text_samples.json").read_text(encoding="utf-8"))
+#: 字元規則的單一來源（B 線，protocol/examples/move-text.json）：直接讀，不另抄一份。
+MOVE_TEXT = json.loads((ROBOT.parent / "protocol" / "examples" / "move-text.json").read_text(encoding="utf-8"))
 
 
-@pytest.mark.parametrize("text", SAMPLES["rejected"])
-def test_unsafe_text_rejected_in_phrase_and_label(text):
-    with pytest.raises(MoveError) as e:
-        mv.normalize_move(custom(phrases=["打招呼", text]), head_limits=LIMITS, gestures=GESTURES)
-    msg = e.value.errors["wave_hi.phrases[1]"]
-    assert "第 2 句說法" in msg and "不能用" in msg and "U+" in msg and "只能用字母" in msg
-    with pytest.raises(MoveError) as e:
-        mv.normalize_move(custom(label=text), head_limits=LIMITS, gestures=GESTURES)
-    assert "不能用" in e.value.errors["wave_hi.label"]
+def test_text_rule_matches_protocol_single_source():
+    assert mv.TEXT_PATTERN == MOVE_TEXT["pattern"]  # 字面相同（Python re 與 JS u 旗標都直接用這個字串）
+    assert (MOVE_TEXT["min_length"], MOVE_TEXT["max_length"]) == (1, mv.PHRASE_MAX_CHARS) == (1, mv.LABEL_MAX)
 
 
-@pytest.mark.parametrize("text", SAMPLES["accepted"] + SAMPLES["passes_this_layer"])
-def test_ordinary_text_accepted_unchanged(text):
+@pytest.mark.parametrize("text", MOVE_TEXT["accept"])
+def test_protocol_accept_samples(text):
     m = mv.normalize_move(custom(phrases=[text], label=text), head_limits=LIMITS, gestures=GESTURES)
-    assert m["phrases"] == [text] and m["label"] == text
+    assert m["phrases"] == [text.strip()] and m["label"] == text.strip()
+
+
+@pytest.mark.parametrize("sample", MOVE_TEXT["reject"], ids=lambda s: s["why"])
+def test_protocol_reject_samples(sample):
+    for field, move in (("phrases[1]", custom(phrases=["打招呼", sample["text"]])), ("label", custom(label=sample["text"]))):
+        with pytest.raises(MoveError) as e:
+            mv.normalize_move(move, head_limits=LIMITS, gestures=GESTURES)
+        assert f"wave_hi.{field}" in e.value.errors, (field, e.value.errors)
 
 
 def test_unsafe_char_message_names_the_char():

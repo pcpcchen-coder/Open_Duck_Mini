@@ -175,7 +175,34 @@ class SettingsApp:
             r = self.moves.restore_previous("web", **kw)
         return {"revision": r.revision, "added": r.added, "removed": r.removed, "changed": r.changed}
 
-    def _try_move(self, body: dict) -> dict:
+    def _try_move(self, body: dict, client: str = "") -> dict:
+        """試播會讓頭出力，而這一頁在區網開放、沒有密碼：每一次（成功、被拒、失敗）都記進變更紀錄
+        （時間、來源 IP、已存的 id 或草稿、結果）。草稿只記代號與步數，不記完整內容。"""
+        if isinstance(body.get("move"), dict):
+            mid = body["move"].get("id")
+            target = {"draft": True, "id": mid if isinstance(mid, str) and mv.ID_RE.match(mid) else None,
+                      "steps": len(body["move"]["steps"]) if isinstance(body["move"].get("steps"), list) else None}
+        else:
+            target = {"id": body["id"] if isinstance(body.get("id"), str) and mv.ID_RE.match(body["id"]) else None}
+        try:
+            r = self._try_move_inner(body)
+        except SaveError as exc:
+            self._log_try("try_move", client, target, {"try_failed": "failed", "unavailable": "unavailable"}.get(exc.code, "rejected"),
+                          (exc.errors.get("_") or str(exc))[:200], duckd_code=getattr(exc, "extra", {}).get("duckd_code"))
+            raise
+        self._log_try("try_move", client, target, "started", play_id=r.get("play_id"),
+                      engaged_temporarily=r.get("engaged_temporarily"), clamped=r.get("clamped"))
+        return r
+
+    def _log_try(self, event: str, client: str, target: dict | None, result: str, detail: str = "", **extra) -> None:
+        entry = {"source": "web", "from": client[:64], "event": event, "result": result, "detail": detail,
+                 **({"target": target} if target is not None else {}), **{k: v for k, v in extra.items() if v is not None}}
+        try:
+            self.store.log_event(entry)
+        except OSError:
+            log.exception("試播紀錄寫不進去")
+
+    def _try_move_inner(self, body: dict) -> dict:
         if "move" in body:
             limits, gestures = self._limits()
             # 先在這裡檢查一次（說明比較清楚），duckd 收到後會用它自己的上限再檢查、執行時再夾一次
@@ -224,13 +251,17 @@ class SettingsApp:
         elif action in ("moves_save", "moves_delete", "moves_enable", "moves_restore_previous"):
             return self._moves_command(action, body, client)
         elif action == "try_move":
-            return self._try_move(body)
+            return self._try_move(body, client)
         elif action == "try_move_stop":
             reply = status.duckd_request({"cmd": "try_move_stop"}, self.duckd_sockets)
             if reply is None:
+                self._log_try("try_move_stop", client, None, "unavailable", "duckd 沒在跑")
                 raise SaveError({"_": "duckd 沒在跑，沒有試播可以停"}, code="unavailable")
             if not reply.get("ok"):
-                raise SaveError({"_": f"duckd 沒有停：{reply.get('error', '沒有說明原因')}"}, code="try_failed")
+                why = str(reply.get("error", "沒有說明原因"))[:200]
+                self._log_try("try_move_stop", client, None, "failed", why)
+                raise SaveError({"_": f"duckd 沒有停：{why}"}, code="try_failed")
+            self._log_try("try_move_stop", client, None, "stopped")
             return {"stopped": True}
         else:
             raise KeyError(action)

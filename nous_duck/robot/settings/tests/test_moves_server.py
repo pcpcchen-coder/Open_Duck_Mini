@@ -139,3 +139,37 @@ def test_moves_writes_need_page_headers(served, duck):
     assert status == 403
     status, _ = c.call("/api/try_move", {"id": "look_up"}, headers={"Origin": "http://evil.example"})
     assert status == 403
+
+
+def _events(store):
+    path = store.directory / "changes.jsonl"
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    return [e for e in map(json.loads, lines) if e.get("event")]
+
+
+def test_every_try_is_logged_with_ip_target_and_result(served, duck, store):
+    """試播會讓頭出力、這一頁又沒有密碼：每一次都要看得出是誰、什麼時候、播了什麼、結果如何。"""
+    c, _ = served(duckd_sockets=(duck.path,))
+    c.call("/api/try_move", {"id": "look_up"})
+    c.call("/api/try_move", {"move": custom()})
+    c.call("/api/try_move_stop", {})
+    duck.mode_override = "engage_failed"
+    c.call("/api/try_move", {"id": "nod"})
+    duck.mode_override = None
+    c.call("/api/try_move", {"move": custom(steps=[{"kind": "pose", "head_pitch_deg": 30}])})
+    ev = _events(store)
+    assert [(e["event"], e["result"]) for e in ev] == [
+        ("try_move", "started"), ("try_move", "started"), ("try_move_stop", "stopped"), ("try_move", "failed"), ("try_move", "rejected")]
+    assert all(e["from"] == "127.0.0.1" and e["source"] == "web" and isinstance(e["at"], float) for e in ev)
+    assert ev[0]["target"] == {"id": "look_up"} and ev[0]["play_id"] and ev[0]["engaged_temporarily"] is True
+    assert ev[1]["target"] == {"draft": True, "id": "wave_hi", "steps": 2}
+    assert "phrases" not in json.dumps(ev[1])  # 草稿不記完整內容
+    assert ev[3]["target"] == {"id": "nod"} and ev[3]["duckd_code"] == "engage_failed" and "舵機控制台" in ev[3]["detail"]
+    # 試播紀錄出現在頁面的「最近的變更」裡
+    assert any(e.get("event") == "try_move" for e in c.call("/api/state")[1]["changes"])
+
+
+def test_try_without_duckd_is_logged(served, store):
+    c, _ = served()
+    c.call("/api/try_move", {"id": "look_up"})
+    assert [(e["event"], e["result"]) for e in _events(store)] == [("try_move", "unavailable")]
