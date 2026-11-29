@@ -176,6 +176,10 @@ ssh duck-pi4 '~/duck/settings/duck-settings set privacy.sound_direction true'
 
 `GET /api/state`、`GET /api/expressions`、`POST /api/save {changes, base_revision, confirm_measurements}`、`POST /api/reset {keys}`、`POST /api/restore_previous`、`POST /api/preview_expression {name}`、`GET /healthz`。被拒絕時回 400（不合格，`errors` 逐項說明）、409（別人先改過了）、403（存取限制）、503（duckd 沒在跑，不能預覽）、500（寫不進檔案，附原因）。
 
+## 已知問題
+
+- **儲存途中改的值會被清掉**（2026-11-29 修 PR #86 的 CI 時發現）：按下「儲存」到伺服器回應之間（通常不到 1 秒）如果又改了別的欄位，回應一到頁面會清掉所有未儲存的修改（`web/index.html` 的 `save()` 裡 `dirty = {}`），剛改的那一項不會存、儲存列也會消失。只影響頁面、不會寫進錯的值。要不要修由使用者決定；修法大概是儲存時只清掉這次送出的 key。
+
 ## 還沒做
 
 - **在實機上看設定生效**：設定頁（啟動中、已設成開機自動啟動，還沒有經過一次重開機確認）與會讀設定的 duckd、duck-doa 都已在 Pi 上，但兩個服務還沒有啟動過；下次有人在場啟動時要補實機紀錄。
