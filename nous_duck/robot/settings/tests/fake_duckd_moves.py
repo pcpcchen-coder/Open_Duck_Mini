@@ -6,8 +6,12 @@
 - `try_move_stop`
 
 失敗情境用旁邊的控制檔（`<socket>.mode`）切換，內容是下面其中一個：
-`ok`（預設）、`clamp`（成功但有被夾到）、`engage_failed`、`busy`、`blocked`、`disabled`、`no_moves`（舊版 duckd：
+`ok`（預設）、`clamp`（成功但有被夾到）、`engaged`（頭有出力：status 多 `bounds_now_deg`）、`engage_failed`、`busy`、
+`blocked`、`disabled`、`unavailable`（duckd 讀不到對應表，例如 Pi 上的 duck_settings 是舊版）、`no_moves`（舊版 duckd：
 status 沒有 moves、不認得 try_move）。
+
+成功的回覆照 A 線（duckd/moves.py 的 compile_move）帶 `slowed_steps`（哪幾步因為限速被拉長，從 0 算）與 `duration_s`
+（實際總長）：這裡用同一個公式估（min-jerk 最大速度＝1.875 × 距離 ÷ 時間，限速 30°/s，從 0° 起算；動作庫的動作算 2 秒）。
 
     python tests/fake_duckd_moves.py --socket /tmp/x/duckd.sock --settings-dir /tmp/x/settings
 """
@@ -35,7 +39,30 @@ FAIL = {
     "busy": "已經有一個動作在播（模擬）",
     "blocked": "過熱保護中：頭部舵機 61 °C（模擬）",
     "disabled": "具名動作在設定裡關著（features.gestures）（模擬）",
+    "unavailable": "匯入不了 duck_settings.moves（Pi 上的設定頁程式是舊版）（模擬）",
 }
+SPEED_DEG_S = 30.0
+MIN_JERK_PEAK = 1.875
+#: 頭有出力時，以接手位置算出的實際可動範圍（模擬：接手位置 head_pitch +20.8°、視窗 35°）
+BOUNDS_NOW = {"neck_pitch": [-18.0, 35.0], "head_pitch": [-14.2, 17.2], "head_yaw": [-35.0, 35.0], "head_roll": [-28.0, 28.0]}
+
+
+def estimate(move: dict) -> tuple[float, list[int]]:
+    cur = {f: 0.0 for f in mv.POSE_AXES}
+    t, slowed = 0.0, []
+    for i, st in enumerate(move["steps"]):
+        if st["kind"] == "gesture":
+            t += 2.0
+            cur = {f: 0.0 for f in cur}
+            continue
+        goal = {f: (st.get(f, cur[f]) if st["kind"] == "pose" else 0.0) for f in cur}
+        need = MIN_JERK_PEAK * max(abs(goal[f] - cur[f]) for f in cur) / SPEED_DEG_S
+        dur = max(st["duration_s"], need)
+        if dur > st["duration_s"] + 1e-6:
+            slowed.append(i)
+        t += dur + st.get("hold_s", 0.0)
+        cur = goal
+    return round(t, 3), slowed
 
 
 class FakeDuckd:
@@ -87,10 +114,12 @@ class FakeDuckd:
         mode = self.mode()
         cmd = req.get("cmd")
         if cmd == "status":
-            r = {"ok": True, "engaged": False, "connected": False, "eyes": None, "can_express": False,
+            r = {"ok": True, "engaged": mode == "engaged", "connected": False, "eyes": None, "can_express": False,
                  "state": {"mode": "limp", "mock": True, "presence": "idle", "tracking": "none", "faults": []}}
             if mode != "no_moves":
                 r["moves"] = {"head_limits_deg": LIMITS, "gestures": GESTURES, "revision": self._moves_revision(), "problems": []}
+                if mode == "engaged":
+                    r["moves"]["bounds_now_deg"] = BOUNDS_NOW
                 r["try_move"] = self._progress()
             return r
         if mode == "no_moves":
@@ -119,8 +148,9 @@ class FakeDuckd:
         self.play = {"play_id": f"t_{self.n}", "state": "engaging", "reason": None, "step": 0, "t0": time.monotonic(),
                      "steps": len(move["steps"]), "engaged_temporarily": True}
         clamp = {"head_pitch_deg": {"asked": 30, "applied": 17.2}} if mode == "clamp" else {}
-        return {"ok": True, "play_id": self.play["play_id"], "source": source, "engaged_temporarily": True,
-                "duration_s": self.play_s, "clamped": bool(clamp), "clamp_detail": clamp}
+        total, slowed = estimate(move)
+        return {"ok": True, "play_id": self.play["play_id"], "source": source, "engaged_temporarily": mode != "engaged",
+                "duration_s": total, "clamped": bool(clamp), "clamp_detail": clamp, "slowed_steps": slowed}
 
     def _serve(self) -> None:
         while True:

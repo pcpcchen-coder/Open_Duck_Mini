@@ -26,7 +26,9 @@
   - `home`：回正，`duration_s`。
 - 總長（pose／home 的到位＋停留加總）最多 20 秒，超過就拒絕、不截短；gesture 步驟的長度由 duckd 算（`known_duration_s`）。
 - 角度方向：`head_yaw` 正＝轉向鴨子自己的左、`head_pitch` 正＝抬頭、`head_roll` 正＝頭頂往鴨子的左邊倒——2026-11-26 使用者在場目視確認
-  （`docs/validation/duckd-head-hardware-2026-11-26.md` §5）。`neck_pitch` 的方向**還沒在實機確認**（模擬推的是正＝往後仰）。
+  （`docs/validation/duckd-head-hardware-2026-11-26.md` §5）；`neck_pitch` 正＝往後仰——2026-11-29 使用者在場目視確認
+  （`docs/validation/duckd-look-priority-2026-11-29.md` §3）。
+- 程式上限之內，**實機試過的範圍比較小**（`TESTED_RANGE_DEG`）：設定頁對超出的角度標「還沒在實機試過」，但不擋。
 - 內建 8 筆的角度是**佔位值，還沒有調**（`placeholder: true`），要使用者在場調（提案 §5.2）。
   內建動作的步驟被改過之後 `placeholder` 自動變成 false（表示「使用者改過」，不表示「實機驗證過」）。
 
@@ -99,10 +101,21 @@ POSE_AXES: dict[str, str] = {
     "head_yaw_deg": "head_yaw",
     "head_roll_deg": "head_roll",
 }
-AXIS_LABEL = {"neck_pitch": "脖子俯仰（方向未實機確認）", "head_pitch": "頭上下（正＝抬頭）", "head_yaw": "頭左右（正＝往鴨子的左）", "head_roll": "頭側傾（正＝頭頂往左倒）"}
+AXIS_LABEL = {"neck_pitch": "脖子俯仰（正＝往後仰）", "head_pitch": "頭上下（正＝抬頭）", "head_yaw": "頭左右（正＝往鴨子的左）", "head_roll": "頭側傾（正＝頭頂往左倒）"}
 STEP_KINDS = ("pose", "gesture", "home")
 #: 寫入對應表的來源。duck-link（Nous／模型）不能改對應表：提案裡 Nous 只讀名稱與說法。
 WRITE_SOURCES = ("web", "local_cli")
+
+#: 實機試過、沒碰到東西的角度（度）。只用來在設定頁提示「這個角度還沒在實機試過」，**不是**上限，存檔不看它。
+#: 依據：head_pitch、neck_pitch＝duckd-look-priority-2026-11-29.md §3（實機回讀）；head_yaw＝duckd-voice-follow-2026-11-29.md
+#: （轉向說話的人，左右都轉到 ±45° 極限）；head_roll＝duckd-head-hardware-2026-11-26.md（look +12°、tilt 0～+11.2°，負的沒試）。
+TESTED_RANGE_DEG: dict[str, tuple[float, float]] = {
+    "head_pitch": (-14.6, 16.7),
+    "neck_pitch": (-10.8, 9.8),
+    "head_yaw": (-45.0, 45.0),
+    "head_roll": (0.0, 12.0),
+}
+TESTED_SOURCE = "docs/validation/duckd-look-priority-2026-11-29.md、duckd-voice-follow-2026-11-29.md、duckd-head-hardware-2026-11-26.md"
 
 HeadLimits = dict[str, tuple[float, float]]  # 關節 → (下限°, 上限°)
 
@@ -571,6 +584,6 @@ class MovesStore:
 
 __all__ = [
     "MOVES_FILE", "BUILTIN_IDS", "POSE_AXES", "MoveError", "MovesView", "MovesStore",
-    "MovesSaveResult", "TEXT_PATTERN", "TOTAL_MAX_S", "bad_char", "builtin_moves", "known_duration_s", "head_limits_from_rad", "load_moves", "normalize_move", "phrase_key",
+    "MovesSaveResult", "TESTED_RANGE_DEG", "TEXT_PATTERN", "TOTAL_MAX_S", "bad_char", "builtin_moves", "known_duration_s", "head_limits_from_rad", "load_moves", "normalize_move", "phrase_key",
     "validate_moves",
 ]
