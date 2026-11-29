@@ -59,6 +59,7 @@ def handle(core, link, request: dict) -> dict:
                 "speech_level_seen": getattr(core, "speech_level_seen", None),
                 "tracking_paused": getattr(core, "tracking_paused", None),
                 "voice_follow": dict(getattr(core, "voice_follow", {})),
+                "head_hold": _hold_view(getattr(core, "head_hold", None)),
                 "settings_inactive": core.settings_inactive() if hasattr(core, "settings_inactive") else None,
             }
     if cmd == "express":
@@ -192,3 +193,11 @@ def request(cmd: str, path: Path | None = None, timeout: float = 15.0, **fields)
         s.connect(str(path or default_socket_path()))
         s.sendall((json.dumps({"cmd": cmd, **fields}) + "\n").encode("utf-8"))
         return json.loads(s.makefile("r", encoding="utf-8").readline())
+
+
+def _hold_view(hold: dict | None) -> dict | None:
+    """頭部停留（look／具名動作）給 status 看；動作的停留沒有固定結束時間（播完為止）時 until 是 null。"""
+    if hold is None:
+        return None
+    until = hold.get("until")
+    return {**hold, "until": None if until is None or until == float("inf") else round(until, 2)}

@@ -130,3 +130,20 @@ schema 寫「動作指令在 `ttl_ms` 到期且沒有續期時停止」，ADR-00
 
 - **說話點頭要有 `speech_level`**：duckd 從開機到現在沒收到過（`speech_level_seen` 計數）。路線 2 的音量在 Pi 的 Chromium 頁面裡（`nous_adapter/terminal/presence.ts` 寫的來源是頁面的 `browserWatchLevel`）。要 B 線在 AIOS 的 presence（`speaking` 時）帶 `speech_level`：0～1、約 10 Hz、變化夠大才送。或者由 D 線在 `duck-voice` 從麥克風聽到的鴨子自己的聲音估計，再用 UDP 給 duckd（要新的感知訊息種類，協定要先提案）。建議前者，因為那是真的播出的聲音。
 - **Nous 實際送了哪些 presence**：duckd 的 `duckd-ctl status` 加了 `commands_by_action`、`presence_log`，下一次真的對話後就看得到。
+
+### §F 頭部的優先順序：look 與具名動作不被對話小動作蓋掉（2026-11-29）
+
+**為什麼**：2026-11-29 實機診斷（[紀錄](../validation/duck-voice-command-diagnosis-2026-11-29.md)），使用者說「鴨子抬頭」，Nous 送了 `look`、duckd 收下，但頭回到正面、沒有抬，Nous 回讀是 `unconfirmed`。原因在程式裡：`look` 會先關掉對話小動作，但 presence 狀態**一改變**就再打開。Nous 呼叫工具之後馬上會開口回話（`thinking` → `speaking`），所以頭在 1 秒內就被拉回對話姿勢（正面、轉向說話的人）。Nous 送的 `look` 期限只有「到位時間＋1 秒」，等它回讀時頭早已不在目標上。單元測試 `tests/test_head_priority.py::test_look_survives_presence_change_to_speaking` 在舊版重現了這個情況（頭停在 0，不是 0.25 rad）。那一次實機沒有記錄 `look` 的角度與時間，所以只能說「程式上的機制確定會發生」，沒辦法逐筆證明那一次就是它；現在 duckd 的 log 會記 `look` 的角度（只有角度與時間）。
+
+**決定**：誰可以動頭，由高到低：
+
+1. **安全與停止**：緊急停止、跌倒／過熱／低電壓等 block、租約中斷、`stop`、釋放。仲裁器永遠先檢查，任何來源都過不了；`stop`、緊急停止、釋放、斷線會直接結束停留，頭停在原地，**不交還**給對話小動作。
+2. **Nous 的明確指令**（後到的取代先到的）：
+   - `look`：停留到「ttl」與「到位時間＋`LOOK_HOLD_S`（3 秒）」兩者較晚的那個。ttl 到期時仲裁器照舊停在目前位置；停留期間頭就停在那裡。
+   - `gesture`（動作庫的動作，之後也包括具名動作）：播完（`gesture_done`）為止。
+   - `track`：取代上面的停留，照原本的追蹤規則。
+3. **對話小動作**：presence 的頭部編排、對話中轉向說話的人（§E）、說話點頭。只有在沒有 1、2 的時候才動。停留期間 presence 狀態照樣更新（眼睛表情照樣換），只是不接手頭；停留結束（到期或播完）時交還，頭回到當下的對話姿勢。本機喚醒（`wake`）也一樣。
+
+狀態在 `duckd-ctl status` 的 `head_hold`（`kind`、`until`、`request_id`；沒有停留時是 `null`）。
+
+**沒改的**：`look` 的夾限、限速、ttl 的意義都沒變；`head_pitch` 範圍還是 ADR-0009 §2.5 的 −0.75～0.3 rad，正負方向與實際可用範圍要在實機確認（下一個批次的驗證紀錄）。
