@@ -273,7 +273,7 @@ def test_panels_are_soft_reinitialized_every_refresh_s(tmp_path, monkeypatch):
     eyes.show(*frame)
     assert hw.reinit_calls == [False]  # 重新起算
     st = eyes.stats()
-    assert st["panel_reinits"] == {"auto": 1, "manual": 0} and st["refresh_s"] == eo.REFRESH_S
+    assert st["panel_reinits"] == {"auto": 1, "auto_hard": 0, "manual": 0} and st["refresh_s"] == eo.REFRESH_S
 
 
 def test_manual_reinit_is_hard_by_default_and_refresh_can_be_turned_off(tmp_path, monkeypatch):
@@ -284,6 +284,7 @@ def test_manual_reinit_is_hard_by_default_and_refresh_can_be_turned_off(tmp_path
     hw = ReinitPanels()
     eyes = EyesOutput(None, hardware=hw)
     eyes.set_refresh_s(0)
+    eyes.set_hard_refresh_s(0)
     frame = eyes.render_once()
     now[0] += 10_000
     eyes.show(*frame)
@@ -293,7 +294,7 @@ def test_manual_reinit_is_hard_by_default_and_refresh_can_be_turned_off(tmp_path
     now[0] += 0.1
     eyes.show(*frame)
     assert hw.reinit_calls == [True]
-    assert eyes.stats()["panel_reinits"] == {"auto": 0, "manual": 1}
+    assert eyes.stats()["panel_reinits"] == {"auto": 0, "auto_hard": 0, "manual": 1}
     eyes.set_refresh_s(1)
     assert eyes.refresh_s == 5.0  # 夾在範圍內
 
@@ -311,3 +312,25 @@ def test_panels_without_reinit_still_work(tmp_path):
     eyes.request_panel_reinit()
     eyes.show(*eyes.render_once())
     assert "panel_reinits" not in eyes.stats()
+
+
+def test_hard_reinit_every_hard_refresh_s_replaces_the_soft_one(tmp_path, monkeypatch):
+    """11-29 實機：一眼黑了超過 1 分鐘，軟的做了好幾次都沒救回來，只有拉 RES 才回來。"""
+    import duckd.eyes_out as eo
+
+    now = [0.0]
+    monkeypatch.setattr(eo.time, "monotonic", lambda: now[0])
+    hw = ReinitPanels()
+    eyes = EyesOutput(None, hardware=hw)
+    frame = eyes.render_once()
+    for _ in range(4):  # 30、60、90、120 秒
+        now[0] += eo.REFRESH_S
+        eyes.show(*frame)
+    assert hw.reinit_calls == [False, True, False, True]  # 到了硬的時間就做硬的，不再另外做軟的
+    assert eyes.stats()["panel_reinits"] == {"auto": 2, "auto_hard": 2, "manual": 0}
+    eyes.request_panel_reinit()  # 手動硬的也重新起算
+    now[0] += 1
+    eyes.show(*frame)
+    now[0] += eo.HARD_REFRESH_S - 1
+    eyes.show(*frame)
+    assert hw.reinit_calls[-2:] == [True, False]

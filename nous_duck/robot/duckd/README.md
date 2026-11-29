@@ -226,9 +226,10 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
 2026-11-29 晚上：兩片眼睛背光亮著、畫面全黑，duckd 一切正常（一直在送、心跳 0.15 秒）。重開眼睛子行程（拉 RES＋初始化）後恢復，判斷是螢幕控制器被重置（3.3 V 或 RES 線瞬斷、接觸不良）回到睡眠、顯示關閉的狀態；之後只收到局部更新，不會自己回來。面板沒有回讀，duckd 看不出來，所以：
 
 - **定期軟重新初始化**：每 `--eyes-refresh-s` 秒（預設 30；0＝不做；範圍 5～600）重送兩片的初始化暫存器＋SLPOUT＋DISPON，下一幀整幀重送。不拉 RES、不關背光：正常的控制器收到一樣的值，畫面不變。最壞情況黑屏 30 秒就自己回來。
+- **定期硬重新初始化**：每 `--eyes-hard-refresh-s` 秒（預設 60；0＝不做）改做硬的（拉 RES），那一次取代軟的。兩眼會黑一下（約 0.3 秒）。原因：2026-11-29 晚上第二次，一眼黑了超過 1 分鐘，軟的做了好幾次都沒救回來，手動硬的一次就回來；使用者選「每 1 分鐘硬的一次」，所以最壞情況黑 1 分鐘。
 - **手動**：`~/duck/duckd/duckd-ctl eyes-reinit`（預設**硬**：拉 RES，背光關到下一幀送完，會黑一下）；`--soft` 只重送暫存器。回覆 `status: confirmed` 只代表指令與整幀畫面送進了 SPI，畫面有沒有回來要人看；3 秒內沒做完回 `unknown`。不碰舵機、不重啟 duckd。
 - 都在送畫面的那條執行緒做（和送幀同一條，SPI 不會被兩邊同時用）；失敗和送幀失敗一樣：放棄實體螢幕、退回虛擬面板。
-- `duckd-ctl status` 的 `eyes`：`refresh_s`、`panel_reinits`（`auto`／`manual` 次數）、`last_reinit_age_s`、`reinit_ms_max`（最近 20 次裡最久的一次，不含之後那一幀整幀重送）。
+- `duckd-ctl status` 的 `eyes`：`refresh_s`、`hard_refresh_s`、`panel_reinits`（`auto`＝軟、`auto_hard`＝硬、`manual` 次數）、`last_reinit_age_s`、`reinit_ms_max`（最近 20 次裡最久的一次，不含之後那一幀整幀重送）。
 - 驗證層級：單元測試（假 SPI／GPIO 檢查送出的指令與腳位、真的子行程＋假螢幕）；實機見[驗證紀錄](../../docs/validation/eyes-panel-reinit-2026-11-29.md)。
 - 還是測不到：3.3 V 一直斷著、排線一直鬆著。重新初始化只救「控制器被重置後又有電」的情況。
 

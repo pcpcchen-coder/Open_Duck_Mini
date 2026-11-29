@@ -134,6 +134,7 @@ class EyesProcess(EyesOutput):
                 "fps": self.fps,
                 "ring_style": dict(vars(self.ring_style)),
                 "refresh_s": self.refresh_s,
+                "hard_refresh_s": self.hard_refresh_s,
                 "reinit": (self.reinit_seq, self._reinit_seq_hard),
             }
 

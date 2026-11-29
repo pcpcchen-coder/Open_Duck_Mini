@@ -143,7 +143,7 @@ def test_ring_style_reaches_child(proc):
 def test_manual_reinit_reaches_child_and_is_counted(proc):
     eyes = proc(hw_kwargs={}, hw_factory=open_fake)
     assert wait_for(lambda: heartbeat_ok(eyes.stats()))
-    assert eyes.stats()["panel_reinits"] == {"auto": 0, "manual": 0}  # 剛開的子行程不重做
+    assert eyes.stats()["panel_reinits"] == {"auto": 0, "auto_hard": 0, "manual": 0}  # 剛開的子行程不重做
     eyes.request_panel_reinit(hard=True)
     assert wait_for(lambda: eyes.stats().get("panel_reinits", {}).get("manual") == 1, timeout=3.0), eyes.stats()
     time.sleep(0.5)
@@ -153,6 +153,7 @@ def test_manual_reinit_reaches_child_and_is_counted(proc):
 def test_periodic_reinit_runs_in_child(proc):
     eyes = proc(hw_kwargs={}, hw_factory=open_fake)
     eyes.set_refresh_s(5.0)
+    eyes.set_hard_refresh_s(0)
     assert wait_for(lambda: eyes.stats().get("panel_reinits", {}).get("auto", 0) >= 1, timeout=12.0), eyes.stats()
     st = eyes.stats()
     assert st["refresh_s"] == 5.0 and heartbeat_ok(st)
