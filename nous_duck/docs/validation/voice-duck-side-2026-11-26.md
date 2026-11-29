@@ -128,7 +128,7 @@ systemd 服務 `duck-voice` 已安裝、**disabled、沒有啟動過**（上面�
 - `schema.py`：新增 `VOICE` 服務常數；`features.wake_word`、`features.sound_effects`、`privacy.wake_listening`、`audio.volume_cap_day`、`audio.mute` 從「規劃中」改成已實作（由 `duck-voice` 讀），說明文字改成「只管本機提示音」；新增 `audio.volume`、`audio.wake_sensitivity`、`audio.wake_holdoff_s`、`features.voice_terminal`（規劃中）；`audio.wake_keyword` 的選項與預設改成 `YAZI_EN`；`audio.voice_*` 三項維持停用、原因改成「路線 2 不適用」；`audio.volume_cap_night` 的原因改成夜間排程還沒做。
 - `status.py`：服務清單加 `duck-voice`。
 - 測試：`test_schema.py`、`test_server.py`、`test_store.py`、`tests/web/check_settings.cjs` 裡拿 `audio.volume_cap_day`／`audio.mute`／`features.wake_word` 當「停用項目」範例的地方，換成仍然停用的項目。`check_settings.cjs`（無頭瀏覽器）我**沒有在本機跑**，交給 CI。
-- **Pi 上的設定頁還沒重新部署**（那是使用者在用的常駐服務，我沒有重啟它）。合併後請跑 `deploy_settings.sh`，新的項目才會出現在頁面上；在那之前 `duck-voice` 用預設值。
+- **Pi 上的設定頁還沒重新部署**（那是使用者在用的常駐服務，我沒有重啟它）。合併後請跑 `deploy_settings.sh --start`，新的項目才會出現在頁面上（2026-11-29 補註：不加 `--start` 不會重啟正在跑的設定頁）；在那之前 `duck-voice` 用預設值。
 - CI 目前只跑音訊的 DOA 測試；`robot/audio/tests` 其他測試沒有進 CI（`.github/` 不是我的範圍）。
 
 **A 線（duckd）**——我沒有改 `robot/duckd/`：
