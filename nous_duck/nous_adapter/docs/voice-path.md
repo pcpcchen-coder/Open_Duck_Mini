@@ -176,7 +176,7 @@ Nous 核心 ──duck-link presence（wake／listening／thinking／speaking／
 
 - 本機喚醒詞、喚醒 → `wake_word`、核心請頁面開始對話、Pi 上的 Chromium 終端：**都接好並在實機上用過**（2026-11-27 第一次對話，[驗證紀錄](../../docs/validation/duck-first-voice-call-2026-11-27.md)），並且開機常駐。
 - 頭與眼睛跟著 `presence`：頭要出力得開設定頁的「對話時讓頭出力」（duckd 自動接手，ADR-0014 補充 §A）；對話中會轉向說話的人（§E）。
-- **說話點頭還不會動**：`speech_level` 沒有人送，提案見 [`speech-level-proposal.md`](speech-level-proposal.md)。
+- 說話點頭：2026-11-29 起由 AIOS 送 `speech_level`（AIOS#159），實機確認頭會跟著點；見 [`speech-level-proposal.md`](speech-level-proposal.md)。
 - 用說的叫鴨子做動作（`app.duck.*`）：工具已註冊，但 2026-11-29 讀 duckd 計數時還沒有收過動作指令。
 
 ### 8.3 鴨子終端的頁面和一般終端不同的地方

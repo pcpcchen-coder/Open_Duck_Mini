@@ -20,7 +20,7 @@
 
 - **路線 2 能用說的和鴨子對話**（2026-11-27 實機，使用者一人、手動與喚醒開始各成功一次；[驗證紀錄](../docs/validation/duck-first-voice-call-2026-11-27.md)）。之後改成開機常駐：Pi 的 `duck-terminal` 服務、Mac 的 LaunchAgent（[`tools/mac_launch_agents.sh`](../tools/mac_launch_agents.sh)）。**重開 Mac／Pi 後自己起來還沒驗證。**
 - **模型還沒有對真的鴨子下過工具指令。** 2026-11-29 讀 duckd 的 `duckd-ctl status`：這次 duckd 啟動以來 Nous 送來的指令只有 `presence`（123 則），沒有 `app.duck.*` 的動作指令。這個目錄的測試結果都來自 mock（這裡的 TypeScript mock，或 A 線 duckd 的 mock 身體）。
-- `presence` 的真實來源在 AIOS（核心的工作階段事件＋鴨子終端頁面回報的聽／想／說）；這個目錄的 `PresenceDriver` 仍只有**開發用手動來源**（`duckctl presence`）。頭在對話時出力要開鴨子設定頁的「對話時讓頭出力」（duckd 自動接手，ADR-0014 補充 §A，預設關）。**說話音量 `speech_level` 還沒有人送**（duckd 的 `speech_level_seen` 是 0），所以「說話時跟著音量點頭」不會動；提案見 [`docs/speech-level-proposal.md`](docs/speech-level-proposal.md)。
+- `presence` 的真實來源在 AIOS（核心的工作階段事件＋鴨子終端頁面回報的聽／想／說）；這個目錄的 `PresenceDriver` 仍只有**開發用手動來源**（`duckctl presence`）。頭在對話時出力要開鴨子設定頁的「對話時讓頭出力」（duckd 自動接手，ADR-0014 補充 §A，預設關）。說話音量 `speech_level` 由 AIOS 送（pcpcchen-coder/AIOS#159，2026-11-29 實機確認頭會跟著點，[驗證紀錄](../docs/validation/duck-speech-level-2026-11-29.md)）；設計見 [`docs/speech-level-proposal.md`](docs/speech-level-proposal.md)。
 - 語音不在這裡：路線 2（使用者 2026-11-26 決定）的收音、播放與雲端連線都在 Pi 上的 Chromium 頁面，設計見 [`docs/voice-path.md` §8](docs/voice-path.md#8-2026-11-26-的決定路線-2)，實測步驟見 [`docs/voice-test.md` §7](docs/voice-test.md)。另一條原生音訊通道 `/duck-voice` 是實驗、未採用（pcpcchen-coder/Open_Duck_Mini#76）。
 
 ## 親手試（不需要鴨子）
