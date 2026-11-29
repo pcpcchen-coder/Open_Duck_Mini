@@ -67,7 +67,7 @@
 
 v0 加兩個欄位，舊的一端忽略它們也能用：
 - `hello` 加 `moves`（實作時從 `hello.capabilities` 改到 `hello` 頂層，和 `gestures` 並列；放進 `capabilities` 會讓 0.1 的驗證整則拒收，見[協定 README](../../protocol/README.md)）：`[{ "name": "look_up", "label": "抬頭", "phrases": ["抬頭", …] }]`，只列 `enabled` 的。
-- 新事件 `moves_changed`：設定頁改了對應後，duckd 送出新的 `moves` 清單（不用重連）。
+- ~~新事件 `moves_changed`~~：實作時改成**對應表改了就重送 `hello`**（不用重連）。新事件與升版號要先有版本協商：現在兩端遇到不認得的版本都不收（duckd 丟掉 `heartbeat` 會停下），所以不升版號，見[協定 README](../../protocol/README.md)。
 - **執行沿用 `gesture`**：`gesture` 的 `name` 可以是動作庫的名稱，也可以是具名動作的 `id`（兩者同一個名稱空間，設定頁擋重名）。這樣 AIOS 不用新工具，Dispatcher 與回讀規則都不變。
 
 ### 3.2 AIOS／`nous_adapter`（B 線，包在 `NOUS_DUCK` 後面）
@@ -80,7 +80,7 @@ v0 加兩個欄位，舊的一端忽略它們也能用：
 
 ### 3.3 duckd（A 線）
 
-1. 讀對應表（`duck_settings` 新的一塊，見 3.4），驗證後轉成可播放的動作；`hello` 帶 `moves`，表變了送 `moves_changed`。
+1. 讀對應表（`duck_settings` 新的一塊，見 3.4），驗證後轉成可播放的動作；`hello` 帶 `moves`，表變了重送 `hello`。
 2. `gesture` 收到具名動作的 `id` 時依 `steps` 播放，夾限與限速照現有的安全仲裁器。
 3. **`look` 與具名動作不要被 presence 狀態改變蓋掉**：在停留時間結束前，對話小動作與聽聲轉頭不能接手頭（診斷時「抬頭」被蓋掉的可能原因）。
 4. 在實機確認 `head_pitch` 的正負方向，寫進驗證紀錄。
