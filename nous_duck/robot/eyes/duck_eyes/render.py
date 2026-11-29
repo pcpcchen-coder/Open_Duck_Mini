@@ -423,15 +423,16 @@ class EyeRenderer:
         self.hits = 0
         self.misses = 0
 
-    def render(self, p: EyeParams, overlays, side: float, ring: RingSpec, night: bool = False) -> np.ndarray:
-        key = (p, tuple(o.key() for o in overlays), side, night)
+    def render(self, p: EyeParams, overlays, side: float, ring: RingSpec, night: bool = False, dim: float = 1.0) -> np.ndarray:
+        """`dim`：表情層的整體亮度倍率（設定頁）；狀態環的亮度已經在 `ring` 裡（`ring_spec(..., dim)`）。"""
+        key = (p, tuple(o.key() for o in overlays), side, night, dim)
         with self._lock:
             expr = self._cache.get(key)
             if expr is not None:
                 self.hits += 1
                 self._cache.move_to_end(key)
         if expr is None:
-            expr = _finish(_draw(p, overlays, side), p.brightness, NIGHT_SCALE if night else 1.0, quantize=True)
+            expr = _finish(_draw(p, overlays, side), p.brightness, (NIGHT_SCALE if night else 1.0) * dim, quantize=True)
             with self._lock:
                 self.misses += 1
                 self._cache[key] = expr

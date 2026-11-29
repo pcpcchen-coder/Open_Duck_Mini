@@ -89,3 +89,18 @@ def test_deterministic():
     b = [render_frame(EyeAnimator("happy", seed=9).frame(t), DeviceState(True), t) for t in (0.2, 3.3)]
     for (a0, a1), (b0, b1) in zip(a, b):
         assert np.array_equal(a0, b0) and np.array_equal(a1, b1)
+
+
+@pytest.mark.parametrize("brightness", [1.0, 0.4, 0.1])
+def test_brightness_dims_expression_but_camera_ring_stays_visible(brightness):
+    """設定頁調暗：表情層跟著變暗，鏡頭開著的青色環不低於最低亮度（ADR-0006 §4.2.2）。"""
+    from duck_eyes.status import CAMERA_MIN_LEVEL, CYAN
+
+    fr = EyeAnimator("happy", seed=3).frame(0.4)
+    full, _ = render_frame(fr, DeviceState(True), 0.4)
+    dim, _ = render_frame(fr, DeviceState(True), 0.4, brightness=brightness)
+    m, e = ring_mask(), expression_mask()
+    ring = dim[m].astype(float) / 255.0
+    want = np.array(CYAN) * max(CAMERA_MIN_LEVEL, brightness)
+    assert np.allclose(ring.mean(axis=0), want, atol=0.01)
+    assert dim[e].astype(float).mean() == pytest.approx(full[e].astype(float).mean() * brightness, rel=0.03, abs=0.6)

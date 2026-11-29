@@ -4,7 +4,7 @@ import inspect
 
 import pytest
 
-from duck_eyes.status import CAMERA_NIGHT_FLOOR, CYAN, GREEN, RED, WARM_WHITE, YELLOW, DeviceState, ring_spec
+from duck_eyes.status import CAMERA_MIN_LEVEL, CAMERA_NIGHT_FLOOR, CYAN, GREEN, RED, WARM_WHITE, YELLOW, DeviceState, ring_spec
 
 
 @pytest.mark.parametrize(
@@ -49,6 +49,16 @@ def test_night_dims_but_camera_stays_visible():
     assert ring_spec(DeviceState(False, night=True), 0.0).level < ring_spec(DeviceState(False), 0.0).level
 
 
+@pytest.mark.parametrize("night", [False, True])
+@pytest.mark.parametrize("dim", [1.0, 0.5, 0.1, 0.0])
+def test_brightness_setting_never_hides_camera_ring(dim, night):
+    """設定頁的畫面亮度（最低 0.1）連同夜間一起調暗，鏡頭開著的青色環仍不低於 CAMERA_MIN_LEVEL。"""
+    r = ring_spec(DeviceState(True, night=night), 0.0, dim)
+    assert r.color == CYAN and r.level >= CAMERA_MIN_LEVEL
+    off = ring_spec(DeviceState(False, night=night), 0.0, dim)
+    assert off.level == pytest.approx(ring_spec(DeviceState(False, night=night), 0.0).level * dim)
+
+
 def test_ring_has_no_expression_input():
-    """狀態環只吃裝置狀態與時間，沒有任何讓表情或 Nous 改顏色的參數。"""
-    assert list(inspect.signature(ring_spec).parameters) == ["s", "t"]
+    """狀態環只吃裝置狀態、時間與整體亮度倍率，沒有任何讓表情或 Nous 改顏色的參數。"""
+    assert list(inspect.signature(ring_spec).parameters) == ["s", "t", "dim"]

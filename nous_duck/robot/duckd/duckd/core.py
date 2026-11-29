@@ -42,6 +42,7 @@ AUTO_RELEASE_IDLE_S = 120.0
 AUTO_RETRY_S = 30.0
 TRACK_FRESH_S = 0.5  # 觀測超過這麼久就不拿來用
 TRACK_LOST_S = 2.0  # 這麼久沒有觀測 → tracking_lost
+CAMERA_STATUS_FRESH_S = 3.0  # 鏡頭狀態（感知每秒一次）超過這麼久沒收到 → 當作鏡頭沒開
 TRACK_GAIN = 0.6
 WAKE_FRESH_S = 2.0  # 喚醒放超過這麼久就不轉給 Nous（控制迴圈卡住時不補送舊的）
 WAKE_BEARING_FRESH_S = 2.0  # 補方位時，聲音方位最多可以多舊
@@ -792,12 +793,21 @@ class Duckd:
                 self._event("tracking_lost", data={"target": self.tracking})
             self.tracking = "none"
 
+    def camera_streaming(self) -> bool:
+        """鏡頭是不是真的在串流：感知（D 線）每秒送的 `face` 來源狀態 `ok: true` 且不是合成來源。
+
+        超過 CAMERA_STATUS_FRESH_S 沒再收到就當作沒開（感知關掉時會送 `ok: false`，那時立刻變回沒開）。
+        """
+        src = self.percept.source("face", CAMERA_STATUS_FRESH_S) if self.percept else None
+        return bool(src is not None and src.ok and not src.mock)
+
     def _sync_eyes(self, now: float) -> None:
         if self.eyes is None:
             return
-        self.eyes.set_base(self.expression_map[self.presence.state], camera_streaming=False)
+        camera = self.camera_streaming()
+        self.eyes.set_base(self.expression_map[self.presence.state], camera_streaming=camera)
         self.eyes.set_device(
-            camera_streaming=False,  # 沒有鏡頭：真實狀態就是沒在串流
+            camera_streaming=camera,  # 外環：鏡頭開著一定是青色（ADR-0006 §4.2.2）
             conversation_active=self.arbiter.lease_ok and self.presence.state in ("wake", "listening", "thinking", "speaking"),
             needs_help=bool(self.arbiter.estop_reason or self.arbiter.fallen),
         )

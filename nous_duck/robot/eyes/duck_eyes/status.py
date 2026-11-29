@@ -17,7 +17,8 @@ RED: RGB = (1.00, 0.12, 0.10)
 YELLOW: RGB = (1.00, 0.84, 0.00)
 
 NIGHT_SCALE = 0.4  # 夜間亮度倍率
-CAMERA_NIGHT_FLOOR = 0.55  # 夜間「鏡頭開著」的最低亮度：要看得出來
+CAMERA_MIN_LEVEL = 0.55  # 「鏡頭開著」的最低亮度：夜間或設定頁調暗都不能低於這個（要看得出來，ADR-0006 §4.2.2）
+CAMERA_NIGHT_FLOOR = CAMERA_MIN_LEVEL  # 舊名
 PRIVACY_FLASH_S = 0.4
 
 
@@ -44,7 +45,8 @@ class RingSpec:
         return tuple(c * self.level for c in self.color)
 
 
-def ring_spec(s: DeviceState, t: float) -> RingSpec:
+def ring_spec(s: DeviceState, t: float, dim: float = 1.0) -> RingSpec:
+    """`dim`：整體亮度倍率（設定頁的 `eyes.brightness`，0～1）。和夜間一樣，鏡頭開著時不會低於 `CAMERA_MIN_LEVEL`。"""
     if s.camera_streaming:
         # 最高優先：只要鏡頭在串流就一定是青色；即使開關狀態讀值矛盾也照樣顯示（寧可多提示）
         if s.needs_help:
@@ -61,9 +63,10 @@ def ring_spec(s: DeviceState, t: float) -> RingSpec:
     else:
         spec = RingSpec("standby", WARM_WHITE, 0.25)
 
-    if s.night:
-        level = spec.level * NIGHT_SCALE
+    scale = (NIGHT_SCALE if s.night else 1.0) * min(1.0, max(0.0, dim))
+    if scale < 1.0:
+        level = spec.level * scale
         if spec.color == CYAN:
-            level = max(level, CAMERA_NIGHT_FLOOR)
+            level = max(level, CAMERA_MIN_LEVEL)
         spec = RingSpec(spec.name, spec.color, level)
     return spec

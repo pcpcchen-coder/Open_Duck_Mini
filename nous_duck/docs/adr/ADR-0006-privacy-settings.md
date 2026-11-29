@@ -125,6 +125,7 @@
 
 - 詳細設計：硬體與接線 [`hardware/expression_mods/gc9a01_eyes.md`](../../hardware/expression_mods/gc9a01_eyes.md)；表情、使用情境與音效 [`docs/eye_expressions.md`](../eye_expressions.md)；渲染程式 [`robot/eyes/`](../../robot/eyes/README.md)（單元測試＋預覽圖，未上螢幕、未實機）。
 - 狀態環的實作：狀態環只吃裝置狀態，表情畫在內圈、蓋不到狀態環；表情層不能用青色系。兩條都寫成程式並有測試。
+- 2026-11-29：duckd 接上「鏡頭開著 → 青色外環」：鏡頭狀態來自感知每秒送的 `face` 來源狀態，3 秒沒收到就當作沒開；設定頁調暗畫面時青色環有最低亮度 0.55（[duckd README](../../robot/duckd/README.md#眼睛外環鏡頭開著--青色adr-0006-422)）。驗證層級見該節。
 - 螢幕接 Pi 4 本身的 3.3 V，**不接被實體隱私開關切斷的電源**，開關關掉時才顯示得出「隱私開關已關」。
 - 腳位：照 §4.2.1 的保守作法，**不用 GPIO 23／24**；DC、RES、BLK 草案為 GPIO 5、26、6（實體腳 29、37、31），到貨後在 `hardware/wiring/` 定案。
 - 「螢幕不能顯示，就不開鏡頭」：2026-11-26 使用者再次確認採用，心跳的數字與行為見 [ADR-0013 §2.3](ADR-0013-camera-always-on-and-home-monitoring.md#23-渲染程式故障保護2026-11-26-決定)。程式尚未實作（要和鏡頭服務一起做）。

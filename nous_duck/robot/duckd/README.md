@@ -193,10 +193,37 @@ duck-voice ◄──UDP 8794 {"v":1,"kind":"presence","state":…}── duckd �
 ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub --port 8795 --wake'   # 另一邊用 --url ws://127.0.0.1:8795/duck-link 啟動 duckd
 ```
 
+## 眼睛外環：鏡頭開著 → 青色（ADR-0006 §4.2.2）
+
+- duckd 用感知（[`duck_perception.live --send`](../perception/README.md)）每秒送到 UDP 8793 的來源狀態判斷鏡頭是否在串流：
+  `{"v":1,"kind":"status","source":"face","ok":true,"mock":false,…}`。`ok: true` 而且 `mock: false` 才算鏡頭開著；
+  **超過 3 秒（`CAMERA_STATUS_FRESH_S`）沒再收到就當作沒開**，感知結束時送的 `ok: false` 會讓外環立刻變回去。
+- 鏡頭開著時外環一定是青色實心（需要幫忙時青黃交替），表情、對話狀態、眨眼都蓋不到；鏡頭開著時休息不顯示閉眼睡著。
+- 設定頁的畫面亮度（`eyes.brightness`，最低 0.1）會調暗表情與外環，但**青色環不低於 0.55**（`duck_eyes.status.CAMERA_MIN_LEVEL`，夜間也一樣）。
+- `duckd-ctl status` 的 `eyes.camera_streaming`（duckd 判斷的鏡頭狀態）與 `eyes.ring`（最近一幀實際畫的外環，例如 `camera_on`、`conversation`、`standby`）可以拿來核對。
+- 限制：鏡頭有沒有開，duckd 只知道感知**說的**；感知沒帶 `--send` 跑時 duckd 收不到狀態，外環不會變青色。
+
+## 眼睛的渲染心跳（給鏡頭服務用，ADR-0013 §2.3）
+
+`duckd-ctl status` 的 `eyes` 裡：
+
+| 欄位 | 意思 |
+|---|---|
+| `panel` | `gc9a01`＝實體螢幕開著，而且眼睛子行程 3 秒內有回報；其他情況（子行程死掉或卡住、螢幕打不開、SPI 送失敗後放棄螢幕）都是 `virtual_png` |
+| `last_sent_age_s` | 最後一次把一幀**送進實體螢幕的 SPI** 到現在幾秒。由 duckd 在查詢當下重算（兩個行程共用 `CLOCK_MONOTONIC`），所以子行程死掉、卡住、SPI 卡住或送失敗時，這個數字會一直變大。從來沒送過就沒有這個欄位 |
+| `last_sent_mono` | 同一個時間點的原始值（`time.monotonic()`），除錯用 |
+| `process` | 子行程的 pid、是否活著、重啟次數、最近一次回報距今幾秒 |
+
+- 判斷心跳正常：`panel == "gc9a01"` **而且** `last_sent_age_s` 存在且 ≤ 1.0。兩個都要看：SPI 卡住時子行程還在回報、`panel` 仍是 `gc9a01`，只有年齡看得出來。`duckd-ctl status` 本身失敗（duckd 沒在跑）也要當作心跳失敗。
+- 子行程每 0.25 秒回報一次；每一幀都會送（畫面沒變也送，只是送的像素少），幀率最低 2 fps，所以正常時年齡在 0.5～0.8 秒以內。
+- 單元測試（真的子行程＋假螢幕）：正常時一直 ≤ 0.6 秒；子行程被 kill 後 1.5 秒內判斷為失敗；SPI 送失敗 → `virtual_png`；SPI 卡住 → `panel` 仍是 `gc9a01` 但年齡超過 1 秒。
+- **測不到的情況**：GC9A01 沒有回讀，心跳只代表「資料送進 SPI 了」。螢幕斷電、排線鬆脫、背光壞掉時 duckd 照樣在送，心跳正常。2026-11-29 下午兩片螢幕全暗（判斷是供電線），duckd 完全不知道，就是這種情況。這種情況只能靠硬體直連的鏡頭電源指示燈（ADR-0006 §4.2.2，還沒裝）與人眼。
+
 ## 還沒做
 
 - **實機走路**：`gait_host.py` 只做到「不改上游、載入鎖定 commit 的腳本、把手把換成仲裁器」的載入測試（假硬體）。主程式還沒有把 `walk` 接過去，duckd 與步態 host 之間的本機通道（ADR-0009 §2.3 的 UNIX datagram）也還沒做。頭部直控與步態 host 不能同時用匯流排，切換流程還沒設計。
-- 眼睛：對話中約 11 fps（目標 15）；眼睛執行緒和 50 Hz 控制迴圈共用 GIL，對話中 overrun 約 15 次／分鐘（只有虛擬面板時約 1.5）。要把眼睛移到自己的行程，或提高 SPI 時脈。
+- 眼睛：已移到自己的行程，但對話中控制迴圈仍約 10 次 overrun／分鐘（判斷是 CPU 被瀏覽器與眼睛分走，子行程已設 nice 5，效果沒量）。
+- 鏡頭服務那一半的「眼睛當掉就關鏡頭」（D 線，用上面的心跳）。
 - 天線、音效 cue、動作定義檔的 `vel`／`antennas`／`cues` 軌。
 - 頭部角速度、角加速度上限的模擬量測（ADR-0015 §2.3 要求；目前直接用 30°/s 的保守值）。
 - 跌倒偵測、手把接管的規則寫在仲裁器裡並有單元測試，但主程式沒有 IMU 與手把輸入可餵。BNO055 已改用 i2c-gpio、修正軸向並校正（2026-11-28，[紀錄](../../docs/validation/bno055-i2c-2026-11-28.md)），只是 duckd 還沒讀它。
