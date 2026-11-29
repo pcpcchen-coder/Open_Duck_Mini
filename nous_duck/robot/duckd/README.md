@@ -253,7 +253,7 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
 - 本機 `duckd-ctl engage` 的不會被自動放開。
 - 聽聲轉頭只在對話中轉，對話外頭停住（`tracking_paused`）。
 - 對話中轉向說話的人（ADR-0014 補充 §E；2026-11-29）：不用 Nous 送 `track`，鴨子「在聽」時跟著 `duck-doa` 的方向轉頭，想事情／說話時維持面向，對話結束回正。狀態看 `duckd-ctl status` 的 `voice_follow`。實機試過 ±15°、±30°、±45°：±45° 時右邊 22 次全對、左邊 8 次對 5 次；線材在 45° 會不會被拉到沒有檢查。
-- **頭部的優先順序**（ADR-0014 補充 §F；2026-11-29）：安全與 `stop` 永遠最先；其次是 Nous 的 `look`（停留到 ttl 與「到位＋3 秒」較晚者）與動作（播完為止）；最後才是對話小動作、轉向說話的人、說話點頭。停留期間 presence 照樣更新眼睛，只是不搶頭；停留結束交還。`duckd-ctl status` 的 `head_hold` 看得到。duckd 的 log 會記 `look` 的角度與動作名稱（不記對話）。
+- **頭部的優先順序**（ADR-0014 補充 §F；2026-11-29）：安全與 `stop` 永遠最先；其次是 Nous 的 `look`（停留到 ttl 與「到位＋3 秒」較晚者）與動作（播完為止）；最後才是對話小動作、轉向說話的人、說話點頭。停留期間 presence 照樣更新眼睛，只是不搶頭；停留結束交還。`duckd-ctl status` 的 `head_hold` 看得到。duckd 的 log 會記 `look` 的角度與動作名稱（不記對話）。本機可以用 `duckd-ctl look --head-pitch 10 --hold 3` 直接試角度（要先接手；回覆帶實際可動範圍 `bounds_deg`）。方向（2026-11-29 實機）：`head_pitch` 正＝抬頭、`neck_pitch` 正＝往後仰。**注意**：`release` 會恢復接手前的扭力；接手前沒出力時，放開後頭會往前垂下（[紀錄 §4](../../docs/validation/duckd-look-priority-2026-11-29.md)）。
 - `duckd-ctl status` 多了 `commands_by_action`、`presence_log`、`speech_level_seen`、`settings_inactive`；設定頁用 `settings_inactive` 顯示「已讀到，但現在不會動」。
 
 ## 原地蹲低／起立（`--legs`，開發用）

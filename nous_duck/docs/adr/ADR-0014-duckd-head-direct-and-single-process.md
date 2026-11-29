@@ -146,4 +146,4 @@ schema 寫「動作指令在 `ttl_ms` 到期且沒有續期時停止」，ADR-00
 
 狀態在 `duckd-ctl status` 的 `head_hold`（`kind`、`until`、`request_id`；沒有停留時是 `null`）。
 
-**沒改的**：`look` 的夾限、限速、ttl 的意義都沒變；`head_pitch` 範圍還是 ADR-0009 §2.5 的 −0.75～0.3 rad，正負方向與實際可用範圍要在實機確認（下一個批次的驗證紀錄）。
+**沒改的**：`look` 的夾限、限速、ttl 的意義都沒變；`head_pitch` 範圍還是 ADR-0009 §2.5 的 −0.75～0.3 rad。2026-11-29 實機確認：`head_pitch` 正＝抬頭、`neck_pitch` 正＝往後仰；實際可動範圍還要再和「接手位置 ±`head.window_deg`」取交集（[驗證紀錄](../validation/duckd-look-priority-2026-11-29.md)）。
