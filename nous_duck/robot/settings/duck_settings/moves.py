@@ -16,11 +16,15 @@
   自訂的不能和動作庫的動作同名（`gesture` 的名稱空間共用，提案 §3.1）。
 - `label`：1～20 字。
 - `phrases`：1～8 句，每句 1～20 字（去掉前後空白後算）；同一句不能出現在兩筆裡（比對時忽略大小寫與空白）。
+- `label` 與說法只能用 ASCII 英數、半形空白、漢字、假名、韓文與 ，、。！？,.!?-（`TEXT_PATTERN`，提案 §7.1；
+  單一來源是 `protocol/examples/move-text.json`，測試逐一核對）：
+  這些字會進到給 Nous 模型看的工具說明，設定頁又是區網開放沒有密碼。不合格就拒絕並說是哪個字。
 - `steps`：1～6 步，三種：
   - `pose`：`neck_pitch_deg`／`head_pitch_deg`／`head_yaw_deg`／`head_roll_deg`（至少一軸；沒給的軸不動）、
     `duration_s`（到位時間）、`hold_s`（停留時間）。角度用**呼叫端給的頭部上限**（度）檢查，超出就拒絕。
   - `gesture`：`name` 是動作庫裡的動作。
   - `home`：回正，`duration_s`。
+- 總長（pose／home 的到位＋停留加總）最多 20 秒，超過就拒絕、不截短；gesture 步驟的長度由 duckd 算（`known_duration_s`）。
 - 角度方向：`head_yaw` 正＝轉向鴨子自己的左、`head_pitch` 正＝抬頭、`head_roll` 正＝頭頂往鴨子的左邊倒——2026-11-26 使用者在場目視確認
   （`docs/validation/duckd-head-hardware-2026-11-26.md` §5）。`neck_pitch` 的方向**還沒在實機確認**（模擬推的是正＝往後仰）。
 - 內建 8 筆的角度是**佔位值，還沒有調**（`placeholder: true`），要使用者在場調（提案 §5.2）。
@@ -57,6 +61,21 @@ STEPS_MIN, STEPS_MAX = 1, 6
 MOVES_MAX = 40
 DURATION_RANGE_S = (0.2, 5.0)  # pose／home 的到位時間
 HOLD_RANGE_S = (0.0, 10.0)  # pose 的停留時間（look 的上限也是 10 秒）
+#: `label` 與說法能用的字元（提案 §7.1，2026-11-29 整合線同意）：ASCII 英數、半形空白（U+0020）、漢字（U+3400–4DBF、
+#: U+4E00–9FFF）、平假名、片假名（含・ー）、諺文音節，和 ，、。！？,.!?- 這幾個標點。
+#: 這些字會經 duckd 的 hello.moves 進到給 Nous 模型看的工具說明，而設定頁在區網開放、沒有密碼，
+#: 所以擋掉換行、tab、控制字元、零寬字元、引號、括號、<>、{}、反斜線、冒號、全形空白等。不合格就拒絕並說是哪個字，不偷偷改掉。
+#: **單一來源是 `nous_duck/protocol/examples/move-text.json`**（協定 schema、AIOS 同一份）；這裡的值要和它一樣
+#: （tests/test_moves.py 核對，並跑它的 accept／reject 樣本）。部署到 Pi 時只帶 duck_settings，所以這裡留一份常數。
+#: 檢查的是**原始字串**（前後的 tab、全形空白、換行也算），長度則是去掉前後空白後 1～20 字。
+TEXT_PATTERN = (r"^[A-Za-z0-9 \u3400-\u4DBF\u4E00-\u9FFF\u3040-\u309F\u30A0-\u30FF\uAC00-\uD7AF"
+                r"\u3001\u3002\uFF01\uFF0C\uFF1F,.!?-]+$")
+_TEXT_CHAR = re.compile(TEXT_PATTERN[:-2] + "$")  # 一個字元
+TEXT_RULE = "只能用中文、日文假名、韓文、英文字母、數字、半形空白和 ，、。！？,.!?- 這幾個標點"
+
+#: 一筆的總長上限（各步到位＋停留加總，秒）。duckd 超過就整筆拒絕、不截短（A 線 2026-11-29）。
+#: gesture 步驟的長度只有 duckd 知道，這裡不算；含 gesture 時以 duckd 存檔或試播時的回覆為準。
+TOTAL_MAX_S = 20.0
 
 # 動作庫（`duckd/duckd/library/*.json`）有哪些動作**由呼叫端傳入**（`gestures=`，duckd 回報的名稱），這裡不寫死：
 # 具名動作的 `id` 和動作庫的名稱共用同一個名稱空間（duck-link 的 `gesture.name`），動作庫加了新動作也要擋得到。
@@ -124,6 +143,16 @@ def head_limits_from_rad(head_range: dict[str, tuple[float, float]]) -> HeadLimi
 # ---------------------------------------------------------------- 驗證
 class MoveError(SaveError):
     """對應表不合格。`errors`：{"<id 或 #序號>.<欄位>": 原因}；什麼都沒有寫進去。"""
+
+
+def bad_char(text: str) -> str | None:
+    """第一個不能用的字元的說明（例如「第 3 個字 '"'（U+0022）」）；全部合格回 None。看得見的字照印，看不見的只印代碼。"""
+    for i, c in enumerate(text):
+        if _TEXT_CHAR.match(c):
+            continue
+        shown = f"「{c}」" if c.isprintable() and not c.isspace() and unicodedata.category(c) != "Cf" else "（看不見的字元）"
+        return f"第 {i + 1} 個字{shown}（U+{ord(c):04X}）不能用"
+    return None
 
 
 def phrase_key(text: str) -> str:
@@ -220,6 +249,8 @@ def normalize_move(raw: Any, *, head_limits: HeadLimits | None, gestures: Iterab
     label = raw.get("label")
     if not isinstance(label, str) or not 1 <= len(label.strip()) <= LABEL_MAX:
         errors[f"{tag}.label"] = f"名稱要 1～{LABEL_MAX} 字"
+    elif bad_char(label):
+        errors[f"{tag}.label"] = f"名稱{bad_char(label)}；{TEXT_RULE}"
     phrases = raw.get("phrases")
     clean: list[str] = []
     if not isinstance(phrases, list) or not PHRASES_MIN <= len(phrases) <= PHRASES_MAX:
@@ -230,6 +261,9 @@ def normalize_move(raw: Any, *, head_limits: HeadLimits | None, gestures: Iterab
             text = p.strip() if isinstance(p, str) else None
             if not text or len(text) > PHRASE_MAX_CHARS:
                 errors[f"{tag}.phrases[{i}]"] = f"第 {i + 1} 句說法要 1～{PHRASE_MAX_CHARS} 字"
+                continue
+            if bad_char(p):  # 檢查原本的字串：前後的換行、tab 也不能偷偷去掉
+                errors[f"{tag}.phrases[{i}]"] = f"第 {i + 1} 句說法「{text if not bad_char(text) else '…'}」的{bad_char(p)}；{TEXT_RULE}"
                 continue
             k = phrase_key(text)
             if k in seen:
@@ -249,6 +283,11 @@ def normalize_move(raw: Any, *, head_limits: HeadLimits | None, gestures: Iterab
             st = _step(s, f"{tag}.steps[{i}]", errors, head_limits, gestures)
             if st is not None:
                 out_steps.append(st)
+    if isinstance(steps, list) and len(out_steps) == len(steps):
+        total = known_duration_s(out_steps)
+        if total > TOTAL_MAX_S:
+            errors[f"{tag}.steps"] = (f"總長 {total:g} 秒超過上限 {TOTAL_MAX_S:g} 秒（各步的到位時間＋停留時間加總"
+                                      + ("，還沒算動作庫動作的長度" if any(s["kind"] == "gesture" for s in out_steps) else "") + "）")
     extra = sorted(set(raw) - {"id", "label", "phrases", "enabled", "steps", "builtin", "placeholder"})
     if extra:
         errors[f"{tag}.{extra[0]}"] = f"沒有 {extra[0]} 這一欄"
@@ -257,6 +296,11 @@ def normalize_move(raw: Any, *, head_limits: HeadLimits | None, gestures: Iterab
     move = {"id": mid, "label": label.strip(), "phrases": clean, "enabled": enabled, "builtin": builtin, "steps": out_steps}
     move["placeholder"] = builtin and out_steps == _BUILTIN_BY_ID[mid]["steps"]
     return move
+
+
+def known_duration_s(steps: list[dict]) -> float:
+    """pose／home 步驟的到位＋停留加總（秒）。gesture 步驟的長度只有 duckd 知道，不算在內。"""
+    return round(sum(s.get("duration_s", 0.0) + s.get("hold_s", 0.0) for s in steps if s.get("kind") in ("pose", "home")), 3)
 
 
 def validate_moves(raw: Any, *, head_limits: HeadLimits | None, gestures: Iterable[str] | None) -> list[dict]:
@@ -527,6 +571,6 @@ class MovesStore:
 
 __all__ = [
     "MOVES_FILE", "BUILTIN_IDS", "POSE_AXES", "MoveError", "MovesView", "MovesStore",
-    "MovesSaveResult", "builtin_moves", "head_limits_from_rad", "load_moves", "normalize_move", "phrase_key",
+    "MovesSaveResult", "TEXT_PATTERN", "TOTAL_MAX_S", "bad_char", "builtin_moves", "known_duration_s", "head_limits_from_rad", "load_moves", "normalize_move", "phrase_key",
     "validate_moves",
 ]

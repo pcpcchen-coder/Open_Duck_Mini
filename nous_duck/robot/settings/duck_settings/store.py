@@ -223,6 +223,12 @@ class Store:
         for old in sorted(hist.glob("settings-*.json"))[:-HISTORY_KEEP]:
             old.unlink(missing_ok=True)
 
+    def log_event(self, entry: dict) -> None:
+        """不是設定變更、但要留紀錄的事（例如設定頁的試播會讓頭出力）。寫不進去不擋事情本身，但會丟 OSError 給呼叫端決定。"""
+        with self._lock:
+            self.directory.mkdir(parents=True, exist_ok=True)
+            self._log({"at": round(self.clock(), 3), "changes": {}, **entry})
+
     def _log(self, entry: dict) -> None:
         """變更紀錄：時間、來源、來源位址（設定頁是對方的區網 IP）、哪一項從什麼改成什麼（ADR-0006 §3、ADR-0019 §2.4）。
 
