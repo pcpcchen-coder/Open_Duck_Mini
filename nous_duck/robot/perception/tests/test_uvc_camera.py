@@ -69,8 +69,29 @@ def side_by_side(left_val: int, right_val: int, h=240, w=640) -> np.ndarray:
     return img
 
 
+class FakeGate:
+    """假的眼睛心跳檢查（fixture）：照 `results` 依序回答，用完就一直回最後一個。"""
+
+    def __init__(self, *results):
+        from duck_perception.eyes_gate import GateResult
+
+        self.results = list(results) or [GateResult(True, "", 0.1)]
+        self.calls = 0
+
+    def check(self):
+        self.calls += 1
+        return self.results.pop(0) if len(self.results) > 1 else self.results[0]
+
+
+class Announcements(list):
+    def __call__(self, ok, detail):
+        self.append((ok, detail))
+
+
 def make_source(tmp_path, cap, **kw) -> UvcStereoSource:
     kw.setdefault("mirror", False)  # 大部分測試看原始切法；鏡像另外測
+    kw.setdefault("eyes_gate", FakeGate())
+    kw.setdefault("announce", Announcements())
     node = tmp_path / "video0"
     node.write_text("")
     return UvcStereoSource(UvcDevice(node, "fake"), open_capture=lambda n, m: cap, **kw)
@@ -131,7 +152,7 @@ def test_mirror_is_default_and_fixes_eye_order_and_direction(tmp_path):
     img[:, 300] = 255  # 原始左半靠右邊的一條線
     node = tmp_path / "video0"
     node.write_text("")
-    src = UvcStereoSource(UvcDevice(node, "fake"), open_capture=lambda n, m: FakeCapture(frames=[img]))
+    src = UvcStereoSource(UvcDevice(node, "fake"), open_capture=lambda n, m: FakeCapture(frames=[img]), eyes_gate=FakeGate(), announce=Announcements())
     assert src.mirror is True and src.model.fx == pytest.approx(src.model.fy)  # 預設：翻回來、裁中間（crop）
     f = src.read()
     assert f.right.mean() < 50 and f.left.mean() > 150  # 原始左半變成右眼
@@ -282,7 +303,8 @@ class FakeSender:
 
 def test_live_run_detects_at_requested_rate_and_reports_status(tmp_path):
     frames = [side_by_side(100, 100) for _ in range(400)]
-    src = make_source(tmp_path, FakeCapture(frames=frames), clock=FakeClock())
+    said = Announcements()
+    src = make_source(tmp_path, FakeCapture(frames=frames), clock=FakeClock(), announce=said)
     det, sender, lines = FakeDetector(), FakeSender(), []
     clock = FakeClock()
     summary = run(src, det, seconds=5.0, detect_hz=5.0, sender=sender, clock=clock, cpu_clock=lambda: 0.0, out=lines.append)
@@ -292,18 +314,22 @@ def test_live_run_detects_at_requested_rate_and_reports_status(tmp_path):
     assert sender.targets and all(k == "face" and m is False for k, _, _, m in sender.targets)
     # 臉在左眼畫面 u=100（中心是 160 的左邊）→ 方位往左為正
     assert sender.targets[-1][1] > 0
-    assert sender.status[0][1] is True and sender.status[-1][:2] == ("face", False) and sender.status[-1][3] == "camera off"
+    assert sender.status == []  # 狀態由來源送，不由 live 送
+    assert said[0] == (True, "streaming") and said[-1] == (False, "off")
+    assert sum(1 for ok, d in said if ok) >= 5  # 串流中每秒重送
     rows = [json.loads(x) for x in lines if x.startswith("{")]
     assert rows and {"fps", "detect_ms", "yaw_deg", "cpu_pct"} <= set(rows[0])
     assert src._closed
 
 
 def test_live_run_reports_camera_lost(tmp_path):
-    src = make_source(tmp_path, FakeCapture(frames=[side_by_side(1, 1)] * 3 + [None] * 20), max_failures=3)
+    said = Announcements()
+    src = make_source(tmp_path, FakeCapture(frames=[side_by_side(1, 1)] * 3 + [None] * 20), max_failures=3, announce=said)
     sender = FakeSender()
     summary = run(src, FakeDetector(), seconds=30, detect_hz=5, sender=sender, clock=FakeClock(), cpu_clock=lambda: 0.0, out=lambda s: None)
     assert summary["ok"] is False and "讀不到" in summary["error"]
-    assert sender.status[-1][1] is False and sender.status[-1][3].startswith("camera lost")
+    assert said[-1][0] is False and said[-1][1].startswith("lost:")
+    assert sum(1 for ok, d in said if not ok) == 1  # 掉線後 close() 不再重複送
 
 
 def test_live_run_has_a_time_cap(tmp_path):
@@ -318,3 +344,110 @@ def test_face_message_from_live_is_valid_protocol():
     from duck_perception.link import encode_target
 
     assert decode_target(encode_target("face", 0.1, -0.05, None, 0.8, 123, False))["kind"] == "face"
+
+
+# ---- 眼睛沒在顯示就不開（ADR-0013 §2.3） ----
+
+from duck_perception.eyes_gate import GateResult, judge, query_duckd  # noqa: E402
+from duck_perception.live import run as live_run  # noqa: E402
+from duck_perception.uvc import CameraBlocked  # noqa: E402
+
+
+def _eyes(**kw):
+    eyes = {"panel": "gc9a01", "last_sent_age_s": 0.05, "process": {"alive": True, "stats_age_s": 0.4}}
+    eyes.update(kw)
+    return {"ok": True, "eyes": eyes}
+
+
+def test_judge_rules():
+    assert judge(_eyes()).ok and judge(_eyes()).heartbeat_age_s == pytest.approx(0.45)
+    assert judge(_eyes(last_sent_age_s=None)).reason == "no eyes heartbeat"
+    no_field = _eyes()
+    del no_field["eyes"]["last_sent_age_s"]  # 從沒送過幀時沒有這個欄位
+    assert judge(no_field).reason == "no eyes heartbeat"
+    assert judge(None).reason == "duckd unreachable"
+    assert not judge({"ok": True, "eyes": None}).ok
+    assert "virtual_png" in judge(_eyes(panel="virtual_png")).reason
+    assert "hardware error" in judge(_eyes(hardware_error="SPI open failed")).reason
+    assert "not alive" in judge(_eyes(process={"alive": False, "stats_age_s": 0.1})).reason
+    assert judge(_eyes(last_sent_age_s=None)).reason == "no eyes heartbeat"
+    # PR #85 之後的 duckd（有 last_sent_mono）：last_sent_age_s 已經是父行程重算的，直接用，門檻 1.0 秒
+    new = {"last_sent_mono": 123.0, "process": {"alive": True, "stats_age_s": 0.9}}
+    assert judge(_eyes(last_sent_age_s=0.8, **new)).ok
+    assert "stale (1.2 s)" in judge(_eyes(last_sent_age_s=1.2, **new)).reason
+    # PR #85 之前的 duckd（沒有 last_sent_mono）：要加上回報本身的年齡，子行程卡住才看得出來
+    stale = judge(_eyes(last_sent_age_s=0.1, process={"alive": True, "stats_age_s": 1.5}))
+    assert not stale.ok and "stale (1.6 s)" in stale.reason
+
+
+def test_query_duckd_unreachable_is_none(tmp_path):
+    assert query_duckd(tmp_path / "no.sock") is None
+
+
+def test_query_duckd_real_socket():
+    import socket
+    import tempfile
+    import threading
+
+    path = Path(tempfile.mkdtemp(prefix="dk", dir="/tmp")) / "d.sock"  # macOS 的 UNIX socket 路徑有長度上限
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(str(path))
+    srv.listen(1)
+
+    def serve():
+        c, _ = srv.accept()
+        assert json.loads(c.recv(1000).decode()) == {"cmd": "status"}
+        c.sendall((json.dumps(_eyes()) + "\n").encode())
+        c.close()
+
+    t = threading.Thread(target=serve)
+    t.start()
+    r = query_duckd(path)
+    t.join()
+    srv.close()
+    assert r is not None and judge(r).ok
+
+
+def test_camera_does_not_open_without_eyes(tmp_path):
+    cap = FakeCapture(frames=[side_by_side(1, 1)])
+    opened = []
+    said = Announcements()
+    node = tmp_path / "video0"
+    node.write_text("")
+    with pytest.raises(CameraBlocked, match="duckd unreachable"):
+        UvcStereoSource(UvcDevice(node, "fake"), open_capture=lambda n, m: opened.append(1) or cap,
+                        eyes_gate=FakeGate(GateResult(False, "duckd unreachable")), announce=said)
+    assert opened == []  # 連裝置都沒開
+    assert said == [(False, "blocked: duckd unreachable")]
+
+
+def test_camera_closes_when_eyes_stop(tmp_path):
+    cap = FakeCapture(frames=[side_by_side(1, 1)] * 100)
+    gate = FakeGate(GateResult(True), GateResult(True), GateResult(False, "eyes heartbeat stale (1.5 s)"))
+    said = Announcements()
+    src = make_source(tmp_path, cap, eyes_gate=gate, announce=said, clock=FakeClock(step=0.3))
+    with pytest.raises(CameraBlocked, match="stale"):
+        for _ in range(50):
+            src.read()
+    assert cap.released and src._closed
+    assert said[0] == (True, "streaming") and said[-1] == (False, "blocked: eyes heartbeat stale (1.5 s)")
+    with pytest.raises(CameraError):
+        src.read()
+    src.close()
+    assert said[-1][1].startswith("blocked")  # 已經關了，close() 不再送 off
+
+
+def test_live_reports_blocked(tmp_path):
+    gate = FakeGate(GateResult(True), GateResult(False, "duckd unreachable"))
+    src = make_source(tmp_path, FakeCapture(frames=[side_by_side(1, 1)] * 100), eyes_gate=gate, clock=FakeClock(step=0.3))
+    summary = live_run(src, FakeDetector(), seconds=30, detect_hz=5, clock=FakeClock(), cpu_clock=lambda: 0.0, out=lambda s: None)
+    assert summary["ok"] is False and "duckd unreachable" in summary["error"]
+
+
+def test_no_gate_bypass_in_source():
+    """不留除錯用的旁路：原始碼裡沒有關掉檢查的開關。"""
+    root = Path(__file__).resolve().parents[1] / "duck_perception"
+    for name in ("uvc.py", "live.py", "camera_check.py", "eyes_gate.py"):
+        text = (root / name).read_text(encoding="utf-8").lower()
+        for banned in ("no-eyes", "skip_gate", "skip-gate", "no_gate", "bypass=", "--force", "allow_without_eyes"):
+            assert banned not in text, f"{name} 有 {banned}"

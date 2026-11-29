@@ -10,8 +10,16 @@
 - 讀不到：連續 `max_failures` 次就丟 `CameraLost`（例如 USB 掉線），**不回傳舊畫面**。
 - 影像只在記憶體裡（`Frame.left`／`Frame.right`），這個模組沒有寫檔、編碼或傳送影像的功能。
 
-隱私：鏡頭只在使用者知情的測試時開（`duck_perception.live`、`tools/camera_check.py`）；常駐服務要等鏡頭開著的提示
-（眼睛外環、渲染程式當掉就關鏡頭，ADR-0013 §2.3）接好才做。
+眼睛沒在顯示就不開（ADR-0013 §2.3）：開鏡頭前與串流中每秒問一次 duckd 眼睛的心跳（`eyes_gate`）；
+不合格就不開、已開就關，丟 `CameraBlocked` 並照實說原因。**沒有旁路。**
+
+鏡頭狀態：開著時每秒送一次給 duckd（UDP `127.0.0.1:8793`，`{"v":1,"kind":"status","source":"face","ok":…,"mock":false,"detail":…}`），
+`detail` 開頭是 `streaming`（`ok:true`，只有這個是開著）、`off`、`blocked: <原因>`、`lost: <原因>`。眼睛外環照這個顯示；
+duckd（F 線 PR #85）：`ok:true` 且 `mock:false` 才算開著，3 秒內沒再收到就當沒開，收到 `ok:false` 立刻熄。
+狀態不管呼叫端有沒有要送方位都會送。
+
+隱私：已知限制（面板沒有回讀、硬體指示燈沒裝，見 `eyes_gate`）解決之前，鏡頭只在使用者知情的測試時開
+（`duck_perception.live`、`duck_perception.camera_check`），不做常駐服務。
 """
 
 from __future__ import annotations
@@ -24,6 +32,7 @@ from typing import Callable
 import numpy as np
 
 from .camera import AR0144_BASELINE_M, CameraModel, Frame, StereoRig
+from .eyes_gate import CHECK_EVERY_S
 
 VENDOR_ID = "1bcf"
 PRODUCT_ID = "2d4f"
@@ -46,6 +55,17 @@ class CameraError(RuntimeError):
 
 class CameraLost(CameraError):
     """開著之後讀不到畫面（例如 USB 掉線）。"""
+
+
+class CameraBlocked(CameraError):
+    """眼睛沒在顯示（沒有心跳、duckd 連不到），不准開或被關掉。"""
+
+
+def _udp_announce() -> Callable[[bool, str], None]:
+    from .link import UdpTargetSender
+
+    sender = UdpTargetSender()
+    return lambda ok, detail: sender.send_status("face", ok, False, detail)
 
 
 @dataclass(frozen=True)
@@ -151,7 +171,15 @@ class UvcStereoSource:
         max_failures: int = 10,
         open_capture: Callable | None = None,
         clock: Callable[[], float] = time.monotonic,
+        eyes_gate=None,
+        announce: Callable[[bool, str], None] | None = None,
     ) -> None:
+        """`eyes_gate`（有 `check() -> GateResult`）與 `announce(ok, detail)` 只給測試換成假的；預設是問 duckd、送 UDP。"""
+        from .eyes_gate import DuckdEyesGate
+
+        self._gate = DuckdEyesGate() if eyes_gate is None else eyes_gate
+        self._announce = _udp_announce() if announce is None else announce
+        self._closed = True  # 開成功之前算關著
         if device is None:
             device = find_camera()
             if device is None:
@@ -163,11 +191,46 @@ class UvcStereoSource:
         self.clock = clock
         self.model = eye_model(mode.eye_size, fit, hfov_deg)
         self.rig = StereoRig(left=self.model, right=self.model, baseline_m=AR0144_BASELINE_M, rectified=False, calibrated=False)
+        g = self._gate.check()
+        if not g.ok:
+            self._say(False, f"blocked: {g.reason}")
+            raise CameraBlocked(f"眼睛沒在顯示，不開鏡頭：{g.reason}")
+        self.last_gate = g
         self._cap = (open_capture or open_cv_capture)(self.node, mode)
         self._seq = 0
         self._failures = 0
         self._closed = False
         self.actual = self._check_mode()
+        self._next_check = self.clock() + CHECK_EVERY_S
+        self._say(True, "streaming")
+
+    def _say(self, ok: bool, detail: str) -> None:
+        try:
+            self._announce(ok, detail[:80])
+        except Exception:  # noqa: BLE001 送不出去不能讓鏡頭狀態判斷出錯
+            pass
+
+    def _shutdown(self, detail: str) -> None:
+        if not self._closed:
+            self._closed = True
+            try:
+                self._cap.release()
+            except Exception:  # noqa: BLE001 關的時候出錯也要算關了
+                pass
+            self._say(False, detail)
+
+    def _periodic(self) -> None:
+        """每秒：再查一次眼睛的心跳，並重送「開著」。"""
+        now = self.clock()
+        if now < self._next_check:
+            return
+        self._next_check = now + CHECK_EVERY_S
+        g = self._gate.check()
+        self.last_gate = g
+        if not g.ok:
+            self._shutdown(f"blocked: {g.reason}")
+            raise CameraBlocked(f"眼睛沒在顯示，關掉鏡頭：{g.reason}")
+        self._say(True, "streaming")
 
     def _check_mode(self) -> dict:
         import cv2
@@ -198,12 +261,14 @@ class UvcStereoSource:
     def _fail(self, why: str) -> None:
         self._failures += 1
         if self._failures >= self.max_failures or not self.node.exists():
+            self._shutdown(f"lost: no frames ({why})")
             raise CameraLost(f"連續 {self._failures} 次讀不到畫面（{why}）；{self.node} {'還在' if self.node.exists() else '不見了'}")
 
     def grab(self) -> bool:
         """只抓、不轉換（不做偵測的那幾張用，省 CPU）。抓不到照 `read` 的規則計數。"""
         if self._closed:
             raise CameraError("鏡頭已經關掉")
+        self._periodic()
         if self._cap.grab():
             self._failures = 0
             return True
@@ -231,9 +296,4 @@ class UvcStereoSource:
         return self.retrieve()
 
     def close(self) -> None:
-        if not self._closed:
-            self._closed = True
-            try:
-                self._cap.release()
-            except Exception:  # noqa: BLE001 關的時候出錯也要算關了
-                pass
+        self._shutdown("off")

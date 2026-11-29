@@ -104,6 +104,19 @@ jobs:
       - name: 執行測試
         run: python -m pytest nous_duck/robot/servo_console/tests -v
 
+  perception:
+    name: 感知（鏡頭來源、眼睛心跳檢查、人臉方位；合成資料）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: 安裝依賴
+        run: pip install -r nous_duck/robot/perception/requirements-dev.txt
+      - name: 執行測試（沒有下載 YuNet 模型，需要模型的 2 項會略過）
+        run: python -m pytest nous_duck/robot/perception/tests -v
+
   dock-cad:
     name: 充電座 CAD 測試
     runs-on: ubuntu-latest
