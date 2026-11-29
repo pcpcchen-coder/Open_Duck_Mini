@@ -140,7 +140,10 @@ def test_full_session_never_writes_legs(tmp_path):
     h.core.local_clear_estop()
     h.core.begin_release(h.t)
     run(1.0)
-    assert not h.core.engaged and not bus.is_open
+    assert not h.core.engaged and bus.is_open and h.core.parked  # 停放：繼續監看
+    h.core.rest(h.t, "test")
+    run(8.0)
+    assert not bus.is_open and not any(bus.torque[i] for i in HEAD_IDS)
     assert bus.touched_write and bus.touched_write <= HEAD_IDS
     assert bus.kp_calls == 0
     assert legs_before == {i: (bus.torque[i], bus.goal[i], bus.pos[i], bus.kp[i]) for i in LEG_SERVO_IDS}

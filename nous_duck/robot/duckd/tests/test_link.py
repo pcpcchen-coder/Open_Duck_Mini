@@ -171,7 +171,9 @@ def test_local_control_socket():
         assert request("estop", path)["ok"] and core.arbiter.estop_reason
         assert request("engage", path)["ok"] is False  # 緊急停止鎖定中不能接手
         assert request("clear-estop", path)["cleared"] is True
-        assert request("release", path)["ok"] is True and not body.engaged
+        rel = request("release", path)
+        assert rel["ok"] is True and rel["parked"] is True and body.engaged  # 停放：扭力保持、繼續監看
+        assert request("rest", path)["ok"] is True and not body.engaged
         assert request("bogus", path)["ok"] is False
     finally:
         ctl.stop()

@@ -82,7 +82,7 @@ print(f"   duckd {duckd.__version__}；websockets {websockets.__version__}、jso
 PY
 REMOTE
 
-echo "== 3/3 systemd 服務 $UNIT（不 enable、不啟動）"
+echo "== 3/3 systemd 服務 $UNIT（這個腳本不 enable、不啟動；原本的開機啟動設定不改）"
 PI_USER="$(ssh "$HOST" 'id -un')"
 PI_HOME="$(ssh "$HOST" 'echo $HOME')"
 ssh "$HOST" "sudo tee /etc/systemd/system/$UNIT.service >/dev/null" <<EOF2
@@ -105,7 +105,7 @@ ExecStart=$PI_HOME/duck/duckd-venv/bin/python -m duckd --body head --settings-di
 Restart=on-failure
 RestartSec=3
 # DUCKD_TEST_ARGS：測試腳本（duckd/tools/head_check.sh）用 drop-in 臨時加參數；平常是空的
-# 結束時：頭以限速回到接手時的位置、恢復接手前的扭力狀態、放開匯流排
+# 結束時（含 Pi 關機）：頭慢慢放到休息姿勢、關頭部扭力、放開匯流排（ADR-0014 §G；不留著扭力沒人看管）
 KillSignal=SIGTERM
 TimeoutStopSec=15
 
@@ -119,12 +119,15 @@ if [ "$MODE" = test ]; then
   ssh "$HOST" 'cd ~/duck/duckd && DUCK_RUNTIME_DIR=~/duck/Open_Duck_Mini_Runtime DUCK_ONNX=~/duck/BEST_WALK_ONNX_2.onnx ~/duck/duckd-venv/bin/python -m pytest tests -q -s -p no:cacheprovider'
 fi
 
-cat <<'MSG'
+ENABLED="$(ssh "$HOST" "systemctl is-enabled $UNIT 2>/dev/null || true")"
+ACTIVE="$(ssh "$HOST" "systemctl is-active $UNIT 2>/dev/null || true")"
+cat <<MSG
 
-部署完成。服務沒有 enable、沒有啟動。
+部署完成。服務現在：開機啟動 ${ENABLED:-unknown}、執行狀態 ${ACTIVE:-unknown}（這個腳本不改這兩項；部署時會先停掉 duckd）。
   啟動：        ssh duck-pi4 'sudo systemctl start duckd'
   接手頭部：    ssh duck-pi4 '~/duck/duckd/duckd-ctl engage'     # 先確認舵機控制台沒有連線匯流排
   看狀態：      ssh duck-pi4 '~/duck/duckd/duckd-ctl status'
-  釋放並停止：  ssh duck-pi4 'sudo systemctl stop duckd'
+  放鬆頭部：    ssh duck-pi4 '~/duck/duckd/duckd-ctl rest'       # 慢慢放到休息姿勢、關扭力、放開匯流排
+  停止：        ssh duck-pi4 'sudo systemctl stop duckd'          # 停止前也會先放到休息姿勢、關扭力
   通道（Mac）： ssh -N -R 127.0.0.1:8791:127.0.0.1:8791 duck-pi4
 MSG

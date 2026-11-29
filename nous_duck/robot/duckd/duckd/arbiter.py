@@ -17,7 +17,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-from .limits import HEAD_JOINTS, Limits
+from .limits import HEAD_JOINTS, Limits, rest_range
 
 
 @dataclass
@@ -222,13 +222,32 @@ class SafetyArbiter:
         self.head_deadline = math.inf
         return True, clamped
 
-    def local_head_goal(self, targets: dict[str, float]) -> bool:
-        """本機操作（例如釋放前回到接手時的位置）：不需要租約，但緊急停止、跌倒時不動；一樣夾限、限速。"""
+    def rest_goal(self, targets: dict[str, float], speed: float) -> bool:
+        """放到休息姿勢（ADR-0014 §G）：只有這裡可以超出一般的頭部範圍（脖子到 REST_NECK_MIN），不受接手視窗限制。
+        一樣要緊急停止、跌倒時不動；速度用給的（比上限慢）。"""
+        if not self.head_enabled or self.estop_reason or self.fallen:
+            return False
+        rng = rest_range(self.limits.head_range)
+        goal = {n: _clip(float(v), *rng[n]) for n, v in targets.items() if n in HEAD_JOINTS}
+        # 同步：每一軸用自己的速度，全部同時到位（最遠的那軸用 speed）；頭不會比脖子先「掉」下去（使用者 2026-11-29）
+        v = min(speed, self.limits.head_max_speed)
+        far = max((abs(goal[n] - self.head_cmd[n]) for n in goal), default=0.0)
+        for n, g in goal.items():
+            self.head_goal[n] = g
+            self.head_speed[n] = v * abs(g - self.head_cmd[n]) / far if far > 1e-6 else v
+        self.head_source = "local"
+        self.head_deadline = math.inf
+        return True
+
+    def local_head_goal(self, targets: dict[str, float], speed: float | None = None) -> bool:
+        """本機操作（例如釋放前回到接手時的位置）：不需要租約，但緊急停止、跌倒時不動；一樣夾限、限速。
+        `speed`（rad/s）比上限慢時用它（放到休息姿勢時慢慢放）。"""
         if not self.head_enabled or self.estop_reason or self.fallen:
             return False
         goal, _ = self._clamp_head(targets)
+        v = self.limits.head_max_speed if speed is None else min(speed, self.limits.head_max_speed)
         for n in goal:
-            self.head_speed[n] = self.limits.head_max_speed
+            self.head_speed[n] = v
         self.head_goal.update(goal)
         self.head_source = "local"
         self.head_deadline = math.inf

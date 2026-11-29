@@ -2,7 +2,8 @@
 
     python -m duckd.ctl status        # 連線、接手狀態、量測數字
     python -m duckd.ctl engage        # 接手硬體：開匯流排、頭部出力（先檢查沒有別的程式占用）
-    python -m duckd.ctl release       # 頭回到接手時的位置、恢復扭力狀態、放開匯流排
+    python -m duckd.ctl release       # 頭回到接手時的位置、停放：扭力保持，duckd 繼續監看電壓溫度，閒置 10 分鐘後自己放鬆
+    python -m duckd.ctl rest          # 頭慢慢放到休息姿勢、關扭力、放開匯流排（之後舵機控制台才能用匯流排）
     python -m duckd.ctl estop         # 緊急停止（頭部關扭力並鎖住）
     python -m duckd.ctl clear-estop   # 解除緊急停止（只有本機能做；之後要 release 再 engage）
     python -m duckd.ctl look --head-pitch 10 --hold 3   # 頭轉到指定角度（度）停 3 秒；要先接手，照樣夾限、限速
@@ -31,7 +32,7 @@ def main() -> int:
     p.add_argument(
         "cmd",
         choices=["status", "engage", "release", "estop", "clear-estop", "reset-fallen", "engage-legs", "posture", "posture-stop",
-                 "look", "eyes-reinit"],
+                 "look", "eyes-reinit", "rest"],
     )
     p.add_argument("target", nargs="?", choices=["crouch", "stand"], help="posture 的目標")
     p.add_argument("--duration", type=float, default=None, help="posture 走完整條路徑的秒數（3～10）")
