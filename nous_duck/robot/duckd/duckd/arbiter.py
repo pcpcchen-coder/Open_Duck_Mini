@@ -222,13 +222,15 @@ class SafetyArbiter:
         self.head_deadline = math.inf
         return True, clamped
 
-    def local_head_goal(self, targets: dict[str, float]) -> bool:
-        """本機操作（例如釋放前回到接手時的位置）：不需要租約，但緊急停止、跌倒時不動；一樣夾限、限速。"""
+    def local_head_goal(self, targets: dict[str, float], speed: float | None = None) -> bool:
+        """本機操作（例如釋放前回到接手時的位置）：不需要租約，但緊急停止、跌倒時不動；一樣夾限、限速。
+        `speed`（rad/s）比上限慢時用它（放到休息姿勢時慢慢放）。"""
         if not self.head_enabled or self.estop_reason or self.fallen:
             return False
         goal, _ = self._clamp_head(targets)
+        v = self.limits.head_max_speed if speed is None else min(speed, self.limits.head_max_speed)
         for n in goal:
-            self.head_speed[n] = self.limits.head_max_speed
+            self.head_speed[n] = v
         self.head_goal.update(goal)
         self.head_source = "local"
         self.head_deadline = math.inf

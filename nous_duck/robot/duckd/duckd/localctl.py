@@ -63,6 +63,9 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
                 "voice_follow": dict(getattr(core, "voice_follow", {})),
                 "head_hold": _hold_view(getattr(core, "head_hold", None)),
                 "moves": core.moves_status() if hasattr(core, "moves_status") else None,
+                "hold_watch": dict(getattr(core, "hold_watch", {})),
+                "parked": getattr(core, "parked", None),
+                "rest_pose_deg": None if getattr(core, "rest_pose", None) is None else {n: round(math.degrees(v), 1) for n, v in core.rest_pose.items()},
                 "try_move": core.try_view() if hasattr(core, "try_view") else None,
                 "hello_resends": getattr(core, "hello_resends", None),
                 "settings_inactive": core.settings_inactive() if hasattr(core, "settings_inactive") else None,
@@ -88,11 +91,19 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
             actual = core.engage(now)
             return {"ok": True, "head_rad": actual}
         if cmd == "release":
+            # 停放：扭力保持、duckd 繼續監看（ADR-0014 §G）。要放鬆用 rest
             started = core.begin_release(now)
             end = time.monotonic() + 10.0
             while started and core.engaged and time.monotonic() < end:
                 time.sleep(0.05)
-            return {"ok": not core.engaged, "released": started}
+            return {"ok": not core.engaged, "released": started, "parked": core.parked}
+        if cmd == "rest":
+            # 頭慢慢放到休息姿勢、關扭力、放開匯流排（之後舵機控制台才拿得到匯流排）
+            started = core.rest(now, "local operator")
+            end = time.monotonic() + 12.0
+            while started and getattr(core.body, "engaged", False) and time.monotonic() < end:
+                time.sleep(0.05)
+            return {"ok": not getattr(core.body, "engaged", False), "rested": started, "hold_watch": dict(core.hold_watch)}
         if cmd == "engage-legs":
             return {"ok": True, **core.engage_legs(now)}
         if cmd == "posture":

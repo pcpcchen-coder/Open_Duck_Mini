@@ -50,6 +50,7 @@ class MockBody:
         self.voltage_v = 8.0
         self.temp_c = 30.0
         self.fault_estop: str | None = None  # 測試用：模擬後端觸發緊急停止
+        self.block: tuple[str, str] | None = None  # 測試用：模擬後端的 block（低電壓、過熱）
         self.setpoints: list[dict[str, float]] = []  # 測試用：收到的設定值
         self.velocities: list[tuple[float, float, float]] = []
         self._t_read = 0.0
@@ -58,7 +59,10 @@ class MockBody:
         self.engaged = True
         return dict(self.head)
 
-    def release(self) -> None:
+    relaxed = False  # 測試用：最後一次 release 有沒有關頭部扭力
+
+    def release(self, relax: bool = False) -> None:
+        self.relaxed = relax
         self.engaged = False
         self.legs_engaged = False  # 腿的扭力不關（實機也一樣），只是 duckd 不再送目標
 
@@ -108,6 +112,7 @@ class MockBody:
             voltage_v=self.voltage_v,
             servo_temp_max_c=self.temp_c,
             estop=self.fault_estop,
+            block=self.block,
             legs_engaged=self.legs_engaged,
             legs=dict(self.legs) if self.legs_supported else None,
             legs_torque=self.legs_engaged and self.fault_estop is None,

@@ -222,6 +222,10 @@ def test_release_returns_head_to_engage_pose_without_link():
     assert h.core.begin_release(h.t)
     assert h.cmd("look", {"head_yaw": 0.0})["reason"] in ("unsupported", "link_degraded")
     h.run(3.0)
-    assert not h.core.engaged and not body.engaged
+    # 停放（ADR-0014 §G）：duckd 不再控制，但匯流排開著、扭力保持、繼續監看
+    assert not h.core.engaged and body.engaged and h.core.parked
     assert body.head["head_yaw"] == pytest.approx(0.1, abs=0.03)
     assert h.core.capabilities()["head"]["status"] == "unsupported"
+    assert h.core.rest(h.t, "test")
+    h.run(8.0)
+    assert not body.engaged and body.relaxed and h.core.hold_watch["state"] == "relaxed"

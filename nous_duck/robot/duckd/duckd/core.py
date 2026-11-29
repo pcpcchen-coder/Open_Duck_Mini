@@ -51,6 +51,10 @@ WAKE_LOCAL_HOLD_S = 8.0  # Nous 沒有接手 presence 時，本機設的 wake �
 #: look 到位後至少停留這麼久，期間對話小動作、轉向說話的人、說話點頭都不接手頭部（2026-11-29 診斷：
 #: Nous 送的 ttl 只有「到位時間＋1 秒」，Nous 一開口回話 presence 就變，頭被拉回正面）
 LOOK_HOLD_S = 3.0
+#: 放開後保持扭力的「停放」（ADR-0014 §G）：duckd 繼續讀頭部 4 顆的電壓與溫度；沒有對話這麼久就放到休息姿勢、關扭力
+PARK_IDLE_S = 600.0
+REST_SPEED = math.radians(15.0)  # 放到休息姿勢的速度（比一般的 30°/s 慢）
+REST_TIMEOUT_S = 10.0  # 放到休息姿勢最多等這麼久（systemd 的 TimeoutStopSec 是 15 s）
 MISSION_ACTIONS = ("where", "places", "go_to", "find_person", "return_home", "follow_me", "wait_here")
 
 
@@ -124,6 +128,15 @@ class Duckd:
                              "at_limit": False, "ignored_self_noise": 0}
         self.reading = BodyReading()
         self._home: dict[str, float] | None = None
+        self._release_target: dict[str, float] | None = None
+        self._release_relax = False
+        #: 休息姿勢（rad；--rest-pose）。None＝還沒在實機找到：退回接手時的位置
+        self.rest_pose: dict[str, float] | None = None
+        self.park_idle_s = PARK_IDLE_S
+        self.parked_since: float | None = None
+        #: 保持扭力時誰在監看（status 的 hold_watch）：
+        #: active＝duckd 在控制、parked＝放開控制但匯流排開著、繼續讀電壓溫度、resting＝正在放到休息姿勢、relaxed＝已關扭力
+        self.hold_watch = {"state": "off", "reason": "", "since": None, "relaxes": 0, "last_relax_reason": None}
         self._releasing_until: float | None = None
         self._acks: OrderedDict[str, dict] = OrderedDict()
         self._backlog: deque = deque(maxlen=50)
@@ -174,7 +187,10 @@ class Duckd:
             caps[name] = {"status": status, **({"reason": reason[:120]} if reason else {})}
 
         put("walk", "unsupported", self.arbiter.walk_unsupported_reason or "gait host not integrated")
-        if not r.engaged:
+        if self.parked:
+            put("head", "unsupported", "head parked: torque held, duckd monitoring voltage/temperature; re-engages on conversation")
+            put("battery", "degraded", "voltage read from head servos only; no charge sensing")
+        elif not r.engaged:
             put("head", "unsupported", "servo bus not engaged (auto engage on conversation is "
                 + ("on" if self.features["head_auto_engage"] else "off") + "; or local engage)")
             put("battery", "unsupported", "servo bus not engaged")
@@ -206,7 +222,7 @@ class Duckd:
                 put(f"tracking_{kind}", "unsupported", f"source reports a fault: {src.detail}")
             elif src.mock:
                 put(f"tracking_{kind}", "mock", "perception source is synthetic")
-            elif not r.engaged:
+            elif not self.engaged:
                 put(f"tracking_{kind}", "unsupported", "head is not engaged")
             else:
                 put(f"tracking_{kind}", "degraded", self.tracking_reason.get(kind, "not verified on hardware"))
@@ -218,7 +234,7 @@ class Duckd:
 
     def _gestures_available(self) -> bool:
         # 「對話時讓頭出力」開著時，對話一開始就會自動接手：先列出來，Nous 才知道有哪些動作（指令到時頭沒出力照實回 unsupported）
-        return self.features["gestures"] and (self.reading.engaged or self.features.get("head_auto_engage", False))
+        return self.features["gestures"] and (self.engaged or self.features.get("head_auto_engage", False))
 
     def listed_gestures(self) -> list[str]:
         """列給 Nous 的動作名稱：動作庫裡實機驗證過的，加上啟用中、可以播的具名動作（同一個名稱空間）。"""
@@ -579,6 +595,8 @@ class Duckd:
             actual = self.body.engage()
             self.arbiter.enable_head(actual)
             self._home = dict(actual)
+            self.parked_since = None
+            self.hold_watch.update(state="active", reason="", since=round(now, 2))
             self.reading = self.body.read(now)
             self._event("capability_changed", data={"capability": "head", "status": self.capabilities()["head"]["status"]})
             self._state_dirty = True
@@ -699,35 +717,102 @@ class Duckd:
             return {"ok": True, "goal_deg": {n: round(math.degrees(v), 1) for n, v in goal.items()},
                     "clamped": clamped, "bounds_deg": bounds, "reach_s": round(need, 2), "hold_s": hold}
 
-    def begin_release(self, now: float) -> bool:
-        """開始釋放：頭先以限速回到接手時的位置，到位（或逾時）後恢復扭力狀態、放開匯流排。"""
+    def begin_release(self, now: float, relax: bool = False, why: str = "") -> bool:
+        """開始釋放（ADR-0014 §G）。
+
+        - `relax=False`（對話後的自動放開、試播結束、本機 release）：頭以限速回到接手時的位置，然後**停放**：
+          扭力保持、匯流排開著、duckd 繼續讀電壓與溫度；閒置 `park_idle_s`、低電壓、過熱時自己 `rest`。
+        - `relax=True`（rest）：頭慢慢放到休息姿勢，到位（或逾時）後關頭部扭力、放開匯流排。
+        """
         with self.lock:
             if self.posture is not None:
                 self.posture_stop(now, "release")
             if not self.reading.engaged and not getattr(self.body, "engaged", False):
                 return False
+            if self.parked and not relax:
+                return False  # 已經停放
+            if self._releasing_until is not None and (self._release_relax or not relax):
+                return True  # 已經在放
             self._cancel_gesture("interrupted")
             self._end_tracking()
             self.presence_motion = False
             self._clear_hold("release")
-            self._releasing_until = now + RELEASE_TIMEOUT_S
-            if self._home:
-                self.arbiter.local_head_goal(self._home)
+            if self.parked:  # 停放中：暫時接回控制，才能慢慢放下
+                self.parked_since = None
+                self.arbiter.enable_head(self.reading.head or self.body.read(now).head or {}, window=False)
+            target = (self.rest_pose or self._home) if relax else self._home
+            self._release_target = dict(target) if target else None
+            self._release_relax = relax
+            self._releasing_until = now + (REST_TIMEOUT_S if relax else RELEASE_TIMEOUT_S)
+            if relax:
+                self.hold_watch.update(state="resting", reason=why, since=round(now, 2))
+                log.info("頭部放到休息姿勢後放鬆（%s）%s", why or "—", "" if self.rest_pose else "；還沒設休息姿勢，用接手時的位置")
+            if self._release_target:
+                self.arbiter.local_head_goal(self._release_target, speed=REST_SPEED if relax else None)
             return True
 
     def _finish_release(self, now: float) -> None:
         self._releasing_until = None
+        relax, self._release_relax = self._release_relax, False
         try:
-            self.body.release()
+            if relax or self.arbiter.estop_reason:
+                self.body.release(relax=True)
+                self.parked_since = None
+                reason = self.hold_watch.get("reason") or ("estop" if self.arbiter.estop_reason else "")
+                self.hold_watch.update(state="relaxed", since=round(now, 2), last_relax_reason=reason)
+                self.hold_watch["relaxes"] += 1
+                log.info("頭部已放鬆（扭力關、匯流排放開）：%s", reason or "—")
+            else:
+                # 停放：扭力保持、匯流排不放，duckd 繼續讀電壓與溫度（ADR-0014 §G）。腿不再送目標（同以前的 release）
+                if getattr(self.body, "legs_engaged", False):
+                    self.body.legs_engaged = False
+                self.parked_since = now
+                self.hold_watch.update(state="parked", reason="", since=round(now, 2))
+                log.info("頭部停放：扭力保持，繼續監看電壓與溫度；%d 秒沒有對話就放到休息姿勢", self.park_idle_s)
         finally:
             self.arbiter.disable_head()
             self.reading = self.body.read(now)
             self._event("capability_changed", data={"capability": "head", "status": "unsupported"})
             self._state_dirty = True
 
+    def _park_step(self, now: float, r: BodyReading) -> None:
+        """停放中的監看：低電壓、過熱、讀不到、緊急停止、閒置太久 → 放到休息姿勢、關扭力。"""
+        if self.parked_since is None or self._releasing_until is not None:
+            return
+        if getattr(self.arbiter, "_halt_pending", False):
+            return  # block 剛出現：仲裁器這一圈會先停下所有目標；下一圈再開始放，才不會被蓋掉
+        if not r.engaged:
+            self.parked_since = None
+            self.hold_watch.update(state="relaxed", reason="bus closed", since=round(now, 2))
+            return
+        why = None
+        if r.estop:
+            why = f"estop: {r.estop}"
+        elif r.block:
+            why = f"{r.block[0]}: {r.block[1]}"
+        elif self.presence.state not in CONVERSATION_STATES and now - self.parked_since >= self.park_idle_s:
+            why = f"idle {int(self.park_idle_s)} s"
+        if why:
+            log.warning("停放中：%s → 放到休息姿勢、放鬆", why)
+            if r.estop:  # 舵機控制台核心已經放鬆了：直接關匯流排
+                self._release_relax = True
+                self.hold_watch["reason"] = why
+                self._finish_release(now)
+            else:
+                self.rest(now, why)
+
     @property
     def engaged(self) -> bool:
-        return self.reading.engaged
+        """duckd 在控制頭部（停放時不算：匯流排開著、扭力保持，但不接受動作）。"""
+        return self.reading.engaged and self.parked_since is None
+
+    @property
+    def parked(self) -> bool:
+        return self.parked_since is not None
+
+    def rest(self, now: float, why: str) -> bool:
+        """把頭慢慢放到休息姿勢，再關頭部扭力、放開匯流排（閒置、低電壓、過熱、停止服務、本機 duckd-ctl rest）。"""
+        return self.begin_release(now, relax=True, why=why)
 
     def local_estop(self, reason: str, now: float) -> None:
         with self.lock:
@@ -811,7 +896,7 @@ class Duckd:
         out: dict[str, str] = {}
         r = self.reading
         head_keys = ("presence_head_motion", "speaking_bob", "gestures", "track_sound")
-        if not r.engaged:
+        if not self.engaged:
             if self.features["head_auto_engage"]:
                 why = "頭部現在沒有出力：開著「對話時讓頭出力」，對話開始時才會接手"
                 if self.auto_engage["state"] == "blocked":
@@ -833,7 +918,7 @@ class Duckd:
         """「對話時讓頭出力」：對話開始（presence 進入 wake／listening／thinking／speaking）時接手頭部，
         對話結束 AUTO_RELEASE_IDLE_S 秒後放開。只接手頭部（和本機 engage 一樣），腿的規則不變。"""
         st = self.auto_engage
-        engaged = r.engaged or getattr(self.body, "engaged", False)
+        engaged = self.engaged or (getattr(self.body, "engaged", False) and not self.parked)
         if not self.features["head_auto_engage"]:
             if self._auto_engaged and engaged and self._releasing_until is None:
                 self.begin_release(now)  # 開關被關掉：自動接手的頭放開（本機 engage 的不動）
@@ -972,7 +1057,7 @@ class Duckd:
             if gate is not None:
                 return {"ok": False, "code": "blocked", "error": gate.reason + (f"：{gate.detail}" if gate.detail else "")}
             temporary = False
-            if not (self.reading.engaged and self.arbiter.head_enabled):
+            if not (self.engaged and self.arbiter.head_enabled):
                 try:
                     self.engage(now)
                 except EngageError as exc:
@@ -1239,6 +1324,7 @@ class Duckd:
                 self._end_tracking()
             a.set_block(*(r.block or (None, "")))
             self._wake_step(now)
+            self._park_step(now, r)
             self._auto_engage_step(now, r)
             r = self.reading  # 接手或放開後重讀過
 
@@ -1247,7 +1333,8 @@ class Duckd:
                     # 沒出力就回不去：不等了，直接釋放
                     done = not r.head_torque or (
                         a.head_settled()
-                        and (r.head is None or self._home is None or all(abs(r.head[n] - self._home[n]) < 0.03 for n in HEAD_JOINTS))
+                        and (r.head is None or self._release_target is None
+                             or all(abs(r.head[n] - self._release_target[n]) < 0.03 for n in HEAD_JOINTS))
                     )
                     if done or now >= self._releasing_until or a.estop_reason:
                         self._finish_release(now)

@@ -215,7 +215,7 @@ class HeadBody:
     def _legs_actual(self) -> dict[str, float]:
         return {n: float(self.controller.joints[n].actual) for n in LEG_JOINTS}
 
-    def release(self) -> None:
+    def release(self, relax: bool = False) -> None:
         """釋放序列埠。頭部扭力預設**保持**（2026-11-29：接手前沒出力時，恢復成「關」會讓頭往前垂下）；
         `restore_torque=True`（`--release-torque restore`）才恢復接手前的扭力狀態。緊急停止不走這裡，由 Controller 立刻放鬆。
         腿的扭力不碰（`--legs` 也一樣：站著時關掉會倒）。"""
@@ -223,7 +223,10 @@ class HeadBody:
         if not self.engaged:
             return
         try:
-            if self.restore_torque and self.torque_before and not self.controller.estop_reason:
+            if relax and not self.controller.estop_reason:
+                # 休息：duckd 已經把頭慢慢放到休息姿勢，這裡關掉頭部 4 顆的扭力（ADR-0014 §G）
+                self.controller.set_torque(list(HEAD_JOINTS), False)
+            elif self.restore_torque and self.torque_before and not self.controller.estop_reason:
                 off = [n for n, on in self.torque_before.items() if not on]
                 if off:
                     self.controller.set_torque(off, False)

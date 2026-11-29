@@ -115,6 +115,13 @@ def build(args) -> tuple[Duckd, LinkRunner]:
         allow_unverified_gestures=args.allow_unverified_gestures,
         head_reason=head_reason,
     )
+    if getattr(args, "rest_pose", None):
+        vals = [math.radians(float(x)) for x in args.rest_pose.split(",")]
+        if len(vals) != 4:
+            raise SystemExit("--rest-pose 要給 4 個角度：neck_pitch,head_pitch,head_yaw,head_roll（度）")
+        core.rest_pose = dict(zip(("neck_pitch", "head_pitch", "head_yaw", "head_roll"), vals))
+    if getattr(args, "park_idle_s", None) is not None:
+        core.park_idle_s = max(30.0, float(args.park_idle_s))
     core.settings_input = settings
     core.settings_status = settings.status() if settings is not None else None
     if settings is not None:
@@ -139,6 +146,9 @@ def main() -> int:
     )
     p.add_argument("--engage", action="store_true", help="啟動後直接接手硬體（預設不碰硬體，等 `duckd.ctl engage`）")
     p.add_argument("--serial", default="/dev/ttyACM0")
+    p.add_argument("--rest-pose", default=None,
+                   help="休息姿勢（度）：neck_pitch,head_pitch,head_yaw,head_roll。放鬆前先慢慢放到這裡；沒給就用接手時的位置")
+    p.add_argument("--park-idle-s", type=float, default=None, help="放開後保持扭力（停放）最多多久沒對話就放到休息姿勢、關扭力（預設 600）")
     p.add_argument(
         "--release-torque", choices=["hold", "restore"], default="hold",
         help="放開頭部時的扭力：hold（預設）＝保持出力停在接手位置，頭不會垂下；restore＝恢復接手前的狀態（接手前沒出力就會垂下）。"
@@ -216,13 +226,14 @@ def main() -> int:
                 logging.info("已套用新的鴨子設定（第 %s 版）", core.settings_status.get("revision"))
     link_thread.join(timeout=3.0)
     # 控制迴圈還在跑：把釋放做完再停
-    if core.begin_release(time.monotonic()):
-        end = time.monotonic() + 10.0
-        while core.engaged and time.monotonic() < end:
+    # 停止服務（含 Pi 關機）：不能留著扭力沒人看管 → 頭慢慢放到休息姿勢、關扭力（ADR-0014 §G）
+    if core.rest(time.monotonic(), "duckd stopping"):
+        end = time.monotonic() + 12.0
+        while getattr(core.body, "engaged", False) and time.monotonic() < end:
             time.sleep(0.05)
-        if core.engaged:
-            logging.error("釋放逾時；直接放開匯流排（扭力狀態可能沒恢復）")
-            core.body.release()
+        if getattr(core.body, "engaged", False):
+            logging.error("放到休息姿勢逾時；直接關頭部扭力、放開匯流排")
+            core.body.release(relax=True)
     link.stop()
     if core.eyes:
         core.eyes.stop()
