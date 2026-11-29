@@ -74,3 +74,42 @@ class YuNetDetector:
             marks = tuple((float(r[4 + 2 * i]), float(r[5 + 2 * i])) for i in range(5))
             out.append(FaceDetection(u=x + bw / 2, v=y + bh / 2, width_px=bw, height_px=bh, score=float(r[14]), landmarks=marks))
         return out
+
+
+class DownscaledDetector:
+    """先把影像縮小再偵測，結果換回原本的像素座標（方位仍用原解析度的內參算）。
+
+    2026-11-29 實機：AR0144 每眼 640×360 直接偵測要 170 ms、一顆核心的 80%；縮成 320×180 再偵測省很多。
+    縮小會讓遠處的小臉更難偵測（最小臉的像素數減半），這點**沒有量過**。
+    """
+
+    def __init__(self, inner, full_size: tuple[int, int]) -> None:
+        self.inner = inner
+        self.full_size = full_size
+        self.small_size = tuple(inner.input_size)
+        self.sx = full_size[0] / self.small_size[0]
+        self.sy = full_size[1] / self.small_size[1]
+
+    def detect(self, image_bgr: np.ndarray) -> list[FaceDetection]:
+        import cv2
+
+        h, w = image_bgr.shape[:2]
+        if (w, h) != self.full_size:
+            raise ValueError(f"影像大小 {(w, h)} 與 {self.full_size} 不同")
+        small = image_bgr if (w, h) == self.small_size else cv2.resize(image_bgr, self.small_size, interpolation=cv2.INTER_AREA)
+        sx, sy = self.sx, self.sy
+        return [
+            FaceDetection(
+                u=d.u * sx, v=d.v * sy, width_px=d.width_px * sx, height_px=d.height_px * sy, score=d.score,
+                landmarks=None if d.landmarks is None else tuple((a * sx, b * sy) for a, b in d.landmarks),
+            )
+            for d in self.inner.detect(small)
+        ]
+
+
+def detect_size(eye_size: tuple[int, int], width: int) -> tuple[int, int]:
+    """偵測用的大小：寬 `width`、照原比例（不放大）。"""
+    w, h = eye_size
+    if width >= w:
+        return w, h
+    return width, int(round(h * width / w))
