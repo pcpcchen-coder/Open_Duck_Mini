@@ -67,7 +67,7 @@ Built-in defaults (the angles are **placeholders, to be tuned with the user pres
 
 v0 gains two fields; an older end that ignores them still works:
 - `hello` gains `moves` (moved during implementation from `hello.capabilities` to the top level of `hello`, next to `gestures`; inside `capabilities` it would make a 0.1 validator reject the whole message, see the [protocol README](../../protocol/README.en.md)): `[{ "name": "look_up", "label": "抬頭", "phrases": ["抬頭", …] }]`, listing only `enabled` entries.
-- A new event `moves_changed`: after the mapping is changed on the settings page, duckd sends the new `moves` list (no reconnect needed).
+- ~~A new event `moves_changed`~~: changed during implementation to **re-sending `hello` when the mapping changes** (no reconnect needed). A new event and a version bump would first need version negotiation: today both ends refuse a version they do not know (duckd dropping `heartbeat` makes it stop), so there is no version bump; see the [protocol README](../../protocol/README.en.md).
 - **Execution reuses `gesture`**: `gesture`'s `name` can be a move-library name or a named move's `id` (one shared name space; the settings page blocks duplicates). That way AIOS needs no new tool, and the Dispatcher and readback rules stay the same.
 
 ### 3.2 AIOS / `nous_adapter` (B line, behind `NOUS_DUCK`)
@@ -80,7 +80,7 @@ v0 gains two fields; an older end that ignores them still works:
 
 ### 3.3 duckd (A line)
 
-1. Read the mapping table (a new part of `duck_settings`, see 3.4), validate it and turn it into playable moves; `hello` carries `moves`, and when the table changes send `moves_changed`.
+1. Read the mapping table (a new part of `duck_settings`, see 3.4), validate it and turn it into playable moves; `hello` carries `moves`, and when the table changes re-send `hello`.
 2. When `gesture` receives a named move's `id`, play it by its `steps`, with clamping and speed limits as in the existing safety arbiter.
 3. **`look` and named moves must not be overridden by a presence state change**: until the hold time ends, the conversation idle motion and turning toward sound must not take the head (the likely reason "look up" was overridden in the diagnosis).
 4. Confirm the sign of `head_pitch` on the real hardware and write it into a validation record.
