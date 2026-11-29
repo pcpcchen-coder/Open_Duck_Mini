@@ -157,3 +157,14 @@ def test_speaker_volume_is_read_by_the_voice_service():
     voice_keys = set(re.findall(r'"([a-z_.]+)"', keys))
     # 設定頁上歸語音服務的每一項，服務都有讀（服務另外也讀「夜間音量上限」這種還不能設定、只會是預設值的項目）
     assert {x.key for x in SETTINGS if x.consumer == "duck-voice"} <= voice_keys and "audio.speaker_volume" in voice_keys
+
+
+def test_counts_match_readme():
+    """README 寫的項目數要和 schema 一致（2026-11-29：61 項、49 項可以設定）。"""
+    from collections import Counter
+    from pathlib import Path
+    writable = [s for s in schema.SETTINGS if s.writable]
+    by = Counter(s.consumer for s in writable)
+    line = f"共 {len(schema.SETTINGS)} 項，其中 {len(writable)} 項可以設定（有程式在讀：duckd {by['duckd']}、duck-doa {by['duck-doa']}、duck-voice {by['duck-voice']}）、{len(schema.SETTINGS) - len(writable)} 項顯示但停用"
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    assert line in readme, line
