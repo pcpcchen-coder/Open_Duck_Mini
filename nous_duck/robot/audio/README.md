@@ -1,7 +1,8 @@
 # robot/audio：喇叭、本機音效、變聲、喚醒詞
 
-狀態（2026-11-26）：**喚醒服務 `duck-voice` 在 Pi 上可以跑**（XVF3800 收音 → 本機喚醒詞 → 提示音＋送出 `wake_word`）；**喚醒詞「Hello 鴨子／Hey 鴨子」還沒有用真人聲音測過**；`wake_word` 要 duckd 轉成 duck-link 事件（A 線還沒接）。語音對話走路線 2（Pi 上的 Chromium，B 線）：對話的聲音不經過這個模組。
-驗證層級：單元測試（131 項，其中 2 項需要 `aplay`）＋ Pi 4 實機：麥克風底噪與喇叭回授量測、和無螢幕 Chromium 共用麥克風、環境誤喚醒計數、喚醒服務的無聲端到端。合成語音的喚醒數字**不是喚醒率**。
+狀態（2026-11-29）：**喚醒服務 `duck-voice` 在 Pi 上開機常駐**（XVF3800 收音 → 本機喚醒詞 → 提示音＋送出 `wake_word`，duckd 轉成 duck-link 事件）；**聲源方向 `duck-doa` 也開機常駐**，給 duckd 轉向說話的人。喚醒詞「Hello 鴨子／Hey 鴨子」11-27 用使用者本人的聲音測過一次（門檻 1.0），之後門檻放寬到 0.7、**0.7 沒有實測**。麥克風開機後沒有聲音時會自己重開晶片（11-29；開機時自動救回的完整流程還沒在實機上看過）。語音對話走路線 2（Pi 上的 Chromium，B 線）：對話的聲音不經過這個模組。
+Pi 上的現況與怎麼照 repo 重建：[`pi4-audio-state-2026-11-29.md`](../../docs/validation/pi4-audio-state-2026-11-29.md)。
+驗證層級：單元測試（167 項；Mac 上 163 過、4 項略過）＋ Pi 4 實機：麥克風底噪與喇叭回授量測、和無螢幕 Chromium 共用麥克風、環境誤喚醒計數、喚醒服務的無聲端到端、使用者本人說喚醒詞（11-27）、麥克風卡住時重開晶片（11-29）。合成語音的喚醒數字**不是喚醒率**。
 紀錄：[`voice-duck-side-2026-11-26.md`](../../docs/validation/voice-duck-side-2026-11-26.md)（喚醒服務、麥克風、Chromium 共用）、[`audio-2026-11-25.md`](../../docs/validation/audio-2026-11-25.md)（音效、變聲、喚醒引擎的運算量測）；設計：[ADR-0003](../../docs/adr/ADR-0003-mobile-terminal-wake-and-find.md)、[ADR-0010](../../docs/adr/ADR-0010-duck-voice.md)、[ADR-0017](../../docs/adr/ADR-0017-audio-playback-path-v1.md)。
 
 ## 職責
@@ -9,7 +10,8 @@
 鴨子上的聲音進出：
 
 - **出聲**：Nous 的語音（變聲後）與本機音效，都經過同一個閘門與音量上限。說什麼由 Nous 決定；鴨子不生成語言。
-- **喚醒詞**：本機偵測（還沒有麥克風，只有引擎與量測）。
+- **喚醒詞**：本機偵測（XVF3800 麥克風陣列，`duck-voice`）。
+- **聲源方向**：XVF3800 回報的方位（`duck-doa`，只讀方位、不讀聲音）。
 - 聲音只在記憶體裡串流：未喚醒的音訊不寫檔、不進 log、不外傳。
 
 ## 結構
@@ -63,7 +65,7 @@ ssh duck-pi4 'cd ~/duck/d-line/audio && ~/duck/audio-venv/bin/python tools/bench
 ssh duck-pi4 'cd ~/duck/voice && ~/duck/audio-venv/bin/python -m duck_audio.play --device speaker --sfx listen_on --volume 0.3'
 ```
 
-`--volume` 是要求的音量（0～1），會被夾到本機上限（白天 0.5）。先從 0.1 開始；硬體混音器目前是 75%。
+`--volume` 是要求的音量（0～1），會被夾到本機上限（白天 0.5）。先從 0.1 開始。喇叭的硬體音量由設定頁的「喇叭音量」決定（2026-11-29 是 60%），`duck-voice` 會套用。
 
 ## 喚醒服務 duck-voice（路線 2）
 
@@ -73,7 +75,7 @@ ssh duck-pi4 'cd ~/duck/voice && ~/duck/audio-venv/bin/python -m duck_audio.play
 XVF3800（共用裝置 duck_mic，ch0）─► 喚醒引擎（本機；音訊不離開這個行程）
         └─ 聽到喚醒詞 ─► 播本機提示音 listen_on（喇叭：自動找）
                       └► UDP 127.0.0.1:8793  {"v":1,"kind":"wake_word","keyword_id":"HELLO_YAZI","doa_deg":null,"t_ms":…,"mock":false}
-                               └─ duckd 轉成 duck-link 的 wake_word 事件（**A 線還沒接**）─► Nous ─► Pi 上的 Nous 頁面開始對話
+                               └─ duckd 轉成 duck-link 的 wake_word 事件（A 線 11-27 接好）─► Nous ─► Pi 上的 Nous 頁面開始對話
 Chromium 語音終端（B 線）同時讀 duck_mic、直接播到喇叭；對話期間這個服務不偵測喚醒詞
 ```
 
@@ -85,7 +87,7 @@ Chromium 語音終端（B 線）同時讀 duck_mic、直接播到喇叭；對話
 | `alsa/duck-audio.conf` | ALSA dsnoop 的共用麥克風 `duck_mic`：喚醒服務與 Chromium 同時讀 |
 | `config/wake_keywords.json` | 喚醒詞清單與組合（`YAZI_EN`＝Hello 鴨子＋Hey 鴨子）；用哪一組由設定頁決定 |
 | `tools/measure_mic.py`、`tools/acoustic_wake_test.py` | 實機量測（底噪、回授、合成語音經喇叭、環境誤觸發） |
-| [`../deploy/pi4/deploy_voice.sh`](../deploy/pi4/deploy_voice.sh) | 部署到 Pi、裝 systemd 服務 `duck-voice`（不 enable、不啟動） |
+| [`../deploy/pi4/deploy_voice.sh`](../deploy/pi4/deploy_voice.sh) | 部署到 Pi、裝 systemd 服務 `duck-voice`（腳本不 enable、不啟動；Pi 上 11-27 起手動 enable，開機常駐） |
 
 規則：
 
@@ -182,7 +184,7 @@ Nous 的語音 ─► play_voice ─► 閘門 ─► 變聲 ─┐
 | `duck_audio/doa.py` | XVF3800 經 USB 控制介面讀角度與語音旗標、環狀分群、正前方校準、只在有語音時把方位送給 duckd（UDP `127.0.0.1:8793`）；每秒送一次存活訊息 |
 | `config/doa.json` | `mount`（`head`／`body`／`desk`）、`front_angle_deg`、`counterclockwise`、`speech_source`、`min_speech_energy`、`calibrated`。**校正值不進 repo**：`front_angle_deg` 是每次安裝的量測值，只留在 Pi 的 `~/duck/doa/config/doa.json`（部署不會覆蓋）。**服務帶 `--settings-dir` 時改從[鴨子設定](../settings/README.md)讀**（ADR-0019）：門檻、視窗、安裝位置、校正值都在設定頁改，約 1 秒內生效、不用重啟；設定裡的「讀取聲源方向」關掉時服務不開也不讀麥克風。這時 `doa.json` 只在設定讀不到時當備援，校正值存在 Pi 的 `~/duck/settings/calibration.json` |
 | `requirements-doa.txt` | pyusb 1.3.1（Pi 上沿用 runtime-venv 的） |
-| [`../deploy/pi4/setup_doa.sh`](../deploy/pi4/setup_doa.sh) | 複製到 `~/duck/doa/`、udev 規則（VID 2886 給 plugdev）、服務 `duck-doa`（不 enable、不啟動） |
+| [`../deploy/pi4/setup_doa.sh`](../deploy/pi4/setup_doa.sh) | 複製到 `~/duck/doa/`、udev 規則（VID 2886 給 plugdev）、服務 `duck-doa`（腳本不 enable、不啟動；Pi 上 11-29 起手動 enable，開機常駐） |
 
 讀法沿用使用者的 [FamilyRecorder](https://github.com/pcpcchen-coder/FamilyRecorder)（`src/family_recorder/direction.py`，commit `ff76063`）。該 repo 的 `LICENSE` 是 **MIT**（ADR-0003 寫 Apache-2.0，和 repo 裡的檔案不一致，以檔案為準）；這裡是讀過之後重寫，沒有整段複製。
 
@@ -224,7 +226,7 @@ ssh duck-pi4 'sudo systemctl start duck-doa'
 |---|---|
 | 使用者試聽（白天） | 21 個音效的聽感與音量；變聲候選與參數（`docs/validation/media/voice-2026-11-25-*.wav`）；音量上限 |
 | 使用者決定 | 喚醒詞；夜間安全提示要不要出聲；ADR-0017（不裝 PipeWire） |
-| XVF3800（Flex）麥克風陣列 | 收音迴圈、DOA、AEC 參考與自我觸發防護、真人喚醒率與誤喚醒率、走路噪音（清單見驗證紀錄 §4.4） |
+| 實測 | 門檻 0.7 的真人喚醒率與誤喚醒率；有電視聲時的聲源方向；走路噪音；開機時麥克風自動救回的完整流程；左邊轉錯邊的原因（要先有[方位診斷紀錄](../../docs/proposals/d-doa-diagnostic-log.md)，提案） |
 | 語音通道（B 線、AIOS） | 串流播放迴圈；用 Nous 真正的聲音重選變聲參數；可懂度（CER）檢查 |
 
 ## 第三方
