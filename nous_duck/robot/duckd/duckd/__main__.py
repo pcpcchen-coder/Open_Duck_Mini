@@ -119,6 +119,11 @@ def build(args) -> tuple[Duckd, LinkRunner]:
     core.settings_status = settings.status() if settings is not None else None
     if settings is not None:
         settings.poll(core, force=True)
+    if getattr(args, "settings_dir", None):
+        from .moves import MovesSource  # noqa: PLC0415
+
+        core.moves = MovesSource(args.settings_dir, limits.head_range, core.library.gestures)
+        logging.info("語音動作對應表：第 %s 版，啟用 %d 筆", core.moves.revision, len(core.moves.enabled()))
     return core, LinkRunner(core, args.url)
 
 
@@ -202,6 +207,10 @@ def main() -> int:
     while not link.link_stop.wait(0.2):
         if settings is not None and time.monotonic() >= next_poll:  # 每秒看一次設定檔有沒有變
             next_poll = time.monotonic() + 1.0
+            if core.moves is not None:
+                with core.lock:
+                    if core.moves.poll():
+                        logging.info("語音動作對應表變了：第 %s 版", core.moves.revision)
             if settings.poll(core):
                 core.settings_status = settings.status()
                 logging.info("已套用新的鴨子設定（第 %s 版）", core.settings_status.get("revision"))

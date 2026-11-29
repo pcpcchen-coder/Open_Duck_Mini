@@ -25,6 +25,7 @@ from . import SOFTWARE
 from .arbiter import Decision, SafetyArbiter
 from .body import BodyReading, EngageError
 from .gestures import GestureLibrary, GesturePlayer
+from .moves import MoveCompileError, compile_move
 from .limits import HEAD_JOINTS
 from .posture import PostureMotion
 from .presence import CONVERSATION_STATES, EXPRESSION, PresenceState, head_target
@@ -91,6 +92,15 @@ class Duckd:
         #: 頭部優先順序（ADR-0014 補充 §F）：look／具名動作的停留期間，presence 不接手。
         #: {"kind": "look"|"gesture", "until": 時間, "request_id": …}；None＝沒有
         self.head_hold: dict | None = None
+        #: 具名動作（語音動作對應表，moves.json）；__main__ 有 --settings-dir 時設成 moves.MovesSource
+        self.moves = None
+        #: 本機試播（duckd-ctl try_move，設定頁用）：{"play_id","state","reason","step", ...}；最後一次的留著給 status 看
+        self.try_play: dict | None = None
+        self._try_n = 0
+        self._play_local = False  # 目前在播的是本機試播：不需要 Nous 的租約
+        self._hello_sig = None
+        self._hello_check_at = -math.inf
+        self.hello_resends = 0
         self._local_wake_until: float | None = None  # 本機因喚醒詞設的 wake，等 Nous 接手；到期回 idle
         self.wake_stats = {"received": 0, "forwarded": 0, "dropped_no_link": 0, "dropped_stale": 0}
         #: 鴨子設定（ADR-0019）給的功能開關與幅度；沒有設定來源時就是這些內建預設
@@ -206,10 +216,29 @@ class Duckd:
         put("feet", "unsupported", "feet switches not wired")
         return caps
 
+    def _gestures_available(self) -> bool:
+        # 「對話時讓頭出力」開著時，對話一開始就會自動接手：先列出來，Nous 才知道有哪些動作（指令到時頭沒出力照實回 unsupported）
+        return self.features["gestures"] and (self.reading.engaged or self.features.get("head_auto_engage", False))
+
     def listed_gestures(self) -> list[str]:
-        if not self.reading.engaged or not self.features["gestures"]:
+        """列給 Nous 的動作名稱：動作庫裡實機驗證過的，加上啟用中、可以播的具名動作（同一個名稱空間）。"""
+        if not self._gestures_available():
             return []
-        return self.library.listed(self.hardware_profile, self.allow_unverified_gestures)
+        lib = self.library.listed(self.hardware_profile, self.allow_unverified_gestures)
+        return sorted(set(lib) | {m["id"] for m in self._playable_moves(lib)})
+
+    def _playable_moves(self, lib: list[str] | None = None) -> list[dict]:
+        """啟用中、而且裡面的動作庫動作都有列出來的具名動作（沒有實機驗證的動作庫動作不能藉具名動作偷渡）。"""
+        if self.moves is None or not self.moves.available:
+            return []
+        lib = set(self.library.listed(self.hardware_profile, self.allow_unverified_gestures) if lib is None else lib)
+        return [m for m in self.moves.enabled()
+                if all(st["kind"] != "gesture" or st.get("name") in lib for st in m["steps"])]
+
+    def public_moves(self) -> list[dict]:
+        if not self._gestures_available():
+            return []
+        return [{"name": m["id"], "label": m["label"], "phrases": list(m["phrases"])} for m in self._playable_moves()]
 
     def _hello(self) -> dict:
         return self.protocol.make(
@@ -220,6 +249,7 @@ class Duckd:
             mock=bool(self.body.mock),
             capabilities=self.capabilities(),
             gestures=self.listed_gestures(),
+            **({"moves": self.public_moves()} if self.moves is not None and self.moves.available else {}),
             expressions=self.eyes.expressions if self.eyes else [],
             sounds=[],
         )
@@ -269,10 +299,27 @@ class Duckd:
         return fields
 
     # ================================================================ 連線
+    def _hello_signature(self):
+        return (tuple(self.listed_gestures()), repr(self.public_moves()))
+
+    def _maybe_resend_hello(self, now: float) -> None:
+        """動作清單變了（對應表改了、頭接手或放開、功能開關）→ 重送 hello（協定 2026-11-29：沒有 moves_changed 事件）。"""
+        if not self.connected or now < self._hello_check_at:
+            return
+        self._hello_check_at = now + 1.0
+        sig = self._hello_signature()
+        if sig != self._hello_sig:
+            self._hello_sig = sig
+            self._out.append(self._hello())
+            self.hello_resends += 1
+            log.info("動作清單變了，重送 hello：%s", ", ".join(sig[0]) or "（沒有）")
+
     def on_open(self, now: float) -> list[dict]:
         with self.lock:
             self.connected = True
             self._out.append(self._hello())
+            self._hello_sig = self._hello_signature()
+            self._hello_check_at = now + 1.0
             while self._backlog:
                 self._out.append(self._backlog.popleft())
             self._state_dirty = True
@@ -396,8 +443,11 @@ class Duckd:
 
     def _do_gesture(self, params, ttl_ms, now, rid):
         name = params["name"]
+        move = self.moves.by_id().get(name) if self.moves is not None else None
+        if move is not None and not move["enabled"]:
+            move = None  # 停用的具名動作：同名的動作庫動作（內建 nod／shake／tilt）照舊
         g = self.library.gestures.get(name)
-        if g is None:
+        if g is None and move is None:
             return Decision(False, "unknown_name", f"gesture {name}")
         busy = self._busy_head()
         if busy:
@@ -414,11 +464,24 @@ class Duckd:
         if self.player.active:
             # ADR-0015 §2.4：一次只做一個。協定的 reason 還沒有 busy，先用 invalid＋detail（見 protocol/proposals）
             return Decision(False, "invalid", f"busy: gesture {self.player.gesture.id} in progress")
+        clamped = False
+        if move is not None:
+            try:
+                g = self._compile(move)
+            except MoveCompileError as exc:
+                return Decision(False, "invalid", f"move {name}: {exc}"[:200])
+            clamped = g.clamped
         self.player.start(g, rid, now)
+        self._play_local = False
         self._end_tracking()
         self._set_hold("gesture", math.inf, rid)  # 播完（gesture_done）才交還
-        log.info("gesture：%s（%.1f 秒）", name, g.duration_s)
-        return Decision(True, applied={"name": name, "duration_s": round(g.duration_s, 3)})
+        log.info("gesture：%s（%.1f 秒%s）", name, g.duration_s, "，具名動作" if move is not None else "")
+        return Decision(True, applied={"name": name, "duration_s": round(g.duration_s, 3)}, clamped=clamped)
+
+    def _compile(self, move: dict):
+        a = self.arbiter
+        bounds = {n: a.head_bounds(n) for n in HEAD_JOINTS}
+        return compile_move(move, a.head_cmd, bounds, a.limits.head_max_speed, self.library.gestures)
 
     def _do_express(self, params, ttl_ms, now, rid):
         if self.eyes is None:
@@ -834,8 +897,132 @@ class Duckd:
     # ================================================================ 每圈
     def _cancel_gesture(self, reason: str) -> None:
         if self.player.active:
-            name, rid, clamped = self.player.finish()
-            self._event("gesture_done", request_id=rid, reason=reason, data={"name": name, "completed": False, "clamped": clamped})
+            self._end_play(False, reason)
+
+    def _end_play(self, completed: bool, reason: str | None) -> None:
+        """動作（動作庫或具名動作）結束：Nous 送的回 gesture_done（播完或中止都送，中止帶原因）；本機試播更新 try_move。"""
+        name, rid, clamped = self.player.finish()
+        local, self._play_local = self._play_local, False
+        if not local:
+            if completed:
+                self._event("gesture_done", request_id=rid, data={"name": name, "completed": True, "clamped": clamped})
+            else:
+                self._event("gesture_done", request_id=rid, reason=reason, data={"name": name, "completed": False, "clamped": clamped})
+            return
+        tp = self.try_play
+        if tp is None:
+            return
+        if completed:
+            tp["state"] = "releasing" if tp["engaged_temporarily"] else "done"
+        else:
+            tp.update(state="aborted", reason=reason)
+        tp["step"] = max(tp.get("steps", 1) - 1, 0) if completed else tp.get("step", 0)
+        tp["release_pending"] = tp["engaged_temporarily"]
+        log.info("試播 %s：%s%s", tp["play_id"], "播完" if completed else "中止", f"（{reason}）" if reason else "")
+
+    def _try_step(self, now: float) -> None:
+        """試播時才接手的：播完或中止後放開（回到接手位置，扭力保持，ADR-0014 §G）；放開完成才算 done。"""
+        tp = self.try_play
+        if tp is None:
+            return
+        if self._play_local and self.player.active and tp["state"] == "playing":
+            g = self.player.gesture
+            tp["step"] = g.step_at(now - self.player.t0) if hasattr(g, "step_at") else 0
+        if tp.get("release_pending") and not self.player.active:
+            tp["release_pending"] = False
+            if not self.begin_release(now) and tp["state"] == "releasing":
+                tp["state"] = "done"
+            tp["releasing"] = True
+        elif tp.get("releasing") and not self.engaged:
+            tp["releasing"] = False
+            if tp["state"] == "releasing":
+                tp["state"] = "done"
+
+    def try_move(self, request: dict, now: float) -> dict:
+        """本機試播（設定頁）：`{"id": …}` 播已存的，`{"move": {…}}` 播還沒存的。立刻回覆，進度看 status 的 try_move。
+
+        頭沒出力時短暫接手、播完放開（提案 §5.1）；接手失敗照實回原因，不回成功。
+        """
+        with self.lock:
+            src = self.moves
+            if src is None or not src.available:
+                why = "；".join(src.problems) if src is not None and src.problems else "duckd 沒有讀語音動作對應表（沒帶 --settings-dir）"
+                return {"ok": False, "code": "unavailable", "error": why}
+            if not self.features["gestures"]:
+                return {"ok": False, "code": "disabled", "error": "具名動作在鴨子設定裡關著（features.gestures）"}
+            if self.player.active or self._releasing_until is not None or (
+                    self.try_play is not None and self.try_play["state"] in ("engaging", "playing", "releasing")):
+                what = self.player.gesture.id if self.player.active else "放開頭部"
+                return {"ok": False, "code": "busy", "error": f"正在播 {what}，等它結束再試"}
+            if "move" in request:
+                try:
+                    move = src.normalize_draft(request["move"])
+                except src.move_error_type() as exc:
+                    return {"ok": False, "code": "invalid", "error": "這一筆不合格", "errors": getattr(exc, "errors", {"_": str(exc)})}
+                source = "draft"
+            else:
+                mid = request.get("id")
+                move = src.by_id().get(mid)
+                if move is None and mid in self.library.gestures:
+                    move = {"id": mid, "steps": [{"kind": "gesture", "name": mid}]}
+                if move is None:
+                    return {"ok": False, "code": "not_found", "error": f"沒有 {mid!r} 這個動作"}
+                source = "saved"
+            gate = self.arbiter._gate(now, lease=False)
+            if gate is not None:
+                return {"ok": False, "code": "blocked", "error": gate.reason + (f"：{gate.detail}" if gate.detail else "")}
+            temporary = False
+            if not (self.reading.engaged and self.arbiter.head_enabled):
+                try:
+                    self.engage(now)
+                except EngageError as exc:
+                    return {"ok": False, "code": "engage_failed", "error": f"接手頭部失敗：{exc}"}
+                temporary = True
+            try:
+                compiled = self._compile(move)
+            except MoveCompileError as exc:
+                if temporary:
+                    self.begin_release(now)
+                return {"ok": False, "code": "invalid", "error": str(exc), "errors": {f"{move['id']}.steps": str(exc)}}
+            self._cancel_gesture("interrupted")
+            self._end_tracking()
+            self.player.start(compiled, None, now)
+            self._play_local = True
+            self._set_hold("gesture", math.inf, None)
+            self._try_n += 1
+            self.try_play = {"play_id": f"t_{self._try_n}", "state": "playing", "reason": None, "step": 0,
+                             "steps": compiled.steps, "engaged_temporarily": temporary, "id": move["id"], "source": source}
+            log.info("試播 %s：%s（%s，%.1f 秒%s）", self.try_play["play_id"], move["id"], source, compiled.duration_s,
+                     "，短暫接手" if temporary else "")
+            return {"ok": True, "play_id": self.try_play["play_id"], "source": source, "engaged_temporarily": temporary,
+                    "duration_s": compiled.duration_s, "clamped": compiled.clamped, "clamp_detail": compiled.clamp_detail,
+                    "slowed_steps": compiled.slowed}
+
+    def try_move_stop(self, now: float) -> dict:
+        with self.lock:
+            tp = self.try_play
+            if tp is None or tp["state"] not in ("playing", "engaging"):
+                return {"ok": True, "stopped": False}
+            if self._play_local and self.player.active:
+                self._end_play(False, "try_move_stop")
+            # 停在目前位置：仲裁器的目標設成目前的設定值
+            self.arbiter.local_head_goal(dict(self.arbiter.head_cmd))
+            return {"ok": True, "stopped": True}
+
+    def try_view(self) -> dict | None:
+        tp = self.try_play
+        return None if tp is None else {k: tp.get(k) for k in ("play_id", "state", "reason", "step")}
+
+    def moves_status(self) -> dict | None:
+        if self.moves is None:
+            return None
+        from .moves import head_limits_deg  # noqa: PLC0415
+        out = {"head_limits_deg": head_limits_deg(self.arbiter.limits.head_range),
+               "gestures": sorted(self.library.gestures), "revision": self.moves.revision,
+               "problems": list(self.moves.problems)}
+        if self.arbiter.head_enabled:
+            out["bounds_now_deg"] = {n: [round(math.degrees(x), 1) for x in self.arbiter.head_bounds(n)] for n in HEAD_JOINTS}
+        return out
 
     def _set_hold(self, kind: str, until: float, rid: str | None) -> None:
         self.head_hold = {"kind": kind, "until": until, "request_id": rid}
@@ -1067,13 +1254,12 @@ class Duckd:
                 elif self.player.active:
                     targets, finished = self.player.sample(now)
                     full = {n: targets.get(n, 0.0) for n in HEAD_JOINTS}
-                    ok, clamped = a.stream_head(full, now)
+                    ok, clamped = a.stream_head(full, now, local=self._play_local)
                     self.player.clamped |= clamped
                     if not ok:
-                        self._cancel_gesture("interrupted" if a.lease_ok else "link_lost")
+                        self._cancel_gesture("interrupted" if (a.lease_ok or self._play_local) else "link_lost")
                     elif finished and (a.head_settled() or now - self.player.t0 > self.player.gesture.duration_s + 2.0):
-                        name, rid, was_clamped = self.player.finish()
-                        self._event("gesture_done", request_id=rid, data={"name": name, "completed": True, "clamped": was_clamped})
+                        self._end_play(True, None)
                 elif self.tracking != "none":
                     # 聽聲轉頭只在對話中動（電視開著時才不會被帶走；2026-11-26 實機紀錄）。對話外頭停在原地
                     if self.tracking == "sound" and self.presence.state not in CONVERSATION_STATES:
@@ -1092,6 +1278,8 @@ class Duckd:
                         motion=self.features["presence_head_motion"], speaking_bob=self.features["speaking_bob"],
                     ), now)
 
+            self._try_step(now)
+            self._maybe_resend_hello(now)
             out = a.update(now, dt)
             for name, fields in out.events:
                 if name == "link_lost":

@@ -127,13 +127,13 @@ class SafetyArbiter:
         self._feet_since = None
         self._stop_reported = False
 
-    def _gate(self, now: float, *, motion: bool = True) -> Decision | None:
+    def _gate(self, now: float, *, motion: bool = True, lease: bool = True) -> Decision | None:
         """動作指令的共同檢查。通過回傳 None。"""
         if self.estop_reason:
             return Decision(False, "estop_latched", self.estop_reason[:200])
         if self.fallen:
             return Decision(False, "fallen")
-        if not self.lease_ok:
+        if lease and not self.lease_ok:
             return Decision(False, "link_degraded", "no heartbeat lease")
         if motion and now < self.controller_until:
             return Decision(False, "controller_active")
@@ -206,12 +206,13 @@ class SafetyArbiter:
         applied["duration_s"] = round(applied_duration, 3)
         return Decision(True, applied=applied, clamped=clamped)
 
-    def stream_head(self, targets: dict[str, float], now: float) -> tuple[bool, bool]:
+    def stream_head(self, targets: dict[str, float], now: float, local: bool = False) -> tuple[bool, bool]:
         """本機產生的連續目標（動作播放器、presence、track）。回傳（有沒有採用, 有沒有被夾）。
 
         一樣要過檢查、夾限、限速。誰可以蓋過誰（look、動作、presence）由 core 決定。
         """
-        if not self.head_enabled or self._gate(now) is not None:
+        # local＝本機試播（設定頁）：不需要 Nous 的租約，其他檢查照舊
+        if not self.head_enabled or self._gate(now, lease=not local) is not None:
             return False, False
         goal, clamped = self._clamp_head(targets)
         for n in goal:
