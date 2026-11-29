@@ -112,7 +112,7 @@ class SettingsApp:
             "version": __version__, "schema_version": schema.SCHEMA_VERSION,
             "sections": [{"id": i, "label": lab, "description": desc} for i, lab, desc in schema.SECTIONS],
             "settings": settings, "revision": view.revision, "problems": list(view.problems),
-            "services": services, "duckd": duckd, "pi": {**pi, "hostname": self.display_name or pi["hostname"]}, "never_here": list(status.NEVER_HERE),
+            "services": services, "alerts": status.alerts(self.store.directory, services), "duckd": duckd, "pi": {**pi, "hostname": self.display_name or pi["hostname"]}, "never_here": list(status.NEVER_HERE),
             "changes": self.store.changes(20), "has_previous": self.store.previous() is not None,
             "access": {"token_required": self.token is not None, "lan_only": True},
             "directory": str(self.store.directory),

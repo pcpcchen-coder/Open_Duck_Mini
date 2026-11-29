@@ -172,6 +172,28 @@ const card = (page, key) => page.locator(`[id="card-${key}"]`);
   await page.screenshot({ path: path.join(outDir, "settings-desktop-system.png") });
   ok("變更紀錄有記下來源", /設定頁/.test(await page.locator("#sec-system").innerText()));
 
+  // duck-voice 回報「麥克風沒有聲音」（模擬：用設定頁伺服器的 pid 寫一份回報，假裝是活著的 duck-voice）：頁面頂端明確顯示，
+  // 喚醒詞的設定不寫「已生效」。回報拿掉之後警告消失。
+  const voiceReport = path.join(settingsDir, "applied", "duck-voice.json");
+  const micMsg = "麥克風沒有聲音：自動恢復失敗，喚醒詞現在聽不到。請把麥克風的 USB 拔插一次（模擬）";
+  const st0 = await api("/api/state");
+  const val = (k) => st0.settings.find((s) => s.key === k).value;
+  fs.writeFileSync(voiceReport, JSON.stringify({ service: "duck-voice", pid: procs[0].pid, schema_version: st0.schema_version, revision: st0.revision,
+    values: { "features.wake_word": val("features.wake_word"), "privacy.wake_listening": val("privacy.wake_listening") }, note: "",
+    inactive: { "features.wake_word": micMsg }, alerts: [micMsg], applied_at: Date.now() / 1000 }));
+  await page.reload();
+  await page.waitForSelector('[id="card-hearing.min_speech_energy"]');
+  const banner = page.locator('main > .banner.bad[role="alert"]').first();
+  ok("麥克風沒有聲音時，頁面頂端顯示紅色警告", await until(async () => /麥克風沒有聲音/.test(await banner.innerText()) && /duck-voice/.test(await banner.innerText()), 5000));
+  const wakeChip = await chip(page, "features.wake_word");
+  ok("麥克風沒有聲音時，喚醒詞不寫「已生效」", /麥克風沒有聲音/.test(wakeChip) && !/已生效/.test(wakeChip), wakeChip);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: path.join(outDir, "settings-desktop-mic-silent.png") });
+  fs.rmSync(voiceReport);
+  await page.reload();
+  await page.waitForSelector('[id="card-hearing.min_speech_energy"]');
+  ok("回報拿掉之後警告消失", (await page.locator('main > .banner.bad[role="alert"]').count()) === 0);
+
   // ---------------------------------------------------------------- 手機寬度
   const phone = await open({ width: 390, height: 844 }, true);
   ok("手機寬度沒有水平捲動", await phone.evaluate(() => document.documentElement.scrollWidth <= 391 && window.innerWidth <= 391));

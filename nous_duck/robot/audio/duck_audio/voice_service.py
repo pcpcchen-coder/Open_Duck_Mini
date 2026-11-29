@@ -13,6 +13,8 @@
 
 - 介面：`protocol/proposals/d-duck-voice-media-channel.md`（duck-voice v0）。規則在 `session.py`。
 - 麥克風：XVF3800 的處理後聲道（ch0）；喇叭：自動找（`speaker.py`，卡名以 CD002 開頭的 USB 音效卡），同時把播出的聲音送給 XVF3800 當回音消除的參考。
+- 麥克風卡住（開機後 XVF3800 偶爾起在異常模式，開得起來但沒有資料）：`mic_health.py` 的規則偵測，
+  送晶片自己的 REBOOT 指令恢復（`xvf3800.py`）；救不回來就在設定頁照實顯示「麥克風沒有聲音」，不假裝在聽。
 - 設定：只從「鴨子設定」（`robot/settings`，ADR-0019）讀，每秒看一次；`privacy.wake_listening` 關掉時**不開麥克風**。
 - 隱私（ADR-0003 §6）：喚醒前的音訊只經過喚醒引擎，在記憶體裡用完就丟；這個檔案沒有任何寫檔的程式；
   log 只有狀態與計數，沒有音訊、沒有辨識文字。只有 `LISTENING` 狀態的音訊會離開這個行程，而且只送到 loopback。
@@ -39,7 +41,9 @@ from urllib.parse import urlparse
 
 import numpy as np
 
-from .capture import ArecordSource, CaptureError
+from . import xvf3800
+from .capture import MIC_DEVICE, ArecordSource, CaptureError, CaptureStalled
+from .mic_health import MicHealth
 from .kws import AUDIO_ROOT, KWS_RATE, WakeConfig, WakeEngine, WakeRuntimeMissing
 from .playback import AplaySink, DuckAudioOut, GateConfig, PlaybackGate, RefSink, StreamPlayer, TeeSink
 from .mixer import TOLERANCE_PCT, MixerError, SpeakerMixer, card_of
@@ -144,6 +148,8 @@ class VoiceService:
         self._notify_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM) if notify_duckd else None
         self._level = 0.0
         self.mic_status = "off"
+        self.health = MicHealth()
+        self._health_reported = ""
         self.wakes = 0
         #: 喇叭硬體音量（`audio.speaker_volume`）：實際回讀到的值與失敗原因。對話的聲音只能靠它調（Chromium 直接播）。
         self.mixer_factory = SpeakerMixer
@@ -205,7 +211,12 @@ class VoiceService:
         if actual is None or abs(actual - values["audio.speaker_volume"]) > TOLERANCE_PCT:
             values["audio.speaker_volume"] = actual
         note = f"喇叭音量：{self.speaker_volume_error}" if self.speaker_volume_error else ""
-        self.watcher.report(values, note)
+        alert = self.health.alert
+        inactive = None
+        if alert:
+            # 麥克風沒有聲音時，喚醒詞相關的設定讀到了也不會有效果：不讓設定頁寫「已生效」
+            inactive = {k: alert for k in ("features.wake_word", "privacy.wake_listening", "audio.wake_keyword", "audio.wake_sensitivity")}
+        self.watcher.report(values, note, inactive=inactive, alerts=[alert] if alert else None)
 
     def _speaker(self) -> str:
         """喇叭的 ALSA 名稱；沒指定就每次播之前重新找（喇叭可以在服務執行中換）。"""
@@ -230,6 +241,48 @@ class VoiceService:
     def _on_level(self, level: float) -> None:
         self._level = level
 
+    def _health_changed(self) -> None:
+        """麥克風健康狀態變了（在麥克風執行緒呼叫）：寫 log，交給主迴圈回報到設定頁。"""
+        label = self.health.label
+        if label == self._health_reported:
+            return
+        self._health_reported = label
+        (log.info if self.health.state in ("ok", "off", "starting") else log.warning)("麥克風：%s", label)
+        if self.loop is not None and self.values:
+            self._post(self._report)
+
+    # ---- 麥克風卡住時的恢復（mic_health.py 決定要不要做） ----
+
+    def _is_xvf(self) -> bool:
+        dev = self.mic_device or MIC_DEVICE
+        return xvf3800.SYSFS_USB.is_dir() and ("Array" in dev or "duck_mic" in dev)
+
+    def _probe_mic(self) -> tuple[bool | None, int | None]:
+        if not self._is_xvf():
+            return None, None
+        if xvf3800.find_device() is None:
+            return False, None
+        return True, xvf3800.capture_packet_interval_us()
+
+    def _reboot_mic(self) -> None:
+        """送 XVF3800 的 REBOOT：只有麥克風從 USB 掉線約 2 秒（同一個 hub 上的舵機驅動板與喇叭不受影響）。"""
+        log.warning("重開麥克風晶片（第 %d 次）：%s", self.health.reboots, self.health.detail)
+        t0 = time.monotonic()
+        try:
+            dev = xvf3800.find_device()
+            with xvf3800.Xvf3800(dev) as x:
+                x.reboot()
+            new = xvf3800.wait_for_device(dev, timeout_s=15.0)
+            if new is None:
+                raise xvf3800.XvfError("重開後 15 秒內沒有重新出現")
+            time.sleep(1.5)  # 等 ALSA 的卡建好
+            log.info("麥克風晶片 %.1f 秒後重新出現（%s），收音封包間隔 %s µs",
+                     time.monotonic() - t0, new.port, xvf3800.capture_packet_interval_us())
+        except xvf3800.XvfError as e:
+            self.health.on_reboot_failed(self._now(), str(e))
+            self._health_changed()
+            time.sleep(5)
+
     # ---- 麥克風執行緒：喚醒詞在這裡算；音訊不離開這個函式，除非主迴圈說可以上行 ----
 
     def mic_thread(self) -> None:
@@ -238,6 +291,9 @@ class VoiceService:
         while not self.stop.is_set():
             if not self.mic_wanted.is_set():
                 self.mic_status = "off"  # 設定關掉：不開麥克風
+                if self.health.state != "off":
+                    self.health.disabled(self._now())
+                    self._health_changed()
                 time.sleep(0.2)
                 continue
             try:
@@ -249,6 +305,14 @@ class VoiceService:
 
                     engine = WakeEngine(cfg, build_spotter(cfg, self.models_dir))
                     log.info("喚醒詞：%s（門檻倍數 %.2f）", self.values["audio.wake_keyword"], self.values["audio.wake_sensitivity"])
+                todo = self.health.before_open(self._now(), *self._probe_mic())
+                self._health_changed()
+                if todo == "wait":
+                    time.sleep(10)
+                    continue
+                if todo == "reboot":
+                    self._reboot_mic()
+                    continue  # 重新檢查一次再開收音
                 src = ArecordSource(self.mic_device) if self.mic_device else ArecordSource()
             except (CaptureError, WakeRuntimeMissing, ValueError) as e:
                 self.mic_status = f"error: {e}"
@@ -261,6 +325,8 @@ class VoiceService:
             try:
                 while not self.stop.is_set() and self.mic_wanted.is_set() and not self.kws_reload.is_set():
                     frame = src.read()[:, 0]  # ch0：處理後（回音消除、波束、降噪）
+                    if self.health.on_frame(self._now()):
+                        self._health_changed()
                     speech = vad.update(frame)
                     self._post(self._on_frame, frame, speech)
                     on = self.kws_on.is_set()
@@ -276,6 +342,15 @@ class VoiceService:
                         block.clear()
                         for ev in engine.accept(chunk, quiet=not speech):
                             self._post(self._on_wake, engine.group_of(ev.keyword_id))
+            except CaptureStalled as e:
+                self.mic_status = f"error: {e}"
+                todo = self.health.on_stall(self._now(), str(e))
+                self._health_changed()
+                src.close()
+                if todo == "reboot":
+                    self._reboot_mic()
+                elif todo == "wait":
+                    time.sleep(10)
             except CaptureError as e:
                 self.mic_status = f"error: {e}"
                 log.error("收音中斷：%s（2 秒後重開）", e)
