@@ -1,5 +1,8 @@
 # 驗證紀錄：真的雙目鏡頭接進感知程式（UVC 來源、人臉方位）— 2026-11-29
 
+> **只適用於被換掉的那台鏡頭**（2026-11-29 補記）：使用者決定鴨子改用 Waveshare AR0144 Stereo USB Camera (A)，這份紀錄量的「微控」400 萬像素雙目（`1bcf:2d4f`）換給 Nous（[頭殼 §3.2](../../hardware/head_shell/README.md#32-鏡頭)）。
+> 這裡的幀率、鏡像、裁切、格式選擇、CPU、方位正負號與上下，換成 AR0144 後**都要重量**，不能沿用；`find_camera` 認的 USB ID 也要改。量測方法（§3 的數字檢查）可以照用。
+
 - 範圍：使用者接上的 USB 雙目鏡頭 → `robot/perception` 的 `UvcStereoSource` → 人臉偵測（左眼）→ 方位 → 可選送給 duckd 的 `face` 觀測。
 - 程式：[`duck_perception/uvc.py`](../../robot/perception/duck_perception/uvc.py)（來源）、
   [`camera_checks.py`](../../robot/perception/duck_perception/camera_checks.py)（只含數字的檢查）、
