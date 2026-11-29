@@ -176,7 +176,7 @@ Current state on 2026-11-29 (the table above was written on 2026-11-26):
 
 - Local wake word, wake → `wake_word`, the core asking the page to start a conversation, the Chromium terminal on the Pi: **all connected and used on the real hardware** (first conversation on 2026-11-27, [validation record](../../docs/validation/duck-first-voice-call-2026-11-27.md)), and persistent at boot.
 - The head and eyes follow `presence`: for the head to take torque, 「對話時讓頭出力」 ("Power the head during conversations") on the settings page has to be on (duckd takes over by itself, ADR-0014 addendum §A); during a conversation it turns toward the person speaking (§E).
-- **Nodding while speaking does not move yet**: nobody sends `speech_level`; for the proposal see [`speech-level-proposal.md`](speech-level-proposal.en.md).
+- Nodding while speaking: since 2026-11-29 AIOS sends `speech_level` (AIOS#159), and it was confirmed on the real hardware that the head nods along; see [`speech-level-proposal.md`](speech-level-proposal.en.md).
 - Telling the duck by voice to do motions (`app.duck.*`): the tools are registered, but when duckd's counters were read on 2026-11-29 no motion command had been received yet.
 
 ### 8.3 How the duck terminal's page differs from an ordinary terminal

@@ -2,7 +2,7 @@
 
 # Proposal: sending the volume of Nous's speech to the duck (`speech_level`)
 
-Status: **proposal, not implemented.** Date: 2026-11-29. It requires changing AIOS, which needs the user's consent.
+Status: **implemented** (2026-11-29). After the user agreed, it was implemented and merged as pcpcchen-coder/AIOS#159 (DUCK-3), and on the same day it was confirmed on the real hardware that the duck's head nods along while Nous speaks ([validation record](../../docs/validation/duck-speech-level-2026-11-29.md)). Below is the proposal written before the implementation; differences from the implementation: the field is named `rms` (not `level`); the measurement hooks into where the page plays the remote stream, so both realtime voice routes have it; the full-scale value 0.2 is still not calibrated (the `speech_level` values seen on the real hardware were mostly 0.05–0.25, so the nod range was not fully used).
 
 ## 1. Why do it
 

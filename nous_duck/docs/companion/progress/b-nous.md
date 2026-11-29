@@ -2,7 +2,7 @@
 
 最後更新：2026-11-29。路線 2 的 AIOS 改動（#158）已併進 AIOS main；本 repo 的 #46、#55、#56、#61 已併進 `v2`。
 
-一句話：**路線 2 能用說的和鴨子對話，並且開機常駐（2026-11-27 實機第一次對話成功）；說話時跟著音量點頭還不會動（`speech_level` 沒送），模型也還沒有對真的鴨子下過動作指令。**
+一句話：**路線 2 能用說的和鴨子對話，並且開機常駐（2026-11-27 實機第一次對話成功）；2026-11-29 起 Nous 說話時鴨子的頭會跟著音量點（AIOS#159）。模型還沒有對真的鴨子下過動作指令。**
 
 ## 2026-11-27～11-29：第一次實機對話、常駐、盤點
 
@@ -13,7 +13,9 @@
 | Mac 的 Nous 開發實例＋通道改成 LaunchAgent | 已裝、在跑；要登入 Mac 後才跑；重開 Mac 後沒驗證 | `tools/mac_launch_agents.sh`、PR #56 |
 | Pi 裝中文字型 | 已裝 | `setup_terminal.sh`、PR #61 |
 | 實驗的 `/duck-voice` 併進 `v2`（未採用、預設不啟用） | PR 待審 | PR #76 |
-| 文件對齊現況、從零重建的步驟、`speech_level` 提案 | PR 待審 | 這一批 |
+| 文件對齊現況、從零重建的步驟、`speech_level` 提案 | 已併進 `v2` | PR #81 |
+| 說話時跟著音量點頭（`speech_level`） | AIOS#159 已合併；Mac 的開發實例已更新重啟；實機確認頭會跟著點 | [驗證紀錄](../../validation/duck-speech-level-2026-11-29.md) |
+| Pi 重開後自己起來 | 2026-11-29 開機後 duckd、`duck-voice`、`duck-terminal` 都自己起來，終端等到通道後自己連上 | 同上 |
 
 從零重建的順序寫在 [`robot/deploy/pi4/README.md`](../../../robot/deploy/pi4/README.md) 的「從零重建路線 2」。`speech_level` 的提案（要改 AIOS，待使用者同意）：[`nous_adapter/docs/speech-level-proposal.md`](../../../nous_adapter/docs/speech-level-proposal.md)。
 
