@@ -204,3 +204,30 @@ def test_tested_range_is_a_hint_not_a_limit(served, duck):
     # 內建「低頭」−20° 超出實機試過的範圍，但在程式上限內，照樣合格
     assert mv.validate_moves(mv.builtin_moves(), head_limits={k: tuple(v) for k, v in c.call("/api/state")[1]["moves"]["head_limits_deg"].items()},
                              gestures=c.call("/api/state")[1]["moves"]["gestures"])
+
+
+# ------------------------------------------------------------ 放到休息姿勢（ADR-0014 §G；頭會動）
+def test_rest_head_button(served, duck, store):
+    c, _ = served(duckd_sockets=(duck.path,))
+    st = c.call("/api/state")[1]["duckd"]
+    assert st["hold_watch"]["state"] == "parked" and st["rest_pose_deg"]["neck_pitch"] == -66.2
+    status, r = c.call("/api/rest_head", {})
+    assert status == 200 and r["rested"] and r["relaxed"]
+    duck.mode_override = "rest_noop"
+    status, r = c.call("/api/rest_head", {})
+    assert status == 200 and not r["rested"] and "沒有動作" in r["message"]
+    duck.mode_override = "rest_timeout"
+    status, r = c.call("/api/rest_head", {})
+    assert status == 409 and "逾時" in r["error"]
+    duck.mode_override = "no_moves"  # 舊版 duckd：不認得 rest
+    status, r = c.call("/api/rest_head", {})
+    assert status == 409 and "舊版" in r["error"]
+    log = [json.loads(x) for x in (store.directory / "changes.jsonl").read_text().splitlines()]
+    assert [(e["event"], e["result"]) for e in log if e.get("event") == "rest_head"] == [
+        ("rest_head", "relaxed"), ("rest_head", "noop"), ("rest_head", "failed"), ("rest_head", "failed")]
+
+
+def test_rest_head_without_duckd(served):
+    c, _ = served()
+    status, r = c.call("/api/rest_head", {})
+    assert status == 503 and "沒在跑" in r["error"]

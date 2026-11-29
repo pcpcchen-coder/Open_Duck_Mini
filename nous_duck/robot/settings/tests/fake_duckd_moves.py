@@ -121,9 +121,17 @@ class FakeDuckd:
                 if mode == "engaged":
                     r["moves"]["bounds_now_deg"] = BOUNDS_NOW
                 r["try_move"] = self._progress()
+                r["hold_watch"] = {"state": "parked", "reason": "", "since": 0, "relaxes": 0, "last_relax_reason": None}
+                r["parked"], r["rest_pose_deg"] = True, {"neck_pitch": -66.2, "head_pitch": -33.0, "head_yaw": 0.0, "head_roll": 0.0}
             return r
         if mode == "no_moves":
             return {"ok": False, "error": f"unknown cmd {cmd!r}"}
+        if cmd == "rest":
+            if mode == "rest_noop":
+                return {"ok": True, "rested": False, "hold_watch": {"state": "relaxed"}}
+            if mode == "rest_timeout":
+                return {"ok": False, "rested": True, "hold_watch": {"state": "resting"}}
+            return {"ok": True, "rested": True, "hold_watch": {"state": "relaxed", "reason": "local operator"}}
         if cmd == "try_move_stop":
             if self.play and self.play["state"] not in ("done", "aborted"):
                 self.play.update(state="aborted", reason="使用者在設定頁按了停止")
