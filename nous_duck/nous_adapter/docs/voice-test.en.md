@@ -182,16 +182,16 @@ This document itself has not verified anything. As of 2026-11-26, the verified s
 
 §1–§3 are "speak at the page on the Mac, the duck does the motions". This section is route 2, which you decided on 2026-11-26: **speak to the duck, and the duck's speaker answers** — Chromium on the Pi opens the Nous page as the terminal, and the duck locally detects 「Hello 鴨子」 ("Hello duck") and 「Hey 鴨子」 ("Hey duck") to start a conversation. For the design and the things not yet solved see [`voice-path.md` §8](voice-path.en.md#8-the-2026-11-26-decision-route-2).
 
-**Not all of this section's prerequisites are in place yet**; at the time this document was written:
+Prerequisites (updated 2026-11-29: **all in place**):
 
 | Needed | Status |
 |---|---|
-| AIOS's DUCK-2 ([pcpcchen-coder/AIOS#158](https://github.com/pcpcchen-coder/AIOS/pull/158)) merged, or you start Nous from that branch | PR awaiting review |
-| The duck's local wake-word detection (line D's `duck-voice` service, not enabled by default) | Line D has made it a setting; both phrases work |
-| The wake delivered to duck-link (line D → duckd → `wake_word` event) | Not connected yet: duckd currently ignores the wake line D sends; line A has to add it |
-| Microphone sharing: line D's `~/duck/voice/alsa/duck-audio.conf` is on the Pi, and the `run_nous_terminal.sh` in `~/duck/terminal-spike` is the new version with `--alsa-config` / `--mic` / `--speaker` (rerun `setup_terminal.sh` once to update it) | Sharing measured by line D to work; the new script with these options **has not been run yet** |
+| AIOS's DUCK-2 ([pcpcchen-coder/AIOS#158](https://github.com/pcpcchen-coder/AIOS/pull/158)) | Merged into AIOS main; the development instance on the Mac runs it |
+| The duck's local wake-word detection (line D's `duck-voice` service) | Starts at boot; 「Hello 鴨子」 ("Hello duck"), 「Hey 鴨子」 ("Hey duck") |
+| The wake delivered to duck-link (line D → duckd → `wake_word` event) | Connected by line A (2026-11-27); used on the real hardware |
+| Microphone sharing (`duck_mic`) and the new terminal script | Used in the 2026-11-27 conversation on the real hardware; the terminal is now the boot-persistent `duck-terminal` service |
 
-Until all four are in place, you can do the one-time setup in 7.2 and the "without the wake word" check in 7.4 first.
+(Written on 2026-11-26: until all four are in place, you can do the one-time setup in 7.2 and the "without the wake word" check in 7.4 first.)
 
 ### 7.1 Who does what
 
@@ -229,6 +229,8 @@ Until all four are in place, you can do the one-time setup in 7.2 and the "witho
    - **Chinese text shows as boxes in the DevTools view** (the Pi has no Chinese font); this does not affect voice. The consent box's buttons are 「啟用語音」 ("Enable voice") on the left and 「不要」 ("No") on the right.
 
 ### 7.3 Every test session
+
+2026-11-29: the Nous development instance and the tunnel on the Mac (LaunchAgent), and duckd, `duck-voice` and `duck-terminal` on the Pi are all persistent at boot, so **normally you just say 「Hey 鴨子」 ("Hey duck") to the duck**; steps 1–5 below are only for restarting by hand or troubleshooting. For the head to follow along, 「對話時讓頭出力」 ("Power the head during conversations") on the duck's settings page has to be on (duckd takes over by itself; no `engage` needed). To check the state: `bash nous_duck/tools/mac_launch_agents.sh --status`, `bash nous_duck/robot/deploy/pi4/deploy_terminal_service.sh --status`.
 
 1. Mac: start Nous (§2.1). The log must contain `鴨子：duck-link 已開在 ws://127.0.0.1:8791/duck-link…；語音終端頁面：http://localhost:8791/?terminal=duck` (Duck: duck-link is open at ws://127.0.0.1:8791/duck-link…; voice terminal page: http://localhost:8791/?terminal=duck).
 2. Mac: open the tunnel (§2.2).

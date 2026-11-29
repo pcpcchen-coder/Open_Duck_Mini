@@ -2,7 +2,7 @@
 
 # ④ Nous adapter（nous_adapter）
 
-狀態（2026-11-26）：**程式完成，驗證到「單元／整合測試」與「對 duckd 的模擬身體端到端」。D1、D2、D4a 已經搬進 AIOS 的分支 `claude/duck-link` 並開了 PR（旗標預設關閉、還沒合併）；還沒有用真實語音試過，也還沒有對真的鴨子下過指令。**
+狀態（2026-11-29）：**這個目錄的程式完成，驗證到「單元／整合測試」與「對 duckd 的模擬身體端到端」。搬進 AIOS 的部分（D1、D2、D4a，以及路線 2 的 DUCK-2）已經併進 AIOS main，並在實機上用真實語音對話過（路線 2，2026-11-27）。** 這個目錄本身仍是開發與測試用，常駐的是 AIOS 的 Nous。
 
 這個目錄放**之後要搬回 AIOS** 的程式：讓 Nous 透過 duck-link 使用鴨子。現在它可以獨立執行（不需要 AIOS），用來開發與親手測試。
 
@@ -14,14 +14,14 @@
 | `duckctl`（[`cli/`](cli/duckctl.ts)） | 不經過 AIOS，從終端機下 `app.duck.*` | 完成 | 整合測試；手動試過（對 mock） |
 | mock 鴨子（[`mock/`](mock/mock-duck.ts)） | **模擬**的鴨子，只給測試與試用；`hello` 與 `state` 帶 `mock: true` | 完成 | — |
 | 開發用文字命令（[`cli/text-command.ts`](cli/text-command.ts)） | `duckctl say-command "往左看"`：固定關鍵字規則把一句文字對應到一個工具。**不是 Nous、不是語音辨識、不是語言模型** | 完成 | 單元／整合測試（mock 鴨子） |
-| 搬進 AIOS | `/duck-link` 端點（D1）、註冊 adapter（D2，第一階段 6 個工具）、工作階段事件 → `presence`（D4a） | **已在 AIOS 分支 `claude/duck-link` 實作、PR 待審**（使用者 2026-11-26 同意；見 [`docs/aios-integration-plan.md` §0](docs/aios-integration-plan.md#0-2026-11-26-更新d1d2d4a-已在-aios-分支實作)） | AIOS 的 fixture 測試 122 項＋對 duckd 模擬身體的本機檢查；沒有實機、沒有真實語音 |
+| 搬進 AIOS | `/duck-link` 端點（D1）、註冊 adapter（D2，第一階段 6 個工具）、工作階段事件 → `presence`（D4a）；路線 2 的鴨子語音終端（DUCK-2：鴨子喚醒 → 頁面開始對話、頁面回報聽／想／說 → `presence`） | **已併進 AIOS main**（pcpcchen-coder/AIOS#156、#157、#158；見 [`docs/aios-integration-plan.md`](docs/aios-integration-plan.md)） | AIOS 的 fixture 測試；路線 2 實機對話（[驗證紀錄](../docs/validation/duck-first-voice-call-2026-11-27.md)） |
 
 沒有做的事、不能宣稱的事：
 
-- **還不能宣稱「用語音叫得動鴨子」。** AIOS 那一端的程式在分支上、旗標預設關閉、還沒合併；沒有人用真實的即時語音試過。要試的步驟在 AIOS 分支的 `docs/validation/duck-link-2026-11-26.md` §5（另起開發實例，不影響正在跑的 Nous），由使用者自己啟動。
-- **沒有對真的鴨子下過指令。** 所有工具結果都來自 mock（這裡的 TypeScript mock，或 A 線 duckd 的 mock 身體）。實機步驟寫在下面的「對真的鴨子」。
-- `presence` 目前只有**開發用手動來源**（`duckctl presence`），不是 Nous 語音工作階段的事件。
-- 語音不在這裡：使用者 2026-11-26 決定走路線 2（鴨子的 Pi 上跑 Chromium 開 Nous 頁面，鴨子本機的喚醒詞「Hello 鴨子」「Hey 鴨子」叫頁面開始對話）。設計與還沒解決的事見 [`docs/voice-path.md` §8](docs/voice-path.md#8-2026-11-26-的決定路線-2)；Nous 端的改動在 AIOS（[pcpcchen-coder/AIOS#158](https://github.com/pcpcchen-coder/AIOS/pull/158)，未合併）。**還沒有人用真的麥克風與喇叭跑過。** 另一條原生音訊通道（`/duck-voice`）是實驗，沒有併進 `v2`，留在分支 `claude/duck-b-voice-channel`。
+- **路線 2 能用說的和鴨子對話**（2026-11-27 實機，使用者一人、手動與喚醒開始各成功一次；[驗證紀錄](../docs/validation/duck-first-voice-call-2026-11-27.md)）。之後改成開機常駐：Pi 的 `duck-terminal` 服務、Mac 的 LaunchAgent（[`tools/mac_launch_agents.sh`](../tools/mac_launch_agents.sh)）。**重開 Mac／Pi 後自己起來還沒驗證。**
+- **模型還沒有對真的鴨子下過工具指令。** 2026-11-29 讀 duckd 的 `duckd-ctl status`：這次 duckd 啟動以來 Nous 送來的指令只有 `presence`（123 則），沒有 `app.duck.*` 的動作指令。這個目錄的測試結果都來自 mock（這裡的 TypeScript mock，或 A 線 duckd 的 mock 身體）。
+- `presence` 的真實來源在 AIOS（核心的工作階段事件＋鴨子終端頁面回報的聽／想／說）；這個目錄的 `PresenceDriver` 仍只有**開發用手動來源**（`duckctl presence`）。頭在對話時出力要開鴨子設定頁的「對話時讓頭出力」（duckd 自動接手，ADR-0014 補充 §A，預設關）。**說話音量 `speech_level` 還沒有人送**（duckd 的 `speech_level_seen` 是 0），所以「說話時跟著音量點頭」不會動；提案見 [`docs/speech-level-proposal.md`](docs/speech-level-proposal.md)。
+- 語音不在這裡：路線 2（使用者 2026-11-26 決定）的收音、播放與雲端連線都在 Pi 上的 Chromium 頁面，設計見 [`docs/voice-path.md` §8](docs/voice-path.md#8-2026-11-26-的決定路線-2)，實測步驟見 [`docs/voice-test.md` §7](docs/voice-test.md)。另一條原生音訊通道 `/duck-voice` 是實驗、未採用（pcpcchen-coder/Open_Duck_Mini#76）。
 
 ## 親手試（不需要鴨子）
 
@@ -197,6 +197,7 @@ npx tsx scripts/e2e-duckd.ts --port 18792
 | `tests/` | vitest 測試 |
 | `docs/aios-integration-plan.md` | 搬進 AIOS 的計畫（檔案與函式層級） |
 | `docs/voice-path.md` | 語音路徑設計 |
+| `docs/speech-level-proposal.md` | 提案（沒有實作）：AIOS 怎麼把 Nous 說話的音量送到鴨子 |
 | `docs/voice-test.md` | 給使用者照做的語音實測步驟（用說的讓鴨子轉頭、點頭、搖頭；§7 是路線 2：對鴨子說「Hey 鴨子」開始對話） |
 
 ## 沿用的 AIOS 慣例

@@ -172,6 +172,13 @@ Nous 核心 ──duck-link presence（wake／listening／thinking／speaking／
 | The head and eyes follow `presence` | Line A, duckd | The real head has already been confirmed by eye (T1); `speaking` had no source before and only has one as of this change |
 | Telling the duck by voice to do motions (`app.duck.*`) | Line B, already in AIOS main | Not tried with real voice |
 
+Current state on 2026-11-29 (the table above was written on 2026-11-26):
+
+- Local wake word, wake → `wake_word`, the core asking the page to start a conversation, the Chromium terminal on the Pi: **all connected and used on the real hardware** (first conversation on 2026-11-27, [validation record](../../docs/validation/duck-first-voice-call-2026-11-27.md)), and persistent at boot.
+- The head and eyes follow `presence`: for the head to take torque, 「對話時讓頭出力」 ("Power the head during conversations") on the settings page has to be on (duckd takes over by itself, ADR-0014 addendum §A); during a conversation it turns toward the person speaking (§E).
+- **Nodding while speaking does not move yet**: nobody sends `speech_level`; for the proposal see [`speech-level-proposal.md`](speech-level-proposal.en.md).
+- Telling the duck by voice to do motions (`app.duck.*`): the tools are registered, but when duckd's counters were read on 2026-11-29 no motion command had been received yet.
+
 ### 8.3 How the duck terminal's page differs from an ordinary terminal
 
 - **A conversation is started only by the duck's wake.** This page does not start the page's built-in wake listening (even if Nous has `NOUS_WAKE` turned on), so it will not start because someone says "Hey Nous", and it will not compete with the duck's wake detection for the microphone.

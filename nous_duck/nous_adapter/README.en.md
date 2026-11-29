@@ -2,7 +2,7 @@
 
 # ④ Nous adapter (nous_adapter)
 
-Status (2026-11-26): **the code is complete and verified up to "unit/integration tests" and "end-to-end against duckd's simulated body". D1, D2 and D4a have been moved into the AIOS branch `claude/duck-link` and a PR has been opened (flag off by default, not merged yet); it has not been tried with real voice yet, and no command has been issued to the real duck yet.**
+Status (2026-11-29): **the code in this directory is complete and verified up to "unit/integration tests" and "end-to-end against duckd's simulated body". The parts moved into AIOS (D1, D2, D4a, and route 2's DUCK-2) have been merged into AIOS main, and a conversation by real voice has been held on the real hardware (route 2, 2026-11-27).** This directory itself is still for development and testing; what runs persistently is AIOS's Nous.
 
 This directory holds code that **will later be moved back into AIOS**: it lets Nous use the duck through duck-link. Right now it can run standalone (without AIOS), for development and hands-on testing.
 
@@ -14,14 +14,14 @@ This directory holds code that **will later be moved back into AIOS**: it lets N
 | `duckctl` ([`cli/`](cli/duckctl.ts)) | Issues `app.duck.*` from the terminal, without going through AIOS | Complete | Integration tests; tried by hand (against the mock) |
 | mock duck ([`mock/`](mock/mock-duck.ts)) | A **simulated** duck, for tests and trying things out only; `hello` and `state` carry `mock: true` | Complete | — |
 | Dev-only text command ([`cli/text-command.ts`](cli/text-command.ts)) | `duckctl say-command "往左看"` ("look left"): fixed keyword rules map one sentence of text to one tool. **It is not Nous, not speech recognition, and not a language model** | Complete | Unit/integration tests (mock duck) |
-| Moving into AIOS | The `/duck-link` endpoint (D1), registering the adapter (D2, 6 tools in the first stage), session events → `presence` (D4a) | **Implemented on the AIOS branch `claude/duck-link`, PR awaiting review** (the user agreed on 2026-11-26; see [`docs/aios-integration-plan.md` §0](docs/aios-integration-plan.en.md#0-2026-11-26-update-d1-d2-and-d4a-implemented-on-an-aios-branch)) | AIOS's fixture tests (122) plus a local check against duckd's simulated body; no real hardware, no real voice |
+| Moving into AIOS | The `/duck-link` endpoint (D1), registering the adapter (D2, 6 tools in the first stage), session events → `presence` (D4a); route 2's duck voice terminal (DUCK-2: the duck's wake → the page starts a conversation, the page reports listening／thinking／speaking → `presence`) | **Merged into AIOS main** (pcpcchen-coder/AIOS#156, #157, #158; see [`docs/aios-integration-plan.md`](docs/aios-integration-plan.en.md)) | AIOS's fixture tests; route 2 conversation on the real hardware ([validation record](../docs/validation/duck-first-voice-call-2026-11-27.md)) |
 
 What has not been done and what cannot be claimed:
 
-- **It cannot yet be claimed that "the duck can be commanded by voice".** The AIOS-side code is on a branch, with the flag off by default, and not merged yet; nobody has tried it with real realtime voice. The steps for trying it are in §5 of `docs/validation/duck-link-2026-11-26.md` on the AIOS branch (starting a separate development instance, without affecting the running Nous), to be started by the user themselves.
-- **No command has been issued to the real duck.** All tool results come from a mock (the TypeScript mock here, or the mock body of line A's duckd). The real-hardware steps are written under "Against the real duck" below.
-- `presence` currently has only the **dev-only manual source** (`duckctl presence`), not events from a Nous voice session.
-- Voice is not here: on 2026-11-26 the user decided to take route 2 (Chromium on the duck's Pi opens the Nous page, and the duck's local wake words 「Hello 鴨子」 ("Hello duck") and 「Hey 鴨子」 ("Hey duck") tell the page to start a conversation). For the design and the things not yet solved see [`docs/voice-path.md` §8](docs/voice-path.en.md#8-the-2026-11-26-decision-route-2); the Nous-side changes are in AIOS ([pcpcchen-coder/AIOS#158](https://github.com/pcpcchen-coder/AIOS/pull/158), not merged). **Nobody has run it with a real microphone and speaker yet.** The other one, a native audio channel (`/duck-voice`), is an experiment; it has not been merged into `v2` and stays on the branch `claude/duck-b-voice-channel`.
+- **Route 2 lets you talk with the duck by speaking** (2026-11-27 on the real hardware, the user alone, one success each for a manual start and a wake start; [validation record](../docs/validation/duck-first-voice-call-2026-11-27.md)). It was then made persistent at boot: the Pi's `duck-terminal` service and the Mac's LaunchAgent ([`tools/mac_launch_agents.sh`](../tools/mac_launch_agents.sh)). **Coming up by itself after the Mac／Pi restarts has not been verified yet.**
+- **The model has not yet issued a tool command to the real duck.** On 2026-11-29 duckd's `duckd-ctl status` was read: since this duckd start, the only commands Nous has sent are `presence` (123 of them), with no `app.duck.*` motion command. The test results in this directory all come from a mock (the TypeScript mock here, or the mock body of line A's duckd).
+- The real source of `presence` is in AIOS (the core's session events plus the listening／thinking／speaking reported by the duck terminal's page); this directory's `PresenceDriver` still has only the **dev-only manual source** (`duckctl presence`). For the head to take torque during a conversation, 「對話時讓頭出力」 ("Power the head during conversations") on the duck's settings page has to be on (duckd takes over by itself, ADR-0014 addendum §A, off by default). **Nobody sends the speaking level `speech_level` yet** (duckd's `speech_level_seen` is 0), so "nodding along with the volume while speaking" does not move; for the proposal see [`docs/speech-level-proposal.md`](docs/speech-level-proposal.en.md).
+- Voice is not here: route 2's (decided by the user on 2026-11-26) audio capture, playback and cloud connection are all in the Chromium page on the Pi; for the design see [`docs/voice-path.md` §8](docs/voice-path.en.md#8-the-2026-11-26-decision-route-2), and for the real-test steps see [`docs/voice-test.md` §7](docs/voice-test.en.md). The other one, a native audio channel `/duck-voice`, is an experiment and was not adopted (pcpcchen-coder/Open_Duck_Mini#76).
 
 ## Try it yourself (no duck needed)
 
@@ -197,6 +197,7 @@ Tools not done yet: `app.duck.announce` (whether to do it depends on the voice p
 | `tests/` | vitest tests |
 | `docs/aios-integration-plan.md` | The plan for moving into AIOS (file and function level) |
 | `docs/voice-path.md` | Voice path design |
+| `docs/speech-level-proposal.md` | Proposal (not implemented): how AIOS sends the volume of Nous's speech to the duck |
 | `docs/voice-test.md` | Step-by-step voice test for the user to follow (telling the duck by voice to turn its head, nod and shake its head; §7 is route 2: say 「Hey 鴨子」 ("Hey duck") to the duck to start a conversation) |
 
 ## AIOS conventions followed
