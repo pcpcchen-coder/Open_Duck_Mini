@@ -84,6 +84,7 @@ def build(args) -> tuple[Duckd, LinkRunner]:
                 eyes = EyesOutput(args.eyes_panel, fps=args.eyes_fps, hardware=hardware)
                 if args.eyes_hw and hardware is None:
                     eyes.hardware_error = hw_error
+            eyes.set_refresh_s(args.eyes_refresh_s)
         except ImportError as exc:
             logging.warning("眼睛渲染不能用（%s）；capabilities.eyes 會回報 unsupported", exc)
     percept = None
@@ -143,6 +144,7 @@ def main() -> int:
     p.add_argument("--eyes-swap", action="store_true", help="左右眼對調（CE0 當右眼）")
     p.add_argument("--eyes-in-process", action="store_true", help="實體螢幕也在 duckd 行程裡畫（舊做法，會和控制迴圈搶 GIL）")
     p.add_argument("--eyes-band", type=int, default=16, help="局部更新：每幾列一條、條內只送有變的欄；0＝舊的 24×24 格子")
+    p.add_argument("--eyes-refresh-s", type=float, default=30.0, help="實體螢幕每隔幾秒重送初始化並整幀重畫（面板沒有回讀，看不出控制器被重置）；0＝不做")
     p.add_argument("--no-eyes", action="store_true")
     p.add_argument("--percept-port", type=int, default=8793, help="感知輸入的 UDP 埠（只綁 127.0.0.1）")
     p.add_argument("--no-percept", action="store_true")

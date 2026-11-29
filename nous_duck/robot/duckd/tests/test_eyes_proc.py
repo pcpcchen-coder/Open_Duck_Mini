@@ -138,3 +138,35 @@ def test_ring_style_reaches_child(proc):
     eyes.set_ring_style(palette="soft", width_px=5)
     assert wait_for(lambda: eyes.stats().get("ring_style", {}).get("eyes.ring.palette") == "soft")
     assert eyes.stats()["ring_style"]["eyes.ring.width"] == 5
+
+
+def test_manual_reinit_reaches_child_and_is_counted(proc):
+    eyes = proc(hw_kwargs={}, hw_factory=open_fake)
+    assert wait_for(lambda: heartbeat_ok(eyes.stats()))
+    assert eyes.stats()["panel_reinits"] == {"auto": 0, "manual": 0}  # 剛開的子行程不重做
+    eyes.request_panel_reinit(hard=True)
+    assert wait_for(lambda: eyes.stats().get("panel_reinits", {}).get("manual") == 1, timeout=3.0), eyes.stats()
+    time.sleep(0.5)
+    assert eyes.stats()["panel_reinits"]["manual"] == 1  # 同一個要求只做一次
+
+
+def test_periodic_reinit_runs_in_child(proc):
+    eyes = proc(hw_kwargs={}, hw_factory=open_fake)
+    eyes.set_refresh_s(5.0)
+    assert wait_for(lambda: eyes.stats().get("panel_reinits", {}).get("auto", 0) >= 1, timeout=12.0), eyes.stats()
+    st = eyes.stats()
+    assert st["refresh_s"] == 5.0 and heartbeat_ok(st)
+
+
+def test_localctl_eyes_reinit_confirms_only_with_a_real_panel(proc):
+    from duckd.localctl import eyes_reinit
+
+    virt = proc()
+    assert wait_for(lambda: virt.stats().get("frames", 0) > 0)
+    r = eyes_reinit(virt, hard=True)
+    assert not r["ok"] and "no hardware panel" in r["error"]
+    hw = proc(hw_kwargs={}, hw_factory=open_fake)
+    assert wait_for(lambda: heartbeat_ok(hw.stats()))
+    r = eyes_reinit(hw, hard=False)
+    assert r["ok"] and r["status"] == "confirmed" and r["hard"] is False
+    assert eyes_reinit(None, True)["ok"] is False

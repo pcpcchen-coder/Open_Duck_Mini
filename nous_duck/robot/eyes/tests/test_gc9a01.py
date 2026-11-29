@@ -169,3 +169,44 @@ def test_band_mode_sends_only_changed_columns_and_counts_blits():
     blits = eyes.blits
     assert eyes.show(b, a) == 2 * 1 * 16  # 每段 1 欄寬 × 16 列
     assert eyes.blits - blits == 2
+
+
+def _frame(v=0):
+    return np.full((240, 240, 3), v, np.uint8)
+
+
+def test_soft_reinit_resends_registers_without_reset_or_backlight_off_then_full_frame():
+    """2026-11-29 實機：背光亮、畫面黑，局部更新一直送。軟重新初始化：不拉 RES、背光不關，下一幀整幀重送。"""
+    log, gpio, eyes, pins = make()
+    eyes.start()
+    eyes.show(_frame(), _frame())
+    eyes.show(_frame(), _frame())  # 沒變：不送
+    log.events.clear()
+    eyes.reinit(hard=False)
+    assert not [e for e in log.events if e[0] == "gpio" and e[1] in (pins.rst, pins.blk)]
+    for name in "LR":
+        cmds = commands(log, name)
+        assert cmds[: len(G.INIT_SEQUENCE)] == G.INIT_SEQUENCE and cmds[-2:] == [(0x11, b""), (0x29, b"")]
+    assert eyes.reinits == 1 and eyes.last_reinit is not None
+    assert eyes.show(_frame(), _frame()) == 2 * 240 * 240  # 畫面沒變也整幀重送
+
+
+def test_hard_reinit_pulses_reset_and_keeps_backlight_off_until_next_frame():
+    log, gpio, eyes, pins = make()
+    eyes.start()
+    eyes.show(_frame(), _frame())
+    assert gpio.level[pins.blk] is True
+    log.events.clear()
+    eyes.reinit(hard=True)
+    assert [e[2] for e in log.events if e[0] == "gpio" and e[1] == pins.rst] == [True, False, True]
+    assert gpio.level[pins.blk] is False  # 重設後的雜訊不亮出來
+    assert eyes.show(_frame(), _frame()) == 2 * 240 * 240
+    assert gpio.level[pins.blk] is True
+
+
+def test_soft_reinit_waits_once_for_both_panels(monkeypatch):
+    waits = []
+    monkeypatch.setattr(G.time, "sleep", waits.append)
+    log, gpio, eyes, pins = make()
+    eyes.reinit(hard=False)
+    assert waits == [G.SLPOUT_WAIT_S, G.DISPON_WAIT_S]  # 兩片一起等，不是各等一次

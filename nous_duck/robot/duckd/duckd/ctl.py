@@ -5,6 +5,8 @@
     python -m duckd.ctl release       # 頭回到接手時的位置、恢復扭力狀態、放開匯流排
     python -m duckd.ctl estop         # 緊急停止（頭部關扭力並鎖住）
     python -m duckd.ctl clear-estop   # 解除緊急停止（只有本機能做；之後要 release 再 engage）
+    python -m duckd.ctl eyes-reinit   # 眼睛螢幕黑掉（背光亮著）時：拉 RES、重新初始化、整幀重畫；不碰舵機
+                                      # --soft：不拉 RES（不會黑一下）
 
 腿（duckd 要用 --legs 啟動；ADR-0020 草案，**沒有實機驗證**，每次都要有人在旁邊扶著）：
 
@@ -27,10 +29,12 @@ def main() -> int:
     p = argparse.ArgumentParser(description="duckd 本機控制")
     p.add_argument(
         "cmd",
-        choices=["status", "engage", "release", "estop", "clear-estop", "reset-fallen", "engage-legs", "posture", "posture-stop"],
+        choices=["status", "engage", "release", "estop", "clear-estop", "reset-fallen", "engage-legs", "posture", "posture-stop",
+                 "eyes-reinit"],
     )
     p.add_argument("target", nargs="?", choices=["crouch", "stand"], help="posture 的目標")
     p.add_argument("--duration", type=float, default=None, help="posture 走完整條路徑的秒數（3～10）")
+    p.add_argument("--soft", action="store_true", help="eyes-reinit 不拉 RES（不會黑一下；控制器真的被重置時可能不夠）")
     p.add_argument("--socket", type=Path, default=None)
     args = p.parse_args()
     fields = {}
@@ -40,7 +44,9 @@ def main() -> int:
         fields["target"] = args.target
         if args.duration is not None:
             fields["duration_s"] = args.duration
-    elif args.target is not None:
+    elif args.cmd == "eyes-reinit":
+        fields["hard"] = not args.soft
+    if args.cmd != "posture" and args.target is not None:
         p.error(f"{args.cmd} 不接受 {args.target}")
     try:
         reply = request(args.cmd, args.socket, **fields)

@@ -133,6 +133,8 @@ class EyesProcess(EyesOutput):
                 "brightness": self.brightness,
                 "fps": self.fps,
                 "ring_style": dict(vars(self.ring_style)),
+                "refresh_s": self.refresh_s,
+                "reinit": (self.reinit_seq, self._reinit_seq_hard),
             }
 
     # ---- 子行程管理 ----

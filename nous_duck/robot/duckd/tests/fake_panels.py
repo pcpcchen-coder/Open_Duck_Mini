@@ -5,6 +5,7 @@ import time
 class _Fake:
     def __init__(self, mode: str, after: int):
         self.mode, self.after, self.frames, self.pixels_sent, self.blits, self.last_sent = mode, after, 0, 0, 0, None
+        self.reinit_calls = []
 
     def show(self, left, right):
         if self.frames >= self.after:
@@ -15,6 +16,11 @@ class _Fake:
         self.frames += 1
         self.last_sent = time.monotonic()
         return 0
+
+    def reinit(self, hard=False):
+        if self.mode == "reinit_fail":
+            raise OSError("spi gone during reinit")
+        self.reinit_calls.append(hard)
 
     def close(self):
         pass

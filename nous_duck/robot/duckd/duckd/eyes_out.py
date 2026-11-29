@@ -7,6 +7,8 @@
     打不開（沒開 SPI、少套件、腳位被占）就記下原因、退回虛擬面板，不假裝有螢幕。
   - 虛擬面板：把兩眼畫面並排寫成 PNG（給人看的預覽），**不是**實體螢幕。有實體螢幕時每秒最多寫一次。
 - 渲染在自己的執行緒，不占控制迴圈的時間。
+- 實體螢幕定期重新初始化（`refresh_s`，預設 30 秒）：面板沒有回讀，控制器被重置（3.3 V／RES 瞬斷、接觸不良）
+  時 duckd 看不出來，只送局部更新會一直黑著（2026-11-29 實機）。`request_panel_reinit` 是手動版（`duckd-ctl eyes-reinit`）。
 """
 from __future__ import annotations
 
@@ -21,6 +23,9 @@ import zlib
 from pathlib import Path
 
 from ._paths import ensure_sibling_packages
+
+REFRESH_S = 30.0  # 定期軟重新初始化的間隔；0＝不做
+REFRESH_RANGE = (5.0, 600.0)
 
 
 def encode_png(rgb) -> bytes:
@@ -64,6 +69,14 @@ class EyesOutput:
         self.last_hw_sent: float | None = None  # 最後一次把一幀送進實體螢幕的 time.monotonic()；螢幕被放棄後保留，年齡會一直變大
         self.ring = "none"  # 最近一幀的狀態環（status.RingSpec.name）
         self.frames = 0
+        self.refresh_s = REFRESH_S
+        self.reinits = {"auto": 0, "manual": 0}
+        self.reinit_ms: list[float] = []
+        self._last_reinit = time.monotonic()  # 開螢幕時已經初始化過
+        self._reinit_pending: bool | None = None  # 手動要求：None＝沒有；True＝硬（拉 RES）；False＝軟
+        self.reinit_seq = 0  # 手動要求的序號（父行程 → 子行程）
+        self._reinit_seq_hard = True
+        self._reinit_seen: int | None = None  # 子行程：看過的序號（第一份快照只記下，不重做）
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
 
@@ -121,6 +134,38 @@ class EyesOutput:
         with self._lock:
             self.fps = min(hi, max(lo, float(value)))
 
+    def set_refresh_s(self, value: float) -> None:
+        """0＝不定期重新初始化；其他值夾在 REFRESH_RANGE。"""
+        v = float(value)
+        with self._lock:
+            self.refresh_s = 0.0 if v <= 0 else min(REFRESH_RANGE[1], max(REFRESH_RANGE[0], v))
+
+    def request_panel_reinit(self, hard: bool = True) -> int:
+        """手動要求重新初始化實體螢幕（送的執行緒在下一幀之前做）。回傳要求序號。"""
+        with self._lock:
+            self._reinit_pending = bool(hard) or bool(self._reinit_pending)
+            self.reinit_seq += 1
+            self._reinit_seq_hard = bool(hard)
+            return self.reinit_seq
+
+    def _maybe_reinit(self) -> None:
+        """送的執行緒呼叫（和 show 同一條，SPI 不會被兩邊同時用）。失敗就丟例外，交給 `_send_one` 放棄實體螢幕。"""
+        hw = self.hardware
+        if hw is None or not hasattr(hw, "reinit"):
+            return
+        now = time.monotonic()
+        with self._lock:
+            manual, self._reinit_pending = self._reinit_pending, None
+            due = self.refresh_s > 0 and now - self._last_reinit >= self.refresh_s
+        if manual is None and not due:
+            return
+        t0 = time.perf_counter()
+        hw.reinit(hard=bool(manual))
+        self._last_reinit = time.monotonic()
+        self.reinits["manual" if manual is not None else "auto"] += 1
+        self.reinit_ms.append((time.perf_counter() - t0) * 1000.0)
+        del self.reinit_ms[:-20]
+
     #: 設定頁 key → RingStyle 欄位
     RING_KEYS = {"eyes.ring.width": "width_px", "eyes.ring.level": "level", "eyes.ring.palette": "palette",
                  "eyes.ring.conversation": "conversation", "eyes.ring.standby": "standby"}
@@ -149,6 +194,13 @@ class EyesOutput:
             self.set_fps(snap["fps"])
         if "ring_style" in snap:
             self.set_ring_style(**snap["ring_style"])
+        if "refresh_s" in snap:
+            self.set_refresh_s(snap["refresh_s"])
+        if "reinit" in snap:
+            seq, hard = snap["reinit"]
+            if self._reinit_seen is not None and seq != self._reinit_seen:
+                self.request_panel_reinit(hard)
+            self._reinit_seen = seq
 
     @property
     def expression(self) -> str:
@@ -200,6 +252,7 @@ class EyesOutput:
         """送到實體螢幕（有的話）並寫虛擬面板。"""
         self._shown_at.append(time.monotonic())
         if self.hardware is not None:
+            self._maybe_reinit()
             t0 = time.perf_counter()
             self.hardware.show(left, right)
             self.last_hw_sent = time.monotonic()
@@ -309,6 +362,12 @@ class EyesOutput:
         if hw is not None and getattr(hw, "frames", 0):
             out["px_per_frame"] = round(hw.pixels_sent / hw.frames)  # 兩眼合計
             out["blits_per_frame"] = round(getattr(hw, "blits", 0) / hw.frames, 1)
+        if hw is not None and hasattr(hw, "reinit"):
+            out["refresh_s"] = self.refresh_s
+            out["panel_reinits"] = dict(self.reinits)
+            out["last_reinit_age_s"] = round(time.monotonic() - self._last_reinit, 1)
+            if self.reinit_ms:
+                out["reinit_ms_max"] = round(max(self.reinit_ms), 1)
         last = self.last_hw_sent
         if last is not None:
             # 渲染心跳（ADR-0013 §2.3）：最後一次把一幀送進實體螢幕的 SPI 到現在幾秒。面板沒有回讀，送出不等於畫面亮著。
