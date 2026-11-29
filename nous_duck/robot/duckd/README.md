@@ -202,7 +202,8 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
 - 設定頁的畫面亮度（`eyes.brightness`，最低 0.1）會調暗表情與外環，但**青色環不低於 0.55**（`duck_eyes.status.CAMERA_MIN_LEVEL`，夜間也一樣）。
 - 設定頁可以挑外環的外觀（`eyes.ring.*`：粗細 4～7 px、鏡頭沒開時的亮度、三組配色、對話時呼吸或常亮、待機外環顯示或不顯示），duckd 即時套用、`eyes.ring_style` 回報在用的值。這些都**改不到「鏡頭開著」**：仍是青色實心、亮度 ≥ 0.55、寬度 ≥ 4 px；配色組合都避開青色系（測試逐組檢查）。
 - `duckd-ctl status` 的 `eyes.camera_streaming`（duckd 判斷的鏡頭狀態）與 `eyes.ring`（最近一幀實際畫的外環，例如 `camera_on`、`conversation`、`standby`）可以拿來核對。
-- 限制：鏡頭有沒有開，duckd 只知道感知**說的**；感知沒帶 `--send` 跑時 duckd 收不到狀態，外環不會變青色。
+- 限制：鏡頭有沒有開，duckd 只知道感知**說的**（#84 起感知不加 `--send` 也每秒送狀態）。
+- 驗證層級：單元測試；**實機** 2026-11-29（使用者目視鏡頭開著外環變青色、關掉後回來；設定頁外環選項都對），見[驗證紀錄](../../docs/validation/eyes-ring-2026-11-29.md)。
 
 ## 眼睛的渲染心跳（給鏡頭服務用，ADR-0013 §2.3）
 
