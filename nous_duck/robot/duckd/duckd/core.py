@@ -26,7 +26,7 @@ from .arbiter import Decision, SafetyArbiter
 from .body import BodyReading, EngageError
 from .gestures import GestureLibrary, GesturePlayer
 from .moves import MoveCompileError, compile_move
-from .limits import HEAD_JOINTS, REST_POSE_DEFAULT
+from .limits import HEAD_JOINTS, REST_POSE_DEFAULT, rest_range
 from .posture import PostureMotion
 from .presence import CONVERSATION_STATES, EXPRESSION, PresenceState, head_target
 from .protocol import PROTOCOL_VERSION, Protocol
@@ -844,6 +844,13 @@ class Duckd:
                 v = values.get(f"features.{name}")
                 if isinstance(v, bool):
                     self.features[name] = v
+            neck, head = values.get("calibration.rest.neck_pitch_deg"), values.get("calibration.rest.head_pitch_deg")
+            if all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in (neck, head)):
+                # 休息姿勢（設定頁「機體量測值」）：範圍由 schema 檢查過，這裡再夾一次到 rest_range
+                rng = rest_range(self.arbiter.limits.head_range)
+                self.rest_pose = {"neck_pitch": min(max(math.radians(neck), rng["neck_pitch"][0]), rng["neck_pitch"][1]),
+                                  "head_pitch": min(max(math.radians(head), rng["head_pitch"][0]), rng["head_pitch"][1]),
+                                  "head_yaw": 0.0, "head_roll": 0.0}
             amp = values.get("head.presence_amplitude")
             if isinstance(amp, (int, float)) and not isinstance(amp, bool):
                 self.presence_amplitude = min(1.0, max(0.0, float(amp)))
@@ -880,6 +887,9 @@ class Duckd:
     def settings_applied(self) -> dict:
         cfg = self.sound.cfg
         out = {f"features.{k}": v for k, v in self.features.items()}
+        if self.rest_pose is not None:
+            out["calibration.rest.neck_pitch_deg"] = round(math.degrees(self.rest_pose["neck_pitch"]), 1)
+            out["calibration.rest.head_pitch_deg"] = round(math.degrees(self.rest_pose["head_pitch"]), 1)
         out.update({
             "head.presence_amplitude": self.presence_amplitude,
             "hearing.deadzone_deg": round(math.degrees(cfg.deadzone), 6),

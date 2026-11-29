@@ -350,6 +350,17 @@ def _build() -> tuple[Setting, ...]:
                 blocked_by="在 Nous 端執行（ADR-0006 §4），鴨子上沒有這個開關可以接", tighten=(True, False)))
 
     # ------------------------------------------------------------ 機體量測值
+    _REST = ("2026-11-29 晚上使用者在實機找的：頭部扭力關掉、用手放到頭靠在機構上、不拉到眼睛線束的位置；"
+             "放到這裡再放鬆，頭只動了 0.7°（docs/validation/duckd-hold-watch-2026-11-29.md）")
+    add(Setting("calibration.rest.neck_pitch_deg", "calibration", "休息姿勢：脖子", "number", -66.2,
+                "頭部要放鬆時（閒置 10 分鐘、低電壓、過熱、停止 duckd、關機），先慢慢把脖子放到這個角度再關扭力。"
+                "負＝往前伸。要選頭靠在機構上、放手不會再往下掉、不拉到眼睛線的位置；選錯了，放鬆時頭會往下掉一段。"
+                "這個位置比一般的脖子範圍（−18°）低，只有「放到休息姿勢」會用到。下一次放鬆時就用新的值。",
+                consumer=DUCKD, kind="measurement", min=-68.0, max=0.0, step=0.1, unit="°", basis=_REST))
+    add(Setting("calibration.rest.head_pitch_deg", "calibration", "休息姿勢：頭", "number", -33.0,
+                "和上一項一起用：放鬆前頭（上下）放到這個角度。負＝低頭。建議用頭沒出力時自然停的角度，"
+                "放鬆時才不會往前點下去（實機量了三次：−35.9°、−33.5°、−32.7°）。",
+                consumer=DUCKD, kind="measurement", min=-43.0, max=17.2, step=0.1, unit="°", basis=_REST))
     add(Setting("calibration.mic.mount", "calibration", "麥克風裝在哪", "enum", "head",
                 "head＝裝在頭上、跟著頭轉（方位要加上當下的頭部角度）；body＝裝在身體上；desk＝放在桌上、不在鴨子身上。",
                 consumer=DOA, kind="measurement",
