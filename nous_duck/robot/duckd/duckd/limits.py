@@ -49,13 +49,16 @@ ADR_HEAD_RANGE: dict[str, tuple[float, float]] = {
     "head_roll": (-0.5, 0.5),
 }
 ROBOT_XML_MARGIN_RAD = math.radians(2.0)  # 跟舵機控制台一樣往內縮 2°
+#: 頭部左右（head_yaw）的上限。ADR-0009 §2.5 的 ±0.5 rad 是上游手把的範圍；2026-11-29 使用者在場試「轉向說話的人」後
+#: 要求放大到 ±45°（ADR-0014 補充 §E）。robot.xml 允許 ±160°，所以還在機構範圍內。
+HEAD_YAW_MAX = math.radians(45.0)
 
 
 def default_head_range() -> dict[str, tuple[float, float]]:
-    """ADR-0009 §2.5 與（robot.xml 內縮 2°）的交集。"""
+    """ADR-0009 §2.5（head_yaw 換成 HEAD_YAW_MAX）與（robot.xml 內縮 2°）的交集。"""
     out = {}
     for name in HEAD_JOINTS:
-        a_lo, a_hi = ADR_HEAD_RANGE[name]
+        a_lo, a_hi = (-HEAD_YAW_MAX, HEAD_YAW_MAX) if name == "head_yaw" else ADR_HEAD_RANGE[name]
         x_lo, x_hi = ROBOT_XML_HEAD_RANGE[name]
         out[name] = (max(a_lo, x_lo + ROBOT_XML_MARGIN_RAD), min(a_hi, x_hi - ROBOT_XML_MARGIN_RAD))
     return out

@@ -58,6 +58,7 @@ def handle(core, link, request: dict) -> dict:
                 "presence_log": list(getattr(core, "presence_log", []))[-10:],
                 "speech_level_seen": getattr(core, "speech_level_seen", None),
                 "tracking_paused": getattr(core, "tracking_paused", None),
+                "voice_follow": dict(getattr(core, "voice_follow", {})),
                 "settings_inactive": core.settings_inactive() if hasattr(core, "settings_inactive") else None,
             }
     if cmd == "express":

@@ -119,7 +119,7 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 | 規則 | 做法 |
 |---|---|
 | 不碰腿 | 頭部後端的 `Controller` 只拿到 4 個頭部關節；匯流排外面再包 `HeadOnlyBus`，任何讀寫帶到 ID 30–33 以外就丟例外、不送出。`tests/test_head_real.py` 用模擬匯流排跑完整流程，確認腿的扭力、目標、kp 都沒被寫過 |
-| 頭部範圍 | ADR-0009 §2.5 的範圍與「上游 `robot.xml` 內縮 2°」取交集：neck_pitch −0.314～1.1、head_pitch −0.75～0.3、head_yaw ±0.5、head_roll ±0.489 rad。超出就夾限，`ack` 回 `applied` 與 `clamped: true` |
+| 頭部範圍 | ADR-0009 §2.5 的範圍與「上游 `robot.xml` 內縮 2°」取交集：neck_pitch −0.314～1.1、head_pitch −0.75～0.3、head_yaw ±0.785（±45°，2026-11-29 從 ±0.5 放大，見 ADR-0014 補充 §E）、head_roll ±0.489 rad。超出就夾限，`ack` 回 `applied` 與 `clamped: true` |
 | 視窗（可選） | `--head-window-deg N`：每軸只能在接手時的位置 ±N° 內 |
 | 限速 | 仲裁器輸出的設定值每圈最多走 `上限 × dt`（預設 30°/s）；底下舵機控制台的 `Controller` 再限一次 |
 | 期限 | `look`：`ttl_ms` 到期就停在目前位置。`walk`：`duration_s`（上限 3 s）、`ttl_ms`、租約，任一到期就停。動作（gesture）由鴨子自己計時，長度上限 10 s |
@@ -213,6 +213,7 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
 - 接手失敗（舵機控制台占著匯流排、緊急停止、跌倒、低電壓、過熱）時 30 秒後再試，原因在 `duckd-ctl status` 的 `auto_engage`。
 - 本機 `duckd-ctl engage` 的不會被自動放開。
 - 聽聲轉頭只在對話中轉，對話外頭停住（`tracking_paused`）。
+- 對話中轉向說話的人（ADR-0014 補充 §E；2026-11-29）：不用 Nous 送 `track`，鴨子「在聽」時跟著 `duck-doa` 的方向轉頭，想事情／說話時維持面向，對話結束回正。狀態看 `duckd-ctl status` 的 `voice_follow`。實機試過（±15°、±30°，左右邊大多對）；左右上限 ±45°。
 - `duckd-ctl status` 多了 `commands_by_action`、`presence_log`、`speech_level_seen`、`settings_inactive`；設定頁用 `settings_inactive` 顯示「已讀到，但現在不會動」。
 
 ## 原地蹲低／起立（`--legs`，開發用）

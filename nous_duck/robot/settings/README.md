@@ -34,7 +34,7 @@
 | 項目 | 原本存在哪 | 誰讀 | 改了要重啟嗎 | 狀態 | 這一版 |
 |---|---|---|---|---|---|
 | 頭部最高角速度 | `duckd.service` 的 `--head-speed-deg 30` | duckd（仲裁器 `Limits`） | 要重啟 duckd | 已實作 | `head.speed_deg_s`（5～60°/s） |
-| 頭部活動範圍 | `duckd.service` 的 `--head-window-deg 15` | duckd | 要重啟 duckd | 已實作 | `head.window_deg`（±5～30°） |
+| 頭部活動範圍 | `duckd.service` 的 `--head-window-deg 15` | duckd | 要重啟 duckd | 已實作 | `head.window_deg`（±5～45°） |
 | 頭部角度上限、角速度硬上限、租約、跌倒角度 | `duckd/limits.py` | duckd | — | 已實作 | **不上設定頁**（安全） |
 | 過熱、低電壓門檻 | `duckd/limits.py`、`servo_console/controller.py` | duckd、舵機控制台 | — | 已實作（暫定值） | **不上設定頁**（安全） |
 | 聽聲轉頭：死區、停穩等待、回正時間、信心下限 | `duckd/track.py` 的常數 | duckd | 原本要改程式；現在即時 | 已實作 | `hearing.deadzone_deg`、`settle_s`、`recenter_s`、`min_confidence` |

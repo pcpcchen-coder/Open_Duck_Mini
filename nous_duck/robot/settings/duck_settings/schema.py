@@ -283,8 +283,8 @@ def _build() -> tuple[Setting, ...]:
                 basis="30°/s 是 2026-11-25 無人看顧時的規定（duckd/limits.py）；模擬量測還沒做"))
     add(Setting("head.window_deg", "head", "頭部活動範圍（接手位置 ±）", "number", 15.0,
                 "每一軸只能在 duckd 接手時的位置 ± 這個角度內活動。機構的角度上限另外算，這裡改不到。",
-                consumer=DUCKD, apply="restart", min=5.0, max=30.0, step=1.0, unit="°",
-                basis="±15° 是 2026-11-25 無人看顧時的規定"))
+                consumer=DUCKD, apply="restart", min=5.0, max=45.0, step=1.0, unit="°",
+                basis="預設 ±15° 是 2026-11-25 無人看顧時的規定；上限 45° 是 2026-11-29 使用者在場時要求（左右另有 ±45° 的機構設定上限）"))
     add(Setting("head.presence_amplitude", "head", "對話小動作的幅度", "number", 1.0,
                 "對話時頭部小動作（歪頭、擺動、點頭）的幅度倍率。1＝設計值，只能調小。",
                 consumer=DUCKD, min=0.0, max=1.0, step=0.1, unit=" 倍"))

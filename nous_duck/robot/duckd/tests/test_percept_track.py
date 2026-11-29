@@ -6,6 +6,7 @@ import time
 import pytest
 from conftest import make_harness
 
+from duckd.limits import HEAD_YAW_MAX
 from duckd.percept import PerceptInput, parse
 
 
@@ -77,7 +78,7 @@ def test_track_sound_uses_body_frame_and_is_clamped():
         if _ % 10 == 0:
             p.feed(obs(kind="sound", yaw=1.2))
         h.run(0.02)
-    assert h.body.head["head_yaw"] == pytest.approx(0.5, abs=0.03)  # 夾在頭部範圍
+    assert h.body.head["head_yaw"] == pytest.approx(HEAD_YAW_MAX, abs=0.03)  # 夾在頭部範圍
     assert h.core.tracking == "none"  # timeout_s 到了
 
 
