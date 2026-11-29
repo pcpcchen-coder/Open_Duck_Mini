@@ -55,3 +55,34 @@ def test_moves_are_additive_to_v0_1():
     assert "moves" in SCHEMA["$defs"]["hello"]["properties"]
     assert "moves" not in SCHEMA["$defs"]["capabilities"]["propertyNames"]["enum"]
     assert "moves_changed" not in SCHEMA["$defs"]["event"]["properties"]["event"]["enum"]
+
+
+MOVE_TEXT = json.loads((ROOT / "examples" / "move-text.json").read_text(encoding="utf-8"))
+
+
+def _hello_with(text):
+    return {"protocol_version": "0.1", "type": "hello", "sent_at_ms": 1, "role": "duck", "software": "t",
+            "moves": [{"name": "m", "label": "抬頭", "phrases": [text]}]}
+
+
+def test_move_text_rule_matches_shared_file():
+    # 三層（設定頁、schema、AIOS）用同一份規則：schema 的 pattern 與長度要和 examples/move-text.json 一字不差
+    d = SCHEMA["$defs"]["move_text"]
+    assert d["pattern"] == MOVE_TEXT["pattern"]
+    assert (d["minLength"], d["maxLength"]) == (MOVE_TEXT["min_length"], MOVE_TEXT["max_length"])
+
+
+@pytest.mark.parametrize("text", MOVE_TEXT["accept"])
+def test_move_text_accepted(text):
+    assert not list(VALIDATOR.iter_errors(_hello_with(text)))
+    hello = _hello_with("抬頭")
+    hello["moves"][0]["label"] = text
+    assert not list(VALIDATOR.iter_errors(hello))
+
+
+@pytest.mark.parametrize("sample", MOVE_TEXT["reject"], ids=lambda s: s["why"])
+def test_move_text_rejected(sample):
+    assert list(VALIDATOR.iter_errors(_hello_with(sample["text"]))), sample["why"]
+    hello = _hello_with("抬頭")
+    hello["moves"][0]["label"] = sample["text"]
+    assert list(VALIDATOR.iter_errors(hello)), sample["why"]

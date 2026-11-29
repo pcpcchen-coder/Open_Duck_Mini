@@ -33,6 +33,7 @@ v0 的重點：
 - **`hello.moves`**（鴨子才有、可省略）：啟用中的具名動作，每筆只有 `name`、`label`、`phrases`（使用者會說的話）。**沒有角度與時間**，那些留在鴨子（ADR-0001）。和 `gestures` 並列，不放進 `capabilities`（`capabilities` 的每一項是「能不能用」，而且放進去舊的驗證會整則拒收）。
 - **對應表改了就重送 `hello`**（整份新的 `moves` 與 `gestures`），不用重連，也沒有新事件。AIOS 本來就會用重送的 `hello` 更新紀錄（`server/duck/link.ts`）。
 - **執行沿用 `gesture`**：`name` 可以是動作庫的名稱，也可以是具名動作的 `name`（同一個名稱空間；具名動作也要列在 `gestures`）。
+- **`label` 與 `phrases` 的字元規則**（2026-11-29）：只收字母（ASCII、漢字、假名、諺文）、數字、ASCII 空白與 `，、。！？,.!?-`，1～20 字（`$defs/move_text`）。這些字會進到 Nous 給模型的說明，所以三層（設定頁、schema、AIOS）用同一份規則與樣本：[`examples/move-text.json`](examples/move-text.json)；定義見[提案 §7.1](../nous_adapter/docs/voice-move-mapping-proposal.md)。
 - **為什麼不升版號**：現在兩端遇到不認得的版本都不收——AIOS 會斷線；duckd 會丟掉那則訊息，丟掉 `heartbeat` 就會因租約到期而停下。升版號要先有版本協商，這次用不到。
 
 以下「預計內容」是 2026-11-12 的原規劃，保留當紀錄；v0 把 command／state／event／mission 合成一個檔案。
