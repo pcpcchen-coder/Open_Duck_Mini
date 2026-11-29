@@ -7,7 +7,8 @@
     打不開（沒開 SPI、少套件、腳位被占）就記下原因、退回虛擬面板，不假裝有螢幕。
   - 虛擬面板：把兩眼畫面並排寫成 PNG（給人看的預覽），**不是**實體螢幕。有實體螢幕時每秒最多寫一次。
 - 渲染在自己的執行緒，不占控制迴圈的時間。
-- 實體螢幕定期重新初始化（`refresh_s`，預設 30 秒）：面板沒有回讀，控制器被重置（3.3 V／RES 瞬斷、接觸不良）
+- 實體螢幕定期重新初始化：軟的每 `refresh_s`（預設 30 秒）、硬的（拉 RES，兩眼黑一下約 0.3 秒）每 `hard_refresh_s`（預設 60 秒，
+  2026-11-29 實機：一眼黑了超過 1 分鐘，軟的做了好幾次都沒救回來，硬的才回來；使用者選每 1 分鐘）。面板沒有回讀，控制器被重置（3.3 V／RES 瞬斷、接觸不良）
   時 duckd 看不出來，只送局部更新會一直黑著（2026-11-29 實機）。`request_panel_reinit` 是手動版（`duckd-ctl eyes-reinit`）。
 """
 from __future__ import annotations
@@ -26,6 +27,7 @@ from ._paths import ensure_sibling_packages
 
 REFRESH_S = 30.0  # 定期軟重新初始化的間隔；0＝不做
 REFRESH_RANGE = (5.0, 600.0)
+HARD_REFRESH_S = 60.0  # 定期硬重新初始化（拉 RES）的間隔；0＝不做
 
 
 def encode_png(rgb) -> bytes:
@@ -70,9 +72,11 @@ class EyesOutput:
         self.ring = "none"  # 最近一幀的狀態環（status.RingSpec.name）
         self.frames = 0
         self.refresh_s = REFRESH_S
-        self.reinits = {"auto": 0, "manual": 0}
+        self.hard_refresh_s = HARD_REFRESH_S
+        self.reinits = {"auto": 0, "auto_hard": 0, "manual": 0}
         self.reinit_ms: list[float] = []
-        self._last_reinit = time.monotonic()  # 開螢幕時已經初始化過
+        self._last_reinit = time.monotonic()  # 開螢幕時已經初始化過（含拉 RES）
+        self._last_hard_reinit = self._last_reinit
         self._reinit_pending: bool | None = None  # 手動要求：None＝沒有；True＝硬（拉 RES）；False＝軟
         self.reinit_seq = 0  # 手動要求的序號（父行程 → 子行程）
         self._reinit_seq_hard = True
@@ -140,6 +144,12 @@ class EyesOutput:
         with self._lock:
             self.refresh_s = 0.0 if v <= 0 else min(REFRESH_RANGE[1], max(REFRESH_RANGE[0], v))
 
+    def set_hard_refresh_s(self, value: float) -> None:
+        """0＝不定期拉 RES；其他值夾在 REFRESH_RANGE。"""
+        v = float(value)
+        with self._lock:
+            self.hard_refresh_s = 0.0 if v <= 0 else min(REFRESH_RANGE[1], max(REFRESH_RANGE[0], v))
+
     def request_panel_reinit(self, hard: bool = True) -> int:
         """手動要求重新初始化實體螢幕（送的執行緒在下一幀之前做）。回傳要求序號。"""
         with self._lock:
@@ -157,12 +167,16 @@ class EyesOutput:
         with self._lock:
             manual, self._reinit_pending = self._reinit_pending, None
             due = self.refresh_s > 0 and now - self._last_reinit >= self.refresh_s
-        if manual is None and not due:
+            hard_due = self.hard_refresh_s > 0 and now - self._last_hard_reinit >= self.hard_refresh_s
+        if manual is None and not due and not hard_due:
             return
+        hard = bool(manual) if manual is not None else hard_due
         t0 = time.perf_counter()
-        hw.reinit(hard=bool(manual))
+        hw.reinit(hard=hard)
         self._last_reinit = time.monotonic()
-        self.reinits["manual" if manual is not None else "auto"] += 1
+        if hard:
+            self._last_hard_reinit = self._last_reinit
+        self.reinits["manual" if manual is not None else ("auto_hard" if hard else "auto")] += 1
         self.reinit_ms.append((time.perf_counter() - t0) * 1000.0)
         del self.reinit_ms[:-20]
 
@@ -196,6 +210,8 @@ class EyesOutput:
             self.set_ring_style(**snap["ring_style"])
         if "refresh_s" in snap:
             self.set_refresh_s(snap["refresh_s"])
+        if "hard_refresh_s" in snap:
+            self.set_hard_refresh_s(snap["hard_refresh_s"])
         if "reinit" in snap:
             seq, hard = snap["reinit"]
             if self._reinit_seen is not None and seq != self._reinit_seen:
@@ -364,6 +380,7 @@ class EyesOutput:
             out["blits_per_frame"] = round(getattr(hw, "blits", 0) / hw.frames, 1)
         if hw is not None and hasattr(hw, "reinit"):
             out["refresh_s"] = self.refresh_s
+            out["hard_refresh_s"] = self.hard_refresh_s
             out["panel_reinits"] = dict(self.reinits)
             out["last_reinit_age_s"] = round(time.monotonic() - self._last_reinit, 1)
             if self.reinit_ms:
