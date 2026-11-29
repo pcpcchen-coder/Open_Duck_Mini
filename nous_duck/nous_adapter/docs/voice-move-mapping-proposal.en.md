@@ -2,7 +2,7 @@
 
 # Proposal: mapping voice commands ↔ duck moves (configurable on the settings page)
 
-Status: **proposal, not implemented.** Date: 2026-11-29. Needs confirmation from the user and the integration line before any work starts. It changes the duck-link protocol, AIOS, duckd and the settings page.
+Status: **proposal, not implemented; on 2026-11-29 the user agreed to follow the recommendations for the three items in §5** (their words: "照建議走", "go with the recommendations"). Date: 2026-11-29. It changes the duck-link protocol, AIOS, duckd and the settings page.
 
 ## 1. Why
 
@@ -91,7 +91,7 @@ v0 gains two fields; an older end that ignores them still works:
 1. A new "voice moves" section: a list where each entry can be added, edited, deleted (built-ins can only be disabled) and tried.
 2. It needs a new editing widget: **a list you can add to and remove from** (the phrase list, the step list). Today's schema only has single-value items, so either `duck_settings` gains a "list" kind of item, or the table is stored in `~/duck/settings/moves.json` and validated separately; the latter is recommended, in the §2.2 format, still with history versions and a change log.
 3. Angle input uses a slider plus a number, ranged by the head limits reported by duckd; out of range cannot be saved.
-4. **Try**: an explicit button. When the head is not engaged it **will not move**, and the page says so truthfully: "the head is not engaged right now, it will not move"; whether trying should briefly engage the head by itself is for the user to decide (§5).
+4. **Try**: an explicit button; pressing it moves the head. If the head is not engaged, duckd briefly engages it and releases it after playing (decided in §5); if engaging fails (e.g. during an emergency stop, or a servo does not respond) it **will not move**, and the page shows the reason truthfully instead of showing success.
 5. Duplicates (phrase or `id`) are blocked, naming the conflicting entry.
 
 ## 4. The other route: the duck recognising "duck, look up" locally
@@ -103,15 +103,15 @@ v0 gains two fields; an older end that ignores them still works:
 
 Later we can evaluate it for just a few phrases (e.g. "duck, stop", "duck, look at me"); the `phrases` format does not need to change.
 
-## 5. To decide
+## 5. Decisions (the user, 2026-11-29: go with the recommendations)
 
-1. When trying a move with the head not engaged: only show "will not move", or let the try briefly engage the head itself (release after playing)? **Briefly engaging** is recommended, because the user is right there at the settings page.
-2. Should the built-in moves' angles be tuned with the user present before they go into the defaults? **Yes** is recommended.
-3. The protocol field names `moves` / `moves_changed`, and sharing the name space with `gesture`.
+1. When trying a move with the head not engaged: only show "will not move", or let the try briefly engage the head itself (release after playing)? **Decision: briefly engage** (release after playing), because the user is right there at the settings page.
+2. Should the built-in moves' angles be tuned with the user present before they go into the defaults? **Decision: yes**, tune them with the user present first, then put them into the defaults.
+3. The protocol field names `moves` / `moves_changed`, and sharing the name space with `gesture`. **Decision: as in §3.1.**
 
 ## 6. Order
 
-1. The user and the integration line confirm this proposal.
+1. ~~The user and the integration line confirm this proposal.~~ Confirmed by the user on 2026-11-29.
 2. B line: the protocol proposal and schema version bump (one PR).
 3. A line (duckd) and E line (settings page) in parallel; B line does AIOS (a separate AIOS PR).
 4. With the user present: tune the built-in angles, try the three sentences, write a record.
