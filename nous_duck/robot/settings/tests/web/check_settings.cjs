@@ -93,6 +93,8 @@ const card = (page, key) => page.locator(`[id="card-${key}"]`);
   ok("規劃中的項目停用、標示原因", (await blocked.locator("input").first().isDisabled()) && /規劃中/.test(await blocked.innerText()) && /還不能設定/.test(await blocked.innerText()));
   ok("硬體未到的項目停用", (await card(page, "privacy.camera").locator("input").isDisabled()) && /硬體未到/.test(await card(page, "privacy.camera").innerText()));
   ok("量測值沒勾確認前不能改", await card(page, "calibration.mic.front_angle_deg").locator("input[type=number]").isDisabled());
+  ok("休息姿勢（量測值）沒勾確認前也不能改", await card(page, "calibration.rest.neck_pitch_deg").locator("input[type=number]").isDisabled()
+    && await card(page, "calibration.rest.head_pitch_deg").locator("input[type=number]").isDisabled());
   await page.screenshot({ path: path.join(outDir, "settings-desktop-full.png"), fullPage: true });
   await page.screenshot({ path: path.join(outDir, "settings-desktop-top.png") });
 
@@ -126,6 +128,23 @@ const card = (page, key) => page.locator(`[id="card-${key}"]`);
   await page.screenshot({ path: path.join(outDir, "settings-desktop-rejected.png") });
   await page.click("#discard");
 
+  // 休息姿勢：勾了確認才能改；duckd 即時套用；超出範圍被拒絕
+  await page.locator("#sec-calibration .confirm input").check();
+  const rest = card(page, "calibration.rest.head_pitch_deg").locator("input[type=number]");
+  ok("勾了確認之後休息姿勢可以改", !(await rest.isDisabled()));
+  await rest.fill("-30");
+  await rest.blur();
+  await page.click("#save");
+  ok("休息姿勢改了，duckd 即時套用", await until(async () => (await chip(page, "calibration.rest.head_pitch_deg")) === "已生效" && /目前 -30°/.test(await card(page, "calibration.rest.head_pitch_deg").innerText()), 8000), await card(page, "calibration.rest.head_pitch_deg").innerText());
+  ok("休息姿勢存進量測值的檔案", JSON.parse(fs.readFileSync(path.join(settingsDir, "calibration.json"), "utf8")).values["calibration.rest.head_pitch_deg"] === -30);
+  await page.locator("#sec-calibration .confirm input").check();
+  await card(page, "calibration.rest.neck_pitch_deg").locator("input[type=number]").fill("-80");
+  await card(page, "calibration.rest.neck_pitch_deg").locator("input[type=number]").blur();
+  await page.click("#save");
+  await page.waitForFunction(() => /沒有儲存/.test(document.getElementById("toast").textContent));
+  ok("休息姿勢超出範圍被拒絕", /超出範圍 -68～0/.test(await card(page, "calibration.rest.neck_pitch_deg").innerText()), await card(page, "calibration.rest.neck_pitch_deg").innerText());
+  await page.click("#discard");
+  await page.locator("#sec-calibration .confirm input").uncheck();
   // presence 對應的表情：改了之後 duckd 套用
   await card(page, "eyes.presence.thinking").locator("select").selectOption("curious");
   await page.click("#save");
