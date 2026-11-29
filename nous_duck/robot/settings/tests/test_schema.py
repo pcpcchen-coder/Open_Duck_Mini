@@ -102,6 +102,25 @@ def test_expression_lists_match_duck_eyes_and_duckd():
     assert "low_battery" not in {c[0] for c in BY_KEY["eyes.presence.idle"].choices}
 
 
+def test_ring_settings_match_duck_eyes():
+    """外環的範圍、選項、預設值和 duck_eyes.status 一致；「鏡頭開著」的提示沒有任何設定可以關。"""
+    from duck_eyes import status as st
+
+    assert (schema.RING_WIDTH_MIN, schema.RING_WIDTH_MAX, schema.RING_LEVEL_MIN) == (st.RING_WIDTH_MIN, st.RING_WIDTH_MAX, st.RING_LEVEL_MIN)
+    assert dict(schema.RING_PALETTES) == {k: v[0] for k, v in st.PALETTES.items()}
+    assert {c[0] for c in BY_KEY["eyes.ring.conversation"].choices} == set(st.CONVERSATION_STYLES)
+    assert {c[0] for c in BY_KEY["eyes.ring.standby"].choices} == set(st.STANDBY_STYLES)
+    d = st.RingStyle()
+    defaults = {"eyes.ring.width": d.width_px, "eyes.ring.level": d.level, "eyes.ring.palette": d.palette,
+                "eyes.ring.conversation": d.conversation, "eyes.ring.standby": d.standby}
+    assert {k: BY_KEY[k].default for k in defaults} == defaults
+    w = BY_KEY["eyes.ring.width"]
+    assert w.min >= 4 and BY_KEY["eyes.ring.level"].min > 0
+    assert not [s.key for s in SETTINGS if "camera" in s.key and s.section == "eyes"]
+    for k in defaults:
+        assert "鏡頭開著" in BY_KEY[k].description or k == "eyes.ring.width"
+
+
 def test_defaults_match_the_values_other_modules_ship_with():
     doa_json = json.loads((ROBOT / "audio" / "config" / "doa.json").read_text(encoding="utf-8"))
     from duck_settings.cli import DOA_JSON_KEYS

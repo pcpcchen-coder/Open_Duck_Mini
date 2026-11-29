@@ -39,6 +39,10 @@ SOCIAL_EXPRESSIONS = (
     "neutral", "happy", "joy", "love", "sad", "sorry", "grumpy", "surprised", "curious", "confused", "thinking", "proud",
     "greeting", "wink", "sleepy",
 )
+#: 外環（`duck_eyes.status`）。duck_eyes 需要 numpy，這裡不匯入；測試會核對兩邊一致。
+RING_WIDTH_MIN, RING_WIDTH_MAX = 4, 7
+RING_LEVEL_MIN = 0.3
+RING_PALETTES = (("standard", "標準（綠／暖白／紅／黃）"), ("soft", "柔和（同色系、比較淡）"), ("warm", "暖色（橘／琥珀／紅／黃）"))
 #: presence 狀態 → 預設表情（`duckd.presence.EXPRESSION`）；測試會核對兩邊一致。
 PRESENCE_DEFAULT_EXPRESSION = {
     "idle": "neutral", "wake": "surprised", "listening": "listening", "thinking": "thinking", "speaking": "speaking",
@@ -54,7 +58,8 @@ SECTIONS = (
     ("audio", "語音與聲音", "喇叭音量（對話也會跟著變）、提示音、喚醒詞。夜間時段與變聲還不能設定。"),
     ("hearing", "聽聲轉頭門檻", "多大聲才算有人說話、轉頭前要等多久、多久沒聲音就回正。"),
     ("head", "頭部動作", "頭轉多快、可以轉多遠、對話時小動作的幅度。"),
-    ("eyes", "眼睛", "兩片 GC9A01 圓形螢幕：各個對話狀態用哪個表情、畫面亮度、每秒畫幾幀。"),
+    ("eyes", "眼睛", "兩片 GC9A01 圓形螢幕：各個對話狀態用哪個表情、外環的樣子、畫面亮度、每秒畫幾幀。"
+                     "「鏡頭開著」的青色外環不能從這裡關掉或調到看不見（ADR-0006 §2.1、§4.2）。"),
     ("privacy", "隱私", "在這一頁只能收緊。放寬要在鴨子本機用指令（ADR-0006 §3、ADR-0019 §2.5）。"),
     ("calibration", "機體量測值", "跟這隻鴨子的組裝有關的量測結果，不是偏好。「回復預設」不會動到這一區。"),
 )
@@ -305,6 +310,25 @@ def _build() -> tuple[Setting, ...]:
                 "對話中（狀態環在動）大約 10 fps 就到頂了。",
                 consumer=DUCKD, min=2, max=20, step=1, unit=" fps", advanced=True,
                 basis="2026-11-28 實測：idle 約 15 fps、對話中約 10～11 fps（SPI 20 MHz；docs/validation/eyes-duckd-2026-11-28.md）"))
+    # ------------------------------------------------------------ 眼睛外環（duck_eyes.status.RingStyle；測試核對兩邊一致）
+    _cam = "「鏡頭開著」一律是青色實心環，不受這一項影響（ADR-0006 §4.2）。"
+    add(Setting("eyes.ring.width", "eyes", "外環粗細", "int", RING_WIDTH_MAX,
+                f"眼睛最外圈那一環的寬度。外緣固定，調細時往外縮。最細 {RING_WIDTH_MIN} px：再細就不容易看出鏡頭開著。",
+                consumer=DUCKD, min=RING_WIDTH_MIN, max=RING_WIDTH_MAX, step=1, unit=" px",
+                basis="眼睛設計 §2：外環半徑 112～119 px（新頭殼、螢幕外露時整圈看得到）"))
+    add(Setting("eyes.ring.level", "eyes", "外環亮度（鏡頭沒開時）", "number", 1.0,
+                "對話、待機、隱私開關、需要幫忙這幾種外環的亮度。" + _cam + "鏡頭開著的青色環另有最低亮度。",
+                consumer=DUCKD, min=RING_LEVEL_MIN, max=1.0, step=0.05, unit=" 倍"))
+    add(Setting("eyes.ring.palette", "eyes", "外環配色", "enum", "standard",
+                "鏡頭沒開時四種狀態（對話／待機／隱私開關／需要幫忙）的一組顏色。每一組都避開青色，"
+                "所以看到青色就一定是鏡頭開著。" + _cam,
+                consumer=DUCKD, choices=RING_PALETTES))
+    add(Setting("eyes.ring.conversation", "eyes", "對話時外環", "enum", "breathe",
+                "鏡頭沒開、正在跟 Nous 對話時，外環慢慢呼吸還是常亮。" + _cam,
+                consumer=DUCKD, choices=(("breathe", "慢呼吸"), ("solid", "實心常亮"))))
+    add(Setting("eyes.ring.standby", "eyes", "待機外環", "enum", "warm_white",
+                "鏡頭沒開、待機時外環的樣子。" + _cam + "鏡頭常開時（ADR-0013）待機也是青色，這一項很少用到。",
+                consumer=DUCKD, choices=(("warm_white", "低亮度（暖白或配色裡的待機色）"), ("off", "不顯示"))))
     add(Setting("eyes.auto_blink", "eyes", "自動眨眼", "bool", True, "每隔幾秒自動眨眼。", status="planned",
                 blocked_by="眨眼間隔寫在各表情的定義裡，還沒有開關"))
 

@@ -132,6 +132,7 @@ class EyesProcess(EyesOutput):
                 "gaze": self._gaze,
                 "brightness": self.brightness,
                 "fps": self.fps,
+                "ring_style": dict(vars(self.ring_style)),
             }
 
     # ---- 子行程管理 ----

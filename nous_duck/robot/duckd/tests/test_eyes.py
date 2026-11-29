@@ -212,3 +212,31 @@ def test_fps_change_takes_effect_while_running():
     eyes.stop()
     assert fast >= 10 and slow <= 8, (fast, slow)
     assert st["fps_target"] == 4.0
+
+
+def test_ring_style_settings_reach_eyes_and_camera_ring_is_unaffected(tmp_path):
+    import numpy as np
+    from duck_eyes.render import ring_mask
+    from duck_eyes.status import CAMERA_MIN_LEVEL, CYAN
+
+    eyes = EyesOutput(None)
+    h = make_harness(eyes=eyes)
+    vals = {"eyes.ring.width": 4, "eyes.ring.level": 0.3, "eyes.ring.palette": "warm",
+            "eyes.ring.conversation": "solid", "eyes.ring.standby": "off", "eyes.brightness": 0.1}
+    applied = h.core.apply_settings(vals)
+    assert {k: applied[k] for k in vals} == vals
+    assert eyes.stats()["ring_style"]["eyes.ring.palette"] == "warm"
+    left, _ = eyes.render_once()
+    assert eyes.ring == "standby_off" and left[ring_mask(4)].max() == 0  # 鏡頭沒開、待機外環關掉
+    eyes.set_device(camera_streaming=True, conversation_active=False, needs_help=False)
+    left, _ = eyes.render_once()
+    px = left[ring_mask(4)].astype(float).mean(axis=0) / 255
+    assert eyes.ring == "camera_on" and np.allclose(px, np.array(CYAN) * CAMERA_MIN_LEVEL, atol=0.01)
+    assert "eyes.ring.width" not in make_harness().core.settings_applied()
+
+
+def test_bad_ring_values_from_settings_file_fall_back():
+    eyes = EyesOutput(None)
+    h = make_harness(eyes=eyes)
+    applied = h.core.apply_settings({"eyes.ring.width": 1, "eyes.ring.palette": "cyan", "eyes.ring.level": "x"})
+    assert applied["eyes.ring.width"] == 4 and applied["eyes.ring.palette"] == "standard" and applied["eyes.ring.level"] == 1.0

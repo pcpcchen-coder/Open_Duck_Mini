@@ -104,3 +104,18 @@ def test_brightness_dims_expression_but_camera_ring_stays_visible(brightness):
     want = np.array(CYAN) * max(CAMERA_MIN_LEVEL, brightness)
     assert np.allclose(ring.mean(axis=0), want, atol=0.01)
     assert dim[e].astype(float).mean() == pytest.approx(full[e].astype(float).mean() * brightness, rel=0.03, abs=0.6)
+
+
+@pytest.mark.parametrize("width", [4, 5, 6, 7])
+def test_ring_width_setting_draws_only_inside_the_outer_band(width):
+    """外環寬度：外緣固定在 119，內緣往外移；比較細時內側清成黑，仍然碰不到表情層。"""
+    from duck_eyes import RingStyle
+
+    fr = EyeAnimator("happy", seed=3).frame(0.4)
+    img, _ = render_frame(fr, DeviceState(True), 0.4, ring_style=RingStyle.make(width_px=width))
+    on = ring_mask(width)
+    assert (img[on].astype(int).sum(axis=1) > 150).all()  # 整圈都亮
+    x, y = grid(SIZE)
+    r = np.hypot(x, y)
+    inside = (r < 119 - width - 1) & (r > 110)
+    assert img[inside].max() == 0

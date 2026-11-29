@@ -665,6 +665,9 @@ class Duckd:
                     self.eyes.set_brightness(float(b))
                 if isinstance(fps, (int, float)) and not isinstance(fps, bool):
                     self.eyes.set_fps(float(fps))
+                ring = {f: values[k] for k, f in self.eyes.RING_KEYS.items() if k in values}
+                if ring:  # 鏡頭開著的提示不受這些影響（duck_eyes.status.ring_spec）
+                    self.eyes.set_ring_style(**ring)
             for state in self.expression_map:
                 name = values.get(f"eyes.presence.{state}")
                 if isinstance(name, str) and (self.eyes is None or self.eyes.known(name)):
@@ -691,6 +694,7 @@ class Duckd:
         if self.eyes is not None:  # 沒有眼睛渲染時不回報：設定頁就不會說「已生效」
             out["eyes.brightness"] = self.eyes.brightness
             out["eyes.fps"] = int(round(self.eyes.fps))
+            out.update(self.eyes.ring_settings())
         return out
 
     def settings_inactive(self) -> dict[str, str]:

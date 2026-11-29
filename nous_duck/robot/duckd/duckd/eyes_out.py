@@ -46,6 +46,7 @@ class EyesOutput:
         self.panel_path = Path(panel_path) if panel_path else None
         self.fps = fps
         self.brightness = 1.0  # 畫面亮度（軟體調暗；背光沒有 PWM）
+        self.ring_style = duck_eyes.RingStyle()  # 設定頁挑的外環外觀（鏡頭開著時只用到寬度）
         self._shown_at: collections.deque = collections.deque(maxlen=64)  # 最近送出的時間，算實際幀率
         self._lock = threading.Lock()
         self._anim = duck_eyes.EyeAnimator("neutral", seed=seed, t0=0.0)
@@ -120,6 +121,22 @@ class EyesOutput:
         with self._lock:
             self.fps = min(hi, max(lo, float(value)))
 
+    #: 設定頁 key → RingStyle 欄位
+    RING_KEYS = {"eyes.ring.width": "width_px", "eyes.ring.level": "level", "eyes.ring.palette": "palette",
+                 "eyes.ring.conversation": "conversation", "eyes.ring.standby": "standby"}
+
+    def set_ring_style(self, **fields) -> None:
+        """更新外環外觀（`RingStyle.make` 會夾範圍、不認得的值退回預設）；沒給的欄位維持原值。"""
+        with self._lock:
+            cur = self.ring_style
+            merged = {k: fields.get(k, getattr(cur, k)) for k in ("width_px", "level", "palette", "conversation", "standby")}
+            self.ring_style = self._de.RingStyle.make(**merged)
+
+    def ring_settings(self) -> dict:
+        """實際在用的外環外觀，key 用設定頁的 key（給 settings_applied）。"""
+        st = self.ring_style
+        return {key: getattr(st, f) for key, f in self.RING_KEYS.items()}
+
     def apply_snapshot(self, snap: dict) -> None:
         """眼睛子行程用：照父行程（duckd）送來的快照畫。表情已經由父行程決定（含 express 到期），這裡不再判斷。"""
         with self._lock:
@@ -130,6 +147,8 @@ class EyesOutput:
             self.set_brightness(snap["brightness"])
         if "fps" in snap:
             self.set_fps(snap["fps"])
+        if "ring_style" in snap:
+            self.set_ring_style(**snap["ring_style"])
 
     @property
     def expression(self) -> str:
@@ -152,10 +171,11 @@ class EyesOutput:
             frame = self._anim.frame(t, self._de.Inputs(gaze=self._gaze, audio_level=self._audio_level))
             device = self._device
             brightness = self.brightness
+            style = self.ring_style
         t0 = time.perf_counter()
         # 亮度在渲染時套用：表情層與狀態環一起調暗，但「鏡頭開著」的青色環有最低亮度（ADR-0006 §4.2.2）
-        left, right = self._de.render_frame(frame, device, t, brightness=brightness)
-        self.ring = self._de.ring_spec(device, t, brightness).name
+        left, right = self._de.render_frame(frame, device, t, brightness=brightness, ring_style=style)
+        self.ring = self._de.ring_spec(device, t, brightness, style).name
         self.render_ms.append((time.perf_counter() - t0) * 1000.0)
         if len(self.render_ms) > 200:
             del self.render_ms[:100]
@@ -272,7 +292,8 @@ class EyesOutput:
         with self._lock:
             camera = bool(self._device.camera_streaming)
         out: dict = {"panel": self.panel_kind, "frames": self.frames, "expression": self.expression,
-                     "brightness": self.brightness, "fps_target": self.fps, "camera_streaming": camera, "ring": self.ring}
+                     "brightness": self.brightness, "fps_target": self.fps, "camera_streaming": camera, "ring": self.ring,
+                     "ring_style": self.ring_settings()}
         recent = [t for t in self._shown_at if time.monotonic() - t <= 3.0]
         if len(recent) >= 2:
             out["fps_actual"] = round((len(recent) - 1) / (recent[-1] - recent[0]), 1)  # 最近 3 秒

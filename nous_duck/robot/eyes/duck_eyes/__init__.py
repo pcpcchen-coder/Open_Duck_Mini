@@ -8,7 +8,7 @@ from .animator import EyeAnimator, Frame
 from .expressions import EXPRESSIONS, SOUND_CUES, Inputs
 from .policy import NOUS_ALLOWED, nous_can_request, resting_expression
 from .render import EyeRenderer, compose, render_expression_layer
-from .status import DeviceState, ring_spec
+from .status import DEFAULT_STYLE, PALETTES, DeviceState, RingStyle, ring_spec
 
 __all__ = [
     "EXPRESSIONS",
@@ -21,6 +21,8 @@ __all__ = [
     "compose",
     "render_expression_layer",
     "ring_spec",
+    "RingStyle",
+    "PALETTES",
     "render_frame",
     "NOUS_ALLOWED",
     "nous_can_request",
@@ -42,16 +44,17 @@ def _pool():
 
 
 def render_frame(frame: Frame, device: DeviceState, t: float, renderer: EyeRenderer | None = None, parallel: bool = True,
-                 brightness: float = 1.0):
+                 brightness: float = 1.0, ring_style=None):
     """把一幀畫成兩張 240×240 uint8 影像（畫面左眼、畫面右眼）。
 
     同樣的參數畫出同樣的畫面；`renderer` 記住最近畫過的表情層，參數沒變就直接沿用（不影響結果）。
     parallel=True 時右眼在另一個執行緒畫（結果相同，只是比較快）。
     `brightness`（0～1，設定頁的畫面亮度）調暗表情層與狀態環；「鏡頭開著」的青色環有最低亮度（`status.CAMERA_MIN_LEVEL`）。
+    `ring_style`：設定頁挑的外環外觀（`status.RingStyle`；None＝預設）。
     """
     r = renderer or _RENDERER
     brightness = min(1.0, max(0.0, float(brightness)))
-    ring = ring_spec(device, t, brightness)
+    ring = ring_spec(device, t, brightness, ring_style or DEFAULT_STYLE)
     ov_l = [o for i, o in frame.overlays if i == 0]
     ov_r = [o for i, o in frame.overlays if i == 1]
     if parallel:

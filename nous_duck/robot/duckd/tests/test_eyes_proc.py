@@ -130,3 +130,11 @@ def test_heartbeat_fails_when_spi_hangs_even_though_child_still_reports(proc):
     assert wait_for(lambda: not heartbeat_ok(eyes.stats()), timeout=3.0)
     st = eyes.stats()
     assert st["panel"] == "gc9a01" and st["process"]["alive"]  # 子行程還活著、還在回報，只有心跳年齡看得出來
+
+
+def test_ring_style_reaches_child(proc):
+    eyes = proc()
+    assert wait_for(lambda: eyes.stats().get("frames", 0) > 0)
+    eyes.set_ring_style(palette="soft", width_px=5)
+    assert wait_for(lambda: eyes.stats().get("ring_style", {}).get("eyes.ring.palette") == "soft")
+    assert eyes.stats()["ring_style"]["eyes.ring.width"] == 5
