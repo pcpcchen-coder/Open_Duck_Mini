@@ -5,11 +5,11 @@
 - 鏡頭用 `uvc.UvcStereoSource`（預設 YUYV 640×240、20 fps，每眼 320×240）。每一張都抓（避免拿到舊畫面），
   只有 `--detect-hz` 那幾張轉換並偵測人臉（只用左眼）。
 - 每秒印一行數字：實際幀率、偵測耗時、人臉數、方位、畫面正不正、這個行程用的 CPU。**不印、不存、不送任何影像。**
-- `--send`：把方位送到 duckd（UDP 127.0.0.1:8793，`kind: face`），並每秒送來源狀態（`kind: status`，`source: face`）；
-  結束或鏡頭掉線時送 `ok: false`。duckd 只在被要求追臉時才用 `face`（目前不會在對話中自己用，見驗證紀錄）。
+- 鏡頭狀態（`kind: status`，`source: face`）一律由 `UvcStereoSource` 每秒送給 duckd；眼睛沒在顯示就不開、已開就關（`eyes_gate`）。
+- `--send`：另外把方位送到 duckd（UDP 127.0.0.1:8793，`kind: face`）。duckd 只在被要求追臉時才用 `face`（目前不會在對話中自己用，見驗證紀錄）。
 - 有時間上限（最多 600 秒），時間到就關鏡頭。
 
-鏡頭開著的提示（眼睛外環、渲染程式當掉就關鏡頭，ADR-0013 §2.3）**還沒接**，所以這個工具不做成服務、不開機啟動。
+面板沒有回讀、硬體指示燈沒裝（見 `eyes_gate`），所以這個工具不做成服務、不開機啟動。
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from .face_detect import eyes_above_mouth
 from .link import UdpTargetSender
 from .pipeline import FacePipeline
 from .target import FaceTargetTracker
-from .uvc import CameraError, CameraLost, StereoMode, UvcStereoSource
+from .uvc import CameraError, StereoMode, UvcStereoSource
 
 MAX_SECONDS = 600.0
 
@@ -44,7 +44,7 @@ class Second:
 
 
 def run(source, detector, seconds: float, detect_hz: float, sender: UdpTargetSender | None = None,
-        clock=time.monotonic, cpu_clock=time.process_time, out=print, status_detail: str = "camera test run (user present)") -> dict:
+        clock=time.monotonic, cpu_clock=time.process_time, out=print) -> dict:
     """主迴圈（可注入假的來源與偵測器做測試）。回傳總結（只有數字）。"""
     seconds = min(float(seconds), MAX_SECONDS)
     pipe = FacePipeline(source, detector, FaceTargetTracker(), sender)
@@ -54,8 +54,6 @@ def run(source, detector, seconds: float, detect_hz: float, sender: UdpTargetSen
     totals = {"frames": 0, "detections": 0, "frames_with_face": 0, "upright": 0, "inverted": 0, "detect_ms": [], "sent": 0}
     result = {"ok": True, "error": None}
     c_last, t_last = c0, t0
-    if sender is not None:
-        sender.send_status("face", True, bool(source.mock), status_detail)
     try:
         while True:
             now = clock()
@@ -100,17 +98,14 @@ def run(source, detector, seconds: float, detect_hz: float, sender: UdpTargetSen
                     "faces": sec.faces, "upright": sec.upright, "inverted": sec.inverted,
                     "yaw_deg": sec.yaw_deg, "pitch_deg": sec.pitch_deg, "cpu_pct": round(cpu),
                 }, ensure_ascii=False))
-                if sender is not None:
-                    sender.send_status("face", True, bool(source.mock), status_detail)
                 sec = Second()
                 next_report += 1.0
-    except CameraLost as e:
+    except CameraError as e:  # 掉線（CameraLost）或眼睛沒在顯示（CameraBlocked）
         result = {"ok": False, "error": str(e)}
-        out(f"鏡頭掉線：{e}")
+        out(f"鏡頭關掉：{e}")
     finally:
-        source.close()
+        source.close()  # 鏡頭狀態（開著／關掉／原因）由來源自己送給 duckd
         if sender is not None:
-            sender.send_status("face", False, bool(source.mock), "camera off" if result["ok"] else f"camera lost: {result['error']}"[:80])
             totals["sent"] = sender.sent
     wall = max(clock() - t0, 1e-6)
     ms = totals.pop("detect_ms")
