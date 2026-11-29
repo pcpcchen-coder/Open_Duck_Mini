@@ -8,7 +8,7 @@
 
 | 路徑 | 內容 |
 |---|---|
-| [`schemas/duck-link.v0.schema.json`](schemas/duck-link.v0.schema.json) | 單一檔案，六種訊息：`hello`、`heartbeat`、`command`、`ack`、`state`、`event`；`protocol_version` 固定 `"0.1"` |
+| [`schemas/duck-link.v0.schema.json`](schemas/duck-link.v0.schema.json) | 單一檔案，六種訊息：`hello`、`heartbeat`、`command`、`ack`、`state`、`event`；`protocol_version` 是 `"0.1"` 或 `"0.2"`（0.2 加具名動作，見下面） |
 | [`examples/valid.jsonl`](examples/valid.jsonl)、[`examples/invalid.jsonl`](examples/invalid.jsonl) | 每行一則訊息；兩端測試共用 |
 | [`tests/test_schema.py`](tests/test_schema.py) | 合法範例全部通過、不合法範例全部被拒；確認協定裡沒有關扭力、重開機、寫偏移這類操作 |
 
@@ -25,6 +25,16 @@ v0 的重點：
 - **`track`**：視覺或聲音連動的頭部（可選身體）跟隨，在鴨子本機計算；Nous 只開關。
 - **`capabilities`**：每項能力回報 `available`／`degraded`／`unsupported`／`mock`。硬體沒裝或沒驗證過，不能回 `available`。
 - 模擬或 mock 的一端，`hello` 與 `state` 必須帶 `mock: true`。
+
+## 0.2：具名動作（2026-11-29）
+
+使用者在鴨子設定頁設定「說什麼 → 做什麼動作」（[提案](../nous_adapter/docs/voice-move-mapping-proposal.md)）。0.2 只加欄位，和 0.1 同一個主版本：
+
+- **`hello.moves`**（鴨子才有）：啟用中的具名動作，每筆只有 `name`、`label`、`phrases`（使用者會說的話）。**沒有角度與時間**，那些留在鴨子（ADR-0001）。和 `gestures` 並列，不放進 `capabilities`（`capabilities` 的每一項是「能不能用」，而且放進去會讓 0.1 的驗證整則拒收）。
+- **事件 `moves_changed`**：設定頁改了對應後，鴨子送新的整份清單（`data.moves`），不用重連。
+- **執行沿用 `gesture`**：`name` 可以是動作庫的名稱，也可以是具名動作的 `name`（同一個名稱空間；鴨子的 `gestures` 也要列出具名動作）。
+- **版本相容**：`protocol_version` 可以是 `"0.1"` 或 `"0.2"`，兩端都要收、不認得的欄位忽略。鴨子只有在 Nous 的 `hello` 是 `"0.2"` 時才送 `moves_changed`（0.1 的一端不認得這個事件）。
+- **上線順序**：AIOS 現在只收和自己完全相同的版本，所以要**先**更新 AIOS（收 0.1 與 0.2），duckd 才能改送 0.2。
 
 以下「預計內容」是 2026-11-12 的原規劃，保留當紀錄；v0 把 command／state／event／mission 合成一個檔案。
 
