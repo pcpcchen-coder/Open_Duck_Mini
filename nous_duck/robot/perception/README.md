@@ -3,6 +3,7 @@
 狀態：**程式與測試完成到「硬體一到就能接」的程度；沒有鏡頭，全部只用合成資料驗證**（2026-11-25，D 線 D1～D4）。
 驗證層級：單元測試（67 項）＋合成資料模擬＋Pi 4 上的運算量測（輸入是合成畫面）。**未實機**。
 紀錄：[`docs/validation/perception-2026-11-25.md`](../../docs/validation/perception-2026-11-25.md)。
+2026-11-29 確認：Pi 上仍沒有鏡頭（`rpicam-hello --list-cameras` 回「No cameras available!」），這一節的狀態不變；鴨子現在「轉向說話的人」用的是麥克風的聲源方向（[`robot/audio`](../audio/README.md)），不是鏡頭。
 
 ## 職責
 

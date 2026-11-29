@@ -141,6 +141,16 @@ Mac 那一半（Nous 開發實例與通道）用 [`tools/mac_launch_agents.sh`](
 
 狀態：`--status`；移除：`--uninstall`。驗證紀錄：[duck-first-voice-call-2026-11-27.md](../../../docs/validation/duck-first-voice-call-2026-11-27.md)。
 
+## 聲音（duck-voice、duck-doa，開機常駐）
+
+`setup_audio.sh --kws`、`deploy_voice.sh` 裝喚醒服務 `duck-voice`，`setup_doa.sh` 裝聲源方向 `duck-doa`。**這幾個腳本都不 enable、不啟動**；Pi 上兩個服務現在是開機常駐（使用者 11-27、11-29 決定），重建時要自己 enable：
+
+```bash
+ssh duck-pi4 'sudo systemctl enable --now duck-voice duck-doa'
+```
+
+`~/.asoundrc`（預設輸出指到喇叭）是手動的；喇叭音量由設定頁決定；聲源方向的正前方校準值只在 Pi 的 `~/duck/settings/calibration.json`。完整步驟與現在的值：[pi4-audio-state-2026-11-29.md §2](../../../docs/validation/pi4-audio-state-2026-11-29.md)。
+
 ## 舵機控制台（網頁）
 
 [`deploy_settings.sh`](deploy_settings.sh) 把[鴨子設定頁](../../settings/README.md)（[ADR-0019](../../../docs/adr/ADR-0019-duck-settings-page.md)）裝成 systemd 服務 `duck-settings`（埠 8081）。預設**不 enable、不啟動**；`--start` 啟動、`--enable` 開機自動啟動。服務看不到硬體裝置（`PrivateDevices=true`），不會啟動或停止其他服務。2026-11-26 在 Pi 上跑過 `--start`（[紀錄 §4](../../../docs/validation/settings-2026-11-26.md)）；`--enable` 與 `--uninstall` 還沒跑過。duckd 與 duck-doa 要重新部署並重啟後才會讀這份設定：
