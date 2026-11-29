@@ -82,12 +82,39 @@
 | `duck_settings/eyes_preview.py` | 用 `duck_eyes` 渲染 25 個表情的預覽圖（沒有 numpy 就照實說不能） |
 | `duck_settings/server.py` | HTTP 伺服器與存取限制 |
 | `duck_settings/web/index.html` | 頁面（單一檔案，樣式與程式內嵌，不從網路載入任何東西；沒有建置步驟） |
+| `duck_settings/moves.py` | 語音動作的對應表（`moves.json`）：格式、驗證、讀寫、歷史版本、變更紀錄、內建 8 筆。只用標準函式庫（見下面「語音動作的對應表」） |
 | `duck_settings/cli.py` | 本機命令列：`list`／`get`／`set`／`reset`／`import-doa` |
-| `tests/` | 單元測試、HTTP、對模擬聲源方位服務的端到端（40 項） |
+| `tests/` | 單元測試、HTTP、對模擬聲源方位服務的端到端、語音動作對應表（89 項） |
 | `tests/web/check_settings.cjs` | 無頭瀏覽器檢查與截圖（自己啟動設定頁＋模擬的 duckd 與聲源方位服務） |
 | [`../deploy/pi4/deploy_settings.sh`](../deploy/pi4/deploy_settings.sh) | 部署到 Pi、systemd 服務 `duck-settings` |
 
 其他模組裡跟設定有關的檔案：[`../duckd/duckd/settings_in.py`](../duckd/duckd/settings_in.py)（duckd 讀設定）、[`../audio/duck_audio/doa.py`](../audio/duck_audio/doa.py) 的 `DoaSettings`。
+
+## 語音動作的對應表（`moves.json`）
+
+狀態：**只有資料層**（2026-11-29，批次一）。頁面上還沒有這一區（批次二），duckd 還沒有讀它（A 線），Nous 還拿不到（B 線）。驗證層級：單元測試。設計見 [語音動作提案](../../nous_adapter/docs/voice-move-mapping-proposal.md) §2.2、§3.4。
+
+一筆＝一個具名動作：代號（`id`）、名稱、使用者會說的 1～8 句說法、1～6 步動作（`pose` 頭的姿態／`gesture` 動作庫的動作／`home` 回正）、啟用與否。存在 `~/duck/settings/moves.json`，每次儲存前的上一版放 `history/moves-NNNNNN.json`（留 20 份），變更記在同一個 `changes.jsonl`（key 是 `moves.<id>`，含來源 IP）。
+
+規則（不合格就整批拒絕，錯誤逐筆逐欄說明，**不偷偷夾限**）：
+
+- 代號只能小寫英數與底線；自訂的不能和動作庫的動作同名（代號就是送給 Nous 的 `name`，和 `gesture` 的動作名稱共用名稱空間）。內建的 `nod`、`shake`、`tilt` 刻意同名、對應同名的動作，允許。動作庫有哪些動作**由呼叫端傳入**（`gestures=`，duckd 回報的名稱），不寫死；不知道時，有 gesture 步驟的動作存不進去。
+- 每句說法 1～20 字；同一句（忽略大小寫與空白）不能出現在兩筆裡，錯誤會說是哪一筆佔用了。
+- 角度用**呼叫端給的頭部上限**（duckd 回報的 `Limits.head_range`，用 `head_limits_from_rad` 換成度）檢查，超出就拒絕；不知道上限時，有角度的動作一律存不進去。duckd 執行時還會再夾一次。
+- 內建 8 筆不能刪、不能改代號，只能改名稱、說法、步驟或停用。
+- 只有設定頁（`web`）與鴨子本機（`local_cli`）能寫；duck-link（Nous）不能。
+
+內建 8 筆：抬頭、低頭、看左邊、看右邊、看前面、點頭、搖頭、歪頭。**角度（上 15°、下 20°、左右 40°、停 2 秒）是佔位值，還沒有調，等使用者在場調**（提案 §5.2）；檔案裡標 `placeholder: true`，內建動作的步驟被改過就變成 false（表示「改過」，不表示「實機驗證過」）。`head_yaw` 往鴨子的左邊為正、`head_pitch` 正＝抬頭，**兩個方向都還沒有在實機確認**。
+
+給 duckd 與設定頁用的介面（`duck_settings.moves`）：
+
+| 名稱 | 做什麼 |
+|---|---|
+| `load_moves(dir, head_limits=None, gestures=None)` → `MovesView` | 讀表，永遠不丟例外。壞掉的那一筆拿掉、內建的退回預設，原因放在 `problems`。`head_limits` 給了就連角度一起檢查（超出就拿掉，不夾限）；`gestures` 給了就檢查動作名稱與重名 |
+| `MovesView.moves`／`.enabled()`／`.by_id()`／`.public()`／`.revision` | `public()` 是給 Nous 的樣子：`[{name, label, phrases}]`，只有啟用的 |
+| `MovesStore(dir).save(moves, source, head_limits=, gestures=, base_revision=)` | 整張表換掉；另有 `upsert`、`delete`、`set_enabled`、`restore_previous`，都走 `save` |
+| `normalize_move(move, head_limits=, gestures=)`／`validate_moves(moves, head_limits=, gestures=)` | 只檢查不存（試播還沒存的內容時用） |
+| `MoveError` | 被拒絕。`errors`：`{"<id>.<欄位>": 原因}`（例如 `look_left.steps[0].head_yaw_deg`、`wave_hi.phrases[1]`），`code`：`invalid`／`conflict`／`io`；什麼都沒寫進去 |
 
 ## 在電腦上試（不碰硬體）
 
@@ -188,4 +215,5 @@ ssh duck-pi4 '~/duck/settings/duck-settings set privacy.sound_direction true'
 - 隱私模式、鏡頭、常駐聆聽：等對應的服務與硬體。
 - Nous 經 duck-link 讀設定、收緊設定：只有[提案](../../protocol/proposals/e-settings-over-duck-link.md)。
 - presence 各狀態的個別角度、人臉追蹤的增益、聽聲轉頭的平滑視窗：還在程式裡。
+- 語音動作：設定頁的「語音動作」區與試播（批次二）、duckd 讀表與播放（A 線）、Nous 拿到名稱與說法（B 線）。內建角度要使用者在場調。
 - 頁面只有繁體中文。
