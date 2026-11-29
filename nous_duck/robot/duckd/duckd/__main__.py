@@ -1,0 +1,220 @@
+"""啟動 duckd。
+
+在電腦上用模擬身體（不碰硬體），另一個終端機先開假 hub（`python -m duckd.mock_hub`）：
+    python -m duckd --body mock --engage --eyes-panel /tmp/duck_eyes.png
+
+在 Pi 上（部署腳本裝成 systemd 服務 duckd；**啟動時不碰硬體**，要 `python -m duckd.ctl engage` 才連匯流排）：
+    python -m duckd --body head
+
+接兩片 GC9A01 實體眼睛（Pi 要先開 SPI，duckd-venv 要有 spidev）：
+    python -m duckd --body head --eyes-hw --eyes-fps 15 --eyes-panel /run/duckd/eyes.png
+"""
+from __future__ import annotations
+
+import argparse
+import logging
+import math
+import signal
+import sys
+import threading
+import time
+from pathlib import Path
+
+from .arbiter import SafetyArbiter
+from .body import EngageError, MockBody
+from .core import Duckd
+from .gestures import GestureLibrary
+from .limits import Limits
+from .link import DEFAULT_URL, LinkRunner
+from .localctl import LocalControl
+from .protocol import Protocol
+from .settings_in import SettingsInput
+
+WALK_REASON = "gait host not integrated; feet switches not wired; needs attended bring-up"
+
+
+def build(args) -> tuple[Duckd, LinkRunner]:
+    # 頭部限制：命令列有給就用命令列；否則用鴨子設定（ADR-0019）；都沒有就是 30°/s、不設視窗（原本的預設）
+    settings = SettingsInput(args.settings_dir) if getattr(args, "settings_dir", None) else None
+    if settings is not None:
+        if args.head_speed_deg is None:
+            args.head_speed_deg = settings.startup["head.speed_deg_s"]
+        if args.head_window_deg is None:
+            args.head_window_deg = settings.startup["head.window_deg"]
+        settings.startup = {"head.speed_deg_s": float(args.head_speed_deg), "head.window_deg": float(args.head_window_deg)}
+    if args.head_speed_deg is None:
+        args.head_speed_deg = 30.0
+    limits = Limits(
+        head_max_speed=math.radians(args.head_speed_deg),
+        head_window=None if args.head_window_deg is None else math.radians(args.head_window_deg),
+    )
+    arbiter = SafetyArbiter(limits, walk_supported=False, walk_unsupported_reason=WALK_REASON)
+    if args.body == "mock":
+        if getattr(args, "legs", False):
+            from .posture import load_postures
+
+            body = MockBody(legs=True, legs_start=load_postures()["stand"])
+        else:
+            body = MockBody()
+    else:
+        from .head_real import HeadBody
+
+        body = HeadBody.real(limits, args.serial, args.duck_config, legs=getattr(args, "legs", False))
+    eyes = None
+    if not args.no_eyes:
+        try:
+            from .eyes_out import EyesOutput
+
+            if args.eyes_hw and not args.eyes_in_process:
+                # 實體螢幕：渲染與 SPI 在子行程，不和控制迴圈搶 GIL（驗證紀錄 eyes-duckd-2026-11-28 §5）
+                from .eyes_proc import EyesProcess
+
+                hw_kwargs = dict(hz=args.eyes_spi_hz, rotation=args.eyes_rotation, swap=args.eyes_swap, band=args.eyes_band)
+                eyes = EyesProcess(args.eyes_panel, fps=args.eyes_fps, hw_kwargs=hw_kwargs)
+            else:
+                hardware, hw_error = None, None
+                if args.eyes_hw:
+                    try:
+                        from duck_eyes.gc9a01 import open_eyes
+
+                        hardware = open_eyes(hz=args.eyes_spi_hz, rotation=args.eyes_rotation, swap=args.eyes_swap, band=args.eyes_band)
+                    except Exception as exc:  # noqa: BLE001 沒開 SPI、少套件、腳位被占：退回虛擬面板
+                        logging.error("實體眼睛螢幕打不開（%s）；只用虛擬面板", exc)
+                        hw_error = f"open failed: {exc}"[:150]
+                eyes = EyesOutput(args.eyes_panel, fps=args.eyes_fps, hardware=hardware)
+                if args.eyes_hw and hardware is None:
+                    eyes.hardware_error = hw_error
+        except ImportError as exc:
+            logging.warning("眼睛渲染不能用（%s）；capabilities.eyes 會回報 unsupported", exc)
+    percept = None
+    if not args.no_percept:
+        from .percept import PerceptInput
+
+        percept = PerceptInput(time.monotonic, ("127.0.0.1", args.percept_port))
+    voice = None
+    if getattr(args, "voice_port", 0):
+        from .voice_out import PresenceRelay
+
+        voice = PresenceRelay(("127.0.0.1", args.voice_port))
+    head_reason = "direct head control; full range not verified on hardware"
+    if args.head_window_deg is not None:
+        head_reason = f"direct head control limited to +/-{args.head_window_deg:g} deg, {args.head_speed_deg:g} deg/s"
+    core = Duckd(
+        Protocol(args.schema),
+        body,
+        arbiter,
+        GestureLibrary(limits),
+        eyes=eyes,
+        percept=percept,
+        voice=voice,
+        duck_id=args.duck_id,
+        hardware_profile=args.hardware_profile,
+        allow_unverified_gestures=args.allow_unverified_gestures,
+        head_reason=head_reason,
+    )
+    core.settings_input = settings
+    core.settings_status = settings.status() if settings is not None else None
+    if settings is not None:
+        settings.poll(core, force=True)
+    return core, LinkRunner(core, args.url)
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description="duckd：鴨子端常駐程式（duck-link v0）")
+    p.add_argument("--url", default=DEFAULT_URL, help="Nous 端 hub（經 SSH 通道的本機 loopback）")
+    p.add_argument("--body", choices=["mock", "head"], default="mock", help="mock＝模擬身體；head＝實機頭頸 4 顆（ID 30–33）")
+    p.add_argument(
+        "--legs",
+        action="store_true",
+        help="開發用（ADR-0020 草案，沒有實機驗證）：也管腿部 10 顆，可以用 duckd-ctl engage-legs／posture 蹲低與起立。"
+        "接手頭部時不碰腿；緊急停止會讓 14 顆都放鬆",
+    )
+    p.add_argument("--engage", action="store_true", help="啟動後直接接手硬體（預設不碰硬體，等 `duckd.ctl engage`）")
+    p.add_argument("--serial", default="/dev/ttyACM0")
+    p.add_argument("--duck-config", type=Path, default=Path.home() / "duck_config.json", help="上游 duck_config.json（只讀偏移）")
+    p.add_argument("--head-speed-deg", type=float, default=None, help="頭部角速度上限（°/s，最高 90）。沒給：有 --settings-dir 用設定值，否則 30")
+    p.add_argument("--head-window-deg", type=float, default=None, help="每軸只能在接手位置 ± 這個角度內。沒給：有 --settings-dir 用設定值，否則不限制")
+    p.add_argument("--settings-dir", type=Path, default=None, help="鴨子設定的資料夾（ADR-0019）。沒給就不讀設定，全部用命令列與內建預設")
+    p.add_argument("--eyes-panel", type=Path, default=None, help="虛擬面板：把兩眼畫面寫成這個 PNG")
+    p.add_argument("--eyes-fps", type=float, default=5.0)
+    p.add_argument("--eyes-hw", action="store_true", help="送到兩片 GC9A01 實體螢幕（SPI0：CE0＝面對鴨子的左眼、CE1＝右眼）")
+    p.add_argument("--eyes-spi-hz", type=int, default=20_000_000, help="實體螢幕 SPI 時脈（桌上實測 20 MHz 不花屏）")
+    p.add_argument("--eyes-rotation", type=int, default=0, choices=[0, 90, 180, 270], help="實機只看過 0")
+    p.add_argument("--eyes-swap", action="store_true", help="左右眼對調（CE0 當右眼）")
+    p.add_argument("--eyes-in-process", action="store_true", help="實體螢幕也在 duckd 行程裡畫（舊做法，會和控制迴圈搶 GIL）")
+    p.add_argument("--eyes-band", type=int, default=16, help="局部更新：每幾列一條、條內只送有變的欄；0＝舊的 24×24 格子")
+    p.add_argument("--no-eyes", action="store_true")
+    p.add_argument("--percept-port", type=int, default=8793, help="感知輸入的 UDP 埠（只綁 127.0.0.1）")
+    p.add_argument("--no-percept", action="store_true")
+    p.add_argument("--voice-port", type=int, default=8794, help="把 presence 用 UDP 送到 127.0.0.1 的這個埠（喚醒服務 duck-voice）；0＝不送")
+    p.add_argument("--allow-unverified-gestures", action="store_true", help="開發用：把還沒實機驗證的動作也列給 Nous")
+    p.add_argument("--hardware-profile", default="stock_head_direct_hold")
+    p.add_argument("--duck-id", default="duck1")
+    p.add_argument("--schema", type=Path, default=None)
+    p.add_argument("--ctl-socket", type=Path, default=None)
+    p.add_argument("--log-level", default="INFO")
+    args = p.parse_args()
+    logging.basicConfig(level=args.log_level, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+
+    core, link = build(args)
+    if core.library.rejected:
+        logging.warning("被拒絕載入的動作：%s", core.library.rejected)
+    ctl = LocalControl(core, link, args.ctl_socket)
+    ctl.start()
+    if core.percept:
+        try:
+            core.percept.start()
+        except OSError as exc:
+            logging.warning("感知輸入埠開不了（%s），track 不能用", exc)
+            core.percept = None
+    if core.eyes:
+        core.eyes.start()
+    link.start_control()
+    if args.engage:
+        try:
+            actual = core.engage(time.monotonic())
+            logging.info("已接手：%s", {k: round(math.degrees(v), 2) for k, v in actual.items()})
+        except EngageError as exc:
+            logging.error("接手失敗，維持不碰硬體：%s", exc)
+
+    def shutdown(*_):
+        threading.Thread(target=link.link_stop.set, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, shutdown)
+    signal.signal(signal.SIGINT, shutdown)
+    signal.signal(signal.SIGUSR1, lambda *_: threading.Thread(target=core.local_estop, args=("SIGUSR1", time.monotonic()), daemon=True).start())
+    logging.info("duckd 啟動（body=%s，hub=%s，本機控制 %s）", args.body, args.url, ctl.path)
+
+    # 連線迴圈在主執行緒跑到收到結束訊號；結束前先把頭送回原位、恢復扭力、放開匯流排
+    link_thread = threading.Thread(target=link.run, name="duckd-link", daemon=True)
+    link_thread.start()
+    settings, next_poll = core.settings_input, 0.0
+    while not link.link_stop.wait(0.2):
+        if settings is not None and time.monotonic() >= next_poll:  # 每秒看一次設定檔有沒有變
+            next_poll = time.monotonic() + 1.0
+            if settings.poll(core):
+                core.settings_status = settings.status()
+                logging.info("已套用新的鴨子設定（第 %s 版）", core.settings_status.get("revision"))
+    link_thread.join(timeout=3.0)
+    # 控制迴圈還在跑：把釋放做完再停
+    if core.begin_release(time.monotonic()):
+        end = time.monotonic() + 10.0
+        while core.engaged and time.monotonic() < end:
+            time.sleep(0.05)
+        if core.engaged:
+            logging.error("釋放逾時；直接放開匯流排（扭力狀態可能沒恢復）")
+            core.body.release()
+    link.stop()
+    if core.eyes:
+        core.eyes.stop()
+    if core.percept:
+        core.percept.stop()
+    if core.voice:
+        core.voice.close()
+    ctl.stop()
+    logging.info("duckd 結束")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -168,3 +168,98 @@ jobs:
         run: python -m pytest nous_duck/robot/tests -v
       - name: 模擬（固定機身、合成人臉偵測）
         run: python -m pytest nous_duck/sim/tests -v
+
+  duck-link-protocol:
+    name: duck-link 協定 schema 測試
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: 安裝依賴
+        run: pip install jsonschema==4.26.0 pytest==9.2.0
+      - name: 合法範例通過、不合法範例被拒
+        run: python -m pytest nous_duck/protocol/tests -v
+
+  duckd:
+    name: duckd 單元測試（模擬身體、模擬匯流排）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: 安裝依賴
+        run: pip install -r nous_duck/robot/duckd/requirements-dev.txt
+      - name: 執行測試
+        working-directory: nous_duck/robot/duckd
+        run: python -m pytest tests -v
+
+  nous-adapter:
+    name: Nous 端 adapter（型別檢查、對 mock 鴨子的測試）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: 安裝依賴
+        working-directory: nous_duck/nous_adapter
+        run: npm ci
+      - name: 型別檢查
+        working-directory: nous_duck/nous_adapter
+        run: npm run typecheck
+      - name: 執行測試
+        working-directory: nous_duck/nous_adapter
+        run: npm test
+
+  duck-settings:
+    name: 鴨子設定頁（單元測試、對模擬服務端到端、無頭瀏覽器）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: 安裝依賴（設定頁本身只用標準函式庫；numpy 給表情預覽，duckd 的依賴給模擬的 duckd）
+        run: pip install -r nous_duck/robot/settings/requirements-dev.txt -r nous_duck/robot/duckd/requirements-dev.txt
+      - name: 單元測試（schema、範圍、安全項目不可寫、只收緊、上一版）與 HTTP、對模擬聲源方位服務的端到端
+        working-directory: nous_duck/robot/settings
+        run: python -m pytest tests -v
+      - name: duckd 讀設定（模擬身體）
+        working-directory: nous_duck/robot/duckd
+        run: python -m pytest tests/test_settings_in.py -v
+      - name: 聲源方位服務讀設定（模擬麥克風）、語音服務套用喇叭音量（假的 amixer）、麥克風卡住的偵測與恢復規則（假的麥克風）
+        working-directory: nous_duck/robot/audio
+        run: python -m pytest tests/test_doa.py tests/test_doa_settings.py tests/test_mixer.py tests/test_mic_health.py tests/test_xvf3800.py tests/test_capture.py -v
+      - name: 安裝 Playwright 與 Chromium
+        working-directory: nous_duck/robot/settings/tests/web
+        run: |
+          npm install --no-save playwright@1.63.0
+          npx playwright install --with-deps chromium
+      - name: 無頭瀏覽器檢查（桌面與手機寬度；設定頁＋模擬的 duckd 與聲源方位服務）
+        env:
+          NODE_PATH: ${{ github.workspace }}/nous_duck/robot/settings/tests/web/node_modules
+          PYTHON: python
+        run: node nous_duck/robot/settings/tests/web/check_settings.cjs
+      - name: 上傳截圖與結果
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: duck-settings-screens
+          path: nous_duck/robot/settings/dist/screens/
+          if-no-files-found: ignore
+
+  mac-duck-menubar:
+    name: 鴨子 Nous 選單列 App（macOS 建置與自我測試）
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 自我測試（Status.swift，fixture）
+        run: bash nous_duck/tools/mac_duck_menubar/build.sh --test
+      - name: 建置 App（ad-hoc 簽章；不安裝、不執行）
+        run: bash nous_duck/tools/mac_duck_menubar/build.sh

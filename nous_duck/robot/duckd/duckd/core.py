@@ -1,0 +1,1046 @@
+"""duckd 核心：duck-link 訊息處理與每圈的控制。
+
+不做 I/O（WebSocket 在 `link.py`、硬體在身體後端），時間由呼叫端傳入，所以整個流程可以單元測試。
+對外四個入口，全部回傳「要送給 Nous 的訊息」清單：
+
+- `on_open(now)`：連上了 → `hello`，加上斷線期間累積的事件（例如 `link_lost`）。
+- `on_text(text, now)`：收到一則訊息 → 心跳回聲、`ack`（每個 command 恰好一個）。
+- `tick(now)`：50 Hz 控制迴圈的一圈 → 事件、每秒一次 `state`。
+- `on_close(now)`：斷線。
+
+duck-link 的指令處理裡**沒有**關扭力、解除緊急停止、接手／釋放硬體；那些只有本機入口
+（`engage`、`begin_release`、`local_estop`、`local_clear_estop`）。
+"""
+from __future__ import annotations
+
+import json
+import logging
+import math
+import threading
+from collections import OrderedDict, deque
+from dataclasses import replace
+from pathlib import Path
+
+from . import SOFTWARE
+from .arbiter import Decision, SafetyArbiter
+from .body import BodyReading, EngageError
+from .gestures import GestureLibrary, GesturePlayer
+from .limits import HEAD_JOINTS
+from .posture import PostureMotion
+from .presence import CONVERSATION_STATES, EXPRESSION, PresenceState, head_target
+from .protocol import PROTOCOL_VERSION, Protocol
+from .track import SoundTrackConfig, SoundTracker
+
+log = logging.getLogger("duckd.core")
+
+STATE_PERIOD_S = 1.0
+DEDUPE_SIZE = 256
+RELEASE_TIMEOUT_S = 8.0
+#: 「對話時讓頭出力」（ADR-0014 補充 §A）：對話結束（presence 回到 idle 等）多久後放開頭部。
+AUTO_RELEASE_IDLE_S = 120.0
+#: 自動接手失敗（匯流排被占、緊急停止、低電壓…）後，多久才再試。
+AUTO_RETRY_S = 30.0
+TRACK_FRESH_S = 0.5  # 觀測超過這麼久就不拿來用
+TRACK_LOST_S = 2.0  # 這麼久沒有觀測 → tracking_lost
+TRACK_GAIN = 0.6
+WAKE_FRESH_S = 2.0  # 喚醒放超過這麼久就不轉給 Nous（控制迴圈卡住時不補送舊的）
+WAKE_BEARING_FRESH_S = 2.0  # 補方位時，聲音方位最多可以多舊
+WAKE_LOCAL_HOLD_S = 8.0  # Nous 沒有接手 presence 時，本機設的 wake 最多維持這麼久（同喚醒服務的退路時間）
+MISSION_ACTIONS = ("where", "places", "go_to", "find_person", "return_home", "follow_me", "wait_here")
+
+
+class Duckd:
+    def __init__(
+        self,
+        protocol: Protocol,
+        body,
+        arbiter: SafetyArbiter,
+        library: GestureLibrary,
+        *,
+        eyes=None,
+        percept=None,
+        voice=None,
+        duck_id: str = "duck1",
+        hardware_profile: str = "stock_head_direct_hold",
+        allow_unverified_gestures: bool = False,
+        head_reason: str = "direct head control; full range not verified on hardware",
+        sound_track: SoundTrackConfig | None = None,
+    ):
+        self.protocol = protocol
+        self.body = body
+        self.arbiter = arbiter
+        self.library = library
+        self.eyes = eyes
+        self.percept = percept
+        self.voice = voice  # 把 presence 送回喚醒服務（voice_out.PresenceRelay）；None＝不送
+        self.duck_id = duck_id
+        self.hardware_profile = hardware_profile
+        self.allow_unverified_gestures = allow_unverified_gestures
+        self.head_reason = head_reason
+        self.tracking_reason = {"sound": "XVF3800 DOA, head yaw only; accuracy not characterised"}
+        self.lock = threading.RLock()
+        self.connected = False
+        self.peer: dict | None = None
+        self.player = GesturePlayer()
+        self.presence = PresenceState()
+        self.presence_motion = False
+        self._local_wake_until: float | None = None  # 本機因喚醒詞設的 wake，等 Nous 接手；到期回 idle
+        self.wake_stats = {"received": 0, "forwarded": 0, "dropped_no_link": 0, "dropped_stale": 0}
+        #: 鴨子設定（ADR-0019）給的功能開關與幅度；沒有設定來源時就是這些內建預設
+        self.features = {"track_sound": True, "gestures": True, "presence_head_motion": True, "speaking_bob": True,
+                         # 對話時讓頭出力（ADR-0014 補充 §A）：預設關；關著時 duckd 只有本機 engage 才會接手頭部
+                         "head_auto_engage": False}
+        self.presence_amplitude = 1.0
+        self.expression_map = dict(EXPRESSION)
+        self.tracking = "none"
+        self.tracking_paused = False
+        self._track_until = math.inf
+        self._track_acquired = False
+        self._track_seen = -math.inf
+        lo, hi = arbiter.limits.head_range["head_yaw"]
+        base = sound_track or SoundTrackConfig()
+        self._sound_yaw_limit = min(base.yaw_limit, -lo, hi)
+        self.sound = SoundTracker(SoundTrackConfig(**{**base.__dict__, "yaw_limit": self._sound_yaw_limit}))
+        #: 對話中自己轉向說話的人（ADR-0014 補充 §E）：Nous 不必送 track；只在「在聽」時更新方向
+        self._follow_active = False
+        self.voice_follow = {"active": False, "turns": 0, "last_bearing_deg": None, "face_yaw_deg": 0.0,
+                             "at_limit": False, "ignored_self_noise": 0}
+        self.reading = BodyReading()
+        self._home: dict[str, float] | None = None
+        self._releasing_until: float | None = None
+        self._acks: OrderedDict[str, dict] = OrderedDict()
+        self._backlog: deque = deque(maxlen=50)
+        self._out: list[dict] = []
+        self._event_n = 0
+        self._last_state = -math.inf
+        self._state_dirty = False
+        self._last_tick: float | None = None
+        self._hz_t0: float | None = None
+        self._hz_n = 0
+        self.loop_hz = 0.0
+        self.overruns = 0
+        self.invalid_messages = 0
+        self.stats = {"commands": 0, "heartbeats": 0}
+        # 量測用：動作指令被接受 → 仲裁器第一次送出不同的頭部設定值，中間隔多久（ms）
+        self._latency_from: float | None = None
+        self._prev_head_out: dict[str, float] | None = None
+        self.motion_latency_ms: deque = deque(maxlen=50)
+        #: 各 action 收到幾次、最後一次 presence（診斷：Nous 到底送了什麼）
+        self.commands_by_action: dict[str, int] = {}
+        self.presence_log: deque = deque(maxlen=20)
+        self.speech_level_seen = 0
+        #: 「對話時讓頭出力」的狀態（本機 status 與設定頁用）
+        self._auto_engaged = False  # 這次接手是不是自動的（本機 engage 的不自動放開）
+        self._auto_idle_since: float | None = None
+        self._auto_next_try = -math.inf
+        self.auto_engage = {"state": "off", "reason": "", "engages": 0, "releases": 0, "failures": 0}
+        #: 原地蹲低／起立（ADR-0020 草案）：只有身體後端支援腿（`--legs`）才有；只能從本機控制
+        self.posture: PostureMotion | None = PostureMotion() if getattr(body, "legs_supported", False) else None
+        self.posture_events: deque = deque(maxlen=50)
+
+    # ================================================================ 輸出
+    def _flush(self) -> list[dict]:
+        out, self._out = self._out, []
+        return out
+
+    def _event(self, name: str, **fields) -> None:
+        self._event_n += 1
+        msg = self.protocol.make("event", event=name, event_id=f"e_{self._event_n:06d}", **fields)
+        (self._out if self.connected else self._backlog).append(msg)
+
+    # ================================================================ 能力
+    def capabilities(self) -> dict:
+        r = self.reading
+        caps: dict[str, dict] = {}
+
+        def put(name: str, status: str, reason: str | None = None) -> None:
+            caps[name] = {"status": status, **({"reason": reason[:120]} if reason else {})}
+
+        put("walk", "unsupported", self.arbiter.walk_unsupported_reason or "gait host not integrated")
+        if not r.engaged:
+            put("head", "unsupported", "servo bus not engaged (auto engage on conversation is "
+                + ("on" if self.features["head_auto_engage"] else "off") + "; or local engage)")
+            put("battery", "unsupported", "servo bus not engaged")
+        elif self.body.mock:
+            put("head", "mock")
+            put("battery", "mock")
+        else:
+            put("head", "degraded", self.head_reason)
+            put("battery", "degraded", "voltage read from head servos only; no charge sensing")
+        put("antennas", "unsupported", "antenna servos not installed")
+        if self.eyes is None:
+            put("eyes", "unsupported", "GC9A01 panels not installed; renderer not running")
+        elif self.eyes.panel_kind == "gc9a01":
+            put("eyes", "degraded", "GC9A01 panels driven over SPI; no pixel readback (expression read back from renderer)")
+        elif getattr(self.eyes, "hardware_error", None):
+            put("eyes", "mock", f"virtual panel only; GC9A01 panels failed: {self.eyes.hardware_error}"[:200])
+        else:
+            put("eyes", "mock", "virtual panel only (PNG preview); GC9A01 panels not in use")
+        put("speaker", "unsupported", "audio is not wired into duckd yet")
+        put("microphone", "unsupported", "no microphone")
+        put("camera", "unsupported", "no camera")
+        for kind in ("face", "sound"):
+            src = self.percept.source(kind, 5.0) if self.percept else None
+            if kind == "sound" and not self.features["track_sound"]:
+                put("tracking_sound", "unsupported", "disabled in duck settings")
+            elif src is None:
+                put(f"tracking_{kind}", "unsupported", "no perception source is feeding duckd")
+            elif not src.ok:
+                put(f"tracking_{kind}", "unsupported", f"source reports a fault: {src.detail}")
+            elif src.mock:
+                put(f"tracking_{kind}", "mock", "perception source is synthetic")
+            elif not r.engaged:
+                put(f"tracking_{kind}", "unsupported", "head is not engaged")
+            else:
+                put(f"tracking_{kind}", "degraded", self.tracking_reason.get(kind, "not verified on hardware"))
+        put("navigation", "unsupported", "navigation is not integrated into duckd yet")
+        put("dock", "unsupported", "no dock")
+        put("imu", "unsupported", "BNO055 not calibrated; not read by duckd")
+        put("feet", "unsupported", "feet switches not wired")
+        return caps
+
+    def listed_gestures(self) -> list[str]:
+        if not self.reading.engaged or not self.features["gestures"]:
+            return []
+        return self.library.listed(self.hardware_profile, self.allow_unverified_gestures)
+
+    def _hello(self) -> dict:
+        return self.protocol.make(
+            "hello",
+            role="duck",
+            software=SOFTWARE,
+            duck_id=self.duck_id,
+            mock=bool(self.body.mock),
+            capabilities=self.capabilities(),
+            gestures=self.listed_gestures(),
+            expressions=self.eyes.expressions if self.eyes else [],
+            sounds=[],
+        )
+
+    def _mode(self) -> str:
+        if self.arbiter.estop_reason:
+            return "estop"
+        if self.arbiter.fallen:
+            return "fallen"
+        # limp＝duckd 沒有接手任何舵機（不代表舵機沒出力：可能有別的程式讓它出力中）
+        return "holding" if self.reading.engaged else "limp"
+
+    def state_fields(self) -> dict:
+        r, a = self.reading, self.arbiter
+        faults = list(r.faults)
+        if a.estop_reason:
+            faults.append("estop_latched")
+        fields: dict = {
+            "mock": bool(self.body.mock),
+            "mode": self._mode(),
+            "control_source": "duck_link" if (a.lease_ok and r.engaged) else "none",
+            "capabilities": self.capabilities(),
+            "faults": faults,
+            "presence": self.presence.state,
+            "tracking": self.tracking,
+            "velocity_cmd": {"vx": a.vel_cmd[0], "vy": a.vel_cmd[1], "yaw_rate": a.vel_cmd[2], "remaining_s": 0.0},
+            "battery": {"voltage_v": r.voltage_v, "source": "servo_bus", "charging": None} if r.voltage_v else {"source": "none", "charging": None},
+            "tilt_deg": None,
+            "mission": None,
+            "location": None,
+            "link": {"lease_ok": a.lease_ok, "rtt_ms": None},  # 往返時間由 Nous 端用心跳回聲量
+            "loop": {"hz": round(self.loop_hz, 1), "overruns": self.overruns},
+        }
+        if self.eyes is not None:
+            fields["expression"] = self.eyes.expression
+        if r.head is not None:
+            fields["head"] = {n: round(r.head[n], 4) for n in HEAD_JOINTS}
+            fields["head"]["age_ms"] = int(r.head_age_ms or 0)
+        temp: dict = {}
+        if r.servo_temp_max_c is not None:
+            temp["servo_max"] = r.servo_temp_max_c
+        cpu = _cpu_temp()
+        if cpu is not None:
+            temp["cpu"] = cpu
+        if temp:
+            fields["temperature_c"] = temp
+        return fields
+
+    # ================================================================ 連線
+    def on_open(self, now: float) -> list[dict]:
+        with self.lock:
+            self.connected = True
+            self._out.append(self._hello())
+            while self._backlog:
+                self._out.append(self._backlog.popleft())
+            self._state_dirty = True
+            return self._flush()
+
+    def on_close(self, now: float) -> None:
+        with self.lock:
+            self.connected = False
+            self.peer = None
+            self._out.clear()
+            self.arbiter.link_down(now)
+
+    # ================================================================ 收訊息
+    def on_text(self, text: str, now: float, received_at: float | None = None) -> list[dict]:
+        with self.lock:
+            try:
+                msg = json.loads(text)
+            except (ValueError, TypeError):
+                self.invalid_messages += 1
+                return self._flush()
+            errors = self.protocol.errors(msg)
+            if errors:
+                self.invalid_messages += 1
+                if isinstance(msg, dict) and msg.get("type") == "command" and isinstance(msg.get("request_id"), str):
+                    why = "protocol_version" if msg.get("protocol_version") != PROTOCOL_VERSION else errors[0]
+                    self._ack(msg["request_id"], Decision(False, "invalid", why[:200]))
+                return self._flush()
+            kind = msg["type"]
+            if kind == "heartbeat":
+                if "echo_of" not in msg:
+                    self.stats["heartbeats"] += 1
+                    self.arbiter.heartbeat(now)
+                    self._out.append(self.protocol.make("heartbeat", seq=msg["seq"], echo_of=msg["seq"]))
+            elif kind == "hello":
+                if msg.get("role") == "nous":
+                    self.peer = {"software": msg.get("software"), "mock": msg.get("mock", False)}
+            elif kind == "command":
+                self._command(msg, now, now if received_at is None else received_at)
+            # ack／state／event 是鴨子送的；Nous 送來就忽略
+            return self._flush()
+
+    def _ack(self, request_id: str, d: Decision, data: dict | None = None) -> None:
+        ack = self.protocol.make(
+            "ack",
+            request_id=request_id,
+            status="accepted" if d.accepted else "rejected",
+            reason=None if d.accepted else (d.reason or "internal"),
+            detail=d.detail,
+            applied=d.applied,
+            clamped=True if d.clamped else None,
+            data=data,
+        )
+        self._acks[request_id] = ack
+        while len(self._acks) > DEDUPE_SIZE:
+            self._acks.popitem(last=False)
+        self._out.append(ack)
+
+    def _command(self, msg: dict, now: float, received_at: float) -> None:
+        rid = msg["request_id"]
+        if rid in self._acks:  # 重複的 request_id：回原本的 ack，不再執行
+            self._out.append(self._acks[rid])
+            return
+        self.stats["commands"] += 1
+        action, params, ttl_ms = msg["action"], msg.get("params") or {}, msg["ttl_ms"]
+        self.commands_by_action[action] = self.commands_by_action.get(action, 0) + 1
+        if now - received_at > ttl_ms / 1000.0:
+            self._ack(rid, Decision(False, "expired"))
+            return
+        try:
+            handler = getattr(self, f"_do_{action}", None)
+            if handler is None:
+                d, data = Decision(False, "unsupported", f"{action}: not implemented in duckd"), None
+            else:
+                result = handler(params, ttl_ms, now, rid)
+                d, data = result if isinstance(result, tuple) else (result, None)
+        except Exception:  # noqa: BLE001 指令處理出錯也要回恰好一個 ack
+            log.exception("處理 %s 失敗", action)
+            d, data = Decision(False, "internal"), None
+        self._ack(rid, d, data)
+        if d.accepted:
+            self._state_dirty = True
+            if action in ("look", "gesture"):
+                self._latency_from = now
+
+    # ---------------------------------------------------------------- 各動作
+    def _do_status(self, params, ttl_ms, now, rid):
+        return Decision(True), self.state_fields()
+
+    def _do_stop(self, params, ttl_ms, now, rid):
+        d = self.arbiter.stop(now)
+        self._cancel_gesture("stop")
+        self.presence_motion = False
+        self._end_tracking()
+        return d
+
+    def _do_resume(self, params, ttl_ms, now, rid):
+        return self.arbiter.resume(now)
+
+    def _do_walk(self, params, ttl_ms, now, rid):
+        return self.arbiter.request_walk(params, ttl_ms, now)
+
+    def _busy_head(self) -> Decision | None:
+        if self._releasing_until is not None:
+            return Decision(False, "unsupported", "head is being released")
+        return None
+
+    def _do_look(self, params, ttl_ms, now, rid):
+        busy = self._busy_head()
+        if busy:
+            return busy
+        d = self.arbiter.request_look(params, ttl_ms, now)
+        if d.accepted:
+            self._cancel_gesture("interrupted")
+            self.presence_motion = False  # 明確的 look 蓋過 presence 的頭部編排，直到 presence 狀態改變
+            self._end_tracking()
+        return d
+
+    def _do_gesture(self, params, ttl_ms, now, rid):
+        name = params["name"]
+        g = self.library.gestures.get(name)
+        if g is None:
+            return Decision(False, "unknown_name", f"gesture {name}")
+        busy = self._busy_head()
+        if busy:
+            return busy
+        if not self.features["gestures"]:
+            return Decision(False, "unsupported", "gestures: disabled in duck settings")
+        if not self.arbiter.head_enabled:
+            return Decision(False, "unsupported", "head is not engaged")
+        if name not in self.listed_gestures():
+            return Decision(False, "unsupported", f"gesture {name} is not verified on hardware profile {self.hardware_profile}")
+        gate = self.arbiter.check_motion(now)
+        if gate:
+            return gate
+        if self.player.active:
+            # ADR-0015 §2.4：一次只做一個。協定的 reason 還沒有 busy，先用 invalid＋detail（見 protocol/proposals）
+            return Decision(False, "invalid", f"busy: gesture {self.player.gesture.id} in progress")
+        self.player.start(g, rid, now)
+        self._end_tracking()
+        return Decision(True, applied={"name": name, "duration_s": round(g.duration_s, 3)})
+
+    def _do_express(self, params, ttl_ms, now, rid):
+        if self.eyes is None:
+            return Decision(False, "unsupported", "eyes: no panel or renderer")
+        name = params["expression"]
+        if not self.eyes.known(name):
+            return Decision(False, "unknown_name", f"expression {name}")
+        if not self.eyes.can_request(name):
+            return Decision(False, "unsupported", f"expression {name} is local-only (reflects real duck state)")
+        self.eyes.express(name, params.get("duration_s"))
+        return Decision(True, applied=dict(params))
+
+    def _do_antennas(self, params, ttl_ms, now, rid):
+        return Decision(False, "unsupported", "antennas: servos not installed")
+
+    def _do_sound(self, params, ttl_ms, now, rid):
+        return Decision(False, "unsupported", "sound: audio is not wired into duckd yet")
+
+    def _do_presence(self, params, ttl_ms, now, rid):
+        if not self.arbiter.lease_ok:
+            return Decision(False, "link_degraded", "no heartbeat lease")
+        self._local_wake_until = None  # Nous 接手了對話狀態
+        if "speech_level" in params:
+            self.speech_level_seen += 1
+        self.presence_log.append({"t": round(now, 2), "state": params["state"], **({"speech_level": params["speech_level"]} if "speech_level" in params else {})})
+        self._set_presence(params["state"], params.get("speech_level"), now)
+        applied = {"state": self.presence.state}
+        if "speech_level" in params:
+            applied["speech_level"] = params["speech_level"]
+        return Decision(True, applied=applied)
+
+    def _set_presence(self, state: str, speech_level: float | None, now: float) -> None:
+        changed = state != self.presence.state
+        self.presence.set(state, speech_level, now)
+        if changed:
+            self.presence_motion = True
+            self._state_dirty = True
+            if self.eyes is not None:
+                self.eyes.clear_express()
+        self._sync_eyes(now)
+
+    def _do_track(self, params, ttl_ms, now, rid):
+        target = params["target"]
+        if target == "none":
+            self._end_tracking()
+            return Decision(True, applied={"target": "none"})
+        if target == "sound" and not self.features["track_sound"]:
+            return Decision(False, "unsupported", "tracking_sound: disabled in duck settings")
+        busy = self._busy_head()
+        if busy:
+            return busy
+        if not self.arbiter.head_enabled:
+            return Decision(False, "unsupported", "head is not engaged")
+        src = self.percept.source(target, 5.0) if self.percept else None
+        if src is None or not src.ok:
+            return Decision(False, "unsupported", f"tracking_{target}: no perception source is feeding duckd")
+        gate = self.arbiter.check_motion(now)
+        if gate:
+            return gate
+        self._cancel_gesture("interrupted")
+        self.tracking = target
+        self._track_until = now + float(params.get("timeout_s", 600.0))
+        self._track_acquired = False
+        self._track_seen = now
+        self.presence_motion = False  # 追蹤期間 presence 不搶頭；presence 狀態改變會再打開
+        if target == "sound":
+            # 實際可用範圍要看接手後的視窗（例如 ±15°），不是只看靜態上限
+            lo, hi = self.arbiter.head_bounds("head_yaw")
+            self.sound.cfg = replace(self.sound.cfg, yaw_limit=max(0.0, min(self._sound_yaw_limit, -lo, hi)))
+            self.sound.reset(now, self.arbiter.head_cmd.get("head_yaw", 0.0))
+        wants_body = bool(params.get("body", False))
+        # 轉身需要走路；走路還不支援，所以只動頭並回報被改掉
+        return Decision(True, applied={"target": target, "body": False}, clamped=wants_body)
+
+    def _do_cancel_mission(self, params, ttl_ms, now, rid):
+        return Decision(False, "no_mission")
+
+    def _do_mission_status(self, params, ttl_ms, now, rid):
+        return Decision(False, "no_mission")
+
+    def _mission_unsupported(self, params, ttl_ms, now, rid):
+        return Decision(False, "unsupported", "navigation is not integrated into duckd yet")
+
+    _do_where = _do_places = _do_go_to = _do_find_person = _mission_unsupported
+    _do_return_home = _do_follow_me = _do_wait_here = _mission_unsupported
+
+    # ================================================================ 本機入口（不在 duck-link 上）
+    def engage(self, now: float) -> dict[str, float]:
+        """接手身體（開匯流排、頭部出力）。失敗丟 EngageError。"""
+        with self.lock:
+            if self.arbiter.estop_reason:
+                raise EngageError(f"緊急停止鎖定中：{self.arbiter.estop_reason}")
+            actual = self.body.engage()
+            self.arbiter.enable_head(actual)
+            self._home = dict(actual)
+            self.reading = self.body.read(now)
+            self._event("capability_changed", data={"capability": "head", "status": self.capabilities()["head"]["status"]})
+            self._state_dirty = True
+            return actual
+
+    # ================================================================ 腿與姿勢（本機；不在 duck-link 上）
+    def _posture_log(self, now: float, kind: str, **fields) -> None:
+        entry = {"t": round(now, 3), "event": kind, **fields}
+        self.posture_events.append(entry)
+        log.info("posture %s %s", kind, fields)
+
+    def engage_legs(self, now: float) -> dict:
+        """接手腿（`--legs` 模式）。失敗丟 EngageError。"""
+        with self.lock:
+            if self.posture is None:
+                raise EngageError("這個 duckd 沒有用 --legs 啟動，不能接手腿")
+            if self.arbiter.estop_reason:
+                raise EngageError(f"緊急停止鎖定中：{self.arbiter.estop_reason}")
+            actual = self.body.engage_legs()
+            state = self.posture.attach(actual)
+            self.reading = self.body.read(now)
+            self._posture_log(now, "legs_engaged", posture=state)
+            return {"legs_rad": actual, "posture": self.posture.snapshot()}
+
+    def posture_command(self, target: str, duration_s: float | None, now: float) -> dict:
+        """開始蹲低（crouch）或起立（stand）。回傳 {ok, ...}；拒絕時 ok=False 並附原因。"""
+        with self.lock:
+            p, r, a = self.posture, self.reading, self.arbiter
+            if p is None:
+                return {"ok": False, "reason": "unsupported", "error": "duckd was not started with --legs"}
+            if not r.legs_engaged or r.legs is None:
+                return {"ok": False, "reason": "unsupported", "error": "legs are not engaged (duckd-ctl engage-legs)"}
+            if a.estop_reason:
+                return {"ok": False, "reason": "estop_latched", "error": a.estop_reason}
+            if a.fallen:
+                return {"ok": False, "reason": "fallen", "error": "duck is marked fallen"}
+            if not r.legs_torque:
+                return {"ok": False, "reason": "hardware_fault", "error": "not all leg servos have torque"}
+            # 低電壓、過熱警告等 block：不開始新動作；但收手後停在半路時，允許慢慢回站姿（ADR-0020 §2.2）
+            if r.block and not (target == "stand" and p.state == "holding_partial"):
+                return {"ok": False, "reason": r.block[0], "error": r.block[1]}
+            err = p.start(target, r.legs, duration_s)
+            if err:
+                return {"ok": False, "reason": "invalid", "error": err, "posture": p.snapshot()}
+            self._posture_log(now, "start", target=target, recovering=p.recovering)
+            return {"ok": True, "posture": p.snapshot()}
+
+    def posture_stop(self, now: float, why: str = "stop") -> dict:
+        with self.lock:
+            if self.posture is None:
+                return {"ok": False, "error": "duckd was not started with --legs"}
+            was = self.posture.state
+            state = self.posture.hold()
+            if was == "moving":
+                self._posture_log(now, "aborted", reason=why, posture=state)
+            return {"ok": True, "posture": self.posture.snapshot()}
+
+    def posture_status(self) -> dict | None:
+        if self.posture is None:
+            return None
+        return {**self.posture.snapshot(), "legs_engaged": self.reading.legs_engaged, "events": list(self.posture_events)[-10:]}
+
+    def _posture_step(self, now: float, dt: float, r: BodyReading) -> dict[str, float] | None:
+        p = self.posture
+        if p is None:
+            return None
+        if not r.legs_engaged:
+            if p.state != "unknown":
+                p.detach()
+            return None
+        if p.state == "moving":
+            why = None
+            if self.arbiter.estop_reason or r.estop:
+                why = "estop"
+            elif r.block and not p.recovering:  # 回站姿的那一段不因 block 再停
+                why = r.block[0]
+            elif not r.legs_torque:
+                why = "hardware_fault"
+            if why:
+                self.posture_stop(now, why)
+        was = p.state
+        target = p.step(dt, r.legs, now)
+        if was == "moving" and p.state != "moving":
+            if p.last_fault is not None:
+                self._posture_log(now, "aborted", reason=p.last_fault.code, detail=p.last_fault.detail, posture=p.state)
+            else:
+                self._posture_log(now, "done", posture=p.state)
+        return target
+
+    def begin_release(self, now: float) -> bool:
+        """開始釋放：頭先以限速回到接手時的位置，到位（或逾時）後恢復扭力狀態、放開匯流排。"""
+        with self.lock:
+            if self.posture is not None:
+                self.posture_stop(now, "release")
+            if not self.reading.engaged and not getattr(self.body, "engaged", False):
+                return False
+            self._cancel_gesture("interrupted")
+            self._end_tracking()
+            self.presence_motion = False
+            self._releasing_until = now + RELEASE_TIMEOUT_S
+            if self._home:
+                self.arbiter.local_head_goal(self._home)
+            return True
+
+    def _finish_release(self, now: float) -> None:
+        self._releasing_until = None
+        try:
+            self.body.release()
+        finally:
+            self.arbiter.disable_head()
+            self.reading = self.body.read(now)
+            self._event("capability_changed", data={"capability": "head", "status": "unsupported"})
+            self._state_dirty = True
+
+    @property
+    def engaged(self) -> bool:
+        return self.reading.engaged
+
+    def local_estop(self, reason: str, now: float) -> None:
+        with self.lock:
+            self.arbiter.estop(reason, now)
+            if self.posture is not None:
+                self.posture_stop(now, "estop")
+            self._cancel_gesture("estop")
+            self._end_tracking()
+            if hasattr(self.body, "estop"):
+                self.body.estop(reason)
+
+    def local_clear_estop(self) -> bool:
+        with self.lock:
+            if hasattr(self.body, "reset_estop"):
+                self.body.reset_estop()
+            return self.arbiter.clear_estop_local()
+
+    # ================================================================ 鴨子設定（本機；不在 duck-link 上）
+    def apply_settings(self, values: dict) -> dict:
+        """套用鴨子設定（ADR-0019）裡可以即時生效的項目，回傳實際在用的值（key 同設定的 key）。
+
+        值的範圍由 `duck_settings.schema` 檢查過；這裡只認得的 key 才用，其他忽略。安全上限不從這裡來。
+        """
+        with self.lock:
+            for name in self.features:
+                v = values.get(f"features.{name}")
+                if isinstance(v, bool):
+                    self.features[name] = v
+            amp = values.get("head.presence_amplitude")
+            if isinstance(amp, (int, float)) and not isinstance(amp, bool):
+                self.presence_amplitude = min(1.0, max(0.0, float(amp)))
+            cfg = self.sound.cfg
+            num = lambda key, cur: float(values[key]) if isinstance(values.get(key), (int, float)) and not isinstance(values.get(key), bool) else cur  # noqa: E731
+            self.sound.cfg = replace(
+                cfg,
+                deadzone=math.radians(num("hearing.deadzone_deg", math.degrees(cfg.deadzone))),
+                settle_s=num("hearing.settle_s", cfg.settle_s),
+                recenter_s=num("hearing.recenter_s", cfg.recenter_s),
+                min_confidence=num("hearing.min_confidence", cfg.min_confidence),
+            )
+            if self.eyes is not None:
+                b, fps = values.get("eyes.brightness"), values.get("eyes.fps")
+                if isinstance(b, (int, float)) and not isinstance(b, bool):
+                    self.eyes.set_brightness(float(b))
+                if isinstance(fps, (int, float)) and not isinstance(fps, bool):
+                    self.eyes.set_fps(float(fps))
+            for state in self.expression_map:
+                name = values.get(f"eyes.presence.{state}")
+                if isinstance(name, str) and (self.eyes is None or self.eyes.known(name)):
+                    self.expression_map[state] = name
+            if not self.features["track_sound"] and self.tracking == "sound":
+                self._event("tracking_lost", reason="disabled", data={"target": "sound"})
+                self.tracking = "none"
+            if not self.features["gestures"]:
+                self._cancel_gesture("interrupted")
+            self._state_dirty = True
+            return self.settings_applied()
+
+    def settings_applied(self) -> dict:
+        cfg = self.sound.cfg
+        out = {f"features.{k}": v for k, v in self.features.items()}
+        out.update({
+            "head.presence_amplitude": self.presence_amplitude,
+            "hearing.deadzone_deg": round(math.degrees(cfg.deadzone), 6),
+            "hearing.settle_s": cfg.settle_s,
+            "hearing.recenter_s": cfg.recenter_s,
+            "hearing.min_confidence": cfg.min_confidence,
+        })
+        out.update({f"eyes.presence.{k}": v for k, v in self.expression_map.items()})
+        if self.eyes is not None:  # 沒有眼睛渲染時不回報：設定頁就不會說「已生效」
+            out["eyes.brightness"] = self.eyes.brightness
+            out["eyes.fps"] = int(round(self.eyes.fps))
+        return out
+
+    def settings_inactive(self) -> dict[str, str]:
+        """設定讀到了、但現在不會有效果的項目與原因（設定頁顯示用；誠實規則：不要讓「已生效」誤導）。"""
+        out: dict[str, str] = {}
+        r = self.reading
+        head_keys = ("presence_head_motion", "speaking_bob", "gestures", "track_sound")
+        if not r.engaged:
+            if self.features["head_auto_engage"]:
+                why = "頭部現在沒有出力：開著「對話時讓頭出力」，對話開始時才會接手"
+                if self.auto_engage["state"] == "blocked":
+                    why = f"頭部沒有出力：自動接手失敗（{self.auto_engage['reason']}）"[:180]
+            else:
+                why = "頭部沒有出力：duckd 沒有接手頭部（「對話時讓頭出力」關著），這些現在不會動"
+            for k in head_keys:
+                if self.features[k]:
+                    out[f"features.{k}"] = why
+        if self.features["speaking_bob"] and "features.speaking_bob" not in out and self.speech_level_seen == 0:
+            out["features.speaking_bob"] = "還沒收到說話音量（speech_level）：Nous 目前沒有送，說話時頭不會點"
+        if self.features["track_sound"] and "features.track_sound" not in out:
+            src = self.percept.source("sound", 5.0) if self.percept else None
+            if src is None or not src.ok:
+                out["features.track_sound"] = "聽聲轉頭的來源（duck-doa）沒有在跑"
+        return out
+
+    def _auto_engage_step(self, now: float, r: BodyReading) -> None:
+        """「對話時讓頭出力」：對話開始（presence 進入 wake／listening／thinking／speaking）時接手頭部，
+        對話結束 AUTO_RELEASE_IDLE_S 秒後放開。只接手頭部（和本機 engage 一樣），腿的規則不變。"""
+        st = self.auto_engage
+        engaged = r.engaged or getattr(self.body, "engaged", False)
+        if not self.features["head_auto_engage"]:
+            if self._auto_engaged and engaged and self._releasing_until is None:
+                self.begin_release(now)  # 開關被關掉：自動接手的頭放開（本機 engage 的不動）
+                st["releases"] += 1
+            self._auto_engaged = False
+            st.update(state="off", reason="")
+            return
+        active = self.presence.state in CONVERSATION_STATES
+        if not engaged:
+            self._auto_engaged = False
+            self._auto_idle_since = None
+            if not active:
+                if st["state"] != "blocked" or now >= self._auto_next_try:
+                    st.update(state="waiting", reason="")
+                return
+            if now < self._auto_next_try or self._releasing_until is not None:
+                return
+            why = None
+            if self.arbiter.estop_reason:
+                why = f"estop: {self.arbiter.estop_reason}"
+            elif self.arbiter.fallen:
+                why = "fallen"
+            if why is None:
+                try:
+                    self.engage(now)
+                except EngageError as exc:
+                    why = str(exc)
+            if why:
+                self._auto_next_try = now + AUTO_RETRY_S
+                st["failures"] += 1
+                st.update(state="blocked", reason=why[:160])
+                log.warning("對話時讓頭出力：接手失敗（%s），%d 秒後再試", why, AUTO_RETRY_S)
+                return
+            self._auto_engaged = True
+            st["engages"] += 1
+            st.update(state="engaged", reason="")
+            log.info("對話時讓頭出力：已接手頭部（presence=%s）", self.presence.state)
+            return
+        if not self._auto_engaged:
+            st.update(state="manual", reason="")
+            return
+        if r.block and self._releasing_until is None:  # 低電壓、過熱等：放開，過一陣子再試
+            self.begin_release(now)
+            st["releases"] += 1
+            self._auto_next_try = now + AUTO_RETRY_S
+            st.update(state="blocked", reason=f"{r.block[0]}: {r.block[1]}"[:160])
+            return
+        if active:
+            self._auto_idle_since = None
+            st.update(state="engaged", reason="")
+            return
+        if self._auto_idle_since is None:
+            self._auto_idle_since = now
+        if (now - self._auto_idle_since >= AUTO_RELEASE_IDLE_S and self._releasing_until is None
+                and not r.legs_engaged):  # 腿接手中（--legs）不自動放：那是有人在旁邊的試跑
+            self.begin_release(now)
+            st["releases"] += 1
+            st.update(state="releasing", reason="idle")
+            log.info("對話時讓頭出力：對話結束 %d 秒，放開頭部", AUTO_RELEASE_IDLE_S)
+
+    # ================================================================ 每圈
+    def _cancel_gesture(self, reason: str) -> None:
+        if self.player.active:
+            name, rid, clamped = self.player.finish()
+            self._event("gesture_done", request_id=rid, reason=reason, data={"name": name, "completed": False, "clamped": clamped})
+
+    def _end_tracking(self, lost: bool = False) -> None:
+        if self.tracking != "none":
+            if lost:
+                self._event("tracking_lost", data={"target": self.tracking})
+            self.tracking = "none"
+
+    def _sync_eyes(self, now: float) -> None:
+        if self.eyes is None:
+            return
+        self.eyes.set_base(self.expression_map[self.presence.state], camera_streaming=False)
+        self.eyes.set_device(
+            camera_streaming=False,  # 沒有鏡頭：真實狀態就是沒在串流
+            conversation_active=self.arbiter.lease_ok and self.presence.state in ("wake", "listening", "thinking", "speaking"),
+            needs_help=bool(self.arbiter.estop_reason or self.arbiter.fallen),
+        )
+        level = self.presence.level(now)
+        self.eyes.set_inputs(level if self.presence.state == "speaking" else None, None)
+
+    def _track_step(self, now: float) -> dict[str, float] | None:
+        if now >= self._track_until:
+            self._end_tracking()
+            return None
+        if self.tracking == "sound":
+            return self._track_sound(now)
+        obs = self.percept.get(self.tracking, TRACK_FRESH_S) if self.percept else None
+        if obs is None:
+            if now - self._track_seen > TRACK_LOST_S:
+                self._end_tracking(lost=True)
+            return None
+        if obs.received <= self._track_seen and self._track_acquired:
+            return None  # 同一筆觀測只用一次
+        self._track_seen = obs.received
+        if not self._track_acquired:
+            self._track_acquired = True
+            self._event("tracking_acquired", data={"target": self.tracking, "mock": obs.mock})
+        head = self.reading.head or self.arbiter.head_cmd
+        # face：方位相對鏡頭光軸，在目前頭部角度上修正
+        return {
+            "head_yaw": head["head_yaw"] + TRACK_GAIN * obs.yaw,
+            "head_pitch": head["head_pitch"] + TRACK_GAIN * obs.pitch,
+        }
+
+    def _track_sound(self, now: float) -> dict[str, float] | None:
+        """聽聲轉頭：安靜是正常的，不算追丟；來源整個不見（麥克風拔掉、程式停了）才算。"""
+        src = self.percept.source("sound", 5.0) if self.percept else None
+        if src is None or not src.ok:
+            self._end_tracking(lost=True)
+            return None
+        obs = self.percept.get("sound", TRACK_FRESH_S)
+        moving = not self.arbiter.head_settled(tol=0.002)
+        if obs is not None and obs.frame == "head":
+            # 麥克風裝在頭上：方位相對頭部，加上目前的頭部 yaw 才是相對身體。
+            # 頭在動時的觀測反正會被丟掉，所以這裡用的 yaw 是靜止時的回讀。
+            head = self.reading.head or self.arbiter.head_cmd
+            body_yaw = (obs.yaw + head["head_yaw"] + math.pi) % (2 * math.pi) - math.pi
+            obs = replace(obs, yaw=body_yaw)
+        yaw, what = self.sound.update(obs, now, moving)
+        if what == "turn":
+            # 協定的 state 沒有欄位放「轉到極限」，先用事件帶（見 protocol/proposals）
+            self._event("tracking_acquired", data={
+                "target": "sound", "mock": bool(obs.mock), "bearing_rad": round(self.sound.bearing, 3),
+                "head_yaw_rad": round(yaw, 3), "at_limit": self.sound.at_limit,
+            })
+            self._state_dirty = True
+        elif what == "recenter":
+            self._event("tracking_lost", reason="quiet", data={"target": "sound", "recentered": True})
+        return {"head_yaw": yaw, "head_pitch": 0.0, "head_roll": 0.0, "neck_pitch": 0.0}
+
+    def _follow_voice(self, now: float) -> None:
+        """對話中轉向說話的人（ADR-0014 補充 §E）：更新 presence 的 `face_yaw`，頭部小動作照樣疊在上面。
+
+        - 只在 `listening`（對方在講話）時採用新方向；`thinking`／`speaking` 維持面向，因為那時聽到的
+          是鴨子自己的喇叭或頭在晃的舵機聲。對話一結束 `face_yaw` 就清掉（PresenceState.set）。
+        - 頭在動或剛停下 `settle_s` 內的方位一律丟掉（SoundTracker）。
+        - 安靜不回正：對方停下來想事情時，頭還是朝著他。
+        """
+        st = self.presence.state
+        fs = self.voice_follow
+        if st not in CONVERSATION_STATES or not self.features["track_sound"] or not self.features["presence_head_motion"]:
+            self._follow_active = fs["active"] = False
+            return
+        src = self.percept.source("sound", 5.0) if self.percept else None
+        if src is None or not src.ok:
+            fs["active"] = False
+            return
+        if not self._follow_active:
+            self._follow_active = fs["active"] = True
+            lo, hi = self.arbiter.head_bounds("head_yaw")
+            self.sound.cfg = replace(self.sound.cfg, yaw_limit=max(0.0, min(self._sound_yaw_limit, -lo, hi)))
+            self.sound.reset(now, self.presence.face_yaw)
+            self.sound.ignored_self_noise = 0
+        if st != "listening":
+            return
+        obs = self.percept.get("sound", TRACK_FRESH_S)
+        if obs is not None and obs.frame == "head":
+            head = self.reading.head or self.arbiter.head_cmd
+            obs = replace(obs, yaw=(obs.yaw + head["head_yaw"] + math.pi) % (2 * math.pi) - math.pi)
+        yaw, what = self.sound.update(obs, now, not self.arbiter.head_settled(tol=0.002))
+        fs["ignored_self_noise"] = self.sound.ignored_self_noise
+        if what == "turn":
+            self.presence.face_yaw = yaw
+            fs["turns"] += 1
+            fs["last_bearing_deg"] = round(math.degrees(self.sound.bearing), 1)
+            fs["face_yaw_deg"] = round(math.degrees(yaw), 1)
+            fs["at_limit"] = self.sound.at_limit
+            log.info("轉向說話的人：方位 %.0f°，頭 %.0f°%s", fs["last_bearing_deg"], fs["face_yaw_deg"],
+                     "（到極限）" if fs["at_limit"] else "")
+        # what == "recenter"：對話中不回正，忽略
+
+    def _sound_bearing(self, max_age_s: float) -> tuple[float, str, bool] | None:
+        """最新的聲音方位：（rad、座標 "body"｜"head"、是不是合成的）。沒有夠新的就 None。
+
+        麥克風在頭上、又不知道頭在哪（沒接手）時，只能照實回報相對頭部的方位。
+        """
+        obs = self.percept.get("sound", max_age_s) if self.percept else None
+        if obs is None:
+            return None
+        if obs.frame != "head":
+            return obs.yaw, "body", obs.mock
+        head = self.reading.head or (self.arbiter.head_cmd if self.arbiter.head_enabled else None)
+        if not head:
+            return obs.yaw, "head", obs.mock
+        return (obs.yaw + head["head_yaw"] + math.pi) % (2 * math.pi) - math.pi, "body", obs.mock
+
+    def _wake_step(self, now: float) -> None:
+        """喚醒服務偵測到喚醒詞 → duck-link 的 `wake_word` 事件，加上本機的反應（presence: wake）。
+
+        連不上 Nous 時不轉送、也不補送：晚到的喚醒會讓 Nous 在沒有人叫的時候開始對話。
+        """
+        take = getattr(self.percept, "take_wakes", None)  # 感知來源是鴨子型別；測試用的假來源可以沒有
+        for w in take() if take else ():
+            self.wake_stats["received"] += 1
+            if now - w.received > WAKE_FRESH_S:
+                self.wake_stats["dropped_stale"] += 1
+                continue
+            if not (self.connected and self.arbiter.lease_ok):
+                self.wake_stats["dropped_no_link"] += 1
+                log.warning("喚醒詞 %s：連不上 Nous，沒有轉送", w.keyword_id)
+                continue
+            data: dict = {"keyword_id": w.keyword_id, "doa_deg": None, "mock": w.mock}
+            face_yaw = None
+            if w.doa_deg is not None:
+                data.update(doa_deg=round(w.doa_deg, 1), doa_frame="body", doa_source="wake_service")
+                face_yaw = math.radians(w.doa_deg)
+            else:
+                bearing = self._sound_bearing(WAKE_BEARING_FRESH_S)
+                if bearing is not None:
+                    yaw, frame, mock = bearing
+                    data.update(doa_deg=round(math.degrees(yaw), 1), doa_frame=frame, doa_source="duck_doa")
+                    if mock:
+                        data["doa_mock"] = True
+                    if frame == "body":
+                        face_yaw = yaw
+            self._event("wake_word", data=data)
+            self.wake_stats["forwarded"] += 1
+            if self.presence.state in ("idle", "sleeping", "error"):
+                # 本機先反應（真的聽到喚醒詞了）；之後的 listening／thinking… 由 Nous 的 presence 接手
+                self._set_presence("wake", None, now)
+                self._local_wake_until = now + WAKE_LOCAL_HOLD_S
+                if face_yaw is not None and self.features["track_sound"]:
+                    lim = self._sound_yaw_limit
+                    self.presence.face_yaw = max(-lim, min(lim, face_yaw))
+        if self._local_wake_until is not None and now >= self._local_wake_until:
+            self._local_wake_until = None
+            if self.presence.state == "wake":  # Nous 沒有接手（例如 NOUS_DUCK 關著）：回到 idle
+                self._set_presence("idle", None, now)
+
+    def tick(self, now: float) -> list[dict]:
+        with self.lock:
+            dt = 0.02 if self._last_tick is None else min(max(now - self._last_tick, 0.0), 0.1)
+            self._last_tick = now
+            a = self.arbiter
+            self.reading = r = self.body.read(now)
+            if r.estop and not a.estop_reason:
+                a.estop(r.estop, now)
+                self._cancel_gesture("estop")
+                self._end_tracking()
+            a.set_block(*(r.block or (None, "")))
+            self._wake_step(now)
+            self._auto_engage_step(now, r)
+            r = self.reading  # 接手或放開後重讀過
+
+            if r.engaged and a.head_enabled:
+                if self._releasing_until is not None:
+                    # 沒出力就回不去：不等了，直接釋放
+                    done = not r.head_torque or (
+                        a.head_settled()
+                        and (r.head is None or self._home is None or all(abs(r.head[n] - self._home[n]) < 0.03 for n in HEAD_JOINTS))
+                    )
+                    if done or now >= self._releasing_until or a.estop_reason:
+                        self._finish_release(now)
+                elif self.player.active:
+                    targets, finished = self.player.sample(now)
+                    full = {n: targets.get(n, 0.0) for n in HEAD_JOINTS}
+                    ok, clamped = a.stream_head(full, now)
+                    self.player.clamped |= clamped
+                    if not ok:
+                        self._cancel_gesture("interrupted" if a.lease_ok else "link_lost")
+                    elif finished and (a.head_settled() or now - self.player.t0 > self.player.gesture.duration_s + 2.0):
+                        name, rid, was_clamped = self.player.finish()
+                        self._event("gesture_done", request_id=rid, data={"name": name, "completed": True, "clamped": was_clamped})
+                elif self.tracking != "none":
+                    # 聽聲轉頭只在對話中動（電視開著時才不會被帶走；2026-11-26 實機紀錄）。對話外頭停在原地
+                    if self.tracking == "sound" and self.presence.state not in CONVERSATION_STATES:
+                        self.tracking_paused = True
+                    else:
+                        self.tracking_paused = False
+                        targets = self._track_step(now)
+                        if targets:
+                            a.stream_head(targets, now)
+                elif self.presence_motion:  # look 會把它關掉；presence 狀態改變才再打開
+                    self._follow_voice(now)
+                    a.stream_head(head_target(
+                        self.presence, now, amplitude=self.presence_amplitude,
+                        motion=self.features["presence_head_motion"], speaking_bob=self.features["speaking_bob"],
+                    ), now)
+
+            out = a.update(now, dt)
+            for name, fields in out.events:
+                if name == "link_lost":
+                    self._cancel_gesture("link_lost")
+                    self._end_tracking()
+                    self.presence.set("idle", None, now)
+                    self.presence_motion = False
+                    self._local_wake_until = None
+                self._event(name, **fields)
+                self._state_dirty = True
+            legs = self._posture_step(now, dt, r)
+            if legs is not None:
+                self.body.step(out.head, out.velocity, now, legs=legs)
+            else:
+                self.body.step(out.head, out.velocity, now)
+            if self._latency_from is not None and out.head and self._prev_head_out and out.head != self._prev_head_out:
+                self.motion_latency_ms.append(round((now - self._latency_from) * 1000.0, 1))
+                self._latency_from = None
+            self._prev_head_out = out.head
+            self._sync_eyes(now)
+            if self.voice is not None:
+                self.voice.presence(self.presence.state, now)
+
+            self._hz_n += 1
+            if self._hz_t0 is None:
+                self._hz_t0 = now
+            elif now - self._hz_t0 >= 1.0:
+                self.loop_hz = self._hz_n / (now - self._hz_t0)
+                self._hz_t0, self._hz_n = now, 0
+
+            if self.connected and (self._state_dirty or now - self._last_state >= STATE_PERIOD_S):
+                self._last_state, self._state_dirty = now, False
+                self._out.append(self.protocol.make("state", **self.state_fields()))
+            return self._flush()
+
+
+def _cpu_temp() -> float | None:
+    try:
+        return round(int(Path("/sys/class/thermal/thermal_zone0/temp").read_text()) / 1000.0, 1)
+    except (OSError, ValueError):
+        return None

@@ -8,3 +8,17 @@ __pycache__/
 
 # 上游 .gitignore 忽略所有 *.txt；nous_duck 底下的文字檔（例如 requirements.txt）要進版控
 !*.txt
+
+# D 線（感知與音訊）：下載的第三方模型、venv、量測暫存不進版控
+robot/perception/models/
+robot/audio/models/
+robot/audio/build/
+robot/perception/build/
+# 模擬與導航的本機產出（軌跡 CSV、截圖、示範輸出）
+uv.lock
+walk_sim_out/
+nav_demo_out/
+# 鴨子設定頁：無頭瀏覽器檢查的截圖輸出
+robot/settings/dist/
+# H 線：Mac 選單列 App 的建置輸出
+tools/mac_duck_menubar/build/
