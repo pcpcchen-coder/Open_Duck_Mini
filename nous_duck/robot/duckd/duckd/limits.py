@@ -59,8 +59,11 @@ HEAD_YAW_MAX = math.radians(45.0)
 #: 第一次（21:4x）讀到 neck_pitch −63.5°、head_pitch −0.2°；照這個放下去再放鬆，頭會往前點到 −33.5°。
 #: 使用者再調一次（「現在這樣很穩」），21:5x 唯讀讀到（原始角度減 duck_config 的偏移）：
 #: neck_pitch −66.2°、head_pitch −16.9°、head_yaw 8.3°、head_roll −0.5°。左右與側傾不受重力影響，休息姿勢用 0。
+#: 照這個（各軸同步）放下去再放鬆，有一次停在 −17.3°、有一次往前點到 −32.7°：−17° 靠不住。
+#: 頭沒出力時自然停的位置量了三次：−35.9°（20:54）、−33.5°（21:47）、−32.7°（21:53），所以 head_pitch 用 −33°
+#: （使用者看過這個位置：線沒拉到、螢幕亮、頭穩，「沒問題，改 −33°」）。
 #: 比一般的頭部範圍（neck_pitch 下限 −18°，robot.xml −20°）低很多：只有「放到休息姿勢」可以超出，見 rest_range。
-REST_POSE_DEFAULT: dict[str, float] = {"neck_pitch": math.radians(-66.2), "head_pitch": math.radians(-16.9),
+REST_POSE_DEFAULT: dict[str, float] = {"neck_pitch": math.radians(-66.2), "head_pitch": math.radians(-33.0),
                                        "head_yaw": 0.0, "head_roll": 0.0}
 #: 放到休息姿勢時允許的脖子下限（實機休息位置再多約 2°）。其他軸照一般範圍。
 REST_NECK_MIN = math.radians(-68.0)
