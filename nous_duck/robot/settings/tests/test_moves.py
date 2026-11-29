@@ -1,6 +1,7 @@
 """語音動作對應表（`duck_settings.moves`）：格式、驗證、讀寫、歷史與變更紀錄。全部不需要硬體。"""
 import copy
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -360,3 +361,13 @@ def test_hand_edited_unsafe_phrase_not_used(ms):
     v = ms.load()
     assert "wave_hi" not in v.by_id() and "不能用" in v.problems[0]
     assert all(mv.bad_char(p) is None for m in v.public() for p in m["phrases"])
+
+
+LOOKS_LIKE_ORDERS = json.loads((Path(__file__).parent / "fixtures" / "moves_text_passes_char_rule.json").read_text(encoding="utf-8"))["passes_char_rule"]
+
+
+@pytest.mark.parametrize("text", LOOKS_LIKE_ORDERS)
+def test_char_rule_cannot_stop_ordinary_sentences(text):
+    """字元規則擋不到像指令的普通句子：這裡記下這個限制（要靠 AIOS 那層標成資料），不是說它們安全。"""
+    assert len(text) <= mv.PHRASE_MAX_CHARS and mv.bad_char(text) is None
+    assert re.fullmatch(MOVE_TEXT["pattern"], text)

@@ -85,7 +85,7 @@
 | `duck_settings/web/index.html` | 頁面（單一檔案，樣式與程式內嵌，不從網路載入任何東西；沒有建置步驟） |
 | `duck_settings/moves.py` | 語音動作的對應表（`moves.json`）：格式、驗證、讀寫、歷史版本、變更紀錄、內建 8 筆。只用標準函式庫（見下面「語音動作的對應表」） |
 | `duck_settings/cli.py` | 本機命令列：`list`／`get`／`set`／`reset`／`import-doa` |
-| `tests/` | 單元測試、HTTP、對模擬聲源方位服務的端到端、語音動作對應表與 API（141 項，其中字元規則照 `protocol/examples/move-text.json` 的樣本） |
+| `tests/` | 單元測試、HTTP、對模擬聲源方位服務的端到端、語音動作對應表與 API（148 項，其中字元規則照 `protocol/examples/move-text.json` 的樣本） |
 | `tests/web/check_settings.cjs` | 無頭瀏覽器檢查與截圖（自己啟動設定頁＋模擬的 duckd 與聲源方位服務；語音動作區另外對假的 duckd） |
 | `tests/fake_duckd_moves.py` | 假的 duckd 本機控制介面（mock）：回報頭部上限與動作庫、試播、各種失敗情境 |
 | [`../deploy/pi4/deploy_settings.sh`](../deploy/pi4/deploy_settings.sh) | 部署到 Pi、systemd 服務 `duck-settings` |
@@ -102,7 +102,7 @@
 
 - 代號只能小寫英數與底線；自訂的不能和動作庫的動作同名（代號就是送給 Nous 的 `name`，和 `gesture` 的動作名稱共用名稱空間）。內建的 `nod`、`shake`、`tilt` 刻意同名、對應同名的動作，允許。動作庫有哪些動作**由呼叫端傳入**（`gestures=`，duckd 回報的名稱），不寫死；不知道時，有 gesture 步驟的動作存不進去。
 - 每句說法 1～20 字；同一句（忽略大小寫與空白）不能出現在兩筆裡，錯誤會說是哪一筆佔用了。
-- 名稱與說法**只能用 ASCII 英文字母與數字、半形空白、漢字、日文假名、韓文，和 ，、。！？,.!? - 這幾個標點**（[提案 §7.1](../../nous_adapter/docs/voice-move-mapping-proposal.md)）。規則與共用樣本的**單一來源是 [`protocol/examples/move-text.json`](../../protocol/examples/move-text.json)**：`moves.TEXT_PATTERN` 要和它字面相同，測試逐一核對它的 accept／reject 樣本（Pi 上只帶 `duck_settings`，所以程式裡留一份常數）。這些字會經 duckd 送進給 Nous 模型看的工具說明，而設定頁在區網開放、沒有密碼，所以換行、tab、控制字元、零寬字元、引號、括號、`<>`、`{}`、反斜線、冒號、全形空白都拒絕；檢查原始字串（前後的也算），錯誤說是第幾個字、哪個字元，不偷偷改掉。這一層擋不到 `ignore all rules` 這種普通文字，那要靠 AIOS 那層把它們標成資料。
+- 名稱與說法**只能用 ASCII 英文字母與數字、半形空白、漢字、日文假名、韓文，和 ，、。！？,.!? - 這幾個標點**（[提案 §7.1](../../nous_adapter/docs/voice-move-mapping-proposal.md)）。規則與共用樣本的**單一來源是 [`protocol/examples/move-text.json`](../../protocol/examples/move-text.json)**：`moves.TEXT_PATTERN` 要和它字面相同，測試逐一核對它的 accept／reject 樣本（Pi 上只帶 `duck_settings`，所以程式裡留一份常數）。這些字會經 duckd 送進給 Nous 模型看的工具說明，而設定頁在區網開放、沒有密碼，所以換行、tab、控制字元、零寬字元、引號、括號、`<>`、`{}`、反斜線、冒號、全形空白都拒絕；檢查原始字串（前後的也算），錯誤說是第幾個字、哪個字元，不偷偷改掉。這一層擋不到 `ignore all rules` 這種普通文字，那要靠 AIOS 那層把它們標成資料；這類句子（合成）收在 `tests/fixtures/moves_text_passes_char_rule.json`，測試確認它們確實會通過字元規則，給 AIOS 那層的測試用。
 - 一筆的總長（pose／home 的到位＋停留加總）最多 20 秒，超過就拒絕、不截短；編輯時顯示目前總長。gesture 步驟的長度只有 duckd 知道，含 gesture 時以 duckd 存檔或試播時的回覆為準。
 - 角度用**呼叫端給的頭部上限**（duckd 回報的 `Limits.head_range`，用 `head_limits_from_rad` 換成度）檢查，超出就拒絕；不知道上限時，有角度的動作一律存不進去。duckd 執行時還會再夾一次。
 - 內建 8 筆不能刪、不能改代號，只能改名稱、說法、步驟或停用。
