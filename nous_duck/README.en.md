@@ -6,16 +6,16 @@ Build a full-size (100%) [Open Duck Mini v2](../README.md) and connect it to [No
 
 This directory holds all of this fork's own development. Upstream files are never modified (see the root [`CLAUDE.md`](../CLAUDE.md), Traditional Chinese only).
 
-## Current status (2026-11-19)
+## Current status (2026-11-29)
 
 | Item | Status |
 |---|---|
 | Printing | All 51 original parts printed ([progress](docs/build_log/print_status.md)) |
 | Procurement | Sourcing hardware ([checklist and suppliers](docs/build_log/README.md)) |
-| Assembly | Not started |
+| Assembly | The body is assembled far enough to stand on the floor by itself (14 servos, Pi 4, BNO055, foot switches, the microphone array on top of the head, a USB speaker); the two eye displays are wired to the Pi but not yet mounted in the head; no camera and no charging dock yet |
 | Software | The first version of the assembly viewer is usable ([download the HTML](assembly_viewer/release/duck_viewer.html)): a single HTML file that opens offline and shows 138 parts, the 14 servo IDs, and the 15 assembly steps from the upstream CAD, with exploded and X-ray views ([pipeline record](docs/validation/viewer-pipeline-2026-11-13.md), [front-end record](docs/validation/viewer-web-2026-11-15.md), Traditional Chinese only; validated by unit tests and a headless browser). The head controller for V3 "look at the person who is talking" is done and passes unit tests and a MuJoCo simulation ([record](docs/validation/look-at-sim-2026-11-16.md), Traditional Chinese only; not on hardware). The BOM and all other modules are still "Planned" |
 | Design | Mobile-companion requirement [R-001](docs/requirements/R-001-mobile-companion.md) (navigation, mobile conversation, wake-and-find, auto-docking) and ADR-0002 to 0006 (including switchable privacy settings) are drafts or partly accepted; the "follow me / wait here" requirement [R-002](docs/requirements/R-002-follow-me.md) and [ADR-0007](docs/adr/ADR-0007-follow-me-and-wait-here.md) are drafts (design only; implementation comes later); the duck's voice (Nous's voice with a voice changer) is in [ADR-0010](docs/adr/ADR-0010-duck-voice.md) (design only, Traditional Chinese only); the memory system [ADR-0011](docs/adr/ADR-0011-duck-memory.md) is accepted (reuses the Nous memory layer, and you can say "remember" next to the duck; design only, Traditional Chinese only); the low-battery return-home interaction requirement [R-003](docs/requirements/R-003-low-battery-return.md) and [ADR-0012](docs/adr/ADR-0012-low-battery-return-interaction.md) are partly accepted (return home quietly at night, return home even when the link is down, estimate charge from voltage only; design and nominal estimates only, Traditional Chinese only); [ADR-0018](docs/adr/ADR-0018-docked-interaction.md) (still talking and interacting while charging: head motion and eye expressions on the dock; Traditional Chinese only) is a draft; phases are in the [roadmap](docs/roadmap.md) (Traditional Chinese only) |
-| Hardware validation | None |
+| Hardware validation | Yes (2026-11-26 to 29): saying "Hey 鴨子" starts a conversation through the duck's own speaker, the head engages by itself during a conversation and turns towards the speaker, the two eye displays follow the conversation state, and crouching and standing up in place (on the floor, unsupported). **It cannot walk yet**; every item has only a few runs, and the level and limits of each are in the [status overview (2026-11-29, Traditional Chinese only)](docs/companion/status-2026-11-29.md) |
 
 ## Division of work
 
@@ -26,6 +26,8 @@ This directory holds all of this fork's own development. Upstream files are neve
 See the [architecture](docs/architecture.md) and [ADR-0001](docs/adr/ADR-0001-duck-role-in-nous.md) (both Traditional Chinese only).
 
 **Update 2026-11-26**: for implementation progress on the companion features (conversation, eyes, walking, vision-linked motion, navigation, docking) see [`docs/companion/steps.md`](docs/companion/steps.md), and for the design see [`docs/companion/README.md`](docs/companion/README.md) (both Traditional Chinese).
+
+**Update 2026-11-29**: what has run on the real duck since 2026-11-26, and what is still not done, is collected in [`docs/companion/status-2026-11-29.md`](docs/companion/status-2026-11-29.md) (Traditional Chinese only). The "Software" and "Design" rows above and the status column of the directory table below stop at 2026-11-26; where they disagree with the current state, that page is authoritative.
 
 ## Directories
 
