@@ -107,7 +107,7 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 
 - 服務啟動時**不碰硬體**。`engage` 才會開匯流排、讀頭部 4 顆的位置、把沒出力的開扭力（先寫目前位置，不跳）。
 - `engage` 前會檢查 `/dev/ttyACM0` 有沒有被別的程式開著（舵機控制台、上游腳本）。有就拒絕並說是誰；**不會搶**。要先在控制台頁面按「釋放硬體」。
-- `release`（或停止服務）：頭以限速回到接手時的位置，恢復接手前的扭力狀態，放開匯流排。
+- `release`（或停止服務、對話結束後的自動放開）：頭以限速回到接手時的位置，放開匯流排，**扭力保持**，頭停在原地不會垂下（ADR-0014 補充 §G，2026-11-29 起）。`--release-torque restore` 才恢復接手前的扭力狀態。緊急停止一律立刻放鬆。
 - 頭部角速度與活動範圍從[鴨子設定](../settings/README.md)讀（服務帶 `--settings-dir ~/duck/settings`；預設 30°/s、±15°，是 2026-11-25 無人看顧時的規定）。在設定頁改（`http://duck-pi4.local:8081/`，可調 5～60°/s、±5～45°；Pi 上現在是 ±45°），改完要重啟 duckd。設定讀不到（還沒跑 `deploy_settings.sh`、檔案壞掉）時 duckd 自己退回 30°/s、±15°。命令列的 `--head-speed-deg`、`--head-window-deg` 有給時以命令列為準。
 - 其他可以在設定頁即時改的：聽聲轉頭、具名動作、對話時的頭部小動作、說話點頭的開關；停穩等待、回正時間、死區、信心下限；對話小動作幅度；各 presence 狀態的表情。功能被關掉時，對應的指令回 `unsupported`（`detail` 是 `… disabled in duck settings`）。
 - 本機控制多一個 `express`（設定頁的「在鴨子上預覽」用）：顯示指定表情最多 10 秒。只在眼睛渲染有開時可用。
@@ -254,7 +254,7 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
 - 本機 `duckd-ctl engage` 的不會被自動放開。
 - 聽聲轉頭只在對話中轉，對話外頭停住（`tracking_paused`）。
 - 對話中轉向說話的人（ADR-0014 補充 §E；2026-11-29）：不用 Nous 送 `track`，鴨子「在聽」時跟著 `duck-doa` 的方向轉頭，想事情／說話時維持面向，對話結束回正。狀態看 `duckd-ctl status` 的 `voice_follow`。實機試過 ±15°、±30°、±45°：±45° 時右邊 22 次全對、左邊 8 次對 5 次；線材在 45° 會不會被拉到沒有檢查。
-- **頭部的優先順序**（ADR-0014 補充 §F；2026-11-29）：安全與 `stop` 永遠最先；其次是 Nous 的 `look`（停留到 ttl 與「到位＋3 秒」較晚者）與動作（播完為止）；最後才是對話小動作、轉向說話的人、說話點頭。停留期間 presence 照樣更新眼睛，只是不搶頭；停留結束交還。`duckd-ctl status` 的 `head_hold` 看得到。duckd 的 log 會記 `look` 的角度與動作名稱（不記對話）。本機可以用 `duckd-ctl look --head-pitch 10 --hold 3` 直接試角度（要先接手；回覆帶實際可動範圍 `bounds_deg`）。方向（2026-11-29 實機）：`head_pitch` 正＝抬頭、`neck_pitch` 正＝往後仰。**注意**：`release` 會恢復接手前的扭力；接手前沒出力時，放開後頭會往前垂下（[紀錄 §4](../../docs/validation/duckd-look-priority-2026-11-29.md)）。
+- **頭部的優先順序**（ADR-0014 補充 §F；2026-11-29）：安全與 `stop` 永遠最先；其次是 Nous 的 `look`（停留到 ttl 與「到位＋3 秒」較晚者）與動作（播完為止）；最後才是對話小動作、轉向說話的人、說話點頭。停留期間 presence 照樣更新眼睛，只是不搶頭；停留結束交還。`duckd-ctl status` 的 `head_hold` 看得到。duckd 的 log 會記 `look` 的角度與動作名稱（不記對話）。本機可以用 `duckd-ctl look --head-pitch 10 --hold 3` 直接試角度（要先接手；回覆帶實際可動範圍 `bounds_deg`）。方向（2026-11-29 實機）：`head_pitch` 正＝抬頭、`neck_pitch` 正＝往後仰。放開時頭往前垂下的問題（[紀錄 §4](../../docs/validation/duckd-look-priority-2026-11-29.md)）已改成放開時保持扭力（ADR-0014 補充 §G）。
 - `duckd-ctl status` 多了 `commands_by_action`、`presence_log`、`speech_level_seen`、`settings_inactive`；設定頁用 `settings_inactive` 顯示「已讀到，但現在不會動」。
 
 ## 原地蹲低／起立（`--legs`，開發用）

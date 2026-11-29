@@ -59,7 +59,8 @@ def build(args) -> tuple[Duckd, LinkRunner]:
     else:
         from .head_real import HeadBody
 
-        body = HeadBody.real(limits, args.serial, args.duck_config, legs=getattr(args, "legs", False))
+        body = HeadBody.real(limits, args.serial, args.duck_config, legs=getattr(args, "legs", False),
+                             restore_torque=args.release_torque == "restore")
     eyes = None
     if not args.no_eyes:
         try:
@@ -133,6 +134,11 @@ def main() -> int:
     )
     p.add_argument("--engage", action="store_true", help="啟動後直接接手硬體（預設不碰硬體，等 `duckd.ctl engage`）")
     p.add_argument("--serial", default="/dev/ttyACM0")
+    p.add_argument(
+        "--release-torque", choices=["hold", "restore"], default="hold",
+        help="放開頭部時的扭力：hold（預設）＝保持出力停在接手位置，頭不會垂下；restore＝恢復接手前的狀態（接手前沒出力就會垂下）。"
+        "緊急停止一律立刻放鬆",
+    )
     p.add_argument("--duck-config", type=Path, default=Path.home() / "duck_config.json", help="上游 duck_config.json（只讀偏移）")
     p.add_argument("--head-speed-deg", type=float, default=None, help="頭部角速度上限（°/s，最高 90）。沒給：有 --settings-dir 用設定值，否則 30")
     p.add_argument("--head-window-deg", type=float, default=None, help="每軸只能在接手位置 ± 這個角度內。沒給：有 --settings-dir 用設定值，否則不限制")
