@@ -256,6 +256,7 @@ function sectionEl(sec) {
   normal.forEach((s) => el.append(card(s)));
   if (adv.length) el.append(h("details", { open: adv.some((s) => s.key in dirty || errors[s.key]) }, h("summary", {}, "進階（" + adv.length + " 項）"), adv.map(card)));
   if (sec.id === "eyes") el.append(galleryEl());
+  if (sec.id === "calibration") el.append(restCard());
   if (sec.id === "privacy") el.append(h("div", { class: "card blocked" }, h("div", { class: "label" }, "固定規則（沒有開關）"),
     h("ul", { class: "plain" }, ["原始影像與未喚醒的音訊不寫檔、不進紀錄、不傳出家裡。", "送到 Mac 的只有特徵與結果，不送原始影像或錄音。", "鏡頭開著時一定有看得見的提示。", "隱私設定不能讓鴨子做出不安全的動作。"].map((t) => h("li", {}, t)))));
   return el;
@@ -277,6 +278,27 @@ function galleryEl() {
   return wrap;
 }
 const PREVIEW_NOTE = "，顯示 5 秒。";
+const HOLD_WORD = { active: "duckd 在控制頭部（扭力開）", parked: "停放：頭停在原位、扭力保持，duckd 在看電壓與溫度；一段時間沒有對話會自己放到休息姿勢",
+  resting: "正在慢慢放到休息姿勢", relaxed: "已放鬆（扭力關）", off: "duckd 啟動後還沒有接手過頭部（扭力維持啟動前的樣子）" };
+let restBusy = false;
+function restCard() {  // 「放到休息姿勢」：頭會動（ADR-0014 §G）
+  const d = state.duckd || {}, hw = d.hold_watch;
+  const can = d.reachable && hw && !restBusy;
+  const why = !d.reachable ? "duckd 沒在跑，不能用。" : !hw ? "執行中的 duckd 沒有這個功能（舊版）。" : "";
+  const now = hw ? (HOLD_WORD[hw.state] || hw.state) + (hw.state === "relaxed" && hw.last_relax_reason ? "（原因：" + hw.last_relax_reason + "）" : "") : "不知道";
+  return h("div", { class: "card", id: "rest-card" }, h("div", { class: "row" },
+    h("div", {}, h("div", { class: "label" }, "放到休息姿勢"),
+      h("div", { class: "desc" }, "按了之後，頭會慢慢放到上面設定的休息姿勢（各軸一起，最快每秒 15°），然後關掉頭部扭力、放開舵機匯流排，大約 5 秒。之後要用舵機控制台也可以先按這個。頭沒有由 duckd 出力時什麼都不做。只動頭，腿不動。"),
+      h("div", { class: "desc" }, "現在：" + now + (why ? "　" + why : ""))),
+    h("button", { disabled: !can, onclick: restHead }, restBusy ? "放下中…" : "放到休息姿勢")));
+}
+async function restHead() {
+  if (!confirm("頭會慢慢往下放到休息姿勢，然後放鬆。請確認鴨子旁邊沒有東西會被頭碰到。要繼續嗎？")) return;
+  restBusy = true; const old = $("rest-card"); if (old) old.replaceWith(restCard());
+  try { const r = await api("/api/rest_head", {}); toast(r.message); }
+  catch (e) { toast("沒有放到休息姿勢：" + (e.error || "原因不明"), true); }
+  finally { restBusy = false; await load(false); }
+}
 function systemEl() {
   const el = h("section", { id: "sec-system" });
   el.append(h("div", { class: "sec-head" }, h("h2", {}, "系統狀態（唯讀）")), h("div", { class: "sec-desc" }, "這一頁不會啟動、停止或重啟任何服務，也不碰舵機。"), h("div", { id: "sysbody" }, sysBody()));
@@ -291,6 +313,7 @@ function sysBody() {
     h("tr", {}, h("th", {}, "duckd 狀態"), h("td", {}, !d.reachable ? "連不上（沒在跑）" :
       [d.mock ? "模擬身體（mock）・" : "", d.engaged ? "已接手頭部" : "沒有接手舵機", "・模式 " + (d.mode || "?"), "・", d.hub_connected ? "已連上 Nous" : "沒連上 Nous",
         d.presence ? "・presence " + d.presence : "", d.expression ? "・表情 " + d.expression : "", (d.faults || []).length ? "・異常：" + d.faults.join("、") : ""].join(""))),
+    h("tr", {}, h("th", {}, "頭部扭力"), h("td", {}, d.reachable && d.hold_watch ? (HOLD_WORD[d.hold_watch.state] || d.hold_watch.state) : "不知道（duckd 沒在跑或是舊版）")),
     h("tr", {}, h("th", {}, "Pi"), h("td", {}, [pi.hostname || "", pi.cpu_temp_c != null ? "・CPU " + pi.cpu_temp_c + " °C" : "", pi.load1 != null ? "・負載 " + pi.load1 : ""].join(""))),
     h("tr", {}, h("th", {}, "設定檔"), h("td", {}, h("code", {}, state.directory), "・偏好第 " + state.revision.preference + " 版・量測值第 " + state.revision.measurement + " 版")),
     h("tr", {}, h("th", {}, "存取"), h("td", {}, "只接受家裡區網內的裝置・" + (state.access.token_required ? "要 token" : "不需要 token（同一個網路裡的人都能改這一頁）")))))));
@@ -307,8 +330,9 @@ function sysBody() {
 }
 function eventText(c) {  // 試播紀錄：誰（來源 IP）在什麼時候讓頭動了
   const tg = c.target || {};
-  const what = c.event === "try_move_stop" ? "按了停止試播" : "試播" + (tg.draft ? "還沒存的版本" + (tg.id ? "（" + tg.id + "）" : "") : "「" + (tg.id || "?") + "」");
+  const what = c.event === "try_move_stop" ? "按了停止試播" : c.event === "rest_head" ? "按了放到休息姿勢" : "試播" + (tg.draft ? "還沒存的版本" + (tg.id ? "（" + tg.id + "）" : "") : "「" + (tg.id || "?") + "」");
   const res = { started: "頭開始動" + (c.engaged_temporarily ? "（duckd 暫時接手）" : "") + (c.clamped ? "，有被夾到" : ""), stopped: "已停止",
+    relaxed: "頭放到休息姿勢、放鬆了", noop: "頭本來就沒有由 duckd 出力，沒有動作",
     rejected: "被擋下，頭沒動", failed: "duckd 沒有做，頭沒動", unavailable: "duckd 沒在跑，頭沒動" }[c.result] || c.result;
   return what + "：" + res + (c.detail && c.result !== "started" ? "（" + c.detail + "）" : "");
 }
@@ -347,6 +371,7 @@ async function load(full) {
     else {  // 沒有新版本：只更新生效狀態與系統狀態，不動正在編輯的欄位
       next.settings.forEach((s) => { const c = document.querySelector('[data-effect="' + s.key + '"]'); if (c) c.replaceWith(effectChip(s)); });
       const mh = $("moves-head"); if (mh) mh.replaceWith(movesHead());
+      const rc = $("rest-card"); if (rc) rc.replaceWith(restCard());
       const body = $("sysbody"); body.textContent = ""; body.append(sysBody());
     }
   } catch (e) {

@@ -13,6 +13,7 @@
 - POST /api/moves_restore_previous {}
 - POST /api/try_move          {id} 或 {move}                請 duckd 試播（**頭會動**；duckd 決定能不能接手）
 - POST /api/try_move_stop     {}
+- POST /api/rest_head         {}                            請 duckd 把頭慢慢放到休息姿勢再放鬆（**頭會動**；ADR-0014 §G）
 - GET  /api/try_move_status                                 duckd 回報的試播進度
 - GET  /healthz
 
@@ -256,6 +257,8 @@ class SettingsApp:
             return self._moves_command(action, body, client)
         elif action == "try_move":
             return self._try_move(body, client)
+        elif action == "rest_head":
+            return self._rest_head(client)
         elif action == "try_move_stop":
             reply = status.duckd_request({"cmd": "try_move_stop"}, self.duckd_sockets)
             if reply is None:
@@ -270,6 +273,29 @@ class SettingsApp:
         else:
             raise KeyError(action)
         return {"changed": r.changed, "skipped": r.skipped, "revision": r.revision}
+
+    def _rest_head(self, client: str) -> dict:
+        """「放到休息姿勢」：頭會動，和試播一樣每一次都記進變更紀錄。duckd 會等到放鬆完才回覆（最多約 12 秒）。"""
+        reply = status.duckd_request({"cmd": "rest"}, self.duckd_sockets, timeout=15.0)
+        if reply is None:
+            self._log_try("rest_head", client, None, "unavailable", "duckd 沒在跑")
+            raise SaveError({"_": "duckd 沒在跑（或連不上它的本機控制介面），頭不會動"}, code="unavailable")
+        if not reply.get("ok") and ("unknown cmd" in str(reply.get("error", ""))):
+            self._log_try("rest_head", client, None, "failed", "duckd 是舊版")
+            raise SaveError({"_": "執行中的 duckd 還沒有「放到休息姿勢」的功能（舊版）；頭不會動"}, code="try_failed")
+        hw = reply.get("hold_watch") if isinstance(reply.get("hold_watch"), dict) else {}
+        with self._status_lock:
+            self._status = None
+        if not reply.get("rested"):
+            # duckd 沒有在控制頭（已經放鬆、或沒接手過）：什麼都沒做
+            self._log_try("rest_head", client, None, "noop", "頭本來就沒有由 duckd 出力")
+            return {"rested": False, "relaxed": hw.get("state") == "relaxed",
+                    "message": "頭本來就沒有由 duckd 出力（已經放鬆，或沒有接手過），沒有動作。"}
+        if not reply.get("ok"):
+            self._log_try("rest_head", client, None, "failed", "放到休息姿勢逾時")
+            raise SaveError({"_": "duckd 放到休息姿勢逾時，頭部可能還在出力；請看系統狀態，或扶著頭用舵機控制台關扭力"}, code="try_failed")
+        self._log_try("rest_head", client, None, "relaxed")
+        return {"rested": True, "relaxed": True, "message": "頭已經放到休息姿勢、放鬆了（扭力關、匯流排放開）。"}
 
     def _preview(self, name) -> dict:
         if name not in schema.EXPRESSIONS:

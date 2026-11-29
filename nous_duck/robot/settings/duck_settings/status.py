@@ -98,6 +98,9 @@ def duckd_summary(sockets=None) -> dict:
         "expression": st.get("expression"), "faults": st.get("faults") or [], "has_eyes": reply.get("eyes") is not None,
         "can_preview_expression": bool(reply.get("can_express")), "settings": reply.get("settings"),
         "moves": moves_info(reply.get("moves")), "try_move": reply.get("try_move") if isinstance(reply.get("try_move"), dict) else None,
+        # 頭部扭力誰在看（ADR-0014 §G）；舊版 duckd 沒有這一塊 → 設定頁的「放到休息姿勢」按鈕不能用
+        "hold_watch": reply.get("hold_watch") if isinstance(reply.get("hold_watch"), dict) else None,
+        "parked": reply.get("parked"), "rest_pose_deg": reply.get("rest_pose_deg"),
     }
 
 
