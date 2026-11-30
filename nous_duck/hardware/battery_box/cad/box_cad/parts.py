@@ -130,15 +130,18 @@ def slot_opening() -> Manifold:
 
 
 # ------------------------------------------------------------------ 螺柱
-def _boss_to_wall(y: float, z: float) -> Manifold:
+def _buttress(side: int) -> Manifold:
+    """同一側的兩顆螺柱連成一整塊補強：往下接底、往外接側牆（比照頭殼「螺柱的肋一路接到頂」的做法）。"""
     x0, x1 = P.FRONT_X - P.BOSS_LEN, P.FRONT_X
-    boss = cyl("x", (0, y, z), P.BOSS_D / 2, x0, x1)
-    # 往外側牆接一片肋
-    w = half_width(z)
-    rib = box(x0, x1, min(y, np.sign(y) * (w - 0.5)), max(y, np.sign(y) * (w - 0.5)), z - 1.2, z + 1.2)
-    if z > P.PI_Z1:  # 上面兩顆：往上接頂
-        rib = box(x0, x1, y - 1.2, y + 1.2, z, P.Z_TOP - 0.5)
-    return boss + rib
+    screws = [(y, z) for y, z in P.SCREWS if np.sign(y) == side]
+    pieces = [cyl("x", (0, y, z), P.BOSS_D / 2, x0, x1) for y, z in screws]
+    ys = [y for y, _ in screws]
+    y_in = min(abs(y) for y in ys) - P.BOSS_D / 2
+    for z in (P.Z_BOTTOM, P.BUTTRESS_TOP_Z):
+        w = half_width(z) + 1.0  # 伸進側牆
+        ya, yb = sorted((side * y_in, side * w))
+        pieces.append(box(x0, x1, ya, yb, z, z + 0.01))
+    return Manifold.batch_hull(pieces)
 
 
 def _boss_holes(y: float, z: float) -> list[Manifold]:
@@ -172,7 +175,7 @@ def strip_pockets() -> list[Manifold]:
 def build_box() -> Manifold:
     body = outer_solid() - inner_solid()
     adds = [_partitions()]
-    adds += [_boss_to_wall(y, z) for y, z in P.SCREWS]
+    adds += [_buttress(1), _buttress(-1)]
     for x, y in lid_screw_xy():
         adds.append(cyl("z", (x, y, 0), P.LID_BOSS_D / 2, P.Z_TOP - P.WALL - 8.0, P.Z_TOP - 0.01))
     body += union_all(adds) ^ outer_solid()

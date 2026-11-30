@@ -45,7 +45,7 @@ def test_flare_narrow_bottom_wide_top(solids):
 def test_screws_match_upstream():
     holes = upstream_screw_holes()
     assert sorted(holes) == sorted((round(y, 1), round(z, 1)) for y, z in P.UPSTREAM_SCREWS)
-    assert len(P.SCREWS) == 6
+    assert len(P.SCREWS) == 4  # 使用者 2026-11-30：只留下面 4 顆
 
 
 @pytest.mark.parametrize("yz", P.SCREWS)
@@ -62,9 +62,22 @@ def test_screw_boss_and_tool_access(solids, yz):
     assert (body ^ path).volume() < 0.5
 
 
-def test_dropped_screws_blocked_by_pi():
-    """上游 (±45, 17.41) 這兩顆在 Pi 4 的範圍裡，所以新電池盒不用。"""
+def test_dropped_screws():
+    """上游 (±45, 17.41) 在 Pi 4 的範圍裡；(±29.41, 33) 使用者決定不用。只留下面 4 顆。"""
     dropped = [s for s in P.UPSTREAM_SCREWS if s not in P.SCREWS]
-    assert len(dropped) == 2
-    for y, z in dropped:
-        assert P.PI_Z0 <= z <= P.PI_Z1 and abs(y) <= P.PI_HALF_W
+    assert len(dropped) == 4
+    for y, z in P.SCREWS:
+        assert z < P.PI_Z0
+
+
+@pytest.mark.parametrize("side", [1, -1])
+def test_buttress_ties_bosses_to_wall_and_floor(solids, side):
+    """兩顆螺柱之間、螺柱到側牆、螺柱到底，都是實心連在一起。"""
+    from box_cad.parts import half_width
+
+    body = solids["battery_box"]
+    x = P.FRONT_X - P.BOSS_LEN / 2
+    y_mid = side * (45.0 + half_width(-40.0)) / 2
+    for z in (-75.0, -42.0, -20.0):
+        probe = box(x - 0.5, x + 0.5, y_mid - 0.5, y_mid + 0.5, z - 0.5, z + 0.5)
+        assert (body ^ probe).volume() > 0.5, f"z={z} 沒有連起來"
