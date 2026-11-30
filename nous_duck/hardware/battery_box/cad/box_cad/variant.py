@@ -17,8 +17,8 @@ VARIANTS = {"": (0.0, False), "_plus10": (10.0, False), "_gap10": (10.0, True)}
 
 @contextmanager
 def rear_shift(mm: float, open_gap: bool = False):
-    """open_gap：2026-11-30 使用者要的第三版——多出來的 10 mm 從四個鎖孔的補強塊（z ＞ BUTTRESS_TOP_Z）以上整段拿掉，
-    鎖好後電池段和 Pi 之間有一條 10 mm 的透空間隙。"""
+    """open_gap：2026-11-30 使用者要的第三版——靠 Pi 那一側（從鎖合面往後 10 mm）在四個鎖孔的補強塊（z ＞ BUTTRESS_TOP_Z）以上
+    整段拿掉，鎖好後電池盒和機身之間、Pi 那段有一條 10 mm 的透空間隙。"""
     saved = {k: getattr(P, k) for k in SHIFTED + ("DOCK_V_C", "GAP_OPEN_MM")}
     try:
         for k in SHIFTED:

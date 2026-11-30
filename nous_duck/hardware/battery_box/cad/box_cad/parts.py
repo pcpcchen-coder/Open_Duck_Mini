@@ -187,9 +187,8 @@ def build_box() -> Manifold:
         cuts.append(cyl("z", (x, y, 0), P.INSERT_D / 2, P.Z_TOP - 6.0, P.Z_TOP + 1))
     cuts += strip_pockets()
     if P.GAP_OPEN_MM > 0:
-        # 第三版：Pi 後面那段（多出來的 10 mm）從補強塊以上整段挖空，兩側、頂都打通
-        gx = P.PI_X_BACK - P.PI_CLEAR
-        cuts.append(box(gx - P.GAP_OPEN_MM, gx, -BIG, BIG, P.BUTTRESS_TOP_Z, BIG))
+        # 第三版：靠 Pi 那一側（從鎖合面往後 10 mm）在補強塊以上整段挖空，兩側、頂都打通
+        cuts.append(box(P.FRONT_X - P.GAP_OPEN_MM, P.FRONT_X + 1, -BIG, BIG, P.BUTTRESS_TOP_Z, BIG))
     # 屁股：USB-C 充電孔（−y 側牆）、電源開關（+y 側牆）
     ux, uz = P.USBC_SLOT
     cuts.append(box(P.USBC_X - ux / 2, P.USBC_X + ux / 2, -BIG, -half_width(P.USBC_Z) + P.WALL + 0.5, P.USBC_Z - uz / 2, P.USBC_Z + uz / 2))
