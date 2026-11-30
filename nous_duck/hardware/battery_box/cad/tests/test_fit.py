@@ -1,0 +1,70 @@
+"""Pi 4、電池讓得開；電池匣抽得出來；鎖機身的螺絲位置和上游一樣、起子伸得進去。"""
+
+import numpy as np
+import pytest
+import trimesh
+
+from box_cad import mocks
+from box_cad import params as P
+from box_cad.geom import box, cyl
+from box_cad.parts import half_width, tool_channels
+from box_cad.upstream_check import upstream_screw_holes
+
+
+def test_parts_do_not_overlap(solids):
+    keys = list(solids)
+    for i, a in enumerate(keys):
+        for b in keys[i + 1 :]:
+            assert (solids[a] ^ solids[b]).volume() < 0.5, f"{a} 和 {b} 重疊"
+
+
+@pytest.mark.parametrize("mock", ["pi4", "batteries"])
+def test_components_fit(solids, mock):
+    m = mocks.all_mocks()[mock]
+    for k, s in solids.items():
+        assert (s ^ m).volume() < 0.5, f"{k} 擋到 {mock}"
+
+
+def test_sled_slides_out_the_top(solids):
+    """拿掉頂蓋，電池匣連電池一路往上抽 110 mm 都不卡到電池盒。"""
+    sled = solids["battery_sled"] + mocks.holders_and_cells()
+    for dz in np.arange(0.0, 110.0, 5.0):
+        assert (sled.translate([0, 0, float(dz)]) ^ solids["battery_box"]).volume() < 0.5, f"抽到 {dz} mm 時卡住"
+
+
+def test_flare_narrow_bottom_wide_top(solids):
+    """下窄上寬：底部和上游一樣寬，Pi 那段每側多 5 mm。"""
+    body = solids["battery_box"]
+    x0, y0, z0, x1, y1, z1 = body.bounding_box()
+    assert y1 == pytest.approx(P.HALF_W_TOP, abs=0.05)
+    low = body ^ box(-200, 0, -200, 200, P.Z_BOTTOM - 1, P.Z_BOTTOM + 0.5)
+    assert low.bounding_box()[4] <= P.HALF_W_BOTTOM + 0.1
+    assert half_width(P.PI_Z0) - P.WALL >= P.PI_HALF_W
+
+
+def test_screws_match_upstream():
+    holes = upstream_screw_holes()
+    assert sorted(holes) == sorted((round(y, 1), round(z, 1)) for y, z in P.UPSTREAM_SCREWS)
+    assert len(P.SCREWS) == 6
+
+
+@pytest.mark.parametrize("yz", P.SCREWS)
+def test_screw_boss_and_tool_access(solids, yz):
+    y, z = yz
+    body = solids["battery_box"]
+    # 螺柱有料、中間有 Ø3.5 孔
+    ring = cyl("x", (0, y, z), P.BOSS_D / 2 - 0.3, P.FRONT_X - 1.0, P.FRONT_X - 0.2) - cyl("x", (0, y, z), P.SCREW_HOLE_D / 2 + 0.3, -300, 0)
+    assert (body ^ ring).volume() > 0.5 * ring.volume()
+    assert (body ^ cyl("x", (0, y, z), P.SCREW_HOLE_D / 2 - 0.05, P.FRONT_X - 3, P.FRONT_X)).volume() < 0.01
+    # 起子從殼外沿螺絲軸伸到螺絲頭，一路沒有東西（電池匣拿出來時）
+    path = cyl("x", (0, y, z), P.TOOL_D / 2 - 0.2, -300, P.FRONT_X - P.BOSS_LEN - 0.1)
+    path += cyl("x", (0, y, z), P.SCREW_HEAD_D / 2 - 0.1, -300, P.FRONT_X - P.BOSS_LEN + P.SCREW_HEAD_DEPTH - 0.1)
+    assert (body ^ path).volume() < 0.5
+
+
+def test_dropped_screws_blocked_by_pi():
+    """上游 (±45, 17.41) 這兩顆在 Pi 4 的範圍裡，所以新電池盒不用。"""
+    dropped = [s for s in P.UPSTREAM_SCREWS if s not in P.SCREWS]
+    assert len(dropped) == 2
+    for y, z in dropped:
+        assert P.PI_Z0 <= z <= P.PI_Z1 and abs(y) <= P.PI_HALF_W

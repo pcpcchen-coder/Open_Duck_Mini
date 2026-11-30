@@ -1,0 +1,84 @@
+{
+  "generated_by": "nous_duck/hardware/battery_box/cad (python -m box_cad)",
+  "frame": "上游 print/body_back.stl 列印座標：x 前、y 左、z 上，mm；STL 已轉成列印方向",
+  "status": "設計 v0：Pi 位置與電池座尺寸是使用者量的或商品圖；USB-C 與開關開孔是估計；未列印、未實機",
+  "parts": [
+    {
+      "file": "battery_box.stl",
+      "material": "PLA",
+      "qty": 1,
+      "print_size_mm": [
+        124.4,
+        119.0,
+        48.0
+      ],
+      "solid_volume_cm3": 81.4,
+      "estimated_g_each": 101.0,
+      "orientation": "鎖合面朝下印；最上面（觸點面）是約 56 mm 的橋接，有隔板撐著"
+    },
+    {
+      "file": "battery_sled.stl",
+      "material": "PLA",
+      "qty": 1,
+      "print_size_mm": [
+        103.5,
+        61.2,
+        3.5
+      ],
+      "solid_volume_cm3": 12.9,
+      "estimated_g_each": 16.0,
+      "orientation": "托板前面（朝 Pi 那面）朝下平放"
+    },
+    {
+      "file": "battery_lid.stl",
+      "material": "PLA",
+      "qty": 1,
+      "print_size_mm": [
+        32.8,
+        86.0,
+        4.8
+      ],
+      "solid_volume_cm3": 6.3,
+      "estimated_g_each": 8.0,
+      "orientation": "外面朝下平放"
+    }
+  ],
+  "upstream_body_back_solid_cm3": 105.5,
+  "screws_used": [
+    [
+      45.0,
+      -22.31
+    ],
+    [
+      -45.0,
+      -22.31
+    ],
+    [
+      45.0,
+      -62.03
+    ],
+    [
+      -45.0,
+      -62.03
+    ],
+    [
+      29.41,
+      33.0
+    ],
+    [
+      -29.41,
+      33.0
+    ]
+  ],
+  "screws_dropped": [
+    [
+      45.0,
+      17.41
+    ],
+    [
+      -45.0,
+      17.41
+    ]
+  ],
+  "estimate_note": "線材為估算：外殼 1.2 mm＋15 % 填充；以切片軟體為準"
+}

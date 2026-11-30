@@ -1,0 +1,9 @@
+# 測試依賴（鎖定版本）
+-r requirements.txt
+pytest==9.2.0
+rtree==1.4.1
+scipy==1.18.1
+# 測試要載入已印好的充電座（dock/cad），檢查鴨子停進去不會撞
+-r ../../dock/cad/requirements.txt
+# 預覽圖（開發工具）
+matplotlib==3.10.8
