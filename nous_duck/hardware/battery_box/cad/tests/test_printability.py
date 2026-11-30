@@ -31,7 +31,7 @@ def test_closed_one_piece_fits_bed(result, key):
 
 @pytest.mark.parametrize("key", KEYS)
 def test_committed_stl_matches_generator(result, key):
-    path = OUT_DIR / f"{key}.stl"
+    path = OUT_DIR / f"{key}{result.suffix}.stl"
     assert path.exists(), f"缺少 {path}，請執行 python -m box_cad"
     committed = trimesh.load(path, force="mesh")
     fresh = next(p for p in result.parts if p.key == key).printable()
@@ -55,5 +55,5 @@ def _close(a, b, path=""):
 
 
 def test_committed_summary_matches_generator(result):
-    committed = json.loads((OUT_DIR / "parts.json").read_text(encoding="utf-8"))
+    committed = json.loads((OUT_DIR / f"parts{result.suffix}.json").read_text(encoding="utf-8"))
     _close(committed, json.loads(json.dumps(result.summary, ensure_ascii=False)))

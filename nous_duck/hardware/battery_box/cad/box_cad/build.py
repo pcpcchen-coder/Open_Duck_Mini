@@ -15,6 +15,7 @@ import trimesh
 from . import params as P
 from .geom import to_trimesh
 from .parts import Part, build_all
+from .variant import VARIANTS, rear_shift
 
 OUT_DIR = Path(__file__).resolve().parents[2] / "stl"
 SHELL_T = 1.2
@@ -31,10 +32,14 @@ def est_grams(m) -> tuple[float, float]:
 class BuildResult:
     parts: list[Part]
     summary: dict
+    suffix: str = ""
+    shift: float = 0.0
 
 
-def build() -> BuildResult:
-    parts = build_all()
+def build(suffix: str = "") -> BuildResult:
+    shift = VARIANTS[suffix]
+    with rear_shift(shift):
+        parts = build_all()
     entries = []
     for p in parts:
         pm = p.printable()
@@ -42,7 +47,7 @@ def build() -> BuildResult:
         solid, est = est_grams(pm)
         entries.append(
             {
-                "file": f"{p.key}.stl",
+                "file": f"{p.key}{suffix}.stl",
                 "material": p.material,
                 "qty": p.qty,
                 "print_size_mm": [round(bb[3] - bb[0], 1), round(bb[4] - bb[1], 1), round(bb[5] - bb[2], 1)],
@@ -61,27 +66,30 @@ def build() -> BuildResult:
         "upstream_body_back_solid_cm3": round(up.volume / 1000, 1),
         "screws_used": [list(s) for s in P.SCREWS],
         "screws_dropped": [list(s) for s in P.UPSTREAM_SCREWS if s not in P.SCREWS],
+        "rear_shift_mm": shift,
+        "dock_note": "觸點面往後 {:.0f} mm：停進充電座時鴨子比原設計往前 {:.0f} mm".format(shift, shift) if shift else "觸點面在原設計位置",
         "estimate_note": "線材為估算：外殼 1.2 mm＋15 % 填充；以切片軟體為準",
     }
-    return BuildResult(parts, summary)
+    return BuildResult(parts, summary, suffix, shift)
 
 
 def write_outputs(result: BuildResult, out_dir: Path = OUT_DIR) -> list[Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     written = []
     for p in result.parts:
-        path = out_dir / f"{p.key}.stl"
+        path = out_dir / f"{p.key}{result.suffix}.stl"
         to_trimesh(p.printable()).export(path)
         written.append(path)
-    path = out_dir / "parts.json"
+    path = out_dir / f"parts{result.suffix}.json"
     path.write_text(json.dumps(result.summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     written.append(path)
     return written
 
 
 def main() -> None:
-    for path in write_outputs(build()):
-        print(path.relative_to(OUT_DIR.parents[3]))
+    for suffix in VARIANTS:
+        for path in write_outputs(build(suffix)):
+            print(path.relative_to(OUT_DIR.parents[3]))
 
 
 if __name__ == "__main__":

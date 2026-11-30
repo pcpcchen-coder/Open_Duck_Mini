@@ -11,20 +11,22 @@ def dk():
     return dock()
 
 
-def test_dock_numbers_unchanged(dk):
+def test_dock_numbers_unchanged(dk, result):
+    """觸點面、觸片和已印好的充電座一致（「往後 10 mm」版本的觸點面整個往後平移）。"""
     dp, _, _ = dk
-    assert P.BOSS_FACE_X == dp.BOSS_FACE_X
+    assert P.BOSS_FACE_X == dp.BOSS_FACE_X - result.shift
     assert P.BOSS_FACE_HALF_W == dp.BOSS_FACE_HALF_W
     for k in ("STRIP_W", "STRIP_L", "STRIP_T", "STRIP_Y", "STRIP_Z0", "STRIP_POCKET_CLEAR", "STRIP_POCKET_DEPTH"):
         assert getattr(P, k) == getattr(dp, k), k
 
 
 @pytest.mark.parametrize("shift", [(0, 0, 0), (-1.0, 0, 0), (0, 1.5, 0), (0, -1.5, 0)])
-def test_no_collision_with_printed_dock(dk, solids, shift):
-    """停好的位置不撞；再往後 1 mm、或左右偏 1.5 mm 也不撞（原版觸點凸台的餘裕是 1 mm）。"""
+def test_no_collision_with_printed_dock(dk, result, solids, shift):
+    """停好的位置不撞；再往後 1 mm、或左右偏 1.5 mm 也不撞（原版觸點凸台的餘裕是 1 mm）。
+    「往後 10 mm」版本：觸點面往後 10 mm，鴨子停好時整隻比原設計往前 10 mm。"""
     _, r, _ = dk
     for key, s in solids.items():
-        m = box_in_dock_frame(s).translate(list(shift))
+        m = box_in_dock_frame(s).translate([shift[0] + result.shift, shift[1], shift[2]])
         for d in r.parts:
             assert (m ^ d.solid).volume() < 0.01, f"{key} 撞到充電座 {d.key}（偏移 {shift}）"
 

@@ -9,9 +9,18 @@ sys.path.insert(0, str(CAD_DIR))
 from box_cad.build import build  # noqa: E402
 
 
-@pytest.fixture(scope="session")
-def result():
-    return build()
+from box_cad.variant import VARIANTS, rear_shift  # noqa: E402
+
+_CACHE = {}
+
+
+@pytest.fixture(scope="session", params=list(VARIANTS), ids=lambda s: s or "base")
+def result(request):
+    if request.param not in _CACHE:
+        _CACHE[request.param] = build(request.param)
+    r = _CACHE[request.param]
+    with rear_shift(r.shift):  # 測試裡呼叫 parts 的函式時，用同一個版本的參數
+        yield r
 
 
 @pytest.fixture(scope="session")
