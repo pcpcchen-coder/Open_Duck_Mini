@@ -27,6 +27,8 @@ UPSTREAM_SCREWS = [(45.0, 17.41), (-45.0, 17.41), (45.0, -22.31), (-45.0, -22.31
 SCREWS = [s for s in UPSTREAM_SCREWS if s[1] < 0]
 #: 螺柱和牆的連結（使用者：比照頭殼的肋）：同一側上下兩顆螺柱連成一整塊，往下接底、往外接側牆
 BUTTRESS_TOP_Z = -12.0  # 補強塊上緣（Pi 從 −8 開始，留 4 mm）
+#: 第三版（_gap10）才用：Pi 後面挖空的間隙寬（0＝不挖）
+GAP_OPEN_MM = 0.0
 SCREW_HOLE_D = 3.5  # [STL]
 SCREW_HEAD_D = 6.5  # [STL] 上游沉孔 Ø6
 BOSS_D = 9.0

@@ -19,7 +19,7 @@ def result(request):
     if request.param not in _CACHE:
         _CACHE[request.param] = build(request.param)
     r = _CACHE[request.param]
-    with rear_shift(r.shift):  # 測試裡呼叫 parts 的函式時，用同一個版本的參數
+    with rear_shift(r.shift, r.gap):  # 測試裡呼叫 parts 的函式時，用同一個版本的參數
         yield r
 
 

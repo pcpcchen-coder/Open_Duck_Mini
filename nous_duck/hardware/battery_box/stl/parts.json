@@ -81,6 +81,7 @@
     ]
   ],
   "rear_shift_mm": 0.0,
+  "open_gap_above_buttress": false,
   "dock_note": "觸點面在原設計位置",
   "estimate_note": "線材為估算：外殼 1.2 mm＋15 % 填充；以切片軟體為準"
 }

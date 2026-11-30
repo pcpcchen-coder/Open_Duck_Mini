@@ -34,11 +34,12 @@ class BuildResult:
     summary: dict
     suffix: str = ""
     shift: float = 0.0
+    gap: bool = False
 
 
 def build(suffix: str = "") -> BuildResult:
-    shift = VARIANTS[suffix]
-    with rear_shift(shift):
+    shift, gap = VARIANTS[suffix]
+    with rear_shift(shift, gap):
         parts = build_all()
     entries = []
     for p in parts:
@@ -67,10 +68,11 @@ def build(suffix: str = "") -> BuildResult:
         "screws_used": [list(s) for s in P.SCREWS],
         "screws_dropped": [list(s) for s in P.UPSTREAM_SCREWS if s not in P.SCREWS],
         "rear_shift_mm": shift,
+        "open_gap_above_buttress": gap,
         "dock_note": "觸點面往後 {:.0f} mm：停進充電座時鴨子比原設計往前 {:.0f} mm".format(shift, shift) if shift else "觸點面在原設計位置",
         "estimate_note": "線材為估算：外殼 1.2 mm＋15 % 填充；以切片軟體為準",
     }
-    return BuildResult(parts, summary, suffix, shift)
+    return BuildResult(parts, summary, suffix, shift, gap)
 
 
 def write_outputs(result: BuildResult, out_dir: Path = OUT_DIR) -> list[Path]:

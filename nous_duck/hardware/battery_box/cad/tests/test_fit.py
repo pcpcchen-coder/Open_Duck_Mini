@@ -81,3 +81,15 @@ def test_buttress_ties_bosses_to_wall_and_floor(solids, side):
     for z in (-75.0, -42.0, -20.0):
         probe = box(x - 0.5, x + 0.5, y_mid - 0.5, y_mid + 0.5, z - 0.5, z + 0.5)
         assert (body ^ probe).volume() > 0.5, f"z={z} 沒有連起來"
+
+
+def test_gap_version_open_above_buttress(result, solids):
+    """第三版：Pi 後面 10 mm 那段，在補強塊以上沒有任何料（兩側、頂都透空）；以下照常連著。"""
+    if not result.gap:
+        pytest.skip("只有 _gap10 版本有透空間隙")
+    body = solids["battery_box"]
+    gx = P.PI_X_BACK - P.PI_CLEAR
+    above = box(gx - 9.9, gx - 0.1, -100, 100, P.BUTTRESS_TOP_Z + 0.1, 100)
+    assert (body ^ above).volume() < 0.01
+    below = box(gx - 9.9, gx - 0.1, -100, 100, P.Z_BOTTOM - 1, P.BUTTRESS_TOP_Z - 0.1)
+    assert (body ^ below).volume() > 100.0

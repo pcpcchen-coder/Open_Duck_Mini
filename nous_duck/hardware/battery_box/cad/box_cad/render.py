@@ -50,7 +50,7 @@ def draw(path: Path, elev: float, azim: float, lift: float) -> None:
     for s, c, a in items:
         t = _tris(s)
         ax.add_collection3d(Poly3DCollection(t, facecolors=_shade(t, c), edgecolors="none", alpha=a))
-    lo, hi = np.array([-150, -65, -85]), np.array([-90, 65, 45 + lift * 1.6])
+    lo, hi = np.array([-160, -65, -85]), np.array([-90, 65, 45 + lift * 1.6])
     c, r = (lo + hi) / 2, (hi - lo).max() / 2
     ax.set_xlim(c[0] - r, c[0] + r)
     ax.set_ylim(c[1] - r, c[1] + r)
@@ -64,9 +64,13 @@ def draw(path: Path, elev: float, azim: float, lift: float) -> None:
 
 
 def main() -> None:
+    from .variant import rear_shift
+
     IMG_DIR.mkdir(parents=True, exist_ok=True)
     draw(IMG_DIR / "battery_box_rear.png", 20, 210, 0.0)
     draw(IMG_DIR / "battery_box_sled_out.png", 25, 230, 80.0)
+    with rear_shift(10.0, True):
+        draw(IMG_DIR / "battery_box_gap10.png", 22, 125, 0.0)
     print("\n".join(str(p) for p in sorted(IMG_DIR.glob("*.png"))))
 
 
