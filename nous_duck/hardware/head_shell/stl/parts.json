@@ -9,11 +9,11 @@
       "qty": 1,
       "print_size_mm": [
         194.4,
-        197.6,
+        197.2,
         82.3
       ],
-      "solid_volume_cm3": 169.8,
-      "estimated_g_each": 211.0,
+      "solid_volume_cm3": 213.6,
+      "estimated_g_each": 240.0,
       "orientation": "頭頂朝下印；吊座內的平板要開支撐或靠橋接"
     },
     {
@@ -105,8 +105,8 @@
         "item": "head_body",
         "kind": "printed",
         "qty": 1,
-        "est_g": 210.5,
-        "solid_g": 210.5
+        "est_g": 240.2,
+        "solid_g": 264.8
       },
       {
         "item": "head_front_panel",
@@ -222,14 +222,14 @@
       }
     ],
     "new_parts_g": {
-      "nominal": 524.0,
-      "low": 448.0,
-      "high": 691.0
+      "nominal": 553.0,
+      "low": 477.0,
+      "high": 745.0
     },
     "com_head_frame_mm_excl_hardware": [
-      28.2,
+      27.5,
       0.7,
-      165.9
+      165.6
     ],
     "upstream_head_assembly_g": 352.6,
     "removed_from_head_g": {

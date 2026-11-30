@@ -50,7 +50,11 @@ def outer_cs() -> CrossSection:
 
 
 def inner_cs() -> CrossSection:
-    return outer_cs().offset(-P.WALL, JoinType.Round, circular_segments=48)
+    """外殼內輪廓：兩側牆厚 WALL；前後兩端（反正會切掉換成面板）只留 END_WALL，切完不會在面板後面留一層薄牆。"""
+    sides = outer_cs().offset(-P.WALL, JoinType.Round, circular_segments=48)
+    ends = outer_cs().offset(-P.END_WALL, JoinType.Round, circular_segments=48)
+    band = CrossSection.square([BIG, 2 * BIG]).translate([P.FRONT_X - P.FLANGE_D - 4.0, -BIG]) + CrossSection.square([BIG, 2 * BIG]).translate([P.REAR_X + P.FLANGE_D + 4.0 - BIG, -BIG])
+    return (sides + (ends ^ band)).simplify(0.02)
 
 
 def _prism(cs: CrossSection, z0: float, z1: float) -> Manifold:
@@ -188,7 +192,7 @@ def _hanger() -> Manifold:
 
 def build_body() -> Manifold:
     body = _prism(outer_cs(), P.SHEET_Z0, P.Z_TOP)
-    body -= _prism(sheet_outline().offset(P.SHEET_CLEAR, JoinType.Round, circular_segments=48), P.SHEET_Z0 - 1, P.SHEET_Z1)
+    body -= _prism(sheet_outline().offset(P.SHEET_CLEAR, JoinType.Round, circular_segments=48), P.SHEET_Z0 - 1, P.SHEET_Z1 + 0.05)
     body -= _prism(inner_cs(), P.SHEET_Z1 - 0.01, P.ROOF_IN)
     body += _frame(P.FRONT_X - P.FLANGE_D, P.FRONT_X, P.PANEL_SCREW_Z)
     body += _frame(P.REAR_X, P.REAR_X + P.FLANGE_D, P.HATCH_SCREW_Z)
