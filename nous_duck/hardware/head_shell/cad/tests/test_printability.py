@@ -73,17 +73,28 @@ def test_committed_summary_matches_generator(result):
     _close(committed, json.loads(json.dumps(result.summary, ensure_ascii=False)))
 
 
-def test_side_ribs_present(result):
-    """側牆內側有肋條（2026-11-30 平牆試印被折斷）：每條肋在牆內側往內至少 RIB_DEPTH_BOT。"""
-    from head_cad.parts import _side_wall_at
+def test_side_reinforcement(result):
+    """側牆補強（2026-11-30 平牆試印被折斷）：底部螺柱的肋一路接到頭頂；前後面板的兩顆螺絲之間連成整條。"""
+    import numpy as np
+
+    from head_cad.geom import box
+    from head_cad.parts import _nearest_on_boundary, front_screw_y, inner_cs, rear_screw_y
 
     body = next(p for p in result.parts if p.key == "head_body").solid
-    for x in P.RIB_XS:
-        for side in (1, -1):
-            pt, _, n = _side_wall_at(x, side)
-            probe = pt + n * (P.RIB_DEPTH_BOT * 0.5)
-            from head_cad.geom import box
 
-            z = (P.SHEET_Z1 + P.ROOF_IN) / 2
-            cube = box(probe[0] - 0.3, probe[0] + 0.3, probe[1] - 0.3, probe[1] + 0.3, z - 0.3, z + 0.3)
-            assert (body ^ cube).volume() > 0.1, f"x={x} side={side} 沒有肋條"
+    def solid_at(x, y, z):
+        return (body ^ box(x - 0.3, x + 0.3, y - 0.3, y + 0.3, z - 0.3, z + 0.3)).volume() > 0.1
+
+    for bx, by in P.BOTTOM_BOSSES:
+        w = _nearest_on_boundary(inner_cs(), (bx, by))
+        mid = (np.array([bx, by]) * 0.3 + w * 0.7)
+        for z in (140.0, P.ROOF_IN - 3.0):
+            assert solid_at(mid[0], mid[1], z), f"螺柱 {(bx, by)} 的肋沒有往上接到 z={z}"
+    for x, y in ((P.FRONT_X - P.FLANGE_D / 2, front_screw_y()), (P.REAR_X + P.FLANGE_D / 2, rear_screw_y())):
+        for s_ in (1, -1):
+            for z in np.linspace(min(P.PANEL_SCREW_Z + P.HATCH_SCREW_Z), max(P.PANEL_SCREW_Z + P.HATCH_SCREW_Z), 9)[1:-1]:
+                if x > 0 and not (min(P.PANEL_SCREW_Z) <= z <= max(P.PANEL_SCREW_Z)):
+                    continue
+                if x < 0 and not (min(P.HATCH_SCREW_Z) <= z <= max(P.HATCH_SCREW_Z)):
+                    continue
+                assert solid_at(x, s_ * y, z), f"螺絲條在 x={x:.0f}, z={z:.0f} 斷開"

@@ -131,15 +131,15 @@ def spk_boss_yz() -> list[tuple[float, float]]:
 
 # ------------------------------------------------------------------ 外殼本體
 def _frame(x0: float, x1: float, screw_zs: tuple[float, ...]) -> Manifold:
-    """前／後開口內側的螺絲塊：只在每顆螺絲處、貼著兩側牆加厚（不做整圈框，省重量）。
+    """前／後開口內側的螺絲條：兩顆螺絲之間連成一整條、貼著兩側牆（不做整圈框，省重量）。
 
     外殼頭頂朝下印，螺絲塊上方（頭殼座標）做成 45° 斜面，不用開支撐。
     """
     inner = _prism(inner_cs(), P.SHEET_Z1, P.ROOF_IN + 0.01)
     hw = y_half_width(inner_cs(), (x0 + x1) / 2)
     blocks = []
-    for z in screw_zs:
-        za, zb = z - P.SCREW_BLOCK_H / 2, z + P.SCREW_BLOCK_H / 2
+    # 同一側的螺絲塊連成一整條（2026-11-30 使用者：連起來讓面板邊緣更強）
+    for za, zb in [(min(screw_zs) - P.SCREW_BLOCK_H / 2, max(screw_zs) + P.SCREW_BLOCK_H / 2)]:
         for s in (1, -1):
             ya, yb = sorted((s * (hw - P.FLANGE_W), s * (hw + 5.0)))
             yc, yd = sorted((s * (hw - 0.5), s * (hw + 5.0)))
@@ -159,6 +159,11 @@ def _bottom_boss(bx: float, by: float) -> Manifold:
     r = P.BOSS_OD / 2
     post = cyl("z", (bx, by, 0), r, z0, z1)
     rib = Manifold.batch_hull([cyl("z", (bx, by, 0), 1.2, z0, z1), cyl("z", (wall_pt[0], wall_pt[1], 0), 1.2, z0, z1)])
+    # 肋從螺柱外緣一路往上接到頭頂（2026-11-30 使用者：沿著螺絲孔往上延伸當補強，不另外加肋片）
+    start = np.array([bx, by]) + d / max(dist, 1e-9) * (r - 1.0)
+    rib += Manifold.batch_hull(
+        [cyl("z", (start[0], start[1], 0), P.RIB_T / 2, z0, P.ROOF_IN + 0.01), cyl("z", (wall_pt[0], wall_pt[1], 0), P.RIB_T / 2, z0, P.ROOF_IN + 0.01)]
+    )
     gusset = Manifold.batch_hull(
         [
             cyl("z", (bx, by, 0), r, z1 - 0.01, z1),
@@ -194,23 +199,6 @@ def _side_wall_at(x: float, side: int) -> tuple[np.ndarray, np.ndarray, np.ndarr
     return pt, tan, n
 
 
-def _side_ribs() -> Manifold:
-    """側牆內側垂直於牆的肋條：底部淺、往上變深，上端接頭頂成三角斜撐。"""
-    z0, z1 = P.SHEET_Z1 + 0.05, P.ROOF_IN + 0.01
-    ribs = []
-    for x in P.RIB_XS:
-        for side in (1, -1):
-            pt, tan, n = _side_wall_at(x, side)
-            prof = [(-1.0, z0), (P.RIB_DEPTH_BOT, z0), (P.RIB_DEPTH_TOP, z1), (-1.0, z1)]  # (往內距離, z)
-            corners = []
-            for d, z in prof:
-                for s in (-0.5, 0.5):
-                    xy = pt + n * d + tan * s * P.RIB_T
-                    corners.append([xy[0], xy[1], z])
-            ribs.append(Manifold.hull_points(corners))
-    return union_all(ribs)
-
-
 def _hanger() -> Manifold:
     x0, x1, y0, y1, z0, z1 = P.HANGER_COPY
     copy = load("head") ^ box(x0, x1, y0, y1, z0, z1)
@@ -234,7 +222,6 @@ def build_body() -> Manifold:
     body += _frame(P.REAR_X, P.REAR_X + P.FLANGE_D, P.HATCH_SCREW_Z)
     body += union_all([_bottom_boss(x, y) for x, y in P.BOTTOM_BOSSES])
     body += _hanger()
-    body += _side_ribs() ^ _prism(outer_cs(), P.SHEET_Z1, P.ROOF_IN + 0.01)
     # 前後切平（前面板、後艙蓋另外印）
     body -= box(P.FRONT_X, BIG, -BIG, BIG, -BIG, BIG)
     body -= box(-BIG, P.REAR_X, -BIG, BIG, -BIG, BIG)
