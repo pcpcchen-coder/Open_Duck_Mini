@@ -84,9 +84,9 @@ def test_buttress_ties_bosses_to_wall_and_floor(solids, side):
 
 
 def test_gap_version_open_above_buttress(result, solids):
-    """第三版：靠 Pi 那一側（鎖合面往後 10 mm），在補強塊以上沒有任何料（兩側、頂都透空）；以下照常連著。"""
+    """第三版：靠 Pi 那一側（鎖合面往後 15 mm），在補強塊以上沒有任何料（兩側、頂都透空）；以下照常連著。"""
     if not result.gap:
-        pytest.skip("只有 _gap10 版本有透空間隙")
+        pytest.skip("只有 _gap15 版本有透空間隙")
     body = solids["battery_box"]
     x0, x1 = P.FRONT_X - P.GAP_OPEN_MM + 0.1, P.FRONT_X - 0.1
     above = box(x0, x1, -100, 100, P.BUTTRESS_TOP_Z + 0.1, 100)

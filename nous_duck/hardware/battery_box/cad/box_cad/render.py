@@ -69,8 +69,8 @@ def main() -> None:
     IMG_DIR.mkdir(parents=True, exist_ok=True)
     draw(IMG_DIR / "battery_box_rear.png", 20, 210, 0.0)
     draw(IMG_DIR / "battery_box_sled_out.png", 25, 230, 80.0)
-    with rear_shift(10.0, True):
-        draw(IMG_DIR / "battery_box_gap10.png", 22, 125, 0.0)
+    with rear_shift(10.0, 15.0):
+        draw(IMG_DIR / "battery_box_gap15.png", 22, 125, 0.0)
     print("\n".join(str(p) for p in sorted(IMG_DIR.glob("*.png"))))
 
 

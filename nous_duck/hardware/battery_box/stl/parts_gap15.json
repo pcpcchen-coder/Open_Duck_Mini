@@ -4,7 +4,7 @@
   "status": "設計 v0：Pi 位置與電池座尺寸是使用者量的或商品圖；USB-C 與開關開孔是估計；未列印、未實機",
   "parts": [
     {
-      "file": "battery_box_gap10.stl",
+      "file": "battery_box_gap15.stl",
       "material": "PLA",
       "qty": 1,
       "print_size_mm": [
@@ -12,12 +12,12 @@
         119.0,
         58.0
       ],
-      "solid_volume_cm3": 97.8,
-      "estimated_g_each": 121.0,
+      "solid_volume_cm3": 95.1,
+      "estimated_g_each": 117.0,
       "orientation": "鎖合面朝下印；最上面（觸點面）是約 56 mm 的橋接，有隔板撐著"
     },
     {
-      "file": "battery_sled_gap10.stl",
+      "file": "battery_sled_gap15.stl",
       "material": "PLA",
       "qty": 1,
       "print_size_mm": [
@@ -30,7 +30,7 @@
       "orientation": "托板前面（朝 Pi 那面）朝下平放"
     },
     {
-      "file": "battery_lid_gap10.stl",
+      "file": "battery_lid_gap15.stl",
       "material": "PLA",
       "qty": 1,
       "print_size_mm": [
@@ -81,7 +81,7 @@
     ]
   ],
   "rear_shift_mm": 10.0,
-  "open_gap_above_buttress": true,
+  "open_gap_mm_above_buttress": 15.0,
   "dock_note": "觸點面往後 10 mm：停進充電座時鴨子比原設計往前 10 mm",
   "estimate_note": "線材為估算：外殼 1.2 mm＋15 % 填充；以切片軟體為準"
 }
