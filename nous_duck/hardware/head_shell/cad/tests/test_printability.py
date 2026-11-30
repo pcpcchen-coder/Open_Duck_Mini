@@ -71,3 +71,19 @@ def test_committed_summary_matches_generator(result):
 
     committed = json.loads((OUT_DIR / "parts.json").read_text(encoding="utf-8"))
     _close(committed, json.loads(json.dumps(result.summary, ensure_ascii=False)))
+
+
+def test_side_ribs_present(result):
+    """側牆內側有肋條（2026-11-30 平牆試印被折斷）：每條肋在牆內側往內至少 RIB_DEPTH_BOT。"""
+    from head_cad.parts import _side_wall_at
+
+    body = next(p for p in result.parts if p.key == "head_body").solid
+    for x in P.RIB_XS:
+        for side in (1, -1):
+            pt, _, n = _side_wall_at(x, side)
+            probe = pt + n * (P.RIB_DEPTH_BOT * 0.5)
+            from head_cad.geom import box
+
+            z = (P.SHEET_Z1 + P.ROOF_IN) / 2
+            cube = box(probe[0] - 0.3, probe[0] + 0.3, probe[1] - 0.3, probe[1] + 0.3, z - 0.3, z + 0.3)
+            assert (body ^ cube).volume() > 0.1, f"x={x} side={side} 沒有肋條"

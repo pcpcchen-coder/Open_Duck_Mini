@@ -88,11 +88,32 @@ def draw(path: Path, elev: float, azim: float, explode: float = 0.0) -> None:
     plt.close(fig)
 
 
+def draw_body_inside(path: Path) -> None:
+    """只畫外殼本體、從下面往上看，看得到側牆內側的肋條。"""
+    body = next(p for p in build_all() if p.key == "head_body").solid
+    fig = plt.figure(figsize=(9, 7))
+    ax = fig.add_subplot(111, projection="3d")
+    t = _tris(body)
+    ax.add_collection3d(Poly3DCollection(t, facecolors=_shade(t, "#6a6a6a", np.array([0.3, 0.4, -0.85])), edgecolors="none"))
+    lo, hi = np.array([-90, -100, 105]), np.array([125, 100, 200])
+    c, r = (lo + hi) / 2, (hi - lo).max() / 2
+    ax.set_xlim(c[0] - r, c[0] + r)
+    ax.set_ylim(c[1] - r, c[1] + r)
+    ax.set_zlim(c[2] - r, c[2] + r)
+    ax.set_box_aspect((1, 1, 1))
+    ax.view_init(elev=-55, azim=-60)
+    ax.set_axis_off()
+    fig.tight_layout()
+    fig.savefig(path, dpi=110)
+    plt.close(fig)
+
+
 def main() -> None:
     IMG_DIR.mkdir(parents=True, exist_ok=True)
     draw(IMG_DIR / "head_front.png", 18, 25, 0.0)
     draw(IMG_DIR / "head_rear.png", 22, 205, 0.0)
     draw(IMG_DIR / "head_exploded.png", 20, 35, 45.0)
+    draw_body_inside(IMG_DIR / "head_body_inside.png")
     print("\n".join(str(p) for p in sorted(IMG_DIR.glob("head_*.png"))))
 
 

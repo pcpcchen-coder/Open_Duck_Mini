@@ -175,6 +175,42 @@ def _bottom_boss_holes(bx: float, by: float) -> list[Manifold]:
     ]
 
 
+def _side_wall_at(x: float, side: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """內輪廓在 x 這條線、某一側（+1 左、−1 右）的牆點、沿牆方向（單位向量）、往內的法向。"""
+    best = None
+    for poly in inner_cs().to_polygons():
+        p = np.asarray(poly)
+        q = np.roll(p, -1, axis=0)
+        for a, b in zip(p, q):
+            if (a[0] - x) * (b[0] - x) <= 0 and a[0] != b[0]:
+                t = (x - a[0]) / (b[0] - a[0])
+                pt = a + t * (b - a)
+                if pt[1] * side > 0 and (best is None or abs(pt[1]) > abs(best[0][1])):
+                    best = (pt, (b - a) / np.linalg.norm(b - a))
+    pt, tan = best
+    n = np.array([-tan[1], tan[0]])
+    if np.dot(n, -pt) < 0:  # 指向頭殼中心
+        n = -n
+    return pt, tan, n
+
+
+def _side_ribs() -> Manifold:
+    """側牆內側垂直於牆的肋條：底部淺、往上變深，上端接頭頂成三角斜撐。"""
+    z0, z1 = P.SHEET_Z1 + 0.05, P.ROOF_IN + 0.01
+    ribs = []
+    for x in P.RIB_XS:
+        for side in (1, -1):
+            pt, tan, n = _side_wall_at(x, side)
+            prof = [(-1.0, z0), (P.RIB_DEPTH_BOT, z0), (P.RIB_DEPTH_TOP, z1), (-1.0, z1)]  # (往內距離, z)
+            corners = []
+            for d, z in prof:
+                for s in (-0.5, 0.5):
+                    xy = pt + n * d + tan * s * P.RIB_T
+                    corners.append([xy[0], xy[1], z])
+            ribs.append(Manifold.hull_points(corners))
+    return union_all(ribs)
+
+
 def _hanger() -> Manifold:
     x0, x1, y0, y1, z0, z1 = P.HANGER_COPY
     copy = load("head") ^ box(x0, x1, y0, y1, z0, z1)
@@ -198,6 +234,7 @@ def build_body() -> Manifold:
     body += _frame(P.REAR_X, P.REAR_X + P.FLANGE_D, P.HATCH_SCREW_Z)
     body += union_all([_bottom_boss(x, y) for x, y in P.BOTTOM_BOSSES])
     body += _hanger()
+    body += _side_ribs() ^ _prism(outer_cs(), P.SHEET_Z1, P.ROOF_IN + 0.01)
     # 前後切平（前面板、後艙蓋另外印）
     body -= box(P.FRONT_X, BIG, -BIG, BIG, -BIG, BIG)
     body -= box(-BIG, P.REAR_X, -BIG, BIG, -BIG, BIG)
@@ -216,7 +253,9 @@ def build_body() -> Manifold:
         cut.append(cyl("z", (x, y, 0), P.MIC_PAD_D / 2 + 0.2, P.Z_TOP - P.MIC_PAD_RECESS, P.Z_TOP + 1))
     sx0, sx1, sy0, sy1 = P.MIC_CABLE_SLOT
     cut.append(box(sx0, sx1, sy0, sy1, P.ROOF_IN - 1, P.Z_TOP + 1))
-    return subtract_all(body, cut)
+    body = subtract_all(body, cut)
+    # 布林運算偶爾留下體積為 0 的碎片（螺絲塊斜面和螺柱斜撐相切處），丟掉
+    return Manifold.compose([m for m in body.decompose() if m.volume() > 1.0])
 
 
 # ------------------------------------------------------------------ 前面板

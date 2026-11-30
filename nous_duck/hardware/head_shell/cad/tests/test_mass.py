@@ -10,7 +10,7 @@ def test_mass_summary(result):
 
 
 def test_body_weight_budget(result):
-    """外殼本體重量上限：原版頭殼的 1.2 倍。2026-11-30 使用者要兩側加厚（2.0 → 3.2 mm），本體從 211 g 變約 240 g。"""
+    """外殼本體重量上限：原版頭殼的 1.2 倍（2026-11-30 加了側牆肋條，本體約 224 g）。"""
     body = next(e for e in result.summary["parts"] if e["file"] == "head_body.stl")
     assert body["estimated_g_each"] <= result.summary["upstream_head_stl_g"]["estimated"] * 1.2
 
