@@ -93,3 +93,23 @@ def test_gap_version_open_above_buttress(result, solids):
     assert (body ^ above).volume() < 0.01
     below = box(x0, x1, -100, 100, P.Z_BOTTOM - 1, P.BUTTRESS_TOP_Z - 0.1)
     assert (body ^ below).volume() > 100.0
+
+
+@pytest.mark.parametrize("side", [1, -1])
+def test_side_ribs_run_from_buttress_to_rear(solids, side):
+    """補強塊的側面肋（2026-12-01）：每顆鎖孔高度，沿側牆內面從補強塊沿直段、45° 斜段一路往後到隔板；肋的上下是空的（不粗）。"""
+    from box_cad.parts import half_width
+
+    body = solids["battery_box"]
+    for _, z in [s for s in P.SCREWS if s[0] * side > 0]:
+        y_in = side * (half_width(z) - P.WALL - P.SIDE_RIB_D / 2)
+        for x in (P.FRONT_X - P.BOSS_LEN - 3.0, P.FRONT_X - P.BOSS_LEN - 10.0):
+            probe = box(x - 0.5, x + 0.5, y_in - 0.5, y_in + 0.5, z - 0.5, z + 0.5)
+            assert (body ^ probe).volume() > 0.9, f"x={x} z={z} 沒有側肋"
+            gap = box(x - 0.5, x + 0.5, y_in - 0.5, y_in + 0.5, z + P.SIDE_RIB_T / 2 + 1, z + P.SIDE_RIB_T / 2 + 3)
+            assert (body ^ gap).volume() < 0.01, "肋太粗"
+        # 斜段：沿 45° 牆內面、隔板外側
+        yt = side * (P.SLED_HALF_W + P.SLOT_CLEAR + P.PARTITION_T - P.GROOVE_DEPTH + 2.0)
+        xt = abs(yt) - (P.DOCK_V_C - P.DOCK_MARGIN) + P.WALL * 2**0.5 + 1.2
+        probe = box(xt - 0.3, xt + 0.3, yt - 0.3, yt + 0.3, z - 0.5, z + 0.5)
+        assert (body ^ probe).volume() > 0.1, f"z={z} 斜段沒有側肋"

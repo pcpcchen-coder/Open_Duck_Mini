@@ -101,11 +101,17 @@ def sled_plate_x() -> tuple[float, float]:
     return P.SLED_FRONT_X - P.SLED_T, P.SLED_FRONT_X
 
 
+def _partition_faces() -> tuple[float, float]:
+    """導槽隔板內面、外面的 |y|。"""
+    inner_face = P.POCKET_HALF_W + 1.4  # 隔板內面（電池座外緣 +1.4）
+    outer_face = P.SLED_HALF_W + P.SLOT_CLEAR + P.PARTITION_T - P.GROOVE_DEPTH
+    return inner_face, outer_face
+
+
 def _partitions() -> Manifold:
     gx0, gx1 = sled_plate_x()
-    inner_face = P.POCKET_HALF_W + 1.4  # 隔板內面（電池座外緣 +1.4）
+    inner_face, outer_face = _partition_faces()
     groove = P.SLED_HALF_W + P.SLOT_CLEAR
-    outer_face = groove + P.PARTITION_T - P.GROOVE_DEPTH
     walls = []
     for s in (1, -1):
         ya, yb = sorted((s * inner_face, s * outer_face))
@@ -144,6 +150,21 @@ def _buttress(side: int) -> Manifold:
     return Manifold.batch_hull(pieces)
 
 
+def _side_ribs() -> Manifold:
+    """補強塊的側面肋：在每顆鎖孔的高度，沿側牆（含 45° 斜段）內面從補強塊一路往後到最後面；
+    只在導槽隔板外側（不進電池匣的空間）。"""
+    _, outer_face = _partition_faces()
+    ribs = []
+    for z in sorted({z for _, z in P.SCREWS}):
+        w = half_width(z)
+        cs = _inner_cs(w)
+        ring = _slab(cs.offset(1.0, JoinType.Miter) - cs.offset(-P.SIDE_RIB_D, JoinType.Miter), z - P.SIDE_RIB_T / 2, z + P.SIDE_RIB_T / 2)
+        for s in (1, -1):
+            ya, yb = sorted((s * (outer_face - 0.5), s * BIG))
+            ribs.append(ring ^ box(-BIG, P.FRONT_X - P.BOSS_LEN + 0.5, ya, yb, -BIG, BIG))
+    return union_all(ribs)
+
+
 def _boss_holes(y: float, z: float) -> list[Manifold]:
     head_x = P.FRONT_X - (P.BOSS_LEN - P.SCREW_HEAD_DEPTH)
     return [
@@ -175,7 +196,7 @@ def strip_pockets() -> list[Manifold]:
 def build_box() -> Manifold:
     body = outer_solid() - inner_solid()
     adds = [_partitions()]
-    adds += [_buttress(1), _buttress(-1)]
+    adds += [_buttress(1), _buttress(-1), _side_ribs()]
     for x, y in lid_screw_xy():
         adds.append(cyl("z", (x, y, 0), P.LID_BOSS_D / 2, P.Z_TOP - P.WALL - 8.0, P.Z_TOP - 0.01))
     body += union_all(adds) ^ outer_solid()
@@ -187,7 +208,7 @@ def build_box() -> Manifold:
         cuts.append(cyl("z", (x, y, 0), P.INSERT_D / 2, P.Z_TOP - 6.0, P.Z_TOP + 1))
     cuts += strip_pockets()
     if P.GAP_OPEN_MM > 0:
-        # 第三版：靠 Pi 那一側（從鎖合面往後 10 mm）在補強塊以上整段挖空，兩側、頂都打通
+        # 第三版：靠 Pi 那一側（從鎖合面往後 GAP_OPEN_MM）在補強塊以上整段挖空，兩側、頂都打通
         cuts.append(box(P.FRONT_X - P.GAP_OPEN_MM, P.FRONT_X + 1, -BIG, BIG, P.BUTTRESS_TOP_Z, BIG))
     # 屁股：USB-C 充電孔（−y 側牆）、電源開關（+y 側牆）
     ux, uz = P.USBC_SLOT
