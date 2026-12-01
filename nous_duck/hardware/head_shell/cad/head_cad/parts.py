@@ -214,6 +214,20 @@ def _hanger() -> Manifold:
     return copy + subtract_all(col, windows)
 
 
+def _roll_bearing_seat() -> Manifold:
+    """側擺轉軸後端的軸承座：上游那一塊原樣複製（孔徑、位置不變），上面接一片開窗的板到新頭頂。"""
+    x0, x1, y0, y1, z0, z1 = P.ROLL_SEAT_COPY
+    copy = load("head") ^ box(x0, x1, y0, y1, z0, z1)
+    cx0, cx1, cy0, cy1 = P.ROLL_SEAT_COL
+    plate = box(cx0, cx1, cy0, cy1, z1 - 2.0, P.ROOF_IN + 0.5)
+    hw, wz0, top_gap = P.ROLL_SEAT_WINDOW
+    plate -= box(cx0 - 1, cx1 + 1, -hw, hw, wz0, P.ROOF_IN - top_gap)
+    # 板不能蓋到軸承孔上（孔頂 z ≈ 145）
+    ay, az = P.ROLL_AXIS_YZ
+    plate -= cyl("x", (0, ay, az), 16.5, cx0 - 1, cx1 + 1)
+    return copy + plate
+
+
 def build_body() -> Manifold:
     body = _prism(outer_cs(), P.SHEET_Z0, P.Z_TOP)
     body -= _prism(sheet_outline().offset(P.SHEET_CLEAR, JoinType.Round, circular_segments=48), P.SHEET_Z0 - 1, P.SHEET_Z1 + 0.05)
@@ -222,6 +236,7 @@ def build_body() -> Manifold:
     body += _frame(P.REAR_X, P.REAR_X + P.FLANGE_D, P.HATCH_SCREW_Z)
     body += union_all([_bottom_boss(x, y) for x, y in P.BOTTOM_BOSSES])
     body += _hanger()
+    body += _roll_bearing_seat()
     # 前後切平（前面板、後艙蓋另外印）
     body -= box(P.FRONT_X, BIG, -BIG, BIG, -BIG, BIG)
     body -= box(-BIG, P.REAR_X, -BIG, BIG, -BIG, BIG)
