@@ -26,7 +26,7 @@
 | 語音動作 | 哪幾句話對應哪個動作：清單、新增／修改／刪除（內建 8 筆只能停用）、說法與步驟可增減、角度用滑桿＋數字、試播 | 存在 `moves.json`。角度範圍取自 duckd 回報的頭部上限，duckd 沒回報就只能看；**試播會讓頭動**。duckd 讀表、試播指令（A 線）與 Nous 端（B 線）還沒接，頁面目前只對假的 duckd（mock）測過 |
 | 系統狀態（唯讀） | **頭部狀態**（頁面頂端也有：出力中／停放／正在放到休息姿勢／休息／沒出力，照 duckd 回報的 `hold_watch`；停放與休息附原因與休息姿勢）、五個服務（duckd、duck-doa、duck-voice、duck-console、duck-settings）有沒有在跑、duckd 狀態、各服務回報的警告（例如麥克風沒有聲音）、Pi 溫度與負載、設定檔版本與問題、還原上一版、不在這一頁的東西、最近的變更 | 只讀，不啟動也不停止任何東西 |
 
-共 89 項，其中 77 項可以設定（有程式在讀：duckd 37、duck-doa 10、duck-voice 10、duck-console 20）、12 項顯示但停用（2026-11-29 數，`tests/test_schema.py` 會核對）。另外「語音動作」存在 `moves.json`，不算在這 61 項裡。
+共 91 項，其中 79 項可以設定（有程式在讀：duckd 39、duck-doa 10、duck-voice 10、duck-console 20）、12 項顯示但停用（2026-12-01 數，`tests/test_schema.py` 會核對）。另外「語音動作」存在 `moves.json`，不算在這 91 項裡。
 
 每一項的生效狀態照各服務的回報顯示：「已生效」、「已讀到，但現在不會動」（例如頭沒有出力，所以頭部小動作不會動；原因由服務回報）、「要重啟才生效」、「等服務套用」、「套用失敗：原因」、「沒在跑」、「還是舊版程式」。
 
@@ -52,6 +52,7 @@
 | 眼睛幀率 | `--eyes-fps`（服務預設 15） | duckd | 原本要重啟；現在即時 | 已實作 | `eyes.fps`（2～20，進階） |
 | 眼睛畫面亮度 | 沒有（全亮） | duckd | 即時 | 已實作（**軟體調暗**：BLK 在 GPIO 6，沒有硬體 PWM，背光一直全亮、不省電） | `eyes.brightness`（0.1～1） |
 | 眼睛外環的外觀（粗細、鏡頭沒開時的亮度、配色組合、對話時呼吸或常亮、待機外環顯示或不顯示） | `duck_eyes/status.py` 的常數（寫死） | duckd | 原本改程式；現在即時 | 已實作（單元測試、無頭瀏覽器；實機目視待做） | `eyes.ring.width`（4～7 px）、`eyes.ring.level`（0.3～1）、`eyes.ring.palette`（三組預設，沒有任意色碼）、`eyes.ring.conversation`、`eyes.ring.standby` |
+| 眼睛螢幕自動恢復（軟／硬重新初始化的間隔） | duckd 啟動參數 `--eyes-refresh-s`／`--eyes-hard-refresh-s`（30／60 秒） | duckd | 原本要改服務設定、重啟；現在即時 | 已實作（單元測試；實機待部署後目視） | `eyes.panel.refresh_s`、`eyes.panel.hard_refresh_s`（0＝不做，5～600 秒；進階）。實體螢幕沒在用時頁面標「不會做」。同一區有「現在就重新初始化眼睛螢幕」的硬／軟按鈕（`POST /api/eyes_reinit`，轉給 `duckd-ctl eyes-reinit`；不碰舵機；螢幕沒有回讀，按完要人看） |
 | 「鏡頭開著」的青色外環 | `duck_eyes/status.py` | duckd | — | 已實作 | **不上設定頁**：不能關、不能調到看不見（青色實心、亮度 ≥ 0.55、寬度 ≥ 4 px），配色組合都避開青色系。要能關得先改 ADR-0006 §2.1 |
 | 夜間自動調暗 | `duck_eyes/status.py` 的常數 | — | — | 規劃中 | 沒接 |
 | 眨眼間隔 | 各表情的定義（`duck_eyes/expressions.py`） | duck_eyes | 改程式 | 已實作 | `eyes.auto_blink`（停用：還沒有開關可接） |
@@ -76,7 +77,7 @@
 
 | 檔案 | 內容 |
 |---|---|
-| `duck_settings/schema.py` | 61 項設定的定義、驗證、跨項目規則、禁止上頁面的 key |
+| `duck_settings/schema.py` | 91 項設定的定義、驗證、跨項目規則、禁止上頁面的 key |
 | `duck_settings/reader.py` | 讀檔（壞掉就退回預設並說明）、`Watcher`（檔案有變才重讀、回報實際套用的值）。只用標準函式庫 |
 | `duck_settings/store.py` | 唯一的寫入入口：驗證、整批不寫、只收緊規則、原子寫入、上一版、變更紀錄 |
 | `duck_settings/status.py` | 系統狀態（唯讀）、每一項「生效了沒」的判斷 |

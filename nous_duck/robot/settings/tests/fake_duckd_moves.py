@@ -72,6 +72,7 @@ class FakeDuckd:
         self.play: dict | None = None
         self.n = 0
         self.mode_override: str | None = None
+        self.eyes_reinits = {"auto": 3, "auto_hard": 1, "manual": 0}
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.bind(self.path)
         self.sock.listen(8)
@@ -123,7 +124,15 @@ class FakeDuckd:
                 r["try_move"] = self._progress()
                 r["hold_watch"] = {"state": "parked", "reason": "", "since": 0, "relaxes": 0, "last_relax_reason": None}
                 r["parked"], r["rest_pose_deg"] = True, {"neck_pitch": -66.2, "head_pitch": -33.0, "head_yaw": 0.0, "head_roll": 0.0}
+            if mode in ("eyes_hw", "eyes_virtual"):
+                r["eyes"] = ({"panel": "gc9a01", "refresh_s": 30.0, "panel_reinits": dict(self.eyes_reinits), "last_reinit_age_s": 12.0}
+                             if mode == "eyes_hw" else {"panel": "virtual_png", "frames": 5})
             return r
+        if cmd == "eyes-reinit" and mode == "eyes_hw":
+            self.eyes_reinits["manual"] += 1
+            return {"ok": True, "status": "confirmed", "hard": req.get("hard"), "note": "sent to SPI; the panel has no readback, check the screen"}
+        if cmd == "eyes-reinit" and mode == "eyes_virtual":
+            return {"ok": False, "error": "no hardware panel (panel: virtual_png)", "hardware_error": None}
         if mode == "no_moves":
             return {"ok": False, "error": f"unknown cmd {cmd!r}"}
         if cmd == "rest":

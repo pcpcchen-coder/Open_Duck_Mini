@@ -872,6 +872,10 @@ class Duckd:
                 ring = {f: values[k] for k, f in self.eyes.RING_KEYS.items() if k in values}
                 if ring:  # 鏡頭開著的提示不受這些影響（duck_eyes.status.ring_spec）
                     self.eyes.set_ring_style(**ring)
+                for key, setter in self.eyes.REFRESH_KEYS.items():  # 螢幕定期重新初始化（設定頁的值蓋過啟動參數）
+                    v = values.get(key)
+                    if isinstance(v, (int, float)) and not isinstance(v, bool):
+                        getattr(self.eyes, setter)(float(v))
             for state in self.expression_map:
                 name = values.get(f"eyes.presence.{state}")
                 if isinstance(name, str) and (self.eyes is None or self.eyes.known(name)):
@@ -902,6 +906,7 @@ class Duckd:
             out["eyes.brightness"] = self.eyes.brightness
             out["eyes.fps"] = int(round(self.eyes.fps))
             out.update(self.eyes.ring_settings())
+            out.update(self.eyes.refresh_settings())
         return out
 
     def settings_inactive(self) -> dict[str, str]:
@@ -925,6 +930,9 @@ class Duckd:
             src = self.percept.source("sound", 5.0) if self.percept else None
             if src is None or not src.ok:
                 out["features.track_sound"] = "聽聲轉頭的來源（duck-doa）沒有在跑"
+        if self.eyes is not None and self.eyes.panel_kind != "gc9a01":
+            for key in self.eyes.REFRESH_KEYS:
+                out[key] = f"實體眼睛螢幕沒有在用（{self.eyes.panel_kind}），重新初始化不會做"
         return out
 
     def _auto_engage_step(self, now: float, r: BodyReading) -> None:

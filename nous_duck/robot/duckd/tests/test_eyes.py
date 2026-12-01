@@ -334,3 +334,18 @@ def test_hard_reinit_every_hard_refresh_s_replaces_the_soft_one(tmp_path, monkey
     now[0] += eo.HARD_REFRESH_S - 1
     eyes.show(*frame)
     assert hw.reinit_calls[-2:] == [True, False]
+
+
+def test_settings_page_sets_panel_refresh_intervals(tmp_path):
+    hw = ReinitPanels()
+    eyes = EyesOutput(None, hardware=hw)
+    h = make_harness(eyes=eyes)
+    applied = h.core.apply_settings({"eyes.panel.refresh_s": 120, "eyes.panel.hard_refresh_s": 0})
+    assert eyes.refresh_s == 120.0 and eyes.hard_refresh_s == 0.0
+    assert applied["eyes.panel.refresh_s"] == 120 and applied["eyes.panel.hard_refresh_s"] == 0
+    assert "eyes.panel.refresh_s" not in h.core.settings_inactive()
+    applied = h.core.apply_settings({"eyes.panel.hard_refresh_s": 3})  # 1～4 秒夾到 5，回報實際值
+    assert applied["eyes.panel.hard_refresh_s"] == 5
+    virt = make_harness(eyes=EyesOutput(None))
+    assert "實體眼睛螢幕沒有在用" in virt.core.settings_inactive()["eyes.panel.hard_refresh_s"]
+    assert "eyes.panel.refresh_s" not in make_harness().core.settings_applied()

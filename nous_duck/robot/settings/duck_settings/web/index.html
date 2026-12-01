@@ -255,7 +255,7 @@ function sectionEl(sec) {
   const normal = items.filter((s) => !s.advanced), adv = items.filter((s) => s.advanced);
   normal.forEach((s) => el.append(card(s)));
   if (adv.length) el.append(h("details", { open: adv.some((s) => s.key in dirty || errors[s.key]) }, h("summary", {}, "進階（" + adv.length + " 項）"), adv.map(card)));
-  if (sec.id === "eyes") el.append(galleryEl());
+  if (sec.id === "eyes") el.append(reinitCard(), galleryEl());
   if (sec.id === "servos") el.append(restCard());
   if (sec.id === "privacy") el.append(h("div", { class: "card blocked" }, h("div", { class: "label" }, "固定規則（沒有開關）"),
     h("ul", { class: "plain" }, ["原始影像與未喚醒的音訊不寫檔、不進紀錄、不傳出家裡。", "送到 Mac 的只有特徵與結果，不送原始影像或錄音。", "鏡頭開著時一定有看得見的提示。", "隱私設定不能讓鴨子做出不安全的動作。"].map((t) => h("li", {}, t)))));
@@ -276,6 +276,31 @@ function galleryEl() {
     h("div", { class: "t" }, (e.social ? "Nous 可以叫" : "只代表鴨子的實際狀態") + (e.sound_name ? "・音效：" + e.sound_name : "")),
     h("button", { class: "small", disabled: !can, onclick: () => previewOnDuck(e) }, "在鴨子上預覽")))));
   return wrap;
+}
+let reinitBusy = false;
+function reinitCard() {  // 眼睛黑掉（背光亮著）時：請 duckd 重新初始化螢幕；不碰舵機
+  const d = state.duckd || {}, ep = d.eyes_panel;
+  const can = d.reachable && ep && ep.can_reinit && !reinitBusy;
+  const why = !d.reachable ? "duckd 沒在跑，不能用。" : !ep ? "duckd 沒有開眼睛渲染。" : ep.panel !== "gc9a01"
+    ? "duckd 沒有在用實體眼睛螢幕（" + (ep.panel || "?") + (ep.hardware_error ? "：" + ep.hardware_error : "") + "），沒有東西可以重新初始化。"
+    : !ep.can_reinit ? "執行中的 duckd 沒有這個功能（舊版）。" : "";
+  const r = ep && ep.reinits;
+  const now = r ? "自動做過：軟 " + (r.auto || 0) + " 次、硬 " + (r.auto_hard || 0) + " 次；手動 " + (r.manual || 0) + " 次"
+    + (ep.last_reinit_age_s != null ? "；上一次在 " + Math.round(ep.last_reinit_age_s) + " 秒前" : "") : "";
+  return h("div", { class: "card", id: "reinit-card" }, h("div", { class: "row" },
+    h("div", {}, h("div", { class: "label" }, "現在就重新初始化眼睛螢幕"),
+      h("div", { class: "desc" }, "眼睛黑掉、背光還亮著時用（螢幕的控制器被重置了）。硬的會拉重置腳，兩眼一起黑一下（約 0.3 秒）再回來，最確定；"
+        + "軟的只重送初始化指令，看不出來，但 2026-11-29 實機有一次救不回來。不碰舵機、不重啟 duckd。螢幕沒有回讀：按完請看鴨子的眼睛有沒有回來。"),
+      h("div", { class: "desc" }, [now, why].filter(Boolean).join("　"))),
+    h("div", { style: "display:flex;flex-direction:column;gap:8px;white-space:nowrap" },
+      h("button", { id: "reinit-hard", disabled: !can, onclick: () => reinitEyes(true) }, reinitBusy ? "處理中…" : "硬重新初始化"),
+      h("button", { id: "reinit-soft", disabled: !can, onclick: () => reinitEyes(false) }, "軟重新初始化"))));
+}
+async function reinitEyes(hard) {
+  reinitBusy = true; const old = $("reinit-card"); if (old) old.replaceWith(reinitCard());
+  try { const r = await api("/api/eyes_reinit", { hard }); toast(r.message); }
+  catch (e) { toast("沒有重新初始化：" + (e.error || "原因不明"), true); }
+  finally { reinitBusy = false; await load(false); }
 }
 const PREVIEW_NOTE = "，顯示 5 秒。";
 const HOLD_WORD = { active: "duckd 在控制頭部（扭力開）", parked: "停放：頭停在原位、扭力保持，duckd 在看電壓與溫度；一段時間沒有對話會自己放到休息姿勢",

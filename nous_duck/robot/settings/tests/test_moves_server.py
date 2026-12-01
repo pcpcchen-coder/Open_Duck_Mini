@@ -231,3 +231,33 @@ def test_rest_head_without_duckd(served):
     c, _ = served()
     status, r = c.call("/api/rest_head", {})
     assert status == 503 and "沒在跑" in r["error"]
+
+
+# ------------------------------------------------------------ 重新初始化眼睛螢幕（不碰舵機）
+def test_eyes_reinit_button(served, duck):
+    c, app = served(duckd_sockets=(duck.path,))
+    duck.mode_override = "eyes_hw"
+    ep = c.call("/api/state")[1]["duckd"]["eyes_panel"]
+    assert ep["can_reinit"] and ep["reinits"]["auto_hard"] == 1
+    status, r = c.call("/api/eyes_reinit", {"hard": True})
+    assert status == 200 and r["hard"] is True and r["status"] == "confirmed" and "請看鴨子" in r["message"]
+    status, r = c.call("/api/eyes_reinit", {"hard": False})
+    assert status == 200 and r["hard"] is False
+    assert [q.get("hard") for q in duck.requests if q.get("cmd") == "eyes-reinit"] == [True, False]
+    assert c.call("/api/state")[1]["duckd"]["eyes_panel"]["reinits"]["manual"] == 2
+    status, r = c.call("/api/eyes_reinit", {"hard": "yes"})
+    assert status == 400
+    duck.mode_override = "eyes_virtual"
+    app._status = None  # 系統狀態有快取：換了假 duckd 的模式就清掉
+    assert c.call("/api/state")[1]["duckd"]["eyes_panel"]["can_reinit"] is False
+    status, r = c.call("/api/eyes_reinit", {"hard": True})
+    assert status == 503 and "虛擬面板" in r["error"]
+    duck.mode_override = "no_moves"  # 舊版 duckd
+    status, r = c.call("/api/eyes_reinit", {"hard": True})
+    assert status == 503 and "舊版" in r["error"]
+
+
+def test_eyes_reinit_without_duckd(served):
+    c, _ = served()
+    status, r = c.call("/api/eyes_reinit", {"hard": True})
+    assert status == 503 and "沒在跑" in r["error"]

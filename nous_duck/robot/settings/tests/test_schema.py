@@ -179,3 +179,16 @@ def test_counts_match_readme():
     line = f"共 {len(schema.SETTINGS)} 項，其中 {len(writable)} 項可以設定（有程式在讀：duckd {by['duckd']}、duck-doa {by['duck-doa']}、duck-voice {by['duck-voice']}、duck-console {by['duck-console']}）、{len(schema.SETTINGS) - len(writable)} 項顯示但停用"
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
     assert line in readme, line
+
+
+def test_panel_refresh_settings_match_duckd_defaults_and_range():
+    """設定頁的預設與範圍和 duckd.eyes_out 一致：0＝不做，其他夾在 5～600。"""
+    src = (ROBOT / "duckd" / "duckd" / "eyes_out.py").read_text(encoding="utf-8")
+    assert "REFRESH_S = 30.0" in src and "HARD_REFRESH_S = 60.0" in src and "REFRESH_RANGE = (5.0, 600.0)" in src
+    soft, hard = BY_KEY["eyes.panel.refresh_s"], BY_KEY["eyes.panel.hard_refresh_s"]
+    assert (soft.default, hard.default) == (30, 60)
+    for s in (soft, hard):
+        assert (s.min, s.max, s.type, s.consumer) == (0, 600, "int", schema.DUCKD)
+        s.validate(0)
+        with pytest.raises(SettingError):
+            s.validate(601)

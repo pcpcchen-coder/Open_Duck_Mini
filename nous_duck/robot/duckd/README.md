@@ -227,6 +227,7 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
 
 - **定期軟重新初始化**：每 `--eyes-refresh-s` 秒（預設 30；0＝不做；範圍 5～600）重送兩片的初始化暫存器＋SLPOUT＋DISPON，下一幀整幀重送。不拉 RES、不關背光：正常的控制器收到一樣的值，畫面不變。最壞情況黑屏 30 秒就自己回來。
 - **定期硬重新初始化**：每 `--eyes-hard-refresh-s` 秒（預設 60；0＝不做）改做硬的（拉 RES），那一次取代軟的。兩眼會黑一下（約 0.3 秒）。原因：2026-11-29 晚上第二次，一眼黑了超過 1 分鐘，軟的做了好幾次都沒救回來，手動硬的一次就回來；使用者選「每 1 分鐘硬的一次」，所以最壞情況黑 1 分鐘。
+- **設定頁**：「眼睛」區的進階項目 `eyes.panel.refresh_s`（軟）、`eyes.panel.hard_refresh_s`（硬）可以即時改（0＝不做，5～600 秒），會蓋過上面兩個啟動參數。實體螢幕沒在用時，頁面標「已讀到，但現在不會動」。
 - **手動**：`~/duck/duckd/duckd-ctl eyes-reinit`（預設**硬**：拉 RES，背光關到下一幀送完，會黑一下）；`--soft` 只重送暫存器。回覆 `status: confirmed` 只代表指令與整幀畫面送進了 SPI，畫面有沒有回來要人看；3 秒內沒做完回 `unknown`。不碰舵機、不重啟 duckd。
 - 都在送畫面的那條執行緒做（和送幀同一條，SPI 不會被兩邊同時用）；失敗和送幀失敗一樣：放棄實體螢幕、退回虛擬面板。
 - `duckd-ctl status` 的 `eyes`：`refresh_s`、`hard_refresh_s`、`panel_reinits`（`auto`＝軟、`auto_hard`＝硬、`manual` 次數）、`last_reinit_age_s`、`reinit_ms_max`（最近 20 次裡最久的一次，不含之後那一幀整幀重送）。
