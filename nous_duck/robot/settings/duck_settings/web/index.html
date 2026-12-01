@@ -108,7 +108,7 @@ input[type=text] { font: inherit; color: var(--ink); background: var(--bg); bord
 </head>
 <body>
 <header>
-  <div class="top"><h1>鴨子設定</h1><span class="sub" id="conn">連線中…</span></div>
+  <div class="top"><h1>鴨子設定</h1><span class="sub" id="conn">連線中…</span><span id="headchip"></span></div>
   <nav id="nav" aria-label="分區"></nav>
 </header>
 <main id="main"><div class="banner" id="boot">正在讀取設定…</div></main>
@@ -338,7 +338,7 @@ function sysBody() {
     h("tr", {}, h("th", {}, "duckd 狀態"), h("td", {}, !d.reachable ? "連不上（沒在跑）" :
       [d.mock ? "模擬身體（mock）・" : "", d.engaged ? "已接手頭部" : "沒有接手舵機", "・模式 " + (d.mode || "?"), "・", d.hub_connected ? "已連上 Nous" : "沒連上 Nous",
         d.presence ? "・presence " + d.presence : "", d.expression ? "・表情 " + d.expression : "", (d.faults || []).length ? "・異常：" + d.faults.join("、") : ""].join(""))),
-    h("tr", {}, h("th", {}, "頭部扭力"), h("td", {}, d.reachable && d.hold_watch ? (HOLD_WORD[d.hold_watch.state] || d.hold_watch.state) : "不知道（duckd 沒在跑或是舊版）")),
+    h("tr", {}, h("th", {}, "頭部"), h("td", { "data-head-state": "1" }, headStateEl(true))),
     h("tr", {}, h("th", {}, "Pi"), h("td", {}, [pi.hostname || "", pi.cpu_temp_c != null ? "・CPU " + pi.cpu_temp_c + " °C" : "", pi.load1 != null ? "・負載 " + pi.load1 : ""].join(""))),
     h("tr", {}, h("th", {}, "設定檔"), h("td", {}, h("code", {}, state.directory), "・偏好第 " + state.revision.preference + " 版・量測值第 " + state.revision.measurement + " 版")),
     h("tr", {}, h("th", {}, "存取"), h("td", {}, "只接受家裡區網內的裝置・" + (state.access.token_required ? "要 token" : "不需要 token（同一個網路裡的人都能改這一頁）")))))));
@@ -366,6 +366,16 @@ function changeText(k, v) {
   const id = k.slice(6), name = ((v.to || v.from) || {}).label || id;
   return "語音動作「" + name + "」（" + id + "）" + (v.from == null ? "新增" : v.to == null ? "刪除" : "修改");
 }
+const HEAD_CLS = { active: "ok", parked: "warn", resting: "warn", relaxed: "off", off: "off", unknown: "off" };
+function headStateEl(full) {  // 頭現在出力、停放、正在放下、休息，還是沒出力（照 duckd 回報的 hold_watch）
+  const d = state.duckd || {};
+  const hs = d.reachable ? d.head : { state: "unknown", label: "不知道", detail: "duckd 沒在跑，不知道頭現在的狀態" };
+  if (!hs) return "";
+  const chip = h("span", { class: "chip status " + (HEAD_CLS[hs.state] || "off"), title: hs.detail }, "頭：" + hs.label);
+  if (!full) return chip;
+  const rp = hs.rest_pose_deg;
+  return [chip, " ", hs.detail, rp ? "。休息姿勢：脖子 " + rp.neck_pitch + "°、頭 " + rp.head_pitch + "°" : ""];
+}
 function render() {
   const y = window.scrollY;
   const main = $("main"); main.textContent = "";
@@ -391,6 +401,7 @@ async function load(full) {
     const active = document.activeElement && /INPUT|SELECT/.test(document.activeElement.tagName);
     const changed = mergeState(next);
     $("conn").textContent = "已連上 " + (next.pi.hostname || "鴨子") + "・v" + next.version;
+    const hc = $("headchip"); hc.textContent = ""; hc.append(headStateEl(false));
     if (changed) needsRender = true;
     if (full || !$("sysbody") || (needsRender && !active)) { needsRender = false; render(); }
     else {  // 沒有新版本：只更新生效狀態與系統狀態，不動正在編輯的欄位

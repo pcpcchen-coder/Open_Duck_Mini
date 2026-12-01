@@ -97,6 +97,7 @@ def duckd_summary(sockets=None) -> dict:
         "mode": st.get("mode"), "mock": bool(st.get("mock")), "presence": st.get("presence"), "tracking": st.get("tracking"),
         "expression": st.get("expression"), "faults": st.get("faults") or [], "has_eyes": reply.get("eyes") is not None,
         "can_preview_expression": bool(reply.get("can_express")), "settings": reply.get("settings"),
+        "head": head_state(reply),
         "moves": moves_info(reply.get("moves")), "try_move": reply.get("try_move") if isinstance(reply.get("try_move"), dict) else None,
         # 頭部扭力誰在看（ADR-0014 §G）；舊版 duckd 沒有這一塊 → 設定頁的「放到休息姿勢」按鈕不能用
         "hold_watch": reply.get("hold_watch") if isinstance(reply.get("hold_watch"), dict) else None,
@@ -112,6 +113,45 @@ def _eyes_panel(eyes) -> dict | None:
     return {"panel": eyes.get("panel"), "can_reinit": eyes.get("panel") == "gc9a01" and "refresh_s" in eyes,
             "reinits": eyes.get("panel_reinits") if isinstance(eyes.get("panel_reinits"), dict) else None,
             "last_reinit_age_s": eyes.get("last_reinit_age_s"), "hardware_error": eyes.get("hardware_error")}
+
+
+#: duckd 的 hold_watch.state → 給人看的話（ADR-0014 §G；A 線 PR #110）
+HEAD_STATE = {
+    "active": ("出力中", "duckd 在控制頭部，會照指令動"),
+    "parked": ("停放", "頭停在原位、扭力保持；duckd 持續監看電壓與溫度，不接受動作指令；約 {idle} 沒有對話就會慢慢放到休息姿勢"),
+    "resting": ("正在放到休息姿勢", "duckd 正在把頭慢慢放下，放好就關扭力"),
+    "relaxed": ("休息", "頭部扭力已關，頭靠自己的重量停在休息姿勢附近；不會出力"),
+    "off": ("沒出力", "duckd 啟動後還沒接手過頭部"),
+}
+
+
+def _reason_text(why) -> str:
+    why = str(why or "").strip()
+    if why.startswith("idle "):
+        return "閒置 " + why[5:].replace(" s", " 秒")
+    return {"estop": "緊急停止", "bus closed": "匯流排關了"}.get(why, why)
+
+
+def head_state(reply: dict) -> dict:
+    """頭部現在是出力、停放、正在放下、休息，還是沒出力。照 duckd 回報的 hold_watch，不用猜的；舊版 duckd 沒有就說不知道。"""
+    hw = reply.get("hold_watch")
+    if not isinstance(hw, dict) or hw.get("state") not in HEAD_STATE:
+        engaged = bool(reply.get("engaged"))
+        return {"state": "active" if engaged else "unknown", "label": "出力中" if engaged else "不知道",
+                "detail": "duckd 在控制頭部" if engaged else "執行中的 duckd 沒有回報停放／休息狀態（舊版）"}
+    state = hw["state"]
+    label, detail = HEAD_STATE[state]
+    idle_s = reply.get("park_idle_s") if isinstance(reply.get("park_idle_s"), (int, float)) else 600  # duckd 的 PARK_IDLE_S
+    idle = f"{idle_s / 60:g} 分鐘"
+    detail = detail.format(idle=idle)
+    why = _reason_text(hw.get("reason") if state == "resting" else hw.get("last_relax_reason") if state == "relaxed" else "")
+    if why:
+        detail += f"（原因：{why}）"
+    out = {"state": state, "label": label, "detail": detail[:240]}
+    rp = reply.get("rest_pose_deg")
+    if isinstance(rp, dict):
+        out["rest_pose_deg"] = {str(k): v for k, v in rp.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    return out
 
 
 def moves_info(raw) -> dict | None:

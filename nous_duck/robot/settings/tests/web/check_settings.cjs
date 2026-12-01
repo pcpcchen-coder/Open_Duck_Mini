@@ -102,6 +102,22 @@ const card = (page, key) => page.locator(`[id="card-${key}"]`);
   await page.screenshot({ path: path.join(outDir, "settings-desktop-full.png"), fullPage: true });
   await page.screenshot({ path: path.join(outDir, "settings-desktop-top.png") });
 
+  // 頭部狀態：照 duckd 回報的 hold_watch（模擬身體）。接手 → 出力中；放開 → 停放（或休息）
+  const ctl = (req) => new Promise((resolve) => { const c = net.createConnection(sock, () => c.write(JSON.stringify(req) + "\n")); let buf = ""; c.on("data", (d) => { buf += d; if (buf.includes("\n")) { c.end(); resolve(JSON.parse(buf)); } }); c.on("error", () => resolve(null)); });
+  const headChip = () => page.locator("#headchip").innerText();
+  ok("頁面頂端顯示頭部狀態（剛啟動：沒出力）", await until(async () => /^頭：沒出力$/.test(await headChip()), 6000), await headChip());
+  ok("系統狀態有「頭部」一列並說明", /頭部\s+頭：沒出力 duckd 啟動後還沒接手過頭部/.test(await page.locator("#sec-system").innerText()));
+  await ctl({ cmd: "engage" });
+  ok("接手後顯示「出力中」", await until(async () => /^頭：出力中$/.test(await headChip()), 8000), await headChip());
+  await page.screenshot({ path: path.join(outDir, "settings-desktop-head-active.png") });
+  await ctl({ cmd: "release" });
+  const afterRelease = await until(async () => { const s = await headChip(); return /^頭：(停放|休息)$/.test(s) && s; }, 15000);
+  ok("放開後顯示「停放」或「休息」（照 duckd 回報）", afterRelease, await headChip());
+  if (/停放/.test(afterRelease || "")) ok("停放的說明寫明扭力保持、duckd 在監看", /扭力保持；duckd 持續監看電壓與溫度/.test(await page.locator("#sec-system").innerText()));
+  await page.locator("#sec-system").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(outDir, "settings-desktop-head-released.png") });
+  await page.evaluate(() => window.scrollTo(0, 0));
+
   // 改門檻 → 儲存 → 執行中的服務套用
   const energy = card(page, "hearing.min_speech_energy").locator("input[type=number]");
   await energy.fill("300000");
