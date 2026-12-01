@@ -106,3 +106,7 @@ cd nous_duck/robot/servo_console && python3 -m servo_console --mock --bind 127.0
 - IMU 姿態套到 3D 模型（要等 BNO055 裝進機身、確認方向與校準）。
 - 天線舵機、眼燈、投影燈（表情套件還沒接）。
 - 長時間出力下的溫度、電流量測與門檻校正。
+
+## 鴨子設定頁的腿部上下限（2026-12-01）
+
+啟動時讀鴨子設定（`--settings-dir`，預設 `~/duck/settings`）「舵機」區的腿部上下限（`legs.limit.*`），和原本的範圍（robot.xml 往內縮 2°）取交集，**只能收緊**。範圍不包含站姿、或最小 ≥ 最大的那一軸不採用，原因回報給設定頁。讀不到設定就照原本的範圍。實際在用的值寫到 `~/duck/settings/applied/duck-console.json`，設定頁據此顯示「已生效」。改了要重啟 `duck-console`。頭部的範圍不受設定頁影響（設定頁的頭部上下限只給 duckd）。見 ADR-0019 補充（2026-12-01）。

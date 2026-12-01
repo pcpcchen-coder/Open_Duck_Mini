@@ -54,10 +54,13 @@ def main() -> None:
     p.add_argument("--assets", type=Path, default=HOME / "duck" / "Open_Duck_Mini_Runtime" / "mini_bdx_runtime" / "assets")
     p.add_argument("--mock", action="store_true", help="模擬匯流排與感測器（不碰硬體）")
     p.add_argument("--connect", action="store_true", help="啟動後直接連線（預設不碰硬體，等頁面按「連線」）")
+    p.add_argument("--settings-dir", type=Path, default=HOME / "duck" / "settings",
+                   help="鴨子設定的資料夾：讀「舵機」區的腿部上下限（只能收緊）。讀不到就照原本的範圍")
     args = p.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     joints = load_joints(args.joints)
+    joints = apply_duck_settings(joints, args.settings_dir)
     if args.mock:
         start = {j.servo_id: math.degrees(STANCE[j.name]) for j in joints}
         mock_bus = MockBus([j.servo_id for j in joints], start_deg=start)
@@ -97,6 +100,29 @@ def main() -> None:
         # 結束時不改扭力狀態（避免懸空時摔下來），只釋放硬體
         controller.release()
         app.sensors.close()
+
+
+def apply_duck_settings(joints, settings_dir: Path):
+    """鴨子設定頁「舵機」區的腿部上下限（ADR-0019；只能收緊）。duck_settings 匯入不了或讀不到就照原本的範圍。"""
+    import sys  # noqa: PLC0415
+
+    from .joints import narrow_from_settings  # noqa: PLC0415
+
+    for cand in (Path(settings_dir) / "app", Path(__file__).resolve().parents[2] / "settings"):
+        if (cand / "duck_settings").is_dir() and str(cand) not in sys.path:
+            sys.path.append(str(cand))
+    try:
+        from duck_settings.reader import Watcher  # noqa: PLC0415
+
+        w = Watcher(settings_dir, "duck-console")
+        joints, used, skipped = narrow_from_settings(joints, w.view.values)
+        w.report(used, inactive=skipped)
+        for k, why in skipped.items():
+            logging.warning("鴨子設定 %s：%s", k, why)
+        logging.info("鴨子設定（第 %s 版）：腿部上下限已套用 %d 項", w.view.revision, len(used))
+    except Exception as exc:  # noqa: BLE001  設定壞了不能讓控制台起不來
+        logging.warning("讀不到鴨子設定（%s）；腿部用原本的範圍", exc)
+    return joints
 
 
 if __name__ == "__main__":
