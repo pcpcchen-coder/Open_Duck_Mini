@@ -20,6 +20,8 @@ log = logging.getLogger("duckd.settings")
 
 #: 讀不到設定時用的頭部限制（°/s、±°）。和 schema 的預設值相同（tests/test_settings_in.py 會核對）。
 CONSERVATIVE = {"head.speed_deg_s": 30.0, "head.window_deg": 15.0}
+#: 各軸上下限（設定頁「頭部舵機」，°）：讀不到設定時就是程式的安全上限（不收緊）
+LIMIT_KEYS = tuple(f"head.limit.{j}.{e}_deg" for j in ("neck_pitch", "head_pitch", "head_yaw", "head_roll") for e in ("min", "max"))
 RESTART_KEYS = tuple(CONSERVATIVE)
 SERVICE = "duckd"
 
@@ -30,6 +32,8 @@ class SettingsInput:
         self.error = ""
         self._last_inactive: dict | None = None
         self.startup = dict(CONSERVATIVE)
+        self.limits_deg: dict[str, float] = {}
+        self.limit_report: dict[str, float] = {}
         try:
             ensure_sibling_packages()
             from duck_settings.reader import Watcher  # noqa: PLC0415
@@ -37,6 +41,8 @@ class SettingsInput:
             self.watcher = Watcher(directory, SERVICE)
             view = self.watcher.poll(force=True)
             self.startup = {k: float(view.values[k]) for k in RESTART_KEYS}
+            self.limits_deg = {k: float(view.values[k]) for k in LIMIT_KEYS if isinstance(view.values.get(k), (int, float))}
+            self.limit_report = dict(self.limits_deg)  # 各軸上下限（重啟才生效）；__main__ 換成實際在用的值
             for problem in view.problems:
                 log.warning("設定檔有問題：%s", problem)
         except Exception as exc:  # noqa: BLE001 設定壞了不能讓 duckd 起不來
@@ -72,7 +78,7 @@ class SettingsInput:
             return False
 
     def _report(self, applied: dict, inactive: dict) -> None:
-        values = {**applied, **self.startup}
+        values = {**applied, **self.startup, **self.limit_report}
         try:
             self.watcher.report(values, inactive=inactive)
         except TypeError:  # duck_settings 是舊版（reader.report 還沒有 inactive）：照舊回報，不帶原因

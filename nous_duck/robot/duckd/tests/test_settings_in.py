@@ -47,6 +47,7 @@ def test_startup_values_come_from_settings_and_are_reported(tmp_path):
     store.apply({"head.speed_deg_s": 45, "head.window_deg": 20, "hearing.settle_s": 1.4, "features.gestures": False}, "web")
     si = SettingsInput(tmp_path)
     assert si.startup == {"head.speed_deg_s": 45.0, "head.window_deg": 20.0} and si.status()["ok"]
+    assert si.limit_report["head.limit.head_yaw.max_deg"] == 45.0
     from duckd.eyes_out import EyesOutput
 
     h = make_harness(percept=FakePercept(), eyes=EyesOutput(None))  # 眼睛的設定只有眼睛渲染在跑時才回報
@@ -184,3 +185,68 @@ def test_local_express_preview_command(tmp_path):
     bare = make_harness()
     assert localctl.handle(bare.core, None, {"cmd": "status"})["can_express"] is False
     assert localctl.handle(bare.core, None, {"cmd": "express", "name": "happy"}) == {"ok": False, "error": "eyes renderer is not running"}
+
+
+# ------------------------------------------------------------ 各軸上下限（設定頁「頭部舵機」）
+def test_limit_settings_match_code_limits():
+    """設定頁的預設＝duckd 原本的安全值；可調範圍＝機構模型的極限（robot.xml 往內縮 2°）。"""
+    import math
+    from duck_settings import schema
+    from duckd.limits import default_head_range, head_range_max
+    by = {s.key: s for s in schema.SETTINGS}
+    for j, (lo, hi) in default_head_range().items():
+        mn, mx = by[f"head.limit.{j}.min_deg"], by[f"head.limit.{j}.max_deg"]
+        assert mn.default == pytest.approx(round(math.degrees(lo), 1), abs=0.05)
+        assert mx.default == pytest.approx(round(math.degrees(hi), 1), abs=0.05)
+        clo, chi = head_range_max()[j]
+        assert mn.min == mx.min == pytest.approx(round(math.degrees(clo), 1), abs=0.05)
+        assert mn.max == mx.max == pytest.approx(round(math.degrees(chi), 1), abs=0.05)
+        assert mn.section == mx.section == "servos" and mn.apply == "restart"
+
+
+def test_head_range_from_settings_can_widen_up_to_robot_xml():
+    import math
+    from duckd.__main__ import head_range_from_settings
+    from duckd.limits import head_range_max
+    rng, _ = head_range_from_settings({"head.limit.head_yaw.min_deg": -120.0, "head.limit.head_yaw.max_deg": 300.0,
+                                       "head.limit.head_pitch.max_deg": 40.0})
+    assert rng["head_yaw"] == pytest.approx((math.radians(-120), head_range_max()["head_yaw"][1]))  # 300 夾在機構極限
+    assert rng["head_pitch"][1] == pytest.approx(math.radians(40))
+
+
+def test_head_range_from_settings_only_tightens():
+    import math
+    from duckd.__main__ import head_range_from_settings
+    from duckd.limits import default_head_range
+    code = default_head_range()
+    rng, notes = head_range_from_settings({"head.limit.head_yaw.min_deg": -30.0, "head.limit.head_yaw.max_deg": 30.0,
+                                           "head.limit.head_pitch.max_deg": 10.0,
+                                           "head.limit.head_roll.min_deg": 5.0, "head.limit.head_roll.max_deg": -5.0})
+    assert rng["head_yaw"] == pytest.approx((math.radians(-30), math.radians(30)))
+    assert rng["head_pitch"] == pytest.approx((code["head_pitch"][0], math.radians(10)))
+    assert rng["head_roll"] == code["head_roll"] and "head_roll" in notes[0]  # 最低 ≥ 最高：用程式上限
+    rng, _ = head_range_from_settings({"head.limit.neck_pitch.min_deg": -90.0})  # 檔案被改壞：不能超過機構極限
+    assert rng["neck_pitch"] == code["neck_pitch"]
+
+
+def test_narrowed_limits_clamp_every_motion_source():
+    import math
+    from conftest import make_harness
+    from duckd.limits import Limits
+    from duckd.__main__ import head_range_from_settings
+    rng, _ = head_range_from_settings({"head.limit.head_yaw.min_deg": -20.0, "head.limit.head_yaw.max_deg": 20.0})
+    h = make_harness(limits=Limits(head_range=rng))
+    ack = h.cmd("look", {"head_yaw": math.radians(40)})
+    assert ack["clamped"] is True and ack["applied"]["head_yaw"] == pytest.approx(math.radians(20), abs=1e-4)
+
+
+def test_leg_limit_settings_match_console_and_duckd_ranges():
+    import math
+    from duck_settings import schema
+    from duckd.head_real import leg_joint_infos
+    by = {s.key: s for s in schema.SETTINGS}
+    for j in leg_joint_infos():
+        mn, mx = by[f"legs.limit.{j.name}.min_deg"], by[f"legs.limit.{j.name}.max_deg"]
+        assert mn.default == mn.min == pytest.approx(round(math.degrees(j.lo), 1), abs=0.05)
+        assert mx.default == mx.max == pytest.approx(round(math.degrees(j.hi), 1), abs=0.05)
+        assert mn.consumer == "duck-console" and mn.section == "servos"

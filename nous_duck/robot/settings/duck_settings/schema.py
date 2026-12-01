@@ -24,6 +24,7 @@ STATUSES = ("implemented", "planned", "hardware_missing")
 STATUS_LABEL = {"implemented": "已實作", "planned": "規劃中", "hardware_missing": "硬體未到"}
 
 #: 設定的 key 不能含這些字（安全保護、安全上限、腿、扭力、緊急停止不上設定頁）。`tests/test_schema.py` 會檢查。
+#: 例外：`legs.limit.*`（腿的上下限，只能收緊；ADR-0019 補充 2026-12-01）可以有 "leg"。
 FORBIDDEN_KEY_PARTS = (
     "safety", "estop", "torque", "leg", "kp", "offset", "temp", "volt", "lease", "fall", "limit_", "hard_cap", "walk", "gait",
 )
@@ -57,7 +58,9 @@ SECTIONS = (
     ("features", "功能開關", "打開或關掉鴨子的各項行為。"),
     ("audio", "語音與聲音", "喇叭音量（對話也會跟著變）、提示音、喚醒詞。夜間時段與變聲還不能設定。"),
     ("hearing", "聽聲轉頭門檻", "多大聲才算有人說話、轉頭前要等多久、多久沒聲音就回正。"),
-    ("head", "頭部動作", "頭轉多快、可以轉多遠、對話時小動作的幅度。"),
+    ("servos", "舵機", "所有舵機的設定都在這裡：每一軸最多轉到哪裡、頭轉多快、接手後能離開多遠、休息姿勢。"
+                       "各軸的上下限只能在程式的安全上限內**調小**（ADR-0009 §2.5、ADR-0019）；要放大得改程式。"),
+    ("head", "頭部動作", "對話時頭部小動作的幅度。"),
     ("eyes", "眼睛", "兩片 GC9A01 圓形螢幕：各個對話狀態用哪個表情、外環的樣子、畫面亮度、每秒畫幾幀。"
                      "「鏡頭開著」的青色外環不能從這裡關掉或調到看不見（ADR-0006 §2.1、§4.2）。"),
     ("privacy", "隱私", "在這一頁只能收緊。放寬要在鴨子本機用指令（ADR-0006 §3、ADR-0019 §2.5）。"),
@@ -163,7 +166,7 @@ class Setting:
         return d
 
 
-DUCKD, DOA, VOICE = "duckd", "duck-doa", "duck-voice"
+DUCKD, DOA, VOICE, CONSOLE = "duckd", "duck-doa", "duck-voice", "duck-console"
 _VOICE_TEST = "2026-11-26 語音服務實機紀錄（docs/validation/voice-duck-side-2026-11-26.md）"
 _HW_TEST = "2026-11-26 實機頭部與聽聲轉頭測試（docs/validation/duckd-head-hardware-2026-11-26.md）"
 
@@ -282,14 +285,51 @@ def _build() -> tuple[Setting, ...]:
                 consumer=DOA, choices=(("energy", "語音能量（建議）"), ("flag", "語音旗標（對照用）")), advanced=True, basis=_HW_TEST))
 
     # ------------------------------------------------------------ 頭部動作
-    add(Setting("head.speed_deg_s", "head", "頭部最高角速度", "number", 30.0,
+    add(Setting("head.speed_deg_s", "servos", "頭部最高角速度", "number", 30.0,
                 "頭每秒最多轉幾度。duckd 內建的硬上限是 90°/s，這裡最多只能設到 60。",
                 consumer=DUCKD, apply="restart", min=5.0, max=60.0, step=5.0, unit="°/s",
                 basis="30°/s 是 2026-11-25 無人看顧時的規定（duckd/limits.py）；模擬量測還沒做"))
-    add(Setting("head.window_deg", "head", "頭部活動範圍（接手位置 ±）", "number", 15.0,
-                "每一軸只能在 duckd 接手時的位置 ± 這個角度內活動。機構的角度上限另外算，這裡改不到。",
-                consumer=DUCKD, apply="restart", min=5.0, max=45.0, step=1.0, unit="°",
-                basis="預設 ±15° 是 2026-11-25 無人看顧時的規定；上限 45° 是 2026-11-29 使用者在場時要求（左右另有 ±45° 的機構設定上限）"))
+    add(Setting("head.window_deg", "servos", "頭部活動範圍（接手位置 ±）", "number", 15.0,
+                "每一軸只能在 duckd 接手時的位置 ± 這個角度內活動。各軸能轉到哪裡另外由下面的上下限決定；"
+                "要讓頭左右轉超過 ±45°，這一項也要放大。",
+                consumer=DUCKD, apply="restart", min=5.0, max=180.0, step=1.0, unit="°",
+                basis="預設 ±15° 是 2026-11-25 無人看顧時的規定；可調到 180°（2026-12-01 使用者要求放大上限）"))
+    # 各軸的上下限（2026-12-01 使用者要求可以放大）：可調範圍＝機構模型的極限（上游 robot.xml 往內縮 2°，
+    # duckd/limits.head_range_max）；預設＝原本的安全值（limits.default_head_range：ADR-0009 §2.5 與 robot.xml 的交集，
+    # 頭左右 ±45°）。不改就和以前一樣。duckd 的 tests/test_settings_in.py 核對兩邊一致。
+    _LIM_BASIS = ("預設是原本的安全值（duckd/limits.py，ADR-0009 §2.5；頭左右 ±45° 是 2026-11-29 使用者要求）；"
+                  "可以放大到上游 robot.xml 的關節範圍往內縮 2°（2026-12-01 使用者要求）")
+    for joint, lo, hi, d_lo, d_hi, lo_label, hi_label, desc in (
+        ("neck_pitch", -18.0, 63.0, -18.0, 63.0, "脖子：最低（往前伸）", "脖子：最高（往後仰）",
+         "脖子俯仰。負＝往前伸、正＝往後仰（2026-11-29 實機確認）。休息姿勢不受這個限制。"),
+        ("head_pitch", -43.0, 43.0, -43.0, 17.2, "頭上下：最低（低頭）", "頭上下：最高（抬頭）",
+         "頭上下。負＝低頭、正＝抬頭（2026-11-26 實機確認）。抬頭超過 +17.2° 還沒在實機試過。"),
+        ("head_yaw", -158.0, 158.0, -45.0, 45.0, "頭左右：最右", "頭左右：最左",
+         "頭左右。負＝往鴨子自己的右、正＝往左（2026-11-26 實機確認）。**超過 ±45° 還沒在實機試過**：轉太多可能拉到眼睛螢幕的線"
+         "（線被拉到時螢幕會黑掉），放大前先看線的餘長；也要把「頭部活動範圍（接手位置 ±）」放大，才轉得到。"),
+        ("head_roll", -28.0, 28.0, -28.0, 28.0, "頭側傾：往右倒", "頭側傾：往左倒",
+         "頭側傾。負＝頭頂往鴨子的右邊倒、正＝往左邊倒（2026-11-26 實機確認）。"),
+    ):
+        for end, label, default in (("min", lo_label, d_lo), ("max", hi_label, d_hi)):
+            add(Setting(f"head.limit.{joint}.{end}_deg", "servos", label, "number", default,
+                        desc + "duckd 讓頭動的所有來源（Nous 的指令、語音動作、試播、對話小動作、聽聲轉頭）都照這個夾限；"
+                        "舵機控制台用它自己的頭部範圍，不受這裡影響。範圍的兩端是機構模型的極限，不能再大。"
+                        "最低要比最高小，不然這一軸用預設值。改了要重啟 duckd。",
+                        consumer=DUCKD, apply="restart", min=lo, max=hi, step=0.1, unit="°", basis=_LIM_BASIS))
+    # 腿 10 顆：上游 robot.xml 的範圍往內縮 2°（和舵機控制台、duckd 的 --legs 一樣；duckd/limits.py ROBOT_XML_LEG_RANGE）。
+    # 只能收緊。舵機控制台與 duckd 的蹲低／起立照這個夾限；上游的走路程式（runtime）不讀這裡。
+    _LEG_BASIS = "程式的安全上限：上游 robot.xml 的關節範圍往內縮 2°（舵機控制台 joints.py、duckd/limits.py）"
+    for joint, zh, lo, hi in (
+        ("left_hip_yaw", "左髖・左右轉", -28.0, 28.0), ("left_hip_roll", "左髖・側擺", -23.0, 23.0),
+        ("left_hip_pitch", "左髖・前後擺", -68.0, 28.0), ("left_knee", "左膝", -88.0, 88.0), ("left_ankle", "左踝", -88.0, 88.0),
+        ("right_hip_yaw", "右髖・左右轉", -28.0, 28.0), ("right_hip_roll", "右髖・側擺", -23.0, 23.0),
+        ("right_hip_pitch", "右髖・前後擺", -28.0, 68.0), ("right_knee", "右膝", -88.0, 88.0), ("right_ankle", "右踝", -88.0, 88.0),
+    ):
+        for end, word, default in (("min", "最小（負的那一邊）", lo), ("max", "最大（正的那一邊）", hi)):
+            add(Setting(f"legs.limit.{joint}.{end}_deg", "servos", f"{zh}：{word}", "number", default,
+                        f"{zh}（{joint}）能轉到的範圍。舵機控制台與 duckd 的蹲低／起立都照這個夾限；上游的走路程式不讀這裡。"
+                        "範圍一定要包含站姿，不然舵機控制台不採用這一軸（設定頁會說明）。最小要比最大小。改了要重啟舵機控制台（duck-console）。",
+                        consumer=CONSOLE, apply="restart", min=lo, max=hi, step=0.1, unit="°", basis=_LEG_BASIS))
     add(Setting("head.presence_amplitude", "head", "對話小動作的幅度", "number", 1.0,
                 "對話時頭部小動作（歪頭、擺動、點頭）的幅度倍率。1＝設計值，只能調小。",
                 consumer=DUCKD, min=0.0, max=1.0, step=0.1, unit=" 倍"))
@@ -365,12 +405,12 @@ def _build() -> tuple[Setting, ...]:
     # ------------------------------------------------------------ 機體量測值
     _REST = ("2026-11-29 晚上使用者在實機找的：頭部扭力關掉、用手放到頭靠在機構上、不拉到眼睛線束的位置；"
              "放到這裡再放鬆，頭只動了 0.7°（docs/validation/duckd-hold-watch-2026-11-29.md）")
-    add(Setting("calibration.rest.neck_pitch_deg", "calibration", "休息姿勢：脖子", "number", -66.2,
+    add(Setting("head.rest.neck_pitch_deg", "servos", "休息姿勢：脖子", "number", -66.2,
                 "頭部要放鬆時（閒置 10 分鐘、低電壓、過熱、停止 duckd、關機），先慢慢把脖子放到這個角度再關扭力。"
                 "負＝往前伸。要選頭靠在機構上、放手不會再往下掉、不拉到眼睛線的位置；選錯了，放鬆時頭會往下掉一段。"
                 "這個位置比一般的脖子範圍（−18°）低，只有「放到休息姿勢」會用到。下一次放鬆時就用新的值。",
                 consumer=DUCKD, kind="measurement", min=-68.0, max=0.0, step=0.1, unit="°", basis=_REST))
-    add(Setting("calibration.rest.head_pitch_deg", "calibration", "休息姿勢：頭", "number", -33.0,
+    add(Setting("head.rest.head_pitch_deg", "servos", "休息姿勢：頭", "number", -33.0,
                 "和上一項一起用：放鬆前頭（上下）放到這個角度。負＝低頭。建議用頭沒出力時自然停的角度，"
                 "放鬆時才不會往前點下去（實機量了三次：−35.9°、−33.5°、−32.7°）。",
                 consumer=DUCKD, kind="measurement", min=-43.0, max=17.2, step=0.1, unit="°", basis=_REST))

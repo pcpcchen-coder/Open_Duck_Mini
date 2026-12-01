@@ -82,7 +82,11 @@ const card = (page, key) => page.locator(`[id="card-${key}"]`);
 
   // ---------------------------------------------------------------- 桌面
   const page = await open({ width: 1280, height: 900 });
-  ok("七個分區加系統狀態都在", (await page.locator("nav a").allInnerTexts()).join("|") === "功能開關|語音與聲音|聽聲轉頭門檻|頭部動作|眼睛|隱私|機體量測值|語音動作|系統狀態");
+  ok("八個分區加系統狀態都在", (await page.locator("nav a").allInnerTexts()).join("|") === "功能開關|語音與聲音|聽聲轉頭門檻|舵機|頭部動作|眼睛|隱私|機體量測值|語音動作|系統狀態");
+  ok("「舵機」區有頭 4 軸與腿 10 軸的上下限（28 項）、速度、範圍、休息姿勢與按鈕",
+    (await page.locator('#sec-servos [id^="card-head.limit."]').count()) === 8 && (await page.locator('#sec-servos [id^="card-legs.limit."]').count()) === 20
+    && (await page.locator("#sec-servos #card-head\\.speed_deg_s").count()) === 1 && (await page.locator("#sec-servos #card-head\\.rest\\.neck_pitch_deg").count()) === 1
+    && (await page.locator("#sec-servos #rest-card").count()) === 1);
   ok("表情預覽 25 張都畫出來了", await page.evaluate(() => [...document.querySelectorAll(".expr img")].every((i) => i.complete && i.naturalWidth === 200)));
   ok("已實作的設定顯示「已生效」", (await chip(page, "hearing.min_speech_energy")) === "已生效" && (await chip(page, "eyes.presence.thinking")) === "已生效");
   // 模擬的 duckd 沒有接手頭部：頭部相關的項目不能寫「已生效」，要照實說現在不會動與原因（ADR-0014 補充 §C）
@@ -93,8 +97,8 @@ const card = (page, key) => page.locator(`[id="card-${key}"]`);
   ok("規劃中的項目停用、標示原因", (await blocked.locator("input").first().isDisabled()) && /規劃中/.test(await blocked.innerText()) && /還不能設定/.test(await blocked.innerText()));
   ok("硬體未到的項目停用", (await card(page, "privacy.camera").locator("input").isDisabled()) && /硬體未到/.test(await card(page, "privacy.camera").innerText()));
   ok("量測值沒勾確認前不能改", await card(page, "calibration.mic.front_angle_deg").locator("input[type=number]").isDisabled());
-  ok("休息姿勢（量測值）沒勾確認前也不能改", await card(page, "calibration.rest.neck_pitch_deg").locator("input[type=number]").isDisabled()
-    && await card(page, "calibration.rest.head_pitch_deg").locator("input[type=number]").isDisabled());
+  ok("休息姿勢（量測值）沒勾確認前也不能改", await card(page, "head.rest.neck_pitch_deg").locator("input[type=number]").isDisabled()
+    && await card(page, "head.rest.head_pitch_deg").locator("input[type=number]").isDisabled());
   await page.screenshot({ path: path.join(outDir, "settings-desktop-full.png"), fullPage: true });
   await page.screenshot({ path: path.join(outDir, "settings-desktop-top.png") });
 
@@ -129,22 +133,22 @@ const card = (page, key) => page.locator(`[id="card-${key}"]`);
   await page.click("#discard");
 
   // 休息姿勢：勾了確認才能改；duckd 即時套用；超出範圍被拒絕
-  await page.locator("#sec-calibration .confirm input").check();
-  const rest = card(page, "calibration.rest.head_pitch_deg").locator("input[type=number]");
+  await page.locator("#sec-servos .confirm input").check();
+  const rest = card(page, "head.rest.head_pitch_deg").locator("input[type=number]");
   ok("勾了確認之後休息姿勢可以改", !(await rest.isDisabled()));
   await rest.fill("-30");
   await rest.blur();
   await page.click("#save");
-  ok("休息姿勢改了，duckd 即時套用", await until(async () => (await chip(page, "calibration.rest.head_pitch_deg")) === "已生效" && /目前 -30°/.test(await card(page, "calibration.rest.head_pitch_deg").innerText()), 8000), await card(page, "calibration.rest.head_pitch_deg").innerText());
-  ok("休息姿勢存進量測值的檔案", JSON.parse(fs.readFileSync(path.join(settingsDir, "calibration.json"), "utf8")).values["calibration.rest.head_pitch_deg"] === -30);
-  await page.locator("#sec-calibration .confirm input").check();
-  await card(page, "calibration.rest.neck_pitch_deg").locator("input[type=number]").fill("-80");
-  await card(page, "calibration.rest.neck_pitch_deg").locator("input[type=number]").blur();
+  ok("休息姿勢改了，duckd 即時套用", await until(async () => (await chip(page, "head.rest.head_pitch_deg")) === "已生效" && /目前 -30°/.test(await card(page, "head.rest.head_pitch_deg").innerText()), 8000), await card(page, "head.rest.head_pitch_deg").innerText());
+  ok("休息姿勢存進量測值的檔案", JSON.parse(fs.readFileSync(path.join(settingsDir, "calibration.json"), "utf8")).values["head.rest.head_pitch_deg"] === -30);
+  await page.locator("#sec-servos .confirm input").check();
+  await card(page, "head.rest.neck_pitch_deg").locator("input[type=number]").fill("-80");
+  await card(page, "head.rest.neck_pitch_deg").locator("input[type=number]").blur();
   await page.click("#save");
   await page.waitForFunction(() => /沒有儲存/.test(document.getElementById("toast").textContent));
-  ok("休息姿勢超出範圍被拒絕", /超出範圍 -68～0/.test(await card(page, "calibration.rest.neck_pitch_deg").innerText()), await card(page, "calibration.rest.neck_pitch_deg").innerText());
+  ok("休息姿勢超出範圍被拒絕", /超出範圍 -68～0/.test(await card(page, "head.rest.neck_pitch_deg").innerText()), await card(page, "head.rest.neck_pitch_deg").innerText());
   await page.click("#discard");
-  await page.locator("#sec-calibration .confirm input").uncheck();
+  await page.locator("#sec-servos .confirm input").uncheck();
   // presence 對應的表情：改了之後 duckd 套用
   await card(page, "eyes.presence.thinking").locator("select").selectOption("curious");
   await page.click("#save");

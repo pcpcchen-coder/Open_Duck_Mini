@@ -16,7 +16,8 @@ def test_keys_are_unique_and_every_default_is_valid():
     sections = {s[0] for s in schema.SECTIONS}
     for s in SETTINGS:
         assert re.fullmatch(r"[a-z_]+(\.[a-z_]+)+", s.key), s.key
-        assert s.section in sections and s.key.split(".")[0] == s.section
+        # 「舵機」區集中頭與腿的舵機設定：代號開頭可以是 head 或 legs（不改名，Pi 上存的值才不會不見）
+        assert s.section in sections and (s.key.split(".")[0] == s.section or (s.section == "servos" and s.key.split(".")[0] in ("head", "legs")))
         assert s.validate(s.default) == s.default, s.key
         assert s.label and s.description
         if s.type in ("number", "int"):
@@ -26,20 +27,30 @@ def test_keys_are_unique_and_every_default_is_valid():
 def test_unimplemented_settings_say_why_and_have_no_consumer():
     for s in SETTINGS:
         if s.status == "implemented":
-            assert s.consumer in ("duckd", "duck-doa", "duck-voice") and not s.blocked_by, s.key
+            assert s.consumer in ("duckd", "duck-doa", "duck-voice", "duck-console") and not s.blocked_by, s.key
         else:
             assert s.status in ("planned", "hardware_missing") and s.consumer is None and s.blocked_by and not s.writable, s.key
     assert sum(s.writable for s in SETTINGS) >= 20
 
 
 def test_no_safety_items_can_be_settings():
-    """關安全保護、安全上限、腿、扭力、緊急停止不上設定頁（ADR-0019 §2.6）。"""
+    """關安全保護、安全上限、扭力、緊急停止不上設定頁（ADR-0019 §2.6）。
+
+    例外（ADR-0019 補充，使用者 2026-12-01）：腿的**上下限**可以在設定頁「只收緊」（`legs.limit.*`）；
+    腿的扭力、kp、零點偏移仍然只在舵機控制台。"""
     for s in SETTINGS:
         for part in schema.FORBIDDEN_KEY_PARTS:
+            if part == "leg" and s.key.startswith("legs.limit."):
+                continue
             assert part not in s.key, (s.key, part)
-    text = " ".join(s.key for s in SETTINGS)
+    text = " ".join(s.key for s in SETTINGS if not s.key.startswith("legs.limit."))
     for word in ("estop", "torque", "leg", "safety", "temp", "volt"):
         assert word not in text
+    for s in SETTINGS:  # 上下限：範圍的兩端是機構模型的極限；腿的預設＝極限，頭的預設＝原本的安全值（2026-12-01 起可以放大）
+        if ".limit." in s.key:
+            assert s.min <= s.default <= s.max and s.apply == "restart", s.key
+            if s.key.startswith("legs."):
+                assert s.default == (s.min if s.key.endswith(".min_deg") else s.max), s.key
 
 
 def test_head_ranges_stay_inside_duckd_hard_limits():
@@ -165,7 +176,7 @@ def test_counts_match_readme():
     from pathlib import Path
     writable = [s for s in schema.SETTINGS if s.writable]
     by = Counter(s.consumer for s in writable)
-    line = f"共 {len(schema.SETTINGS)} 項，其中 {len(writable)} 項可以設定（有程式在讀：duckd {by['duckd']}、duck-doa {by['duck-doa']}、duck-voice {by['duck-voice']}）、{len(schema.SETTINGS) - len(writable)} 項顯示但停用"
+    line = f"共 {len(schema.SETTINGS)} 項，其中 {len(writable)} 項可以設定（有程式在讀：duckd {by['duckd']}、duck-doa {by['duck-doa']}、duck-voice {by['duck-voice']}、duck-console {by['duck-console']}）、{len(schema.SETTINGS) - len(writable)} 項顯示但停用"
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
     assert line in readme, line
 

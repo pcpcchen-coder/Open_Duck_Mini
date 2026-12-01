@@ -844,7 +844,7 @@ class Duckd:
                 v = values.get(f"features.{name}")
                 if isinstance(v, bool):
                     self.features[name] = v
-            neck, head = values.get("calibration.rest.neck_pitch_deg"), values.get("calibration.rest.head_pitch_deg")
+            neck, head = values.get("head.rest.neck_pitch_deg"), values.get("head.rest.head_pitch_deg")
             if all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in (neck, head)):
                 # 休息姿勢（設定頁「機體量測值」）：範圍由 schema 檢查過，這裡再夾一次到 rest_range
                 rng = rest_range(self.arbiter.limits.head_range)
@@ -892,8 +892,8 @@ class Duckd:
         cfg = self.sound.cfg
         out = {f"features.{k}": v for k, v in self.features.items()}
         if self.rest_pose is not None:
-            out["calibration.rest.neck_pitch_deg"] = round(math.degrees(self.rest_pose["neck_pitch"]), 1)
-            out["calibration.rest.head_pitch_deg"] = round(math.degrees(self.rest_pose["head_pitch"]), 1)
+            out["head.rest.neck_pitch_deg"] = round(math.degrees(self.rest_pose["neck_pitch"]), 1)
+            out["head.rest.head_pitch_deg"] = round(math.degrees(self.rest_pose["head_pitch"]), 1)
         out.update({
             "head.presence_amplitude": self.presence_amplitude,
             "hearing.deadzone_deg": round(math.degrees(cfg.deadzone), 6),

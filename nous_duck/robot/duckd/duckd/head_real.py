@@ -123,6 +123,16 @@ def leg_joint_infos() -> list[JointInfo]:
     return out
 
 
+def _legs_from_settings(values: dict | None) -> list[JointInfo]:
+    """`--legs`：腿的範圍和鴨子設定頁「舵機」區的腿部上下限取交集（只能收緊，和舵機控制台同一份規則）。"""
+    infos = leg_joint_infos()
+    if not values:
+        return infos
+    from servo_console.joints import narrow_from_settings  # noqa: PLC0415
+
+    return narrow_from_settings(infos, values)[0]
+
+
 class HeadBody:
     kind = "head"
 
@@ -136,6 +146,7 @@ class HeadBody:
         restore_torque: bool = False,
         mock: bool = False,
         legs: bool = False,
+        leg_settings: dict | None = None,
     ):
         self.limits = limits
         self.mock = mock
@@ -151,7 +162,7 @@ class HeadBody:
 
         kwargs = {"clock": clock} if clock else {}
         self.controller = Controller(
-            head_joint_infos(limits) + (leg_joint_infos() if legs else []),
+            head_joint_infos(limits) + (_legs_from_settings(leg_settings) if legs else []),
             factory,
             Path(config_path),
             Path(tempfile.gettempdir()) / "duckd-unused-poses.json",  # 姿勢功能不用
