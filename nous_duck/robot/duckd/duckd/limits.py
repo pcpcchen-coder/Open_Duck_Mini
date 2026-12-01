@@ -77,6 +77,12 @@ def rest_range(head_range: dict[str, tuple[float, float]]) -> dict[str, tuple[fl
     return out
 
 
+def head_range_max() -> dict[str, tuple[float, float]]:
+    """設定頁「舵機」區最多能放寬到哪裡：上游 robot.xml 的關節範圍往內縮 2°（機構模型的極限）。
+    2026-12-01 使用者要求可以放大（「要改哪邊的程式？？改啊！！！」）；預設仍是 default_head_range（安全值）。"""
+    return {n: (lo + ROBOT_XML_MARGIN_RAD, hi - ROBOT_XML_MARGIN_RAD) for n, (lo, hi) in ROBOT_XML_HEAD_RANGE.items()}
+
+
 def default_head_range() -> dict[str, tuple[float, float]]:
     """ADR-0009 §2.5（head_yaw 換成 HEAD_YAW_MAX）與（robot.xml 內縮 2°）的交集。"""
     out = {}
