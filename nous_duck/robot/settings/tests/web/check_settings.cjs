@@ -217,6 +217,12 @@ const card = (page, key) => page.locator(`[id="card-${key}"]`);
   ok("兩項間隔在進階區顯示目前的值", /目前 300/.test(await card(page, "eyes.panel.hard_refresh_s").innerText()) && /目前 120/.test(await card(page, "eyes.panel.refresh_s").innerText()),
     await card(page, "eyes.panel.hard_refresh_s").innerText());
   await page.screenshot({ path: path.join(outDir, "settings-desktop-eyes-refresh.png") });
+  // 「現在就重新初始化眼睛螢幕」：模擬的 duckd 只有虛擬面板 → 兩個按鈕停用並說明原因
+  await page.locator("#reinit-card").scrollIntoViewIfNeeded();
+  ok("重新初始化按鈕在、沒有實體螢幕時停用並說明", (await page.locator("#reinit-hard").isDisabled()) && (await page.locator("#reinit-soft").isDisabled())
+    && /沒有在用實體眼睛螢幕/.test(await page.locator("#reinit-card").innerText()), await page.locator("#reinit-card").innerText());
+  ok("繞過頁面直接打 API：duckd 說沒有實體螢幕，回 503", (await page.evaluate(async () => (await fetch("/api/eyes_reinit", { method: "POST", headers: { "Content-Type": "application/json", "X-Duck-Settings": "1" }, body: JSON.stringify({ hard: true }) })).status)) === 503);
+  await page.screenshot({ path: path.join(outDir, "settings-desktop-eyes-reinit.png") });
 
   // 在鴨子上預覽（模擬的 duckd：虛擬面板）
   await page.locator(".expr", { hasText: "happy" }).first().locator("button").click();

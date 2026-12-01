@@ -14,6 +14,7 @@
 - POST /api/try_move          {id} 或 {move}                請 duckd 試播（**頭會動**；duckd 決定能不能接手）
 - POST /api/try_move_stop     {}
 - POST /api/rest_head         {}                            請 duckd 把頭慢慢放到休息姿勢再放鬆（**頭會動**；ADR-0014 §G）
+- POST /api/eyes_reinit       {hard}                        請 duckd 重新初始化眼睛螢幕（硬＝拉 RES，兩眼黑一下；不碰舵機）
 - GET  /api/try_move_status                                 duckd 回報的試播進度
 - GET  /healthz
 
@@ -259,6 +260,8 @@ class SettingsApp:
             return self._try_move(body, client)
         elif action == "rest_head":
             return self._rest_head(client)
+        elif action == "eyes_reinit":
+            return self._eyes_reinit(body.get("hard", True))
         elif action == "try_move_stop":
             reply = status.duckd_request({"cmd": "try_move_stop"}, self.duckd_sockets)
             if reply is None:
@@ -296,6 +299,27 @@ class SettingsApp:
             raise SaveError({"_": "duckd 放到休息姿勢逾時，頭部可能還在出力；請看系統狀態，或扶著頭用舵機控制台關扭力"}, code="try_failed")
         self._log_try("rest_head", client, None, "relaxed")
         return {"rested": True, "relaxed": True, "message": "頭已經放到休息姿勢、放鬆了（扭力關、匯流排放開）。"}
+
+    def _eyes_reinit(self, hard) -> dict:
+        """眼睛螢幕黑掉（背光亮著）時用：duckd 重送初始化並整幀重畫。螢幕沒有回讀，`confirmed` 只代表送進了 SPI。"""
+        if not isinstance(hard, bool):
+            raise SaveError({"_": "hard 要是 true 或 false"})
+        reply = status.duckd_request({"cmd": "eyes-reinit", "hard": hard}, self.duckd_sockets, timeout=6.0)
+        if reply is None:
+            raise SaveError({"_": "duckd 沒在跑（或連不上它的本機控制介面），螢幕沒有重新初始化"}, code="unavailable")
+        err = str(reply.get("error", ""))
+        if not reply.get("ok") and "unknown cmd" in err:
+            raise SaveError({"_": "執行中的 duckd 還沒有重新初始化螢幕的功能（舊版）"}, code="unavailable")
+        if not reply.get("ok") and "no hardware panel" in err:
+            raise SaveError({"_": "duckd 沒有在用實體眼睛螢幕（只有虛擬面板），沒有東西可以重新初始化"}, code="unavailable")
+        if not reply.get("ok"):
+            raise SaveError({"_": f"沒有確認做完（{reply.get('status', 'unknown')}）：{err or '沒有說明原因'}"[:200]}, code="try_failed")
+        log.info("眼睛螢幕重新初始化（%s）", "硬" if hard else "軟")
+        with self._status_lock:
+            self._status = None
+        return {"hard": hard, "status": reply.get("status"),
+                "message": ("已拉重置腳並重新初始化兩片眼睛（會黑一下）" if hard else "已重送兩片眼睛的初始化指令")
+                + "。螢幕沒有回讀，畫面有沒有回來請看鴨子。"}
 
     def _preview(self, name) -> dict:
         if name not in schema.EXPRESSIONS:
@@ -420,7 +444,7 @@ def make_handler(app: SettingsApp):
                 log.exception("%s 失敗", action)
                 self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": f"伺服器錯誤：{exc}"})
                 return
-            if action not in ("preview_expression", "try_move", "try_move_stop"):
+            if action not in ("preview_expression", "try_move", "try_move_stop", "eyes_reinit"):
                 log.info("%s：改了 %s", action, sorted(result.get("changed", {})))
             self._json(HTTPStatus.OK, {"ok": True, **result})
 

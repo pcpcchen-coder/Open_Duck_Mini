@@ -101,7 +101,17 @@ def duckd_summary(sockets=None) -> dict:
         # 頭部扭力誰在看（ADR-0014 §G）；舊版 duckd 沒有這一塊 → 設定頁的「放到休息姿勢」按鈕不能用
         "hold_watch": reply.get("hold_watch") if isinstance(reply.get("hold_watch"), dict) else None,
         "parked": reply.get("parked"), "rest_pose_deg": reply.get("rest_pose_deg"),
+        "eyes_panel": _eyes_panel(reply.get("eyes")),
     }
+
+
+def _eyes_panel(eyes) -> dict | None:
+    """設定頁「重新初始化眼睛螢幕」要的：在用哪種螢幕、duckd 有沒有這個功能、做過幾次。"""
+    if not isinstance(eyes, dict):
+        return None
+    return {"panel": eyes.get("panel"), "can_reinit": eyes.get("panel") == "gc9a01" and "refresh_s" in eyes,
+            "reinits": eyes.get("panel_reinits") if isinstance(eyes.get("panel_reinits"), dict) else None,
+            "last_reinit_age_s": eyes.get("last_reinit_age_s"), "hardware_error": eyes.get("hardware_error")}
 
 
 def moves_info(raw) -> dict | None:

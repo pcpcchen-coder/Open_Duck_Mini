@@ -52,7 +52,7 @@
 | 眼睛幀率 | `--eyes-fps`（服務預設 15） | duckd | 原本要重啟；現在即時 | 已實作 | `eyes.fps`（2～20，進階） |
 | 眼睛畫面亮度 | 沒有（全亮） | duckd | 即時 | 已實作（**軟體調暗**：BLK 在 GPIO 6，沒有硬體 PWM，背光一直全亮、不省電） | `eyes.brightness`（0.1～1） |
 | 眼睛外環的外觀（粗細、鏡頭沒開時的亮度、配色組合、對話時呼吸或常亮、待機外環顯示或不顯示） | `duck_eyes/status.py` 的常數（寫死） | duckd | 原本改程式；現在即時 | 已實作（單元測試、無頭瀏覽器；實機目視待做） | `eyes.ring.width`（4～7 px）、`eyes.ring.level`（0.3～1）、`eyes.ring.palette`（三組預設，沒有任意色碼）、`eyes.ring.conversation`、`eyes.ring.standby` |
-| 眼睛螢幕自動恢復（軟／硬重新初始化的間隔） | duckd 啟動參數 `--eyes-refresh-s`／`--eyes-hard-refresh-s`（30／60 秒） | duckd | 原本要改服務設定、重啟；現在即時 | 已實作（單元測試；實機待部署後目視） | `eyes.panel.refresh_s`、`eyes.panel.hard_refresh_s`（0＝不做，5～600 秒；進階）。實體螢幕沒在用時頁面標「不會做」 |
+| 眼睛螢幕自動恢復（軟／硬重新初始化的間隔） | duckd 啟動參數 `--eyes-refresh-s`／`--eyes-hard-refresh-s`（30／60 秒） | duckd | 原本要改服務設定、重啟；現在即時 | 已實作（單元測試；實機待部署後目視） | `eyes.panel.refresh_s`、`eyes.panel.hard_refresh_s`（0＝不做，5～600 秒；進階）。實體螢幕沒在用時頁面標「不會做」。同一區有「現在就重新初始化眼睛螢幕」的硬／軟按鈕（`POST /api/eyes_reinit`，轉給 `duckd-ctl eyes-reinit`；不碰舵機；螢幕沒有回讀，按完要人看） |
 | 「鏡頭開著」的青色外環 | `duck_eyes/status.py` | duckd | — | 已實作 | **不上設定頁**：不能關、不能調到看不見（青色實心、亮度 ≥ 0.55、寬度 ≥ 4 px），配色組合都避開青色系。要能關得先改 ADR-0006 §2.1 |
 | 夜間自動調暗 | `duck_eyes/status.py` 的常數 | — | — | 規劃中 | 沒接 |
 | 眨眼間隔 | 各表情的定義（`duck_eyes/expressions.py`） | duck_eyes | 改程式 | 已實作 | `eyes.auto_blink`（停用：還沒有開關可接） |
