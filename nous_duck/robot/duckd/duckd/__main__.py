@@ -32,17 +32,19 @@ from .settings_in import SettingsInput
 
 
 def head_range_from_settings(values_deg: dict[str, float]) -> tuple[dict[str, tuple[float, float]], list[str]]:
-    """設定頁的各軸上下限（°）和程式的安全上限取交集：只能收緊。最低 ≥ 最高的那一軸不用，照程式上限並回報。"""
-    from .limits import default_head_range  # noqa: PLC0415
+    """設定頁的各軸上下限（°）。沒設定就用安全預設（default_head_range）；有設定就用設定值，
+    但不能超出機構模型的極限（head_range_max：robot.xml 往內縮 2°）。最低 ≥ 最高的那一軸用安全預設並回報。"""
+    from .limits import default_head_range, head_range_max  # noqa: PLC0415
 
+    safe, cap = default_head_range(), head_range_max()
     out, notes = {}, []
-    for j, (lo, hi) in default_head_range().items():
+    for j, (lo, hi) in safe.items():
         a = values_deg.get(f"head.limit.{j}.min_deg")
         b = values_deg.get(f"head.limit.{j}.max_deg")
-        new_lo = max(lo, math.radians(a)) if a is not None else lo
-        new_hi = min(hi, math.radians(b)) if b is not None else hi
+        new_lo = max(cap[j][0], math.radians(a)) if a is not None else lo
+        new_hi = min(cap[j][1], math.radians(b)) if b is not None else hi
         if new_lo >= new_hi:
-            notes.append(f"{j} 最低 {a}° ≥ 最高 {b}°，這一軸用程式的安全上限")
+            notes.append(f"{j} 最低 {a}° ≥ 最高 {b}°，這一軸用安全預設")
             new_lo, new_hi = lo, hi
         out[j] = (new_lo, new_hi)
     return out, notes

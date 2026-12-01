@@ -46,10 +46,11 @@ def test_no_safety_items_can_be_settings():
     text = " ".join(s.key for s in SETTINGS if not s.key.startswith("legs.limit."))
     for word in ("estop", "torque", "leg", "safety", "temp", "volt"):
         assert word not in text
-    for s in SETTINGS:  # 上下限：只能收緊＝範圍的兩端就是程式上限，預設不收緊
+    for s in SETTINGS:  # 上下限：範圍的兩端是機構模型的極限；腿的預設＝極限，頭的預設＝原本的安全值（2026-12-01 起可以放大）
         if ".limit." in s.key:
-            assert s.min <= s.default <= s.max and s.default == (s.min if s.key.endswith(".min_deg") else s.max), s.key
-            assert s.apply == "restart", s.key
+            assert s.min <= s.default <= s.max and s.apply == "restart", s.key
+            if s.key.startswith("legs."):
+                assert s.default == (s.min if s.key.endswith(".min_deg") else s.max), s.key
 
 
 def test_head_ranges_stay_inside_duckd_hard_limits():

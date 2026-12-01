@@ -290,22 +290,31 @@ def _build() -> tuple[Setting, ...]:
                 consumer=DUCKD, apply="restart", min=5.0, max=60.0, step=5.0, unit="°/s",
                 basis="30°/s 是 2026-11-25 無人看顧時的規定（duckd/limits.py）；模擬量測還沒做"))
     add(Setting("head.window_deg", "servos", "頭部活動範圍（接手位置 ±）", "number", 15.0,
-                "每一軸只能在 duckd 接手時的位置 ± 這個角度內活動。機構的角度上限另外算，這裡改不到。",
-                consumer=DUCKD, apply="restart", min=5.0, max=45.0, step=1.0, unit="°",
-                basis="預設 ±15° 是 2026-11-25 無人看顧時的規定；上限 45° 是 2026-11-29 使用者在場時要求（左右另有 ±45° 的機構設定上限）"))
-    # 各軸的上下限：只能在 duckd 程式的安全上限（limits.default_head_range：ADR-0009 §2.5 與 robot.xml 內縮 2° 的交集，
-    # head_yaw 是 ±45°）內調小。範圍＝程式上限，預設＝程式上限（不收緊）。duckd 的 tests/test_settings_in.py 核對兩邊一致。
-    _LIM_BASIS = "程式的安全上限在 duckd/limits.py（ADR-0009 §2.5、上游 robot.xml 內縮 2°；頭左右 ±45° 是 2026-11-29 使用者要求）"
-    for joint, lo, hi, lo_label, hi_label, desc in (
-        ("neck_pitch", -18.0, 63.0, "脖子：最低（往前伸）", "脖子：最高（往後仰）", "脖子俯仰。負＝往前伸、正＝往後仰（2026-11-29 實機確認）。休息姿勢不受這個限制。"),
-        ("head_pitch", -43.0, 17.2, "頭上下：最低（低頭）", "頭上下：最高（抬頭）", "頭上下。負＝低頭、正＝抬頭（2026-11-26 實機確認）。"),
-        ("head_yaw", -45.0, 45.0, "頭左右：最右", "頭左右：最左", "頭左右。負＝往鴨子自己的右、正＝往左（2026-11-26 實機確認）。"),
-        ("head_roll", -28.0, 28.0, "頭側傾：往右倒", "頭側傾：往左倒", "頭側傾。負＝頭頂往鴨子的右邊倒、正＝往左邊倒（2026-11-26 實機確認）。"),
+                "每一軸只能在 duckd 接手時的位置 ± 這個角度內活動。各軸能轉到哪裡另外由下面的上下限決定；"
+                "要讓頭左右轉超過 ±45°，這一項也要放大。",
+                consumer=DUCKD, apply="restart", min=5.0, max=180.0, step=1.0, unit="°",
+                basis="預設 ±15° 是 2026-11-25 無人看顧時的規定；可調到 180°（2026-12-01 使用者要求放大上限）"))
+    # 各軸的上下限（2026-12-01 使用者要求可以放大）：可調範圍＝機構模型的極限（上游 robot.xml 往內縮 2°，
+    # duckd/limits.head_range_max）；預設＝原本的安全值（limits.default_head_range：ADR-0009 §2.5 與 robot.xml 的交集，
+    # 頭左右 ±45°）。不改就和以前一樣。duckd 的 tests/test_settings_in.py 核對兩邊一致。
+    _LIM_BASIS = ("預設是原本的安全值（duckd/limits.py，ADR-0009 §2.5；頭左右 ±45° 是 2026-11-29 使用者要求）；"
+                  "可以放大到上游 robot.xml 的關節範圍往內縮 2°（2026-12-01 使用者要求）")
+    for joint, lo, hi, d_lo, d_hi, lo_label, hi_label, desc in (
+        ("neck_pitch", -18.0, 63.0, -18.0, 63.0, "脖子：最低（往前伸）", "脖子：最高（往後仰）",
+         "脖子俯仰。負＝往前伸、正＝往後仰（2026-11-29 實機確認）。休息姿勢不受這個限制。"),
+        ("head_pitch", -43.0, 43.0, -43.0, 17.2, "頭上下：最低（低頭）", "頭上下：最高（抬頭）",
+         "頭上下。負＝低頭、正＝抬頭（2026-11-26 實機確認）。抬頭超過 +17.2° 還沒在實機試過。"),
+        ("head_yaw", -158.0, 158.0, -45.0, 45.0, "頭左右：最右", "頭左右：最左",
+         "頭左右。負＝往鴨子自己的右、正＝往左（2026-11-26 實機確認）。**超過 ±45° 還沒在實機試過**：轉太多可能拉到眼睛螢幕的線"
+         "（線被拉到時螢幕會黑掉），放大前先看線的餘長；也要把「頭部活動範圍（接手位置 ±）」放大，才轉得到。"),
+        ("head_roll", -28.0, 28.0, -28.0, 28.0, "頭側傾：往右倒", "頭側傾：往左倒",
+         "頭側傾。負＝頭頂往鴨子的右邊倒、正＝往左邊倒（2026-11-26 實機確認）。"),
     ):
-        for end, label, default in (("min", lo_label, lo), ("max", hi_label, hi)):
+        for end, label, default in (("min", lo_label, d_lo), ("max", hi_label, d_hi)):
             add(Setting(f"head.limit.{joint}.{end}_deg", "servos", label, "number", default,
                         desc + "duckd 讓頭動的所有來源（Nous 的指令、語音動作、試播、對話小動作、聽聲轉頭）都照這個夾限；"
-                        "舵機控制台用它自己的頭部範圍，不受這裡影響。最低要比最高小，不然這一軸用程式的安全上限。改了要重啟 duckd。",
+                        "舵機控制台用它自己的頭部範圍，不受這裡影響。範圍的兩端是機構模型的極限，不能再大。"
+                        "最低要比最高小，不然這一軸用預設值。改了要重啟 duckd。",
                         consumer=DUCKD, apply="restart", min=lo, max=hi, step=0.1, unit="°", basis=_LIM_BASIS))
     # 腿 10 顆：上游 robot.xml 的範圍往內縮 2°（和舵機控制台、duckd 的 --legs 一樣；duckd/limits.py ROBOT_XML_LEG_RANGE）。
     # 只能收緊。舵機控制台與 duckd 的蹲低／起立照這個夾限；上游的走路程式（runtime）不讀這裡。
