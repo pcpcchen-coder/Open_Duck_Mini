@@ -9,7 +9,7 @@
 | `wiring/` | 本機身實際的接線圖與 GPIO 對照、電源路徑、線材規格；以上游 `docs/open_duck_mini_v2_wiring_diagram.png` 為基礎；**實體隱私開關**（切斷鏡頭與麥克風電源、狀態接 Pi 4 GPIO，[ADR-0006 §4.1](../docs/adr/ADR-0006-privacy-settings.md#41-實體隱私開關2026-11-12-決定加裝)）；**硬體直連的鏡頭電源指示燈**（必做，接在開關之後的鏡頭 5 V，[眼睛設計 §1.3](expression_mods/gc9a01_eyes.md#13-硬體直連的鏡頭電源指示燈必做2026-11-18-使用者決定)） | 規劃中 |
 | `sensors/` | 重新設計的頭殼（AR0144 雙目鏡頭裝頭上，旁邊加紅外線補光燈，[ADR-0002 §4.1](../docs/adr/ADR-0002-indoor-localization-and-navigation.md#41-沒開燈時的備案紅外線補光2026-11-13-使用者同意以此為主)）；頭頂的麥克風支架（標準版 reSpeaker XVF3800 裝頭上，做進新頭殼）；喇叭位置（[ADR-0005](../docs/adr/ADR-0005-compute-and-sensor-upgrade.md)）；[麥克風陣列選型](sensors/mic_array_selection.md) | 規劃中（型號已決定） |
 | `compute/` | Pi 4 單板（取代 Pi Zero 2 W，[ADR-0008](../docs/adr/ADR-0008-single-board-pi4.md)）在**機身**的安裝位置、散熱、5 V 供電（原清單的 3 A UBEC 不夠）；原本接在頭裡 Pi Zero 的天線、眼燈、投影燈、喇叭線改穿頸部接到機身 | 規劃中 |
-| [`head_shell/`](head_shell/README.md) | 新頭殼（方案 A：原版扁盒加高、面板可拆）：麥克風陣列頂在頭上、鏡頭在上兩眼在下、喇叭在頭後下方、實體隱私開關在頭後；不裝天線 | **設計 v0**（2026-11-29）：決定與量測表；未建模 |
+| [`head_shell/`](head_shell/README.md) | 新頭殼（方案 A：原版扁盒加高、面板可拆）：麥克風陣列頂在頭上、鏡頭在上兩眼在下、喇叭在頭後方朝後、實體隱私開關在頭後；不裝天線 | **設計 v0**（2026-11-30）：STL 已產生、幾何測試通過；元件尺寸多為估計，未列印、未實機 |
 | [`battery_box/`](battery_box/README.md) | 新電池盒（取代上游 `body_back`）：兩顆 21700 並排直立、**整個電池匣從上面抽出來**換電池；前段讓開平放在背後平台的 Pi 4；下窄上寬；背面直接做充電座觸點（對準已印好的充電座） | **設計 v0**（2026-11-30）：STL 已產生、幾何測試通過；開關與 USB-C 開孔是估計，未列印、未實機 |
 | [`dock/`](dock/README.md) | 充電座「屋形靠背扶手椅」：V 形導引座＋彈簧頂針、AprilTag、狀態燈、電子艙；鴨子背後的外掛觸點板（[ADR-0004](../docs/adr/ADR-0004-docking-and-charging.md)） | **設計 v0**：STL 已產生、幾何測試通過；未列印、未實機 |
 

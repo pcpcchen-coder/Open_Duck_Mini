@@ -88,3 +88,35 @@ def load_joints(path: Path) -> list[JointInfo]:
         if not info.lo <= value <= info.hi:
             raise ValueError(f"上游站姿的 {name}={value} 超出範圍 {info.lo:.3f}～{info.hi:.3f}")
     return out
+
+
+def narrow_from_settings(joints: list[JointInfo], values: dict, prefix: str = "legs.limit") -> tuple[list[JointInfo], dict, dict]:
+    """鴨子設定頁「舵機」區的上下限（°）：和這裡的範圍取交集，只能收緊。
+
+    回傳（新的關節清單, 實際在用的值 {key: °}, 沒採用的原因 {key: 原因}）。
+    範圍不包含上游站姿、或最小 ≥ 最大的那一軸不採用，照原本的範圍。
+    """
+    import dataclasses  # noqa: PLC0415
+
+    out, used, skipped = [], {}, {}
+    for j in joints:
+        kmin, kmax = f"{prefix}.{j.name}.min_deg", f"{prefix}.{j.name}.max_deg"
+        a, b = values.get(kmin), values.get(kmax)
+        if not isinstance(a, (int, float)) and not isinstance(b, (int, float)):
+            out.append(j)
+            continue
+        lo = max(j.lo, math.radians(a)) if isinstance(a, (int, float)) else j.lo
+        hi = min(j.hi, math.radians(b)) if isinstance(b, (int, float)) else j.hi
+        why = None
+        if lo >= hi:
+            why = "最小不比最大小"
+        elif j.name in STANCE and not lo <= STANCE[j.name] <= hi:
+            why = f"範圍不包含站姿（{math.degrees(STANCE[j.name]):.1f}°）"
+        if why:
+            skipped[kmin] = skipped[kmax] = f"沒採用：{why}，照原本的範圍"
+            lo, hi = j.lo, j.hi
+        else:
+            j = dataclasses.replace(j, lo=lo, hi=hi)
+        out.append(j)
+        used[kmin], used[kmax] = round(math.degrees(lo), 1), round(math.degrees(hi), 1)
+    return out, used, skipped

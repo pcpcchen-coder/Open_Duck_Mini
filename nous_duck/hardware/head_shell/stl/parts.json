@@ -1,0 +1,251 @@
+{
+  "generated_by": "nous_duck/hardware/head_shell/cad (python -m head_cad)",
+  "frame": "上游頭殼列印座標（print/head.stl）：x 前、y 左、z 上，mm；STL 已轉成列印方向並放在平台上",
+  "status": "設計 v0：元件尺寸大多是估計（params.py 標 [估]），未列印、未實機",
+  "parts": [
+    {
+      "file": "head_body.stl",
+      "material": "PLA",
+      "qty": 1,
+      "print_size_mm": [
+        194.4,
+        197.6,
+        82.3
+      ],
+      "solid_volume_cm3": 200.7,
+      "estimated_g_each": 249.0,
+      "orientation": "頭頂朝下印；吊座內的平板要開支撐或靠橋接"
+    },
+    {
+      "file": "head_front_panel.stl",
+      "material": "PLA",
+      "qty": 1,
+      "print_size_mm": [
+        82.3,
+        197.1,
+        10.6
+      ],
+      "solid_volume_cm3": 42.6,
+      "estimated_g_each": 49.0,
+      "orientation": "外面朝下印"
+    },
+    {
+      "file": "head_rear_hatch.stl",
+      "material": "PLA",
+      "qty": 1,
+      "print_size_mm": [
+        82.3,
+        109.0,
+        11.0
+      ],
+      "solid_volume_cm3": 25.2,
+      "estimated_g_each": 31.0,
+      "orientation": "外面朝下印"
+    },
+    {
+      "file": "eye_clamp.stl",
+      "material": "TPU",
+      "qty": 2,
+      "print_size_mm": [
+        36.4,
+        55.0,
+        2.5
+      ],
+      "solid_volume_cm3": 1.6,
+      "estimated_g_each": 2.0,
+      "orientation": "印 2 個；左右通用"
+    },
+    {
+      "file": "cam_clamp.stl",
+      "material": "TPU",
+      "qty": 1,
+      "print_size_mm": [
+        10.0,
+        117.0,
+        3.0
+      ],
+      "solid_volume_cm3": 3.5,
+      "estimated_g_each": 4.0,
+      "orientation": ""
+    },
+    {
+      "file": "mic_pad.stl",
+      "material": "TPU",
+      "qty": 4,
+      "print_size_mm": [
+        16.0,
+        16.0,
+        6.0
+      ],
+      "solid_volume_cm3": 1.2,
+      "estimated_g_each": 1.0,
+      "orientation": "印 4 個"
+    },
+    {
+      "file": "spk_cradle.stl",
+      "material": "TPU",
+      "qty": 1,
+      "print_size_mm": [
+        72.6,
+        87.6,
+        25.0
+      ],
+      "solid_volume_cm3": 11.3,
+      "estimated_g_each": 14.0,
+      "orientation": "耳朵那面朝下"
+    }
+  ],
+  "upstream_head_stl_g": {
+    "solid": 284.0,
+    "estimated": 214.0
+  },
+  "head_mass": {
+    "rows": [
+      {
+        "item": "head_body",
+        "kind": "printed",
+        "qty": 1,
+        "est_g": 248.9,
+        "solid_g": 248.9
+      },
+      {
+        "item": "head_front_panel",
+        "kind": "printed",
+        "qty": 1,
+        "est_g": 48.7,
+        "solid_g": 52.8
+      },
+      {
+        "item": "head_rear_hatch",
+        "kind": "printed",
+        "qty": 1,
+        "est_g": 31.0,
+        "solid_g": 31.2
+      },
+      {
+        "item": "eye_clamp",
+        "kind": "printed",
+        "qty": 2,
+        "est_g": 3.8,
+        "solid_g": 3.8
+      },
+      {
+        "item": "cam_clamp",
+        "kind": "printed",
+        "qty": 1,
+        "est_g": 4.2,
+        "solid_g": 4.2
+      },
+      {
+        "item": "mic_pad",
+        "kind": "printed",
+        "qty": 4,
+        "est_g": 4.3,
+        "solid_g": 5.8
+      },
+      {
+        "item": "spk_cradle",
+        "kind": "printed",
+        "qty": 1,
+        "est_g": 13.7,
+        "solid_g": 13.7
+      },
+      {
+        "item": "mic",
+        "kind": "component",
+        "qty": 1,
+        "est_g": 80.0,
+        "low_g": 40.0,
+        "high_g": 150.0,
+        "source": "guess：XVF3800 含外殼版，沒有官方重量"
+      },
+      {
+        "item": "camera",
+        "kind": "component",
+        "qty": 1,
+        "est_g": 15.0,
+        "low_g": 15.0,
+        "high_g": 27.0,
+        "source": "datasheet：質量預算 p2_single_pi4.json 的 AR0144 值"
+      },
+      {
+        "item": "eye_module_0",
+        "kind": "component",
+        "qty": 1,
+        "est_g": 8.4,
+        "low_g": 8.0,
+        "high_g": 15.0,
+        "source": "datasheet：質量預算"
+      },
+      {
+        "item": "eye_module_1",
+        "kind": "component",
+        "qty": 1,
+        "est_g": 8.4,
+        "low_g": 8.0,
+        "high_g": 15.0,
+        "source": "datasheet：質量預算"
+      },
+      {
+        "item": "speaker",
+        "kind": "component",
+        "qty": 1,
+        "est_g": 80.0,
+        "low_g": 50.0,
+        "high_g": 130.0,
+        "source": "guess：照片估的 USB 喇叭"
+      },
+      {
+        "item": "switch",
+        "kind": "component",
+        "qty": 1,
+        "est_g": 3.0,
+        "low_g": 2.0,
+        "high_g": 6.0,
+        "source": "guess"
+      },
+      {
+        "item": "led",
+        "kind": "component",
+        "qty": 1,
+        "est_g": 0.5,
+        "low_g": 0.3,
+        "high_g": 1.0,
+        "source": "guess"
+      },
+      {
+        "item": "hardware_and_wiring",
+        "kind": "other",
+        "est_g": 12.0,
+        "low_g": 8.0,
+        "high_g": 25.0
+      }
+    ],
+    "new_parts_g": {
+      "nominal": 562.0,
+      "low": 486.0,
+      "high": 729.0
+    },
+    "com_head_frame_mm_excl_hardware": [
+      28.0,
+      0.7,
+      165.4
+    ],
+    "upstream_head_assembly_g": 352.6,
+    "removed_from_head_g": {
+      "pi_zero_2w": 15.0,
+      "sg90_x2": 18.0,
+      "antenna_holders_x2": 8.4
+    },
+    "note": "新頭殼的列印件＋頭上元件；底板沿用上游（不重印，不算在內），側擺舵機與座也不變。全部是估計，沒有秤過。"
+  },
+  "harness": {
+    "neutral_mm": 110.4,
+    "max_mm": 135.1,
+    "worst_pose": "combo neck_pitch=-20 head_pitch=+45 head_yaw=+160 head_roll=-30",
+    "min_mm": 69.6,
+    "slack_mm": 44.7,
+    "poses": 90
+  },
+  "estimate_note": "列印件重量：外殼 1.2 mm＋15 % 填充估算，以切片軟體為準；元件重量都沒秤過"
+}

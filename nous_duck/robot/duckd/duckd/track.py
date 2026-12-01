@@ -25,7 +25,7 @@ class SoundTrackConfig:
     #: 2026-11-26 實機：頭一動，舵機聲就被 XVF3800 當成語音；DOA 服務的 0.5 s 視窗在頭停下後還會送出轉動中的方位，所以要等超過它。
     settle_s: float = 1.0
     recenter_s: float = 8.0
-    yaw_limit: float = math.radians(45.0)  # 頭部 yaw 可用範圍（±rad）；core 會再夾在仲裁器的實際範圍與接手視窗內
+    yaw_limit: float = math.pi  # 頭部 yaw 可用範圍（±rad）：不另外限制，core 夾在仲裁器的實際範圍（設定頁「舵機」區）與接手視窗內
 
 
 def circular_mean(angles: list[float]) -> float:

@@ -249,14 +249,14 @@ function sectionEl(sec) {
   el.append(h("div", { class: "sec-head" }, h("h2", {}, sec.label),
     resettable.length ? h("button", { class: "small", onclick: () => resetSection(sec, resettable) }, "這一區回復預設") : null));
   el.append(h("div", { class: "sec-desc" }, sec.description));
-  if (sec.id === "calibration") el.append(h("div", { class: "card" }, h("label", { class: "confirm" },
+  if (items.some((s) => s.kind === "measurement")) el.append(h("div", { class: "card" }, h("label", { class: "confirm" },
     h("input", { type: "checkbox", checked: confirmCal, onchange: (ev) => { confirmCal = ev.target.checked; render(); } }),
     h("span", {}, "我確定要改量測值。這些值應該用量的（校正工具），改錯了鴨子會轉向錯的方向。"))));
   const normal = items.filter((s) => !s.advanced), adv = items.filter((s) => s.advanced);
   normal.forEach((s) => el.append(card(s)));
   if (adv.length) el.append(h("details", { open: adv.some((s) => s.key in dirty || errors[s.key]) }, h("summary", {}, "進階（" + adv.length + " 項）"), adv.map(card)));
   if (sec.id === "eyes") el.append(galleryEl());
-  if (sec.id === "calibration") el.append(restCard());
+  if (sec.id === "servos") el.append(restCard());
   if (sec.id === "privacy") el.append(h("div", { class: "card blocked" }, h("div", { class: "label" }, "固定規則（沒有開關）"),
     h("ul", { class: "plain" }, ["原始影像與未喚醒的音訊不寫檔、不進紀錄、不傳出家裡。", "送到 Mac 的只有特徵與結果，不送原始影像或錄音。", "鏡頭開著時一定有看得見的提示。", "隱私設定不能讓鴨子做出不安全的動作。"].map((t) => h("li", {}, t)))));
   return el;
