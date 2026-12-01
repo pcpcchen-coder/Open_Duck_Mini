@@ -180,6 +180,13 @@ class EyesOutput:
         self.reinit_ms.append((time.perf_counter() - t0) * 1000.0)
         del self.reinit_ms[:-20]
 
+    #: 設定頁 key → 重新初始化間隔的 setter 名稱
+    REFRESH_KEYS = {"eyes.panel.refresh_s": "set_refresh_s", "eyes.panel.hard_refresh_s": "set_hard_refresh_s"}
+
+    def refresh_settings(self) -> dict:
+        """實際在用的重新初始化間隔（給 settings_applied；夾過範圍後的值）。"""
+        return {"eyes.panel.refresh_s": int(round(self.refresh_s)), "eyes.panel.hard_refresh_s": int(round(self.hard_refresh_s))}
+
     #: 設定頁 key → RingStyle 欄位
     RING_KEYS = {"eyes.ring.width": "width_px", "eyes.ring.level": "level", "eyes.ring.palette": "palette",
                  "eyes.ring.conversation": "conversation", "eyes.ring.standby": "standby"}

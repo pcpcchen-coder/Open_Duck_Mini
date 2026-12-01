@@ -329,6 +329,19 @@ def _build() -> tuple[Setting, ...]:
     add(Setting("eyes.ring.standby", "eyes", "待機外環", "enum", "warm_white",
                 "鏡頭沒開、待機時外環的樣子。" + _cam + "鏡頭常開時（ADR-0013）待機也是青色，這一項很少用到。",
                 consumer=DUCKD, choices=(("warm_white", "低亮度（暖白或配色裡的待機色）"), ("off", "不顯示"))))
+    # ------------------------------------------------------------ 眼睛螢幕自動恢復（duckd.eyes_out；面板沒有回讀）
+    _why_refresh = ("螢幕沒有回讀，控制器被重置（接線被拉扯、3.3 V 瞬斷）時 duckd 看不出來，只能定期重新初始化。"
+                    "設 0＝不做；1～4 秒會被當成 5 秒。")
+    add(Setting("eyes.panel.refresh_s", "eyes", "螢幕軟重新初始化間隔", "int", 30,
+                "每隔幾秒重送螢幕的初始化指令並整幀重畫。不拉重置腳、背光不關，看不出來；"
+                "但 2026-11-29 實機有一次救不回來，所以另外有下面的硬重新初始化。" + _why_refresh,
+                consumer=DUCKD, min=0, max=600, step=5, unit=" 秒", advanced=True,
+                basis="2026-11-29 實機：每次約 0.14 秒、使用者「完全看不出來」（docs/validation/eyes-panel-reinit-2026-11-29.md）"))
+    add(Setting("eyes.panel.hard_refresh_s", "eyes", "螢幕硬重新初始化間隔", "int", 60,
+                "每隔幾秒拉一次螢幕的重置腳（RES）再初始化。兩眼會一起黑一下（約 0.3 秒）；黑屏最久就是這麼久。"
+                "調長比較少閃，但黑掉時要等比較久才會自己回來。" + _why_refresh,
+                consumer=DUCKD, min=0, max=600, step=5, unit=" 秒", advanced=True,
+                basis="2026-11-29 實機：右眼黑了約 9 分鐘，軟的救不回來、硬的一次就回來；使用者選每 1 分鐘（同上驗證紀錄 §7）"))
     add(Setting("eyes.auto_blink", "eyes", "自動眨眼", "bool", True, "每隔幾秒自動眨眼。", status="planned",
                 blocked_by="眨眼間隔寫在各表情的定義裡，還沒有開關"))
 

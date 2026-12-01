@@ -197,6 +197,27 @@ const card = (page, key) => page.locator(`[id="card-${key}"]`);
   await card(page, "eyes.ring.width").scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(outDir, "settings-desktop-eyes-ring.png") });
 
+  // 眼睛螢幕自動恢復的間隔（進階）：duckd 即時套用；模擬的 duckd 沒有實體螢幕，頁面要說「不會動」
+  const refreshSaved = await page.evaluate(async () => (await fetch("/api/save", { method: "POST", headers: { "Content-Type": "application/json", "X-Duck-Settings": "1" },
+    body: JSON.stringify({ changes: { "eyes.panel.refresh_s": 120, "eyes.panel.hard_refresh_s": 300 } }) })).status);
+  ok("螢幕重新初始化間隔可以存", refreshSaved === 200, refreshSaved);
+  ok("duckd 套用了新的間隔", await until(async () => {
+    const v = JSON.parse(fs.readFileSync(path.join(settingsDir, "applied", "duckd.json"), "utf8")).values;
+    return v["eyes.panel.refresh_s"] === 120 && v["eyes.panel.hard_refresh_s"] === 300;
+  }, 8000));
+  ok("沒有實體螢幕時，頁面標「現在不會動」而不是「已生效」", await until(async () => {
+    const e = (await api("/api/state")).settings.find((s) => s.key === "eyes.panel.hard_refresh_s").effect;
+    return e && e.state === "inactive" && /實體眼睛螢幕沒有在用/.test(e.label);
+  }, 8000), (await api("/api/state")).settings.find((s) => s.key === "eyes.panel.hard_refresh_s"));
+  ok("超過 600 秒被拒絕", (await page.evaluate(async () => (await fetch("/api/save", { method: "POST", headers: { "Content-Type": "application/json", "X-Duck-Settings": "1" }, body: JSON.stringify({ changes: { "eyes.panel.hard_refresh_s": 601 } }) })).status)) === 400);
+  await page.reload();  // 上面繞過頁面存過，頁面手上的版本已經舊了
+  await page.waitForSelector('[id="card-hearing.min_speech_energy"]');
+  await openAdv();
+  await card(page, "eyes.panel.hard_refresh_s").scrollIntoViewIfNeeded();
+  ok("兩項間隔在進階區顯示目前的值", /目前 300/.test(await card(page, "eyes.panel.hard_refresh_s").innerText()) && /目前 120/.test(await card(page, "eyes.panel.refresh_s").innerText()),
+    await card(page, "eyes.panel.hard_refresh_s").innerText());
+  await page.screenshot({ path: path.join(outDir, "settings-desktop-eyes-refresh.png") });
+
   // 在鴨子上預覽（模擬的 duckd：虛擬面板）
   await page.locator(".expr", { hasText: "happy" }).first().locator("button").click();
   await page.waitForFunction(() => /虛擬面板/.test(document.getElementById("toast").textContent));
