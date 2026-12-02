@@ -135,9 +135,9 @@ def test_heartbeat_fails_when_spi_hangs_even_though_child_still_reports(proc):
 def test_ring_style_reaches_child(proc):
     eyes = proc()
     assert wait_for(lambda: eyes.stats().get("frames", 0) > 0)
-    eyes.set_ring_style(palette="soft", width_px=5)
+    eyes.set_ring_style(palette="soft", width_px=12)
     assert wait_for(lambda: eyes.stats().get("ring_style", {}).get("eyes.ring.palette") == "soft")
-    assert eyes.stats()["ring_style"]["eyes.ring.width"] == 5
+    assert eyes.stats()["ring_style"]["eyes.ring.width"] == 12
 
 
 def test_manual_reinit_reaches_child_and_is_counted(proc):

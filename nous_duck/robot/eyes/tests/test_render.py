@@ -106,9 +106,10 @@ def test_brightness_dims_expression_but_camera_ring_stays_visible(brightness):
     assert dim[e].astype(float).mean() == pytest.approx(full[e].astype(float).mean() * brightness, rel=0.03, abs=0.6)
 
 
-@pytest.mark.parametrize("width", [4, 5, 6, 7])
+@pytest.mark.parametrize("width", [7, 8, 10, 12, 15])
 def test_ring_width_setting_draws_only_inside_the_outer_band(width):
-    """外環寬度：外緣固定在 119，內緣往外移；比較細時內側清成黑，仍然碰不到表情層。"""
+    """外環寬度 7～15（2026-12-02 使用者要求）：外緣固定在 119、往內長；外緣以外全黑。
+    寬 7 時和表情層之間仍有 3 px 黑邊；更寬時蓋住表情層外緣，但環內一定是環的顏色。"""
     from duck_eyes import RingStyle
 
     fr = EyeAnimator("happy", seed=3).frame(0.4)
@@ -117,5 +118,22 @@ def test_ring_width_setting_draws_only_inside_the_outer_band(width):
     assert (img[on].astype(int).sum(axis=1) > 150).all()  # 整圈都亮
     x, y = grid(SIZE)
     r = np.hypot(x, y)
-    inside = (r < 119 - width - 1) & (r > 110)
-    assert img[inside].max() == 0
+    assert img[r > 120].max() == 0
+    if width == 7:
+        assert img[(r < 119 - width - 1) & (r > 110)].max() == 0
+
+
+@pytest.mark.parametrize("width", [10, 15])
+def test_wide_ring_still_cannot_be_changed_by_any_expression(width):
+    """外環調粗、蓋到表情層時，仍然沒有任何表情改得到外環的像素（外環在最上層）。"""
+    from duck_eyes import RingStyle
+
+    m = ring_mask(width)
+    style = RingStyle.make(width_px=width)
+    ref = None
+    for eid in EXPRESSIONS:
+        for t, fr in _frames(eid):
+            for img in render_frame(fr, DeviceState(True), 0.4, ring_style=style):
+                if ref is None:
+                    ref = img[m].copy()
+                assert np.array_equal(img[m], ref), eid

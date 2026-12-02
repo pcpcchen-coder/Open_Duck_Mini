@@ -129,11 +129,11 @@ def test_style_options_change_camera_off_appearance():
     assert ring_spec(DeviceState(False), 0, 1.0, RingStyle.make(standby="off")).level == 0.0
     assert ring_spec(DeviceState(False), 0, 1.0, RingStyle.make(level=0.5)).level == pytest.approx(0.125)
     assert ring_spec(conv, 0, 1.0, RingStyle.make(palette="warm")).color == PALETTES["warm"][1]["conversation"]
-    assert ring_spec(DeviceState(False), 0, 1.0, RingStyle.make(width_px=5)).width_px == 5
+    assert ring_spec(DeviceState(False), 0, 1.0, RingStyle.make(width_px=12)).width_px == 12
 
 
 def test_style_make_clamps_and_rejects_bad_values():
     st = RingStyle.make(width_px=1, level=0.01, palette="cyan", conversation="strobe", standby=None)
     assert st == RingStyle(width_px=RING_WIDTH_MIN, level=RING_LEVEL_MIN)
-    assert RingStyle.make(width_px=99, level=5).width_px == 7 and RingStyle.make(level=5).level == 1.0
+    assert RingStyle.make(width_px=99, level=5).width_px == 15 and RingStyle.make(level=5).level == 1.0
     assert RingStyle.make(width_px=True) == RingStyle()  # bool 不算數字
