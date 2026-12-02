@@ -1,0 +1,31 @@
+{
+  "generated_by": "nous_duck/hardware/belly_bottom/cad (python -m belly_cad)",
+  "frame": "上游 print/body_middle_bottom.stl 座標：x 前、y 左、z 上，mm；STL 和上游同座標同方向",
+  "status": "設計 v0：上游原樣＋前方側板加厚加肋；未列印、未實機",
+  "parts": [
+    {
+      "file": "body_middle_bottom_strong_wide3.stl",
+      "material": "PLA",
+      "qty": 1,
+      "print_size_mm": [
+        150.0,
+        110.0,
+        86.2
+      ],
+      "solid_volume_cm3": 159.2,
+      "estimated_g_each": 109.0,
+      "orientation": "和上游 body_middle_bottom 同方向放進切片軟體"
+    }
+  ],
+  "upstream_solid_cm3": 147.5,
+  "upstream_estimated_g": 102.0,
+  "plate_thickness_mm": [
+    3.0,
+    6.0
+  ],
+  "plate_width_mm": [
+    20.0,
+    23.0
+  ],
+  "estimate_note": "線材為估算：外殼 1.2 mm＋15 % 填充；以切片軟體為準"
+}

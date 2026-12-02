@@ -1,0 +1,60 @@
+"""補強後的肚子底殼：上游 `body_middle_bottom` 原樣保留，再把前方兩片側板加厚、加肋（_wide3 另外往後加寬）。"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from manifold3d import Manifold
+
+from . import params as P
+from .geom import extrude_yz, union_all
+from .upstream import load
+
+
+@dataclass
+class Part:
+    key: str
+    solid: Manifold
+    material: str
+    qty: int
+    note: str
+
+    def printable(self) -> Manifold:
+        return self.solid  # 和上游檔案同座標、同方向
+
+
+def plate_x0() -> float:
+    return P.PLATE_X0 - P.WIDEN_MM
+
+
+def rib_xs() -> list[float]:
+    x0 = plate_x0()
+    return [x0 + P.RIB_FROM_REAR, (x0 + P.PLATE_X1) / 2]
+
+
+def _side_plus_y() -> Manifold:
+    """+y 側（左）的補強；−y 側用鏡射。"""
+    yi = P.PLATE_Y_OUT - P.NEW_T
+    x0, x1 = plate_x0(), P.PLATE_X1
+    # 加厚（與加寬）後的側板截面：外面和下緣斜邊照上游，內面往內 NEW_T
+    (_, zb), (y70, z70), (y80, z80) = P.BEVEL_OUT
+    wall = [(yi, P.PLATE_Z_TOP), (P.PLATE_Y_OUT, P.PLATE_Z_TOP), (P.PLATE_Y_OUT, zb), (y70, z70), (y80, z80), (P.RIB_IN_Y, -82.0), (P.RIB_IN_Y, -75.0), (yi, zb)]
+    pieces = [extrude_yz(wall, x0, x1)]
+    rib = [(P.RIB_IN_Y, P.PLATE_Z_TOP), (yi + 0.5, P.PLATE_Z_TOP), (yi + 0.5, zb), (P.RIB_IN_Y, P.RIB_BOTTOM_Z)]
+    for x in rib_xs():
+        pieces.append(extrude_yz(rib, x - P.RIB_T / 2, x + P.RIB_T / 2))
+    return union_all(pieces)
+
+
+def reinforcement() -> Manifold:
+    s = _side_plus_y()
+    return s + s.mirror([0, 1, 0])
+
+
+def build_body() -> Manifold:
+    body = load("body_middle_bottom") + reinforcement()
+    return Manifold.compose([m for m in body.decompose() if m.volume() > 1.0])
+
+
+def build_all() -> list[Part]:
+    return [Part("body_middle_bottom_strong", build_body(), "PLA", 1, "和上游 body_middle_bottom 同方向放進切片軟體")]

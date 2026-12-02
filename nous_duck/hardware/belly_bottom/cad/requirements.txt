@@ -1,0 +1,4 @@
+# 肚子底殼 CAD 產生程式執行依賴（鎖定版本，和 dock/cad、head_shell/cad 相同）
+numpy==2.5.4
+trimesh==5.2.1
+manifold3d==3.5.5

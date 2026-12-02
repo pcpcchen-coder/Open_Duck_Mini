@@ -156,6 +156,19 @@ jobs:
       - name: 執行測試（列印性、和已印好的充電座相容、Pi 與電池讓開、電池匣抽得出來、鎖孔與起子通道、STL 與程式一致）
         run: python -m pytest nous_duck/hardware/battery_box/cad/tests -v
 
+  belly-bottom-cad:
+    name: 肚子底殼補強 CAD 測試
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: 安裝依賴
+        run: pip install -r nous_duck/hardware/belly_bottom/cad/requirements-dev.txt
+      - name: 執行測試（列印性、上游原樣保留、胸板與上蓋介面、加厚與肋、腿擺動不多撞、STL 與程式一致）
+        run: python -m pytest nous_duck/hardware/belly_bottom/cad/tests -v
+
   eye-display-fit:
     name: 眼睛螢幕尺寸核對（上游 STL）
     runs-on: ubuntu-latest
