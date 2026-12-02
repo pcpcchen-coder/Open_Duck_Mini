@@ -1,4 +1,4 @@
-"""版本：主版本（不加寬）與 _wide3（往後加寬 3 mm）。"""
+"""版本：目前只有主版本（不往後加寬）；加寬 3 mm 的比較版在使用者選定主版本後拿掉了。"""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from contextlib import contextmanager
 
 from . import params as P
 
-VARIANTS = {"": 0.0, "_wide3": 3.0}
+VARIANTS = {"": 0.0}
 
 
 @contextmanager
