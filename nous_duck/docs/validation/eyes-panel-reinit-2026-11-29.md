@@ -130,3 +130,13 @@
 ### 8.4 之後每次黑屏要記的
 
 哪一眼（站在鴨子面前看的左／右）、時間、背光有沒有亮、當時頭在做什麼（靜止、轉動、垂下、剛接手或放開）、怎麼恢復的（自己回來、等了多久、手動 `eyes-reinit`）。補在本紀錄的最後。
+
+## 9. 2026-12-02 部署：設定頁的間隔與按鈕、外環 7～15 px（#122、#126）
+
+- 從 v2 `1900261` 部署 duckd 與 duck-settings。使用者扶著頭、同意後重啟；重啟後頭 `engaged: false`。
+- 部署後 duckd 回報 `refresh_s` 30、`hard_refresh_s` 60、`panel: gc9a01`；設定頁 API 的 `duckd.eyes_panel.can_reinit` 是 true，`eyes.panel.*` 與 `eyes.ring.width`（範圍 7～15）都顯示已生效。
+- 使用者目視：
+  - 設定頁按「硬重新初始化」：「硬的黑一下就回來」。
+  - 外環調到 15 px：第一次「外環沒變」，原因見下；重啟 duckd 後「變粗了」。
+- 部署順序的坑：先部署並啟動 duckd，之後才部署設定頁，duckd 還在用啟動時讀到的舊 schema（外環 4～7），把 15 判成超出範圍、退回 7（`settings.problems`：「外環粗細：15 超出範圍 4～7 px；先用預設值 7」）。確認頭沒出力後再重啟一次 duckd，`eyes.ring.width` 變成 15、`problems` 清空。部署說明已補上順序（`robot/deploy/pi4/README.md`）。
+- 驗證層級：實機、使用者目視；面板沒有回讀。

@@ -182,6 +182,14 @@ ssh duck-pi4 'sudo systemctl enable --now duck-voice duck-doa'
 bash nous_duck/robot/deploy/pi4/deploy_settings.sh --start
 ```
 
+**和 duckd 一起部署時，先部署設定頁，再重啟 duckd。** duckd 透過 `.pth` 讀 `duck_settings` 的 schema（範圍、預設值），而且**只在啟動時讀一次**。如果先啟動 duckd 才部署設定頁，duckd 會用舊 schema 檢查新的值：新範圍允許的值會被判成超出範圍、退回預設，`duckd-ctl status` 的 `settings.problems` 會寫出來。2026-12-02 部署 #122／#126 時就是這樣：外環存了 15 px，duckd 還在用 4～7 的舊範圍，退回 7；再重啟一次 duckd 才生效（[眼睛驗證紀錄 §9](../../../docs/validation/eyes-panel-reinit-2026-11-29.md)）。順序：
+
+```bash
+bash nous_duck/robot/deploy/pi4/deploy_duckd.sh          # 會停掉 duckd（頭在出力時會放鬆：先扶著頭）
+bash nous_duck/robot/deploy/pi4/deploy_settings.sh --start
+ssh duck-pi4 'sudo systemctl start duckd'                # 最後才啟動 duckd，讀到新的 schema
+```
+
 [`deploy_console.sh`](deploy_console.sh) 把 [舵機控制台](../../servo_console/README.md) 裝成 Pi 上的 systemd 服務 `duck-console`（開機自動啟動、啟動時不碰硬體），印出 `http://duck-pi4.local:8080/`。預設不需要 token（區網內任何人都能操作）；要開 token 檢查用 `CONSOLE_REQUIRE_TOKEN=1`：
 
 ```bash
