@@ -31,7 +31,7 @@ def test_outside_unchanged_except_widening(body, result):
 
 @pytest.mark.parametrize("y,z", P.CHEST_SCREWS)
 def test_chest_screw_holes_untouched(body, y, z):
-    """鎖胸板的 4 個孔（前面 Ø4 熱熔螺母段）和上游一樣是空的。"""
+    """鎖胸板的 4 個孔（前面 Ø4 熱熔螺母段）和上游一樣是空的（封板也打通）。"""
     hole = cyl("x", (0, y, z), 1.9, 49.5, P.PLATE_X1 + 0.5)
     assert (body ^ hole).volume() < 0.05
     assert (load("body_middle_bottom") ^ hole).volume() < 0.05
@@ -61,3 +61,12 @@ def test_ribs_full_height(body, s):
         for z in (P.PLATE_Z_TOP - 1.0, -40.0, -65.0):
             probe = box(x - 0.8, x + 0.8, y - 0.5, y + 0.5, z - 0.5, z + 0.5)
             assert (body ^ probe).volume() > 0.9 * probe.volume(), f"x={x} z={z}"
+
+
+def test_front_closed(body):
+    """正面（接胸板那面）兩片側板之間整片封起來，前面平貼 x = 55。"""
+    for y in (-35.0, -10.0, 0.0, 10.0, 35.0):
+        for z in (-20.0, -40.0, -60.0, -80.0):
+            probe = box(P.PLATE_X1 - P.FRONT_WALL_T + 0.3, P.PLATE_X1 - 0.3, y - 0.5, y + 0.5, z - 0.5, z + 0.5)
+            assert (body ^ probe).volume() > 0.95 * probe.volume(), f"y={y} z={z} 沒封"
+    assert (load("body_middle_bottom") ^ box(52.3, 54.7, -1, 1, -50, -40)).volume() < 0.01, "上游這裡本來是空的"

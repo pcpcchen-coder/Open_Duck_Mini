@@ -11,7 +11,7 @@
 | `compute/` | Pi 4 單板（取代 Pi Zero 2 W，[ADR-0008](../docs/adr/ADR-0008-single-board-pi4.md)）在**機身**的安裝位置、散熱、5 V 供電（原清單的 3 A UBEC 不夠）；原本接在頭裡 Pi Zero 的天線、眼燈、投影燈、喇叭線改穿頸部接到機身 | 規劃中 |
 | [`head_shell/`](head_shell/README.md) | 新頭殼（方案 A：原版扁盒加高、面板可拆）：麥克風陣列頂在頭上、鏡頭在上兩眼在下、喇叭在頭後方朝後、實體隱私開關在頭後；不裝天線 | **設計 v0**（2026-11-30）：STL 已產生、幾何測試通過；元件尺寸多為估計，未列印、未實機 |
 | [`battery_box/`](battery_box/README.md) | 新電池盒（取代上游 `body_back`）：兩顆 21700 並排直立、**整個電池匣從上面抽出來**換電池；前段讓開平放在背後平台的 Pi 4；下窄上寬；背面直接做充電座觸點（對準已印好的充電座） | **設計 v0**（2026-11-30）：STL 已產生、幾何測試通過；開關與 USB-C 開孔是估計，未列印、未實機 |
-| [`belly_bottom/`](belly_bottom/README.md) | 肚子底殼（上游 `body_middle_bottom`）補強：前方接胸板的兩片側板加厚一倍（3 → 6 mm）＋每片 2 條肋；往後加寬會撞到髖部轉向，主版本不加寬，另附加寬 3 mm 比較版 | **設計 v0**（2026-12-02）：STL 已產生、幾何測試通過；未列印、未實機 |
+| [`belly_bottom/`](belly_bottom/README.md) | 肚子底殼（上游 `body_middle_bottom`）補強：前方接胸板的兩片側板加厚一倍（3 → 6 mm）＋每片 2 條肋、正面封成整片（保留胸板鎖孔）；往後加寬會撞到髖部轉向，主版本不加寬，另附加寬 3 mm 比較版 | **設計 v0**（2026-12-02）：STL 已產生、幾何測試通過；未列印、未實機 |
 | [`dock/`](dock/README.md) | 充電座「屋形靠背扶手椅」：V 形導引座＋彈簧頂針、AprilTag、狀態燈、電子艙；鴨子背後的外掛觸點板（[ADR-0004](../docs/adr/ADR-0004-docking-and-charging.md)） | **設計 v0**：STL 已產生、幾何測試通過；未列印、未實機 |
 
 **列印提醒（2026-11-13 更新）**：使用者回報原版 51 件已全部印完（[列印進度](../docs/build_log/print_status.md)）。背後充電觸點改用**外掛觸點板**貼在已印好的 `body_back` 上，不用重印（[`dock/`](dock/README.md#21-背後觸點板建議外掛在已印好的原版-body_back-上)）。以下是 2026-11-12 的原始提醒，保留作紀錄：`body_back` 確定要改（背後充電觸點），**不要印原版**；`head`（**確定要重新設計**：AR0144 裝頭上）、`body_middle_bottom`、`battery_pack_lid`（Pi 4 安裝與散熱）可能要改，**先暫緩**，等量完內部空間再決定。`left_cache`、`right_cache`、`body_front`、`head_bot_sheet`、`left_eye`、`right_eye`、`bulb`、`flash_light_module`、`flash_reflector_interface`、`speaker_interface`、`speaker_stand` 可以先印。

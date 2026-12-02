@@ -1,4 +1,4 @@
-"""補強後的肚子底殼：上游 `body_middle_bottom` 原樣保留，再把前方兩片側板加厚、加肋（_wide3 另外往後加寬）。"""
+"""補強後的肚子底殼：上游 `body_middle_bottom` 原樣保留，前方兩片側板加厚、加肋，正面封起來（_wide3 另外往後加寬）。"""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from manifold3d import Manifold
 
 from . import params as P
-from .geom import extrude_yz, union_all
+from .geom import cyl, extrude_yz, subtract_all, union_all
 from .upstream import load
 
 
@@ -51,8 +51,17 @@ def reinforcement() -> Manifold:
     return s + s.mirror([0, 1, 0])
 
 
+def front_wall() -> Manifold:
+    """正面封板：兩片側板之間、接胸板那面整片封起來（前面平貼胸板）。"""
+    half = P.FRONT_WALL_HALF
+    pts = half + [(-y, z) for y, z in reversed(half)]
+    return extrude_yz(pts, P.PLATE_X1 - P.FRONT_WALL_T, P.PLATE_X1)
+
+
 def build_body() -> Manifold:
-    body = load("body_middle_bottom") + reinforcement()
+    body = load("body_middle_bottom") + reinforcement() + front_wall()
+    # 鎖胸板的 4 個孔：封板蓋到的那段照上游孔徑重新打通
+    body = subtract_all(body, [cyl("x", (0, y, z), P.CHEST_HOLE_D / 2, P.PLATE_X1 - P.FRONT_WALL_T - 0.1, P.PLATE_X1 + 1) for y, z in P.CHEST_SCREWS])
     return Manifold.compose([m for m in body.decompose() if m.volume() > 1.0])
 
 

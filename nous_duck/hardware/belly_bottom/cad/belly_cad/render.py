@@ -60,7 +60,7 @@ def draw(path: Path, mm: float, views=((25, -120), (25, 120))) -> None:
 
 
 def sections(path: Path, mm: float) -> None:
-    """剖面圖：俯視（z = −40）與正視（x = 45、肋所在處）；灰線＝上游，橘色填色＝補強後。"""
+    """剖面圖：俯視（z = −40）、正視（x = 45、肋所在處）、正面封板（x = 53.5）；灰線＝上游，橘色填色＝補強後。"""
     import trimesh
 
     from .geom import to_trimesh
@@ -70,17 +70,21 @@ def sections(path: Path, mm: float) -> None:
     with widen(mm):
         new = to_trimesh(build_body())
         rx = rib_xs()
-    fig, ax = plt.subplots(1, 2, figsize=(13, 6.5))
+    fig, ax = plt.subplots(1, 3, figsize=(19, 6.5))
     for m, kw in ((new, dict(color="#e07b28", lw=1.6)), (up, dict(color="#555555", lw=1.0, ls="--"))):
         for e in m.section([0, 0, 1], [0, 0, -40.0]).discrete:
             ax[0].plot(e[:, 0], e[:, 1], **kw)
         for e in m.section([1, 0, 0], [rx[1], 0, 0]).discrete:
             ax[1].plot(e[:, 1], e[:, 2], **kw)
+        for e in m.section([1, 0, 0], [53.5, 0, 0]).discrete:
+            ax[2].plot(e[:, 1], e[:, 2], **kw)
     ax[0].set_xlim(20, 60)
     ax[0].set_ylim(-60, 60)
     ax[0].set_title("俯視剖面 z = −40（右邊是胸板那側）")
     ax[1].set_xlim(-60, 60)
     ax[1].set_title(f"正視剖面 x = {rx[1]:.1f}（穿過肋）")
+    ax[2].set_xlim(-60, 60)
+    ax[2].set_title("正面剖面 x = 53.5（封板；四個圓是鎖胸板的孔）")
     for a in ax:
         a.set_aspect("equal")
         a.grid(alpha=0.3)
