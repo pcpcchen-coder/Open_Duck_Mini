@@ -126,7 +126,7 @@ def test_ring_settings_match_duck_eyes():
                 "eyes.ring.conversation": d.conversation, "eyes.ring.standby": d.standby}
     assert {k: BY_KEY[k].default for k in defaults} == defaults
     w = BY_KEY["eyes.ring.width"]
-    assert w.min >= 4 and BY_KEY["eyes.ring.level"].min > 0
+    assert (w.min, w.max, w.default) == (7, 15, 7) and BY_KEY["eyes.ring.level"].min > 0
     assert not [s.key for s in SETTINGS if "camera" in s.key and s.section == "eyes"]
     for k in defaults:
         assert "鏡頭開著" in BY_KEY[k].description or k == "eyes.ring.width"

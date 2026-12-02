@@ -1,7 +1,8 @@
 """把一顆眼睛的參數畫成 240×240 RGB 影像。
 
 圖層由下而上：表情層（虹膜／形狀、眼皮、疊加圖示）→ 夜間調暗 → **狀態環（最上層）**。
-表情層只畫在半徑 EXPR_R 以內，狀態環在它外面，兩者不重疊，所以任何表情都蓋不到狀態環。
+表情層只畫在半徑 EXPR_R 以內；狀態環從外緣 RING_OUTER 往內畫，最後疊上去（覆蓋率當 alpha），所以任何表情都蓋不到狀態環。
+外環寬 7 以內和表情層之間留黑邊；設定頁調到 10 以上時，外環會蓋住表情層最外面幾 px。
 
 加速（2026-11-27，Pi 4 上兩眼一幀原本約 130 ms）：
 - 每個形狀只在自己的外接矩形（加上反鋸齒的邊）裡算距離場與混色，不再每次算整個 240×240。
@@ -29,12 +30,12 @@ from .params import (
     WHITE_WARM,
     EyeParams,
 )
-from .status import NIGHT_SCALE, RING_WIDTH_MAX, RING_WIDTH_MIN, RingSpec
+from .status import NIGHT_SCALE, RING_WIDTH_DEFAULT, RING_WIDTH_MAX, RING_WIDTH_MIN, RingSpec
 
 SIZE = 240
 VISIBLE_R = 120.0  # 有效顯示區半徑（Ø32.4 mm）
 RING_OUTER = 119.0
-RING_INNER = RING_OUTER - RING_WIDTH_MAX  # 112：最寬時的內緣（設定頁可以調細到 RING_WIDTH_MIN，外緣不動）
+RING_INNER = RING_OUTER - RING_WIDTH_MAX  # 104：最寬時的內緣（設定頁可以調細到 RING_WIDTH_MIN，外緣不動）
 EXPR_R = 109.0  # 表情層的外緣（和狀態環之間留 3 px 黑邊）
 LOOK_X_PX = 24.0
 LOOK_Y_PX = 20.0
@@ -394,18 +395,15 @@ _RING_IDX = np.flatnonzero((_RING_COV * _VISIBLE_COV).ravel() > 0)  # 最寬的�
 _RING_W_BY_WIDTH = {
     w: (_ring_cov(w) * _VISIBLE_COV).astype(np.float32).ravel()[_RING_IDX][:, None] for w in range(RING_WIDTH_MIN, RING_WIDTH_MAX + 1)
 }
-# 表情層（半徑 < EXPR_R + 0.5）和狀態環（半徑 > RING_INNER − 0.5）不重疊，合成時可以直接各自填入
-assert not (_EXPR_COV.ravel()[_RING_IDX] > 0).any()
-
-
-def _ring_values(ring: RingSpec) -> np.ndarray:
-    w = _RING_W_BY_WIDTH[int(min(RING_WIDTH_MAX, max(RING_WIDTH_MIN, ring.width_px)))]
-    v = w * np.asarray(ring.rgb, np.float32)
-    return (np.clip(v, 0, 1) * 255 + 0.5).astype(np.uint8)
+# 最寬的環會和表情層重疊（寬 > 10）：狀態環用覆蓋率當 alpha 疊在表情層上面，環內（覆蓋率 1）一定是環的顏色
 
 
 def _put_ring(out: np.ndarray, ring: RingSpec) -> np.ndarray:
-    out.reshape(-1, 3)[_RING_IDX] = _ring_values(ring)
+    w = _RING_W_BY_WIDTH[int(min(RING_WIDTH_MAX, max(RING_WIDTH_MIN, ring.width_px)))]
+    flat = out.reshape(-1, 3)
+    under = flat[_RING_IDX].astype(np.float32)
+    v = under * (1.0 - w) + w * (np.asarray(ring.rgb, np.float32) * 255.0)
+    flat[_RING_IDX] = (np.clip(v, 0, 255) + 0.5).astype(np.uint8)
     return out
 
 
@@ -450,7 +448,7 @@ class EyeRenderer:
         return _put_ring(expr.copy(), ring)
 
 
-def ring_mask(width: int = RING_WIDTH_MAX) -> np.ndarray:
+def ring_mask(width: int = RING_WIDTH_DEFAULT) -> np.ndarray:
     """狀態環所在的像素（覆蓋率 > 0.99），測試用。"""
     return _ring_cov(width) > 0.99
 

@@ -41,7 +41,7 @@ SOCIAL_EXPRESSIONS = (
     "greeting", "wink", "sleepy",
 )
 #: 外環（`duck_eyes.status`）。duck_eyes 需要 numpy，這裡不匯入；測試會核對兩邊一致。
-RING_WIDTH_MIN, RING_WIDTH_MAX = 4, 7
+RING_WIDTH_MIN, RING_WIDTH_MAX, RING_WIDTH_DEFAULT = 7, 15, 7
 RING_LEVEL_MIN = 0.3
 RING_PALETTES = (("standard", "標準（綠／暖白／紅／黃）"), ("soft", "柔和（同色系、比較淡）"), ("warm", "暖色（橘／琥珀／紅／黃）"))
 #: presence 狀態 → 預設表情（`duckd.presence.EXPRESSION`）；測試會核對兩邊一致。
@@ -352,10 +352,11 @@ def _build() -> tuple[Setting, ...]:
                 basis="2026-11-28 實測：idle 約 15 fps、對話中約 10～11 fps（SPI 20 MHz；docs/validation/eyes-duckd-2026-11-28.md）"))
     # ------------------------------------------------------------ 眼睛外環（duck_eyes.status.RingStyle；測試核對兩邊一致）
     _cam = "「鏡頭開著」一律是青色實心環，不受這一項影響（ADR-0006 §4.2）。"
-    add(Setting("eyes.ring.width", "eyes", "外環粗細", "int", RING_WIDTH_MAX,
-                f"眼睛最外圈那一環的寬度。外緣固定，調細時往外縮。最細 {RING_WIDTH_MIN} px：再細就不容易看出鏡頭開著。",
+    add(Setting("eyes.ring.width", "eyes", "外環粗細", "int", RING_WIDTH_DEFAULT,
+                f"眼睛最外圈那一環的寬度。外緣固定，調粗時往內長。最細 {RING_WIDTH_MIN} px、最粗 {RING_WIDTH_MAX} px；"
+                "超過 10 px 會蓋住表情最外圈幾 px（外環在最上層）。",
                 consumer=DUCKD, min=RING_WIDTH_MIN, max=RING_WIDTH_MAX, step=1, unit=" px",
-                basis="眼睛設計 §2：外環半徑 112～119 px（新頭殼、螢幕外露時整圈看得到）"))
+                basis="眼睛設計 §2：外環外緣半徑 119 px；2026-12-02 使用者要求範圍 7～15 px（原本 4～7）、預設維持 7"))
     add(Setting("eyes.ring.level", "eyes", "外環亮度（鏡頭沒開時）", "number", 1.0,
                 "對話、待機、隱私開關、需要幫忙這幾種外環的亮度。" + _cam + "鏡頭開著的青色環另有最低亮度。",
                 consumer=DUCKD, min=RING_LEVEL_MIN, max=1.0, step=0.05, unit=" 倍"))

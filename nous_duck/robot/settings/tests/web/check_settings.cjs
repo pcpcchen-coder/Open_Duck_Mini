@@ -211,7 +211,7 @@ const card = (page, key) => page.locator(`[id="card-${key}"]`);
   await page.locator("#save").waitFor({ state: "visible", timeout: 5000 });
   await page.click("#save");
   await page.waitForFunction(() => /沒有儲存/.test(document.getElementById("toast").textContent));
-  ok("外環調得比 4 px 細被拒絕", /超出範圍 4～7/.test(await card(page, "eyes.ring.width").innerText()));
+  ok("外環調得比 7 px 細被拒絕", /超出範圍 7～15/.test(await card(page, "eyes.ring.width").innerText()));
   await page.click("#discard");
   ok("外環亮度最低 0.3（不能調到看不見）", (await page.evaluate(async () => (await fetch("/api/save", { method: "POST", headers: { "Content-Type": "application/json", "X-Duck-Settings": "1" }, body: JSON.stringify({ changes: { "eyes.ring.level": 0 } }) })).status)) === 400);
   await card(page, "eyes.ring.width").scrollIntoViewIfNeeded();

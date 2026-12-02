@@ -25,7 +25,9 @@ CAMERA_MIN_LEVEL = 0.55  # 「鏡頭開著」的最低亮度：夜間或設定�
 CAMERA_NIGHT_FLOOR = CAMERA_MIN_LEVEL  # 舊名
 PRIVACY_FLASH_S = 0.4
 
-RING_WIDTH_MIN, RING_WIDTH_MAX = 4, 7  # px；外緣固定在半徑 119，寬 7 時內緣 112（和表情層之間留 3 px）
+RING_WIDTH_MIN, RING_WIDTH_MAX = 7, 15  # px；外緣固定在半徑 119。寬 7 時內緣 112（和表情層之間留 3 px）；
+# 寬 10 以上會蓋到表情層的外緣（表情層到半徑 109），外環在最上層，蓋住的部分看不到（2026-12-02 使用者要求 7～15）
+RING_WIDTH_DEFAULT = 7
 RING_LEVEL_MIN = 0.3  # 鏡頭沒開時外環亮度倍率的下限
 PALETTE_HUE_MARGIN_DEG = 10.0  # 配色組合的顏色離保留的青色色相區間至少這麼遠
 
@@ -47,7 +49,7 @@ STANDBY_STYLES = ("warm_white", "off")
 class RingStyle:
     """設定頁挑的外環外觀（只影響鏡頭沒開時的樣子，寬度除外）。用 `make` 建立：不合格的值退回預設或夾進範圍。"""
 
-    width_px: int = RING_WIDTH_MAX
+    width_px: int = RING_WIDTH_DEFAULT
     level: float = 1.0
     palette: str = "standard"
     conversation: str = "breathe"
@@ -86,7 +88,7 @@ class RingSpec:
     name: str
     color: RGB
     level: float  # 0～1
-    width_px: int = RING_WIDTH_MAX
+    width_px: int = RING_WIDTH_DEFAULT
 
     @property
     def rgb(self) -> RGB:
