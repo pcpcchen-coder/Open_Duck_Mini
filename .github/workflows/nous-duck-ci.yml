@@ -304,10 +304,17 @@ jobs:
       - name: duckd 借出匯流排給舵機控制台（模擬身體）
         working-directory: nous_duck/robot/duckd
         run: python -m pytest tests/test_bus_lend.py -v
+      # pipeline 鎖的 numpy 要 Python 3.12 以上；另外裝一份 3.13 只給它用，不改這個 job 其他步驟的 python（3.11）
+      - uses: actions/setup-python@v5
+        id: py313
+        with:
+          python-version: "3.13"
+          update-environment: false
       - name: 建置舵機控制台頁面（設定頁的「舵機控制台」分區要嵌它）
         run: |
-          pip install -r nous_duck/assembly_viewer/pipeline/requirements.txt
-          (cd nous_duck/assembly_viewer/pipeline && python -m viewer_pipeline)
+          PY="${{ steps.py313.outputs.python-path }}"
+          "$PY" -m pip install -r nous_duck/assembly_viewer/pipeline/requirements.txt
+          (cd nous_duck/assembly_viewer/pipeline && "$PY" -m viewer_pipeline)
           (cd nous_duck/assembly_viewer/web && npm ci && npm run build:console)
       - name: 安裝 Playwright 與 Chromium
         working-directory: nous_duck/robot/settings/tests/web
