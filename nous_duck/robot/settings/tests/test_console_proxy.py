@@ -195,3 +195,21 @@ def test_estop_all_reports_when_nobody_stopped(store):
     r = app.estop_all("127.0.0.1")
     assert r["stopped_any"] is False and r["reached_any"] is False
     assert r["duckd"]["message"] == "duckd 沒在跑：沒有送到" and r["console"]["message"] == "控制台沒在跑：沒有送到"
+
+
+def test_console_dying_mid_response_is_502_not_empty(store):
+    """控制台在回應途中斷線（只送了一半）：回 502 與說明，不是斷成空回應。"""
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+
+    def half():
+        conn, _ = srv.accept()
+        conn.recv(4096)
+        conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n{\"ok\": tr")
+        conn.close()
+
+    threading.Thread(target=half, daemon=True).start()
+    st, raw, _ = ConsoleProxy(f"http://127.0.0.1:{srv.getsockname()[1]}").forward("GET", "/api/state", None, {})
+    srv.close()
+    assert st == 502 and "duck-console" in json.loads(raw)["error"]

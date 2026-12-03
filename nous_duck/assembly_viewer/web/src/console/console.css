@@ -28,6 +28,8 @@ select { font: inherit; color: inherit; background: var(--panel); border: 1px so
 .estop-bar .btn { color: var(--ink); }
 .alarm-bar { background: var(--warn-bg); color: var(--warn-ink); font-weight: 500; }
 .estop-bar[hidden], .alarm-bar[hidden] { display: none; }
+/* .chip 有自己的 display，會蓋過 hidden：實機上也一直顯示「模擬匯流排」（2026-12-03 部署到 Pi 時發現） */
+.chip[hidden] { display: none; }
 
 .console-layout { display: grid; grid-template-columns: minmax(330px, 400px) minmax(0, 1fr) minmax(280px, 340px); height: max(600px, calc(100vh - 190px)); }
 .joints-panel { border-right: 1px solid var(--line); }

@@ -74,7 +74,8 @@ const card = (page, key) => page.locator(`[id="card-${key}"]`);
     return by["head.speed_deg_s"] === "applied" && by["hearing.min_speech_energy"] === "applied" && st.duckd.reachable;
   }, 30000), fs.readFileSync(path.join(work, "duckd.log"), "utf8").slice(-600));
 
-  const browser = await chromium.launch();
+  // 控制台的 3D 檢視要 WebGL：CI 的 Linux 沒有 GPU，跟組裝檢視器的檢查一樣開 SwiftShader
+  const browser = await chromium.launch({ args: ["--enable-unsafe-swiftshader"] });
   const external = [];
   const consoleErrors = [];
   async function open(viewport, mobile) {
@@ -481,6 +482,8 @@ const card = (page, key) => page.locator(`[id="card-${key}"]`);
   await page.locator("nav a", { hasText: "舵機控制台" }).click();
   const cf = page.frameLocator("#console-frame");
   ok("點「舵機控制台」：在設定頁裡打開控制台（同源轉發）", await until(async () => /平常模式：匯流排由 duckd 持有/.test(await cf.locator("#conn-chip").innerText()), 15000));
+  ok("控制台的「模擬匯流排」標籤：模擬時顯示，hidden 時真的藏起來（實機上不能顯示成模擬）", await cf.locator("#mode-chip").isVisible()
+    && (await cf.locator("#mode-chip").evaluate((e) => { e.hidden = true; const d = getComputedStyle(e).display; e.hidden = false; return d; })) === "none");
   ok("控制台的按鈕寫明是「進入調校模式」", /進入調校模式（請 duckd 讓出匯流排）/.test(await cf.locator("#btn-connect").innerText()));
   await cf.locator("#btn-connect").click();
   ok("進入調校模式：duckd 讓出、控制台連上", await until(async () => /調校模式：控制台持有匯流排/.test(await cf.locator("#conn-chip").innerText()), 20000), await cf.locator("#conn-chip").innerText());
@@ -507,6 +510,50 @@ const card = (page, key) => page.locator(`[id="card-${key}"]`);
   await page.screenshot({ path: path.join(outDir, "settings-desktop-estop.png") });
   ok("緊急停止後 duckd 鎖定", (await ctl({ cmd: "engage" })).ok === false);
   await ctl({ cmd: "clear-estop" });
+  // 控制台嵌進設定頁的版面（2026-12-03 使用者：「嵌入原本設定網頁後太窄了」）：整頁切換、滿版寬、高度跟著視窗。
+  // 每個寬度都和「直接開控制台」比：3D 檢視、舵機清單、電力圖的寬度差不多，iframe 裡沒有水平捲動，頂端緊急停止按得到
+  for (const [w, hgt, mobile] of [[1440, 900, false], [1280, 800, false], [390, 844, true]]) {
+    const ctx = await browser.newContext({ viewport: { width: w, height: hgt }, deviceScaleFactor: 1, isMobile: mobile, hasTouch: mobile, locale: "zh-TW" });
+    const emb = await ctx.newPage();
+    const frameLog = [];
+    emb.on("console", (m) => { if (m.type() === "error" || m.type() === "warning") frameLog.push(m.text().slice(0, 200)); });
+    emb.on("pageerror", (e) => frameLog.push(String(e).slice(0, 200)));
+    await emb.goto(base + "/#sec-console");
+    const ef = emb.frameLocator("#console-frame");
+    // 等控制台自己的「載入完成」（body 拿掉 is-loading；3D 畫失敗也會拿掉，改顯示 #fatal），不等 WebGL 的 canvas：
+    // CI 的 SwiftShader 有時很慢，等 canvas 會時好時壞。逾時就把 iframe 的 console 錯誤印出來
+    const ready = await ef.locator("body:not(.is-loading)").waitFor({ state: "attached", timeout: 90000 }).then(() => true, () => false);
+    ok(`寬 ${w}：控制台載入完成`, ready, frameLog);
+    if (!ready) { await ctx.close(); continue; }
+    await emb.waitForTimeout(800);
+    const box = await emb.locator("#console-frame").boundingBox();
+    const inner = await emb.locator("#console-frame").evaluate((f) => {
+      const d = f.contentDocument, r = (sel) => { const e = d.querySelector(sel); if (!e) return null; const b = e.getBoundingClientRect(); return { w: Math.round(b.width), h: Math.round(b.height) }; };
+      return { vw: d.documentElement.clientWidth, sw: d.documentElement.scrollWidth, canvas: r("#stage-canvas"), list: r("#joint-list"), chart: r("#chart-volt"),
+        fatal: d.querySelector("#fatal") && !d.querySelector("#fatal").hidden ? d.querySelector("#fatal").textContent : null };
+    });
+    const alone = await ctx.newPage();
+    await alone.setViewportSize({ width: inner.vw, height: hgt });
+    await alone.goto(base + "/console/");
+    await alone.locator("body:not(.is-loading)").waitFor({ state: "attached", timeout: 90000 });
+    await alone.waitForTimeout(800);
+    const ref = await alone.evaluate(() => { const r = (sel) => { const e = document.querySelector(sel); if (!e) return null; const b = e.getBoundingClientRect(); return { w: Math.round(b.width), h: Math.round(b.height) }; };
+      return { canvas: r("#stage-canvas"), list: r("#joint-list"), chart: r("#chart-volt") }; });
+    const near = (a, b) => a && b && Math.abs(a.w - b.w) <= 4;
+    ok(`寬 ${w}：控制台拿到幾乎整個視窗寬（iframe ${Math.round(box.width)} px）、高度跟著視窗（${Math.round(box.height)} px）`,
+      box.width >= w - 24 && box.height >= hgt * (mobile ? 0.55 : 0.7), { box, w, hgt });
+    ok(`寬 ${w}：iframe 裡沒有水平捲動`, inner.sw <= inner.vw + 1, inner);
+    ok(`寬 ${w}：3D 檢視、舵機清單、電力圖的寬度和直接開控制台一樣（不跑版）`, near(inner.canvas, ref.canvas) && near(inner.list, ref.list) && near(inner.chart, ref.chart), { inner, ref });
+    ok(`寬 ${w}：設定頁本身沒有水平捲動、頂端緊急停止看得到`, await emb.evaluate((ww) => document.documentElement.scrollWidth <= ww + 1, w) && await emb.locator("#estop-all").isVisible());
+    await emb.screenshot({ path: path.join(outDir, `console-embedded-${w}.png`) });
+    await alone.screenshot({ path: path.join(outDir, `console-alone-${inner.vw}.png`) });
+    await ctx.close();
+  }
+  // 回到設定：設定內容回來
+  await page.locator("#console-back").click();
+  ok("「← 回到設定」：設定內容回來、控制台收起", await page.locator("#main").isVisible() && !(await page.locator("#sec-console").isVisible()));
+  await page.locator("nav a", { hasText: "舵機控制台" }).click();
+
   // 控制台在調校模式中當掉：duckd 自己收回、不讓頭出力，設定頁與 duckd 狀態都看得到
   await ctl({ cmd: "engage" });
   await cf.locator("#btn-connect").click();
@@ -526,6 +573,7 @@ const card = (page, key) => page.locator(`[id="card-${key}"]`);
   ok("手機寬度：打開舵機控制台分區也沒有水平捲動，頂端的緊急停止看得到", await until(async () => (await phone.locator("#console-frame").count()) === 1, 5000)
     && await phone.evaluate(() => document.documentElement.scrollWidth <= 391) && await phone.locator("#estop-all").isVisible());
   await phone.screenshot({ path: path.join(outDir, "settings-phone-console.png") });
+  await phone.locator("#console-back").click();
   await phone.evaluate(() => window.scrollTo(0, 0));
   ok("手機上開關的觸控範圍夠大（≥ 32 px 高）", await phone.evaluate(() => [...document.querySelectorAll(".switch")].every((e) => e.getBoundingClientRect().height >= 32)));
   await phone.screenshot({ path: path.join(outDir, "settings-phone-top.png") });

@@ -91,8 +91,19 @@ ul.plain { margin: 6px 0 0; padding-left: 18px; font-size: 14px; color: var(--mu
 code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .92em; background: var(--chip); padding: 1px 5px; border-radius: 5px; word-break: break-all; }
 button.estop { background: #c62828; color: #fff; border-color: transparent; font-weight: 800; }
 .top button.estop { margin-left: auto; min-height: 38px; padding: 6px 14px; }
-#sec-console { max-width: 880px; margin: 22px auto 0; padding: 0 16px; }
-#console-frame { width: 100%; height: calc(100vh - 150px); min-height: 520px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); }
+/* 舵機控制台：整頁切換（點「舵機控制台」時設定內容收起來，控制台用滿整個視窗寬，高度跟著視窗；頂端的緊急停止、頭部狀態、分區列保留） */
+#sec-console { display: none; }
+body.console-mode { padding-bottom: 0; }
+body.console-mode .savebar { display: none; }
+a.small { display: inline-flex; align-items: center; min-height: 34px; padding: 4px 10px; font-size: 13px; color: var(--ink); background: var(--chip); border: 1px solid var(--line); border-radius: 10px; text-decoration: none; }
+body.console-mode main, body.console-mode #estop-result ~ main { display: none; }
+body.console-mode #sec-console { display: block; margin: 0; padding: 6px 8px 0; }
+@media (max-width: 600px) { #sec-console .bar .sec-desc { display: none; } #sec-console .bar { gap: 6px; } }
+#sec-console .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; max-width: none; margin: 0 0 6px; font-size: 13px; }
+#sec-console .bar .sec-desc { margin: 0; font-size: 13px; flex: 1 1 320px; }
+#sec-console .bar .banner { margin: 0; padding: 6px 10px; font-size: 13px; flex: 1 1 100%; }
+#console-frame { display: block; width: 100%; height: calc(100dvh - var(--hdr, 110px) - var(--cbar, 40px) - 14px); min-height: 480px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+body.console-mode nav a[data-sec="console"] { background: var(--accent); color: var(--accent-ink); }
 .confirm { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; }
 .confirm input { width: 22px; height: 22px; margin-top: 1px; accent-color: var(--accent); flex: none; }
 .mv-phrases { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
@@ -118,9 +129,13 @@ input[type=text] { font: inherit; color: var(--ink); background: var(--bg); bord
 </header>
 <main id="main"><div class="banner" id="boot">正在讀取設定…</div></main>
 <section id="sec-console">
-  <div class="sec-head"><h2>舵機控制台</h2><button class="small" id="console-open">打開舵機控制台</button></div>
-  <div class="sec-desc">調舵機、看電壓溫度、存姿勢都在這裡（原本 8080 的頁面）。平常匯流排由 duckd 持有；在控制台按「進入調校模式」時，duckd 會先把頭放到休息姿勢、放鬆並讓出匯流排，控制台才連線；按「結束調校」會放開匯流排（不改扭力）再還給 duckd。任何一步失敗都會照實寫出來。安全規則（限速、緊急停止、溫度電壓）都在控制台伺服器端。最上面的「緊急停止」在任何分區都按得到。</div>
-  <div id="console-bus"></div>
+  <div class="bar" id="console-bar">
+    <button class="small" id="console-back">← 回到設定</button>
+    <span class="sec-desc">舵機控制台（原本 8080 的頁面）。按「進入調校模式」時 duckd 先把頭放到休息姿勢、放鬆並讓出匯流排；「結束調校」再還給 duckd。安全規則都在控制台伺服器端；最上面的「緊急停止」一直按得到。</span>
+    <a class="small" id="console-newtab" href="#sec-console" target="_blank" rel="noopener">在新分頁開啟</a>
+    <button class="small" id="console-open">重新載入控制台</button>
+    <div id="console-bus"></div>
+  </div>
   <div id="console-wrap"></div>
 </section>
 <div class="savebar" id="savebar"><div><span id="dirtycount"></span><span><button id="discard">放棄</button> <button class="primary" id="save">儲存</button></span></div></div>
@@ -407,7 +422,7 @@ function render() {
   main.append(movesEl());
   main.append(systemEl());
   const nav = $("nav"); nav.textContent = "";
-  state.sections.concat([{ id: "moves", label: "語音動作" }, { id: "system", label: "系統狀態" }, { id: "console", label: "舵機控制台" }]).forEach((s) => nav.append(h("a", { href: "#sec-" + s.id, onclick: (ev) => { ev.preventDefault(); if (s.id === "console") openConsole(); document.getElementById("sec-" + s.id).scrollIntoView(); } }, s.label)));
+  state.sections.concat([{ id: "moves", label: "語音動作" }, { id: "system", label: "系統狀態" }, { id: "console", label: "舵機控制台" }]).forEach((s) => nav.append(h("a", { href: "#sec-" + s.id, "data-sec": s.id, onclick: (ev) => { ev.preventDefault(); if (s.id === "console") { setConsoleMode(true); return; } setConsoleMode(false); document.getElementById("sec-" + s.id).scrollIntoView(); } }, s.label)));
   window.scrollTo(0, y);
 }
 function mergeState(next) {
@@ -425,6 +440,7 @@ async function load(full) {
     $("conn").textContent = "已連上 " + (next.pi.hostname || "鴨子") + "・v" + next.version;
     const hc = $("headchip"); hc.textContent = ""; hc.append(headStateEl(false));
     const cb = $("console-bus"); cb.textContent = ""; cb.append(busEl());
+    if (document.body.classList.contains("console-mode")) fitConsole();
     if (changed) needsRender = true;
     if (full || !$("sysbody") || (needsRender && !active)) { needsRender = false; render(); }
     else {  // 沒有新版本：只更新生效狀態與系統狀態，不動正在編輯的欄位
@@ -812,8 +828,19 @@ function openConsole() {
   if ($("console-frame")) return;
   const f = h("iframe", { id: "console-frame", src: "/console/" + (token ? "#t=" + token : ""), title: "舵機控制台" });
   $("console-wrap").append(f);
-  $("console-open").textContent = "重新載入控制台";
 }
+function fitConsole() {  // iframe 高度＝視窗高 − 設定頁頂端 − 控制台上方那一列
+  document.documentElement.style.setProperty("--hdr", document.querySelector("header").offsetHeight + "px");
+  document.documentElement.style.setProperty("--cbar", $("console-bar").offsetHeight + "px");
+}
+function setConsoleMode(on) {
+  document.body.classList.toggle("console-mode", on);
+  if (on) { openConsole(); fitConsole(); window.scrollTo(0, 0); if (location.hash !== "#sec-console") history.replaceState(null, "", "#sec-console"); }
+  else if (location.hash === "#sec-console") history.replaceState(null, "", location.pathname + location.search);
+}
+window.addEventListener("resize", () => { if (document.body.classList.contains("console-mode")) fitConsole(); });
+$("console-back").addEventListener("click", () => setConsoleMode(false));
+$("console-newtab").setAttribute("href", "/console/" + (token ? "#t=" + token : ""));  // 同源的控制台頁面（不是外部資源）
 $("console-open").addEventListener("click", () => { const f = $("console-frame"); if (f) f.src = f.src; else openConsole(); });
 async function estopAll() {
   $("estop-all").disabled = true;
@@ -831,7 +858,7 @@ async function estopAll() {
   $("estop-all").disabled = false;
 }
 $("estop-all").addEventListener("click", estopAll);
-if (location.hash === "#sec-console") openConsole();
+if (location.hash === "#sec-console") setConsoleMode(true);
 $("save").addEventListener("click", save);
 $("discard").addEventListener("click", () => { dirty = {}; errors = {}; stale = false; render(); refreshSavebar(); });
 window.addEventListener("beforeunload", (ev) => { if (Object.keys(dirty).length || Object.keys(moveDrafts).length) { ev.preventDefault(); ev.returnValue = ""; } });

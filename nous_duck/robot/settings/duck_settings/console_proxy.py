@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import urllib.error
@@ -47,7 +48,8 @@ class ConsoleProxy:
                 return r.status, r.read(), _keep(r.headers)
         except urllib.error.HTTPError as e:
             return e.code, e.read(), _keep(e.headers)
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, http.client.HTTPException) as exc:
+            # HTTPException：控制台在回應途中被停掉（例如 IncompleteRead），不是 OSError；沒接住的話連線會斷成空回應
             return 502, json.dumps({"ok": False, "error": f"{DOWN}（{exc}）"}, ensure_ascii=False).encode(), {
                 "Content-Type": "application/json; charset=utf-8"}
 
