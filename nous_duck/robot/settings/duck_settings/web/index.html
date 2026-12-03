@@ -132,7 +132,7 @@ input[type=text] { font: inherit; color: var(--ink); background: var(--bg); bord
   <div class="bar" id="console-bar">
     <button class="small" id="console-back">← 回到設定</button>
     <span class="sec-desc">舵機控制台（原本 8080 的頁面）。按「進入調校模式」時 duckd 先把頭放到休息姿勢、放鬆並讓出匯流排；「結束調校」再還給 duckd。安全規則都在控制台伺服器端；最上面的「緊急停止」一直按得到。</span>
-    <a class="small" id="console-newtab" href="/console/" target="_blank" rel="noopener">在新分頁開啟</a>
+    <a class="small" id="console-newtab" href="#sec-console" target="_blank" rel="noopener">在新分頁開啟</a>
     <button class="small" id="console-open">重新載入控制台</button>
     <div id="console-bus"></div>
   </div>
@@ -840,7 +840,7 @@ function setConsoleMode(on) {
 }
 window.addEventListener("resize", () => { if (document.body.classList.contains("console-mode")) fitConsole(); });
 $("console-back").addEventListener("click", () => setConsoleMode(false));
-$("console-newtab").href = "/console/" + (token ? "#t=" + token : "");
+$("console-newtab").setAttribute("href", "/console/" + (token ? "#t=" + token : ""));  // 同源的控制台頁面（不是外部資源）
 $("console-open").addEventListener("click", () => { const f = $("console-frame"); if (f) f.src = f.src; else openConsole(); });
 async function estopAll() {
   $("estop-all").disabled = true;
