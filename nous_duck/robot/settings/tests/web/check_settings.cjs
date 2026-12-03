@@ -481,6 +481,8 @@ const card = (page, key) => page.locator(`[id="card-${key}"]`);
   await page.locator("nav a", { hasText: "舵機控制台" }).click();
   const cf = page.frameLocator("#console-frame");
   ok("點「舵機控制台」：在設定頁裡打開控制台（同源轉發）", await until(async () => /平常模式：匯流排由 duckd 持有/.test(await cf.locator("#conn-chip").innerText()), 15000));
+  ok("控制台的「模擬匯流排」標籤：模擬時顯示，hidden 時真的藏起來（實機上不能顯示成模擬）", await cf.locator("#mode-chip").isVisible()
+    && (await cf.locator("#mode-chip").evaluate((e) => { e.hidden = true; const d = getComputedStyle(e).display; e.hidden = false; return d; })) === "none");
   ok("控制台的按鈕寫明是「進入調校模式」", /進入調校模式（請 duckd 讓出匯流排）/.test(await cf.locator("#btn-connect").innerText()));
   await cf.locator("#btn-connect").click();
   ok("進入調校模式：duckd 讓出、控制台連上", await until(async () => /調校模式：控制台持有匯流排/.test(await cf.locator("#conn-chip").innerText()), 20000), await cf.locator("#conn-chip").innerText());
