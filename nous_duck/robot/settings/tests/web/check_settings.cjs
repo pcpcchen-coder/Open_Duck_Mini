@@ -515,19 +515,27 @@ const card = (page, key) => page.locator(`[id="card-${key}"]`);
   for (const [w, hgt, mobile] of [[1440, 900, false], [1280, 800, false], [390, 844, true]]) {
     const ctx = await browser.newContext({ viewport: { width: w, height: hgt }, deviceScaleFactor: 1, isMobile: mobile, hasTouch: mobile, locale: "zh-TW" });
     const emb = await ctx.newPage();
+    const frameLog = [];
+    emb.on("console", (m) => { if (m.type() === "error" || m.type() === "warning") frameLog.push(m.text().slice(0, 200)); });
+    emb.on("pageerror", (e) => frameLog.push(String(e).slice(0, 200)));
     await emb.goto(base + "/#sec-console");
     const ef = emb.frameLocator("#console-frame");
-    await ef.locator("#stage-canvas").waitFor({ timeout: 30000 });
+    // 等控制台自己的「載入完成」（body 拿掉 is-loading；3D 畫失敗也會拿掉，改顯示 #fatal），不等 WebGL 的 canvas：
+    // CI 的 SwiftShader 有時很慢，等 canvas 會時好時壞。逾時就把 iframe 的 console 錯誤印出來
+    const ready = await ef.locator("body:not(.is-loading)").waitFor({ state: "attached", timeout: 90000 }).then(() => true, () => false);
+    ok(`寬 ${w}：控制台載入完成`, ready, frameLog);
+    if (!ready) { await ctx.close(); continue; }
     await emb.waitForTimeout(800);
     const box = await emb.locator("#console-frame").boundingBox();
     const inner = await emb.locator("#console-frame").evaluate((f) => {
       const d = f.contentDocument, r = (sel) => { const e = d.querySelector(sel); if (!e) return null; const b = e.getBoundingClientRect(); return { w: Math.round(b.width), h: Math.round(b.height) }; };
-      return { vw: d.documentElement.clientWidth, sw: d.documentElement.scrollWidth, canvas: r("#stage-canvas"), list: r("#joint-list"), chart: r("#chart-volt") };
+      return { vw: d.documentElement.clientWidth, sw: d.documentElement.scrollWidth, canvas: r("#stage-canvas"), list: r("#joint-list"), chart: r("#chart-volt"),
+        fatal: d.querySelector("#fatal") && !d.querySelector("#fatal").hidden ? d.querySelector("#fatal").textContent : null };
     });
     const alone = await ctx.newPage();
     await alone.setViewportSize({ width: inner.vw, height: hgt });
     await alone.goto(base + "/console/");
-    await alone.locator("#stage-canvas").waitFor({ timeout: 30000 });
+    await alone.locator("body:not(.is-loading)").waitFor({ state: "attached", timeout: 90000 });
     await alone.waitForTimeout(800);
     const ref = await alone.evaluate(() => { const r = (sel) => { const e = document.querySelector(sel); if (!e) return null; const b = e.getBoundingClientRect(); return { w: Math.round(b.width), h: Math.round(b.height) }; };
       return { canvas: r("#stage-canvas"), list: r("#joint-list"), chart: r("#chart-volt") }; });
