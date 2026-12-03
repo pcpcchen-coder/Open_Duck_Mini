@@ -169,6 +169,19 @@ jobs:
       - name: 執行測試（列印性、上游原樣保留、胸板與上蓋介面、加厚與肋、腿擺動不多撞、STL 與程式一致）
         run: python -m pytest nous_duck/hardware/belly_bottom/cad/tests -v
 
+  neck-ribs-cad:
+    name: 頸部連接件加肋 CAD 測試
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: 安裝依賴
+        run: pip install -r nous_duck/hardware/neck_ribs/cad/requirements-dev.txt
+      - name: 執行測試（列印性、上游原樣保留、肋只在外側且不碰螺絲頭、最弱截面變硬、頸頭四關節全範圍不多撞、STL 與程式一致）
+        run: python -m pytest nous_duck/hardware/neck_ribs/cad/tests -v
+
   eye-display-fit:
     name: 眼睛螢幕尺寸核對（上游 STL）
     runs-on: ubuntu-latest

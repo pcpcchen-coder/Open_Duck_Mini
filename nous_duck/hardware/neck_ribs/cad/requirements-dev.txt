@@ -1,0 +1,9 @@
+# 測試依賴（鎖定版本）
+-r requirements.txt
+pytest==9.2.0
+rtree==1.4.1
+scipy==1.18.1
+# 頸頭關節擺動的干涉檢查要用上游 MJCF
+mujoco==4.0.1
+# 預覽圖（開發工具）
+matplotlib==3.10.8

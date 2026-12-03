@@ -1,0 +1,77 @@
+{
+  "generated_by": "nous_duck/hardware/neck_ribs/cad (python -m neck_cad)",
+  "frame": "上游 print/*.stl 原座標（組裝姿勢，所有關節 0°）：x 前、y 左、z 上，mm；切片軟體裡自己轉成要的列印方向",
+  "status": "設計 v0：上游原件不動，只在外側加肋／三角補強；未列印、未實機",
+  "rib_mm": {
+    "height": 3.0,
+    "width": 2.4,
+    "hyr_gusset_t": 3.2
+  },
+  "parts": [
+    {
+      "file": "neck_left_sheet_ribbed.stl",
+      "replaces": "print/neck_left_sheet.stl",
+      "material": "PLA",
+      "qty": 1,
+      "size_mm": [
+        30.7,
+        8.1,
+        58.0
+      ],
+      "solid_volume_cm3": 8.21,
+      "upstream_solid_cm3": 8.06,
+      "estimated_g_each": 7.2,
+      "upstream_estimated_g": 6.9,
+      "note": "外側三條直肋（高 1.0 mm）；平放印時內側朝下、下段要開支撐"
+    },
+    {
+      "file": "neck_right_sheet_ribbed.stl",
+      "replaces": "print/neck_right_sheet.stl",
+      "material": "PLA",
+      "qty": 1,
+      "size_mm": [
+        30.7,
+        8.3,
+        58.0
+      ],
+      "solid_volume_cm3": 6.49,
+      "upstream_solid_cm3": 6.16,
+      "estimated_g_each": 7.0,
+      "upstream_estimated_g": 6.5,
+      "note": "外側三條直肋（高 2.5 mm）；平放印時內側朝下、下段要開支撐"
+    },
+    {
+      "file": "head_pitch_to_yaw_ribbed.stl",
+      "replaces": "print/head_pitch_to_yaw.stl",
+      "material": "PLA",
+      "qty": 1,
+      "size_mm": [
+        35.0,
+        44.9,
+        73.9
+      ],
+      "solid_volume_cm3": 14.4,
+      "upstream_solid_cm3": 13.55,
+      "estimated_g_each": 15.9,
+      "upstream_estimated_g": 14.5,
+      "note": "C 形牆背面兩條肋＋上臂轉角補強；照上游方向側躺印不用支撐"
+    },
+    {
+      "file": "head_yaw_to_roll_ribbed.stl",
+      "replaces": "print/head_yaw_to_roll.stl",
+      "material": "PLA",
+      "qty": 1,
+      "size_mm": [
+        88.0,
+        80.0,
+        42.2
+      ],
+      "solid_volume_cm3": 30.26,
+      "upstream_solid_cm3": 29.42,
+      "estimated_g_each": 22.4,
+      "upstream_estimated_g": 21.6,
+      "note": "側擺立牆兩側三角補強；底環朝下印不用支撐"
+    }
+  ],
+  "estimate_note": "線材為估算：外殼 1.2 mm＋15 % 填充；以切片軟體為準"
+}
