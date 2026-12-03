@@ -93,6 +93,21 @@ const card = (page, key) => page.locator(`[id="card-${key}"]`);
   // ---------------------------------------------------------------- 桌面
   const page = await open({ width: 1280, height: 900 });
   ok("八個分區加系統狀態都在", (await page.locator("nav a").allInnerTexts()).join("|") === "功能開關|語音與聲音|聽聲轉頭門檻|舵機|頭部動作|眼睛|隱私|機體量測值|語音動作|系統狀態|舵機控制台");
+  // 2026-12-04 使用者回報寬螢幕上分區按鈕被截斷（最後一顆「舵機控制台」只露出一半）：桌面寬度要全部看得到、沒有被藏起來的
+  for (const w of [1280, 1920]) {
+    await page.setViewportSize({ width: w, height: 900 });
+    const navFit = await page.evaluate(() => {
+      const nav = document.querySelector("nav"), nb = nav.getBoundingClientRect();
+      const bad = [...nav.querySelectorAll("a")].filter((a) => { const b = a.getBoundingClientRect(); return b.left < nb.left - 1 || b.right > nb.right + 1 || b.right > window.innerWidth; }).map((a) => a.textContent);
+      return { bad, scroll: nav.scrollWidth - nav.clientWidth };
+    });
+    ok(`寬 ${w}：上方分區按鈕全部完整顯示（不靠橫向捲動）`, navFit.bad.length === 0 && navFit.scroll <= 1, navFit);
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.locator("nav a", { hasText: "機體量測值" }).click();
+  await page.waitForTimeout(900);
+  const under = await page.evaluate(() => { const hb = document.querySelector("header").getBoundingClientRect().bottom; const t = document.getElementById("sec-calibration"); return { hb: Math.round(hb), top: t ? Math.round(t.getBoundingClientRect().top) : null }; });
+  ok("點分區後標題不會被頂端（分區按鈕換行後變高）蓋住", under.top !== null && under.top >= under.hb - 2, under);
   ok("「舵機」區有頭 4 軸與腿 10 軸的上下限（28 項）、速度、範圍、休息姿勢與按鈕",
     (await page.locator('#sec-servos [id^="card-head.limit."]').count()) === 8 && (await page.locator('#sec-servos [id^="card-legs.limit."]').count()) === 20
     && (await page.locator("#sec-servos #card-head\\.speed_deg_s").count()) === 1 && (await page.locator("#sec-servos #card-head\\.rest\\.neck_pitch_deg").count()) === 1
