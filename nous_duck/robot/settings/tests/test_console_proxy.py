@@ -186,11 +186,12 @@ def test_estop_all_does_not_make_console_grab_bus(rig):
     """控制台沒連著匯流排：不叫它停（它會自己開序列埠，跟 duckd 互搶）；只叫 duckd。"""
     req, capp, c, duck, *_ = rig
     st, r, _ = req("POST", "/api/estop_all", {}, headers={"X-Duck-Settings": "1"})
-    assert r["console"]["ok"] is None and "沒連著匯流排" in r["console"]["message"]
+    assert r["console"]["ok"] is None and "沒連著匯流排" in r["console"]["message"] and r["reached_any"]
     assert r["duckd"]["ok"] is True and not c.estop_reason and not c.connected
 
 
 def test_estop_all_reports_when_nobody_stopped(store):
     app = SettingsApp(store, duckd_sockets=(Path("/tmp/nope-duckd.sock"),), console=ConsoleProxy("http://127.0.0.1:9"))
     r = app.estop_all("127.0.0.1")
-    assert r["stopped_any"] is False and r["duckd"]["message"] == "duckd 沒在跑" and r["console"]["message"] == "控制台沒在跑"
+    assert r["stopped_any"] is False and r["reached_any"] is False
+    assert r["duckd"]["message"] == "duckd 沒在跑：沒有送到" and r["console"]["message"] == "控制台沒在跑：沒有送到"

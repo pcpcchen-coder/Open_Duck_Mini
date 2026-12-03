@@ -120,6 +120,7 @@ input[type=text] { font: inherit; color: var(--ink); background: var(--bg); bord
 <section id="sec-console">
   <div class="sec-head"><h2>舵機控制台</h2><button class="small" id="console-open">打開舵機控制台</button></div>
   <div class="sec-desc">調舵機、看電壓溫度、存姿勢都在這裡（原本 8080 的頁面）。平常匯流排由 duckd 持有；在控制台按「進入調校模式」時，duckd 會先把頭放到休息姿勢、放鬆並讓出匯流排，控制台才連線；按「結束調校」會放開匯流排（不改扭力）再還給 duckd。任何一步失敗都會照實寫出來。安全規則（限速、緊急停止、溫度電壓）都在控制台伺服器端。最上面的「緊急停止」在任何分區都按得到。</div>
+  <div id="console-bus"></div>
   <div id="console-wrap"></div>
 </section>
 <div class="savebar" id="savebar"><div><span id="dirtycount"></span><span><button id="discard">放棄</button> <button class="primary" id="save">儲存</button></span></div></div>
@@ -377,6 +378,17 @@ function changeText(k, v) {
   return "語音動作「" + name + "」（" + id + "）" + (v.from == null ? "新增" : v.to == null ? "刪除" : "修改");
 }
 const HEAD_CLS = { active: "ok", parked: "warn", resting: "warn", relaxed: "off", off: "off", unknown: "off" };
+function busEl() {  // 匯流排現在是誰的、上一次借出怎麼結束的（照 duckd 回報）
+  const d = state.duckd || {}, frag = document.createDocumentFragment();
+  if (!d.reachable) { frag.append(h("div", { class: "banner warn" }, "duckd 沒在跑：控制台進不了調校模式（不知道匯流排有沒有人在用）。")); return frag; }
+  const lent = d.bus_lent, last = d.bus_lend_last;
+  if (lent) frag.append(h("div", { class: "banner warn", "data-bus": "lent" }, h("div", { class: "label" }, "調校模式：匯流排借給" + lent.holder + "（PID " + lent.pid + "）"),
+    "duckd 拿不到舵機回讀，這幾項判斷暫停，由控制台自己的保護負責：" + (lent.paused_checks || []).join("、") + "。結束調校後恢復。"));
+  else frag.append(h("div", { class: "sec-desc", "data-bus": "duckd" }, "匯流排現在由 duckd 持有（平常模式）。"));
+  if (last && last.how === "holder_died") frag.append(h("div", { class: "banner bad", role: "alert", "data-bus-last": "died" }, last.message + "。"));
+  else if (last && last.how === "lend_failed") frag.append(h("div", { class: "banner bad", "data-bus-last": "failed" }, last.message + "。"));
+  return frag;
+}
 function headStateEl(full) {  // 頭現在出力、停放、正在放下、休息，還是沒出力（照 duckd 回報的 hold_watch）
   const d = state.duckd || {};
   const hs = d.reachable ? d.head : { state: "unknown", label: "不知道", detail: "duckd 沒在跑，不知道頭現在的狀態" };
@@ -412,6 +424,7 @@ async function load(full) {
     const changed = mergeState(next);
     $("conn").textContent = "已連上 " + (next.pi.hostname || "鴨子") + "・v" + next.version;
     const hc = $("headchip"); hc.textContent = ""; hc.append(headStateEl(false));
+    const cb = $("console-bus"); cb.textContent = ""; cb.append(busEl());
     if (changed) needsRender = true;
     if (full || !$("sysbody") || (needsRender && !active)) { needsRender = false; render(); }
     else {  // 沒有新版本：只更新生效狀態與系統狀態，不動正在編輯的欄位
@@ -809,7 +822,7 @@ async function estopAll() {
     const parts = [r.console, r.duckd].filter((x) => x && x.message).map((x) => (x.ok === false ? "✗ " : x.ok ? "✓ " : "・") + x.message);
     const bad = r.failed_any || !r.stopped_any;
     const b = h("div", { class: "banner " + (bad ? "bad" : "warn"), role: "alert", id: "estop-result" },
-      h("div", { class: "label" }, bad ? (r.stopped_any ? "緊急停止：有一部分沒有停" : "緊急停止：沒有任何一邊停下來") : "已緊急停止"),
+      h("div", { class: "label" }, bad ? (r.stopped_any ? "緊急停止：有一部分沒有停" : !r.reached_any ? "緊急停止沒有送到任何一邊（duckd 和控制台都沒在跑）。要停請直接關舵機電源" : "緊急停止：沒有任何一邊停下來") : "已緊急停止"),
       h("ul", { class: "plain" }, parts.map((x) => h("li", {}, x))), h("div", { class: "desc" }, r.clear_hint));
     const old = $("estop-result"); if (old) old.remove();
     document.body.insertBefore(b, $("main"));

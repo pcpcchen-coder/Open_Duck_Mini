@@ -243,20 +243,21 @@ class SettingsApp:
         out: dict = {"console": None, "duckd": None}
         st = self.console.call("state") if self.console.enabled else None
         if not self.console.enabled:
-            out["console"] = {"ok": None, "message": "這個設定頁沒有整合舵機控制台"}
+            out["console"] = {"ok": None, "sent": False, "message": "這個設定頁沒有整合舵機控制台：沒有送到"}
         elif st is None:
-            out["console"] = {"ok": None, "message": "控制台沒在跑"}
+            out["console"] = {"ok": None, "sent": False, "message": "控制台沒在跑：沒有送到"}
         elif not st.get("connected"):
-            out["console"] = {"ok": None, "message": "控制台沒連著匯流排，不用停"}
+            out["console"] = {"ok": None, "sent": False, "message": "控制台沒連著匯流排，不用停（沒有送）"}
         else:
             r = self.console.call("estop", {})
             out["console"] = {"ok": bool(r and r.get("ok")), "message": "控制台已緊急停止（全部扭力關）" if r and r.get("ok")
                               else f"控制台沒有停：{(r or {}).get('error', '連不上')}"}
         r = status.duckd_request({"cmd": "estop"}, self.duckd_sockets)
-        out["duckd"] = ({"ok": None, "message": "duckd 沒在跑"} if r is None else
+        out["duckd"] = ({"ok": None, "sent": False, "message": "duckd 沒在跑：沒有送到"} if r is None else
                         {"ok": bool(r.get("ok")), "message": "duckd 已緊急停止（頭部放鬆、鎖定，不再接手）" if r.get("ok")
                          else f"duckd 沒有停：{r.get('error', '沒有說明原因')}"})
         out["stopped_any"] = any(v and v.get("ok") for v in out.values() if isinstance(v, dict))
+        out["reached_any"] = any(v and v.get("sent", True) for v in out.values() if isinstance(v, dict))
         out["failed_any"] = any(v and v.get("ok") is False for v in out.values() if isinstance(v, dict))
         out["clear_hint"] = "解除：控制台在「舵機控制台」分區按「解除緊急停止」；duckd 要在鴨子本機執行 duckd-ctl clear-estop"
         self._log_try("estop_all", client, None, "stopped" if out["stopped_any"] and not out["failed_any"] else "failed",

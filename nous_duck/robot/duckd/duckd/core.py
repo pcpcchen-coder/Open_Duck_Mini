@@ -43,6 +43,14 @@ AUTO_RELEASE_IDLE_S = 120.0
 AUTO_RETRY_S = 30.0
 
 
+#: 匯流排借出期間 duckd 暫停的判斷（拿不到舵機回讀）。跌倒判斷要 IMU，duckd 本來就還沒讀 IMU（capabilities.imu），不在這裡
+LEND_PAUSED_CHECKS = (
+    "舵機過熱（溫度回讀）",
+    "低電壓（舵機匯流排電壓回讀）",
+    "舵機讀不到／通訊中斷",
+)
+
+
 def _pid_alive(pid: int) -> bool:
     import os  # noqa: PLC0415
 
@@ -152,7 +160,12 @@ class Duckd:
         #: 匯流排借給舵機控制台（調校模式，ADR-0019 補充 2026-12-03）：{"holder", "pid", "since", "was_engaged"}。
         #: 借出期間 engage、對話時自動接手、試播都不接手；借走的行程不在了就自己收回（不重新接手）。
         self.bus_lent: dict | None = None
+        #: 上一次借出怎麼結束的（給設定頁與 status 看，例如「控制台異常結束，已收回、頭沒有出力」）
+        self.bus_lend_last: dict | None = None
         self._lend_check_at = 0.0
+        #: 上一次「放到休息姿勢再放鬆」的結果：有沒有在時限內到位、扭力有沒有回讀確認關掉
+        self.last_relax: dict | None = None
+        self._release_reached: bool | None = None
         self._releasing_until: float | None = None
         self._acks: OrderedDict[str, dict] = OrderedDict()
         self._backlog: deque = deque(maxlen=50)
@@ -616,12 +629,15 @@ class Duckd:
                 return {"ok": False, "error": f"匯流排已經借給{self.bus_lent['holder']}（PID {self.bus_lent['pid']}）"}
             was = bool(self.engaged or self.parked or getattr(self.body, "engaged", False))
             if self.bus_lent is None:
-                self.bus_lent = {"holder": str(holder)[:40], "pid": int(pid), "since": round(now, 2), "was_engaged": was}
+                self.bus_lent = {"holder": str(holder)[:40], "pid": int(pid), "since": round(now, 2), "was_engaged": was,
+                                 # 借出期間 duckd 拿不到舵機回讀：這幾項判斷暫停，由借用者（控制台）自己的保護負責
+                                 "paused_checks": list(LEND_PAUSED_CHECKS)}
+                self.last_relax = None
                 log.info("匯流排借給 %s（PID %s）；頭%s", holder, pid, "放到休息姿勢後放鬆" if was else "本來就沒出力")
             started = self.rest(now, f"lend bus to {holder}") if getattr(self.body, "engaged", False) else False
             return {"ok": True, "was_engaged": self.bus_lent["was_engaged"], "resting": started}
 
-    def reclaim_bus(self, now: float, pid: int | None = None) -> dict:
+    def reclaim_bus(self, now: float, pid: int | None = None, how: str = "returned", message: str | None = None) -> dict:
         """收回匯流排。借出前頭有出力（接手或停放）才重新接手；接手失敗照實回原因。"""
         with self.lock:
             info = self.bus_lent
@@ -631,6 +647,8 @@ class Duckd:
                 return {"ok": False, "error": f"匯流排是借給 PID {info['pid']}，不是 {pid}"}
             self.bus_lent = None
             log.info("收回匯流排（借給 %s）", info["holder"])
+            self.bus_lend_last = {"at": round(now, 2), "how": how, "holder": info["holder"], "pid": info["pid"],
+                                  "message": message or f"{info['holder']}結束調校，已還給 duckd"}
             if not info["was_engaged"]:
                 return {"ok": True, "lent": True, "reengaged": False}
             try:
@@ -645,8 +663,11 @@ class Duckd:
             return
         self._lend_check_at = now + 1.0
         if not _pid_alive(self.bus_lent["pid"]):
-            log.warning("借走匯流排的 %s（PID %s）不在了：收回，不重新接手", self.bus_lent["holder"], self.bus_lent["pid"])
+            info = self.bus_lent
+            log.warning("借走匯流排的 %s（PID %s）不在了：收回，不重新接手", info["holder"], info["pid"])
             self.bus_lent = None
+            self.bus_lend_last = {"at": round(now, 2), "how": "holder_died", "holder": info["holder"], "pid": info["pid"],
+                                  "message": f"{info['holder']}異常結束（PID {info['pid']} 不在了）：已收回匯流排，頭沒有出力"}
 
     def engage(self, now: float) -> dict[str, float]:
         """接手身體（開匯流排、頭部出力）。失敗丟 EngageError。"""
@@ -823,6 +844,10 @@ class Duckd:
         try:
             if relax or self.arbiter.estop_reason:
                 self.body.release(relax=True)
+                lr = getattr(self.body, "last_release", None) or {}
+                self.last_relax = {"at": round(now, 2), "reached_rest": self._release_reached if relax else None,
+                                   "torque_off_confirmed": lr.get("torque_off_confirmed"), "error": lr.get("error", "")}
+                self._release_reached = None
                 self.parked_since = None
                 reason = self.hold_watch.get("reason") or ("estop" if self.arbiter.estop_reason else "")
                 self.hold_watch.update(state="relaxed", since=round(now, 2), last_relax_reason=reason)
@@ -1426,6 +1451,7 @@ class Duckd:
                              or all(abs(r.head[n] - self._release_target[n]) < 0.03 for n in HEAD_JOINTS))
                     )
                     if done or now >= self._releasing_until or a.estop_reason:
+                        self._release_reached = bool(done)
                         self._finish_release(now)
                 elif self.player.active:
                     targets, finished = self.player.sample(now)

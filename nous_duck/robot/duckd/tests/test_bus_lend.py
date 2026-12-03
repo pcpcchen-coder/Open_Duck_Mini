@@ -97,3 +97,46 @@ def test_dead_lender_is_reclaimed_without_engaging():
         assert core.bus_lent is None and not body.engaged  # 收回，但沒人看著時不重新出力
     finally:
         stop()
+
+
+def test_lend_reports_paused_checks_and_relax_readback():
+    core, body, path, stop = _rig()
+    try:
+        assert request("engage", path)["ok"]
+        r = request("lend_bus", path, holder="舵機控制台", pid=os.getpid())
+        assert r["ok"] and r["last_relax"]["reached_rest"] is True and r["last_relax"]["torque_off_confirmed"] is True
+        assert "低電壓（舵機匯流排電壓回讀）" in r["paused_checks"] and "舵機過熱（溫度回讀）" in r["paused_checks"]
+        assert request("status", path)["bus_lent"]["paused_checks"] == r["paused_checks"]
+    finally:
+        stop()
+
+
+def test_torque_not_confirmed_off_means_not_lent():
+    core, body, path, stop = _rig()
+    try:
+        assert request("engage", path)["ok"]
+        body.torque_stuck = True
+        r = request("lend_bus", path, holder="舵機控制台", pid=os.getpid())
+        assert r["ok"] is False and "沒有回讀確認頭部扭力已關" in r["error"] and "沒有借出" in r["error"]
+        st = request("status", path)
+        assert st["bus_lent"] is None and body.engaged  # duckd 照舊持有（重新接手）
+        assert st["bus_lend_last"]["how"] == "lend_failed"
+    finally:
+        stop()
+
+
+def test_dead_lender_is_visible_in_status():
+    core, body, path, stop = _rig()
+    try:
+        p = subprocess.Popen(["sleep", "30"])
+        assert request("lend_bus", path, holder="舵機控制台", pid=p.pid)["ok"]
+        p.kill()
+        p.wait()
+        import time
+        end = time.monotonic() + 3
+        while core.bus_lent is not None and time.monotonic() < end:
+            time.sleep(0.05)
+        last = request("status", path)["bus_lend_last"]
+        assert last["how"] == "holder_died" and "異常結束" in last["message"] and "頭沒有出力" in last["message"]
+    finally:
+        stop()

@@ -60,7 +60,7 @@ const card = (page, key) => page.locator(`[id="card-${key}"]`);
     "--console-url", `http://127.0.0.1:${consolePort}`], { DUCKD_SOCKET: sock });
   const av = path.join(robot, "..", "assembly_viewer", "dist");
   fs.writeFileSync(path.join(work, "duck_config.json"), JSON.stringify({ joints_offsets: {} }));
-  run("console", path.join(robot, "servo_console"), ["-m", "servo_console", "--mock", "--html", path.join(av, "duck_console.html"), "--joints", path.join(av, "console_joints.json"),
+  const consoleProc = run("console", path.join(robot, "servo_console"), ["-m", "servo_console", "--mock", "--html", path.join(av, "duck_console.html"), "--joints", path.join(av, "console_joints.json"),
     "--bind", "127.0.0.1", "--port", String(consolePort), "--duckd-socket", sock, "--redirect-port", String(port), "--config", path.join(work, "duck_config.json"),
     "--poses", path.join(work, "poses.json"), "--settings-dir", settingsDir], {});
   run("doa", path.join(robot, "audio"), ["-m", "duck_audio.doa", "--run", "--mock-angle", "30", "--settings-dir", settingsDir, "--port", String(udp)], {});
@@ -487,6 +487,8 @@ const card = (page, key) => page.locator(`[id="card-${key}"]`);
   const lent = (await ctl({ cmd: "status" })).bus_lent;
   ok("duckd 回報匯流排借給舵機控制台", lent && lent.holder === "舵機控制台", lent);
   ok("借出期間 duckd 不能接手（不會互搶）", /借給舵機控制台/.test((await ctl({ cmd: "engage" })).error || ""));
+  ok("控制台分區寫明匯流排借給控制台、哪些判斷暫停", await until(async () => /調校模式：匯流排借給舵機控制台/.test(await page.locator("#console-bus").innerText())
+    && /舵機過熱（溫度回讀）、低電壓（舵機匯流排電壓回讀）/.test(await page.locator("#console-bus").innerText()), 8000), await page.locator("#console-bus").innerText());
   ok("設定頁頂端顯示頭已放鬆（休息）", await until(async () => /^頭：休息$/.test(await headChip()), 8000), await headChip());
   await page.screenshot({ path: path.join(outDir, "settings-desktop-console-tuning.png") });
   await cf.locator("#btn-connect").click();
@@ -494,6 +496,7 @@ const card = (page, key) => page.locator(`[id="card-${key}"]`);
     && !(await ctl({ cmd: "status" })).bus_lent && /^頭：出力中$/.test(await headChip()), 20000), await headChip());
   const cl = fs.readFileSync(path.join(settingsDir, "changes.jsonl"), "utf8").trim().split("\n").slice(-2).map((x) => JSON.parse(x));
   ok("進入／結束調校記進變更紀錄（來源 IP）", cl.map((e) => e.event).join(",") === "console_connect,console_release" && cl[0].from === "127.0.0.1", cl);
+  ok("結束調校後寫回「由 duckd 持有」", await until(async () => /匯流排現在由 duckd 持有/.test(await page.locator("#console-bus").innerText()), 8000));
   // 頂端的緊急停止：捲在控制台分區也按得到
   ok("捲到控制台分區時，頂端的緊急停止還看得到", await page.locator("#estop-all").isVisible());
   await page.click("#estop-all");
@@ -504,6 +507,17 @@ const card = (page, key) => page.locator(`[id="card-${key}"]`);
   await page.screenshot({ path: path.join(outDir, "settings-desktop-estop.png") });
   ok("緊急停止後 duckd 鎖定", (await ctl({ cmd: "engage" })).ok === false);
   await ctl({ cmd: "clear-estop" });
+  // 控制台在調校模式中當掉：duckd 自己收回、不讓頭出力，設定頁與 duckd 狀態都看得到
+  await ctl({ cmd: "engage" });
+  await cf.locator("#btn-connect").click();
+  await until(async () => !!(await ctl({ cmd: "status" })).bus_lent, 20000);
+  consoleProc.kill("SIGKILL");
+  ok("控制台異常結束：duckd 收回、頭沒有出力", await until(async () => { const s = await ctl({ cmd: "status" });
+    return !s.bus_lent && s.bus_lend_last && s.bus_lend_last.how === "holder_died" && s.engaged === false; }, 8000), (await ctl({ cmd: "status" })).bus_lend_last);
+  ok("設定頁寫出「控制台異常結束，已收回、頭沒有出力」", await until(async () => /舵機控制台異常結束（PID \d+ 不在了）：已收回匯流排，頭沒有出力/.test(await page.locator("#console-bus").innerText()), 8000),
+    await page.locator("#console-bus").innerText());
+  await page.locator("#console-bus").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(outDir, "settings-desktop-console-died.png") });
 
   // ---------------------------------------------------------------- 手機寬度
   const phone = await open({ width: 390, height: 844 }, true);
@@ -530,7 +544,7 @@ const card = (page, key) => page.locator(`[id="card-${key}"]`);
   await phone.screenshot({ path: path.join(outDir, "settings-phone-full.png"), fullPage: true });
 
   ok("頁面沒有向外部網路要任何資源", external.length === 0, external);
-  ok("瀏覽器 console 沒有錯誤（被拒絕的請求除外）", consoleErrors.filter((e) => !/400|409|503/.test(e)).length === 0, consoleErrors);
+  ok("瀏覽器 console 沒有錯誤（被拒絕的請求、刻意停掉控制台後的 502 除外）", consoleErrors.filter((e) => !/400|409|502|503/.test(e)).length === 0, consoleErrors);
   await browser.close();
   fs.writeFileSync(path.join(outDir, "result.json"), JSON.stringify({ ok: !failed, checks: results, note: "duckd 是模擬身體、麥克風是模擬裝置（mock）；不是實機" }, null, 1));
 })().catch((e) => { console.error(e); failed = true; }).finally(() => {
