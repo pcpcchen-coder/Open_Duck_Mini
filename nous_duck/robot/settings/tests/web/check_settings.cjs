@@ -509,6 +509,42 @@ const card = (page, key) => page.locator(`[id="card-${key}"]`);
   await page.screenshot({ path: path.join(outDir, "settings-desktop-estop.png") });
   ok("緊急停止後 duckd 鎖定", (await ctl({ cmd: "engage" })).ok === false);
   await ctl({ cmd: "clear-estop" });
+  // 控制台嵌進設定頁的版面（2026-12-03 使用者：「嵌入原本設定網頁後太窄了」）：整頁切換、滿版寬、高度跟著視窗。
+  // 每個寬度都和「直接開控制台」比：3D 檢視、舵機清單、電力圖的寬度差不多，iframe 裡沒有水平捲動，頂端緊急停止按得到
+  for (const [w, hgt, mobile] of [[1440, 900, false], [1280, 800, false], [390, 844, true]]) {
+    const ctx = await browser.newContext({ viewport: { width: w, height: hgt }, deviceScaleFactor: 1, isMobile: mobile, hasTouch: mobile, locale: "zh-TW" });
+    const emb = await ctx.newPage();
+    await emb.goto(base + "/#sec-console");
+    const ef = emb.frameLocator("#console-frame");
+    await ef.locator("#stage-canvas").waitFor({ timeout: 30000 });
+    await emb.waitForTimeout(800);
+    const box = await emb.locator("#console-frame").boundingBox();
+    const inner = await emb.locator("#console-frame").evaluate((f) => {
+      const d = f.contentDocument, r = (sel) => { const e = d.querySelector(sel); if (!e) return null; const b = e.getBoundingClientRect(); return { w: Math.round(b.width), h: Math.round(b.height) }; };
+      return { vw: d.documentElement.clientWidth, sw: d.documentElement.scrollWidth, canvas: r("#stage-canvas"), list: r("#joint-list"), chart: r("#chart-volt") };
+    });
+    const alone = await ctx.newPage();
+    await alone.setViewportSize({ width: inner.vw, height: hgt });
+    await alone.goto(base + "/console/");
+    await alone.locator("#stage-canvas").waitFor({ timeout: 30000 });
+    await alone.waitForTimeout(800);
+    const ref = await alone.evaluate(() => { const r = (sel) => { const e = document.querySelector(sel); if (!e) return null; const b = e.getBoundingClientRect(); return { w: Math.round(b.width), h: Math.round(b.height) }; };
+      return { canvas: r("#stage-canvas"), list: r("#joint-list"), chart: r("#chart-volt") }; });
+    const near = (a, b) => a && b && Math.abs(a.w - b.w) <= 4;
+    ok(`寬 ${w}：控制台拿到幾乎整個視窗寬（iframe ${Math.round(box.width)} px）、高度跟著視窗（${Math.round(box.height)} px）`,
+      box.width >= w - 24 && box.height >= hgt * (mobile ? 0.55 : 0.7), { box, w, hgt });
+    ok(`寬 ${w}：iframe 裡沒有水平捲動`, inner.sw <= inner.vw + 1, inner);
+    ok(`寬 ${w}：3D 檢視、舵機清單、電力圖的寬度和直接開控制台一樣（不跑版）`, near(inner.canvas, ref.canvas) && near(inner.list, ref.list) && near(inner.chart, ref.chart), { inner, ref });
+    ok(`寬 ${w}：設定頁本身沒有水平捲動、頂端緊急停止看得到`, await emb.evaluate((ww) => document.documentElement.scrollWidth <= ww + 1, w) && await emb.locator("#estop-all").isVisible());
+    await emb.screenshot({ path: path.join(outDir, `console-embedded-${w}.png`) });
+    await alone.screenshot({ path: path.join(outDir, `console-alone-${inner.vw}.png`) });
+    await ctx.close();
+  }
+  // 回到設定：設定內容回來
+  await page.locator("#console-back").click();
+  ok("「← 回到設定」：設定內容回來、控制台收起", await page.locator("#main").isVisible() && !(await page.locator("#sec-console").isVisible()));
+  await page.locator("nav a", { hasText: "舵機控制台" }).click();
+
   // 控制台在調校模式中當掉：duckd 自己收回、不讓頭出力，設定頁與 duckd 狀態都看得到
   await ctl({ cmd: "engage" });
   await cf.locator("#btn-connect").click();
@@ -528,6 +564,7 @@ const card = (page, key) => page.locator(`[id="card-${key}"]`);
   ok("手機寬度：打開舵機控制台分區也沒有水平捲動，頂端的緊急停止看得到", await until(async () => (await phone.locator("#console-frame").count()) === 1, 5000)
     && await phone.evaluate(() => document.documentElement.scrollWidth <= 391) && await phone.locator("#estop-all").isVisible());
   await phone.screenshot({ path: path.join(outDir, "settings-phone-console.png") });
+  await phone.locator("#console-back").click();
   await phone.evaluate(() => window.scrollTo(0, 0));
   ok("手機上開關的觸控範圍夠大（≥ 32 px 高）", await phone.evaluate(() => [...document.querySelectorAll(".switch")].every((e) => e.getBoundingClientRect().height >= 32)));
   await phone.screenshot({ path: path.join(outDir, "settings-phone-top.png") });

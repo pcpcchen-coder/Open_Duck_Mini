@@ -302,7 +302,7 @@ function renderSelected(s: ConsoleState): void {
   });
   actions.append(tq, kpSel);
   pane.appendChild(actions);
-  if (!s.connected) pane.appendChild(el("p", "note note-warn", "還沒連線匯流排：按上方「連線匯流排」。"));
+  if (!s.connected) pane.appendChild(el("p", "note note-warn", "還沒連線匯流排：按上方「進入調校模式」（duckd 會先讓出匯流排）。"));
   else if (!j.torque) pane.appendChild(el("p", "muted small", "這顆沒有出力，可以用手轉，畫面會跟著動。要用網頁控制先按「這顆出力」。"));
 }
 
@@ -428,7 +428,7 @@ function renderPower(s: ConsoleState): void {
   const batt = $("#battery");
   batt.replaceChildren();
   if (!p.available || p.battery_v === undefined) {
-    batt.appendChild(el("p", "muted small", "還沒連線匯流排，沒有舵機回報的電壓與電流。按上方「連線匯流排」（只讀取，不會改扭力）。"));
+    batt.appendChild(el("p", "muted small", "還沒連線匯流排，沒有舵機回報的電壓與電流。按上方「進入調校模式」（duckd 先讓出匯流排；控制台只讀取，不會改扭力）。"));
   } else {
     batt.appendChild(el("div", "muted small", "電池電壓（由舵機回報推估）"));
     batt.appendChild(el("div", "big-num", `${p.battery_v.toFixed(1)} V`));
