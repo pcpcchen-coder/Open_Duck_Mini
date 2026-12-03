@@ -61,8 +61,14 @@ class MockBody:
 
     relaxed = False  # 測試用：最後一次 release 有沒有關頭部扭力
 
+    torque_stuck = False  # 測試用：模擬關扭力後回讀還開著
+    last_release: dict | None = None
+
     def release(self, relax: bool = False) -> None:
         self.relaxed = relax
+        if self.engaged:
+            self.last_release = {"relax": relax, "torque_off_confirmed": (not self.torque_stuck) if relax else None,
+                                 "error": "回讀頭部扭力還開著（模擬）" if relax and self.torque_stuck else "", "mock": True}
         self.engaged = False
         self.legs_engaged = False  # 腿的扭力不關（實機也一樣），只是 duckd 不再送目標
 

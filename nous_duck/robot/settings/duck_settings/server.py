@@ -42,6 +42,7 @@ from pathlib import Path
 
 from . import __version__, schema, status
 from . import moves as mv
+from .console_proxy import LOGGED_ACTIONS, ConsoleProxy
 from .eyes_preview import ExpressionPreviews
 from .store import SaveError, Store
 
@@ -85,7 +86,7 @@ def same_origin(origin: str, host_header: str) -> bool:
 
 class SettingsApp:
     def __init__(self, store: Store, *, token: str | None = None, html: bytes | None = None, service_runner=None,
-                 duckd_sockets=None, allow_hosts: tuple[str, ...] = (), display_name: str | None = None):
+                 duckd_sockets=None, allow_hosts: tuple[str, ...] = (), display_name: str | None = None, console: ConsoleProxy | None = None):
         self.store = store
         self.moves = mv.MovesStore(store.directory)
         self.token = token
@@ -96,6 +97,7 @@ class SettingsApp:
         self.duckd_sockets = duckd_sockets
         self.allow_hosts = allow_hosts
         self.display_name = display_name
+        self.console = console if console is not None else ConsoleProxy(None)
         self._status_lock = threading.Lock()
         self._status: tuple[float, dict, dict, dict] | None = None
 
@@ -234,6 +236,34 @@ class SettingsApp:
         keep = ("play_id", "source", "engaged_temporarily", "duration_s", "clamped", "clamp_detail", "slowed_steps")
         return {k: reply.get(k) for k in keep}
 
+    def estop_all(self, client: str = "") -> dict:
+        """設定頁頂端的「緊急停止」：控制台連著匯流排就叫它停（關全部扭力），duckd 一定叫。各自的結果照實回報。
+
+        控制台沒連著匯流排時不叫它：它會自己開序列埠去關扭力，而那時匯流排是 duckd 的，兩邊同時寫會互搶。"""
+        out: dict = {"console": None, "duckd": None}
+        st = self.console.call("state") if self.console.enabled else None
+        if not self.console.enabled:
+            out["console"] = {"ok": None, "sent": False, "message": "這個設定頁沒有整合舵機控制台：沒有送到"}
+        elif st is None:
+            out["console"] = {"ok": None, "sent": False, "message": "控制台沒在跑：沒有送到"}
+        elif not st.get("connected"):
+            out["console"] = {"ok": None, "sent": False, "message": "控制台沒連著匯流排，不用停（沒有送）"}
+        else:
+            r = self.console.call("estop", {})
+            out["console"] = {"ok": bool(r and r.get("ok")), "message": "控制台已緊急停止（全部扭力關）" if r and r.get("ok")
+                              else f"控制台沒有停：{(r or {}).get('error', '連不上')}"}
+        r = status.duckd_request({"cmd": "estop"}, self.duckd_sockets)
+        out["duckd"] = ({"ok": None, "sent": False, "message": "duckd 沒在跑：沒有送到"} if r is None else
+                        {"ok": bool(r.get("ok")), "message": "duckd 已緊急停止（頭部放鬆、鎖定，不再接手）" if r.get("ok")
+                         else f"duckd 沒有停：{r.get('error', '沒有說明原因')}"})
+        out["stopped_any"] = any(v and v.get("ok") for v in out.values() if isinstance(v, dict))
+        out["reached_any"] = any(v and v.get("sent", True) for v in out.values() if isinstance(v, dict))
+        out["failed_any"] = any(v and v.get("ok") is False for v in out.values() if isinstance(v, dict))
+        out["clear_hint"] = "解除：控制台在「舵機控制台」分區按「解除緊急停止」；duckd 要在鴨子本機執行 duckd-ctl clear-estop"
+        self._log_try("estop_all", client, None, "stopped" if out["stopped_any"] and not out["failed_any"] else "failed",
+                      "；".join(v["message"] for v in out.values() if isinstance(v, dict) and v.get("message"))[:200])
+        return out
+
     def try_move_status(self) -> dict:
         reply = status.duckd_request({"cmd": "status"}, self.duckd_sockets)
         if reply is None:
@@ -256,6 +286,8 @@ class SettingsApp:
             return self._preview(body.get("name"))
         elif action in ("moves_save", "moves_delete", "moves_enable", "moves_restore_previous"):
             return self._moves_command(action, body, client)
+        elif action == "estop_all":
+            return self.estop_all(client)
         elif action == "try_move":
             return self._try_move(body, client)
         elif action == "rest_head":
@@ -353,7 +385,8 @@ def make_handler(app: SettingsApp):
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("X-Frame-Options", "DENY")
+            if "X-Frame-Options" not in (extra or {}):  # 預設不給別的頁面嵌；只有控制台頁面給同源嵌
+                self.send_header("X-Frame-Options", "DENY")
             self.send_header("Referrer-Policy", "no-referrer")
             for k, v in (extra or {}).items():
                 self.send_header(k, v)
@@ -383,7 +416,7 @@ def make_handler(app: SettingsApp):
             elif path in ("/", "/index.html"):
                 if not self._gate(api=False):
                     return
-                csp = {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'"}
+                csp = {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'"}
                 if "gzip" in self.headers.get("Accept-Encoding", ""):
                     self._send(HTTPStatus.OK, app.html_gz, "text/html; charset=utf-8", {"Content-Encoding": "gzip", **csp})
                 else:
@@ -394,14 +427,65 @@ def make_handler(app: SettingsApp):
             elif path == "/api/expressions":
                 if self._gate(api=True):
                     self._json(HTTPStatus.OK, {"ok": True, **app.previews.get()})
+            elif path == "/console":
+                self._send(HTTPStatus.MOVED_PERMANENTLY, b"", "text/plain", {"Location": "/console/"})
+            elif path in ("/console/", "/console/index.html", "/console/api/state", "/console/api/history"):
+                if not self._gate(api=False):  # token 由控制台自己檢查（它的 --require-token）
+                    return
+                self._proxy("GET", path[len("/console"):] if path != "/console/index.html" else "/", None)
             elif path == "/api/try_move_status":
                 if self._gate(api=True):
                     self._json(HTTPStatus.OK, {"ok": True, **app.try_move_status()})
             else:
                 self._json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "找不到"})
 
+        def _proxy(self, method: str, sub: str, body: bytes | None, before_send=None) -> None:
+            st, raw, hdrs = app.console.forward(method, sub, body, {
+                "X-Duck-Token": self.headers.get("X-Duck-Token"), "Content-Type": self.headers.get("Content-Type"),
+                "Accept-Encoding": self.headers.get("Accept-Encoding") if sub == "/" else None})
+            if before_send:
+                before_send(st, raw)
+            ctype = hdrs.pop("Content-Type", "application/octet-stream")
+            if sub == "/":
+                hdrs["X-Frame-Options"] = "SAMEORIGIN"  # 設定頁用同源 iframe 嵌進來
+            self._send(st, raw, ctype, hdrs)
+
+        def _console_post(self, path: str) -> None:
+            """轉給控制台的指令：區網、Host、同源；JSON；要帶 X-Duck-Token 標頭（控制台頁面本來就會帶，跨站送不出這個標頭）。"""
+            if not self._gate(api=False):
+                return
+            origin = self.headers.get("Origin")
+            if origin is not None and not same_origin(origin, self.headers.get("Host", "")):
+                self._json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "不接受別的網頁送來的請求"})
+                return
+            if self.headers.get("X-Duck-Token") is None or "application/json" not in self.headers.get("Content-Type", ""):
+                self._json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "只接受控制台頁面自己送出的請求"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = -1
+            if length < 0 or length > MAX_BODY:
+                self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"ok": False, "error": "內容太大"})
+                return
+            body = self.rfile.read(length)
+            action = path[len("/console/api/"):]
+            def log_it(st, raw):
+                if action not in LOGGED_ACTIONS:
+                    return
+                try:
+                    why = json.loads(raw).get("error", "") if st != 200 else ""
+                except ValueError:
+                    why = ""
+                app._log_try("console_" + action, self.client_address[0], None, "ok" if st == 200 else "failed", str(why)[:200])
+
+            self._proxy("POST", "/api/" + action, body, log_it)
+
         def do_POST(self):  # noqa: N802
             path = self.path.split("?", 1)[0]
+            if path.startswith("/console/api/"):
+                self._console_post(path)
+                return
             if not path.startswith("/api/"):
                 self._json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "找不到"})
                 return
@@ -444,7 +528,7 @@ def make_handler(app: SettingsApp):
                 log.exception("%s 失敗", action)
                 self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": f"伺服器錯誤：{exc}"})
                 return
-            if action not in ("preview_expression", "try_move", "try_move_stop", "eyes_reinit"):
+            if action not in ("preview_expression", "try_move", "try_move_stop", "eyes_reinit", "estop_all"):
                 log.info("%s：改了 %s", action, sorted(result.get("changed", {})))
             self._json(HTTPStatus.OK, {"ok": True, **result})
 

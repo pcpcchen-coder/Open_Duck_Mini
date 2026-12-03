@@ -88,9 +88,11 @@ function toast(message: string): void {
 
 async function send(action: string, body: Record<string, unknown> = {}): Promise<Record<string, unknown> | null> {
   try {
-    const res = await request<Record<string, unknown>>(`/api/${action}`, body);
+    // 相對路徑：直接開 8080 是 /api/…；整合進設定頁時（/console/）是 /console/api/…，由設定頁轉發
+    const res = await request<Record<string, unknown>>(`api/${action}`, body);
     const notes = res.notes as string[] | undefined;
     if (notes?.length) toast(notes.join("；"));
+    else if (typeof res.handoff === "string" && res.handoff) toast(res.handoff);
     void poll();
     return res;
   } catch (err) {
@@ -545,7 +547,7 @@ async function pollHistory(): Promise<void> {
   if ($('[data-pane="power"]').hidden || Date.now() - historyAt < 2000) return;
   historyAt = Date.now();
   try {
-    const res = await request<{ samples: HistorySample[] }>("/api/history");
+    const res = await request<{ samples: HistorySample[] }>("api/history");
     powerHistory = res.samples;
     if (state) drawPowerCharts(state);
   } catch {
@@ -585,12 +587,23 @@ function renderLog(s: ConsoleState): void {
 // ---------------------------------------------------------------- 上方列
 function renderTop(s: ConsoleState): void {
   const chip = $("#conn-chip");
-  chip.textContent = s.connected ? "已連線匯流排" : "未連線（不碰硬體）";
+  const h = s.handoff;
+  chip.textContent = s.connected ? (h?.enabled ? "調校模式：控制台持有匯流排（duckd 已讓出）" : "已連線匯流排")
+    : h?.enabled ? "平常模式：匯流排由 duckd 持有（控制台不碰硬體）" : "未連線（不碰硬體）";
   chip.className = "chip " + (s.connected ? "ok" : "warn");
+  chip.title = h?.last?.message ?? "";
   $("#mode-chip").hidden = !s.mock;
   $("#auth-chip").hidden = s.auth;
   const btn = $<HTMLButtonElement>("#btn-connect");
-  btn.textContent = s.connected ? "釋放硬體" : "連線匯流排";
+  btn.textContent = s.connected ? (h?.enabled ? "結束調校（釋放、還給 duckd）" : "釋放硬體")
+    : h?.enabled ? "進入調校模式（請 duckd 讓出匯流排）" : "連線匯流排";
+  btn.title = h?.enabled ? "進入：duckd 先把頭放到休息姿勢並放鬆、放開匯流排，控制台才連線。結束：控制台放開（不改扭力），再還給 duckd" : "";
+  const hn = document.getElementById("handoff-note");
+  if (hn) {
+    hn.hidden = !(h?.enabled && h.last?.message && h.last.step);
+    hn.textContent = h?.last ? (h.last.ok === false ? "交接失敗：" : "交接：") + h.last.message : "";
+    hn.className = "note " + (h?.last?.ok === false ? "note-warn" : "muted");
+  }
   for (const id of ["#btn-torque-on", "#btn-torque-off", "#btn-hold", "#kp-all"]) $<HTMLButtonElement>(id).disabled = !s.connected;
   $<HTMLButtonElement>("#btn-torque-on").disabled = !s.connected || !!s.estop;
   const speed = $<HTMLSelectElement>("#speed");
@@ -638,7 +651,7 @@ async function poll(): Promise<void> {
   if (polling) return;
   polling = true;
   try {
-    state = await request<ConsoleState>("/api/state");
+    state = await request<ConsoleState>("api/state");
     failCount = 0;
     render(state);
     void pollHistory();

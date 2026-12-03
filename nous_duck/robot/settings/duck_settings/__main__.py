@@ -14,6 +14,7 @@ import threading
 from pathlib import Path
 
 from .reader import default_dir
+from .console_proxy import ConsoleProxy
 from .server import SettingsApp, serve
 from .store import Store
 
@@ -40,6 +41,8 @@ def main() -> int:
     p.add_argument("--token-file", type=Path, default=TOKEN_FILE)
     p.add_argument("--allow-host", action="append", default=[], help="額外允許的 Host 名稱（預設只收 IP、localhost、*.local、本機名稱）")
     p.add_argument("--display-name", default=None, help="頁面上方顯示的名稱（預設是這台機器的主機名稱）")
+    p.add_argument("--console-url", default="http://127.0.0.1:8080",
+                   help="整合進來的舵機控制台（本機）。設成空字串就不整合")
     p.add_argument("--log-level", default="INFO")
     args = p.parse_args()
     logging.basicConfig(level=args.log_level, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -50,7 +53,8 @@ def main() -> int:
     for problem in view.problems:
         logging.warning("設定檔有問題：%s", problem)
     token = load_token(args.token_file) if args.require_token else None
-    app = SettingsApp(store, token=token, allow_hosts=tuple(h.lower() for h in args.allow_host), display_name=args.display_name)
+    app = SettingsApp(store, token=token, allow_hosts=tuple(h.lower() for h in args.allow_host), display_name=args.display_name,
+                      console=ConsoleProxy(args.console_url or None))
     httpd = serve(app, args.bind, args.port)
     signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=httpd.shutdown, daemon=True).start())
     logging.info("鴨子設定頁：http://%s:%d/（資料夾 %s；%s）", args.bind, args.port, store.directory,

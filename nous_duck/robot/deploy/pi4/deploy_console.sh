@@ -10,8 +10,16 @@
 #
 # 預設**不需要 token**（家裡區網使用）：同一個網路裡任何人都能操作。要開：CONSOLE_REQUIRE_TOKEN=1 bash deploy_console.sh
 #
-# 服務開機自動啟動，但**啟動時不碰硬體**：要在頁面上按「連線匯流排」才會打開序列埠、I2C、GPIO。
-# 要跑上游的腳本（例如走路）前，先在頁面按「釋放硬體」，或 sudo systemctl stop duck-console。
+# 服務開機自動啟動，但**啟動時不碰硬體**：要在頁面上按「進入調校模式」才會打開序列埠、I2C、GPIO。
+# 要跑上游的腳本（例如走路）前，先在頁面按「結束調校」，或 sudo systemctl stop duck-console。
+#
+# 2026-12-03 起整合進鴨子設定頁（ADR-0019 補充）：
+# - 使用者只開設定頁 http://duck-pi4.local:8081/ 的「舵機控制台」分區（設定頁轉發到本機的 8080）。
+#   從區網打開 8080 會導過去（--redirect-port）；本機照舊拿到頁面。
+# - 匯流排交接：控制台「進入調校模式」先經 /run/duckd/duckd.sock 請 duckd 讓出（頭放到休息姿勢、放鬆），
+#   「結束調校」放開後還給它。連不上 duckd、或 duckd 是還不會讓出的舊版，控制台就**不連線**。
+#   要在 duckd 停掉時用控制台：在 Pi 上手動加 --no-duckd-handoff 啟動（不是服務的預設）。
+# - 部署順序：deploy_settings.sh --start → deploy_duckd.sh（含 lend_bus）並啟動 duckd → 這支。
 set -euo pipefail
 
 UNINSTALL=0
@@ -21,6 +29,7 @@ if [ "${1:-}" = "--uninstall" ]; then
 fi
 HOST="${1:-duck-pi4}"
 PORT="${CONSOLE_PORT:-8080}"
+SETTINGS_PORT="${SETTINGS_PORT:-8081}"
 AUTH_ARG=""
 [ "${CONSOLE_REQUIRE_TOKEN:-0}" = 1 ] && AUTH_ARG=" --require-token"
 REPO="$(cd "$(dirname "$0")/../../../.." && pwd)"
@@ -69,7 +78,7 @@ Wants=network-online.target
 [Service]
 User=$PI_USER
 WorkingDirectory=$PI_HOME/duck/console
-ExecStart=$PI_HOME/duck/runtime-venv/bin/python -m servo_console --html duck_console.html --joints console_joints.json --port $PORT$AUTH_ARG
+ExecStart=$PI_HOME/duck/runtime-venv/bin/python -m servo_console --html duck_console.html --joints console_joints.json --port $PORT --redirect-port $SETTINGS_PORT$AUTH_ARG
 Restart=on-failure
 RestartSec=3
 # 結束時只釋放硬體，不改扭力狀態（避免懸空時摔下來）
@@ -94,6 +103,6 @@ if [ -n "$AUTH_ARG" ]; then
   echo "部署完成。用瀏覽器開（網址含 token，不要貼到公開的地方）："
   echo "  http://$WEB_HOST:$PORT/#t=$TOKEN"
 else
-  echo "部署完成（不需要 token：同一個網路裡任何人都能操作）。用瀏覽器開："
-  echo "  http://$WEB_HOST:$PORT/"
+  echo "部署完成（不需要 token：同一個網路裡任何人都能操作）。用瀏覽器開設定頁的「舵機控制台」分區："
+  echo "  http://$WEB_HOST:$SETTINGS_PORT/#sec-console   （舊網址 http://$WEB_HOST:$PORT/ 會導過來）"
 fi

@@ -54,6 +54,13 @@ def main() -> None:
     p.add_argument("--assets", type=Path, default=HOME / "duck" / "Open_Duck_Mini_Runtime" / "mini_bdx_runtime" / "assets")
     p.add_argument("--mock", action="store_true", help="模擬匯流排與感測器（不碰硬體）")
     p.add_argument("--connect", action="store_true", help="啟動後直接連線（預設不碰硬體，等頁面按「連線」）")
+    p.add_argument("--duckd-socket", type=Path, default=None,
+                   help="duckd 的本機控制介面（預設 /run/duckd/duckd.sock）：連線前請 duckd 讓出匯流排、釋放後還給它（調校模式）。"
+                        "--mock 時沒給就不交接")
+    p.add_argument("--no-duckd-handoff", action="store_true",
+                   help="duckd 沒在跑時照舊直接連線（只在鴨子本機、確定 duckd 停著時用）。預設：連不上 duckd 就不連線")
+    p.add_argument("--redirect-port", type=int, default=None,
+                   help="從區網打開 / 時導到這個埠的設定頁（整合後的網址）；本機照舊給頁面（設定頁轉發用）")
     p.add_argument("--settings-dir", type=Path, default=HOME / "duck" / "settings",
                    help="鴨子設定的資料夾：讀「舵機」區的腿部上下限（只能收緊）。讀不到就照原本的範圍")
     args = p.parse_args()
@@ -71,6 +78,13 @@ def main() -> None:
         devices = [args.serial, "/dev/i2c-1", "/dev/gpiochip0", "/dev/gpiochip4"]
         port_users = lambda: scan_port_users(devices)  # noqa: E731
 
+    from .handoff import DEFAULT_SOCKET, DuckdHandoff, NoHandoff  # noqa: PLC0415
+
+    # 模擬匯流排：有給 --duckd-socket 才交接（測試用假的 duckd）；實機：一定交接，除非 --no-duckd-handoff
+    if args.mock and args.duckd_socket is None:
+        handoff = NoHandoff()
+    else:
+        handoff = DuckdHandoff(args.duckd_socket or DEFAULT_SOCKET, required=not args.no_duckd_handoff)
     controller = Controller(joints, bus_factory, args.config, args.poses, port_users=port_users, mock=args.mock)
     app = ConsoleApp(
         controller,
@@ -78,9 +92,11 @@ def main() -> None:
         SoundPlayer(args.assets, mock=args.mock),
         load_token(args.token_file) if args.require_token else None,
         read_html(args.html),
+        handoff=handoff,
+        redirect_port=args.redirect_port,
     )
     if args.connect:
-        app.command("connect", {})
+        app.command("connect", {})  # 一樣先請 duckd 讓出
     app.start()
     httpd = serve(app, args.bind, args.port)
     auth = f"token 在 {args.token_file}" if args.require_token else "不需要 token"
@@ -97,9 +113,8 @@ def main() -> None:
         pass
     finally:
         app.stop()
-        # 結束時不改扭力狀態（避免懸空時摔下來），只釋放硬體
-        controller.release()
-        app.sensors.close()
+        # 結束時不改扭力狀態（避免懸空時摔下來），只釋放硬體，再還給 duckd
+        app.release()
 
 
 def apply_duck_settings(joints, settings_dir: Path):

@@ -108,6 +108,7 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 - 服務啟動時**不碰硬體**。`engage` 才會開匯流排、讀頭部 4 顆的位置、把沒出力的開扭力（先寫目前位置，不跳）。
 - `engage` 前會檢查 `/dev/ttyACM0` 有沒有被別的程式開著（舵機控制台、上游腳本）。有就拒絕並說是誰；**不會搶**。要先在控制台頁面按「釋放硬體」。
 - `release`（或對話結束後的自動放開、試播結束）：頭以限速回到接手時的位置，然後**停放**：扭力保持、匯流排不放，duckd 繼續讀電壓與溫度；10 分鐘沒對話、低電壓、過熱就慢慢放到休息姿勢再關扭力。`duckd-ctl rest`、`systemctl stop duckd`、Pi 關機都會先放到休息姿勢再關扭力。緊急停止一律立刻放鬆。詳見 ADR-0014 補充 §G；休息姿勢（`--rest-pose`）還要在實機找。
+- `lend_bus {holder, pid}`／`reclaim_bus`（本機控制介面，給舵機控制台的「進入／結束調校模式」用，ADR-0019 §2.9，2026-12-03）：借出時頭放到休息姿勢、關扭力、放開匯流排；借出期間 engage、對話時自動接手、試播都不接手（`auto_engage` 顯示 blocked 與原因，不算失敗）。收回時借出前頭有出力才重新接手。借出要等頭在時限內到休息姿勢、扭力回讀確認關掉才算成功，否則不借出、照舊持有。借出期間舵機過熱、低電壓、讀不到三項判斷暫停（拿不到回讀），寫在 `bus_lent.paused_checks`。借走的行程不在了，duckd 自己收回但不重新出力，`bus_lend_last` 寫明。`status` 多 `bus_lent`、`bus_lend_last`。腿的扭力不改。驗證：`tests/test_bus_lend.py`（MockBody）。
 - 頭部角速度與活動範圍從[鴨子設定](../settings/README.md)讀（服務帶 `--settings-dir ~/duck/settings`；預設 30°/s、±15°，是 2026-11-25 無人看顧時的規定）。在設定頁改（`http://duck-pi4.local:8081/`，可調 5～60°/s、±5～45°；Pi 上現在是 ±45°），改完要重啟 duckd。設定讀不到（還沒跑 `deploy_settings.sh`、檔案壞掉）時 duckd 自己退回 30°/s、±15°。命令列的 `--head-speed-deg`、`--head-window-deg` 有給時以命令列為準。
 - 其他可以在設定頁即時改的：聽聲轉頭、具名動作、對話時的頭部小動作、說話點頭的開關；停穩等待、回正時間、死區、信心下限；對話小動作幅度；各 presence 狀態的表情。功能被關掉時，對應的指令回 `unsupported`（`detail` 是 `… disabled in duck settings`）。
 - 本機控制多一個 `express`（設定頁的「在鴨子上預覽」用）：顯示指定表情最多 10 秒。只在眼睛渲染有開時可用。

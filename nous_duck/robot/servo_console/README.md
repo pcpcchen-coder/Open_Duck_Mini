@@ -110,3 +110,13 @@ cd nous_duck/robot/servo_console && python3 -m servo_console --mock --bind 127.0
 ## 鴨子設定頁的腿部上下限（2026-12-01）
 
 啟動時讀鴨子設定（`--settings-dir`，預設 `~/duck/settings`）「舵機」區的腿部上下限（`legs.limit.*`），和原本的範圍（robot.xml 往內縮 2°）取交集，**只能收緊**。範圍不包含站姿、或最小 ≥ 最大的那一軸不採用，原因回報給設定頁。讀不到設定就照原本的範圍。實際在用的值寫到 `~/duck/settings/applied/duck-console.json`，設定頁據此顯示「已生效」。改了要重啟 `duck-console`。頭部的範圍不受設定頁影響（設定頁的頭部上下限只給 duckd）。見 ADR-0019 補充（2026-12-01）。
+
+## 和 duckd 交接匯流排、整合進設定頁（2026-12-03）
+
+見 [ADR-0019 §2.9](../../docs/adr/ADR-0019-duck-settings-page.md)。
+
+- 使用者開鴨子設定頁 `http://duck-pi4.local:8081/` 的「舵機控制台」分區（設定頁轉發到本機 8080）。從區網打開 8080 會導過去（`--redirect-port`），本機照舊拿到頁面。
+- 「連線」改叫**進入調校模式**：先經 `/run/duckd/duckd.sock` 送 `lend_bus`，duckd 把頭放到休息姿勢、放鬆並放開匯流排，回報後控制台才連線。「釋放」改叫**結束調校**：放開（不改扭力）後送 `reclaim_bus`。程式在 [`servo_console/handoff.py`](servo_console/handoff.py)。
+- 連不上 duckd、duckd 是舊版、或讓不出來：**不連線**，原因照實寫在頁面上方。要在 duckd 停掉時用控制台，在 Pi 上手動加 `--no-duckd-handoff` 啟動（不是服務的預設）。
+- `--mock` 沒給 `--duckd-socket` 時不交接（開發用）。
+- 驗證層級：單元測試（假的 duckd）、端到端與無頭瀏覽器（模擬匯流排＋模擬身體的 duckd）。**還沒有實機。**

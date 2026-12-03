@@ -237,16 +237,27 @@ class HeadBody:
         self.legs_engaged = False
         if not self.engaged:
             return
+        self.last_release = {"relax": relax, "torque_off_confirmed": None, "error": ""}
         try:
             if relax and not self.controller.estop_reason:
                 # 休息：duckd 已經把頭慢慢放到休息姿勢，這裡關掉頭部 4 顆的扭力（ADR-0014 §G）
                 self.controller.set_torque(list(HEAD_JOINTS), False)
+                # 回讀確認真的關了（舵機控制台要接手匯流排前，duckd 要確定頭沒有出力）
+                try:
+                    ids = [HEAD_SERVO_IDS[n] for n in HEAD_JOINTS]
+                    on = self.controller.bus.read_status(ids)["torque"]
+                    self.last_release["torque_off_confirmed"] = not any(on)
+                    if any(on):
+                        self.last_release["error"] = "回讀頭部扭力還開著：" + "、".join(str(i) for i, x in zip(ids, on) if x)
+                except Exception as exc:  # noqa: BLE001
+                    self.last_release.update(torque_off_confirmed=False, error=f"讀不到頭部扭力狀態：{exc}")
             elif self.restore_torque and self.torque_before and not self.controller.estop_reason:
                 off = [n for n, on in self.torque_before.items() if not on]
                 if off:
                     self.controller.set_torque(off, False)
-        except CommandError:
-            pass
+        except CommandError as exc:
+            if relax:
+                self.last_release.update(torque_off_confirmed=False, error=f"關頭部扭力失敗：{exc}")
         finally:
             self.controller.release()
             self.engaged = False
