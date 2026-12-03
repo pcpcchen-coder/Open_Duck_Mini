@@ -152,4 +152,6 @@ export interface ConsoleState {
   pi: PiState;
   power: PowerSummary;
   sounds: string[];
+  /** 和 duckd 交接匯流排（調校模式，2026-12-03）。舊版伺服器沒有這一塊 */
+  handoff?: { enabled: boolean; required?: boolean; lent: boolean; last?: { step: string | null; ok: boolean | null; message: string } };
 }

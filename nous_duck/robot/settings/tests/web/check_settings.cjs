@@ -6,6 +6,8 @@
 //   1. 設定頁伺服器（真的）
 //   2. 聲源方位服務，用模擬麥克風（`--mock-angle`，訊息帶 mock: true）
 //   3. duckd，用模擬身體（`--body mock`），不連 hub、不碰硬體
+//   5. 舵機控制台（真的 servo_console，`--mock` 模擬匯流排），經設定頁的 /console/ 轉發；交接對象是上面模擬身體的 duckd。
+//      要先建好 assembly_viewer/dist/duck_console.html（npm run build:console）
 //   4. 第二個設定頁＋假的 duckd 本機控制介面（`tests/fake_duckd_moves.py`，mock），測「語音動作」區與試播：
 //      真的 duckd 還沒有試播與回報上限（A 線批次二），所以照 A 線定的格式用假的
 // 驗證層級：無頭瀏覽器＋模擬服務。不是實機。
@@ -53,7 +55,14 @@ const card = (page, key) => page.locator(`[id="card-${key}"]`);
   const port = await freePort();
   const udp = 20000 + Math.floor(Math.random() * 20000);
   const base = `http://127.0.0.1:${port}`;
-  run("settings", path.join(robot, "settings"), ["-m", "duck_settings", "--dir", settingsDir, "--bind", "127.0.0.1", "--port", String(port), "--display-name", "duck-sim（模擬）"], { DUCKD_SOCKET: sock });
+  const consolePort = await freePort();
+  run("settings", path.join(robot, "settings"), ["-m", "duck_settings", "--dir", settingsDir, "--bind", "127.0.0.1", "--port", String(port), "--display-name", "duck-sim（模擬）",
+    "--console-url", `http://127.0.0.1:${consolePort}`], { DUCKD_SOCKET: sock });
+  const av = path.join(robot, "..", "assembly_viewer", "dist");
+  fs.writeFileSync(path.join(work, "duck_config.json"), JSON.stringify({ joints_offsets: {} }));
+  run("console", path.join(robot, "servo_console"), ["-m", "servo_console", "--mock", "--html", path.join(av, "duck_console.html"), "--joints", path.join(av, "console_joints.json"),
+    "--bind", "127.0.0.1", "--port", String(consolePort), "--duckd-socket", sock, "--redirect-port", String(port), "--config", path.join(work, "duck_config.json"),
+    "--poses", path.join(work, "poses.json"), "--settings-dir", settingsDir], {});
   run("doa", path.join(robot, "audio"), ["-m", "duck_audio.doa", "--run", "--mock-angle", "30", "--settings-dir", settingsDir, "--port", String(udp)], {});
   run("duckd", path.join(robot, "duckd"), ["-m", "duckd", "--body", "mock", "--settings-dir", settingsDir, "--ctl-socket", sock, "--percept-port", String(udp),
     "--url", "ws://127.0.0.1:9/duck-link", "--eyes-panel", path.join(work, "eyes.png"), "--eyes-fps", "2"], {});
@@ -82,7 +91,7 @@ const card = (page, key) => page.locator(`[id="card-${key}"]`);
 
   // ---------------------------------------------------------------- 桌面
   const page = await open({ width: 1280, height: 900 });
-  ok("八個分區加系統狀態都在", (await page.locator("nav a").allInnerTexts()).join("|") === "功能開關|語音與聲音|聽聲轉頭門檻|舵機|頭部動作|眼睛|隱私|機體量測值|語音動作|系統狀態");
+  ok("八個分區加系統狀態都在", (await page.locator("nav a").allInnerTexts()).join("|") === "功能開關|語音與聲音|聽聲轉頭門檻|舵機|頭部動作|眼睛|隱私|機體量測值|語音動作|系統狀態|舵機控制台");
   ok("「舵機」區有頭 4 軸與腿 10 軸的上下限（28 項）、速度、範圍、休息姿勢與按鈕",
     (await page.locator('#sec-servos [id^="card-head.limit."]').count()) === 8 && (await page.locator('#sec-servos [id^="card-legs.limit."]').count()) === 20
     && (await page.locator("#sec-servos #card-head\\.speed_deg_s").count()) === 1 && (await page.locator("#sec-servos #card-head\\.rest\\.neck_pitch_deg").count()) === 1
@@ -464,9 +473,46 @@ const card = (page, key) => page.locator(`[id="card-${key}"]`);
   await mphone.close();
   await mp.close();
 
+  // ---------------------------------------------------------------- 舵機控制台整合（真的 servo_console＋模擬匯流排；duckd 是模擬身體）
+  ok("控制台服務起來了（模擬匯流排）", await until(async () => (await fetch(`http://127.0.0.1:${consolePort}/healthz`)).ok, 15000), fs.readFileSync(path.join(work, "console.log"), "utf8").slice(-400));
+  ok("控制台本機打開 / 照舊拿到頁面（設定頁轉發用）", /舵機控制台/.test(await (await fetch(`http://127.0.0.1:${consolePort}/`, { headers: { "Accept-Encoding": "identity" } })).text()));
+  await ctl({ cmd: "clear-estop" });
+  ok("交接前先讓模擬的 duckd 接手頭部", (await ctl({ cmd: "engage" })).ok);
+  await page.locator("nav a", { hasText: "舵機控制台" }).click();
+  const cf = page.frameLocator("#console-frame");
+  ok("點「舵機控制台」：在設定頁裡打開控制台（同源轉發）", await until(async () => /平常模式：匯流排由 duckd 持有/.test(await cf.locator("#conn-chip").innerText()), 15000));
+  ok("控制台的按鈕寫明是「進入調校模式」", /進入調校模式（請 duckd 讓出匯流排）/.test(await cf.locator("#btn-connect").innerText()));
+  await cf.locator("#btn-connect").click();
+  ok("進入調校模式：duckd 讓出、控制台連上", await until(async () => /調校模式：控制台持有匯流排/.test(await cf.locator("#conn-chip").innerText()), 20000), await cf.locator("#conn-chip").innerText());
+  const lent = (await ctl({ cmd: "status" })).bus_lent;
+  ok("duckd 回報匯流排借給舵機控制台", lent && lent.holder === "舵機控制台", lent);
+  ok("借出期間 duckd 不能接手（不會互搶）", /借給舵機控制台/.test((await ctl({ cmd: "engage" })).error || ""));
+  ok("設定頁頂端顯示頭已放鬆（休息）", await until(async () => /^頭：休息$/.test(await headChip()), 8000), await headChip());
+  await page.screenshot({ path: path.join(outDir, "settings-desktop-console-tuning.png") });
+  await cf.locator("#btn-connect").click();
+  ok("結束調校：控制台放開、還給 duckd，頭重新出力", await until(async () => /平常模式/.test(await cf.locator("#conn-chip").innerText())
+    && !(await ctl({ cmd: "status" })).bus_lent && /^頭：出力中$/.test(await headChip()), 20000), await headChip());
+  const cl = fs.readFileSync(path.join(settingsDir, "changes.jsonl"), "utf8").trim().split("\n").slice(-2).map((x) => JSON.parse(x));
+  ok("進入／結束調校記進變更紀錄（來源 IP）", cl.map((e) => e.event).join(",") === "console_connect,console_release" && cl[0].from === "127.0.0.1", cl);
+  // 頂端的緊急停止：捲在控制台分區也按得到
+  ok("捲到控制台分區時，頂端的緊急停止還看得到", await page.locator("#estop-all").isVisible());
+  await page.click("#estop-all");
+  ok("按緊急停止：duckd 停下、控制台沒連著就不去搶匯流排，結果照實寫", await until(async () => {
+    const s = await page.locator("#estop-result").innerText();
+    return /duckd 已緊急停止/.test(s) && /控制台沒連著匯流排，不用停/.test(s) && /duckd-ctl clear-estop/.test(s);
+  }, 8000));
+  await page.screenshot({ path: path.join(outDir, "settings-desktop-estop.png") });
+  ok("緊急停止後 duckd 鎖定", (await ctl({ cmd: "engage" })).ok === false);
+  await ctl({ cmd: "clear-estop" });
+
   // ---------------------------------------------------------------- 手機寬度
   const phone = await open({ width: 390, height: 844 }, true);
   ok("手機寬度沒有水平捲動", await phone.evaluate(() => document.documentElement.scrollWidth <= 391 && window.innerWidth <= 391));
+  await phone.locator("nav a", { hasText: "舵機控制台" }).click();
+  ok("手機寬度：打開舵機控制台分區也沒有水平捲動，頂端的緊急停止看得到", await until(async () => (await phone.locator("#console-frame").count()) === 1, 5000)
+    && await phone.evaluate(() => document.documentElement.scrollWidth <= 391) && await phone.locator("#estop-all").isVisible());
+  await phone.screenshot({ path: path.join(outDir, "settings-phone-console.png") });
+  await phone.evaluate(() => window.scrollTo(0, 0));
   ok("手機上開關的觸控範圍夠大（≥ 32 px 高）", await phone.evaluate(() => [...document.querySelectorAll(".switch")].every((e) => e.getBoundingClientRect().height >= 32)));
   await phone.screenshot({ path: path.join(outDir, "settings-phone-top.png") });
   await phone.locator("#sec-hearing").scrollIntoViewIfNeeded();

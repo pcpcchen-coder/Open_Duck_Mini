@@ -4,6 +4,9 @@
 - GET  /api/state   狀態
 - POST /api/<動作>  指令，body 是 JSON
 
+匯流排交接（2026-12-03）：`connect` 先請 duckd 讓出匯流排（`handoff.py`），`release` 之後還給它。
+從區網打開 `/` 會導到整合後的設定頁（`--redirect-port`）；本機（設定頁的轉發）照舊拿到頁面。
+
 預設**不需要 token**（使用者在家裡區網使用，2026-11-25 決定）：同一個網路裡任何人都能操作。
 啟動時加 --require-token 才會檢查 HTTP 標頭 X-Duck-Token；頁面網址用 #t=<token> 帶進去。
 """
@@ -23,6 +26,7 @@ from pathlib import Path
 
 from . import __version__
 from .controller import CommandError, Controller
+from .handoff import HandoffError, NoHandoff
 from .system import Sensors, SoundPlayer, pi_status
 
 log = logging.getLogger("servo_console")
@@ -34,8 +38,11 @@ HISTORY_S = 900  # 電力歷史：每秒一筆，保留 15 分鐘（只在記憶
 class ConsoleApp:
     """把控制核心、感測器、音效、Pi 狀態包在一起，給 HTTP handler 用。"""
 
-    def __init__(self, controller: Controller, sensors: Sensors, sound: SoundPlayer, token: str | None, html: bytes):
+    def __init__(self, controller: Controller, sensors: Sensors, sound: SoundPlayer, token: str | None, html: bytes,
+                 handoff=None, redirect_port: int | None = None):
         self.controller = controller
+        self.handoff = handoff or NoHandoff()
+        self.redirect_port = redirect_port
         self.sensors = sensors
         self.sound = sound
         self.token = token
@@ -102,17 +109,47 @@ class ConsoleApp:
         data["sounds"] = self.sound.names()
         data["version"] = __version__
         data["auth"] = self.token is not None
+        data["handoff"] = self.handoff.snapshot()
         return data
+
+    def connect(self) -> dict:
+        """先請 duckd 讓出匯流排，再連線；連線失敗就還給 duckd。每一步照實回報。"""
+        c = self.controller
+        if c.connected:
+            return {}
+        try:
+            lent = self.handoff.lend()
+        except HandoffError as exc:
+            c.log("error", str(exc))
+            raise CommandError(str(exc)) from exc
+        if lent:
+            c.log("info", lent)
+        try:
+            c.connect()
+        except Exception:
+            back = self.handoff.reclaim()
+            if back:
+                c.log("info", "連線失敗，" + back)
+            raise
+        self.sensors.open()
+        return {"handoff": lent}
+
+    def release(self) -> dict:
+        """照原本的規則放開匯流排（不改扭力），再還給 duckd。"""
+        self.controller.release()
+        self.sensors.close()
+        back = self.handoff.reclaim()
+        if back:
+            self.controller.log("info" if self.handoff.last.get("ok") else "warn", back)
+        return {"handoff": back}
 
     def command(self, action: str, body: dict) -> dict:
         c = self.controller
         names = lambda: _names(c, body.get("joints"))  # noqa: E731
         if action == "connect":
-            c.connect()
-            self.sensors.open()
+            return self.connect()
         elif action == "release":
-            c.release()
-            self.sensors.close()
+            return self.release()
         elif action == "estop":
             c.estop()
         elif action == "reset_estop":
@@ -201,6 +238,14 @@ def make_handler(app: ConsoleApp):
         def do_GET(self):  # noqa: N802
             path = self.path.split("?", 1)[0]
             if path in ("/", "/index.html"):
+                if app.redirect_port and not _loopback(self.client_address[0]):
+                    host = self.headers.get("Host", "duck-pi4.local").strip()
+                    host = host[1:].split("]", 1)[0] if host.startswith("[") else host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+                    if ":" in host:
+                        host = f"[{host}]"
+                    self._send(HTTPStatus.FOUND, "舵機控制台已整合進鴨子設定頁\n".encode(), "text/plain; charset=utf-8",
+                               {"Location": f"http://{host}:{app.redirect_port}/#sec-console"})
+                    return
                 if "gzip" in self.headers.get("Accept-Encoding", ""):
                     self._send(HTTPStatus.OK, app.html_gz, "text/html; charset=utf-8", {"Content-Encoding": "gzip"})
                 else:
@@ -251,6 +296,18 @@ def make_handler(app: ConsoleApp):
             self._json(HTTPStatus.OK, {"ok": True, **result})
 
     return Handler
+
+
+def _loopback(addr: str) -> bool:
+    import ipaddress  # noqa: PLC0415
+
+    try:
+        ip = ipaddress.ip_address(addr.split("%", 1)[0])
+    except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return ip.is_loopback
 
 
 def serve(app: ConsoleApp, bind: str, port: int) -> ThreadingHTTPServer:

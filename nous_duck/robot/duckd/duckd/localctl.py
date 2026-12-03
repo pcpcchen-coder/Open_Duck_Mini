@@ -64,6 +64,7 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
                 "head_hold": _hold_view(getattr(core, "head_hold", None)),
                 "moves": core.moves_status() if hasattr(core, "moves_status") else None,
                 "hold_watch": dict(getattr(core, "hold_watch", {})),
+                "bus_lent": dict(core.bus_lent) if getattr(core, "bus_lent", None) else None,
                 "parked": getattr(core, "parked", None),
                 "rest_pose_deg": None if getattr(core, "rest_pose", None) is None else {n: round(math.degrees(v), 1) for n, v in core.rest_pose.items()},
                 "try_move": core.try_view() if hasattr(core, "try_view") else None,
@@ -104,6 +105,25 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
             while started and getattr(core.body, "engaged", False) and time.monotonic() < end:
                 time.sleep(0.05)
             return {"ok": not getattr(core.body, "engaged", False), "rested": started, "hold_watch": dict(core.hold_watch)}
+        if cmd == "lend_bus":
+            # 舵機控制台要用匯流排（調校模式）：頭放到休息姿勢、關扭力、放開匯流排，借出期間不接手
+            try:
+                pid = int(request.get("pid"))
+            except (TypeError, ValueError):
+                return {"ok": False, "error": "要給借用者的 pid"}
+            r = core.lend_bus(str(request.get("holder") or "舵機控制台"), pid, now)
+            if not r.get("ok"):
+                return r
+            end = time.monotonic() + 12.0
+            while getattr(core.body, "engaged", False) and time.monotonic() < end:
+                time.sleep(0.05)
+            if getattr(core.body, "engaged", False):
+                core.reclaim_bus(time.monotonic(), pid)
+                return {"ok": False, "error": "頭沒有在 12 秒內放開匯流排，沒有借出（duckd 照舊持有）", "hold_watch": dict(core.hold_watch)}
+            return {**r, "ok": True, "released": True, "hold_watch": dict(core.hold_watch)}
+        if cmd == "reclaim_bus":
+            pid = request.get("pid")
+            return core.reclaim_bus(now, int(pid) if isinstance(pid, int) and not isinstance(pid, bool) else None)
         if cmd == "engage-legs":
             return {"ok": True, **core.engage_legs(now)}
         if cmd == "posture":

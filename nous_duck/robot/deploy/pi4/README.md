@@ -190,13 +190,18 @@ bash nous_duck/robot/deploy/pi4/deploy_settings.sh --start
 ssh duck-pi4 'sudo systemctl start duckd'                # 最後才啟動 duckd，讀到新的 schema
 ```
 
-[`deploy_console.sh`](deploy_console.sh) 把 [舵機控制台](../../servo_console/README.md) 裝成 Pi 上的 systemd 服務 `duck-console`（開機自動啟動、啟動時不碰硬體），印出 `http://duck-pi4.local:8080/`。預設不需要 token（區網內任何人都能操作）；要開 token 檢查用 `CONSOLE_REQUIRE_TOKEN=1`：
+[`deploy_console.sh`](deploy_console.sh) 把 [舵機控制台](../../servo_console/README.md) 裝成 Pi 上的 systemd 服務 `duck-console`（開機自動啟動、啟動時不碰硬體）。預設不需要 token（區網內任何人都能操作）；要開 token 檢查用 `CONSOLE_REQUIRE_TOKEN=1`。
+
+**2026-12-03 起控制台整合進設定頁**（[ADR-0019 §2.9](../../../docs/adr/ADR-0019-duck-settings-page.md)）：只開 `http://duck-pi4.local:8081/` 的「舵機控制台」分區，舊網址 8080 從區網打開會導過去。匯流排由程式交接：控制台「進入調校模式」先請 duckd 讓出（頭放到休息姿勢、放鬆），「結束調校」放開後還給 duckd；duckd 沒在跑或是舊版就不連線。所以**三個一起部署時照這個順序**（後面的依賴前面的）：
 
 ```bash
-bash nous_duck/robot/deploy/pi4/deploy_console.sh
+bash nous_duck/robot/deploy/pi4/deploy_settings.sh --start   # 設定頁（含 /console/ 轉發與頂端的緊急停止）
+bash nous_duck/robot/deploy/pi4/deploy_duckd.sh              # duckd（含 lend_bus／reclaim_bus）；會停掉 duckd：頭在出力時先扶著
+ssh duck-pi4 'sudo systemctl start duckd'
+bash nous_duck/robot/deploy/pi4/deploy_console.sh            # 控制台（交接、舊網址導向）；會重啟 duck-console
 ```
 
-跑上游腳本前，在頁面按「釋放硬體」或 `ssh duck-pi4 'sudo systemctl stop duck-console'`。移除：`--uninstall`。驗證紀錄：[servo-console-2026-11-25.md](../../../docs/validation/servo-console-2026-11-25.md)。
+跑上游腳本前，在頁面按「結束調校」或 `ssh duck-pi4 'sudo systemctl stop duck-console'`，並停掉 duckd（`sudo systemctl stop duckd`）。移除：`--uninstall`。驗證紀錄：[servo-console-2026-11-25.md](../../../docs/validation/servo-console-2026-11-25.md)。
 
 ## 常見問題
 
