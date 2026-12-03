@@ -34,6 +34,15 @@ class FakeDuckd:
         self.sock.listen(4)
         threading.Thread(target=self._serve, daemon=True).start()
 
+    def close(self):
+        """Linux 上另一個執行緒卡在 accept() 時，光 close() 叫不醒它；檔案描述子被下一個測試的伺服器重用後，
+        這裡會搶走別人的連線。先 shutdown 再 close。"""
+        try:
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        self.sock.close()
+
     def _serve(self):
         while True:
             try:
@@ -58,7 +67,7 @@ def rig(joints_file, config_file, tmp_path):  # noqa: F811
     app = ConsoleApp(c, Sensors(mock=True), SoundPlayer(None, mock=True), None, b"<!doctype html><title>t</title>",
                      handoff=DuckdHandoff(duck.path), redirect_port=8081)
     yield app, c, duck, users
-    duck.sock.close()
+    duck.close()
     app.sensors.close()
 
 
@@ -83,7 +92,7 @@ def test_duckd_refuses_then_console_does_not_connect(rig):
 
 def test_duckd_not_running_blocks_connect(rig):
     app, c, duck, _ = rig
-    duck.sock.close()
+    duck.close()
     os.unlink(duck.path)
     with pytest.raises(Exception) as e:
         app.command("connect", {})
@@ -134,6 +143,7 @@ def test_lan_visitor_is_redirected_but_local_proxy_gets_page(rig):
         assert srv._loopback("127.0.0.1") and not srv._loopback("192.168.1.20")
     finally:
         httpd.shutdown()
+        httpd.server_close()
 
 
 def test_redirect_for_lan_visitor(rig, monkeypatch):
@@ -153,3 +163,4 @@ def test_redirect_for_lan_visitor(rig, monkeypatch):
         assert conn.getresponse().status == 200  # API 照舊（安全規則在伺服器端，沒有變少）
     finally:
         httpd.shutdown()
+        httpd.server_close()

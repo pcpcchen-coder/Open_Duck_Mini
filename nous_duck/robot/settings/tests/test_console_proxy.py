@@ -41,6 +41,15 @@ class FakeDuckd:
         self.sock.listen(8)
         threading.Thread(target=self._serve, daemon=True).start()
 
+    def close(self):
+        """Linux 上另一個執行緒卡在 accept() 時，光 close() 叫不醒它；檔案描述子被下一個測試的伺服器重用後，
+        這裡會搶走別人的連線。先 shutdown 再 close。"""
+        try:
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        self.sock.close()
+
     def _serve(self):
         while True:
             try:
@@ -101,7 +110,7 @@ def rig(store, joints_file, config_file, tmp_path):  # noqa: F811
     yield req, capp, c, duck, store, chttpd
     httpd.shutdown()
     chttpd.shutdown()
-    duck.sock.close()
+    duck.close()
     capp.sensors.close()
 
 

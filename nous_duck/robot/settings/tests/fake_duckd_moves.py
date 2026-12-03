@@ -87,6 +87,11 @@ class FakeDuckd:
             return "ok"
 
     def close(self) -> None:
+        # Linux：另一個執行緒卡在 accept() 時光 close() 叫不醒，檔案描述子被重用後會搶走別人的連線。先 shutdown
+        try:
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         self.sock.close()
 
     def _progress(self) -> dict | None:
