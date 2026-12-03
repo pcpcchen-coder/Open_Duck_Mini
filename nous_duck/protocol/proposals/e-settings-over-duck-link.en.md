@@ -3,7 +3,7 @@
 [繁體中文](e-settings-over-duck-link.md)
 
 - Source: line E (`robot/settings/`, [ADR-0019](../../docs/adr/ADR-0019-duck-settings-page.md)), 2026-11-26
-- Status: **proposal**. The schema is unchanged and neither end implements this. Whether and when to do it is the integration line's call; if adopted, change the schema and bump its version first, then both ends.
+- Status: **superseded by [ADR-0021](../../docs/adr/ADR-0021-voice-settings.md) (2026-12-04)**. The user wants more than tightening, so this became `settings_change`/`settings_get` with per-setting direction rules, added to v0.1 as optional fields without a version bump. Kept below for the record.
 
 ## 1. Why
 

@@ -118,6 +118,20 @@ input[type=text] { font: inherit; color: var(--ink); background: var(--bg); bord
 .try { margin-top: 10px; font-size: 14px; }
 .try .note { color: var(--muted); font-size: 13px; }
 .errlist { color: var(--bad); font-size: 14px; margin: 8px 0 0; padding-left: 18px; font-weight: 600; }
+.voice { margin-top: 12px; border-top: 1px dashed var(--line); padding-top: 10px; }
+.voice.none { color: var(--muted); font-size: 12.5px; padding-top: 8px; }
+.voice .vhead { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.voice .vhead .label { font-size: 14px; }
+.vrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+.vrow > label.f { min-width: 44px; color: var(--muted); font-size: 14px; }
+.vrow.dirty input[type=text] { border-color: var(--accent); }
+.vrow .errlist { flex: 1 1 100%; }
+.exrow { display: flex; gap: 10px; align-items: center; margin-top: 6px; }
+.exrow .vrow { flex: 1 1 auto; margin-top: 0; }
+.exrow .vrow > label.f { min-width: 136px; }
+.thumb.small { width: 44px; }
+.chip.voiced { color: var(--accent); border: 1px solid currentColor; background: transparent; }
+@media (max-width: 480px) { .exrow .vrow > label.f { flex: 1 1 100%; } .thumb.small { width: 36px; } }
 @media (max-width: 480px) { body { font-size: 15.5px; } .card { padding: 12px; } input[type=number] { width: 108px; } }
 </style>
 </head>
@@ -145,7 +159,8 @@ input[type=text] { font: inherit; color: var(--ink); background: var(--bg); bord
 const $ = (id) => document.getElementById(id);
 const token = (location.hash.match(/[#&]t=([^&]+)/) || [])[1] || "";
 let state = null, dirty = {}, errors = {}, expressions = null, confirmCal = false, lastRev = "", saving = false, stale = false, needsRender = false;
-let moveDrafts = {}, moveErrors = {}, tries = {}, moveBusy = false;  // 語音動作：編輯中的草稿（key＝id，新的是 "__new__"）、錯誤、試播狀態
+let moveDrafts = {}, moveErrors = {}, tries = {}, moveBusy = false;
+let voiceDrafts = {}, voiceErrors = {}, voiceBusy = false;  // 語音辨識詞：編輯中的文字（key＝"<設定>.<方向>" 或 "expr.<表情>"）、錯誤  // 語音動作：編輯中的草稿（key＝id，新的是 "__new__"）、錯誤、試播狀態
 
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
@@ -250,6 +265,7 @@ function card(s) {
     meta.append(h("span", { class: "chip" }, "目前 " + fmt(s, s.value)), h("span", { class: "chip" }, "預設 " + fmt(s, s.default)));
     if (s.min != null) meta.append(h("span", { class: "chip" }, "範圍 " + fmt(s, s.min) + "～" + fmt(s, s.max)));
     meta.append(h("span", { class: "chip" }, applyText(s)), effectChip(s));
+    if (s.last_change && s.last_change.source === "duck_link") meta.append(h("span", { class: "chip voiced", title: "最後一次是 Nous 照你說的話改的（變更紀錄的來源是 duck_link）" }, "🎙 上次用語音改・" + whenText(s.last_change.at)));
     if (s.kind !== "measurement" && cur(s) !== s.default && !(s.privacy && s.tighten.indexOf(s.default) < s.tighten.indexOf(s.value)))
       meta.append(h("button", { class: "link", onclick: () => setDirty(s, s.default) }, "改回預設"));
   }
@@ -260,6 +276,7 @@ function card(s) {
     : "隱私設定：在這一頁只能收緊，收緊之後要登入鴨子本機才能放寬。"));
   if (s.basis && !blocked) el.append(h("div", { class: "why" }, "依據：" + s.basis));
   if (errors[s.key]) el.append(h("div", { class: "err", role: "alert" }, errors[s.key]));
+  if (!blocked) el.append(voiceBox(s));
   return el;
 }
 function refreshCard(s, keepFocus) {
@@ -281,7 +298,7 @@ function sectionEl(sec) {
   const normal = items.filter((s) => !s.advanced), adv = items.filter((s) => s.advanced);
   normal.forEach((s) => el.append(card(s)));
   if (adv.length) el.append(h("details", { open: adv.some((s) => s.key in dirty || errors[s.key]) }, h("summary", {}, "進階（" + adv.length + " 項）"), adv.map(card)));
-  if (sec.id === "eyes") el.append(reinitCard(), galleryEl());
+  if (sec.id === "eyes") el.append(exprVoiceCard(), reinitCard(), galleryEl());
   if (sec.id === "servos") el.append(restCard());
   if (sec.id === "privacy") el.append(h("div", { class: "card blocked" }, h("div", { class: "label" }, "固定規則（沒有開關）"),
     h("ul", { class: "plain" }, ["原始影像與未喚醒的音訊不寫檔、不進紀錄、不傳出家裡。", "送到 Mac 的只有特徵與結果，不送原始影像或錄音。", "鏡頭開著時一定有看得見的提示。", "隱私設定不能讓鴨子做出不安全的動作。"].map((t) => h("li", {}, t)))));
@@ -375,7 +392,7 @@ function sysBody() {
   const ch = state.changes || [];
   frag.append(h("div", { class: "card" }, h("div", { class: "label" }, "最近的變更"), !ch.length ? h("div", { class: "desc" }, "還沒有變更紀錄。") :
     h("table", {}, h("tbody", {}, ch.map((c) => h("tr", {}, h("th", {}, new Date(c.at * 1000).toLocaleString("zh-TW", { hour12: false })),
-      h("td", {}, ({ web: "設定頁", local_cli: "本機指令", duck_link: "Nous" })[c.source] || c.source, c.from ? " " + c.from : "", c.note ? "（" + c.note + "）" : "", "：",
+      h("td", {}, ({ web: "設定頁", local_cli: "本機指令", duck_link: "Nous（用語音改）" })[c.source] || c.source, c.from ? " " + c.from : "", c.note ? "（" + c.note + "）" : "", "：",
         c.event ? eventText(c) : Object.entries(c.changes || {}).map(([k, v]) => changeText(k, v)).join("；"))))))));
   return frag;
 }
@@ -388,6 +405,7 @@ function eventText(c) {  // 試播紀錄：誰（來源 IP）在什麼時候讓�
   return what + "：" + res + (c.detail && c.result !== "started" ? "（" + c.detail + "）" : "");
 }
 function changeText(k, v) {
+  if (k.startsWith("voice.")) return "語音辨識詞 " + k.slice(6) + "：" + (v.to || []).join(" / ");
   if (!k.startsWith("moves.")) return k + " " + JSON.stringify(v.from) + " → " + JSON.stringify(v.to);
   const id = k.slice(6), name = ((v.to || v.from) || {}).label || id;
   return "語音動作「" + name + "」（" + id + "）" + (v.from == null ? "新增" : v.to == null ? "刪除" : "修改");
@@ -426,7 +444,7 @@ function render() {
   window.scrollTo(0, y);
 }
 function mergeState(next) {
-  const rev = JSON.stringify([next.revision, next.moves && next.moves.revision]);
+  const rev = JSON.stringify([next.revision, next.moves && next.moves.revision, next.voice && next.voice.revision]);
   const changed = rev !== lastRev;
   state = next; lastRev = rev;
   if (changed && Object.keys(dirty).length) stale = true;
@@ -507,6 +525,114 @@ async function restorePrevious() {
 async function previewOnDuck(e) {
   try { const r = await api("/api/preview_expression", { name: e.id }); toast("duckd 已顯示「" + e.name + "」" + r.seconds + " 秒（" + (r.panel === "virtual_png" ? "虛擬面板，不是實體螢幕" : r.panel) + "）。"); }
   catch (err) { toast("不能預覽：" + (err.error || "原因不明"), true); }
+}
+// ---------------------------------------------------------------- 語音辨識詞（voice.json，ADR-0021）
+const V = () => state.voice;
+const SEP = /[\/／]/;
+function whenText(at) { if (!at) return ""; const d = new Date(at * 1000); return (d.getMonth() + 1) + "/" + d.getDate() + " " + String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); }
+function splitPhrases(text) { return String(text).split(SEP).map((x) => x.trim()).filter((x) => x); }
+function voiceRule(key) { return V() ? V().rules.find((r) => r.key === key) : null; }
+function savedPhrases(id) {  // id＝"<設定>.<方向>" 或 "expr.<表情>"
+  const v = V();
+  if (id.startsWith("expr.")) { const e = v.expressions.find((x) => x.name === id.slice(5)); return e ? e.phrases : []; }
+  const i = id.lastIndexOf("."), r = voiceRule(id.slice(0, i));
+  return r ? (r.phrases[id.slice(i + 1)] || []) : [];
+}
+function defaultPhrases(id) {
+  const v = V();
+  if (id.startsWith("expr.")) { const e = v.expressions.find((x) => x.name === id.slice(5)); return e ? e.defaults : []; }
+  const i = id.lastIndexOf("."), r = voiceRule(id.slice(0, i));
+  return r ? (r.defaults[id.slice(i + 1)] || []) : [];
+}
+const curPhrases = (id) => (id in voiceDrafts ? splitPhrases(voiceDrafts[id]) : savedPhrases(id));
+function checkPhrases(id, list) {  // 和鴨子上的規則一樣先檢查一次（voice.py；以鴨子的為準）
+  const R = M().rules, out = [];
+  if (list.length > R.phrases_max) out.push("最多 " + R.phrases_max + " 句");
+  list.forEach((p, i) => {
+    if (p.length > R.phrase_max_chars) out.push("第 " + (i + 1) + " 句超過 " + R.phrase_max_chars + " 字");
+    const bad = badChar(p); if (bad) out.push("「" + p + "」的" + bad + "；" + R.text_rule);
+  });
+  const seen = {};
+  list.forEach((p) => { const k = phraseKey(p); if (seen[k]) out.push("「" + p + "」重複了"); seen[k] = 1; });
+  return out;
+}
+function phraseRow(id, label, hint) {
+  const saved = savedPhrases(id), dirtyNow = id in voiceDrafts;
+  const input = h("input", { type: "text", "aria-label": label + "的語音辨識詞", placeholder: defaultPhrases(id).length ? "例如：" + defaultPhrases(id)[0] + "（多句用 / 分開）" : "還沒有說法（多句用 / 分開）",
+    value: dirtyNow ? voiceDrafts[id] : saved.join(" / "),
+    oninput: (ev) => { voiceDrafts[id] = ev.target.value; delete voiceErrors[id]; markVoiceDirty(id); } });
+  const errs = voiceErrors[id] ? [voiceErrors[id]] : (dirtyNow ? checkPhrases(id, curPhrases(id)) : []);
+  return h("div", { class: "vrow" + (dirtyNow ? " dirty" : ""), "data-voice": id },
+    h("label", { class: "f" }, label), input,
+    hint ? h("span", { class: "unit" }, hint) : null,
+    errs.length ? errList(errs) : null);
+}
+function voiceActions(ids) {
+  const dirtyIds = ids.filter((id) => id in voiceDrafts);
+  const notDefault = ids.some((id) => JSON.stringify(curPhrases(id)) !== JSON.stringify(defaultPhrases(id)));
+  return h("div", { class: "edit-row" },
+    dirtyIds.length ? h("button", { class: "small primary", disabled: voiceBusy, onclick: () => voiceSave(ids) }, "儲存說法") : null,
+    dirtyIds.length ? h("button", { class: "small", onclick: () => { ids.forEach((id) => { delete voiceDrafts[id]; delete voiceErrors[id]; }); refreshVoice(ids); } }, "放棄") : null,
+    notDefault ? h("button", { class: "link", onclick: () => { ids.forEach((id) => { voiceDrafts[id] = defaultPhrases(id).join(" / "); }); refreshVoice(ids); } }, "改回預設說法") : null);
+}
+function voiceBox(s) {
+  if (!V()) return null;
+  const r = voiceRule(s.key);
+  if (!r) return h("div", { class: "voice none", id: "voice-" + s.key }, "🎙 不能用語音改：" + (V().not_voice[s.key] || ""));
+  const L = V().direction_label, ids = r.directions.map((d) => s.key + "." + d);
+  const stepText = (d) => (r.step != null && (d === "up" || d === "down") ? "每次 " + fmt(s, r.step) : "");
+  return h("div", { class: "voice", id: "voice-" + s.key },
+    h("div", { class: "vhead" }, h("span", { class: "label" }, "🎙 語音辨識詞"), h("span", { class: "unit" }, "Nous 聽到這些話就" + r.directions.map((d) => L[d]).join("或") + "「" + r.label + "」" + (r.why ? "。" + r.why : ""))),
+    r.directions.map((d) => phraseRow(s.key + "." + d, L[d], stepText(d))),
+    voiceActions(ids));
+}
+function exprVoiceCard() {
+  if (!V()) return null;
+  const v = V(), ids = v.expressions.map((e) => "expr." + e.name);
+  const thumb = (name) => { const ex = expressions && expressions.available ? expressions.expressions.find((e) => e.id === name) : null; return ex ? h("img", { class: "thumb small", src: ex.png, alt: "" }) : null; };
+  return h("div", { class: "card", id: "voice-expr" },
+    h("div", { class: "label" }, "🎙 表情的語音辨識詞"),
+    h("div", { class: "desc" }, "說了這些話，Nous 會叫鴨子暫時顯示這個表情（約 " + v.expression_seconds + " 秒，之後回到上面設定的對話表情）。例如「眼睛給我愛心」→ 愛心。只列 Nous 可以叫的表情；代表鴨子實際狀態的（沒電、充電、在聽…）不能用說的叫。"),
+    v.expressions.map((e) => h("div", { class: "exrow" }, thumb(e.name), phraseRow("expr." + e.name, e.label + "（" + e.name + "）"))),
+    voiceActions(ids));
+}
+function markVoiceDirty(id) {  // 打字時不重畫整張卡片（會掉焦點）：只更新按鈕與錯誤
+  const row = document.querySelector('[data-voice="' + id + '"]'); if (!row) return;
+  row.classList.add("dirty");
+  const box = row.closest(".voice, #voice-expr"); if (!box) return;
+  const ids = [...box.querySelectorAll("[data-voice]")].map((x) => x.dataset.voice);
+  const old = box.querySelector(":scope > .edit-row"); if (old) old.replaceWith(voiceActions(ids));
+  const errs = checkPhrases(id, curPhrases(id)); let el = row.querySelector(".errlist");
+  if (el) el.remove(); if (errs.length) row.append(errList(errs));
+}
+function refreshVoice(ids) {
+  if (ids[0].startsWith("expr.")) { const o = $("voice-expr"); if (o) o.replaceWith(exprVoiceCard()); return; }
+  const key = ids[0].slice(0, ids[0].lastIndexOf(".")), s = state.settings.find((x) => x.key === key), o = $("voice-" + key);
+  if (o && s) o.replaceWith(voiceBox(s));
+}
+async function voiceSave(ids) {
+  const bad = ids.flatMap((id) => (id in voiceDrafts ? checkPhrases(id, curPhrases(id)) : []));
+  if (bad.length) { toast("沒有儲存：" + bad[0], true); return; }
+  const v = V(), doc = { settings: {}, expressions: {} };
+  v.rules.forEach((r) => { doc.settings[r.key] = {}; r.directions.forEach((d) => { doc.settings[r.key][d] = curPhrases(r.key + "." + d); }); });
+  v.expressions.forEach((e) => { doc.expressions[e.name] = curPhrases("expr." + e.name); });
+  voiceBusy = true; refreshVoice(ids);
+  try {
+    const r = await api("/api/voice_save", { voice: doc, base_revision: v.revision });
+    ids.forEach((id) => { delete voiceDrafts[id]; delete voiceErrors[id]; });
+    voiceBusy = false; await load(true);
+    toast(Object.keys(r.changed).length ? "已儲存說法。duckd 約 1 秒內讀到，會重新告訴 Nous。" : "說法沒有變，沒有東西要存。");
+  } catch (e) {
+    voiceBusy = false;
+    const general = [];
+    for (const [k, why] of Object.entries(e.errors || {})) {
+      const id = k.startsWith("expr.") || /\.(down|up|on|off)$/.test(k) ? k : null;
+      if (id) voiceErrors[id] = why; else general.push(why);
+    }
+    if (e.code === "conflict") { await load(true); }
+    refreshVoice(ids);
+    toast("沒有儲存：" + (general[0] || Object.values(e.errors || {})[0] || e.error || "原因不明"), true);
+  }
 }
 // ---------------------------------------------------------------- 語音動作（moves.json）
 const KIND_LABEL = { pose: "頭擺到一個姿態", gesture: "播動作庫的動作", home: "回正" };

@@ -86,3 +86,35 @@ def test_move_text_rejected(sample):
     hello = _hello_with("抬頭")
     hello["moves"][0]["label"] = sample["text"]
     assert list(VALIDATOR.iter_errors(hello)), sample["why"]
+
+
+# ------------------------------------------------------------ 用說的改設定（2026-12-04，ADR-0021）
+def test_voice_settings_are_additive_to_v0_1():
+    # 不升版號、不放進 capabilities：只加舊的一端會忽略的 hello 欄位，加兩個新的 action（舊的 Nous 不會送）
+    hello = SCHEMA["$defs"]["hello"]["properties"]
+    assert {"voice_settings", "voice_expressions"} <= set(hello)
+    assert not {"voice_settings", "voice_expressions", "settings"} & set(SCHEMA["$defs"]["capabilities"]["propertyNames"]["enum"])
+    assert {"settings_get", "settings_change"} <= set(SCHEMA["$defs"]["action"]["enum"])
+    assert "not_allowed" in SCHEMA["$defs"]["reason"]["enum"]
+
+
+def test_voice_settings_carry_no_current_value():
+    # hello 只說「能改哪些、往哪個方向、怎麼說」；目前的值要用 settings_get 讀（回讀確認），hello 不能拿來當值
+    item = SCHEMA["$defs"]["voice_settings"]["items"]
+    assert "value" not in item["properties"] and item["additionalProperties"] is False
+
+
+def test_settings_change_has_no_source_or_force_field():
+    # 來源固定是 duck_link（鴨子端決定），Nous 不能自稱 local_cli 或要求放寬
+    then = next(c["then"] for c in SCHEMA["$defs"]["command"]["allOf"] if c["if"]["properties"]["action"].get("const") == "settings_change")
+    assert set(then["properties"]["params"]["properties"]) == {"key", "direction", "value"}
+
+
+@pytest.mark.parametrize("sample", MOVE_TEXT["reject"], ids=lambda s: s["why"])
+def test_voice_phrases_use_move_text_rule(sample):
+    base = {"protocol_version": "0.1", "type": "hello", "sent_at_ms": 1, "role": "duck", "software": "t"}
+    setting = {**base, "voice_settings": [{"key": "audio.speaker_volume", "label": "喇叭音量", "type": "number",
+                                           "directions": [{"direction": "down", "phrases": [sample["text"]]}]}]}
+    expr = {**base, "voice_expressions": [{"name": "love", "label": "愛心", "phrases": [sample["text"]]}]}
+    assert list(VALIDATOR.iter_errors(setting)), sample["why"]
+    assert list(VALIDATOR.iter_errors(expr)), sample["why"]

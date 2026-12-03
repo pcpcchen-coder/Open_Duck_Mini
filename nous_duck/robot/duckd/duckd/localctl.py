@@ -63,6 +63,7 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
                 "voice_follow": dict(getattr(core, "voice_follow", {})),
                 "head_hold": _hold_view(getattr(core, "head_hold", None)),
                 "moves": core.moves_status() if hasattr(core, "moves_status") else None,
+                "voice_phrases": core.voice_phrases.status() if getattr(core, "voice_phrases", None) is not None else None,
                 "hold_watch": dict(getattr(core, "hold_watch", {})),
                 "bus_lent": dict(core.bus_lent) if getattr(core, "bus_lent", None) else None,
                 "bus_lend_last": dict(core.bus_lend_last) if getattr(core, "bus_lend_last", None) else None,

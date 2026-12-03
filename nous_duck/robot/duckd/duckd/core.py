@@ -118,6 +118,8 @@ class Duckd:
         self.head_hold: dict | None = None
         #: 具名動作（語音動作對應表，moves.json）；__main__ 有 --settings-dir 時設成 moves.MovesSource
         self.moves = None
+        #: 語音辨識詞（用說的改設定與叫表情，ADR-0021）；__main__ 有 --settings-dir 時設成 voice_in.VoicePhrases
+        self.voice_phrases = None
         #: 本機試播（duckd-ctl try_move，設定頁用）：{"play_id","state","reason","step", ...}；最後一次的留著給 status 看
         self.try_play: dict | None = None
         self._try_n = 0
@@ -297,7 +299,20 @@ class Duckd:
             **({"moves": self.public_moves()} if self.moves is not None and self.moves.available else {}),
             expressions=self.eyes.expressions if self.eyes else [],
             sounds=[],
+            **self._voice_hello(),
         )
+
+    def _voice_hello(self) -> dict:
+        """hello 的 voice_settings／voice_expressions（ADR-0021）。沒有設定來源就不帶（舊的一端本來就不認得）。"""
+        vp = self.voice_phrases
+        if vp is None or not vp.available:
+            return {}
+        out = {"voice_settings": vp.public_settings()}
+        if self.eyes is not None:
+            exprs = vp.public_expressions(lambda n: self.eyes.known(n) and self.eyes.can_request(n))
+            if exprs:
+                out["voice_expressions"] = exprs
+        return out
 
     def _mode(self) -> str:
         if self.arbiter.estop_reason:
@@ -345,10 +360,10 @@ class Duckd:
 
     # ================================================================ 連線
     def _hello_signature(self):
-        return (tuple(self.listed_gestures()), repr(self.public_moves()))
+        return (tuple(self.listed_gestures()), repr(self.public_moves()), repr(self._voice_hello()))
 
     def _maybe_resend_hello(self, now: float) -> None:
-        """動作清單變了（對應表改了、頭接手或放開、功能開關）→ 重送 hello（協定 2026-11-29：沒有 moves_changed 事件）。"""
+        """動作清單或語音辨識詞變了（對應表改了、頭接手或放開、功能開關）→ 重送 hello（協定 2026-11-29：沒有 moves_changed 事件）。"""
         if not self.connected or now < self._hello_check_at:
             return
         self._hello_check_at = now + 1.0
@@ -357,7 +372,7 @@ class Duckd:
             self._hello_sig = sig
             self._out.append(self._hello())
             self.hello_resends += 1
-            log.info("動作清單變了，重送 hello：%s", ", ".join(sig[0]) or "（沒有）")
+            log.info("動作清單或語音辨識詞變了，重送 hello：%s", ", ".join(sig[0]) or "（沒有）")
 
     def on_open(self, now: float) -> list[dict]:
         with self.lock:
@@ -538,6 +553,31 @@ class Duckd:
             return Decision(False, "unsupported", f"expression {name} is local-only (reflects real duck state)")
         self.eyes.express(name, params.get("duration_s"))
         return Decision(True, applied=dict(params))
+
+    def _do_settings_get(self, params, ttl_ms, now, rid):
+        """讀設定（read）：目前的值與有沒有生效。Nous 改完設定後用它回讀確認（ADR-0021 §4）。"""
+        from .voice_in import VoiceReject  # noqa: PLC0415
+        if self.voice_phrases is None:
+            return Decision(False, "unsupported", "duck settings not available (duckd started without --settings-dir)")
+        try:
+            return Decision(True), self.voice_phrases.read(params.get("keys"))
+        except VoiceReject as exc:
+            return Decision(False, exc.reason, exc.detail)
+
+    def _do_settings_change(self, params, ttl_ms, now, rid):
+        """用說的改一項設定（reversible_write）。來源固定是 duck_link；方向規則在 duck_settings.voice，**不夾限**。
+
+        ack 的 accepted 只表示「寫進設定檔了」：要等負責的服務套用，Nous 用 settings_get 讀到新值且 effective 才算完成。"""
+        from .voice_in import CHECK_AFTER_S, VoiceReject  # noqa: PLC0415
+        if self.voice_phrases is None:
+            return Decision(False, "unsupported", "duck settings not available (duckd started without --settings-dir)")
+        try:
+            r = self.voice_phrases.change(params)
+        except VoiceReject as exc:
+            return Decision(False, exc.reason, exc.detail)
+        data = {"from": r["from"], "to": r["to"], "changed": r["changed"], "apply": r["apply"],
+                "effective": self.voice_phrases.effective(r["key"]), "check_after_s": CHECK_AFTER_S}
+        return Decision(True, applied={"key": r["key"], "direction": r["direction"], "value": r["to"]}), data
 
     def _do_antennas(self, params, ttl_ms, now, rid):
         return Decision(False, "unsupported", "antennas: servos not installed")

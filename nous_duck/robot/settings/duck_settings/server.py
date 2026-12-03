@@ -11,6 +11,7 @@
 - POST /api/moves_delete      {id, base_revision}           刪除一筆自訂的（內建的不能刪）
 - POST /api/moves_enable      {id, enabled, base_revision}  啟用或停用
 - POST /api/moves_restore_previous {}
+- POST /api/voice_save        {voice: {settings, expressions}, base_revision}  語音辨識詞（`voice.json`，ADR-0021）
 - POST /api/try_move          {id} 或 {move}                請 duckd 試播（**頭會動**；duckd 決定能不能接手）
 - POST /api/try_move_stop     {}
 - POST /api/rest_head         {}                            請 duckd 把頭慢慢放到休息姿勢再放鬆（**頭會動**；ADR-0014 §G）
@@ -42,6 +43,7 @@ from pathlib import Path
 
 from . import __version__, schema, status
 from . import moves as mv
+from . import voice as vc
 from .console_proxy import LOGGED_ACTIONS, ConsoleProxy
 from .eyes_preview import ExpressionPreviews
 from .store import SaveError, Store
@@ -89,6 +91,10 @@ class SettingsApp:
                  duckd_sockets=None, allow_hosts: tuple[str, ...] = (), display_name: str | None = None, console: ConsoleProxy | None = None):
         self.store = store
         self.moves = mv.MovesStore(store.directory)
+        self.voice = vc.VoiceStore(store.directory)
+        # 同一句話不能同時對到語音動作和設定／表情：兩邊存檔時都拿對方的說法來檢查
+        self.moves.reserved_phrases = lambda: self.voice.load().owners()
+        self.voice.reserved_phrases = self._move_phrases
         self.token = token
         self.html = html if html is not None else (WEB_DIR / "index.html").read_bytes()
         self.html_gz = gzip.compress(self.html, compresslevel=6)
@@ -115,8 +121,11 @@ class SettingsApp:
         services, duckd, pi = self._system()
         eff = status.effects(view, self.store.directory, services)
         settings = []
+        last = vc.last_changes(self.store.changes(500))
         for s in schema.SETTINGS:
             d = s.public()
+            if s.key in last:
+                d["last_change"] = last[s.key]
             d["value"] = view.values[s.key]
             d["stored"] = s.key in view.stored
             d["effect"] = eff[s.key]
@@ -130,7 +139,38 @@ class SettingsApp:
             "access": {"token_required": self.token is not None, "lan_only": True},
             "directory": str(self.store.directory),
             "moves": self._moves_state(duckd),
+            "voice": self._voice_state(duckd),
         }
+
+    # ---------------------------------------------------------------- 語音辨識詞（ADR-0021）
+    def _move_phrases(self) -> dict[str, str]:
+        view = self.moves.load()
+        return {mv.phrase_key(p): f"語音動作「{m['label']}」" for m in view.moves for p in m["phrases"]}
+
+    def _voice_state(self, duckd: dict) -> dict:
+        view = self.voice.load()
+        rules = []
+        for r in vc.RULES:
+            rules.append({"key": r.key, "label": r.label, "directions": list(r.directions), "step": r.step, "why": r.why,
+                          "defaults": {d: list(r.defaults.get(d, ())) for d in r.directions}, "phrases": view.settings[r.key]})
+        info = duckd.get("voice_phrases") if duckd.get("reachable") else None
+        return {
+            "revision": view.revision, "problems": list(view.problems), "from_file": view.from_file, "rules": rules,
+            "not_voice": {s.key: vc.not_voice_reason(s) for s in schema.SETTINGS if s.key not in vc.BY_KEY},
+            "direction_label": dict(vc.DIRECTION_LABEL),
+            "expressions": [{"name": n, "label": vc.EXPRESSION_LABEL[n], "phrases": view.expressions[n],
+                             "defaults": list(vc.EXPRESSION_DEFAULTS.get(n, ()))} for n in schema.SOCIAL_EXPRESSIONS],
+            "expression_seconds": vc.EXPRESSION_SECONDS,
+            "duckd_revision": info.get("revision") if info else None,
+            "duckd_reports_voice": info is not None,
+            "duckd_problems": info.get("problems", []) if info else [],
+        }
+
+    def _voice_save(self, body: dict, client: str) -> dict:
+        rev = body.get("base_revision")
+        if rev is not None and (not isinstance(rev, int) or isinstance(rev, bool)):
+            raise vc.VoiceError({"_": "base_revision 的格式不對"})
+        return self.voice.save(body.get("voice"), "web", base_revision=rev, client=client)
 
     # ---------------------------------------------------------------- 語音動作
     def _limits(self, duckd: dict | None = None) -> tuple[dict | None, tuple | None]:
@@ -286,6 +326,8 @@ class SettingsApp:
             return self._preview(body.get("name"))
         elif action in ("moves_save", "moves_delete", "moves_enable", "moves_restore_previous"):
             return self._moves_command(action, body, client)
+        elif action == "voice_save":
+            return self._voice_save(body, client)
         elif action == "estop_all":
             return self.estop_all(client)
         elif action == "try_move":

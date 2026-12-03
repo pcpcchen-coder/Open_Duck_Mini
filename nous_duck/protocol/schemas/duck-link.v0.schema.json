@@ -32,7 +32,9 @@
         "gestures": { "type": "array", "items": { "$ref": "#/$defs/name" }, "description": "Duck only: whitelist of gesture names (the gesture library and the named moves share one name space)." },
         "moves": { "$ref": "#/$defs/moves", "description": "Duck only (added 2026-11-29, optional): enabled named moves the user configured on the duck settings page. Each name is also listed in gestures and accepted by the gesture command. When the mapping changes the duck re-sends hello. Peers that predate this field ignore it." },
         "expressions": { "type": "array", "items": { "$ref": "#/$defs/name" }, "description": "Duck only: eye expressions Nous may request." },
-        "sounds": { "type": "array", "items": { "$ref": "#/$defs/name" }, "description": "Duck only: local earcon names." }
+        "sounds": { "type": "array", "items": { "$ref": "#/$defs/name" }, "description": "Duck only: local earcon names." },
+        "voice_settings": { "$ref": "#/$defs/voice_settings", "description": "Duck only (added 2026-12-04, optional): duck settings the user may change by speaking, the directions voice may change them in, and the phrases the user configured for each direction (ADR-0021). Use settings_change / settings_get. When the list changes the duck re-sends hello. Peers that predate this field ignore it." },
+        "voice_expressions": { "$ref": "#/$defs/voice_expressions", "description": "Duck only (added 2026-12-04, optional): phrases the user configured for eye expressions, e.g. 眼睛給我愛心 -> love. Each name is also in expressions and is requested with the express command (pass duration_s; the duck suggests 5 s). Peers that predate this field ignore it." }
       }
     },
     "heartbeat": {
@@ -67,6 +69,8 @@
         { "if": { "properties": { "action": { "const": "find_person" } } }, "then": { "properties": { "params": { "type": "object", "properties": { "person": { "$ref": "#/$defs/name" } }, "additionalProperties": false } } } },
         { "if": { "properties": { "action": { "const": "follow_me" } } }, "then": { "properties": { "params": { "type": "object", "properties": { "target": { "const": "speaker" }, "distance_m": { "type": "number", "minimum": 0.5, "maximum": 3 } }, "additionalProperties": false } } } },
         { "if": { "properties": { "action": { "const": "wait_here" } } }, "then": { "properties": { "params": { "type": "object", "properties": { "timeout_min": { "type": "number", "exclusiveMinimum": 0, "maximum": 240 } }, "additionalProperties": false } } } },
+        { "if": { "properties": { "action": { "const": "settings_get" } } }, "then": { "properties": { "params": { "type": "object", "properties": { "keys": { "type": "array", "minItems": 1, "maxItems": 128, "items": { "$ref": "#/$defs/setting_key" }, "description": "Omitted: every setting listed in hello.voice_settings." } }, "additionalProperties": false } } } },
+        { "if": { "properties": { "action": { "const": "settings_change" } } }, "then": { "required": ["params"], "properties": { "params": { "type": "object", "required": ["key", "direction"], "properties": { "key": { "$ref": "#/$defs/setting_key" }, "direction": { "$ref": "#/$defs/voice_direction" }, "value": { "type": "number", "description": "Optional target for number settings; must lie in the asked direction and inside min..max (never clamped). Omitted: one step (hello.voice_settings[].step)." } }, "additionalProperties": false } } } },
         { "if": { "properties": { "action": { "enum": ["cancel_mission", "mission_status"] } } }, "then": { "properties": { "params": { "type": "object", "properties": { "mission_id": { "type": "string", "maxLength": 64 } }, "additionalProperties": false } } } },
         { "if": { "properties": { "action": { "enum": ["status", "stop", "resume", "where", "places", "return_home"] } } }, "then": { "properties": { "params": { "type": "object", "maxProperties": 0 } } } }
       ]
@@ -77,6 +81,7 @@
         "walk", "look", "track", "gesture",
         "express", "antennas", "sound", "presence",
         "where", "places", "mission_status",
+        "settings_get", "settings_change",
         "go_to", "find_person", "return_home", "follow_me", "wait_here", "cancel_mission"
       ]
     },
@@ -138,7 +143,7 @@
         "applied": { "type": "object", "description": "Values actually applied after clamping (same keys as params)." },
         "clamped": { "type": "boolean" },
         "mission_id": { "type": "string", "maxLength": 64 },
-        "data": { "type": "object", "description": "Result of read actions (status, where, places, mission_status)." }
+        "data": { "type": "object", "description": "Result of read actions (status, where, places, mission_status, settings_get) and of settings_change (from, to, effective at ack time)." }
       },
       "allOf": [
         { "if": { "properties": { "status": { "const": "rejected" } } }, "then": { "required": ["reason"] } }
@@ -149,7 +154,8 @@
         "unsupported", "invalid", "expired", "out_of_range",
         "estop_latched", "fallen", "not_standing", "paused",
         "controller_active", "link_degraded", "busy_mission", "no_mission",
-        "unknown_name", "privacy", "hardware_fault", "low_battery", "overheat", "not_localized", "internal"
+        "unknown_name", "privacy", "hardware_fault", "low_battery", "overheat", "not_localized", "internal",
+        "not_allowed"
       ]
     },
     "state": {
@@ -237,6 +243,8 @@
       }
     },
     "name": { "type": "string", "pattern": "^[a-z0-9_]{1,48}$" },
+    "setting_key": { "type": "string", "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+){1,4}$", "maxLength": 64, "description": "A duck setting key (robot/settings schema), e.g. audio.speaker_volume." },
+    "voice_direction": { "enum": ["down", "up", "off", "on"], "description": "down/up for number settings, off/on for on-off settings." },
     "move_text": {
       "type": "string",
       "minLength": 1,
@@ -255,6 +263,52 @@
           "name": { "$ref": "#/$defs/name" },
           "label": { "$ref": "#/$defs/move_text", "description": "Display name, e.g. 抬頭." },
           "phrases": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "$ref": "#/$defs/move_text" }, "description": "Things the user may say for this move." }
+        },
+        "additionalProperties": false
+      }
+    },
+    "voice_settings": {
+      "type": "array",
+      "maxItems": 64,
+      "description": "Settings that may be changed by voice (added 2026-12-04, ADR-0021). Rules live on the duck: privacy only tightens, safety caps only go down, features that move servos or use the microphone/camera only turn off, other preferences go both ways inside min..max. Only the directions listed here are accepted; anything else is rejected with reason not_allowed or privacy.",
+      "items": {
+        "type": "object",
+        "required": ["key", "label", "type", "directions"],
+        "properties": {
+          "key": { "$ref": "#/$defs/setting_key" },
+          "label": { "$ref": "#/$defs/move_text", "description": "Short name for the model, e.g. 喇叭音量." },
+          "type": { "enum": ["bool", "number"] },
+          "min": { "type": "number" },
+          "max": { "type": "number" },
+          "step": { "type": "number", "exclusiveMinimum": 0, "description": "How much one down/up changes the value when settings_change has no value." },
+          "unit": { "type": "string", "maxLength": 8 },
+          "directions": {
+            "type": "array", "minItems": 1, "maxItems": 2,
+            "items": {
+              "type": "object",
+              "required": ["direction", "phrases"],
+              "properties": {
+                "direction": { "$ref": "#/$defs/voice_direction" },
+                "phrases": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/move_text" }, "description": "Things the user may say for this direction (may be empty: the user removed them)." }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "voice_expressions": {
+      "type": "array",
+      "maxItems": 32,
+      "description": "Eye expressions with phrases (added 2026-12-04, ADR-0021).",
+      "items": {
+        "type": "object",
+        "required": ["name", "label", "phrases"],
+        "properties": {
+          "name": { "$ref": "#/$defs/name" },
+          "label": { "$ref": "#/$defs/move_text" },
+          "phrases": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "$ref": "#/$defs/move_text" } }
         },
         "additionalProperties": false
       }

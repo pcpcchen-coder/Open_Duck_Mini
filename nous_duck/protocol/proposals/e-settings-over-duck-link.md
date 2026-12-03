@@ -3,7 +3,7 @@
 [English](e-settings-over-duck-link.en.md)
 
 - 來源：E 線（`robot/settings/`，[ADR-0019](../../docs/adr/ADR-0019-duck-settings-page.md)），2026-11-26
-- 狀態：**提案**。schema 沒有動，兩端都沒有實作。要不要做、什麼時候做由整合線決定；要做的話先改 schema 並升版，再改兩端。
+- 狀態：**被 [ADR-0021](../../docs/adr/ADR-0021-voice-settings.md) 取代（2026-12-04）**。使用者要的不只收緊，改成依方向規則的 `settings_change`／`settings_get`，以選填欄位加進 v0.1、不升版號。下面保留當紀錄。
 
 ## 1. 為什麼
 
