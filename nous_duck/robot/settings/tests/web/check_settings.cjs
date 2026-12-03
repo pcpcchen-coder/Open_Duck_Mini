@@ -74,7 +74,8 @@ const card = (page, key) => page.locator(`[id="card-${key}"]`);
     return by["head.speed_deg_s"] === "applied" && by["hearing.min_speech_energy"] === "applied" && st.duckd.reachable;
   }, 30000), fs.readFileSync(path.join(work, "duckd.log"), "utf8").slice(-600));
 
-  const browser = await chromium.launch();
+  // 控制台的 3D 檢視要 WebGL：CI 的 Linux 沒有 GPU，跟組裝檢視器的檢查一樣開 SwiftShader
+  const browser = await chromium.launch({ args: ["--enable-unsafe-swiftshader"] });
   const external = [];
   const consoleErrors = [];
   async function open(viewport, mobile) {
