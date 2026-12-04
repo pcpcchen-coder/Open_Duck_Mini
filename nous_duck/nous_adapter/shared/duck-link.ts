@@ -80,6 +80,8 @@ export interface HelloMessage extends Base {
   voice_settings?: VoiceSetting[];
   /** DUCK-6：表情的說法（例如 眼睛給我愛心 → love）。 */
   voice_expressions?: VoiceExpression[];
+  /** 說話時可以依那句話的情緒換的表情（express 帶 until: speech_end，Nous Duck ADR-0023）。沒有這個欄位的鴨子不收 until。 */
+  speech_emotions?: string[];
 }
 
 export interface HeartbeatMessage extends Base {

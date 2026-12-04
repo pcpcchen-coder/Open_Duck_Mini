@@ -48,6 +48,15 @@ v0 的重點：
 - 回讀：ack `accepted` 只表示寫進設定檔；`settings_get` 讀到新值而且 `effective: true` 才算 `confirmed`（ADR-0021 §5）。
 - `label` 與說法用同一份字元規則（`$defs/move_text`）。
 
+## 說話時的情緒表情（2026-12-04，不升版號）
+
+鴨子說話時，眼睛跟著 Nous 正在說的那句話的情緒換表情（[ADR-0023](../docs/adr/ADR-0023-speech-emotion-eyes.md)）。Nous 判斷情緒，鴨子顯示：
+
+- **`hello.speech_emotions`**（鴨子才有、可省略）：說話時可以依那句話的情緒換的表情（每個也在 `expressions` 裡）。duckd 送 `happy`、`joy`、`love`、`sad`、`sorry`、`surprised`、`curious`、`confused`、`proud`、`greeting`、`grumpy`。
+- **`express` 多一個可省略的 `until: "speech_end"`**：這個表情是這段話的情緒。鴨子在進入 `speaking` 時不清掉它，說完（離開 `speaking`）就回到對話狀態的表情；還沒開始說就去了 `thinking`／`working` 以外的狀態也清掉。`duration_s` 是這句估計念多久，沒給或超過 30 秒時鴨子用 30 秒。
+- **只對 hello 帶 `speech_emotions`、而且列了那個表情的鴨子送 `until`**：舊的 duckd 會拒收（`express` 的 params 不收多的欄位）。
+- 不是說話情緒的表情帶 `until` 回 `unsupported`。回讀照舊：`state.expression` 讀到才算 `confirmed`。
+
 以下「預計內容」是 2026-11-12 的原規劃，保留當紀錄；v0 把 command／state／event／mission 合成一個檔案。
 
 ## 職責

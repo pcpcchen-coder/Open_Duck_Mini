@@ -139,7 +139,7 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 | `look` | 支援（頭部接手後） |
 | `gesture` | 支援 `nod`、`shake`、`tilt`、`look_around`；一次一個，進行中再來一個會被拒絕 |
 | `presence` | 支援：眼睛表情＋頭部小動作；`speech_level` 有持續更新才會點動 |
-| `express` | 支援（實體螢幕或虛擬面板；確認的是渲染端的表情，不是螢幕回讀）；代表鴨子實際狀態的表情（例如沒電）Nous 叫不出來 |
+| `express` | 支援（實體螢幕或虛擬面板；確認的是渲染端的表情，不是螢幕回讀）；代表鴨子實際狀態的表情（例如沒電）Nous 叫不出來。`until: "speech_end"`＝這段話的情緒（hello 的 `speech_emotions`）：進入 `speaking` 不清掉、說完就回到對話狀態的表情；有 `duration_s` 的表情在對話狀態之間切換時照自己的時限，離開對話才清（[ADR-0023](../../docs/adr/ADR-0023-speech-emotion-eyes.md)）。離線渲染：`tools/speech_emotion_preview.py` |
 | `settings_change`、`settings_get` | 支援（要帶 `--settings-dir`；見下面「用說的改設定與叫表情」，只有單元測試） |
 | `track` | 有感知來源在餵 UDP 8793 時支援（只動頭；`body: true` 會被改成 false 並回報）；沒有來源回 `unsupported`。`sound` 見下面「聽聲辨位轉頭」 |
 | `walk` | `unsupported`：步態 host 還沒接進主程式、實機走路要有人在場（足底開關已接上，按壓與站姿讀值正確，走路踩地沒測；見[走路前提清單](../../docs/walk-prerequisites.md)） |

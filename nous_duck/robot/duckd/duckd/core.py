@@ -192,6 +192,7 @@ class Duckd:
         self.commands_by_action: dict[str, int] = {}
         self.presence_log: deque = deque(maxlen=20)
         self.speech_level_seen = 0
+        self.speech_emotions_received = 0  # 收過幾次「這段話的情緒」（express until=speech_end，ADR-0023）
         #: 「對話時讓頭出力」的狀態（本機 status 與設定頁用）
         self._auto_engaged = False  # 這次接手是不是自動的（本機 engage 的不自動放開）
         self._auto_idle_since: float | None = None
@@ -300,6 +301,7 @@ class Duckd:
             gestures=self.listed_gestures(),
             **({"moves": self.public_moves()} if self.moves is not None and self.moves.available else {}),
             expressions=self.eyes.expressions if self.eyes else [],
+            **({"speech_emotions": self.eyes.speech_emotions} if self.eyes else {}),
             sounds=[],
             **self._voice_hello(),
         )
@@ -553,7 +555,14 @@ class Duckd:
             return Decision(False, "unknown_name", f"expression {name}")
         if not self.eyes.can_request(name):
             return Decision(False, "unsupported", f"expression {name} is local-only (reflects real duck state)")
-        self.eyes.express(name, params.get("duration_s"))
+        until = params.get("until")
+        if until == "speech_end" and not self.eyes.speech_emotion_ok(name):
+            return Decision(False, "unsupported", f"expression {name} is not a speech emotion (see hello.speech_emotions)")
+        speaking = self.presence.state == "speaking"
+        self.eyes.express(name, params.get("duration_s"), until=until, speaking=speaking)
+        if until == "speech_end":
+            self.speech_emotions_received += 1
+            log.info("說話情緒：%s（%s）", name, "說話中" if speaking else f"等開口，目前 {self.presence.state}")
         return Decision(True, applied=dict(params))
 
     def _do_settings_get(self, params, ttl_ms, now, rid):
@@ -608,7 +617,7 @@ class Duckd:
                 self.presence_motion = True
             self._state_dirty = True
             if self.eyes is not None:
-                self.eyes.clear_express()
+                self.eyes.presence_changed(state)
         self._sync_eyes(now)
 
     def _do_track(self, params, ttl_ms, now, rid):
@@ -1537,6 +1546,8 @@ class Duckd:
                     self._clear_hold("link_lost")
                     self._end_tracking()
                     self.presence.set("idle", None, now)
+                    if self.eyes is not None:  # 斷線：這段話的情緒、有時限的表情都不留（ADR-0023 §3）
+                        self.eyes.presence_changed("idle")
                     self.presence_motion = False
                     self._local_wake_until = None
                 self._event(name, **fields)

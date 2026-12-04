@@ -50,6 +50,15 @@ On the duck settings page the user attaches "voice phrases" to settings and eye 
 - Read-back: an `accepted` ack only means the settings file was written; it is `confirmed` once `settings_get` shows the new value with `effective: true` (ADR-0021 §5).
 - `label` and phrases use the same character rule (`$defs/move_text`).
 
+## Speech emotion on the eyes (2026-12-04, no version bump)
+
+While the duck speaks, its eyes follow the emotion of the sentence Nous is saying ([ADR-0023](../docs/adr/ADR-0023-speech-emotion-eyes.md), Chinese). Nous judges the emotion; the duck shows it:
+
+- **`hello.speech_emotions`** (duck only, optional): expressions the duck shows for the emotion of what is being said (each is also in `expressions`). duckd sends `happy`, `joy`, `love`, `sad`, `sorry`, `surprised`, `curious`, `confused`, `proud`, `greeting`, `grumpy`.
+- **`express` gains an optional `until: "speech_end"`**: the expression is the emotion of this stretch of speech. The duck keeps it when presence enters `speaking` and returns to the conversation-state expression when it leaves `speaking`; if presence goes anywhere other than `thinking`/`working` before any speech, it is cleared too. `duration_s` is how long the sentence is estimated to take; omitted or above 30 s, the duck uses 30 s.
+- **Send `until` only to a duck whose hello lists `speech_emotions` including that expression**: older duckd rejects it (`express` params allow no extra fields).
+- An expression that is not a speech emotion returns `unsupported` with `until`. Read-back is unchanged: `confirmed` once `state.expression` shows it.
+
 ## Responsibility
 
 duck-link is the **only** interface between the duck (Pi Zero 2 W) and Nous (Mac mini). The two sides share no code. They share only the versioned JSON Schemas here. The Mac side (TypeScript) and the duck side (Python) validate every message they send and receive against the same schemas.
