@@ -42,7 +42,7 @@ out = nav.step(frame)                    # 每個控制週期（20 ms）呼叫�
 | 欄位 | 內容 |
 |---|---|
 | `vx`、`vy`、`yaw_rate` | 速度指令目標（m/s、rad/s）。**沒有做加速度限制**，那是身體端 safety 的事 |
-| `head` | 頭部目標（rad）。走路時一律回正，停下找標籤時才轉 ±0.5 rad |
+| `head` | 頭部目標（rad）。走路時一律回正，停下找標籤時才轉 ±0.3 rad（2026-12-04 從 ±0.5 縮小） |
 | `events` | duck-link v0 `event` 訊息形狀的清單：`mission_progress`、`mission_done`、`mission_failed`、`undocked`、`docked`、`charging_started` |
 | `active` | `False` 表示導航不要求控制權（速度一定是 0）。`True` 時 duckd 的 `control_source` 是 `mission` |
 
@@ -60,7 +60,7 @@ A 線要把走路指令來源做成可換的（操作頁「按住才走」、duc
 | 不做的事 | **不做加速度限制、不夾限**：那是仲裁器的事（ADR-0009 §2.5）。導航只送「目標」 |
 | 回饋 | 仲裁器實際送給步態的值要放回下一個 `SensorFrame.applied_cmd`（定位的短程里程用它）；被手把或緊急停止接管時，`applied_cmd` 就是接管後的值 |
 | 讓出控制權 | `active=False` 時速度一定是 0，仲裁器不用採用；任務結束、失敗、取消的那一個週期就會變成 `False` |
-| 頭 | 走路時頭目標一律 0；停下找標籤時才轉 head_yaw ±0.5（只在速度為 0 時） |
+| 頭 | 走路時頭目標一律 0；停下找標籤時才轉 head_yaw ±0.3（只在速度為 0 時；2026-12-04 從 ±0.5 縮小） |
 
 最小速度門檻（模擬，[週末預演 §4.1](../../docs/validation/walk-weekend-sim-2026-12-04.md)、[sim-nav §4.1](../../docs/validation/sim-nav-2026-11-25.md)）：
 

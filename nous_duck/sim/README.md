@@ -35,6 +35,7 @@ R-001（2026-11-12）後新增：
 | [`walk_sim/mass.py`](walk_sim/mass.py)、[`walk_sim/mass_compare.py`](walk_sim/mass_compare.py) | **加裝後的質量模型**：依 [`mass_budget/`](mass_budget/README.md) 的質量預算，把元件合進上游模型的 body 慣量（可加可減：拿掉頭裡的 Pi Zero 2 W、機身加 Pi 4 等），再比較上游模型與加裝後的站立、走路、起步門檻、頭部大角度、跌倒率與加重餘裕 | 可用（模擬值）；**重量與位置都是估計，沒有秤過**（2026-11-26，[驗證紀錄](../docs/validation/mass-model-2026-11-26.md)） |
 | [`posture_sim/`](posture_sim/) | **原地蹲低與起立**（第一版「坐下」，ADR-0020 草案）：50 Hz 關鍵影格內插、重心餘裕、腳滑、力矩；中途停住、放鬆、控制迴圈卡住、舵機參數與加重的變化 | 可用（模擬值，2026-11-28，[驗證紀錄](../docs/validation/posture-crouch-sim-2026-11-28.md)）；**腿還沒在實機上動過** |
 | [`walk_sim/weekend.py`](walk_sim/weekend.py) | 2026-12-04 週末第一次試走的預演：用目前的機身質量（[`mass_budget/p3_*.json`](mass_budget/README.md)，現在的頭與新頭殼）重跑；架高、著地、慢走三階段的正常範圍；頭不回正時走路；對策試驗（[驗證紀錄](../docs/validation/walk-weekend-sim-2026-12-04.md)） | 可用（模擬值；重量是估計） |
+| [`walk_sim/weigh_check.py`](walk_sim/weigh_check.py) | 新頭殼（已裝上、還沒秤重）的加重餘裕、偏航修正、舵機偏弱的檢查；**收到實測重量後一行指令給出「可不可以著地試走」**（約 20 秒） | 可用（模擬值） |
 | [`nav_sim/`](nav_sim/) | 把導航核心 [`robot/navigation/duck_nav`](../robot/navigation/README.md) 接上全身走路模擬：依地圖蓋牆、家具、充電座與貼了 tag36h11 貼圖的標籤；標籤觀測、障礙點、充電訊號是 **mock** | 可用；充電座的 V 形導引與電氣行為**沒有模擬** |
 | [`nav_sim/tagcheck.py`](nav_sim/tagcheck.py) | 頭上相機算圖＋OpenCV 的 tag36h11 偵測器，對照 mock 的標籤觀測 | 可用；算圖沒有畸變、模糊、雜訊 |
 

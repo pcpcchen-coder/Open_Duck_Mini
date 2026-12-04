@@ -46,7 +46,8 @@ class NavConfig:
     soft_pos_sigma: float = 0.16
     soft_since_tag_s: float = 4.0
     scan_hold_s: float = 1.4
-    scan_head_yaw: float = 0.5
+    #: 找標籤時轉頭的角度（只在速度 0 時）。2026-12-04 從 0.5 縮到 0.3：頭的重量還沒秤，模擬裡頭取上限時站著轉到 −0.5 會跌倒（walk-weekend-sim §4.3）。
+    scan_head_yaw: float = 0.3
     scan_rotate_rad: float = 1.6
     lost_timeout_s: float = 45.0
     mission_timeout_s: float = 600.0
