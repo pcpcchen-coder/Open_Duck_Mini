@@ -63,7 +63,8 @@ class WalkSession:
         self.core = core
         self.run_dir = Path(run_dir)
         self.fake = False  # walk-start --fake：步態 host 用假硬體（不碰舵機），只驗證交接
-        self._spawn = spawn or (lambda: default_spawn(self.run_dir, extra=["--fake"] if self.fake else None))
+        self.tilt_stop_deg: float | None = None  # walk-start --tilt-stop-deg：現場收緊相對傾角門檻（5～15°）
+        self._spawn = spawn or (lambda: default_spawn(self.run_dir, extra=self._spawn_extra()))
         self._endpoint_factory = endpoint_factory or (lambda: gait_link.duckd_endpoint(self.run_dir))
         self._throttled = throttled
         self._port_free = port_free or (lambda: True)
@@ -86,7 +87,13 @@ class WalkSession:
         self._deadline: float | None = None
 
     # ---------------------------------------------------------- 入口（本機 duckd-ctl）
-    def start(self, now: float, suspended: bool = False, fake: bool = False) -> dict:
+    def _spawn_extra(self) -> list[str]:
+        extra = ["--fake"] if self.fake else []
+        if self.tilt_stop_deg is not None:
+            extra += ["--tilt-stop-deg", f"{self.tilt_stop_deg:g}"]
+        return extra
+
+    def start(self, now: float, suspended: bool = False, fake: bool = False, tilt_stop_deg: float | None = None) -> dict:
         c = self.core
         with c.lock:
             if self.state not in ("idle", "failed"):
@@ -94,6 +101,13 @@ class WalkSession:
             why = self._preconditions(suspended)
             if why:
                 return {"ok": False, "error": why}
+            if tilt_stop_deg is not None:
+                from .fall import REL_STOP_RANGE  # noqa: PLC0415
+
+                lo, hi = REL_STOP_RANGE
+                if not (isinstance(tilt_stop_deg, (int, float)) and lo <= float(tilt_stop_deg) <= hi):
+                    return {"ok": False, "error": f"--tilt-stop-deg 只能是 {lo:g}～{hi:g}（只能比預設 15° 嚴）"}
+            self.tilt_stop_deg = None if tilt_stop_deg is None else float(tilt_stop_deg)
             self.suspended, self.fake, self.bye, self.last_status, self.result = suspended, fake, None, None, None
             c._cancel_gesture("interrupted")
             c._end_tracking()
@@ -101,7 +115,8 @@ class WalkSession:
             c.presence_motion = False
             c.arbiter.local_head_goal({n: 0.0 for n in HEAD_JOINTS})  # ADR-0016：走路時頭回正
             self._enter("preparing", now, PREPARE_TIMEOUT_S, "頭回正")
-            return {"ok": True, "state": self.state, "suspended": suspended, "fake": fake}
+            return {"ok": True, "state": self.state, "suspended": suspended, "fake": fake,
+                    "tilt_stop_deg": self.tilt_stop_deg if self.tilt_stop_deg is not None else 15.0}
 
     def forward_walk(self, vx: float, vy: float, yaw: float, ttl_ms: int, now: float, source: str = "local_cli") -> dict:
         """把一筆走路意圖轉給步態 host。夾限、加速度限制、ttl 都在步態 host 的仲裁器；這裡只決定「現在聽誰的」。"""

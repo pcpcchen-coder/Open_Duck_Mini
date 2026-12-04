@@ -174,7 +174,12 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
             if cmd == "walk-status":
                 return {"ok": True, **w.status()}
             if cmd == "walk-start":
-                return w.start(now, suspended=bool(request.get("suspended")), fake=bool(request.get("fake")))
+                t = request.get("tilt_stop_deg")
+                try:
+                    t = None if t is None else float(t)
+                except (TypeError, ValueError):
+                    return {"ok": False, "error": "tilt_stop_deg 要是數字"}
+                return w.start(now, suspended=bool(request.get("suspended")), fake=bool(request.get("fake")), tilt_stop_deg=t)
             if cmd == "walk-stop":
                 return w.finish(now, "walk-stop")
             if cmd == "walk-recover":

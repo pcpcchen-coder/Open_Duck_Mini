@@ -30,6 +30,8 @@ FALLING_TILT_DEG = 25.0
 #: 相對「剛站好時」的傾角變化超過這個值、持續 REL_HOLD_S → 停下（不是跌倒）。C 線 2026-12-04 模擬推的初值
 #: （walk-weekend-sim-2026-12-04.md §6：模型站著本來就有 roll −5.1°，所以要用相對值；走路時最大約 6°）
 REL_STOP_DEG = 15.0
+#: 現場可以收緊到這個範圍（walk-start --tilt-stop-deg）；只能比預設嚴，不能放寬
+REL_STOP_RANGE = (5.0, 15.0)
 REL_HOLD_S = 0.2
 
 
@@ -90,9 +92,12 @@ class FallDetector:
     """每圈呼叫 `update()`。`fallen` 一旦成立就鎖住，要 `reset()`（本機人工復位，ADR-0009 §2.7）。"""
 
     def __init__(self, tilt_limit: float = FALL_TILT_DEG, hold_s: float = FALL_HOLD_S,
-                 falling_rate: float = FALLING_RATE, falling_tilt: float = FALLING_TILT_DEG):
+                 falling_rate: float = FALLING_RATE, falling_tilt: float = FALLING_TILT_DEG,
+                 rel_stop_deg: float = REL_STOP_DEG):
         self.tilt_limit, self.hold_s = tilt_limit, hold_s
         self.falling_rate, self.falling_tilt = falling_rate, falling_tilt
+        lo, hi = REL_STOP_RANGE
+        self.rel_stop_deg = min(max(float(rel_stop_deg), lo), hi)  # 只能收緊：超出範圍就夾回去
         self.state = FallState()
         self._over_since: float | None = None
         self.baseline = None
@@ -113,7 +118,7 @@ class FallDetector:
         s.tilt_deg = None if t is None else round(t, 1)
         rel = angle_between(accel, self.baseline) if (accel is not None and self.baseline is not None) else None
         s.rel_tilt_deg = None if rel is None else round(rel, 1)
-        if rel is not None and rel > REL_STOP_DEG:
+        if rel is not None and rel > self.rel_stop_deg:
             if self._rel_since is None:
                 self._rel_since = now
             elif now - self._rel_since >= REL_HOLD_S and not s.rel_over:

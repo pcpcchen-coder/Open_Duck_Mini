@@ -53,6 +53,7 @@ def main() -> int:
     p.add_argument("--soft", action="store_true", help="eyes-reinit 不拉 RES（不會黑一下；控制器真的被重置時可能不夠）")
     p.add_argument("--suspended", action="store_true", help="walk-start：鴨子架高（腳不著地），不檢查站姿")
     p.add_argument("--fake", action="store_true", help="walk-start：步態 host 用假硬體（不碰舵機），只驗證交接")
+    p.add_argument("--tilt-stop-deg", type=float, default=None, help="walk-start：相對傾角停止門檻（5～15°，預設 15；頭比估計重 100 g 以上用 10）")
     for k, h in (("--vx", "walk-cmd：前後 m/s"), ("--vy", "walk-cmd：左右 m/s"), ("--yaw", "walk-cmd：轉向 rad/s")):
         p.add_argument(k, type=float, default=0.0, help=h)
     p.add_argument("--socket", type=Path, default=None)
@@ -73,6 +74,8 @@ def main() -> int:
     elif args.cmd == "walk-start":
         fields["suspended"] = args.suspended
         fields["fake"] = args.fake
+        if args.tilt_stop_deg is not None:
+            fields["tilt_stop_deg"] = args.tilt_stop_deg
     elif args.cmd == "walk-hold":
         fields.update(vx=args.vx, vy=args.vy, yaw=args.yaw)
     elif args.cmd == "walk-cmd":

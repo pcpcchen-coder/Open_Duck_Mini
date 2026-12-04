@@ -280,3 +280,13 @@ def test_missing_walk_session_explains_why():
     from conftest import make_harness
     h = make_harness()
     assert "--legs" in handle(h.core, None, {"cmd": "walk-status"}, now=h.t)["error"]
+
+
+def test_tilt_stop_deg_is_passed_to_gait_host():
+    r = Rig()
+    res = handle(r.core, None, {"cmd": "walk-start", "tilt_stop_deg": 10}, now=r.h.t)
+    assert res["ok"] and res["tilt_stop_deg"] == 10.0
+    assert r.w._spawn_extra() == ["--tilt-stop-deg", "10"]
+    r2 = Rig()
+    assert "5～15" in r2.w.start(r2.h.t, tilt_stop_deg=20)["error"]
+    assert not handle(r2.core, None, {"cmd": "walk-start", "tilt_stop_deg": "x"}, now=r2.h.t)["ok"]
