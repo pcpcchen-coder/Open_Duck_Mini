@@ -164,7 +164,13 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
         if cmd in ("walk-start", "walk-cmd", "walk-resume", "walk-pause", "walk-stop", "walk-status", "walk-hold", "walk-release", "walk-recover"):
             w = getattr(core, "walk", None)
             if w is None:
-                return {"ok": False, "error": "這個 duckd 沒有走路交接（要用 --legs 啟動；ADR-0022）"}
+                if getattr(core, "posture", None) is None:
+                    why = "這個 duckd 沒有用 --legs 啟動：走路交接要 duckd 管腿（ADR-0022）"
+                elif getattr(core.body, "mock", False):
+                    why = "這個 duckd 用的是模擬身體（--body mock）：模擬身體不支援走路交接（沒有步態 host 可以接手）"
+                else:
+                    why = "這個 duckd 沒有建立走路交接（ADR-0022）"
+                return {"ok": False, "error": why}
             if cmd == "walk-status":
                 return {"ok": True, **w.status()}
             if cmd == "walk-start":

@@ -271,3 +271,12 @@ def test_source_is_decided_by_the_entry_not_the_request():
     r.to_walking()
     handle(r.core, None, {"cmd": "walk-hold", "vx": 0.15, "source": "mission"}, now=r.h.t)
     assert r.w.owner == "operator_page"
+
+
+def test_missing_walk_session_explains_why():
+    r = Rig()
+    r.core.walk = None
+    assert "模擬身體" in handle(r.core, None, {"cmd": "walk-status"}, now=r.h.t)["error"]
+    from conftest import make_harness
+    h = make_harness()
+    assert "--legs" in handle(h.core, None, {"cmd": "walk-status"}, now=h.t)["error"]
