@@ -16,6 +16,7 @@
 
 | 分區 | 內容 | 現況（2026-11-29） |
 |---|---|---|
+| 走路 | 第一次試走用（2026-12-04，[ADR-0022](../../docs/adr/ADR-0022-walk-bus-handoff.md) §2.4）：開始（架高／著地，先確認）、繼續踏步、暫停、結束；**按住才走、放開就停**的前進／左轉／右轉三顆；步態狀態（相對傾角、足底開關、跌倒、緊急停止、傾角停下、腿部目標異常、被拒絕的原因）、現在誰在控制。頂端的「暫停走路」與「緊急停止」在任何分區都看得到 | **腿會動**。duckd 的走路交接是 A 線 PR #138；頁面只對假的 duckd（mock）測過，**沒有連過步態 host、沒有實機**。見下面「走路」 |
 | 功能開關 | 對話時讓頭出力、聽聲轉頭、具名動作、對話時的頭部小動作、說話時點頭、喚醒詞、對話提示音 | 7 項接上（duckd 5 項、duck-voice 2 項），即時生效。「對話時讓頭出力」預設關（ADR-0014 補充 §A）；聽聲轉頭只在對話中轉。看人（鏡頭未到）、語音終端是停用的 |
 | 語音與聲音 | **喇叭音量（對話與提示音）**、提示音音量與上限、本機靜音、喚醒詞、門檻倍數；進階 1 項 | 7 項接上 `duck-voice`，即時生效。喇叭音量調的是喇叭的硬體音量，對話的聲音也會跟著變；夜間時段、夜間上限、變聲停用 |
 | 聽聲轉頭門檻 | 語音能量門檻、停穩等待、回正時間、死區；進階 5 項 | 9 項都接上（`duck-doa` 5 項、duckd 4 項），即時生效 |
@@ -88,10 +89,11 @@
 | `duck_settings/console_proxy.py` | 把舵機控制台（本機 8080）轉發到 `/console/`，以及頂端「緊急停止」叫控制台的部分（ADR-0019 §2.9） |
 | `duck_settings/voice.py` | 語音辨識詞（`voice.json`）：哪一項能用語音改、往哪個方向、說法檢查與讀寫、用 `duck_link` 改設定與回讀（ADR-0021） |
 | `duck_settings/moves.py` | 語音動作的對應表（`moves.json`）：格式、驗證、讀寫、歷史版本、變更紀錄、內建 8 筆。只用標準函式庫（見下面「語音動作的對應表」） |
+| `duck_settings/walk.py` | 走路按鈕：三個方向換成速度、轉給 duckd 的本機介面（不續送）、每一次按記進變更紀錄 |
 | `duck_settings/cli.py` | 本機命令列：`list`／`get`／`set`／`reset`／`import-doa` |
-| `tests/` | 單元測試、HTTP、對模擬聲源方位服務的端到端、語音動作對應表與 API（153 項，其中字元規則照 `protocol/examples/move-text.json` 的樣本） |
+| `tests/` | 單元測試、HTTP、對模擬聲源方位服務的端到端、語音動作對應表與 API、走路按鈕（224 項，其中字元規則照 `protocol/examples/move-text.json` 的樣本） |
 | `tests/web/check_settings.cjs` | 無頭瀏覽器檢查與截圖（自己啟動設定頁＋模擬的 duckd 與聲源方位服務；語音動作區另外對假的 duckd） |
-| `tests/fake_duckd_moves.py` | 假的 duckd 本機控制介面（mock）：回報頭部上限與動作庫、試播、各種失敗情境 |
+| `tests/fake_duckd_moves.py` | 假的 duckd 本機控制介面（mock）：回報頭部上限與動作庫、試播、各種失敗情境；簡化的走路交接狀態機（不是步態 host） |
 | [`../deploy/pi4/deploy_settings.sh`](../deploy/pi4/deploy_settings.sh) | 部署到 Pi、systemd 服務 `duck-settings` |
 
 其他模組裡跟設定有關的檔案：[`../duckd/duckd/settings_in.py`](../duckd/duckd/settings_in.py)（duckd 讀設定）、[`../audio/duck_audio/doa.py`](../audio/duck_audio/doa.py) 的 `DoaSettings`。
@@ -134,6 +136,19 @@ Nous 只有在頭有出力、或開著「對話時讓頭出力」時才看得到
 | `MovesStore(dir).save(moves, source, head_limits=, gestures=, base_revision=)` | 整張表換掉；另有 `upsert`、`delete`、`set_enabled`、`restore_previous`，都走 `save` |
 | `normalize_move(move, head_limits=, gestures=)`／`validate_moves(moves, head_limits=, gestures=)` | 只檢查不存（試播還沒存的內容時用） |
 | `MoveError` | 被拒絕。`errors`：`{"<id>.<欄位>": 原因}`（例如 `look_left.steps[0].head_yaw_deg`、`wave_hi.phrases[1]`），`code`：`invalid`／`conflict`／`io`；什麼都沒寫進去 |
+
+## 走路（按住才走、放開就停）
+
+狀態：2026-12-04，給使用者週末第一次試走（[ADR-0022](../../docs/adr/ADR-0022-walk-bus-handoff.md) §2.4，來源 `operator_page`）。驗證層級：單元測試（`tests/test_walk.py`）、對**假的 duckd**（mock）的無頭瀏覽器（桌機 1280、手機 375）。**沒有連過真的步態 host、沒有實機**；實機照[走路測試流程](../../docs/walk-test-plan.md)，使用者在場才做。
+
+- **怎麼停**：放開按鈕、手指滑出按鈕、`pointercancel`、視窗失去焦點、頁面切到背景（`visibilitychange` 變 hidden、`pagehide`）、另一根手指碰到畫面任何地方 → 立刻送 `walk_release`（速度 0）。頁面每 0.1 s 送一次 `walk_hold`，duckd 每筆只管 0.3 s，所以頁面當掉、網路斷了也會在 0.3 s 內停。任何一筆失敗或超過 400 ms 沒回應，頁面就停止送、顯示原因，不自動重試；伺服器也不替頁面續送。鍵盤不能走（沒有綁按鍵，不會有自動重複）。
+- **一直看得到的停止**：頁面頂端（固定在畫面上，手機 375 px 也是）有「暫停走路」（步態暫停、扭力保持，要按「繼續踏步」才會再走）與「緊急停止」（duckd 轉給步態 host：速度歸零、鎖住，ADR-0022 §2.5）。
+- **按鈕預設鎖住**：只有 duckd 回報 `walking`、步態沒有暫停、沒有緊急停止／跌倒／傾角停下／腿部目標異常／租約斷線時才能按；鎖住時寫出原因。按住途中變成鎖住也會立刻送放開。
+- **開始前確認**：寫明人要在旁邊、啟動的大約 1 秒腿會變軟（上游把 kp 降到 2，ADR-0022 §1）、著地時要扶著、區網內任何人都按得到。API 沒帶 `confirmed: true` 就不送給 duckd。
+- **只有三顆**：前進 vx 0.15、左轉 yaw 0.6、右轉 yaw −0.6。頁面只送方向名稱，速度由伺服器（`walk.py` 的 `BUTTONS`）換算：區網內的人沒辦法經這一頁要求後退、側移或更快。步態 host 自己還有上限（0.15／0／0.6）。
+- **紀錄**：每一次按記兩筆（按下：開始或被拒；放開：按了幾秒、送了幾筆、為什麼放開），按住期間的續送不逐筆記；開始、繼續、暫停、結束各一筆。頁面「最近的變更」顯示成「按住「前進」：開始」「放開「前進」：已送停止・按了 2.1 秒、送了 21 筆（放開）」。
+- **誰在控制**：顯示 duckd 回報的 `owner`（操作頁、本機指令；導航任務與 Nous 是規劃中的來源，ADR-0022 §2.7）與最近被搶占的紀錄。被別的來源占著時按下會被拒絕，頁面寫出是誰。
+- **區網內沒有密碼**（使用者 2026-11-26 決定，沒有改）：同一個 Wi-Fi 的任何人都按得到走路按鈕。保護和試播同一套：區網來源、同源、`X-Duck-Settings` 標頭、每一次都有紀錄。
 
 ## 語音辨識詞（`voice.json`，ADR-0021）
 
@@ -237,6 +252,8 @@ ssh duck-pi4 '~/duck/settings/duck-settings set privacy.sound_direction true'
 
 `GET /api/state`、`GET /api/expressions`、`POST /api/save {changes, base_revision, confirm_measurements}`、`POST /api/reset {keys}`、`POST /api/restore_previous`、`POST /api/preview_expression {name}`、`GET /healthz`。
 
+走路：`GET /api/walk_status`、`POST /api/walk_start {suspended, confirmed}`、`POST /api/walk_hold {dir: forward|left|right, press}`、`POST /api/walk_release {press, why}`、`POST /api/walk_resume`、`POST /api/walk_pause`、`POST /api/walk_stop`。轉給 duckd 本機介面的 `walk-status`、`walk-start`、`walk-hold`、`walk-release`、`walk-resume`、`walk-pause`、`walk-stop`（A 線 PR #138）。
+
 語音動作：`POST /api/moves_save {move, base_revision}`、`POST /api/moves_delete {id, base_revision}`、`POST /api/moves_enable {id, enabled, base_revision}`、`POST /api/moves_restore_previous`、`POST /api/try_move {id}` 或 `{move}`、`POST /api/try_move_stop`、`GET /api/try_move_status`。`/api/state` 多一塊 `moves`（清單、版本、duckd 回報的頭部上限與動作庫、duckd 讀到的版本）。
 
 被拒絕時回 400（不合格，`errors` 逐項說明）、409（別人先改過了；或 duckd 沒有試播，`duckd_code` 是 duckd 給的原因代碼）、403（存取限制）、503（duckd 沒在跑，不能預覽或試播）、500（寫不進檔案，附原因）。
@@ -258,4 +275,5 @@ ssh duck-pi4 '~/duck/settings/duck-settings set privacy.sound_direction true'
 - 用說的改設定：鴨子這端做好了（[ADR-0021](../../docs/adr/ADR-0021-voice-settings.md)，見上面「語音辨識詞」），Nous／AIOS 端（B 線）還沒接，沒有實機語音測試。
 - presence 各狀態的個別角度、人臉追蹤的增益、聽聲轉頭的平滑視窗：還在程式裡。
 - 語音動作：duckd 讀表、試播與播放（A 線）、Nous 拿到名稱與說法（B 線）；都接上之後在實機上試播、補驗證紀錄。內建角度要使用者在場調。
+- 走路：接上 A 線的 duckd（PR #138）之後，先在 Pi 上用 `--fake` 步態 host、再架高、再著地扶著，照[走路測試流程](../../docs/walk-test-plan.md)補實機紀錄。手機上真的手指（不是模擬的 PointerEvent）放開、滑出、來電切走時有沒有停，要在實機上看。
 - 頁面只有繁體中文。

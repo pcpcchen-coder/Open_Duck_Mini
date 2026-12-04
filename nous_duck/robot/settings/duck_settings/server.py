@@ -17,6 +17,11 @@
 - POST /api/rest_head         {}                            請 duckd 把頭慢慢放到休息姿勢再放鬆（**頭會動**；ADR-0014 §G）
 - POST /api/eyes_reinit       {hard}                        請 duckd 重新初始化眼睛螢幕（硬＝拉 RES，兩眼黑一下；不碰舵機）
 - GET  /api/try_move_status                                 duckd 回報的試播進度
+- GET  /api/walk_status                                     duckd 回報的走路交接狀態（ADR-0022；`walk.py`）
+- POST /api/walk_start        {suspended, confirmed}        請 duckd 開始走路交接（**腿會動**；條件由 duckd 檢查）
+- POST /api/walk_hold         {dir, press}                  按住：頁面每 0.1 s 送一次，duckd 每筆只管 0.3 s；伺服器不續送
+- POST /api/walk_release      {press, why}                  放開（速度 0）
+- POST /api/walk_resume／walk_pause／walk_stop {}
 - GET  /healthz
 
 存取範圍（ADR-0019 §2.4）：
@@ -44,6 +49,7 @@ from pathlib import Path
 from . import __version__, schema, status
 from . import moves as mv
 from . import voice as vc
+from . import walk as wk
 from .console_proxy import LOGGED_ACTIONS, ConsoleProxy
 from .eyes_preview import ExpressionPreviews
 from .store import SaveError, Store
@@ -106,6 +112,7 @@ class SettingsApp:
         self.console = console if console is not None else ConsoleProxy(None)
         self._status_lock = threading.Lock()
         self._status: tuple[float, dict, dict, dict] | None = None
+        self.walk = wk.WalkControl(duckd_sockets, self._log_try)
 
     def _system(self) -> tuple[dict, dict, dict]:
         """服務狀態每秒最多查一次（systemctl 是子行程）。"""
@@ -332,6 +339,8 @@ class SettingsApp:
             return self.estop_all(client)
         elif action == "try_move":
             return self._try_move(body, client)
+        elif action in wk.ACTIONS:
+            return self.walk.command(action, body, client)
         elif action == "rest_head":
             return self._rest_head(client)
         elif action == "eyes_reinit":
@@ -478,6 +487,9 @@ def make_handler(app: SettingsApp):
             elif path == "/api/try_move_status":
                 if self._gate(api=True):
                     self._json(HTTPStatus.OK, {"ok": True, **app.try_move_status()})
+            elif path == "/api/walk_status":
+                if self._gate(api=True):
+                    self._json(HTTPStatus.OK, {"ok": True, **app.walk.status()})
             else:
                 self._json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "找不到"})
 
@@ -570,7 +582,7 @@ def make_handler(app: SettingsApp):
                 log.exception("%s 失敗", action)
                 self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": f"伺服器錯誤：{exc}"})
                 return
-            if action not in ("preview_expression", "try_move", "try_move_stop", "eyes_reinit", "estop_all"):
+            if action not in ("preview_expression", "try_move", "try_move_stop", "eyes_reinit", "estop_all", *wk.ACTIONS):
                 log.info("%s：改了 %s", action, sorted(result.get("changed", {})))
             self._json(HTTPStatus.OK, {"ok": True, **result})
 
