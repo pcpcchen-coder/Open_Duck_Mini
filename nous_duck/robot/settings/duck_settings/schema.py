@@ -56,7 +56,7 @@ PRESENCE_LABEL = {
 
 SECTIONS = (
     ("features", "功能開關", "打開或關掉鴨子的各項行為。"),
-    ("audio", "語音與聲音", "喇叭音量（對話也會跟著變）、提示音、喚醒詞。夜間時段與變聲還不能設定。"),
+    ("audio", "語音與聲音", "喇叭音量（對話也會跟著變）、提示音、喚醒詞、喚醒後等你開口的時間。夜間時段與變聲還不能設定。"),
     ("hearing", "聽聲轉頭門檻", "多大聲才算有人說話、轉頭前要等多久、多久沒聲音就回正。"),
     ("servos", "舵機", "所有舵機的設定都在這裡：每一軸最多轉到哪裡、頭轉多快、接手後能離開多遠、休息姿勢。"
                        "各軸的上下限只能在程式的安全上限內**調小**（ADR-0009 §2.5、ADR-0019）；要放大得改程式。"),
@@ -255,6 +255,13 @@ def _build() -> tuple[Setting, ...]:
     add(Setting("audio.wake_holdoff_s", "audio", "叫醒後多久內不再聽喚醒詞", "number", 8.0,
                 "叫醒一次之後，這段時間內不再偵測喚醒詞（對話由語音終端接手）。有對話狀態回報時，對話期間本來就不偵測。",
                 consumer=VOICE, min=2.0, max=60.0, step=1.0, unit=" 秒", advanced=True))
+    add(Setting("audio.wake_silence_s", "audio", "喚醒後等你開口的時間", "int", 10,
+                "鴨子說完「我在」、開始聽之後，這麼久沒聽到人開口就結束這次通話。"
+                "時間越長，被誤喚醒時麥克風的聲音送到 Nous 的時間也越長（隱私上的代價）。"
+                "計時的是 Nous：duckd 改值後約 1 秒內重送 hello 告訴 Nous，Nous 從下一次喚醒開始用，正在進行的通話不變；"
+                "Nous 在自己的 hello 回報它在用的秒數才算「已生效」，舊版 Nous 不認得這一項，照它自己的預設（10 秒）。",
+                consumer=DUCKD, min=10, max=60, step=1, unit=" 秒",
+                basis="使用者 2026-12-04 要求放到設定頁、可調 10～60 秒；原本 Nous 寫死 5 秒，叫醒抬頭約 4 秒會把時間吃掉"))
     add(Setting("features.voice_terminal", "features", "語音終端（鴨子上的 Nous 頁面）", "bool", True,
                 "讓鴨子自己的麥克風與喇叭和 Nous 對話。", status="planned",
                 blocked_by="Pi 上無螢幕的 Chromium 已確認拿得到麥克風，但還沒有真的連 Nous、出聲測過（要你在場）；啟動它的服務也還沒做"))

@@ -118,7 +118,7 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   ok("已實作的設定顯示「已生效」", (await chip(page, "hearing.min_speech_energy")) === "已生效" && (await chip(page, "eyes.presence.thinking")) === "已生效");
   // 模擬的 duckd 沒有接手頭部：頭部相關的項目不能寫「已生效」，要照實說現在不會動與原因（ADR-0014 補充 §C）
   const trackChip = await chip(page, "features.track_sound");
-  ok("頭沒出力時，頭部項目顯示「已讀到，但現在不會動」與原因", /^已讀到，但現在不會動：/.test(trackChip) && /頭部沒有出力/.test(trackChip) && !/已生效/.test(trackChip), trackChip);
+  ok("頭沒出力時，頭部項目顯示「已讀到，但現在沒有效果」與原因", /^已讀到，但現在沒有效果：/.test(trackChip) && /頭部沒有出力/.test(trackChip) && !/已生效/.test(trackChip), trackChip);
   ok("「對話時讓頭出力」預設關", /目前 關/.test(await card(page, "features.head_auto_engage").innerText()) || (await card(page, "features.head_auto_engage").locator(SW).isChecked()) === false);
   const blocked = card(page, "audio.volume_cap_night");
   ok("規劃中的項目停用、標示原因", (await blocked.locator("input").first().isDisabled()) && /規劃中/.test(await blocked.innerText()) && /還不能設定/.test(await blocked.innerText()));

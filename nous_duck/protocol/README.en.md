@@ -59,6 +59,16 @@ While the duck speaks, its eyes follow the emotion of the sentence Nous is sayin
 - **Send `until` only to a duck whose hello lists `speech_emotions` including that expression**: older duckd rejects it (`express` params allow no extra fields).
 - An expression that is not a speech emotion returns `unsupported` with `until`. Read-back is unchanged: `confirmed` once `state.expression` shows it.
 
+## Wait time after wake (2026-12-04, no version bump)
+
+The user sets "how long the duck waits for you to start speaking after it wakes" on the duck settings page (`audio.wake_silence_s`, 10–60 s, default 10). Nous does the timing (`no_voice` in the duck terminal page); the duck only passes the value on. As before, only a field **older peers ignore** is added and `protocol_version` stays `"0.1"`:
+
+- **`hello.wake_silence_s`** (either side, optional, integer 10–60):
+  - **From the duck**: the seconds the user set. When it changes on the settings page, duckd re-sends `hello` within about 1 s (the same way as when the move list changes); it is also sent on every reconnect. Absent from the duck: Nous uses its own default (10).
+  - **From Nous**: the seconds it is **using now** (read-back). After a duck `hello` with a different value, Nous uses it from the **next wake** (a call in progress keeps its value) and re-sends its own `hello` with the new value. Absent from Nous: Nous does not support this setting.
+- **When it counts as applied**: the settings page shows "applied" only when the value Nous reports equals the value the duck sent. When Nous is not connected, does not report the field (older version), or reports a different value, the page shows that reason instead.
+- **Privacy cost**: the longer the wait, the longer microphone audio from a false wake is sent to Nous; the settings page description says so.
+
 ## Responsibility
 
 duck-link is the **only** interface between the duck (Pi Zero 2 W) and Nous (Mac mini). The two sides share no code. They share only the versioned JSON Schemas here. The Mac side (TypeScript) and the duck side (Python) validate every message they send and receive against the same schemas.

@@ -42,6 +42,9 @@ AUTO_RELEASE_IDLE_S = 120.0
 #: 設定頁「沒有對話多久後頭放到休息姿勢」（分鐘，總時間）：前 AUTO_RELEASE_IDLE_S 秒是「出力中、等下一句」，
 #: 其餘是「停放」（扭力保持、duckd 監看）。總時間比 AUTO_RELEASE_IDLE_S 短時，到時間就放開，停放後下一圈就放到休息姿勢。
 REST_AFTER_MIN_RANGE = (1.0, 60.0)
+#: 喚醒後等人開口的秒數（設定頁 audio.wake_silence_s；用 hello.wake_silence_s 告訴 Nous，真正計時的是 Nous）
+WAKE_SILENCE_DEFAULT_S = 10
+WAKE_SILENCE_RANGE_S = (10, 60)
 #: 自動接手失敗（匯流排被占、緊急停止、低電壓…）後，多久才再試。
 AUTO_RETRY_S = 30.0
 
@@ -147,6 +150,8 @@ class Duckd:
         self.talk_pitch = 0.0
         #: 對話時脖子的角度（rad；設定頁 head.talk_neck_pitch_deg，ADR-0014 補充 §H）
         self.talk_neck = math.radians(TALK_NECK_DEFAULT_DEG)
+        #: 喚醒後等人開口幾秒（只是轉給 Nous；Nous 在自己的 hello 回報它在用的值才算生效）
+        self.wake_silence_s = WAKE_SILENCE_DEFAULT_S
         self._rise: dict | None = None  # 叫醒後正在抬到對話姿勢：{goal, until, t0}
         self.rise_last: dict | None = None  # 最近一次抬起的結果（duckd-ctl status）
         self.expression_map = dict(EXPRESSION)
@@ -320,6 +325,7 @@ class Duckd:
             expressions=self.eyes.expressions if self.eyes else [],
             **({"speech_emotions": self.eyes.speech_emotions} if self.eyes else {}),
             sounds=[],
+            wake_silence_s=self.wake_silence_s,
             **self._voice_hello(),
         )
 
@@ -381,10 +387,11 @@ class Duckd:
 
     # ================================================================ 連線
     def _hello_signature(self):
-        return (tuple(self.listed_gestures()), repr(self.public_moves()), repr(self._voice_hello()))
+        return (tuple(self.listed_gestures()), repr(self.public_moves()), repr(self._voice_hello()), self.wake_silence_s)
 
     def _maybe_resend_hello(self, now: float) -> None:
-        """動作清單或語音辨識詞變了（對應表改了、頭接手或放開、功能開關）→ 重送 hello（協定 2026-11-29：沒有 moves_changed 事件）。"""
+        """動作清單、語音辨識詞或喚醒後等待秒數變了（對應表改了、頭接手或放開、功能開關、設定頁）→ 重送 hello
+        （協定 2026-11-29：沒有 moves_changed 事件）。"""
         if not self.connected or now < self._hello_check_at:
             return
         self._hello_check_at = now + 1.0
@@ -393,7 +400,8 @@ class Duckd:
             self._hello_sig = sig
             self._out.append(self._hello())
             self.hello_resends += 1
-            log.info("動作清單或語音辨識詞變了，重送 hello：%s", ", ".join(sig[0]) or "（沒有）")
+            log.info("動作清單、語音辨識詞或喚醒後等待秒數變了，重送 hello：%s；wake_silence_s=%s",
+                     ", ".join(sig[0]) or "（沒有）", self.wake_silence_s)
 
     def on_open(self, now: float) -> list[dict]:
         with self.lock:
@@ -436,7 +444,10 @@ class Duckd:
                     self._out.append(self.protocol.make("heartbeat", seq=msg["seq"], echo_of=msg["seq"]))
             elif kind == "hello":
                 if msg.get("role") == "nous":
-                    self.peer = {"software": msg.get("software"), "mock": msg.get("mock", False)}
+                    ws = msg.get("wake_silence_s")
+                    # Nous 回報它在用的喚醒後等待秒數（回讀）；沒帶＝舊版 Nous，不知道這個設定
+                    self.peer = {"software": msg.get("software"), "mock": msg.get("mock", False),
+                                 "wake_silence_s": ws if isinstance(ws, int) and not isinstance(ws, bool) else None}
             elif kind == "command":
                 self._command(msg, now, now if received_at is None else received_at)
             # ack／state／event 是鴨子送的；Nous 送來就忽略
@@ -1021,6 +1032,9 @@ class Duckd:
             tn = values.get("head.talk_neck_pitch_deg")
             if isinstance(tn, (int, float)) and not isinstance(tn, bool) and math.isfinite(tn):
                 self.talk_neck = math.radians(min(max(float(tn), -18.0), 40.0))
+            ws = values.get("audio.wake_silence_s")
+            if isinstance(ws, (int, float)) and not isinstance(ws, bool) and math.isfinite(ws):
+                self.wake_silence_s = int(min(max(round(ws), WAKE_SILENCE_RANGE_S[0]), WAKE_SILENCE_RANGE_S[1]))
             tp = values.get("head.talk_pitch_deg")
             if isinstance(tp, (int, float)) and not isinstance(tp, bool) and math.isfinite(tp):
                 self.talk_pitch = math.radians(min(max(float(tp), 0.0), 30.0))
@@ -1072,6 +1086,7 @@ class Duckd:
             "head.talk_pitch_deg": round(math.degrees(self.talk_pitch), 1),
             "head.talk_neck_pitch_deg": round(math.degrees(self.talk_neck), 1),
             "head.rest_after_min": round((self.auto_release_idle_s + self.park_idle_s) / 60.0, 2),
+            "audio.wake_silence_s": self.wake_silence_s,
             "hearing.deadzone_deg": round(math.degrees(cfg.deadzone), 6),
             "hearing.settle_s": cfg.settle_s,
             "hearing.recenter_s": cfg.recenter_s,
@@ -1106,10 +1121,28 @@ class Duckd:
             src = self.percept.source("sound", 5.0) if self.percept else None
             if src is None or not src.ok:
                 out["features.track_sound"] = "聽聲轉頭的來源（duck-doa）沒有在跑"
+        why_ws = self.wake_silence_inactive()
+        if why_ws:
+            out["audio.wake_silence_s"] = why_ws
         if self.eyes is not None and self.eyes.panel_kind != "gc9a01":
             for key in self.eyes.REFRESH_KEYS:
                 out[key] = f"實體眼睛螢幕沒有在用（{self.eyes.panel_kind}），重新初始化不會做"
         return out
+
+    def wake_silence_inactive(self) -> str | None:
+        """喚醒後等待秒數還沒在 Nous 生效的原因；None＝Nous 回報它在用的值和 duckd 送出的一樣。
+
+        計時的是 Nous，所以只有 Nous 在自己的 hello 帶回 wake_silence_s 才算數（誠實規則：不寫成已生效）。"""
+        if not self.connected:
+            return f"Nous 沒有連上：連上時會送出 {self.wake_silence_s} 秒，要等 Nous 回報才算生效"
+        if self.peer is None:
+            return f"已送出 {self.wake_silence_s} 秒，還沒收到 Nous 的 hello，不知道它有沒有套用"
+        nous = self.peer.get("wake_silence_s")
+        if nous is None:
+            return "Nous 沒有回報支援這個設定（還是舊版）：通話照 Nous 自己的預設時間結束"
+        if nous != self.wake_silence_s:
+            return f"已送出 {self.wake_silence_s} 秒給 Nous，Nous 回報現在用 {nous} 秒（等它套用）"
+        return None
 
     def _talk_pose(self) -> dict[str, float]:
         return {"neck_pitch": self.talk_neck, "head_pitch": self.talk_pitch}

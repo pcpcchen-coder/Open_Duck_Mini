@@ -25,3 +25,5 @@
 {"protocol_version":"0.1","type":"hello","sent_at_ms":1,"role":"duck","software":"t","voice_expressions":[{"name":"love","label":"愛心","phrases":[]}]}
 {"protocol_version":"0.1","type":"command","sent_at_ms":1,"request_id":"req_00000203","action":"express","ttl_ms":3000,"params":{"expression":"happy","until":"forever"}}
 {"protocol_version":"0.1","type":"hello","sent_at_ms":1,"role":"duck","software":"t","speech_emotions":["Happy!"]}
+{"protocol_version":"0.1","type":"hello","sent_at_ms":1,"role":"duck","software":"t","wake_silence_s":5}
+{"protocol_version":"0.1","type":"hello","sent_at_ms":1,"role":"duck","software":"t","wake_silence_s":12.5}

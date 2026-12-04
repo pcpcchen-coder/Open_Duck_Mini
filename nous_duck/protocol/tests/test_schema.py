@@ -132,3 +132,17 @@ def test_speech_emotions_are_additive_to_v0_1():
     assert set(params["properties"]) == {"expression", "duration_s", "until"}
     assert params["properties"]["until"] == {"const": "speech_end", "description": params["properties"]["until"]["description"]}
     assert params["required"] == ["expression"] and params["additionalProperties"] is False
+
+
+# ------------------------------------------------------------ 喚醒後等你開口的時間（2026-12-04）
+def test_wake_silence_is_additive_integer_10_to_60():
+    # 不升版號、不放進 capabilities：兩端的 hello 都可以帶；鴨子送設定值，Nous 回報在用的值（回讀）。
+    assert SCHEMA["properties"]["protocol_version"] == {"const": "0.1"}
+    prop = SCHEMA["$defs"]["hello"]["properties"]["wake_silence_s"]
+    assert (prop["type"], prop["minimum"], prop["maximum"]) == ("integer", 10, 60)
+    base = {"protocol_version": "0.1", "type": "hello", "sent_at_ms": 1, "software": "t"}
+    for role in ("duck", "nous"):
+        assert not list(VALIDATOR.iter_errors({**base, "role": role, "wake_silence_s": 10}))
+        assert not list(VALIDATOR.iter_errors({**base, "role": role, "wake_silence_s": 60}))
+        for bad in (9, 61, 12.5, "10"):
+            assert list(VALIDATOR.iter_errors({**base, "role": role, "wake_silence_s": bad})), bad
