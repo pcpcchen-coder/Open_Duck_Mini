@@ -8,6 +8,7 @@
   **沒有人聽過**（夜間不出聲），聽感要等使用者試聽後再調。
 
     python -m duck_audio.sfx_synth --out sounds     # 產生 wav 與 manifest.json
+    python -m duck_audio.sfx_synth --audition /tmp/duck_sfx_audition.wav   # 本機試聽：21 個串成一檔（照鴨子上的音量等級）
 """
 
 from __future__ import annotations
@@ -325,9 +326,32 @@ def write_all(out_dir: Path) -> dict:
     return manifest
 
 
+AUDITION_GAP_S = 0.6
+
+
+def write_audition(path: Path, gap_s: float = AUDITION_GAP_S) -> list[tuple[float, str, str]]:
+    """本機試聽檔（ADR-0024 §2.1）：21 個音效依序串起來，中間留 `gap_s` 秒；每個套用鴨子上的等級增益（小 −12 dB、中 −6 dB），
+    所以彼此的大小聲和在鴨子上一樣（絕對音量還要乘鴨子的音量設定與喇叭硬體音量）。回傳 [(開始秒數, 代號, 中文名)]。"""
+    parts, order, t = [], [], 0.0
+    for s in SFX:
+        x = render(s.name) * np.float32(10 ** (LEVEL_GAIN_DB[s.level] / 20))
+        order.append((round(t, 2), s.name, s.zh))
+        parts += [x, np.zeros(_n(gap_s), dtype=np.float32)]
+        t += (len(x) + _n(gap_s)) / RATE
+    write_wav(Path(path), np.concatenate(parts), RATE)
+    return order
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--out", type=Path, default=Path(__file__).resolve().parents[1] / "sounds")
-    m = write_all(ap.parse_args().out)
-    total = sum(e["duration_s"] for e in m["sounds"])
-    print(f"產生 {len(m['sounds'])} 個音效，共 {total:.2f} 秒 → {ap.parse_args().out}")
+    ap.add_argument("--audition", type=Path, default=None, metavar="WAV", help="只產生本機試聽檔（不動 sounds/）")
+    a = ap.parse_args()
+    if a.audition is not None:
+        for start, name, zh in write_audition(a.audition):
+            print(f"{start:6.2f} s  {name:14s} {zh}")
+        print(f"→ {a.audition}（Mac：afplay {a.audition}）")
+    else:
+        m = write_all(a.out)
+        total = sum(e["duration_s"] for e in m["sounds"])
+        print(f"產生 {len(m['sounds'])} 個音效，共 {total:.2f} 秒 → {a.out}")

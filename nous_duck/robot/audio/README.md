@@ -2,7 +2,7 @@
 
 狀態（2026-11-29）：**喚醒服務 `duck-voice` 在 Pi 上開機常駐**（XVF3800 收音 → 本機喚醒詞 → 提示音＋送出 `wake_word`，duckd 轉成 duck-link 事件）；**聲源方向 `duck-doa` 也開機常駐**，給 duckd 轉向說話的人。喚醒詞「Hello 鴨子／Hey 鴨子」11-27 用使用者本人的聲音測過一次（門檻 1.0），之後門檻放寬到 0.7、**0.7 沒有實測**。麥克風開機後沒有聲音時會自己重開晶片（11-29；開機時自動救回的完整流程還沒在實機上看過）。語音對話走路線 2（Pi 上的 Chromium，B 線）：對話的聲音不經過這個模組。
 Pi 上的現況與怎麼照 repo 重建：[`pi4-audio-state-2026-11-29.md`](../../docs/validation/pi4-audio-state-2026-11-29.md)。
-驗證層級：單元測試（167 項；Mac 上 163 過、4 項略過）＋ Pi 4 實機：麥克風底噪與喇叭回授量測、和無螢幕 Chromium 共用麥克風、環境誤喚醒計數、喚醒服務的無聲端到端、使用者本人說喚醒詞（11-27）、麥克風卡住時重開晶片（11-29）。合成語音的喚醒數字**不是喚醒率**。
+驗證層級：單元測試（187 項；Mac 上 183 過、4 項略過；2026-12-04 加表情音效）＋ Pi 4 實機：麥克風底噪與喇叭回授量測、和無螢幕 Chromium 共用麥克風、環境誤喚醒計數、喚醒服務的無聲端到端、使用者本人說喚醒詞（11-27）、麥克風卡住時重開晶片（11-29）。合成語音的喚醒數字**不是喚醒率**。
 紀錄：[`voice-duck-side-2026-11-26.md`](../../docs/validation/voice-duck-side-2026-11-26.md)（喚醒服務、麥克風、Chromium 共用）、[`audio-2026-11-25.md`](../../docs/validation/audio-2026-11-25.md)（音效、變聲、喚醒引擎的運算量測）；設計：[ADR-0003](../../docs/adr/ADR-0003-mobile-terminal-wake-and-find.md)、[ADR-0010](../../docs/adr/ADR-0010-duck-voice.md)、[ADR-0017](../../docs/adr/ADR-0017-audio-playback-path-v1.md)。
 
 ## 職責
@@ -18,7 +18,8 @@ Pi 上的現況與怎麼照 repo 重建：[`pi4-audio-state-2026-11-29.md`](../.
 
 | 路徑 | 內容 | Step |
 |---|---|---|
-| `duck_audio/sfx_synth.py` | 用 numpy 合成 21 個音效（規格：[`eye_expressions.md`](../../docs/eye_expressions.md) §5.3） | D5 |
+| `duck_audio/sfx_synth.py` | 用 numpy 合成 21 個音效（規格：[`eye_expressions.md`](../../docs/eye_expressions.md) §5.3）；`--audition` 產生本機試聽檔 | D5 |
+| `duck_audio/expression_sound.py` | 表情音效的播放規則（總開關、靜音、對話中、夜間、節流、冷卻；[ADR-0024](../../docs/adr/ADR-0024-expression-sounds.md)） | 2026-12-04 |
 | `sounds/*.wav`、`sounds/manifest.json` | 產生的音效（**自製、原創合成**；24 kHz 單聲道，共 392 KB）。不要手改，改程式後重新產生；測試會核對與程式一致 | D5 |
 | `duck_audio/mixer.py` | 喇叭的硬體音量（ALSA 混音器，`amixer -M`，照聽感換算的百分比）：設定、回讀、找控制項（優先 `PCM`）。`duck-voice` 用它套用設定頁的「喇叭音量」；`python -m duck_audio.mixer [百分比]` 手動查／設 | 2026-11-28 |
 | `duck_audio/playback.py` | `DuckAudioOut`：`play_voice`（`duck_voice`，變聲）、`play_raw`／`play_sfx`（`duck_raw`）；`PlaybackGate`；`AplaySink`／`NullSink`／`WavSink` | D5 |
@@ -38,8 +39,10 @@ Pi 上的現況與怎麼照 repo 重建：[`pi4-audio-state-2026-11-29.md`](../.
 cd nous_duck/robot/audio
 uv venv --python 3.13 .venv
 uv pip install --python .venv/bin/python -r requirements-dev.txt     # numpy、pytest
-.venv/bin/python -m pytest tests -q                                   # Mac：75 passed, 2 skipped（沒有 aplay）
+.venv/bin/python -m pytest tests -q                                   # Mac：183 passed, 4 skipped（2026-12-04；沒有 aplay、沒有 sherpa-onnx）
 .venv/bin/python -m duck_audio.sfx_synth --out sounds                 # 重新產生音效
+.venv/bin/python -m duck_audio.sfx_synth --audition /tmp/duck_sfx.wav  # 本機試聽：21 個串成一檔（照鴨子上的大小等級），印出每個的開始秒數
+afplay /tmp/duck_sfx.wav                                               # Mac
 ```
 
 喚醒詞與合成語音（選用）：
@@ -96,12 +99,19 @@ Chromium 語音終端（B 線）同時讀 duck_mic、直接播到喇叭；對話
 - 叫醒一次後先不偵測：有人把對話狀態送到 `127.0.0.1:8794`（`{"v":1,"kind":"presence","state":"speaking"}`）時，非 `idle` 就不偵測；沒人送就固定 8 秒（`audio.wake_holdoff_s`）。
 - systemd 單元另外限制：整個檔案系統唯讀（只有 `~/duck/settings/applied` 可寫）、網路只允許 loopback。
 - 手動觸發（測事件有沒有送出）：`sudo systemctl kill -s USR1 duck-voice`。
+- **表情音效**（[ADR-0024](../../docs/adr/ADR-0024-expression-sounds.md)，2026-12-04）：同一個埠 `127.0.0.1:8794` 也收 duckd 的提示
+  `{"v":1,"kind":"expression_sound","sound":"quack_happy","expression":"happy","cause":"nous_express"}` 與設定頁的試聽
+  `{"v":1,"kind":"sound_preview","sound":…}`（試聽播完會回 `{"kind":"sound_result","status":"played"|"refused"|"error",…}` 給送來的程式）。
+  依序檢查：總開關 `features.expression_sounds`（**預設關**；試聽不看）、`audio.mute`、對話中（presence 非 idle）、夜間時段
+  `audio.night_start`～`night_end` 且 `audio.expression_night_quiet`（試聽不看）、節流（間隔 4 秒、60 秒最多 6 個；試聽不看）、
+  同一音效的冷卻時間（試聽不看）、喇叭正在播。音量是 `audio.expression_volume`（夾到 `audio.volume_cap_day`）乘上音效自己的等級。
+  播的時候與播完 0.5 秒內不偵測喚醒詞（`listen_on` 也一樣）。**沒有在鴨子喇叭上播過**；對話中 Chromium 是否一直佔著喇叭也沒看過。
 - **麥克風卡住會自己處理、照實回報**：XVF3800（韌體 2.0.6）開機後偶爾起在異常模式（收音封包間隔 125 µs，正常 500 µs；開得起來但沒有資料）。
   服務開收音前看到 125 µs、或收音 3 秒沒有資料，就送晶片自己的 `REBOOT`（只有麥克風從 USB 掉線約 2 秒，舵機驅動板與喇叭不受影響），
   最多連續 3 次；救不回來就在設定頁頂端顯示紅色的「麥克風沒有聲音」，喚醒詞相關設定不寫「已生效」，之後每 10 分鐘再試一次。
   手動查：`~/duck/audio-venv/bin/python -m duck_audio.xvf3800`（在 `~/duck/voice` 下；唯讀）；加 `--reboot` 會讓麥克風掉線再回來。
   見 [`mic-stuck-2026-11-29.md`](../../docs/validation/mic-stuck-2026-11-29.md)（**服務自己在開機後救回來的完整流程還沒在實機上看過**）。
-- 設定都在「鴨子設定」：`audio.wake_keyword`、`audio.wake_sensitivity`、`audio.wake_holdoff_s`、`audio.volume`／`volume_cap_day`／`mute`（**只管本機提示音**，管不到 Chromium 播的對話聲音）、`features.wake_word`、`features.sound_effects`、`privacy.wake_listening`。變聲的三項標成「路線 2 不適用」。
+- 設定都在「鴨子設定」：`audio.wake_keyword`、`audio.wake_sensitivity`、`audio.wake_holdoff_s`、`audio.volume`／`volume_cap_day`／`mute`（**只管本機提示音與表情音效**，管不到 Chromium 播的對話聲音）、`features.wake_word`、`features.sound_effects`、`privacy.wake_listening`；表情音效的 `features.expression_sounds`、`audio.expression_volume`、`audio.expression_night_quiet`、`audio.night_start`／`night_end`。變聲的三項標成「路線 2 不適用」。
 
 在 Pi 上試：
 

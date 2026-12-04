@@ -106,6 +106,11 @@ class EyesOutput:
     def known(self, name: str) -> bool:
         return name in self._de.EXPRESSIONS
 
+    def sound_of(self, name: str) -> str | None:
+        """這個表情的音效代號（`duck_eyes` 的 `sound` 欄位）；沒有就 None。播不播由 duck-voice 決定（ADR-0024）。"""
+        e = self._de.EXPRESSIONS.get(name)
+        return e.sound if e is not None else None
+
     def set_base(self, name: str, camera_streaming: bool = False, night: bool = False) -> None:
         if name == "sleeping":
             name = self._de.resting_expression(self._de.DeviceState(camera_streaming=camera_streaming, night=True), charging=False)

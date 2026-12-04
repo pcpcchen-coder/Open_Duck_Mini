@@ -7,6 +7,8 @@
 - POST /api/reset             {keys, base_revision}
 - POST /api/restore_previous  {}
 - POST /api/preview_expression {name}   請 duckd 在眼睛上顯示幾秒（duckd 沒有這個能力就回報不能）
+- GET  /api/sound?name=…      表情音效的 wav（JSON 包 base64），給瀏覽器在這台裝置上試聽（ADR-0024）
+- POST /api/sound_preview     {name}   請 duck-voice 用鴨子喇叭播一次，轉達它的回覆（播了／被擋下的原因／沒有回應）
 - POST /api/moves_save        {move, base_revision}         新增或修改一筆語音動作（`moves.json`）
 - POST /api/moves_delete      {id, base_revision}           刪除一筆自訂的（內建的不能刪）
 - POST /api/moves_enable      {id, enabled, base_revision}  啟用或停用
@@ -45,6 +47,7 @@ import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs
 
 from . import __version__, schema, status
 from . import moves as mv
@@ -52,6 +55,7 @@ from . import voice as vc
 from . import walk as wk
 from .console_proxy import LOGGED_ACTIONS, ConsoleProxy
 from .eyes_preview import ExpressionPreviews
+from .sound_preview import SoundLibrary, preview_on_duck
 from .store import SaveError, Store
 
 log = logging.getLogger("duck_settings")
@@ -105,6 +109,9 @@ class SettingsApp:
         self.html = html if html is not None else (WEB_DIR / "index.html").read_bytes()
         self.html_gz = gzip.compress(self.html, compresslevel=6)
         self.previews = ExpressionPreviews()
+        self.sounds = SoundLibrary()
+        #: 「用鴨子喇叭播」：預設送給 duck-voice（測試換成假的）
+        self.sound_on_duck = preview_on_duck
         self.service_runner = service_runner
         self.duckd_sockets = duckd_sockets
         self.allow_hosts = allow_hosts
@@ -331,6 +338,8 @@ class SettingsApp:
             r = self.store.restore_previous("web", client=client)
         elif action == "preview_expression":
             return self._preview(body.get("name"))
+        elif action == "sound_preview":
+            return {"result": self.sound_on_duck(body.get("name"))}
         elif action in ("moves_save", "moves_delete", "moves_enable", "moves_restore_previous"):
             return self._moves_command(action, body, client)
         elif action == "voice_save":
@@ -478,6 +487,13 @@ def make_handler(app: SettingsApp):
             elif path == "/api/expressions":
                 if self._gate(api=True):
                     self._json(HTTPStatus.OK, {"ok": True, **app.previews.get()})
+            elif path == "/api/sound":
+                if self._gate(api=True):
+                    name = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "").get("name", [""])[0]
+                    try:
+                        self._json(HTTPStatus.OK, {"ok": True, **app.sounds.get(name)})
+                    except (LookupError, OSError) as exc:
+                        self._json(HTTPStatus.NOT_FOUND, {"ok": False, "error": str(exc)})
             elif path == "/console":
                 self._send(HTTPStatus.MOVED_PERMANENTLY, b"", "text/plain", {"Location": "/console/"})
             elif path in ("/console/", "/console/index.html", "/console/api/state", "/console/api/history"):
@@ -582,7 +598,7 @@ def make_handler(app: SettingsApp):
                 log.exception("%s 失敗", action)
                 self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": f"伺服器錯誤：{exc}"})
                 return
-            if action not in ("preview_expression", "try_move", "try_move_stop", "eyes_reinit", "estop_all", *wk.ACTIONS):
+            if action not in ("preview_expression", "sound_preview", "try_move", "try_move_stop", "eyes_reinit", "estop_all", *wk.ACTIONS):
                 log.info("%s：改了 %s", action, sorted(result.get("changed", {})))
             self._json(HTTPStatus.OK, {"ok": True, **result})
 
