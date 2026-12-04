@@ -1,6 +1,6 @@
 # ADR-0016：導航核心的作法，以及模擬對既有 ADR 的回饋
 
-- 狀態：**草案（Proposed）**。依據只有模擬與單元測試（[驗證紀錄](../validation/sim-nav-2026-11-25.md)），沒有實機
+- 狀態：**草案（Proposed）**。依據只有模擬與單元測試（[驗證紀錄](../validation/sim-nav-2026-11-25.md)），沒有實機。2026-12-04：§3.1 的速度上限由使用者定為前進 0.15、轉向 0.6、側移 0（見 §5 第 1 項）
 - 日期：2026-11-26
 - 相關：[ADR-0002](ADR-0002-indoor-localization-and-navigation.md)（定位與導航）、[ADR-0004](ADR-0004-docking-and-charging.md)（回充）、[ADR-0009](ADR-0009-duck-link-transport-and-command-bridge.md)（指令橋接與 safety）、[ADR-0015](ADR-0015-gesture-library.md)（動作庫）、[`robot/navigation/`](../../robot/navigation/README.md)、[`sim/`](../../sim/README.md)
 
@@ -77,7 +77,7 @@ ADR-0002 §5.4 把「ROS 2 或自寫最小版」留到 spike 之後決定；ADR-
 
 ## 5. 待決
 
-1. §3.1 的每一項都要實機量測後才能修訂 ADR-0009。
+1. §3.1 的每一項都要實機量測後才能修訂 ADR-0009。其中**速度上限已定**：使用者 2026-12-04 同意前進上限 0.15 m/s、轉向 0.6 rad/s、側移 0（ADR-0022）；回座需要的 −0.15 倒退還沒定（ADR-0022 §5.3 第 4 項）。
 2. ROS 2／Nav2 與自寫版的比較（ADR-0002 §5.4）。
 3. 回充要不要加硬體輔助（§3.3）。
 4. 步態反應表與回充校正量在實機上怎麼量、多久重量一次（電池電壓、地板材質都會影響）。
