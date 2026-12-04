@@ -52,6 +52,7 @@ from urllib.parse import parse_qs
 from . import __version__, schema, status
 from . import moves as mv
 from . import voice as vc
+from . import sysinfo as si
 from . import walk as wk
 from .console_proxy import LOGGED_ACTIONS, ConsoleProxy
 from .eyes_preview import ExpressionPreviews
@@ -120,14 +121,25 @@ class SettingsApp:
         self._status_lock = threading.Lock()
         self._status: tuple[float, dict, dict, dict] | None = None
         self.walk = wk.WalkControl(duckd_sockets, self._log_try)
+        # 頂端系統資訊（sysinfo.py）：Pi 本機的 /proc、/sys 讀值；測試可以換掉
+        self.pi_extra = lambda: si.pi_extra(data_dir=store.directory)
+        self.servo_seen = si.ServoSeen()
+        self._sysinfo: list[dict] = []
 
     def _system(self) -> tuple[dict, dict, dict]:
         """服務狀態每秒最多查一次（systemctl 是子行程）。"""
         with self._status_lock:
             now = time.monotonic()
             if self._status is None or now - self._status[0] > 1.0:
-                self._status = (now, status.service_states(self.service_runner), status.duckd_summary(self.duckd_sockets),
-                                status.pi_summary())
+                services, duckd, pi = (status.service_states(self.service_runner), status.duckd_summary(self.duckd_sockets),
+                                       status.pi_summary())
+                pi.update(self.pi_extra())
+                self.servo_seen.update(duckd)
+                walk_state = None
+                if duckd.get("reachable") and duckd.get("servo_voltage_v") is None:  # 沒讀值時才問是不是在走路交接
+                    walk_state = self.walk.status().get("state")
+                self._sysinfo = si.strip_view(si.view(duckd, pi, self.servo_seen, walk_state, __version__))
+                self._status = (now, services, duckd, pi)
             return self._status[1], self._status[2], self._status[3]
 
     def state(self) -> dict:
@@ -154,6 +166,7 @@ class SettingsApp:
             "directory": str(self.store.directory),
             "moves": self._moves_state(duckd),
             "voice": self._voice_state(duckd),
+            "sysinfo": self._sysinfo,
         }
 
     # ---------------------------------------------------------------- 語音辨識詞（ADR-0021）

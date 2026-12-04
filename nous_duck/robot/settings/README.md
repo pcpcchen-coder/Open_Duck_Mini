@@ -16,6 +16,7 @@
 
 | 分區 | 內容 | 現況（2026-11-29） |
 |---|---|---|
+| 頂端系統資訊 | 2026-12-04：固定在頁面最上方（緊急停止下面）的一列：舵機電壓、舵機最高溫、Pi 溫度、Pi 供電（降頻／電壓不足旗標）、異常、Nous 連線、對話狀態、Wi-Fi、負載、記憶體、儲存空間、開機多久、部署版本。每 3 秒更新；點一下看說明。見下面「頂端系統資訊」 | 單元測試、無頭瀏覽器對假的 duckd；**沒有在 Pi 上看過**（Pi 供電旗標在 Pi 上哪一條讀得到要實機確認） |
 | 走路 | 第一次試走用（2026-12-04，[ADR-0022](../../docs/adr/ADR-0022-walk-bus-handoff.md) §2.4）：開始（架高／著地，先確認）、繼續踏步、暫停、結束；**按住才走、放開就停**的前進／左轉／右轉三顆；步態狀態（相對傾角、足底開關、跌倒、緊急停止、傾角停下、腿部目標異常、被拒絕的原因）、現在誰在控制。頂端的「暫停走路」與「緊急停止」在任何分區都看得到 | **腿會動**。duckd 的走路交接是 A 線 PR #138；頁面只對假的 duckd（mock）測過，**沒有連過步態 host、沒有實機**。見下面「走路」 |
 | 功能開關 | 對話時讓頭出力、聽聲轉頭、具名動作、對話時的頭部小動作、說話時點頭、喚醒詞、對話提示音、表情音效 | 8 項接上（duckd 5 項、duck-voice 3 項），即時生效。「表情音效」預設關（ADR-0024 §2.5）；「對話時讓頭出力」預設關（ADR-0014 補充 §A）；聽聲轉頭只在對話中轉。看人（鏡頭未到）、語音終端是停用的 |
 | 語音與聲音 | **喇叭音量（對話與提示音）**、提示音音量與上限、表情音效音量、夜間時段不播表情音效、夜間開始／結束、本機靜音、喚醒詞、門檻倍數；進階 1 項 | 11 項接上 `duck-voice`，即時生效。喇叭音量調的是喇叭的硬體音量，對話的聲音也會跟著變；夜間時段目前只用在表情音效；夜間上限、變聲停用 |
@@ -91,9 +92,10 @@
 | `duck_settings/console_proxy.py` | 把舵機控制台（本機 8080）轉發到 `/console/`，以及頂端「緊急停止」叫控制台的部分（ADR-0019 §2.9） |
 | `duck_settings/voice.py` | 語音辨識詞（`voice.json`）：哪一項能用語音改、往哪個方向、說法檢查與讀寫、用 `duck_link` 改設定與回讀（ADR-0021） |
 | `duck_settings/moves.py` | 語音動作的對應表（`moves.json`）：格式、驗證、讀寫、歷史版本、變更紀錄、內建 8 筆。只用標準函式庫（見下面「語音動作的對應表」） |
+| `duck_settings/sysinfo.py` | 頂端系統資訊：整理 duckd 的舵機讀值與 Pi 的 `/proc`、`/sys`，照現成門檻標示正常／注意／異常；沒有讀值時寫原因與上次看到的時間 |
 | `duck_settings/walk.py` | 走路按鈕：三個方向換成速度、轉給 duckd 的本機介面（不續送）、每一次按記進變更紀錄 |
 | `duck_settings/cli.py` | 本機命令列：`list`／`get`／`set`／`reset`／`import-doa` |
-| `tests/` | 單元測試、HTTP、對模擬聲源方位服務的端到端、語音動作對應表與 API、走路按鈕（224 項，其中字元規則照 `protocol/examples/move-text.json` 的樣本） |
+| `tests/` | 單元測試、HTTP、對模擬聲源方位服務的端到端、語音動作對應表與 API、走路按鈕、頂端系統資訊（258 項，其中字元規則照 `protocol/examples/move-text.json` 的樣本） |
 | `tests/web/check_settings.cjs` | 無頭瀏覽器檢查與截圖（自己啟動設定頁＋模擬的 duckd 與聲源方位服務；語音動作區另外對假的 duckd） |
 | `tests/fake_duckd_moves.py` | 假的 duckd 本機控制介面（mock）：回報頭部上限與動作庫、試播、各種失敗情境；簡化的走路交接狀態機（不是步態 host） |
 | [`../deploy/pi4/deploy_settings.sh`](../deploy/pi4/deploy_settings.sh) | 部署到 Pi、systemd 服務 `duck-settings` |
@@ -250,9 +252,18 @@ ssh duck-pi4 '~/duck/settings/duck-settings set privacy.sound_direction true'
 | 硬體 | 服務看不到 `/dev` 裡的硬體裝置；不啟動、不停止任何服務 |
 | 安全項目 | 不在 schema 裡（測試會檢查 key）；設定的上限低於 duckd 的硬上限 |
 
+## 頂端系統資訊
+
+狀態：2026-12-04。驗證層級：單元測試（`tests/test_sysinfo.py`）、無頭瀏覽器對**假的 duckd**（桌機 1280、手機 375）。**沒有在 Pi 上看過**。
+
+- **哪裡來**：舵機電壓（`state.battery.voltage_v`，各顆中位數）與舵機最高溫（`state.temperature_c.servo_max`，連續 3 次才算）只能從 duckd 的本機狀態拿：設定服務是 `PrivateDevices=true`，碰不到匯流排。Pi 溫度、負載、記憶體、Wi-Fi（`/proc/net/wireless`）、開機時間由設定服務自己讀 `/sys`、`/proc`。Pi 供電依序試 `/sys/devices/platform/soc/soc:firmware/get_throttled`、`vcgencmd get_throttled`（多半跑不了：服務看不到 `/dev/vchiq`）、hwmon `rpi_volt`（只知道現在電壓夠不夠）；都讀不到就寫「不知道」。版本是 `deploy_settings.sh` 部署時寫的 `duck_settings/_build.json`（commit；不進版控），沒有就寫沒有部署紀錄。
+- **沒有讀值就說沒有**：duckd 沒在讀匯流排時（頭部休息、匯流排借給舵機控制台、走路交接借給步態主機）它本來就不給電壓，頁面寫「沒有讀值」、原因和**設定頁上次看到讀值的時間**，不顯示舊數字。設定頁只問 duckd 的 `status`（沒讀值時多問一次 `walk-status` 看是不是在走路），**不會為了讀值叫 duckd 接手或開扭力**。「上次看到」只在有人開著設定頁時才會更新，設定頁重啟後就忘了。
+- **門檻**：只用程式裡現成的。舵機電壓：低於 6.6 V 注意（duckd 不接新動作，`duckd/limits.py` `VOLT_REFUSE_V`）、低於 6.0 V 異常（舵機控制台停機）；舵機溫度：55 °C 起注意（duckd 不接新動作）、65 °C 起異常（控制台停機）；Pi 溫度：80 °C 注意、85 °C 異常（Pi 4 韌體降頻的溫度）；供電旗標現在有問題是異常、開機以來發生過是注意。`tests/test_sysinfo.py` 會讀 duckd 與控制台的原檔核對沒抄錯。Wi-Fi、負載、記憶體、儲存空間沒有現成門檻，只顯示數字、不上色。
+- **排列**：有問題的（異常、注意）排到最前面；手機一列橫向滑動，平板與電腦換行全部顯示。設定頁超過 10 秒沒更新（連不上、分頁在背景）整列變灰，寫出是幾秒前的資料。舵機控制台打開時這一列先收起來（控制台自己顯示每顆舵機的電壓溫度）。
+
 ## API
 
-`GET /api/state`、`GET /api/expressions`、`POST /api/save {changes, base_revision, confirm_measurements}`、`POST /api/reset {keys}`、`POST /api/restore_previous`、`POST /api/preview_expression {name}`、`GET /healthz`。
+`GET /api/state`（多一塊 `sysinfo`：頂端那一列，`[{key, label, value, level: ok|warn|bad|none|info, detail}]`，有問題的在前面）、`GET /api/expressions`、`POST /api/save {changes, base_revision, confirm_measurements}`、`POST /api/reset {keys}`、`POST /api/restore_previous`、`POST /api/preview_expression {name}`、`GET /healthz`。
 
 走路：`GET /api/walk_status`、`POST /api/walk_start {suspended, confirmed}`、`POST /api/walk_hold {dir: forward|left|right, press}`、`POST /api/walk_release {press, why}`、`POST /api/walk_resume`、`POST /api/walk_pause`、`POST /api/walk_stop`。轉給 duckd 本機介面的 `walk-status`、`walk-start`、`walk-hold`、`walk-release`、`walk-resume`、`walk-pause`、`walk-stop`（A 線 PR #138）。
 
@@ -278,4 +289,5 @@ ssh duck-pi4 '~/duck/settings/duck-settings set privacy.sound_direction true'
 - presence 各狀態的個別角度、人臉追蹤的增益、聽聲轉頭的平滑視窗：還在程式裡。
 - 語音動作：duckd 讀表、試播與播放（A 線）、Nous 拿到名稱與說法（B 線）；都接上之後在實機上試播、補驗證紀錄。內建角度要使用者在場調。
 - 走路：接上 A 線的 duckd（PR #138）之後，先在 Pi 上用 `--fake` 步態 host、再架高、再著地扶著，照[走路測試流程](../../docs/walk-test-plan.md)補實機紀錄。手機上真的手指（不是模擬的 PointerEvent）放開、滑出、來電切走時有沒有停，要在實機上看。
+- 頂端系統資訊：部署到 Pi 後確認 Pi 供電旗標哪一條讀得到（sysfs／vcgencmd／hwmon）、舵機讀值在頭停放與出力時有出來、Wi-Fi 與版本正確，補實機截圖。
 - 頁面只有繁體中文。

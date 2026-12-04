@@ -659,6 +659,62 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   await fetch(base2 + "/api/walk_stop", { method: "POST", headers: { "Content-Type": "application/json", "X-Duck-Settings": "1" }, body: "{}" });
   await wph.close();
 
+  // ---------------------------------------------------------------- 頂端系統資訊（sysinfo.py；對假 duckd）
+  const setDuckState = (o) => fs.writeFileSync(sock2 + ".state", JSON.stringify(o));
+  setMode("engaged");
+  setDuckState({ battery: { voltage_v: 7.9, source: "servo_bus" }, temperature_c: { servo_max: 43, cpu: 51.2 }, connected: true, presence: "listening" });
+  const sp = await browser.newPage({ viewport: { width: 1280, height: 900 }, locale: "zh-TW" });
+  await sp.goto(base2 + "/");
+  await sp.waitForSelector("#sysstrip [data-si=servo_v]");
+  const si = async (pg, key) => pg.locator(`#sysstrip [data-si=${key}]`);
+  const siText = async (pg, key) => (await (await si(pg, key)).innerText()).replace(/\s+/g, " ");
+  const siClass = async (pg, key) => (await si(pg, key)).getAttribute("class");
+  ok("頂端資訊：舵機電壓有單位、正常是綠的", /舵機電壓 7\.9 V/.test(await siText(sp, "servo_v")) && /\bok\b/.test(await siClass(sp, "servo_v")), await siText(sp, "servo_v"));
+  ok("頂端資訊：舵機最高溫、Pi 溫度有單位", /舵機最高溫 43 °C/.test(await siText(sp, "servo_temp")) && /Pi 溫度 [0-9.]+ °C|Pi 溫度 沒有讀值/.test(await siText(sp, "cpu_temp")));
+  ok("頂端資訊：Nous 連線、對話狀態、異常、Pi 供電、版本都在", /Nous 已連上/.test(await siText(sp, "nous")) && /對話 聆聽中/.test(await siText(sp, "talk"))
+    && /異常 沒有/.test(await siText(sp, "faults")) && /Pi 供電/.test(await siText(sp, "power")) && /版本/.test(await siText(sp, "build")));
+  ok("頂端資訊：在頂端（固定的那一區，捲動也看得到）", await sp.evaluate(() => !!document.querySelector("header #sysstrip")));
+  setDuckState({ battery: { voltage_v: 6.3, source: "servo_bus" }, temperature_c: { servo_max: 66 }, connected: false, presence: "idle" });
+  ok("頂端資訊：電壓 6.3 V → 注意（黃）、溫度 66 °C → 異常（紅），有問題的排到最前面", await until(async () => {
+    const keys = await sp.evaluate(() => [...document.querySelectorAll("#sysstrip [data-si]")].map((e) => e.dataset.si));
+    return /\bwarn\b/.test(await siClass(sp, "servo_v")) && /\bbad\b/.test(await siClass(sp, "servo_temp")) && keys[0] === "servo_temp";
+  }, 6000));
+  await sp.screenshot({ path: path.join(outDir, "sysinfo-desktop-warn.png"), clip: { x: 0, y: 0, width: 1280, height: 170 } });
+  await (await si(sp, "servo_v")).click();
+  ok("頂端資訊：點一下看說明（門檻寫出來）", /低於 6\.6 V：duckd 不接新動作/.test(await sp.locator("#sysdetail").innerText()), await sp.locator("#sysdetail").innerText());
+  // 頭放鬆：duckd 不給電壓 → 沒有讀值＋上次看到的時間，不留舊數字
+  setMode("ok");
+  setDuckState({ connected: true, presence: "idle" });
+  ok("頂端資訊：duckd 沒讀匯流排 → 「沒有讀值」，不顯示舊數字", await until(async () => /舵機電壓 沒有讀值/.test(await siText(sp, "servo_v")), 6000)
+    && !/6\.3|7\.9/.test(await sp.locator("#sysstrip").innerText()));
+  ok("頂端資訊：說明寫原因和設定頁上次看到讀值的時間（不寫舊值）", await until(async () => /設定頁上次看到讀值：\d\d:\d\d:\d\d/.test(await sp.locator("#sysdetail").innerText()), 4000)
+    && !/6\.3/.test(await sp.locator("#sysdetail").innerText()), await sp.locator("#sysdetail").innerText());
+  await sp.screenshot({ path: path.join(outDir, "sysinfo-desktop-noread.png"), clip: { x: 0, y: 0, width: 1280, height: 200 } });
+  // 連不上設定頁：超過 10 秒變灰並寫出幾秒前
+  await sp.route("**/api/state", (r) => r.abort());
+  await sp.evaluate(() => { sysOkAt = Date.now() - 15000; });
+  ok("頂端資訊：連不上超過 10 秒 → 變灰、寫出是幾秒前的資料", await until(async () => /stale/.test(await sp.locator("#sysstrip").getAttribute("class"))
+    && /秒前的資料/.test(await sp.locator("#sysdetail").innerText()), 3000));
+  await sp.unroute("**/api/state");
+  ok("頂端資訊：連回來 → 不灰", await until(async () => !/stale/.test(await sp.locator("#sysstrip").getAttribute("class")), 6000));
+  await sp.close();
+  // 手機 375：一列、不撐出水平捲動、緊急停止還在畫面裡
+  setMode("engaged");
+  setDuckState({ battery: { voltage_v: 7.9 }, temperature_c: { servo_max: 43 }, connected: true, presence: "idle" });
+  const sph = await browser.newPage({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: "zh-TW" });
+  await sph.goto(base2 + "/");
+  await sph.waitForSelector("#sysstrip [data-si=servo_v]");
+  ok("手機 375：讀值更新到頂端", await until(async () => /7\.9 V/.test(await siText(sph, "servo_v")), 6000));
+  const stripBox = await sph.locator("#sysstrip").boundingBox();
+  ok("手機 375：頂端資訊一列（≤ 40 px 高）、頁面沒有水平捲動", stripBox && stripBox.height <= 40 && await sph.evaluate(() => document.documentElement.scrollWidth <= 376), stripBox);
+  ok("手機 375：舵機電壓在第一眼看得到（不用滑）", await (async () => { const b = await sph.locator("#sysstrip [data-si=servo_v]").boundingBox(); return !!b && b.x >= 0 && b.x + b.width <= 375; })());
+  const hdr = await sph.locator("header").boundingBox();
+  ok("手機 375：頂端總高度不超過畫面的 1/3、緊急停止還在", hdr && hdr.height <= 812 / 3 && await (async () => { const b = await sph.locator("#estop-all").boundingBox(); return !!b && b.y >= 0 && b.x + b.width <= 375; })(), hdr);
+  await sph.screenshot({ path: path.join(outDir, "sysinfo-phone.png"), clip: { x: 0, y: 0, width: 375, height: 260 } });
+  await sph.close();
+  fs.rmSync(sock2 + ".state", { force: true });
+  setMode("ok");
+
   // ---------------------------------------------------------------- 舵機控制台整合（真的 servo_console＋模擬匯流排；duckd 是模擬身體）
   ok("控制台服務起來了（模擬匯流排）", await until(async () => (await fetch(`http://127.0.0.1:${consolePort}/healthz`)).ok, 15000), fs.readFileSync(path.join(work, "console.log"), "utf8").slice(-400));
   ok("控制台本機打開 / 照舊拿到頁面（設定頁轉發用）", /舵機控制台/.test(await (await fetch(`http://127.0.0.1:${consolePort}/`, { headers: { "Accept-Encoding": "identity" } })).text()));

@@ -99,6 +99,7 @@ button.estop { background: #c62828; color: #fff; border-color: transparent; font
 #sec-console { display: none; }
 body.console-mode { padding-bottom: 0; }
 body.console-mode .savebar { display: none; }
+body.console-mode .sysstrip, body.console-mode .sysdetail { display: none; }  /* 控制台自己顯示每顆舵機的電壓溫度，讓出高度給它 */
 a.small { display: inline-flex; align-items: center; min-height: 34px; padding: 4px 10px; font-size: 13px; color: var(--ink); background: var(--chip); border: 1px solid var(--line); border-radius: 10px; text-decoration: none; }
 body.console-mode main, body.console-mode #estop-result ~ main { display: none; }
 body.console-mode #sec-console { display: block; margin: 0; padding: 6px 8px 0; }
@@ -141,6 +142,19 @@ input[type=text] { font: inherit; color: var(--ink); background: var(--bg); bord
 .top button.walkpause:disabled { opacity: .45; }
 .top button.walkpause + button.estop { margin-left: 0; }
 .top .walkpause { margin-left: auto; }
+/* 頂端系統資訊（sysinfo.py）：手機一列橫向滑動、有問題的排前面；平板與電腦換行全部顯示 */
+.sysstrip { display: flex; gap: 6px; overflow-x: auto; max-width: 880px; margin: 8px auto 0; scrollbar-width: none; }
+.sysstrip::-webkit-scrollbar { display: none; }
+@media (min-width: 601px) { .sysstrip { flex-wrap: wrap; overflow-x: visible; } }
+.sysstrip button.si { flex: none; display: inline-flex; align-items: baseline; gap: 5px; min-height: 30px; padding: 3px 10px; border-radius: 8px; font-size: 13px; background: var(--chip); border: 1px solid transparent; color: var(--ink); }
+.sysstrip .si .k { color: var(--muted); font-weight: 400; }
+.sysstrip .si .v { font-weight: 700; font-variant-numeric: tabular-nums; }
+.sysstrip .si.ok .v { color: var(--ok); } .sysstrip .si.warn { border-color: var(--warn); } .sysstrip .si.warn .v { color: var(--warn); }
+.sysstrip .si.bad { border-color: var(--bad); } .sysstrip .si.bad .v { color: var(--bad); } .sysstrip .si.none .v { color: var(--off); font-weight: 600; }
+.sysstrip .si[aria-expanded=true] { outline: 1px solid var(--focus); }
+.sysstrip.stale button.si { opacity: .5; }
+.sysdetail { max-width: 880px; margin: 6px auto 0; font-size: 13px; color: var(--muted); }
+.sysdetail .old { color: var(--warn); font-weight: 600; }
 .walkpad { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
 .walkpad button { min-height: 84px; font-size: 18px; font-weight: 800; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .walkpad button.holding { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
@@ -159,6 +173,8 @@ input[type=text] { font: inherit; color: var(--ink); background: var(--bg); bord
   <div class="top"><h1>鴨子設定</h1><span class="sub" id="conn">連線中…</span><span id="headchip"></span>
     <button class="walkpause" id="walk-pause-top" hidden title="走路中：速度歸零、暫停（扭力保持，站著）。之後要按「繼續踏步」才會再走">暫停走路</button>
     <button class="estop" id="estop-all" title="控制台連著匯流排就叫它關全部扭力；duckd 一定叫（頭部放鬆、鎖定）">緊急停止</button></div>
+  <div class="sysstrip" id="sysstrip" role="group" aria-label="系統資訊（點一下看說明）"></div>
+  <div class="sysdetail" id="sysdetail" aria-live="polite" hidden></div>
   <nav id="nav" aria-label="分區"></nav>
 </header>
 <main id="main"><div class="banner" id="boot">正在讀取設定…</div></main>
@@ -477,9 +493,31 @@ function mergeState(next) {
   if (changed && Object.keys(dirty).length) stale = true;
   return changed;
 }
+// ---- 頂端系統資訊：伺服器整理好的一列（sysinfo.py）。超過 10 秒沒更新就變灰並寫出是幾秒前的資料
+let sysOpen = null, sysOkAt = 0;
+function renderSysinfo(items) {
+  const el = $("sysstrip"); el.textContent = "";
+  (items || []).forEach((it) => el.append(h("button", { class: "si " + it.level, type: "button", "data-si": it.key, title: it.detail,
+    "aria-expanded": String(sysOpen === it.key), onclick: () => { sysOpen = sysOpen === it.key ? null : it.key; renderSysinfo(items); } },
+    h("span", { class: "k" }, it.label), h("span", { class: "v" }, it.value))));
+  const open = (items || []).find((it) => it.key === sysOpen);
+  if (!open) sysOpen = null;
+  sysDetail(open);
+}
+function sysDetail(open) {
+  const d = $("sysdetail"); d.textContent = "";
+  const age = sysOkAt ? Math.round((Date.now() - sysOkAt) / 1000) : null;
+  const stale = age !== null && age > 10;
+  $("sysstrip").classList.toggle("stale", stale);
+  if (stale) d.append(h("span", { class: "old" }, "這一列是 " + age + " 秒前的資料（設定頁連不上鴨子，或分頁在背景）"), open ? "・" : "");
+  if (open) d.append(open.label + "：" + open.detail);
+  d.hidden = !stale && !open;
+}
+setInterval(() => sysDetail((state && state.sysinfo || []).find((it) => it.key === sysOpen)), 1000);
 async function load(full) {
   try {
     const next = await api("/api/state");
+    sysOkAt = Date.now(); renderSysinfo(next.sysinfo);
     const active = document.activeElement && /INPUT|SELECT/.test(document.activeElement.tagName);
     const changed = mergeState(next);
     $("conn").textContent = "已連上 " + (next.pi.hostname || "鴨子") + "・v" + next.version;
@@ -1171,6 +1209,7 @@ document.addEventListener("pointercancel", (ev) => { if (hold && ev.pointerId ==
 document.addEventListener("pointerdown", (ev) => { if (hold && ev.pointerId !== hold.pointer) stopHold("另一根手指碰到畫面", true); }, true);
 window.addEventListener("blur", () => stopHold("視窗失去焦點"));
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") stopHold("頁面被切到背景"); });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && state && !saving) load(false); });  // 回到前景馬上更新頂端資訊，不等 3 秒
 window.addEventListener("pagehide", () => stopHold("離開頁面"));
 async function walkDo(path, body, okText) {
   walkBusy = true; walkErr = ""; updateWalk();
