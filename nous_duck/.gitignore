@@ -22,3 +22,6 @@ nav_demo_out/
 robot/settings/dist/
 # H 線：Mac 選單列 App 的建置輸出
 tools/mac_duck_menubar/build/
+
+# 設定頁部署時寫的版本資訊（deploy_settings.sh）
+robot/settings/duck_settings/_build.json

@@ -81,6 +81,7 @@ class FakeDuckd:
         self.walk = {"state": "idle", "t": 0.0, "paused": True, "estop": None, "suspended": False, "owner": None, "owner_at": 0.0,
                      "vel": [0.0, 0.0, 0.0], "until": 0.0, "rejected": 0, "last_reject": None, "events": []}
         self.walk_hold_s: list[float] = []
+        self.state_extra: dict = {}  # 頂端系統資訊的讀值（battery、temperature_c…）；也可以寫 <socket>.state 檔（JSON）
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.bind(self.path)
         self.sock.listen(8)
@@ -221,6 +222,13 @@ class FakeDuckd:
         if cmd == "status":
             r = {"ok": True, "engaged": mode == "engaged", "connected": False, "eyes": None, "can_express": False,
                  "state": {"mode": "limp", "mock": True, "presence": "idle", "tracking": "none", "faults": []}}
+            r["state"].update(self.state_extra)
+            try:
+                r["state"].update(json.loads(Path(self.path + ".state").read_text()))
+            except (OSError, ValueError):
+                pass
+            if "connected" in r["state"]:
+                r["connected"] = bool(r["state"].pop("connected"))
             if mode != "no_moves":
                 r["moves"] = {"head_limits_deg": LIMITS, "gestures": GESTURES, "revision": self._moves_revision(), "problems": []}
                 if mode == "engaged":

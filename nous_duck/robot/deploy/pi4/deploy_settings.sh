@@ -59,6 +59,12 @@ ssh "$HOST" 'cat > ~/duck/settings/duck-settings && chmod +x ~/duck/settings/duc
 # 鴨子設定的本機命令列：list／get／set／reset／import-doa（見 python -m duck_settings.cli --help）
 exec "$HOME/duck/duckd-venv/bin/python" -m duck_settings.cli --dir "$HOME/duck/settings" "$@"
 CTL
+# 頂端系統資訊的「版本」：部署時的 commit（設定頁讀 duck_settings/_build.json；不進版控）
+BUILD_COMMIT="$(git -C "$REPO" rev-parse HEAD 2>/dev/null || echo unknown)"
+BUILD_DIRTY=false
+[ -n "$(git -C "$REPO" status --porcelain -- nous_duck/robot/settings 2>/dev/null)" ] && BUILD_DIRTY=true
+printf '{"commit": "%s", "dirty": %s, "deployed_at": "%s"}\n' "$BUILD_COMMIT" "$BUILD_DIRTY" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  | ssh "$HOST" 'cat > ~/duck/settings/app/duck_settings/_build.json'
 
 echo "== 2/4 把 duck_settings 接進 ~/duck/duckd-venv（.pth；不動 runtime-venv）"
 ssh "$HOST" 'bash -s' <<'REMOTE'

@@ -109,7 +109,14 @@ def duckd_summary(sockets=None) -> dict:
         "hold_watch": reply.get("hold_watch") if isinstance(reply.get("hold_watch"), dict) else None,
         "parked": reply.get("parked"), "rest_pose_deg": reply.get("rest_pose_deg"),
         "eyes_panel": _eyes_panel(reply.get("eyes")),
+        # 舵機讀值（頂端系統資訊）：duckd 沒接手匯流排時它本來就不給（None），這裡不補舊值
+        "servo_voltage_v": _num((st.get("battery") or {}).get("voltage_v")),
+        "servo_temp_max_c": _num((st.get("temperature_c") or {}).get("servo_max")),
     }
+
+
+def _num(x) -> float | None:
+    return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
 
 
 def _eyes_panel(eyes) -> dict | None:
