@@ -134,6 +134,8 @@ class Duckd:
                          # 對話時讓頭出力（ADR-0014 補充 §A）：預設關；關著時 duckd 只有本機 engage 才會接手頭部
                          "head_auto_engage": False}
         self.presence_amplitude = 1.0
+        #: 講話時抬頭的角度（rad；設定頁 head.talk_pitch_deg）：對話中頭部俯仰往上加這麼多
+        self.talk_pitch = 0.0
         self.expression_map = dict(EXPRESSION)
         self.tracking = "none"
         self.tracking_paused = False
@@ -994,6 +996,9 @@ class Duckd:
                 self.rest_pose = {"neck_pitch": min(max(math.radians(neck), rng["neck_pitch"][0]), rng["neck_pitch"][1]),
                                   "head_pitch": min(max(math.radians(head), rng["head_pitch"][0]), rng["head_pitch"][1]),
                                   "head_yaw": 0.0, "head_roll": 0.0}
+            tp = values.get("head.talk_pitch_deg")
+            if isinstance(tp, (int, float)) and not isinstance(tp, bool) and math.isfinite(tp):
+                self.talk_pitch = math.radians(min(max(float(tp), 0.0), 30.0))
             amp = values.get("head.presence_amplitude")
             if isinstance(amp, (int, float)) and not isinstance(amp, bool):
                 self.presence_amplitude = min(1.0, max(0.0, float(amp)))
@@ -1039,6 +1044,7 @@ class Duckd:
             out["head.rest.head_pitch_deg"] = round(math.degrees(self.rest_pose["head_pitch"]), 1)
         out.update({
             "head.presence_amplitude": self.presence_amplitude,
+            "head.talk_pitch_deg": round(math.degrees(self.talk_pitch), 1),
             "hearing.deadzone_deg": round(math.degrees(cfg.deadzone), 6),
             "hearing.settle_s": cfg.settle_s,
             "hearing.recenter_s": cfg.recenter_s,
@@ -1534,7 +1540,7 @@ class Duckd:
                     self._follow_voice(now)
                     a.stream_head(head_target(
                         self.presence, now, amplitude=self.presence_amplitude,
-                        motion=self.features["presence_head_motion"], speaking_bob=self.features["speaking_bob"],
+                        motion=self.features["presence_head_motion"], speaking_bob=self.features["speaking_bob"], look_up=self.talk_pitch,
                     ), now)
 
             self._try_step(now)
