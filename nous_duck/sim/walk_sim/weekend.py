@@ -32,10 +32,10 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
-from .mass import MassItem, budget_items, load_budget, model_summary
+from .mass import MassItem, budget_items, load_budget
 from .mass_compare import KP_NOMINAL, _opts, measure_profile
 from .measure import HZ, Track, run_segment, stepping_fraction
-from .model import CONTROL_DT, HEAD_SLICE, HOME_POSE, POLICY_JOINTS, ModelOptions, build_model
+from .model import CONTROL_DT, HOME_POSE, POLICY_JOINTS, ModelOptions
 from .sim import PHASE_PERIOD_STEPS, SimOptions, WalkSim
 
 LEG_JOINTS = [n for n in POLICY_JOINTS if "hip" in n or "knee" in n or "ankle" in n]
