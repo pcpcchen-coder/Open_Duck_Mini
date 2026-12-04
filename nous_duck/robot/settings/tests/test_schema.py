@@ -27,7 +27,7 @@ def test_keys_are_unique_and_every_default_is_valid():
 def test_unimplemented_settings_say_why_and_have_no_consumer():
     for s in SETTINGS:
         if s.status == "implemented":
-            assert s.consumer in ("duckd", "duck-doa", "duck-voice", "duck-console") and not s.blocked_by, s.key
+            assert s.consumer in ("duckd", "duck-doa", "duck-voice", "duck-console", "duck-status-display") and not s.blocked_by, s.key
         else:
             assert s.status in ("planned", "hardware_missing") and s.consumer is None and s.blocked_by and not s.writable, s.key
     assert sum(s.writable for s in SETTINGS) >= 20
@@ -176,7 +176,7 @@ def test_counts_match_readme():
     from pathlib import Path
     writable = [s for s in schema.SETTINGS if s.writable]
     by = Counter(s.consumer for s in writable)
-    line = f"共 {len(schema.SETTINGS)} 項，其中 {len(writable)} 項可以設定（有程式在讀：duckd {by['duckd']}、duck-doa {by['duck-doa']}、duck-voice {by['duck-voice']}、duck-console {by['duck-console']}）、{len(schema.SETTINGS) - len(writable)} 項顯示但停用"
+    line = f"共 {len(schema.SETTINGS)} 項，其中 {len(writable)} 項可以設定（有程式在讀：duckd {by['duckd']}、duck-doa {by['duck-doa']}、duck-voice {by['duck-voice']}、duck-console {by['duck-console']}、duck-status-display {by['duck-status-display']}）、{len(schema.SETTINGS) - len(writable)} 項顯示但停用"
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
     assert line in readme, line
 

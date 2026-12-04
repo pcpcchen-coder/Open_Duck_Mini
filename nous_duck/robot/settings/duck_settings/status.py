@@ -20,6 +20,7 @@ SERVICES = (
     ("duck-doa", "duck-doa（聲源方位）"),
     ("duck-voice", "duck-voice（喚醒詞、收音、喇叭回話）"),
     ("duck-console", "duck-console（舵機控制台）"),
+    ("duck-status-display", "duck-status-display（身上的狀態螢幕，ADR-0025）"),
     ("duck-settings", "duck-settings（這個設定頁）"),
 )
 DUCKD_SOCKETS = (Path("/run/duckd/duckd.sock"),)

@@ -24,6 +24,7 @@
 | `tests/` | 單元測試（safety 規則、意圖轉換、schema 驗證）；不需要硬體的部分可在雲端跑 | `test_look_at.py`（15 項）；其他規劃中 |
 | [`settings/`](settings/README.md) | **鴨子設定**（2026-11-26）：設定的單一來源（schema、預設值、範圍）、設定網頁（手機可用，埠 8081）、給 duckd 與 duck-doa 讀設定的介面（[ADR-0019](../docs/adr/ADR-0019-duck-settings-page.md)）。本機工具，不經過 Nous；碰不到舵機 | 單元測試、對模擬服務端到端、無頭瀏覽器；設定頁在 Pi 上經區網驗證（[驗證](../docs/validation/settings-2026-11-26.md)）；duckd／duck-doa 已用新版部署但沒有啟動過，沒有設定在實機上生效過 |
 | [`duckd/`](duckd/README.md) | **鴨子端常駐程式**（2026-11-25）：`nous_link`、`behaviors`、`safety` 的第一版實作都在這裡（duck-link client、安全仲裁、頭部後端、動作庫、presence、眼睛輸出、步態 host 載入） | 單元測試、通道端到端（模擬身體）；實機頭部未測（[驗證](../docs/validation/duckd-2026-11-25.md)） |
+| [`status_display/`](status_display/README.md) | **狀態小螢幕**（2026-12-04）：身上 1.3 吋 I2C OLED 的輪播服務 `duck-status-display`（電源、溫度、連線、狀態、異常插播），只讀 duckd 本機狀態與 Pi 系統；走路時不寫 I2C（[ADR-0025](../docs/adr/ADR-0025-status-display.md)） | 單元測試＋離線畫面圖（[驗證](../docs/validation/status-display-2026-12-04.md)）；螢幕未買、未部署 |
 
 2026-11-25 起，`navigation/`（[README](navigation/README.md)）、`perception/`（[README](perception/README.md)）、`audio/`（[README](audio/README.md)）已有第一版程式，層級是模擬或合成資料；上表這三列的「規劃中」描述以各自的 README 為準。
 

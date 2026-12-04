@@ -217,6 +217,30 @@ jobs:
           path: eyes-preview/
           if-no-files-found: ignore
 
+  status-display:
+    name: 狀態小螢幕（輪播程式、I2C 節流、離線畫面圖）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: 安裝依賴（luma.oled 等鎖版本；設定頁只用標準函式庫）
+        run: pip install -r nous_duck/robot/status_display/requirements-dev.txt -r nous_duck/robot/settings/requirements.txt
+      - name: 單元測試（假的 I2C 匯流排＋真的 luma.oled：每筆長度與間隔、走路時不送、沒接時退避、畫面、設定）
+        working-directory: nous_duck/robot/status_display
+        run: python -m pytest tests -v
+      - name: 產生各頁畫面圖（fixture 假資料）
+        working-directory: nous_duck/robot/status_display
+        run: python -m duck_status_display --render-dir ../../../status-display-pages
+      - name: 上傳畫面圖
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: status-display-pages
+          path: status-display-pages/
+          if-no-files-found: ignore
+
   look-at:
     name: 說話時看著對方（控制器單元測試、MuJoCo 模擬）
     runs-on: ubuntu-latest
