@@ -239,6 +239,24 @@ class SafetyArbiter:
         self.head_deadline = math.inf
         return True
 
+    def rise_goal(self, targets: dict[str, float], speed: float) -> bool:
+        """從低處（休息姿勢）抬到對話姿勢（ADR-0014 補充 §H）：一般的頭部範圍照樣夾，但不受接手視窗限制；
+        各軸同步（最遠的那軸用 speed）。接手視窗改以目標為中心，之後的小動作在對話姿勢附近 ± 視窗內。
+        緊急停止、跌倒時不動。"""
+        if not self.head_enabled or self.estop_reason or self.fallen:
+            return False
+        goal = {n: _clip(float(v), *self.limits.head_range[n]) for n, v in targets.items() if n in HEAD_JOINTS}
+        v = min(speed, self.limits.head_max_speed)
+        far = max((abs(goal[n] - self.head_cmd[n]) for n in goal), default=0.0)
+        for n, g in goal.items():
+            self.head_goal[n] = g
+            self.head_speed[n] = v * abs(g - self.head_cmd[n]) / far if far > 1e-6 else v
+        if self.head_ref is not None:
+            self.head_ref.update(goal)
+        self.head_source = "local"
+        self.head_deadline = math.inf
+        return True
+
     def local_head_goal(self, targets: dict[str, float], speed: float | None = None) -> bool:
         """本機操作（例如釋放前回到接手時的位置）：不需要租約，但緊急停止、跌倒時不動；一樣夾限、限速。
         `speed`（rad/s）比上限慢時用它（放到休息姿勢時慢慢放）。"""
