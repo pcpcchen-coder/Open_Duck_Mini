@@ -17,8 +17,8 @@ type Data = Record<string, any>;
 const data = (result: { data?: unknown }) => result.data as Data;
 
 describe("工具定義符合 AIOS 契約", () => {
-  it("17 個工具，ID、effect、時限、路徑、說明都合規", () => {
-    expect(DUCK_TOOLS).toHaveLength(17);
+  it("19 個工具，ID、effect、時限、路徑、說明都合規", () => {
+    expect(DUCK_TOOLS).toHaveLength(19);
     const ids = new Set<string>();
     for (const tool of DUCK_TOOLS) {
       expect(INTEGRATION_TOOL_ID.test(tool.id), tool.id).toBe(true);
@@ -33,16 +33,16 @@ describe("工具定義符合 AIOS 契約", () => {
       expect(tool.catalog.examples.length).toBeGreaterThan(0);
       ids.add(tool.id);
     }
-    expect(ids.size).toBe(17);
+    expect(ids.size).toBe(19);
     expect(Object.values(DUCK_TOOL).sort()).toEqual([...ids].sort());
     expect(DUCK_CATALOG).toMatchObject({ id: "duck", service: "duck", mock: "config" });
   });
 
-  it("第一階段只啟用六個工具；開發用選項才全開", async () => {
-    expect(DUCK_TOOLS.filter((t) => t.enabled).map((t) => t.id).sort()).toEqual(["app.duck.express", "app.duck.gesture", "app.duck.look", "app.duck.status", "app.duck.stop", "app.duck.track"]);
+  it("第一階段啟用八個工具（2026-12-04 加了讀設定與改設定）；開發用選項才全開", async () => {
+    expect(DUCK_TOOLS.filter((t) => t.enabled).map((t) => t.id).sort()).toEqual(["app.duck.express", "app.duck.gesture", "app.duck.look", "app.duck.settings_change", "app.duck.settings_get", "app.duck.status", "app.duck.stop", "app.duck.track"]);
     expect([...DUCK_STAGE1_TOOLS].every((id) => DUCK_TOOLS.some((t) => t.id === id))).toBe(true);
     r = await rig({ connect: false });
-    expect(new DuckAdapter(r.hub).tools().filter((t) => t.enabled)).toHaveLength(6);
+    expect(new DuckAdapter(r.hub).tools().filter((t) => t.enabled)).toHaveLength(8);
     expect(new DuckAdapter(r.hub, { enableAllTools: true }).tools().every((t) => t.enabled)).toBe(true);
   });
 

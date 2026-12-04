@@ -9,7 +9,7 @@
 | 元件 | 做什麼 | 狀態 | 驗證層級 |
 |---|---|---|---|
 | duck-link hub（[`hub/`](hub/duck-link-hub.ts)） | Mac 本機 `127.0.0.1:8791/duck-link` 的 WebSocket server；`hello`、每 500 ms 心跳與往返時間、指令與 `ack` 配對、最新 `state`、轉發 `event`；雙向訊息用 duck-link v0 schema 驗證 | 完成 | 整合測試（mock 鴨子）；對 duckd mock 端到端；通道實測（Mac ↔ Pi，不碰硬體） |
-| DuckAdapter（[`adapters/`](adapters/duck.ts)） | AIOS `IntegrationAdapter`，`service = "duck"`，17 個 `app.duck.*` 工具 | 完成 | 整合測試（mock 鴨子）；對 duckd mock 端到端 |
+| DuckAdapter（[`adapters/`](adapters/duck.ts)） | AIOS `IntegrationAdapter`，`service = "duck"`，19 個 `app.duck.*` 工具；2026-12-04 和 AIOS main 的版本同步（具名動作、字元規則、`gesture_done` 回讀、用說的改設定） | 完成 | 整合測試（mock 鴨子）；對 duckd mock 端到端（2026-12-04 新加的部分只有對 TypeScript mock） |
 | DuckTerminal（[`terminal/`](terminal/duck-terminal.ts)） | 鴨子事件的入口；`presence` 的來源介面與節流 | 完成（AIOS 的真實事件還沒接，只有開發用手動來源） | 單元／整合測試（mock 鴨子） |
 | `duckctl`（[`cli/`](cli/duckctl.ts)） | 不經過 AIOS，從終端機下 `app.duck.*` | 完成 | 整合測試；手動試過（對 mock） |
 | mock 鴨子（[`mock/`](mock/mock-duck.ts)） | **模擬**的鴨子，只給測試與試用；`hello` 與 `state` 帶 `mock: true` | 完成 | — |
@@ -19,7 +19,7 @@
 沒有做的事、不能宣稱的事：
 
 - **路線 2 能用說的和鴨子對話**（2026-11-27 實機，使用者一人、手動與喚醒開始各成功一次；[驗證紀錄](../docs/validation/duck-first-voice-call-2026-11-27.md)）。之後改成開機常駐：Pi 的 `duck-terminal` 服務、Mac 的 LaunchAgent（[`tools/mac_launch_agents.sh`](../tools/mac_launch_agents.sh)）。**重開 Mac／Pi 後自己起來還沒驗證。**
-- **模型還沒有對真的鴨子下過工具指令。** 2026-11-29 讀 duckd 的 `duckd-ctl status`：這次 duckd 啟動以來 Nous 送來的指令只有 `presence`（123 則），沒有 `app.duck.*` 的動作指令。這個目錄的測試結果都來自 mock（這裡的 TypeScript mock，或 A 線 duckd 的 mock 身體）。
+- **模型對真的鴨子下過的工具指令只有一次**：2026-11-29 實機診斷時的 `look`（頭沒有抬起來，結果 `unconfirmed`，見[驗證紀錄](../docs/validation/duck-voice-command-diagnosis-2026-11-29.md)）。用說的改設定（ADR-0021）還沒有在實機試過。這個目錄的測試結果都來自 mock（這裡的 TypeScript mock，或 A 線 duckd 的 mock 身體）。
 - `presence` 的真實來源在 AIOS（核心的工作階段事件＋鴨子終端頁面回報的聽／想／說）；這個目錄的 `PresenceDriver` 仍只有**開發用手動來源**（`duckctl presence`）。頭在對話時出力要開鴨子設定頁的「對話時讓頭出力」（duckd 自動接手，ADR-0014 補充 §A，預設關）。說話音量 `speech_level` 由 AIOS 送（pcpcchen-coder/AIOS#159，2026-11-29 實機確認頭會跟著點，[驗證紀錄](../docs/validation/duck-speech-level-2026-11-29.md)）；設計見 [`docs/speech-level-proposal.md`](docs/speech-level-proposal.md)。
 - 語音不在這裡：路線 2（使用者 2026-11-26 決定）的收音、播放與雲端連線都在 Pi 上的 Chromium 頁面，設計見 [`docs/voice-path.md` §8](docs/voice-path.md#8-2026-11-26-的決定路線-2)，實測步驟見 [`docs/voice-test.md` §7](docs/voice-test.md)。另一條原生音訊通道 `/duck-voice` 是實驗、未採用（pcpcchen-coder/Open_Duck_Mini#76）。
 
@@ -144,7 +144,7 @@ npx tsx scripts/e2e-duckd.ts --port 18792
 | `app.duck.walk` | reversible_write | state 讀到開始走（不是走完） | `walk` |
 | `app.duck.stop` | reversible_write | state 讀到已停下、沒有任務 | —（任何時候都送） |
 | `app.duck.look` | reversible_write | 頭到位（`data.reached: true`），或已開始轉（`false`） | `head` |
-| `app.duck.gesture` | reversible_write | 動作已開始（`gesture_done` 事件，或 state 顯示由 duck-link 控制） | `head` |
+| `app.duck.gesture` | reversible_write | 動作做完（`gesture_done` 的 `completed: true`；被打斷是 `failed`，沒收到是 `unconfirmed`） | `head` |
 | `app.duck.antennas` | reversible_write | **目前不會是 `confirmed`**：v0 的 state 沒有天線位置可回讀，最多 `unconfirmed` | `antennas` |
 | `app.duck.express` | reversible_write | state 讀到表情已換 | `eyes` |
 | `app.duck.track` | reversible_write | state 讀到跟隨設定生效（不是已經看到人） | `head`＋`tracking_face` 或 `tracking_sound` |
@@ -157,8 +157,12 @@ npx tsx scripts/e2e-duckd.ts --port 18792
 | `app.duck.cancel_mission` | reversible_write | state 讀到沒有進行中的任務 | — |
 | `app.duck.follow_me` | reversible_write | 開始找你（不是已跟上） | `walk`、`camera` |
 | `app.duck.wait_here` | reversible_write | state 讀到 `mode: waiting` | — |
+| `app.duck.settings_get` | read | 鴨子回了設定的值與有沒有生效 | — |
+| `app.duck.settings_change` | reversible_write | 等 `check_after_s` 後 `settings_get` 讀到新值**而且生效**；值對了但沒生效（例如要重啟）是 `unconfirmed`；被規則擋下是 `refused`，照 `duck_reason`／`detail` 說原因（ADR-0021 §5） | — |
 
-**第一階段只啟用 6 個**（`DUCK_STAGE1_TOOLS`，使用者 2026-11-26 決定）：`status`、`stop`、`look`、`gesture`、`express`、`track`。其餘 11 個的定義都在，但 `enabled: false`、在給人看的總表上隱藏；AIOS 的 Dispatcher 對它們回 `refused`／`disabled`。`duckctl` 是開發入口，17 個全開（`enableAllTools`）。
+**第一階段啟用 8 個**（`DUCK_STAGE1_TOOLS`，使用者 2026-11-26 決定 6 個；2026-12-04 依使用者「用說的改設定」加了 `settings_get`、`settings_change`）：`status`、`stop`、`look`、`gesture`、`express`、`track`、`settings_get`、`settings_change`。其餘 11 個的定義都在，但 `enabled: false`、在給人看的總表上隱藏；AIOS 的 Dispatcher 對它們回 `refused`／`disabled`。`duckctl` 是開發入口，19 個全開（`enableAllTools`）。
+
+**用說的改設定與叫表情**（[ADR-0021](../docs/adr/ADR-0021-voice-settings.md)）：`settings_change` 與 `express` 的說明依鴨子的 `hello.voice_settings`／`hello.voice_expressions` 產生（`describeTool`）：項目、範圍、一格多少、允許的方向與使用者設定的說法；說法和具名動作用同一份字元規則，不合格的整筆略過，用「」括起來並標成使用者資料。規則（隱私只能收緊、上限只能調小、會動或用麥克風的只能關）在鴨子本機執行。
 
 鴨子回報某項能力 `unsupported` 時，對應的工具不會送出，直接回 `refused`（`data.duck_reason: "unsupported"`、`data.capability`）。以鴨子現在的硬體（只有頭部舵機與喇叭），實機上會動的只有 `status`、`stop`、`look`、`gesture`。
 

@@ -60,6 +60,14 @@ export interface IntegrationAdapter {
   readonly version: number;
   readonly mock: boolean;
   tools(): readonly ToolDefinition[];
+  /**
+   * 給模型看的說明要隨連線狀態改變時（例如鴨子回報的具名動作、語音設定），回傳這次要用的說明；沒有實作或回傳 undefined 時用靜態說明。
+   * 來源：AIOS main 6c80f60 的 server/integrations/contracts.ts（DUCK-4）。
+   */
+  describeTool?(toolId: IntegrationToolId, locale: Locale): string | undefined;
   health(signal: AbortSignal): Promise<HealthReport>;
   execute(toolId: IntegrationToolId, args: Record<string, unknown>, ctx: ExecutionContext): Promise<ToolResult>;
 }
+
+/** AIOS 的介面語言（來源：AIOS shared/i18n.mjs）。 */
+export type Locale = "zh-TW" | "en";
