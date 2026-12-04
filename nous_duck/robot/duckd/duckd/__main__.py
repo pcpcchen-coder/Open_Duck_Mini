@@ -217,6 +217,12 @@ def main() -> int:
         logging.warning("被拒絕載入的動作：%s", core.library.rejected)
     ctl = LocalControl(core, link, args.ctl_socket)
     ctl.start()
+    if core.posture is not None and not args.body == "mock":
+        # 走路時的匯流排交接（ADR-0022）：通道放在本機控制 socket 的同一個資料夾（/run/duckd）
+        from .head_real import scan_port_users  # noqa: PLC0415
+        from .walk_session import WalkSession  # noqa: PLC0415
+
+        core.walk = WalkSession(core, ctl.path.parent, port_free=lambda: not scan_port_users([args.serial]))
     if core.percept:
         try:
             core.percept.start()

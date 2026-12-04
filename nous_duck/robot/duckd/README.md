@@ -296,6 +296,18 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
   socket 請求 `{"cmd":"try_move","id":"look_up"}` 或 `{"cmd":"try_move","move":{…}}`，立刻回 `{"ok":true,"play_id",…,"clamp_detail",…}`；失敗回 `code`：`not_found`／`invalid`（`errors`）／`disabled`／`busy`／`blocked`／`engage_failed`／`unavailable`（沒有對應表）。`{"cmd":"try_move_stop"}` 停在目前位置。
   頭沒出力時短暫接手，播完或中止後放開（回到接手位置，扭力保持）。不需要 Nous 的租約。試播不送 `gesture_done` 給 Nous。
 
+## 走路時的匯流排交接（ADR-0022，草案）
+
+設計：[ADR-0022](../../docs/adr/ADR-0022-walk-bus-handoff.md)；流程：[走路測試流程](../../docs/walk-test-plan.md)。驗證層級：**單元測試（假程序、假通道、MockBody）**，沒有連過真的舵機。
+
+- `duckd-ctl walk-start [--suspended]`：要 `--legs`、頭與腿都已接手、站姿（架高時帶 `--suspended`）、沒有緊急停止或跌倒、Pi 沒有欠壓或降頻（`vcgencmd get_throttled`）。頭先回正，再放開匯流排（扭力保持），啟動步態 host（`duckd/gait_host_main.py`，runtime-venv），以暫停狀態開始。
+- `walk-resume`／`walk-cmd --vx … --duration …`／`walk-pause`：轉給步態 host。夾限、加速度限制、ttl、跌倒、緊急停止都在步態 host 的仲裁器。
+- `walk-stop`：步態 host 停穩、結束主迴圈（上游不關扭力）→ duckd 收回匯流排並重新接手頭與腿（先寫目前位置，不跳），站著不動。
+- 步態 host 當掉、0.5 s 沒回報（先 SIGTERM，1 s 後 SIGKILL）、啟動逾時：同樣收回並重新接手；最後一次回報是跌倒就標記 `fallen`。收回失敗（序列埠沒空出來、接手失敗）會停在 `failed`，並照實說扭力可能還開著。
+- 跌倒偵測：[`duckd/fall.py`](duckd/fall.py)（哪些判斷依賴陀螺儀正負號寫在檔案開頭）。
+- 指令來源（ADR-0022 §2.4、§2.7；使用者 2026-12-04 決定用操作頁按鈕）：操作頁按住時每 0.1 s 送本機的 `{"cmd":"walk-hold","vx","vy","yaw"}`（每筆只管 0.3 s），放開送 `{"cmd":"walk-release"}`。來源優先順序：手動（`operator_page`、`local_cli`）> 任務 `mission`（規劃中）> Nous 的 `walk`（規劃中）；停止一律接受，本機安全永遠最優先。
+- 步態 host 的速度上限：前進 ±0.15、側移 0、轉向 ±0.6（C 線 2026-12-04 模擬）；相對站好時的傾角 > 15° 持續 0.2 s 自己停下；腿部目標偏離站姿 > 0.3 rad 緊急停止；足底開關 50 Hz 去彈跳計數（`gait.touchdowns`、`gait.both_off_max_s`）。
+
 ## 原地蹲低／起立（`--legs`，開發用）
 
 設計：[ADR-0020 草案](../../docs/adr/ADR-0020-crouch-and-stand.md)；驗證：[模擬](../../docs/validation/posture-crouch-sim-2026-11-28.md)、[duckd 姿勢功能](../../docs/validation/duckd-posture-2026-11-28.md)（單元測試＋MuJoCo；**實機**：架高 2 次、著地扶著 1 次、著地不扶 2 次，都是 6 秒版，使用者在場）。

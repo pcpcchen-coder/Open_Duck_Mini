@@ -1,0 +1,177 @@
+"""步態 host 端的通道（gait_host_main.GaitBridge）：假通道、假時鐘、真的仲裁器（mock），**不是實機驗證**。"""
+import pytest
+
+from duckd.arbiter import SafetyArbiter
+from duckd.gait_host import ArbiterCommandSource
+from duckd.gait_host_main import GaitBridge, StopGait, gait_limits
+
+
+class FakeEndpoint:
+    def __init__(self):
+        self.inbox, self.sent = [], []
+
+    def recv_all(self):
+        out, self.inbox = self.inbox, []
+        return out
+
+    def send(self, msg):
+        self.sent.append(msg)
+        return True
+
+
+class FakeRL:
+    def __init__(self):
+        self.paused = False
+        self.imu = type("I", (), {"last_imu_data": {"accelero": [0.0, 0.0, 9.81], "gyro": [0.0, 0.0, 0.0]}})()
+        self.feet_contacts = type("F", (), {"get": lambda self: [True, True]})()
+
+
+class Rig:
+    def __init__(self):
+        self.t = 0.0
+        self.arb = SafetyArbiter(gait_limits(), walk_supported=True)
+        self.ep = FakeEndpoint()
+        self.bridge = GaitBridge(self.arb, self.ep, clock=lambda: self.t)
+        self.src = ArbiterCommandSource(self.arb, buttons=None, clock=lambda: self.t, bridge=self.bridge)
+        self.rl = FakeRL()
+        self.src.bind(self.rl)
+
+    def poll(self, n=1, lease=True):
+        cmd = None
+        for _ in range(n):
+            self.t += 0.02
+            if lease and round(self.t / 0.02) % 5 == 0:
+                self.ep.inbox.append({"kind": "lease"})
+            cmd = self.src.get_last_command()[0]
+        return cmd
+
+    def statuses(self):
+        return [m for m in self.ep.sent if m["kind"] == "status"]
+
+
+def test_starts_paused_and_rejects_walk_before_resume():
+    r = Rig()
+    r.poll(10)
+    assert r.rl.paused and r.statuses()[-1]["paused"]
+    r.ep.inbox.append({"kind": "walk", "vx": 0.1, "vy": 0.0, "yaw": 0.0, "ttl_ms": 1000})
+    r.poll()
+    assert r.bridge.rejected == 1 and "paused" in r.bridge.last_reject
+
+
+def test_resume_then_walk_moves_and_ttl_stops():
+    r = Rig()
+    r.poll(5)
+    r.ep.inbox.append({"kind": "resume"})
+    r.poll(2)
+    r.ep.inbox.append({"kind": "walk", "vx": 0.08, "vy": 0.0, "yaw": 0.0, "ttl_ms": 1000})
+    cmd = r.poll(40)
+    assert cmd[0] == pytest.approx(0.08, abs=1e-6) and not r.rl.paused
+    assert cmd[3:] == [0.0, 0.0, 0.0, 0.0]  # 走路時頭固定在 0（ADR-0022 §2.6）
+    r.poll(60)  # ttl 到期 → 停下
+    assert r.poll()[0] == pytest.approx(0.0, abs=1e-6)
+
+
+def test_lost_duckd_lease_stops_walking_but_keeps_running():
+    r = Rig()
+    r.poll(5)
+    r.ep.inbox.append({"kind": "resume"})
+    r.poll(2)
+    r.ep.inbox.append({"kind": "walk", "vx": 0.08, "vy": 0.0, "yaw": 0.0, "ttl_ms": 3000})
+    r.poll(20)
+    cmd = r.poll(60, lease=False)  # duckd 不在了 0.5 s 以上
+    assert cmd[0] == pytest.approx(0.0, abs=1e-6)
+    assert r.statuses()[-1]["lease_ok"] is False  # 主迴圈還在跑、還在回報
+
+
+def test_finish_stops_then_raises_stopgait_with_bye():
+    r = Rig()
+    r.poll(5)
+    r.ep.inbox.append({"kind": "finish", "reason": "walk-stop"})
+    with pytest.raises(StopGait):
+        r.poll(200)
+    bye = [m for m in r.ep.sent if m["kind"] == "bye"][-1]
+    assert bye["reason"] == "walk-stop" and bye["settled"] is True
+
+
+def test_estop_from_duckd_latches():
+    r = Rig()
+    r.poll(5)
+    r.ep.inbox.append({"kind": "estop", "reason": "test"})
+    r.poll(5)
+    assert r.statuses()[-1]["estop"] and r.rl.paused
+
+
+def test_fall_reported_from_imu():
+    r = Rig()
+    r.poll(5)
+    r.rl.imu.last_imu_data = {"accelero": [-9.0, 0.0, 3.0], "gyro": [0.0, 3.0, 0.0]}
+    r.poll(20)
+    st = r.statuses()[-1]
+    assert st["fallen"] and st["tilt_deg"] > 45 and r.rl.paused
+    assert st["fall_direction"] == "forward"
+
+
+def test_status_is_rate_limited():
+    r = Rig()
+    r.poll(50)  # 1 s
+    assert 8 <= len(r.statuses()) <= 11
+
+
+def test_speed_caps_follow_c_line_sim():
+    """前進 0.15（0.10 時現在的頭起不了步）、第一次不側移、轉向 0.6（C 線 walk-weekend-sim-2026-12-04 §6）。"""
+    r = Rig()
+    r.poll(5)
+    r.ep.inbox.append({"kind": "resume"})
+    r.poll(2)
+    r.ep.inbox.append({"kind": "walk", "vx": 0.3, "vy": 0.2, "yaw": 1.0, "ttl_ms": 3000})
+    cmd = r.poll(60)
+    assert cmd[0] == pytest.approx(0.15) and cmd[1] == 0.0 and cmd[2] == pytest.approx(0.6)
+
+
+def test_relative_tilt_over_15_deg_stops_walking():
+    import math
+    r = Rig()
+    r.rl.imu.last_imu_data = {"accelero": [0.0, -9.81 * math.sin(math.radians(5)), 9.81 * math.cos(math.radians(5))], "gyro": [0, 0, 0]}
+    r.poll(5)  # 站著本來就有 5° roll：當基準
+    r.ep.inbox.append({"kind": "resume"})
+    r.poll(2)
+    r.ep.inbox.append({"kind": "walk", "vx": 0.15, "vy": 0.0, "yaw": 0.0, "ttl_ms": 3000})
+    r.poll(10)
+    assert not r.rl.paused
+    a = math.radians(5 + 18)  # 相對多傾 18°（總共 23°，還沒到 45° 的跌倒）
+    r.rl.imu.last_imu_data = {"accelero": [0.0, -9.81 * math.sin(a), 9.81 * math.cos(a)], "gyro": [0, 0, 0]}
+    r.poll(15)
+    assert r.statuses()[-1]["tilt_stop"] and not r.statuses()[-1]["fallen"]
+    cmd = r.poll(40)  # 照加速度限制減速，兩腳著地 0.3 s 後暫停
+    assert cmd[0] == pytest.approx(0.0) and r.rl.paused
+
+
+def test_leg_target_far_from_stance_estops():
+    r = Rig()
+    r.rl.init_pos = [0.0] * 14
+    r.rl.motor_targets = [0.0] * 14
+    r.poll(5)
+    assert not r.statuses()[-1]["estop"]
+    r.rl.motor_targets[3] = 0.35  # 左膝偏離站姿 0.35 rad
+    r.poll(5)
+    st = r.statuses()[-1]
+    assert st["estop"] and "觀測" in st["leg_target_fault"] and r.rl.paused
+    r2 = Rig()
+    r2.rl.init_pos, r2.rl.motor_targets = [0.0] * 14, [0.0] * 14
+    r2.rl.motor_targets[6] = 0.5  # 頭（索引 5～8）不算
+    r2.poll(5)
+    assert not r2.statuses()[-1]["estop"]
+
+
+def test_feet_counter_debounces_and_counts_touchdowns():
+    from duckd.gait_host_main import FeetCounter
+    c, t = FeetCounter(), 0.0
+    seq = [(True, True)] * 5 + [(False, True)] * 8 + [(True, True)] * 8 + [(True, False)] * 1 + [(True, True)] * 5  # 單拍彈跳不算
+    for f in seq:
+        c.update(t, f)
+        t += 0.02
+    assert c.touchdowns == [1, 0] and c.both_off_max == 0.0
+    for f in [(False, False)] * 10 + [(True, True)] * 5:
+        c.update(t, f)
+        t += 0.02
+    assert c.both_off_max >= 0.15 and c.touchdowns == [2, 1]

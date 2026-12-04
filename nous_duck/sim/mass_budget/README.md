@@ -1,12 +1,15 @@
 # 質量預算（mass_budget）
 
-狀態：**全部是估計值**。到 2026-11-26 為止，沒有任何一件加裝件秤過，Pi 4 在機身裡的位置也還沒決定（[ADR-0008 §5.1](../../docs/adr/ADR-0008-single-board-pi4.md#5-待決)）。
+狀態：**全部是估計值**。到 2026-12-04 為止，沒有任何一件加裝件秤過。Pi 4 的位置 2026-11-30 由使用者量過範圍（平放在機身背後的平台上），第 3 版預算用這個位置。
 
 這裡記錄「相對於上游 CAD 模型」要加上或拿掉哪些元件，給 [`walk_sim/mass.py`](../walk_sim/mass.py) 合進模型的慣量，用來在模擬裡檢查加裝後的步態（[ADR-0005 §2.4](../../docs/adr/ADR-0005-compute-and-sensor-upgrade.md#24-重量與步態策略)）。
 
 | 檔案 | 內容 |
 |---|---|
-| [`p2_single_pi4.json`](p2_single_pi4.json) | 單板 Pi 4（ADR-0008）＋ADR-0005 的加裝件：拿掉頭裡的 Pi Zero 2 W；機身加 Pi 4、散熱片、UBEC、喇叭、背後觸點板、線材；頭上加 XVF3800 標準版（頭頂）、AR0144、紅外線補光燈、兩片 GC9A01、線材、新頭殼的重量差。第 2 版（2026-11-26）：麥克風依 2026-11-16 的決定改成標準版、裝在頭頂 |
+| [`p3_current_head.json`](p3_current_head.json) | **第 3 版（2026-12-04）「現在的頭」**：上游原版頭殼外面貼著麥克風（含外殼版）、兩片 GC9A01、USB 喇叭；沒有天線舵機、頭裡沒有 Pi Zero；Pi 4 平放在機身背後；鏡頭還沒裝 |
+| [`p3_new_head_shell.json`](p3_new_head_shell.json) | **第 3 版「新頭殼」**：[`hardware/head_shell`](../../hardware/head_shell/README.md) 設計 v0 的列印件與元件（頭組約 665 g）＋[頸部加肋件](../../hardware/neck_ribs/README.md)；機身同上；鏡頭還沒裝 |
+| [`make_p3_budgets.py`](make_p3_budgets.py) | 產生上面兩份：把頭殼 CAD 的座標（mm）與機身背殼座標換成 base 座標，`--check` 確認檔案跟產生器一致 |
+| [`p2_single_pi4.json`](p2_single_pi4.json) | （舊） 單板 Pi 4（ADR-0008）＋ADR-0005 的加裝件：拿掉頭裡的 Pi Zero 2 W；機身加 Pi 4、散熱片、UBEC、喇叭、背後觸點板、線材；頭上加 XVF3800 標準版（頭頂）、AR0144、紅外線補光燈、兩片 GC9A01、線材、新頭殼的重量差。第 2 版（2026-11-26）：麥克風依 2026-11-16 的決定改成標準版、裝在頭頂 |
 
 ## 欄位
 
@@ -26,11 +29,14 @@
 
 1. 把 `mass_g` 的三個值都改成秤到的數字（或留一點誤差），`source.kind` 改成 `measured`，`note` 寫秤法與日期。
 2. 量出實際安裝位置，改 `pos_base_m`。
-3. 改 `version`、`date`，重跑：
+3. 第 3 版的兩份由 `make_p3_budgets.py` 產生：改產生器裡的數字再重新產生，不要直接改 JSON。改 `VERSION`、`DATE`，重跑：
 
 ```bash
 cd nous_duck/sim
-.venv/bin/python -m walk_sim.mass_compare --out ../docs/validation/data/mass-model-<日期>.json
+.venv/bin/python mass_budget/make_p3_budgets.py
+.venv/bin/python -m walk_sim.weekend --out ../docs/validation/data/walk-weekend-<日期>.json
 ```
 
-4. 在 `docs/validation/` 寫一份新的驗證紀錄。`tests/test_mass_model.py` 裡「沒有任何元件秤過」的檢查要一起改。
+4. 在 `docs/validation/` 寫一份新的驗證紀錄。`tests/test_mass_model.py`、`tests/test_weekend.py` 裡「沒有任何元件秤過」的檢查要一起改。
+
+最值得先秤的（影響最大、目前都是猜的）：麥克風（含外殼版，猜 80 g）、USB 喇叭（猜 80 g）、新頭殼列印後的實重、整隻鴨子的總重。
