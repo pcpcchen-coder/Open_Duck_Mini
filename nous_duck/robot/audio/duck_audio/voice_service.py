@@ -44,6 +44,7 @@ import numpy as np
 from . import xvf3800
 from .capture import MIC_DEVICE, ArecordSource, CaptureError, CaptureStalled
 from .mic_health import MicHealth
+from .expression_sound import KWS_TAIL_S, ExpressionSoundGate, SoundSettings
 from .kws import AUDIO_ROOT, KWS_RATE, WakeConfig, WakeEngine, WakeRuntimeMissing
 from .playback import AplaySink, DuckAudioOut, GateConfig, PlaybackGate, RefSink, StreamPlayer, TeeSink
 from .mixer import TOLERANCE_PCT, MixerError, SpeakerMixer, card_of
@@ -64,6 +65,8 @@ KEYS = (
     "features.wake_word", "privacy.wake_listening", "audio.wake_keyword", "audio.wake_sensitivity", "audio.wake_holdoff_s",
     "audio.volume", "audio.volume_cap_day", "audio.volume_cap_night", "audio.mute", "features.sound_effects",
     "audio.speaker_volume",
+    # 表情音效（ADR-0024）
+    "features.expression_sounds", "audio.expression_volume", "audio.expression_night_quiet", "audio.night_start", "audio.night_end",
 )
 #: 每隔幾秒重新確認一次喇叭的硬體音量（喇叭拔插後混音器會回到驅動的預設值；別人用 alsamixer 改了也會被改回設定值）。
 SPEAKER_VOLUME_CHECK_S = 5.0
@@ -140,6 +143,14 @@ class VoiceService:
         self.mic_wanted = threading.Event()
         self.stop = threading.Event()
         self.sfx = DuckAudioOut(self._sink, self.gate)
+        #: 表情音效（ADR-0024）：duckd 的提示與設定頁的試聽都經過這個閘門
+        m = self.sfx.manifest()
+        self.expr_gate = ExpressionSoundGate(frozenset(e["name"] for e in m["sounds"]),
+                                             {e["name"]: float(e["cooldown_s"]) for e in m["sounds"]})
+        self._expr_lock = threading.Lock()
+        self._control_transport = None
+        #: 鴨子自己出聲後，這個時間之前不偵測喚醒詞（麥克風緩衝與殘響；播的時候本來就不偵測）
+        self._quiet_until = 0.0
         self.player = StreamPlayer(self._sink, self.gate, self._shifter, in_rate=DOWNLINK["rate"],
                                    on_started=lambda: self._post(self._on_play_started),
                                    on_done=lambda reason: self._post(self._on_play_done, reason),
@@ -175,6 +186,10 @@ class VoiceService:
         self.gate.cfg = GateConfig(volume_cap_day=v["audio.volume_cap_day"], volume_cap_night=v["audio.volume_cap_night"])
         self.gate.state.hard_mute = bool(v["audio.mute"])
         self.gate.request_volume(v["audio.volume"])
+        self.expr_gate.settings = SoundSettings(
+            enabled=bool(v["features.expression_sounds"]), volume=float(v["audio.expression_volume"]),
+            night_quiet=bool(v["audio.expression_night_quiet"]), night_start=str(v["audio.night_start"]),
+            night_end=str(v["audio.night_end"]), mute=bool(v["audio.mute"]))
         s = self.session.cfg
         s.no_speech_timeout_s, s.end_silence_s = v["audio.listen_no_speech_s"], v["audio.listen_end_silence_s"]
         s.max_listen_s, s.reply_timeout_s, s.barge_in = v["audio.listen_max_s"], v["audio.reply_timeout_s"], bool(v["audio.barge_in"])
@@ -398,13 +413,25 @@ class VoiceService:
         self.wake_sent += 1
         return True
 
-    def on_control(self, data: bytes) -> None:
-        """對話狀態（`{"v":1,"kind":"presence","state":"speaking"}`）：對話進行中不聽喚醒詞。狀態 30 秒沒更新就當作結束。"""
+    def on_control(self, data: bytes, addr=None) -> None:
+        """控制埠（只在 loopback）收到的訊息：
+
+        - `{"v":1,"kind":"presence","state":"speaking"}`：對話狀態。對話進行中不聽喚醒詞、不播表情音效。30 秒沒更新就當作結束。
+        - `{"v":1,"kind":"expression_sound","sound":"quack_happy","expression":"happy","cause":"nous_express"}`：duckd 的表情音效提示。
+        - `{"v":1,"kind":"sound_preview","sound":"quack_happy"}`：設定頁「用鴨子喇叭播」；播完（或被擋下）回覆到送來的位址。
+        """
         try:
             m = json.loads(data.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
             return
-        if not isinstance(m, dict) or m.get("v") != 1 or m.get("kind") != "presence":
+        if not isinstance(m, dict) or m.get("v") != 1:
+            return
+        if m.get("kind") in ("expression_sound", "sound_preview") and isinstance(m.get("sound"), str):
+            preview = m["kind"] == "sound_preview"
+            self.request_sound(m["sound"][:40], preview=preview, cause="preview" if preview else str(m.get("cause", ""))[:40],
+                               expression=str(m.get("expression", ""))[:40], reply_to=addr if preview else None)
+            return
+        if m.get("kind") != "presence":
             return
         self._busy_until = self._now() + 30.0 if m.get("state") in BUSY_STATES else 0.0
         if self._busy_until == 0.0:
@@ -413,7 +440,8 @@ class VoiceService:
     def wake_tick(self) -> None:
         """路線 2：決定現在聽不聽喚醒詞。"""
         now = self._now()
-        want = self.session.state is State.IDLE and now >= self._holdoff_until and now >= self._busy_until and not self.sfx.is_playing
+        want = (self.session.state is State.IDLE and now >= self._holdoff_until and now >= self._busy_until and not self.sfx.is_playing
+                and now >= self._quiet_until)
         if want != self.kws_on.is_set():
             (self.kws_on.set if want else self.kws_on.clear)()
 
@@ -463,6 +491,62 @@ class VoiceService:
             log.error("音效 %s 沒播：找不到喇叭（%s）", name, e)
         except Exception as e:  # noqa: BLE001
             log.error("音效 %s 播放失敗：%s", name, e)
+        finally:
+            self._quiet_until = self._now() + KWS_TAIL_S
+
+    # ---- 表情音效（ADR-0024）----
+
+    def request_sound(self, sound: str, *, preview: bool, cause: str = "", expression: str = "", reply_to=None) -> None:
+        """在事件迴圈上呼叫：照 `expression_sound` 的規則決定播不播；要播就丟到執行緒播（不卡住事件迴圈）。"""
+        now = self._now()
+        lt = time.localtime()
+        d = self.expr_gate.decide(sound, now, lt.tm_hour * 60 + lt.tm_min, preview=preview, conversation=now < self._busy_until,
+                                  playing=self.sfx.is_playing or self._expr_lock.locked())
+        what = f"{'試聽' if preview else '表情音效'} {sound}" + (f"（{expression}，{cause}）" if expression else "")
+        if d.allowed and not self._expr_lock.acquire(blocking=False):
+            d = self.expr_gate.refuse("busy")
+        if not d.allowed:
+            (log.debug if d.reason == "disabled" else log.info)("%s 沒播：%s", what, d.reason_zh)
+            self._reply(reply_to, {"sound": sound, "status": "refused", "reason": d.reason, "reason_zh": d.reason_zh})
+            return
+        assert self.loop is not None
+        self.loop.run_in_executor(None, self._play_expression, sound, preview, what, reply_to)
+
+    def _play_expression(self, sound: str, preview: bool, what: str, reply_to) -> None:
+        """在執行緒裡播。`_expr_lock` 已經由 `request_sound` 拿到，這裡負責放開。"""
+        out: dict = {"sound": sound}
+        try:
+            r = self.sfx.play_sfx(sound, volume=self.expr_gate.settings.volume, ignore_cooldown=True)
+            if r.status == "played":
+                out.update(status="played", duration_s=round(r.duration_s, 3), gain=round(r.gain, 3))
+                log.info("%s：播了 %.2f 秒（增益 %.2f）", what, r.duration_s, r.gain)
+            else:
+                out.update(status="refused", reason=r.reason, reason_zh=r.reason or "")
+                log.info("%s 沒播：%s", what, r.reason)
+        except SpeakerNotFound as e:
+            out.update(status="error", reason="speaker_not_found", reason_zh=f"找不到喇叭：{e}"[:200])
+            log.error("%s 沒播：找不到喇叭（%s）", what, e)
+        except Exception as e:  # noqa: BLE001  例如 Chromium 正佔著喇叭，aplay 打不開
+            out.update(status="error", reason="playback_error", reason_zh=f"播放失敗：{e}"[:200])
+            log.error("%s 播放失敗：%s", what, e)
+        finally:
+            self._quiet_until = self._now() + KWS_TAIL_S
+            self._expr_lock.release()
+        if out["status"] == "played":
+            t = self._now()
+            self._post(lambda: self.expr_gate.played(sound, t, preview=preview))
+        self._post(self._reply, reply_to, out)
+
+    def _reply(self, addr, msg: dict) -> None:
+        """試聽的結果回給送來的程式（設定頁）。只回 loopback。"""
+        if addr is None or self._control_transport is None:
+            return
+        try:
+            if not ipaddress.ip_address(addr[0]).is_loopback:
+                return
+            self._control_transport.sendto(json.dumps({"v": 1, "kind": "sound_result", **msg}, ensure_ascii=False).encode(), addr)
+        except (OSError, ValueError):
+            pass
 
     async def _send_text(self, data: dict) -> None:
         try:
@@ -551,9 +635,10 @@ class VoiceService:
 
             class _Control(asyncio.DatagramProtocol):
                 def datagram_received(self, data, addr):  # noqa: ANN001
-                    svc.on_control(data)
+                    svc.on_control(data, addr)
 
             transport, _ = await self.loop.create_datagram_endpoint(_Control, local_addr=self.control_udp)
+            self._control_transport = transport
         try:
             if self.mode == "native":
                 await asyncio.gather(self.link_loop(), self.tick_loop())

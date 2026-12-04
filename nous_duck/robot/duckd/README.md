@@ -29,7 +29,7 @@ duckd 不做語音、視覺、決策（那是 Nous 的事，[ADR-0001](../../doc
 | `duckd/eyes_proc.py` | `--eyes-hw` 時眼睛在子行程渲染與傳送（不和控制迴圈搶 GIL）；子行程死掉會標示並重啟 | A6 |
 | `duckd/eyes_out.py` | `duck_eyes` 渲染＋實體螢幕（`duck_eyes.gc9a01`）＋虛擬面板（PNG） | A6 |
 | `duckd/percept.py` | 感知的本機輸入（UDP `127.0.0.1:8793`）：人臉／聲音方位、來源存活訊息、喚醒服務送來的 `wake_word` | T5 |
-| `duckd/voice_out.py` | 把目前的 presence 用 UDP 送給喚醒服務（`127.0.0.1:8794`） | 喚醒 |
+| `duckd/voice_out.py` | 把目前的 presence 與表情音效的提示用 UDP 送給語音服務（`127.0.0.1:8794`） | 喚醒、表情音效 |
 | `duckd/track.py` | 聽聲辨位轉頭的目標決定：死區、平滑、舵機自噪音迴避、逾時回正 | T5 |
 | [`tools/head_check.sh`](tools/head_check.sh) | 實機頭部檢查：前置檢查 → 接手 → 端到端與租約量測 → 釋放 | T1 |
 | `duckd/gait_host.py`、`duckd/gait_fakes.py` | 步態 host：以 importlib 載入上游步態腳本、把手把換成仲裁器；假硬體介面（mock） | A7 |
@@ -179,7 +179,10 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 ```text
 duck-voice ──UDP 8793 {"v":1,"kind":"wake_word","keyword_id":…,"doa_deg":null,"t_ms":…,"mock":…}──► duckd ──事件 wake_word──► Nous
 duck-voice ◄──UDP 8794 {"v":1,"kind":"presence","state":…}── duckd ◄──指令 presence── Nous
+duck-voice ◄──UDP 8794 {"v":1,"kind":"expression_sound","sound":…,"expression":…,"cause":"nous_express"}── duckd ◄──指令 express（不是 until: speech_end）── Nous
 ```
+
+- 表情音效（[ADR-0024](../../docs/adr/ADR-0024-expression-sounds.md)）：Nous 的 `express` 被接受、表情有音效、而且不是說話情緒時，duckd 送一個提示；播不播（總開關預設關、本機靜音、對話中、夜間、節流）由 `duck-voice` 決定。presence 換的表情、設定頁「在鴨子上預覽」都不送。
 
 - 每一則喚醒送一個 `wake_word` 事件，`data` 是 `keyword_id`、`doa_deg`（往鴨子的左邊為正；不知道是 `null`）、`doa_frame`、`doa_source`、`mock`。方位用 2 秒內最新的聲音方位補（`duck-doa` 沒在跑就是 `null`）。
 - 連不上 Nous（沒連線或租約過期）時**丟掉、不補送**；`duckd-ctl status` 的 `wake` 有計數。
@@ -241,7 +244,7 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
 - **實機走路**：`gait_host.py` 只做到「不改上游、載入鎖定 commit 的腳本、把手把換成仲裁器」的載入測試（假硬體）。主程式還沒有把 `walk` 接過去，duckd 與步態 host 之間的本機通道（ADR-0009 §2.3 的 UNIX datagram）也還沒做。頭部直控與步態 host 不能同時用匯流排，切換流程還沒設計。
 - 眼睛：已移到自己的行程，但對話中控制迴圈仍約 10 次 overrun／分鐘（判斷是 CPU 被瀏覽器與眼睛分走，子行程已設 nice 5，效果沒量）。
 - 鏡頭服務那一半的「眼睛當掉就關鏡頭」（D 線，用上面的心跳）。
-- 天線、音效 cue、動作定義檔的 `vel`／`antennas`／`cues` 軌。
+- 天線、音效 cue、動作定義檔的 `vel`／`antennas`／`cues` 軌。（表情的音效另外處理：Nous 叫的表情有音效時，duckd 送 `expression_sound` 提示給 `duck-voice`，見 [ADR-0024](../../docs/adr/ADR-0024-expression-sounds.md)；duck-link 的 `sound` 指令仍然 `unsupported`。）
 - 頭部角速度、角加速度上限的模擬量測（ADR-0015 §2.3 要求；目前直接用 30°/s 的保守值）。
 - 跌倒偵測、手把接管的規則寫在仲裁器裡並有單元測試，但主程式沒有 IMU 與手把輸入可餵。BNO055 已改用 i2c-gpio、修正軸向並校正（2026-11-28，[紀錄](../../docs/validation/bno055-i2c-2026-11-28.md)），只是 duckd 還沒讀它。
 - `state.link.rtt_ms` 一直是 `null`：往返時間由 Nous 端用心跳回聲量，鴨子端量不到。

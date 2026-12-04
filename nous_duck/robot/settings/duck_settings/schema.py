@@ -56,7 +56,7 @@ PRESENCE_LABEL = {
 
 SECTIONS = (
     ("features", "功能開關", "打開或關掉鴨子的各項行為。"),
-    ("audio", "語音與聲音", "喇叭音量（對話也會跟著變）、提示音、喚醒詞。夜間時段與變聲還不能設定。"),
+    ("audio", "語音與聲音", "喇叭音量（對話也會跟著變）、提示音、表情音效、喚醒詞。夜間時段目前只用在表情音效；變聲還不能設定。"),
     ("hearing", "聽聲轉頭門檻", "多大聲才算有人說話、轉頭前要等多久、多久沒聲音就回正。"),
     ("servos", "舵機", "所有舵機的設定都在這裡：每一軸最多轉到哪裡、頭轉多快、接手後能離開多遠、休息姿勢。"
                        "各軸的上下限只能在程式的安全上限內**調小**（ADR-0009 §2.5、ADR-0019）；要放大得改程式。"),
@@ -209,8 +209,13 @@ def _build() -> tuple[Setting, ...]:
     add(Setting("features.wake_word", "features", "喚醒詞", "bool", True,
                 "聽到喚醒詞才開始對話。關掉後語音服務不開麥克風，叫不醒鴨子。", consumer=VOICE, basis=_VOICE_TEST))
     add(Setting("features.sound_effects", "features", "對話提示音", "bool", True,
-                "被叫醒時的「開始聽」、沒聽到人說話的「聽完了」、連不上 Nous 的提示音。目前只有語音服務會播；表情切換的音效還沒接。",
+                "被叫醒時的「開始聽」、沒聽到人說話的「聽完了」、連不上 Nous 的提示音。表情換了時的音效另外由下面的「表情音效」管。",
                 consumer=VOICE, basis=_VOICE_TEST))
+    add(Setting("features.expression_sounds", "features", "表情音效", "bool", False,
+                "眼睛換到有音效的表情時（例如開心→「呱呱！」），從鴨子的喇叭播一個短音效。只有 Nous 刻意叫的表情才會播；"
+                "說話時跟著那句話換的表情不播。**對話中一律不播**（不蓋住說話、不被當成你在說話），夜間時段也不播（可以在「語音與聲音」改）。"
+                "預設關：這些音效還沒有人在鴨子喇叭上聽過，請先在「眼睛」分區最下面的表情卡片試聽。",
+                consumer=VOICE, basis="ADR-0024；單元測試，沒有在鴨子喇叭上播過"))
 
     # ------------------------------------------------------------ 語音與聲音（duck-voice 服務）
     add(Setting("audio.speaker_volume", "audio", "喇叭音量（對話與提示音）", "int", 100,
@@ -226,14 +231,22 @@ def _build() -> tuple[Setting, ...]:
     add(Setting("audio.volume_cap_day", "audio", "提示音音量上限", "number", 0.5,
                 "鴨子本機提示音的線性增益上限。", consumer=VOICE,
                 min=0.0, max=0.5, step=0.05, basis="ADR-0010 §7；duck_audio.playback.GateConfig 的初始值，未校準"))
+    add(Setting("audio.expression_volume", "audio", "表情音效音量", "number", 0.3,
+                "表情音效的音量（線性增益），一樣不會超過「提示音音量上限」；每個音效還有自己的大小等級（小、中）。"
+                "對話的聲音不受影響。", consumer=VOICE, min=0.0, max=1.0, step=0.05,
+                basis="ADR-0024 §2.4；保守初值，沒有量過聲壓"))
+    add(Setting("audio.expression_night_quiet", "audio", "夜間時段不播表情音效", "bool", True,
+                "在下面的夜間時段內不播表情音效（設定頁的試聽照樣可以播）。", consumer=VOICE, basis="ADR-0024 §2.4、ADR-0006 §5"))
     add(Setting("audio.volume_cap_night", "audio", "夜間音量上限", "number", 0.15,
                 "夜間時段的音量上限。", status="planned", blocked_by="夜間模式的排程還沒做（ADR-0006 待決第 4 項），目前一律用白天上限",
                 min=0.0, max=0.15, step=0.05, basis="ADR-0010 §7；初始值，未校準"))
-    add(Setting("audio.night_start", "audio", "夜間開始", "time", "22:00", "夜間模式開始的時間。", status="planned",
-                blocked_by="夜間模式的排程還沒做（ADR-0006 待決第 4 項）"))
-    add(Setting("audio.night_end", "audio", "夜間結束", "time", "07:00", "夜間模式結束的時間。", status="planned",
-                blocked_by="夜間模式的排程還沒做（ADR-0006 待決第 4 項）"))
-    add(Setting("audio.mute", "audio", "本機靜音", "bool", False, "擋下鴨子本機的提示音。**擋不到對話的聲音**（Chromium 直接播的）；要讓對話小聲，調「喇叭音量」。", consumer=VOICE))
+    _night = ("用鴨子（Pi）的本地時間。**目前只有「表情音效」照這個時段停播**；夜間音量上限、提示音與其他夜間行為還沒接"
+              "（ADR-0006 待決第 4 項）。開始和結束設成一樣＝沒有夜間時段。")
+    add(Setting("audio.night_start", "audio", "夜間開始", "time", "22:00", "夜間時段開始的時間。" + _night, consumer=VOICE,
+                basis="ADR-0006 §5 的預設時段；ADR-0024"))
+    add(Setting("audio.night_end", "audio", "夜間結束", "time", "07:00", "夜間時段結束的時間（可以跨午夜）。" + _night, consumer=VOICE,
+                basis="ADR-0006 §5 的預設時段；ADR-0024"))
+    add(Setting("audio.mute", "audio", "本機靜音", "bool", False, "擋下鴨子本機的提示音與表情音效（包括試聽）。**擋不到對話的聲音**（Chromium 直接播的）；要讓對話小聲，調「喇叭音量」。", consumer=VOICE))
     why_voice = "路線 2 不適用：對話的聲音由 Pi 上的 Chromium 直接播出，不經過鴨子的變聲（使用者 2026-11-26 決定走路線 2）"
     add(Setting("audio.voice_changer", "audio", "變聲方式", "enum", "phase_vocoder",
                 "把 Nous 的聲音變成鴨子的聲音的演算法。", status="planned", blocked_by=why_voice,

@@ -272,9 +272,27 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   await page.screenshot({ path: path.join(outDir, "settings-desktop-eyes-reinit.png") });
 
   // 在鴨子上預覽（模擬的 duckd：虛擬面板）
-  await page.locator(".expr", { hasText: "happy" }).first().locator("button").click();
+  const happyCard = page.locator(".expr", { hasText: "happy" }).first();
+  await happyCard.locator("button", { hasText: "在鴨子上預覽" }).click();
   await page.waitForFunction(() => /虛擬面板/.test(document.getElementById("toast").textContent));
   ok("在鴨子上預覽：duckd 換成該表情，並說明是虛擬面板", await until(async () => (await api("/api/state")).duckd.expression === "happy", 5000));
+
+  // 表情音效（ADR-0024）：有音效的表情才有試聽按鈕；說明照實寫「關著」；沒有 duck-voice 時「用鴨子喇叭播」照實說沒播
+  ok("表情音效：有音效的表情有兩顆試聽按鈕、沒有音效的沒有",
+    (await happyCard.locator(".snd button").count()) === 2
+    && (await page.locator(".expr", { hasText: "sleeping" }).first().locator(".snd").count()) === 0
+    && /沒有音效/.test(await page.locator(".expr", { hasText: "sleeping" }).first().innerText()));
+  ok("表情音效：說明寫出總開關現在關著、對話中不播", /表情音效（「功能開關」分區）現在關著/.test(await page.locator("#gallery").innerText())
+    && /對話中/.test(await page.locator("#gallery").innerText()));
+  ok("表情音效：「用鴨子喇叭播」旁寫明不看開關、夜間也會播、本機靜音擋得住；狀態類寫明鴨子不會自己叫",
+    /不看開關、夜間也會播，本機靜音擋得住/.test(await happyCard.locator(".snd").innerText())
+    && /夜間時段也會播/.test(await page.locator("#gallery").innerText())
+    && /鴨子低電量時不會叫/.test(await page.locator("#gallery").innerText()));
+  const snd = await page.evaluate(async () => { const r = await fetch("/api/sound?name=quack_happy", { headers: { Accept: "application/json" } }); return { status: r.status, body: await r.json() }; });
+  ok("表情音效：設定頁給得出 wav 讓瀏覽器試聽", snd.status === 200 && snd.body.level_gain_db === -6 && snd.body.wav_b64.length > 1000, snd.status);
+  await happyCard.locator("button", { hasText: "用鴨子喇叭播" }).click();
+  ok("表情音效：沒有語音服務時「用鴨子喇叭播」照實說沒播", !!(await until(async () => /鴨子沒有播：.*duck-voice/.test(await page.locator("#toast").textContent()), 8000)),
+    await page.locator("#toast").textContent());
 
   // 隱私：收緊可以，之後這一頁打不開
   page.once("dialog", (d) => d.accept());
