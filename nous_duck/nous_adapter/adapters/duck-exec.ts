@@ -4,9 +4,9 @@ import { capabilitiesFor } from "../shared/capabilities.ts";
 import { HEAD_JOINTS, type AckMessage, type AckReason, type DuckAction, type PresenceState, type StateMessage } from "../shared/duck-link.ts";
 import { DUCK_REJECT_TEXT, DUCK_TEXT } from "./duck-text.ts";
 
-// 一則 duck-link 指令 → AIOS ToolResult 的共用流程（DuckAdapter 的工具與 DuckTerminal 的 presence 都走這裡）。
+// DUCK-1：一則 duck-link 指令 → ToolResult 的共用流程（DuckAdapter 的工具與鴨子的 presence 都走這裡）。
 //
-// 結果語意（CLAUDE.md §3、ADR-0009 §2.2）：
+// 結果語意（和其他 Adapter 相同；設計見 Nous Duck repo（pcpcchen-coder/Open_Duck_Mini） 的 nous_duck/docs/adr/ADR-0009 §2.2）：
 //   沒有連線、沒有送出                         → failed（reason: unavailable）
 //   鴨子自己回報這項能力 unsupported（沒有送出） → refused（data.duck_reason: "unsupported"）
 //   指令不合 schema（沒有送出）                 → refused（reason: invalid_arguments）
@@ -24,7 +24,12 @@ export interface DuckTiming {
   /** 頭部到位最多等多久。 */
   lookSettleMaxMs: number;
   /** 預錄動作的回讀（gesture_done 事件）最多等多久。 */
+  /** DUCK-5：等 gesture_done 時，在 ack 的 applied.duration_s 之外多等的時間。 */
   gestureReadbackMs: number;
+  /** DUCK-5：舊版 duckd 沒有 applied.duration_s 時當成動作長度（預設 10 秒，動作庫的上限）。 */
+  gestureDefaultMs?: number;
+  /** DUCK-6：settings_change 回讀前等鴨子套用的時間倍率（測試用；預設 1＝照 ack 的 check_after_s）。 */
+  settingsCheckScale?: number;
   /** state 超過這個時間沒更新就標示 stale。 */
   staleStateMs: number;
 }
@@ -37,7 +42,9 @@ export const HEAD_TOLERANCE_RAD = 0.06;
 export type ReadbackVerdict =
   | { status: "confirmed"; message: string; data?: Record<string, unknown> }
   | { status: "unconfirmed"; message: string; data?: Record<string, unknown> }
-  | { status: "failed"; message: string; data?: Record<string, unknown> };
+  | { status: "failed"; message: string; data?: Record<string, unknown>; reason?: ToolResultReason }
+  /** DUCK-5：ack 之後斷線，不知道動作有沒有做完（gesture）。 */
+  | { status: "unknown"; message: string; data?: Record<string, unknown> };
 
 export interface ReadbackContext {
   link: DuckLink;
@@ -175,7 +182,7 @@ export async function runDuckCommand(link: DuckLink, spec: CommandSpec, timing: 
   if (verdict === "link_lost") return finish(link, timing, "unconfirmed", DUCK_TEXT.acceptedThenLost, { data: ackData });
   if (verdict === "aborted") return finish(link, timing, "unconfirmed", DUCK_TEXT.acceptedThenAborted, { data: ackData });
   return finish(link, timing, verdict.status, `${verdict.message}${verdict.status === "failed" ? "" : clampNote}`, {
-    ...(verdict.status === "failed" ? { reason: "adapter_error" as const } : {}),
+    ...(verdict.status === "failed" ? { reason: verdict.reason ?? ("adapter_error" as const) } : verdict.status === "unknown" ? { reason: "unavailable" as const } : {}),
     data: { ...ackData, ...verdict.data },
   });
 }

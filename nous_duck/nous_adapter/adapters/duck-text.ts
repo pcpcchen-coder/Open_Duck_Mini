@@ -1,7 +1,7 @@
 import type { AckReason } from "../shared/duck-link.ts";
 
 // DuckAdapter 的固定句（中文原文＋英文）。AIOS 的慣例是結果文字用固定句、英文放 server/messages.en.json；
-// 搬回 AIOS 時把 DUCK_TEXT_EN 併進那個檔（docs/aios-integration-plan.md §3）。句子不含使用者內容。
+// 這裡的英文句子也已經加進 server/messages.en.json（鍵是中文原文）。句子不含使用者內容。
 
 export const DUCK_TEXT = {
   mockPrefix: "（模擬）",
@@ -29,8 +29,11 @@ export const DUCK_TEXT = {
   lookMoving: "頭已經開始轉，還沒到位。",
   lookUnconfirmed: "鴨子已接受，但沒有讀到頭往目標轉，請看一下鴨子。",
   lookNeedsJoint: "至少要給一個頭部角度（neck_pitch、head_pitch、head_yaw、head_roll），沒有送出。",
-  gestureConfirmed: "鴨子開始做這個動作了。",
-  gestureUnconfirmed: "鴨子已接受，但沒有讀到動作開始或完成，請看一下鴨子。",
+  gestureConfirmed: "鴨子做完這個動作了。",
+  gestureUnconfirmed: "鴨子已接受，但時限內沒有收到「動作做完」的回報，請看一下鴨子。",
+  gestureClamped: "鴨子做完這個動作了，但有些角度超出鴨子的限制，做的幅度比設定的小。",
+  gestureInterrupted: "鴨子開始做了，但做到一半被打斷，沒有做完。",
+  gestureLinkLost: "鴨子已接受，但之後連線中斷，不知道動作有沒有做完，請看一下鴨子。",
   gestureUnknown: "鴨子的動作清單裡沒有這個名稱，沒有送出。",
   antennasNeedsValue: "要給 left、right 或 pattern 至少一個，沒有送出。",
   expressConfirmed: "眼睛已換成這個表情。",
@@ -59,6 +62,17 @@ export const DUCK_TEXT = {
   resumeUnconfirmed: "鴨子已接受，但讀回仍是暫停。",
   notRegistered: "沒有這個工具。",
   badName: "名稱只能用小寫英數與底線（最多 48 個字元），沒有送出。",
+  settingsRead: "鴨子回報的設定。",
+  settingsConfirmed: "設定已經改好，讀回確認已經生效。",
+  settingsNoChange: "設定本來就是這個值，沒有變；讀回確認是生效的。",
+  settingsRestart: "已寫進鴨子的設定，但要重啟鴨子的程式才會生效，現在還沒生效。",
+  settingsServiceDown: "已寫進鴨子的設定，但負責的服務沒在跑，下次啟動時才會用這個值。",
+  settingsNotEffective: "已寫進鴨子的設定，但還沒讀到它生效，請看一下鴨子。",
+  settingsMismatch: "鴨子接受了，但讀回的值和要改的不一樣，沒有確認。",
+  settingsReadbackLost: "已寫進鴨子的設定，但之後沒有讀回（沒有回覆或連線中斷），不知道有沒有生效。",
+  settingsBadKey: "設定名稱的格式不對（例如 audio.speaker_volume），沒有送出。",
+  settingsBadDirection: "方向只能是 down、up、off 或 on，沒有送出。",
+  settingsBadValue: "value 要是數字，沒有送出。",
 } as const;
 
 export const DUCK_TEXT_EN: Record<keyof typeof DUCK_TEXT, string> = {
@@ -87,8 +101,11 @@ export const DUCK_TEXT_EN: Record<keyof typeof DUCK_TEXT, string> = {
   lookMoving: "The head has started turning but has not reached the target yet.",
   lookUnconfirmed: "The duck accepted, but no read-back shows the head moving toward the target. Please check the duck.",
   lookNeedsJoint: "Give at least one head angle (neck_pitch, head_pitch, head_yaw, head_roll); nothing was sent.",
-  gestureConfirmed: "The duck has started this gesture.",
-  gestureUnconfirmed: "The duck accepted, but no read-back shows the gesture starting or finishing. Please check the duck.",
+  gestureConfirmed: "The duck finished this gesture.",
+  gestureUnconfirmed: "The duck accepted, but no \"gesture finished\" report arrived in time. Please check the duck.",
+  gestureClamped: "The duck finished this gesture, but some angles exceeded the duck's limits, so the movement was smaller than set.",
+  gestureInterrupted: "The duck started, but was interrupted part way and did not finish.",
+  gestureLinkLost: "The duck accepted, but the link dropped afterwards; it is unknown whether the gesture finished. Please check the duck.",
   gestureUnknown: "That name is not in the duck's gesture list; nothing was sent.",
   antennasNeedsValue: "Give at least one of left, right or pattern; nothing was sent.",
   expressConfirmed: "The eyes now show this expression.",
@@ -117,6 +134,17 @@ export const DUCK_TEXT_EN: Record<keyof typeof DUCK_TEXT, string> = {
   resumeUnconfirmed: "The duck accepted, but it still reads back as paused.",
   notRegistered: "No such tool.",
   badName: "Names may only use lowercase letters, digits and underscores (at most 48 characters); nothing was sent.",
+  settingsRead: "The settings the duck reported.",
+  settingsConfirmed: "The setting was changed, and read-back confirms it is in effect.",
+  settingsNoChange: "The setting already had this value, so nothing changed; read-back confirms it is in effect.",
+  settingsRestart: "Written to the duck's settings, but the duck's program must be restarted for it to take effect; it is not in effect yet.",
+  settingsServiceDown: "Written to the duck's settings, but the service that uses it is not running; it will use this value the next time it starts.",
+  settingsNotEffective: "Written to the duck's settings, but it has not read back as in effect yet. Please check the duck.",
+  settingsMismatch: "The duck accepted, but the value read back differs from the requested one. Not confirmed.",
+  settingsReadbackLost: "Written to the duck's settings, but nothing was read back afterwards (no reply or the link dropped), so it is unknown whether it is in effect.",
+  settingsBadKey: "The setting name is not in the right format (e.g. audio.speaker_volume); nothing was sent.",
+  settingsBadDirection: "direction must be down, up, off or on; nothing was sent.",
+  settingsBadValue: "value must be a number; nothing was sent.",
 };
 
 /** 鴨子拒絕的原因（duck-link ack.reason）→ 給人與模型看的固定句。 */
@@ -140,6 +168,7 @@ export const DUCK_REJECT_TEXT: Record<AckReason, string> = {
   overheat: "鴨子過熱。",
   not_localized: "鴨子不知道自己在哪裡（還沒定位）。",
   internal: "鴨子內部錯誤。",
+  not_allowed: "這一項不能用說的往這個方向改（例如語音只能關、不能開，或這一項不開放語音），要改請到鴨子的設定頁。",
 };
 
 export const DUCK_REJECT_TEXT_EN: Record<AckReason, string> = {
@@ -162,4 +191,5 @@ export const DUCK_REJECT_TEXT_EN: Record<AckReason, string> = {
   overheat: "The duck is overheating.",
   not_localized: "The duck does not know where it is (not localized yet).",
   internal: "Internal error on the duck.",
+  not_allowed: "This setting cannot be changed by voice in that direction (e.g. voice may only turn it off, not on, or it is not open to voice); to change it, use the duck's settings page.",
 };

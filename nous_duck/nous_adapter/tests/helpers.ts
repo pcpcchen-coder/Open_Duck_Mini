@@ -6,7 +6,7 @@ import type { ExecutionContext } from "../shared/aios-contracts.ts";
 
 // 測試共用：hub 聽臨時埠（port 0），對面是標示 mock 的 TypeScript 鴨子。時間都縮短，讓整組測試在幾秒內跑完。
 
-export const FAST: DuckTiming = { ackTimeoutMs: 250, readbackMs: 400, lookSettleMaxMs: 900, gestureReadbackMs: 500, staleStateMs: 3_000 };
+export const FAST: DuckTiming = { ackTimeoutMs: 250, readbackMs: 400, lookSettleMaxMs: 900, gestureReadbackMs: 500, gestureDefaultMs: 300, staleStateMs: 3_000 };
 
 export interface Rig {
   hub: DuckLinkHub;

@@ -9,6 +9,7 @@ export const DUCK_ACTIONS = [
   "walk", "look", "track", "gesture",
   "express", "antennas", "sound", "presence",
   "where", "places", "mission_status",
+  "settings_get", "settings_change",
   "go_to", "find_person", "return_home", "follow_me", "wait_here", "cancel_mission",
 ] as const;
 export type DuckAction = (typeof DUCK_ACTIONS)[number];
@@ -20,7 +21,7 @@ export const ACK_REASONS = [
   "unsupported", "invalid", "expired", "out_of_range",
   "estop_latched", "fallen", "not_standing", "paused",
   "controller_active", "link_degraded", "busy_mission", "no_mission",
-  "unknown_name", "privacy", "hardware_fault", "low_battery", "overheat", "not_localized", "internal",
+  "unknown_name", "privacy", "hardware_fault", "low_battery", "overheat", "not_localized", "internal", "not_allowed",
 ] as const;
 export type AckReason = (typeof ACK_REASONS)[number];
 
@@ -34,6 +35,35 @@ interface Base {
   sent_at_ms: number;
 }
 
+export interface DuckMove {
+  name: string;
+  label: string;
+  phrases: string[];
+}
+
+/** DUCK-6（Nous Duck ADR-0021）：用說的改設定。方向：數字 down／up、開關 off／on。 */
+export const VOICE_DIRECTIONS = ["down", "up", "off", "on"] as const;
+export type VoiceDirection = (typeof VOICE_DIRECTIONS)[number];
+
+/** hello.voice_settings 的一項：能用語音改的設定、允許的方向與使用者設定的說法。不帶目前的值（要值用 settings_get）。 */
+export interface VoiceSetting {
+  key: string;
+  label: string;
+  type: "bool" | "number";
+  min?: number;
+  max?: number;
+  step?: number;
+  unit?: string;
+  directions: { direction: VoiceDirection; phrases: string[] }[];
+}
+
+/** hello.voice_expressions 的一項：有說法、而且鴨子現在叫得出來的表情（用 express 叫，建議 duration_s 5）。 */
+export interface VoiceExpression {
+  name: string;
+  label: string;
+  phrases: string[];
+}
+
 export interface HelloMessage extends Base {
   type: "hello";
   role: "duck" | "nous";
@@ -42,8 +72,14 @@ export interface HelloMessage extends Base {
   mock?: boolean;
   capabilities?: Capabilities;
   gestures?: string[];
+  /** DUCK-4：鴨子設定頁的具名動作（名稱與使用者會說的話；角度與時間留在鴨子）。也列在 gestures，用 gesture 執行。 */
+  moves?: DuckMove[];
   expressions?: string[];
   sounds?: string[];
+  /** DUCK-6：能用語音改的設定（ADR-0021）。說法表改了鴨子會重送 hello。 */
+  voice_settings?: VoiceSetting[];
+  /** DUCK-6：表情的說法（例如 眼睛給我愛心 → love）。 */
+  voice_expressions?: VoiceExpression[];
 }
 
 export interface HeartbeatMessage extends Base {

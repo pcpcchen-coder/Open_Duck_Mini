@@ -103,10 +103,10 @@
 
 ## 8. 驗證層級
 
-單元測試（`robot/settings/tests/test_voice.py`、`robot/duckd/tests/test_voice_settings.py`、`protocol/tests/test_schema.py`）、無頭瀏覽器對模擬服務（`robot/settings/tests/web/check_settings.cjs`，duckd 是模擬身體）。**沒有實機語音測試**：Nous／AIOS 端（B 線）還沒做，沒有人真的對鴨子說過話來改設定。
+單元測試（`robot/settings/tests/test_voice.py`、`robot/duckd/tests/test_voice_settings.py`、`protocol/tests/test_schema.py`）、無頭瀏覽器對模擬服務（`robot/settings/tests/web/check_settings.cjs`，duckd 是模擬身體）。Nous／AIOS 端（B 線，2026-12-04）：對 TypeScript mock 鴨子的整合測試（`nous_adapter/tests/voice-settings.test.ts`，AIOS 的 `tests/duck-voice-settings.test.ts`）。**沒有實機語音測試**：沒有人真的對鴨子說過話來改設定。
 
 ## 9. 還沒做
 
-- Nous／AIOS 端（B 線）：依 `hello.voice_settings` 動態產生工具說明、`app.duck.settings_change`／`app.duck.settings_get`、回讀確認。
+- ~~Nous／AIOS 端（B 線）~~：2026-12-04 做了（這個 repo 的 `nous_adapter/`；AIOS pcpcchen-coder/AIOS#163，等使用者決定）。依 `hello.voice_settings` 動態產生工具說明、`app.duck.settings_change`／`app.duck.settings_get`、回讀確認。和 §5 的一個差別：ack `accepted` 之後的回讀沒有回覆或斷線，回 `unconfirmed`（ack 已經說寫進設定檔了，只是不知道有沒有生效），不是 `unknown`；`unknown` 只用在 `settings_change` 本身沒有 ack。
 - 事件 `settings_changed`（讓 Nous 不必輪詢就知道設定被人改了）：這一版沒有，Nous 要回讀時用 `settings_get`。
 - 實機：B 線接上之後在實機上用說的改喇叭音量、叫愛心眼，補驗證紀錄。
