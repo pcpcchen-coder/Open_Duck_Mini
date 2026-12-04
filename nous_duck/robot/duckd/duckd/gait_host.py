@@ -85,8 +85,10 @@ def tilt_from_accel(accel) -> float | None:
 class ArbiterCommandSource:
     """取代上游的 `XBoxController`：每圈被主迴圈呼叫一次，只做便宜的運算。"""
 
-    def __init__(self, arbiter: SafetyArbiter, buttons, clock: Callable[[], float] = time.monotonic, on_poll: Callable[[int], None] | None = None):
+    def __init__(self, arbiter: SafetyArbiter, buttons, clock: Callable[[], float] = time.monotonic, on_poll: Callable[[int], None] | None = None,
+                 bridge=None):
         self.arbiter = arbiter
+        self.bridge = bridge  # gait_host_main.GaitBridge：和 duckd 的通道（ADR-0022）；None＝單獨跑（載入測試）
         self.buttons = buttons  # 上游的 mini_bdx_runtime.buttons.Buttons 物件；沒有人按，永遠不觸發
         self.clock = clock
         self.on_poll = on_poll
@@ -104,7 +106,9 @@ class ArbiterCommandSource:
         self._last = now
         self.polls += 1
         rl = self.rl_walk
-        tilt = feet = None
+        tilt = feet = data = None
+        if self.bridge is not None:
+            self.bridge.before(now)
         if rl is not None:
             imu = getattr(rl, "imu", None)
             data = getattr(imu, "last_imu_data", None)  # 只讀最新值，不呼叫 get_data()
@@ -114,9 +118,13 @@ class ArbiterCommandSource:
             if contacts is not None:
                 left, right = contacts.get()
                 feet = (bool(left), bool(right))
+        if self.bridge is not None:
+            self.bridge.sense(now, data if isinstance(data, dict) else None, feet)
         self.arbiter.observe(now, tilt_deg=tilt, feet=feet)
         out = self.arbiter.update(now, dt)
         self.last_output = out
+        if self.bridge is not None:
+            self.bridge.after(now, out)  # 結束走路時在這裡丟 StopGait，讓上游主迴圈結束（不關扭力）
         if rl is not None:
             rl.paused = out.want_pause  # 直接設，不模擬按 A 鍵
         head = out.head or {}

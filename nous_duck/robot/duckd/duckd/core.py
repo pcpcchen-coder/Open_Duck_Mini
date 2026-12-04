@@ -164,6 +164,8 @@ class Duckd:
         self.bus_lent: dict | None = None
         #: 上一次借出怎麼結束的（給設定頁與 status 看，例如「控制台異常結束，已收回、頭沒有出力」）
         self.bus_lend_last: dict | None = None
+        #: 走路時的匯流排交接（ADR-0022，walk_session.WalkSession）；只有 --legs 時由 __main__ 建立
+        self.walk = None
         self._lend_check_at = 0.0
         #: 上一次「放到休息姿勢再放鬆」的結果：有沒有在時限內到位、扭力有沒有回讀確認關掉
         self.last_relax: dict | None = None
@@ -701,6 +703,8 @@ class Duckd:
         """借走匯流排的行程不在了（當掉、被停掉）：自己收回，不重新接手（頭沒人看著時不出力）。"""
         if self.bus_lent is None or now < self._lend_check_at:
             return
+        if self.bus_lent.get("kind") == "gait":
+            return  # 走路交接（ADR-0022）由 walk_session 自己收回並重新接手
         self._lend_check_at = now + 1.0
         if not _pid_alive(self.bus_lent["pid"]):
             info = self.bus_lent
@@ -1479,6 +1483,8 @@ class Duckd:
             self._wake_step(now)
             self._park_step(now, r)
             self._lend_step(now)
+            if self.walk is not None:
+                self.walk.step(now)
             self._auto_engage_step(now, r)
             r = self.reading  # 接手或放開後重讀過
 
