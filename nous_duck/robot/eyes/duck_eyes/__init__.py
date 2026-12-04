@@ -6,7 +6,7 @@
 
 from .animator import EyeAnimator, Frame
 from .expressions import EXPRESSIONS, SOUND_CUES, Inputs
-from .policy import NOUS_ALLOWED, nous_can_request, resting_expression
+from .policy import NOUS_ALLOWED, SPEECH_EMOTIONS, nous_can_request, resting_expression, speech_emotion_ok
 from .render import EyeRenderer, compose, render_expression_layer
 from .status import DEFAULT_STYLE, PALETTES, DeviceState, RingStyle, ring_spec
 
@@ -26,6 +26,8 @@ __all__ = [
     "render_frame",
     "NOUS_ALLOWED",
     "nous_can_request",
+    "SPEECH_EMOTIONS",
+    "speech_emotion_ok",
     "resting_expression",
 ]
 

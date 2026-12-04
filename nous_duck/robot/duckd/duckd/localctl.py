@@ -59,6 +59,7 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
                 "commands_by_action": dict(getattr(core, "commands_by_action", {})),
                 "presence_log": list(getattr(core, "presence_log", []))[-10:],
                 "speech_level_seen": getattr(core, "speech_level_seen", None),
+                "speech_emotions_received": getattr(core, "speech_emotions_received", None),
                 "tracking_paused": getattr(core, "tracking_paused", None),
                 "voice_follow": dict(getattr(core, "voice_follow", {})),
                 "head_hold": _hold_view(getattr(core, "head_hold", None)),

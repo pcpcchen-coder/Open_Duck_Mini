@@ -28,6 +28,11 @@ from ._paths import ensure_sibling_packages
 REFRESH_S = 30.0  # 定期軟重新初始化的間隔；0＝不做
 REFRESH_RANGE = (5.0, 600.0)
 HARD_REFRESH_S = 60.0  # 定期硬重新初始化（拉 RES）的間隔；0＝不做
+SPEECH_CAP_S = 30.0  # 「這段話的情緒」（express until=speech_end）最多撐多久；Nous 沒給 duration_s 或給更長時用這個
+#: 還沒開始說話時，「這段話的情緒」可以等過的對話狀態（模型在想、在做事，下一步就要說了）
+SPEECH_WAIT_STATES = ("thinking", "working")
+#: 有時限的 express（例如「眼睛給我愛心」5 秒）在這些對話狀態之間切換時不清掉；離開對話（idle／error／sleeping）或重新喚醒才清
+TIMED_KEEP_STATES = ("listening", "thinking", "speaking", "working")
 
 
 def encode_png(rgb) -> bytes:
@@ -60,6 +65,8 @@ class EyesOutput:
         self._t0 = time.monotonic()
         self._base = "neutral"  # presence 決定的表情
         self._override: tuple[str, float] | None = None  # express 指定的（表情, 到期時間）
+        self._override_kind: str | None = None  # None＝沒指定時限；"timed"＝有 duration_s；"speech"＝這段話的情緒（until=speech_end）
+        self._speech_started = False  # "speech" 的：鴨子已經進入過 speaking（之後一離開 speaking 就結束）
         self._device = duck_eyes.DeviceState(camera_streaming=False)
         self._audio_level: float | None = None
         self._gaze: tuple[float, float] | None = None
@@ -105,14 +112,50 @@ class EyesOutput:
         with self._lock:
             self._base = name
 
-    def express(self, name: str, duration_s: float | None) -> None:
+    @property
+    def speech_emotions(self) -> list[str]:
+        """說話時可以依那句話的情緒換的表情（hello 的 speech_emotions，ADR-0023）。"""
+        return list(self._de.SPEECH_EMOTIONS)
+
+    def speech_emotion_ok(self, name: str) -> bool:
+        return self._de.speech_emotion_ok(name)
+
+    def express(self, name: str, duration_s: float | None, until: str | None = None, speaking: bool = False) -> None:
+        """`until="speech_end"`：這段話的情緒，說完（離開 speaking）就回到對話狀態的表情；`speaking`＝現在已經在說話。"""
         with self._lock:
-            until = float("inf") if duration_s is None else self._t() + duration_s
-            self._override = (name, until)
+            if until == "speech_end":
+                hold = SPEECH_CAP_S if duration_s is None else min(float(duration_s), SPEECH_CAP_S)
+                self._override = (name, self._t() + hold)
+                self._override_kind, self._speech_started = "speech", speaking
+                return
+            until_t = float("inf") if duration_s is None else self._t() + duration_s
+            self._override = (name, until_t)
+            self._override_kind = None if duration_s is None else "timed"
 
     def clear_express(self) -> None:
         with self._lock:
-            self._override = None
+            self._override, self._override_kind = None, None
+
+    def presence_changed(self, state: str) -> None:
+        """對話狀態（presence）變了：決定 express 指定的表情要不要留著（ADR-0023 §3）。
+
+        - 這段話的情緒：還沒開始說時，經過 thinking／working 留著；進入 speaking 留著；說完（離開 speaking）或
+          沒說就離開（listening、idle、error…）就清掉，回到對話狀態的表情。
+        - 有時限的（`duration_s`）：在 listening／thinking／speaking／working 之間切換時照自己的時限；離開對話或重新喚醒就清掉。
+          以前一切換就清掉，模型叫了表情、接著開口說「好」的那一刻表情就沒了。
+        - 沒有時限的：照舊，對話狀態一變就清掉。
+        """
+        with self._lock:
+            kind = self._override_kind if self._override else None
+            if kind == "speech":
+                if state == "speaking":
+                    self._speech_started = True
+                    return
+                if not self._speech_started and state in SPEECH_WAIT_STATES:
+                    return
+            elif kind == "timed" and state in TIMED_KEEP_STATES:
+                return
+            self._override, self._override_kind = None, None
 
     def set_device(self, *, camera_streaming: bool, conversation_active: bool, needs_help: bool, night: bool = False) -> None:
         with self._lock:
@@ -206,7 +249,7 @@ class EyesOutput:
     def apply_snapshot(self, snap: dict) -> None:
         """眼睛子行程用：照父行程（duckd）送來的快照畫。表情已經由父行程決定（含 express 到期），這裡不再判斷。"""
         with self._lock:
-            self._base, self._override = snap["expression"], None
+            self._base, self._override, self._override_kind = snap["expression"], None, None
             self._device = snap["device"]
             self._audio_level, self._gaze = snap.get("audio_level"), snap.get("gaze")
         if "brightness" in snap:
@@ -235,7 +278,7 @@ class EyesOutput:
 
     def _current(self) -> str:
         if self._override and self._t() >= self._override[1]:
-            self._override = None
+            self._override, self._override_kind = None, None
         return self._override[0] if self._override else self._base
 
     def render_once(self):

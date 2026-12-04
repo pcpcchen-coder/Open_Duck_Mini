@@ -26,12 +26,33 @@ NOUS_ALLOWED: frozenset[str] = frozenset(
     }
 )
 
+# Nous 說話時，依「正在說的那句話」的情緒換的表情（ADR-0023；duck-link `express` 加 `until: speech_end`）。
+# 是 NOUS_ALLOWED 的子集合：不含 neutral（沒有情緒就留在「說話」表情，虹膜跟著音量亮）、thinking（那是對話狀態）、
+# sleepy（說話時半閉眼不對）、wink（動作型，0.7 秒就結束）。順序就是 hello 的 speech_emotions。
+SPEECH_EMOTIONS: tuple[str, ...] = (
+    "happy",
+    "joy",
+    "love",
+    "sad",
+    "sorry",
+    "surprised",
+    "curious",
+    "confused",
+    "proud",
+    "greeting",
+    "grumpy",
+)
+
 # 只能由鴨子本機依真實狀態觸發：代表電量、安全、收音、播音、導航、鏡頭等實際狀態，Nous 叫不出來
 LOCAL_ONLY: frozenset[str] = frozenset(EXPRESSIONS) - NOUS_ALLOWED
 
 
 def nous_can_request(expression: str) -> bool:
     return expression in NOUS_ALLOWED
+
+
+def speech_emotion_ok(expression: str) -> bool:
+    return expression in SPEECH_EMOTIONS
 
 
 def resting_expression(device: DeviceState, charging: bool) -> str:

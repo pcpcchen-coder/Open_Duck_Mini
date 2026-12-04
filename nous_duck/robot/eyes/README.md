@@ -20,7 +20,7 @@
 | `duck_eyes/animator.py` | 過場、自動眨眼、眼睛飄動、動作型表情（眨單眼） |
 | `duck_eyes/status.py` | 狀態環：依實際裝置狀態決定顏色（ADR-0006 §4.2）；整體調暗時「鏡頭開著」不低於 `CAMERA_MIN_LEVEL` |
 | `duck_eyes/render.py` | 畫出表情層，再疊上狀態環（最上層）；每個形狀只算自己的範圍、`EyeRenderer` 沿用沒變的表情層 |
-| `duck_eyes/policy.py` | 誠實規則：Nous 能叫哪些表情；鏡頭開著時不閉眼 |
+| `duck_eyes/policy.py` | 誠實規則：Nous 能叫哪些表情；說話時可以依那句話的情緒換的表情（`SPEECH_EMOTIONS`，[ADR-0023](../../docs/adr/ADR-0023-speech-emotion-eyes.md)）；鏡頭開著時不閉眼 |
 | `duck_eyes/panel.py` | 轉 RGB565、算局部更新範圍（單一矩形 `dirty_rect`、格子 `dirty_spans`） |
 | `duck_eyes/gc9a01.py` | 兩片 GC9A01 的 SPI 驅動（共用 SPI0、CE0／CE1；DC、RES、BLK 共用）、只送變動的格子、測試畫面與動畫的命令列 |
 | `duck_eyes/preview.py` | 產生總覽圖、狀態環圖、動畫 GIF、量渲染時間 |

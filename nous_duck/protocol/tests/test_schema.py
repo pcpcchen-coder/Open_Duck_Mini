@@ -118,3 +118,17 @@ def test_voice_phrases_use_move_text_rule(sample):
     expr = {**base, "voice_expressions": [{"name": "love", "label": "愛心", "phrases": [sample["text"]]}]}
     assert list(VALIDATOR.iter_errors(setting)), sample["why"]
     assert list(VALIDATOR.iter_errors(expr)), sample["why"]
+
+
+# ------------------------------------------------------------ 說話時的情緒表情（2026-12-04，ADR-0023）
+def test_speech_emotions_are_additive_to_v0_1():
+    # 不升版號、不放進 capabilities：hello 多一個舊的一端會忽略的欄位；express 多一個可省略的 until。
+    # 舊的 duckd 會拒收帶 until 的 express（params 不收多的欄位），所以 Nous 只對 hello 帶 speech_emotions 的鴨子送 until。
+    assert SCHEMA["properties"]["protocol_version"] == {"const": "0.1"}
+    assert "speech_emotions" in SCHEMA["$defs"]["hello"]["properties"]
+    assert "speech_emotions" not in SCHEMA["$defs"]["capabilities"]["propertyNames"]["enum"]
+    then = next(c["then"] for c in SCHEMA["$defs"]["command"]["allOf"] if c["if"]["properties"]["action"].get("const") == "express")
+    params = then["properties"]["params"]
+    assert set(params["properties"]) == {"expression", "duration_s", "until"}
+    assert params["properties"]["until"] == {"const": "speech_end", "description": params["properties"]["until"]["description"]}
+    assert params["required"] == ["expression"] and params["additionalProperties"] is False
