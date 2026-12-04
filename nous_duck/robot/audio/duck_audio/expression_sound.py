@@ -15,10 +15,14 @@
 | 5 | 夜間時段而且「夜間不播」開著 | `night_quiet` | 否 |
 | 6 | 節流（只算社交音效） | `throttled` | 否 |
 | 7 | 同一音效的冷卻時間 | `cooldown` | 否 |
-| 8 | 喇叭正在播別的本機聲音 | `busy` | 是 |
-| 9 | 音量 0 | `volume_zero` | 是 |
+| 8 | 試聽連按（距上一次試聽不到 1 秒） | `preview_gap` | 只有試聽 |
+| 9 | 喇叭正在播別的本機聲音 | `busy` | 是 |
+| 10 | 音量 0 | `volume_zero` | 是 |
 
-數字（間隔 4 秒、60 秒內 6 個、喚醒詞尾端 0.5 秒）是初值，**沒有在實機上試過**。
+**試聽不看總開關、也不看夜間時段**（總開關預設關，要先聽過才決定開）：設定頁對區網開放、不用密碼，
+所以區網裡的裝置半夜也能讓鴨子喇叭出聲；擋得住的是本機靜音（`audio.mute`）、對話中、連按間隔，音量一樣夾到提示音上限。
+
+數字（間隔 4 秒、60 秒內 6 個、試聽間隔 1 秒、喚醒詞尾端 0.5 秒）是初值，**沒有在實機上試過**。
 """
 from __future__ import annotations
 
@@ -32,6 +36,8 @@ WINDOW_S = 60.0
 MAX_PER_WINDOW = 6
 #: 鴨子自己出聲後，這麼久內（秒）還不偵測喚醒詞：麥克風的緩衝與房間的殘響
 KWS_TAIL_S = 0.5
+#: 兩次試聽至少間隔這麼久（秒）：設定頁對區網開放，連按不能讓鴨子一直叫
+PREVIEW_GAP_S = 1.0
 #: 代表真實狀態的音效（求救、低電量、充電）：不受社交節流限制，但有自己的冷卻時間（manifest 的 cooldown_s）。
 #: 這些表情現在沒有程式觸發（ADR-0024 §2.3），只有設定頁的試聽會用到。
 STATE_SOUNDS = frozenset({"help_call", "battery_low", "charge_start"})
@@ -46,6 +52,7 @@ REASON_ZH = {
     "night_quiet": "夜間時段不播",
     "throttled": "太密了（節流）",
     "cooldown": "同一個音效剛播過（冷卻時間）",
+    "preview_gap": "試聽按太快了（間隔 1 秒）",
     "busy": "喇叭正在播別的聲音",
     "volume_zero": "表情音效音量是 0",
 }
@@ -100,6 +107,7 @@ class ExpressionSoundGate:
     settings: SoundSettings = field(default_factory=SoundSettings)
     _last: dict[str, float] = field(default_factory=dict)
     _social: deque = field(default_factory=deque)
+    _last_preview: float | None = None
     counts: dict[str, int] = field(default_factory=dict)
 
     def decide(self, sound: str, now: float, minute_of_day: int, *, preview: bool, conversation: bool, playing: bool) -> Decision:
@@ -129,10 +137,14 @@ class ExpressionSoundGate:
             last = self._last.get(sound)
             if last is not None and now - last < self.cooldown_s.get(sound, 3.0):
                 return self.refuse("cooldown")
+        if preview and self._last_preview is not None and now - self._last_preview < PREVIEW_GAP_S:
+            return self.refuse("preview_gap")
         if playing:
             return self.refuse("busy")
         if s.volume <= 0.0:
             return self.refuse("volume_zero")
+        if preview:
+            self._last_preview = now  # 從「准了」算起：就算之後播放失敗，連按也一樣被擋
         return Decision(True)
 
     def played(self, sound: str, now: float, *, preview: bool) -> None:

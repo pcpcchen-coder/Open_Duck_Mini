@@ -109,6 +109,17 @@ def test_preview_skips_switch_night_throttle_cooldown_but_not_mute_conversation_
     assert ask(gate(), preview=True, playing=True).reason == "busy"
 
 
+def test_preview_has_a_short_gap_and_does_not_affect_cues():
+    g = gate(enabled=False, night_quiet=True)
+    assert ask(g, "wink_click", 100.0, minute=3 * 60, preview=True).allowed  # 總開關關著、半夜：試聽照樣准
+    assert ask(g, "quack_happy", 100.5, preview=True).reason == "preview_gap"  # 連按（換別的音效也一樣）
+    assert ask(g, "quack_happy", 100.5 + es.PREVIEW_GAP_S, preview=True).allowed
+    g2 = gate()
+    assert ask(g2, "wink_click", 50.0, preview=True).allowed
+    assert ask(g2, "quack_happy", 50.2).allowed  # duckd 的提示不受試聽間隔影響
+    assert ask(gate(mute=True), "wink_click", 0.0, minute=3 * 60, preview=True).reason == "hard_mute"  # 本機靜音擋得住半夜試聽
+
+
 # ---------------------------------------------------------------- 播放（音量覆寫、等級）
 
 
@@ -300,6 +311,36 @@ def test_playback_error_is_reported_not_faked(tmp_path, monkeypatch):
         r = await asyncio.get_running_loop().run_in_executor(None, lambda: json.loads(rx.recv(4096)))
         assert r["status"] == "error" and "busy" in r["reason_zh"]
         assert "played" not in svc.expr_gate.counts and not svc._expr_lock.locked()
+        svc.stop.set()
+        task.cancel()
+
+    asyncio.run(scenario())
+    rx.close()
+
+
+@pytest.mark.parametrize("settings, cap", [({"audio.expression_volume": 0.9}, 0.5), ({"audio.expression_volume": 0.9, "audio.volume_cap_day": 0.2}, 0.2)])
+def test_preview_volume_is_capped_by_the_prompt_volume_cap(tmp_path, monkeypatch, settings, cap):
+    """試聽（總開關關著）也走 PlaybackGate：表情音效音量再大，也夾到提示音音量上限（audio.volume_cap_day）。"""
+    svc, sinks, port = make_service(tmp_path, monkeypatch, settings)
+    rx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    rx.bind(("127.0.0.1", 0))
+    rx.settimeout(5)
+
+    async def scenario():
+        task = asyncio.ensure_future(svc.run())
+        await until(lambda: svc._control_transport is not None)
+        assert svc.expr_gate.settings.enabled is False
+        rx.sendto(b'{"v":1,"kind":"sound_preview","sound":"coo_love"}', ("127.0.0.1", port))
+        r = await asyncio.get_running_loop().run_in_executor(None, lambda: json.loads(rx.recv(4096)))
+        assert r["status"] == "played" and r["gain"] == pytest.approx(cap)
+        x, _ = read_wav(svc.sfx.sounds_dir / "coo_love.wav")
+        level = sfx_synth.LEVEL_GAIN_DB[{s.name: s.level for s in sfx_synth.SFX}["coo_love"]]
+        expect = float(np.max(np.abs(x))) * 10 ** (level / 20) * cap
+        assert float(np.max(np.abs(sinks[-1].samples()))) == pytest.approx(expect, rel=0.05)
+        # 馬上再按一次：試聽間隔擋下，不出聲
+        rx.sendto(b'{"v":1,"kind":"sound_preview","sound":"coo_love"}', ("127.0.0.1", port))
+        r = await asyncio.get_running_loop().run_in_executor(None, lambda: json.loads(rx.recv(4096)))
+        assert (r["status"], r["reason"]) == ("refused", "preview_gap") and len(sinks) == 1
         svc.stop.set()
         task.cancel()
 

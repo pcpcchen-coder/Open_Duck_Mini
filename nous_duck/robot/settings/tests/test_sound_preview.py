@@ -107,3 +107,6 @@ def test_page_has_sound_buttons_and_honest_note(served):
     text = html.decode("utf-8")
     assert "試聽（這台裝置）" in text and "用鴨子喇叭播" in text and "/api/sound_preview" in text
     assert "對話中" in text and "還沒有人在鴨子喇叭上聽過" in text
+    # 試聽不看總開關、夜間也會播，要寫在按鈕旁；狀態類音效不能讓人以為低電量時鴨子會叫
+    assert "夜間時段也會播" in text and "本機靜音" in text and "隔 1 秒" in text and "夾到提示音音量上限" in text
+    assert "夜間也會播，本機靜音擋得住" in text and "鴨子低電量時不會叫" in text

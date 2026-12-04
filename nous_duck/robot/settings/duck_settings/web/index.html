@@ -83,6 +83,7 @@ summary { cursor: pointer; color: var(--muted); font-size: 14px; padding: 6px 0;
 .expr .n { font-weight: 600; } .expr .i { color: var(--muted); font-size: 12.5px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .expr .t { font-size: 12px; color: var(--muted); margin: 4px 0 8px; min-height: 2.6em; }
 .expr .snd { display: flex; gap: 4px; justify-content: center; flex-wrap: wrap; margin-top: 6px; }
+.expr .snd .w { flex-basis: 100%; font-size: 11px; color: var(--muted); }
 .thumb { width: 104px; height: auto; border-radius: 6px; background: #000; flex: none; }
 table { border-collapse: collapse; width: 100%; font-size: 14px; }
 td, th { text-align: left; padding: 6px 8px 6px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
@@ -336,11 +337,12 @@ function galleryEl() {
   wrap.append(h("div", { class: "sec-desc" }, soundNote()));
   wrap.append(h("div", { class: "gallery" }, expressions.expressions.map((e) => h("div", { class: "expr" },
     h("img", { src: e.png, alt: e.name + " 的預覽", width: 200, height: 96 }), h("div", { class: "n" }, e.name), h("div", { class: "i" }, e.id),
-    h("div", { class: "t" }, (e.social ? "Nous 可以叫" : "只代表鴨子的實際狀態") + (e.sound_name ? "・音效：" + e.sound_name + (e.social ? "" : "（這個表情現在沒有程式會觸發）") : "・沒有音效")),
+    h("div", { class: "t" }, (e.social ? "Nous 可以叫" : "只代表鴨子的實際狀態") + (e.sound_name ? "・音效：" + e.sound_name + (e.social ? "" : "（現在沒有程式觸發這個表情：鴨子不會自己叫，只能試聽）") : "・沒有音效")),
     h("button", { class: "small", disabled: !can, onclick: () => previewOnDuck(e) }, "在鴨子上預覽"),
     e.sound ? h("div", { class: "snd" },
       h("button", { class: "small", onclick: () => playSoundHere(e) }, "試聽（這台裝置）"),
-      h("button", { class: "small", onclick: () => playSoundOnDuck(e) }, "用鴨子喇叭播")) : null))));
+      h("button", { class: "small", title: DUCK_PREVIEW_NOTE, onclick: () => playSoundOnDuck(e) }, "用鴨子喇叭播"),
+      h("div", { class: "w" }, "鴨子喇叭：不看開關、夜間也會播，本機靜音擋得住")) : null))));
   return wrap;
 }
 let reinitBusy = false;
@@ -548,13 +550,14 @@ async function restorePrevious() {
   } catch (e) { toast("沒有還原：" + (e.error || "原因不明"), true); }
 }
 // ---------------------------------------------------------------- 表情音效（ADR-0024）
+const DUCK_PREVIEW_NOTE = "「用鴨子喇叭播」不看「表情音效」開關，夜間時段也會播（區網裡的裝置都按得到）；擋得住的是本機靜音、對話中，連按要隔 1 秒，音量一樣夾到提示音音量上限。";
 function soundNote() {
   const s = state.settings.find((x) => x.key === "features.expression_sounds");
   const on = s ? cur(s) : false;
   return "表情音效（「功能開關」分區）現在" + (on ? "開著" : "關著") + "：" + (on
     ? "Nous 在對話外叫有音效的表情時，鴨子會播；說話時跟著句子換的表情、對話中、夜間時段都不播。"
     : "鴨子不會因為換表情而出聲。") +
-    "下面可以先試聽：「試聽（這台裝置）」在你的手機或電腦上播，不經過鴨子；「用鴨子喇叭播」請鴨子播一次（本機靜音或對話中不會播）。這些音效還沒有人在鴨子喇叭上聽過。";
+    "下面可以先試聽：「試聽（這台裝置）」在你的手機或電腦上播，不經過鴨子；" + DUCK_PREVIEW_NOTE + "求救、低電量、充電的音效現在只有試聽會播：沒有程式觸發這些表情，鴨子低電量時不會叫。這些音效還沒有人在鴨子喇叭上聽過。";
 }
 let audioCtx = null;
 async function playSoundHere(e) {

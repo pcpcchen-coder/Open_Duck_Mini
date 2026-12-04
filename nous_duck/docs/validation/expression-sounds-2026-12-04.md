@@ -30,14 +30,14 @@ python -m duck_audio.sfx_synth --audition /tmp/duck_sfx.wav && afplay /tmp/duck_
 
 | 模組 | 指令 | 結果 |
 |---|---|---|
-| `robot/audio`（numpy 2.5.3、websockets 17.4） | `python -m pytest tests -q` | 183 passed、4 skipped（沒有 aplay、sherpa-onnx） |
+| `robot/audio`（numpy 2.5.3、websockets 17.4） | `python -m pytest tests -q` | 186 passed、4 skipped（沒有 aplay、sherpa-onnx） |
 | `robot/duckd`（numpy 1.26.4） | `python -m pytest tests -q` | 400 passed、3 skipped |
 | `robot/settings`（numpy 1.26.4） | `python -m pytest tests -q` | 231 passed |
 | `robot/eyes`（numpy 2.5.3；沒改，確認沒壞） | `python -m pytest tests -q` | 198 passed |
 
 新增的測試：
 
-- `audio/tests/test_expression_sound.py`：每一個不播的原因（關著、靜音、對話中、夜間、節流、冷卻、正在播、音量 0、不認得）、檢查順序、夜間時段跨午夜與讀不懂時往安靜的方向錯、社交音效的節流（4 秒、60 秒 6 個）、狀態類不受節流但有自己的冷卻、試聽略過哪些檢查；表情音效的音量覆寫與上限；duck-voice 服務：開著時播、播完 0.5 秒內不聽喚醒詞、對話中不播、預設關、試聽經 UDP 回覆結果、duckd 的提示不回覆、`aplay` 打不開時回 `error`（不假裝播了）。
+- `audio/tests/test_expression_sound.py`：每一個不播的原因（關著、靜音、對話中、夜間、節流、冷卻、試聽連按、正在播、音量 0、不認得）、檢查順序、夜間時段跨午夜與讀不懂時往安靜的方向錯、社交音效的節流（4 秒、60 秒 6 個）、狀態類不受節流但有自己的冷卻、試聽略過哪些檢查（總開關關著、半夜也准，本機靜音擋得住）、試聽之間至少 1 秒且不影響 duckd 的提示；表情音效的音量覆寫與上限；試聽經 duck-voice 服務播時，音量 0.9 夾到提示音上限（預設 0.5、設成 0.2 就是 0.2，連同喇叭上的樣本峰值）、馬上再按回 `preview_gap`；duck-voice 服務：開著時播、播完 0.5 秒內不聽喚醒詞、對話中不播、預設關、試聽經 UDP 回覆結果、duckd 的提示不回覆、`aplay` 打不開時回 `error`（不假裝播了）。
 - `duckd/tests/test_expression_sound_cue.py`：Nous 的 `express` 有音效才送提示；說話情緒（`until: speech_end`）、presence 換的表情、沒有音效的表情、被拒絕的 `express` 都不送；沒有 duck-voice 不出錯；`sound` 指令仍然 `unsupported`、hello `sounds: []`；提示只有代號、只送 loopback。
 - `settings/tests/test_sound_preview.py`：瀏覽器試聽拿得到真的 wav（24 kHz 單聲道）與等級增益、名稱不合法就拒絕、找不到音效檔照實說；「用鴨子喇叭播」轉達 duck-voice 的回覆、沒有回覆就是 `no_reply`（不是成功）；預設值（總開關關、音量 0.3、夜間不播開）；頁面有兩顆試聽按鈕與照實的說明。
 

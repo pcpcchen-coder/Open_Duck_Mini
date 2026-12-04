@@ -2,7 +2,7 @@
 
 狀態（2026-11-29）：**喚醒服務 `duck-voice` 在 Pi 上開機常駐**（XVF3800 收音 → 本機喚醒詞 → 提示音＋送出 `wake_word`，duckd 轉成 duck-link 事件）；**聲源方向 `duck-doa` 也開機常駐**，給 duckd 轉向說話的人。喚醒詞「Hello 鴨子／Hey 鴨子」11-27 用使用者本人的聲音測過一次（門檻 1.0），之後門檻放寬到 0.7、**0.7 沒有實測**。麥克風開機後沒有聲音時會自己重開晶片（11-29；開機時自動救回的完整流程還沒在實機上看過）。語音對話走路線 2（Pi 上的 Chromium，B 線）：對話的聲音不經過這個模組。
 Pi 上的現況與怎麼照 repo 重建：[`pi4-audio-state-2026-11-29.md`](../../docs/validation/pi4-audio-state-2026-11-29.md)。
-驗證層級：單元測試（187 項；Mac 上 183 過、4 項略過；2026-12-04 加表情音效）＋ Pi 4 實機：麥克風底噪與喇叭回授量測、和無螢幕 Chromium 共用麥克風、環境誤喚醒計數、喚醒服務的無聲端到端、使用者本人說喚醒詞（11-27）、麥克風卡住時重開晶片（11-29）。合成語音的喚醒數字**不是喚醒率**。
+驗證層級：單元測試（190 項；Mac 上 186 過、4 項略過；2026-12-04 加表情音效）＋ Pi 4 實機：麥克風底噪與喇叭回授量測、和無螢幕 Chromium 共用麥克風、環境誤喚醒計數、喚醒服務的無聲端到端、使用者本人說喚醒詞（11-27）、麥克風卡住時重開晶片（11-29）。合成語音的喚醒數字**不是喚醒率**。
 紀錄：[`voice-duck-side-2026-11-26.md`](../../docs/validation/voice-duck-side-2026-11-26.md)（喚醒服務、麥克風、Chromium 共用）、[`audio-2026-11-25.md`](../../docs/validation/audio-2026-11-25.md)（音效、變聲、喚醒引擎的運算量測）；設計：[ADR-0003](../../docs/adr/ADR-0003-mobile-terminal-wake-and-find.md)、[ADR-0010](../../docs/adr/ADR-0010-duck-voice.md)、[ADR-0017](../../docs/adr/ADR-0017-audio-playback-path-v1.md)。
 
 ## 職責
@@ -39,7 +39,7 @@ Pi 上的現況與怎麼照 repo 重建：[`pi4-audio-state-2026-11-29.md`](../.
 cd nous_duck/robot/audio
 uv venv --python 3.13 .venv
 uv pip install --python .venv/bin/python -r requirements-dev.txt     # numpy、pytest
-.venv/bin/python -m pytest tests -q                                   # Mac：183 passed, 4 skipped（2026-12-04；沒有 aplay、沒有 sherpa-onnx）
+.venv/bin/python -m pytest tests -q                                   # Mac：186 passed, 4 skipped（2026-12-04；沒有 aplay、沒有 sherpa-onnx）
 .venv/bin/python -m duck_audio.sfx_synth --out sounds                 # 重新產生音效
 .venv/bin/python -m duck_audio.sfx_synth --audition /tmp/duck_sfx.wav  # 本機試聽：21 個串成一檔（照鴨子上的大小等級），印出每個的開始秒數
 afplay /tmp/duck_sfx.wav                                               # Mac
