@@ -190,7 +190,7 @@ class GaitBridge:
             "feet": list(self.feet) if self.feet is not None else None, "imu": self.imu_seen,
             "polls": self.polls, "rejected": self.rejected, "last_reject": self.last_reject or None,
             "finishing": self.finishing_since is not None,
-            "rel_tilt_deg": f.rel_tilt_deg, "tilt_stop": bool(f.rel_over), "leg_target_fault": self.leg_target_fault,
+            "rel_tilt_deg": f.rel_tilt_deg, "tilt_stop": bool(f.rel_over), "tilt_stop_deg": self.fall.rel_stop_deg, "leg_target_fault": self.leg_target_fault,
             "touchdowns": list(self.feet_count.touchdowns), "both_off_max_s": round(self.feet_count.both_off_max, 3),
         }
 
@@ -201,6 +201,8 @@ def main() -> int:  # pragma: no cover - 只在鴨子上跑（要上游 runtime 
     p.add_argument("--runtime-dir", type=Path, default=Path.home() / "duck" / "Open_Duck_Mini_Runtime")
     p.add_argument("--onnx", type=Path, default=Path.home() / "duck" / "BEST_WALK_ONNX_2.onnx")
     p.add_argument("--duck-config", type=Path, default=Path.home() / "duck_config.json")
+    p.add_argument("--tilt-stop-deg", type=float, default=None,
+                   help="相對站好時的傾角超過這麼多（°）持續 0.2 s 就停下；預設 15，只能收緊到 5～15（頭比估計重時用 10）")
     p.add_argument("--command-source", choices=["duckd"], default="duckd",
                    help="指令來源：duckd（walk-cmd、之後的操作頁按鈕）。手把：規劃中（ADR-0022 §2.4）")
     p.add_argument("--fake", action="store_true", help="假硬體（gait_fakes；不碰舵機），給開發機測試用")
@@ -211,7 +213,10 @@ def main() -> int:  # pragma: no cover - 只在鴨子上跑（要上游 runtime 
 
     arbiter = SafetyArbiter(gait_limits(), walk_supported=True)
     endpoint = gait_link.host_endpoint(args.run_dir)
-    bridge = GaitBridge(arbiter, endpoint)
+    from .fall import REL_STOP_DEG  # noqa: PLC0415
+
+    bridge = GaitBridge(arbiter, endpoint, fall=FallDetector(rel_stop_deg=args.tilt_stop_deg or REL_STOP_DEG))
+    log.info("相對傾角停止門檻 %.1f°", bridge.fall.rel_stop_deg)
     overrides = None
     if args.fake:
         from .gait_fakes import FAKE_OVERRIDES  # noqa: PLC0415

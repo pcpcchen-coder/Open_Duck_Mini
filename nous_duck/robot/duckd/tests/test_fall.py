@@ -77,3 +77,12 @@ def test_relative_tilt_against_baseline():
     assert s.rel_over and not s.fallen
     assert ("tilt_stop", {"rel_tilt_deg": s.rel_tilt_deg}) in f.pop_events()
     assert not f.update(0.4, accel_roll(8)).rel_over
+
+
+def test_rel_stop_threshold_can_only_be_tightened():
+    f = FallDetector(rel_stop_deg=10)
+    f.set_baseline(accel_roll(5))
+    f.update(0.0, accel_roll(17))
+    assert f.update(0.25, accel_roll(17)).rel_over  # 12° > 10°
+    assert FallDetector(rel_stop_deg=30).rel_stop_deg == 15.0  # 不能放寬
+    assert FallDetector(rel_stop_deg=1).rel_stop_deg == 5.0
