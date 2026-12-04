@@ -16,6 +16,15 @@
     python -m duckd.ctl posture crouch        # 原地蹲低（預設 3 秒，--duration 3～10）
     python -m duckd.ctl posture stand         # 起立；收手後回站姿至少 6 秒
     python -m duckd.ctl posture-stop          # 停在目前位置（不放鬆）
+
+走路（ADR-0022；草案，**沒有實機驗證**；照 docs/walk-test-plan.md，人在旁邊）：
+
+    python -m duckd.ctl walk-start [--suspended]      # 頭回正 → 放開匯流排 → 啟動步態 host（暫停中）
+    python -m duckd.ctl walk-resume                   # 解除暫停（原地踏步）
+    python -m duckd.ctl walk-cmd --vx 0.1 --duration 2   # 一筆走路意圖（ttl 最多 3 s；夾限在步態 host）
+    python -m duckd.ctl walk-pause                    # 停下、暫停
+    python -m duckd.ctl walk-stop                     # 結束走路 → duckd 收回匯流排、重新接手
+    python -m duckd.ctl walk-status
 """
 from __future__ import annotations
 
@@ -32,7 +41,8 @@ def main() -> int:
     p.add_argument(
         "cmd",
         choices=["status", "engage", "release", "estop", "clear-estop", "reset-fallen", "engage-legs", "posture", "posture-stop",
-                 "look", "eyes-reinit", "rest"],
+                 "look", "eyes-reinit", "rest",
+                 "walk-start", "walk-cmd", "walk-resume", "walk-pause", "walk-stop", "walk-status", "walk-hold", "walk-release"],
     )
     p.add_argument("target", nargs="?", choices=["crouch", "stand"], help="posture 的目標")
     p.add_argument("--duration", type=float, default=None, help="posture 走完整條路徑的秒數（3～10）")
@@ -40,6 +50,10 @@ def main() -> int:
         p.add_argument("--" + j.replace("_", "-"), type=float, default=None, help=f"look：{j}（度）")
     p.add_argument("--hold", type=float, default=3.0, help="look：到位後停留秒數（0.5～30）")
     p.add_argument("--soft", action="store_true", help="eyes-reinit 不拉 RES（不會黑一下；控制器真的被重置時可能不夠）")
+    p.add_argument("--suspended", action="store_true", help="walk-start：鴨子架高（腳不著地），不檢查站姿")
+    p.add_argument("--fake", action="store_true", help="walk-start：步態 host 用假硬體（不碰舵機），只驗證交接")
+    for k, h in (("--vx", "walk-cmd：前後 m/s"), ("--vy", "walk-cmd：左右 m/s"), ("--yaw", "walk-cmd：轉向 rad/s")):
+        p.add_argument(k, type=float, default=0.0, help=h)
     p.add_argument("--socket", type=Path, default=None)
     args = p.parse_args()
     fields = {}
@@ -55,6 +69,13 @@ def main() -> int:
         if not fields["targets_deg"]:
             p.error("look 至少要給一個角度，例如 --head-pitch 10")
         fields["hold_s"] = args.hold
+    elif args.cmd == "walk-start":
+        fields["suspended"] = args.suspended
+        fields["fake"] = args.fake
+    elif args.cmd == "walk-hold":
+        fields.update(vx=args.vx, vy=args.vy, yaw=args.yaw)
+    elif args.cmd == "walk-cmd":
+        fields.update(vx=args.vx, vy=args.vy, yaw=args.yaw, duration_s=args.duration if args.duration is not None else 1.0)
     elif args.cmd == "eyes-reinit":
         fields["hard"] = not args.soft
     if args.cmd != "posture" and args.target is not None:
