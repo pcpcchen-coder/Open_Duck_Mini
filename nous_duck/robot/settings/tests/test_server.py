@@ -28,7 +28,7 @@ def test_state_lists_every_setting_with_value_default_range_and_effect(served):
     c, _ = served()
     status, st = c.call("/api/state")
     assert status == 200 and st["ok"] and st["revision"] == {"preference": 0, "measurement": 0}
-    assert [s["id"] for s in st["sections"]] == ["features", "audio", "hearing", "servos", "head", "eyes", "privacy", "calibration"]
+    assert [s["id"] for s in st["sections"]] == ["features", "audio", "hearing", "servos", "head", "eyes", "status_display", "privacy", "calibration"]
     by = {s["key"]: s for s in st["settings"]}
     assert set(by) == set(schema.BY_KEY)
     e = by["hearing.min_speech_energy"]

@@ -63,6 +63,8 @@ SECTIONS = (
     ("head", "頭部動作", "對話時頭部小動作的幅度。"),
     ("eyes", "眼睛", "兩片 GC9A01 圓形螢幕：各個對話狀態用哪個表情、外環的樣子、畫面亮度、每秒畫幾幀。"
                      "「鏡頭開著」的青色外環不能從這裡關掉或調到看不見（ADR-0006 §2.1、§4.2）。"),
+    ("status_display", "狀態螢幕", "身上那片 1.3 吋小螢幕（ADR-0025）：輪播電源、溫度、連線、狀態，有異常時插播。"
+                                   "接哪條 I2C、晶片、位址是安裝時決定的，不在這裡。走路時螢幕不寫匯流排，不能從這裡改成照常更新。"),
     ("privacy", "隱私", "在這一頁只能收緊。放寬要在鴨子本機用指令（ADR-0006 §3、ADR-0019 §2.5）。"),
     ("calibration", "機體量測值", "跟這隻鴨子的組裝有關的量測結果，不是偏好。「回復預設」不會動到這一區。"),
 )
@@ -167,6 +169,7 @@ class Setting:
 
 
 DUCKD, DOA, VOICE, CONSOLE = "duckd", "duck-doa", "duck-voice", "duck-console"
+STATUS_DISPLAY = "duck-status-display"
 _VOICE_TEST = "2026-11-26 語音服務實機紀錄（docs/validation/voice-duck-side-2026-11-26.md）"
 _HW_TEST = "2026-11-26 實機頭部與聽聲轉頭測試（docs/validation/duckd-head-hardware-2026-11-26.md）"
 
@@ -397,6 +400,34 @@ def _build() -> tuple[Setting, ...]:
                 basis="2026-11-29 實機：右眼黑了約 9 分鐘，軟的救不回來、硬的一次就回來；使用者選每 1 分鐘（同上驗證紀錄 §7）"))
     add(Setting("eyes.auto_blink", "eyes", "自動眨眼", "bool", True, "每隔幾秒自動眨眼。", status="planned",
                 blocked_by="眨眼間隔寫在各表情的定義裡，還沒有開關"))
+
+    # ------------------------------------------------------------ 狀態螢幕（duck-status-display，ADR-0025）
+    _sd = "ADR-0025（2026-12-04）；螢幕還沒買，只驗證到單元測試與離線畫面圖"
+    add(Setting("status_display.enabled", "status_display", "狀態螢幕", "bool", True,
+                "關掉後螢幕熄掉，服務不再送任何畫面（只送一筆「關顯示」）。", consumer=STATUS_DISPLAY, basis=_sd))
+    add(Setting("status_display.brightness", "status_display", "亮度", "int", 40,
+                "螢幕的對比值（OLED 的亮度）。越亮越容易烙印、越耗電。", consumer=STATUS_DISPLAY,
+                min=5, max=100, step=5, unit="%", basis=_sd + "；40 % 是保守初值，沒有在實物上看過"))
+    add(Setting("status_display.dwell_s", "status_display", "每頁停留", "int", 8,
+                "輪播時每一頁停幾秒（電源、溫度、連線、狀態）。有異常時不輪播，停在「注意」頁直到解除。",
+                consumer=STATUS_DISPLAY, min=3, max=30, step=1, unit=" 秒", basis=_sd))
+    add(Setting("status_display.night_mode", "status_display", "夜間", "enum", "off",
+                "夜間時段螢幕怎麼辦。有異常（低電壓、過熱、緊急停止）時夜間也會亮，用最暗。", consumer=STATUS_DISPLAY,
+                choices=(("off", "熄屏"), ("dim", "最暗"), ("same", "照常")), basis=_sd + "；防烙印（§2.7）"))
+    add(Setting("status_display.night_start", "status_display", "夜間開始", "time", "23:00", "夜間時段開始。",
+                consumer=STATUS_DISPLAY, basis=_sd))
+    add(Setting("status_display.night_end", "status_display", "夜間結束", "time", "07:00", "夜間時段結束。開始和結束一樣＝沒有夜間。",
+                consumer=STATUS_DISPLAY, basis=_sd))
+    add(Setting("status_display.idle_off_min", "status_display", "閒置多久熄屏", "int", 15,
+                "這麼久沒有對話、沒有異常、Nous 連線與走路狀態都沒變，就熄屏；對話開始或有異常時再亮。0＝不熄屏（比較容易烙印）。",
+                consumer=STATUS_DISPLAY, min=0, max=240, step=5, unit=" 分鐘", basis=_sd + "；防烙印（§2.7）"))
+    add(Setting("status_display.show_ip", "status_display", "顯示 IP 位址", "bool", True,
+                "「連線」頁顯示鴨子在家裡區網的 IP（找設定頁網址用）。關掉後顯示「已隱藏」。", consumer=STATUS_DISPLAY, basis=_sd))
+    add(Setting("status_display.while_moving", "status_display", "走路時", "enum", "off",
+                "走路與交接期間螢幕怎麼辦。兩種都**不會**在走路期間持續更新：螢幕可能和姿態感測器（IMU）共用 I2C，"
+                "走路時不能讓它等。熄屏＝只送一筆「關顯示」；「走路中」畫面＝交接開始時送一張，之後不再送。",
+                consumer=STATUS_DISPLAY, choices=(("off", "熄屏"), ("notice", "送一張「走路中」畫面")),
+                basis=_sd + "；§2.3：實機量過步態迴圈時序之前一律不更新"))
 
     # ------------------------------------------------------------ 隱私（ADR-0006）
     add(Setting("privacy.sound_direction", "privacy", "讀取聲源方向", "bool", True,

@@ -203,6 +203,14 @@ bash nous_duck/robot/deploy/pi4/deploy_console.sh            # 控制台（交�
 
 跑上游腳本前，在頁面按「結束調校」或 `ssh duck-pi4 'sudo systemctl stop duck-console'`，並停掉 duckd（`sudo systemctl stop duckd`）。移除：`--uninstall`。驗證紀錄：[servo-console-2026-11-25.md](../../../docs/validation/servo-console-2026-11-25.md)。
 
+## 狀態小螢幕（duck-status-display）
+
+[`deploy_status_display.sh`](deploy_status_display.sh) 把[狀態小螢幕](../../status_display/README.md)（[ADR-0025](../../../docs/adr/ADR-0025-status-display.md)）裝成 systemd 服務 `duck-status-display`。不加參數只複製檔案、建 `~/duck/status-display-venv`、寫服務檔，**不啟動、不 enable、不改 `/boot/firmware/config.txt`、不重開機、不跑 `i2cdetect`**；`--start`、`--enable`、`--uninstall` 同設定頁。`--bus 3`（預設）是建議的接法 I：要先在 config.txt 加 `dtoverlay=i2c-gpio,bus=3,i2c_gpio_sda=20,i2c_gpio_scl=16,i2c_gpio_delay_us=2` 並重開機（要使用者同意）；`--bus 1` 是和 BNO055 共用。服務只開得到 `/dev/i2c-N` 與 `/dev/vchiq`。**還沒在 Pi 上跑過**（螢幕還沒買）。
+
+```bash
+bash nous_duck/robot/deploy/pi4/deploy_status_display.sh --bus 3
+```
+
 ## 常見問題
 
 - **`ssh duck-pi4` 找不到主機**：先 `ping duck-pi4.local`；不行就到路由器的 DHCP 清單找 `duck-pi4` 的 IP，用 `ssh duck@<IP> -i ~/.ssh/nous_duck_pi4`。

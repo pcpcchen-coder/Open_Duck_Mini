@@ -1,0 +1,8 @@
+# duck-status-display 的執行依賴（鎖定版本；Pi 上裝在 ~/duck/status-display-venv，Python 3.11）。
+# luma.oled／luma.core：SH1106、SSD1306 的初始化與畫面送法。匯流排由我們自己開（smbus2）再交給 luma，
+# luma 就改用每筆最多 32 位元組（ADR-0025 §2.3）。
+luma.oled==3.14.0
+luma.core==2.5.1
+pillow==11.3.0
+smbus2==0.5.0
+cbor2==6.3.0
