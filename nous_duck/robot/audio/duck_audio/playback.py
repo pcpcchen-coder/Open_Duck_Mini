@@ -265,11 +265,13 @@ class PlaybackGate:
     def cap(self) -> float:
         return self.cfg.volume_cap_night if self.state.night else self.cfg.volume_cap_day
 
-    def decide(self, kind: str) -> GateDecision:
+    def decide(self, kind: str, volume: float | None = None) -> GateDecision:
+        """`volume`：這一次要求的音量（例如表情音效有自己的音量，ADR-0024）；沒給就用 `request_volume` 的值。一樣夾到上限。"""
         if kind not in KINDS:
             raise ValueError(f"kind 必須是 {KINDS}")
         s = self.state
-        gain = min(self._requested, self.cap)
+        wanted = self._requested if volume is None else float(min(1.0, max(0.0, volume)))
+        gain = min(wanted, self.cap)
         if s.hard_mute:
             return GateDecision(False, "hard_mute", 0.0)
         if s.privacy_switch_off:
@@ -357,30 +359,36 @@ class DuckAudioOut:
             return PlayResult("refused", "duck_voice", "voice", "voice_changer_missing")
         return self._emit(self.voice_changer(samples, rate), rate, "duck_voice", "voice", d.gain)
 
-    def play_raw(self, samples: np.ndarray, rate: int, kind: str = "sfx", level_db: float = 0.0) -> PlayResult:
-        """`duck_raw`：已經做好的本機聲音（音效、預錄提示），不變聲。"""
-        d = self.gate.decide(kind)
+    def play_raw(self, samples: np.ndarray, rate: int, kind: str = "sfx", level_db: float = 0.0, volume: float | None = None) -> PlayResult:
+        """`duck_raw`：已經做好的本機聲音（音效、預錄提示），不變聲。`volume` 見 `PlaybackGate.decide`。"""
+        d = self.gate.decide(kind, volume)
         if not d.allowed:
             return PlayResult("refused", "duck_raw", kind, d.reason)
         return self._emit(samples * (10 ** (level_db / 20)), rate, "duck_raw", kind, d.gain)
 
-    def play_sfx(self, name: str) -> PlayResult:
-        """播一個自製音效（`sounds/manifest.json` 裡的名字），套用等級增益與冷卻時間。"""
+    def play_sfx(self, name: str, volume: float | None = None, ignore_cooldown: bool = False) -> PlayResult:
+        """播一個自製音效（`sounds/manifest.json` 裡的名字），套用等級增益與冷卻時間。
+
+        `volume`：這一次的音量（夾到上限）；`ignore_cooldown`：表情音效的冷卻時間由 `expression_sound` 管（試聽不算冷卻）。"""
         m = self._load_manifest()
         entry = next((e for e in m["sounds"] if e["name"] == name), None)
         if entry is None:
             raise KeyError(f"沒有這個音效：{name}")
         now = self.clock()
         last = self._last_played.get(name)
-        if last is not None and now - last < entry["cooldown_s"]:
+        if not ignore_cooldown and last is not None and now - last < entry["cooldown_s"]:
             return PlayResult("refused", "duck_raw", "sfx", "cooldown")
         x, rate = read_wav(self.sounds_dir / entry["file"])
-        res = self.play_raw(x, rate, "sfx", m["level_gain_db"][entry["level"]])
+        res = self.play_raw(x, rate, "sfx", m["level_gain_db"][entry["level"]], volume)
         if res.status == "played":
             self._last_played[name] = now
         return res
 
     # ---- 內部 ----
+
+    def manifest(self) -> dict:
+        """`sounds/manifest.json`（音效清單、等級、冷卻時間）。"""
+        return self._load_manifest()
 
     def _load_manifest(self) -> dict:
         if self._manifest is None:

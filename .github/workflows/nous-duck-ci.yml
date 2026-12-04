@@ -217,6 +217,30 @@ jobs:
           path: eyes-preview/
           if-no-files-found: ignore
 
+  robot-audio:
+    name: 鴨子音訊（音效合成與重現、播放閘門、表情音效、語音服務；沒有喇叭與麥克風）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: 安裝依賴（numpy、pytest；websockets 給語音服務的測試，和 duckd 同版本）
+        run: pip install -r nous_duck/robot/audio/requirements-dev.txt websockets==17.4
+      - name: 執行測試（沒有 aplay、sherpa-onnx 的項目會略過）
+        working-directory: nous_duck/robot/audio
+        run: python -m pytest tests -v
+      - name: 產生本機試聽檔（表情音效，ADR-0024）
+        working-directory: nous_duck/robot/audio
+        run: python -m duck_audio.sfx_synth --audition ../../../sfx-audition.wav
+      - name: 上傳試聽檔
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sfx-audition
+          path: sfx-audition.wav
+          if-no-files-found: ignore
+
   look-at:
     name: 說話時看著對方（控制器單元測試、MuJoCo 模擬）
     runs-on: ubuntu-latest

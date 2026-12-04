@@ -591,7 +591,15 @@ class Duckd:
         if until == "speech_end":
             self.speech_emotions_received += 1
             log.info("說話情緒：%s（%s）", name, "說話中" if speaking else f"等開口，目前 {self.presence.state}")
+        else:
+            self._cue_expression_sound(name, "nous_express")  # 說話情緒不播（ADR-0024 §2.3）
         return Decision(True, applied=dict(params))
+
+    def _cue_expression_sound(self, expression: str, cause: str) -> None:
+        """表情有音效就提示 duck-voice（ADR-0024）。播不播（總開關、靜音、對話中、夜間、節流）由它決定；沒有它就什麼都不做。"""
+        sound = self.eyes.sound_of(expression) if self.eyes is not None and hasattr(self.eyes, "sound_of") else None
+        if sound and self.voice is not None and hasattr(self.voice, "expression_sound"):
+            self.voice.expression_sound(sound, expression, cause)
 
     def _do_settings_get(self, params, ttl_ms, now, rid):
         """讀設定（read）：目前的值與有沒有生效。Nous 改完設定後用它回讀確認（ADR-0021 §4）。"""
@@ -622,7 +630,7 @@ class Duckd:
         return Decision(False, "unsupported", "antennas: servos not installed")
 
     def _do_sound(self, params, ttl_ms, now, rid):
-        return Decision(False, "unsupported", "sound: audio is not wired into duckd yet")
+        return Decision(False, "unsupported", "sound: Nous cannot request sounds yet; expression sounds are local (ADR-0024)")
 
     def _do_presence(self, params, ttl_ms, now, rid):
         if not self.arbiter.lease_ok:
