@@ -39,6 +39,9 @@ DEDUPE_SIZE = 256
 RELEASE_TIMEOUT_S = 8.0
 #: 「對話時讓頭出力」（ADR-0014 補充 §A）：對話結束（presence 回到 idle 等）多久後放開頭部。
 AUTO_RELEASE_IDLE_S = 120.0
+#: 設定頁「沒有對話多久後頭放到休息姿勢」（分鐘，總時間）：前 AUTO_RELEASE_IDLE_S 秒是「出力中、等下一句」，
+#: 其餘是「停放」（扭力保持、duckd 監看）。總時間比 AUTO_RELEASE_IDLE_S 短時，到時間就放開，停放後下一圈就放到休息姿勢。
+REST_AFTER_MIN_RANGE = (1.0, 60.0)
 #: 自動接手失敗（匯流排被占、緊急停止、低電壓…）後，多久才再試。
 AUTO_RETRY_S = 30.0
 
@@ -167,6 +170,8 @@ class Duckd:
         #: 休息姿勢（rad；--rest-pose 可以改）。預設是 2026-11-29 實機找的（limits.REST_POSE_DEFAULT）；None＝退回接手時的位置
         self.rest_pose: dict[str, float] | None = dict(REST_POSE_DEFAULT) if not body.mock else None
         self.park_idle_s = PARK_IDLE_S
+        #: 對話結束多久後放開（停放）；和 park_idle_s 加起來就是設定頁的總時間（head.rest_after_min）
+        self.auto_release_idle_s = AUTO_RELEASE_IDLE_S
         self.parked_since: float | None = None
         #: 保持扭力時誰在監看（status 的 hold_watch）：
         #: active＝duckd 在控制、parked＝放開控制但匯流排開著、繼續讀電壓溫度、resting＝正在放到休息姿勢、relaxed＝已關扭力
@@ -1008,6 +1013,11 @@ class Duckd:
                 self.rest_pose = {"neck_pitch": min(max(math.radians(neck), rng["neck_pitch"][0]), rng["neck_pitch"][1]),
                                   "head_pitch": min(max(math.radians(head), rng["head_pitch"][0]), rng["head_pitch"][1]),
                                   "head_yaw": 0.0, "head_roll": 0.0}
+            ra = values.get("head.rest_after_min")
+            if isinstance(ra, (int, float)) and not isinstance(ra, bool) and math.isfinite(ra):
+                total = min(max(float(ra), REST_AFTER_MIN_RANGE[0]), REST_AFTER_MIN_RANGE[1]) * 60.0
+                self.auto_release_idle_s = min(AUTO_RELEASE_IDLE_S, total)
+                self.park_idle_s = total - self.auto_release_idle_s
             tn = values.get("head.talk_neck_pitch_deg")
             if isinstance(tn, (int, float)) and not isinstance(tn, bool) and math.isfinite(tn):
                 self.talk_neck = math.radians(min(max(float(tn), -18.0), 40.0))
@@ -1061,6 +1071,7 @@ class Duckd:
             "head.presence_amplitude": self.presence_amplitude,
             "head.talk_pitch_deg": round(math.degrees(self.talk_pitch), 1),
             "head.talk_neck_pitch_deg": round(math.degrees(self.talk_neck), 1),
+            "head.rest_after_min": round((self.auto_release_idle_s + self.park_idle_s) / 60.0, 2),
             "hearing.deadzone_deg": round(math.degrees(cfg.deadzone), 6),
             "hearing.settle_s": cfg.settle_s,
             "hearing.recenter_s": cfg.recenter_s,
@@ -1213,12 +1224,12 @@ class Duckd:
             return
         if self._auto_idle_since is None:
             self._auto_idle_since = now
-        if (now - self._auto_idle_since >= AUTO_RELEASE_IDLE_S and self._releasing_until is None
+        if (now - self._auto_idle_since >= self.auto_release_idle_s and self._releasing_until is None
                 and not r.legs_engaged):  # 腿接手中（--legs）不自動放：那是有人在旁邊的試跑
             self.begin_release(now)
             st["releases"] += 1
             st.update(state="releasing", reason="idle")
-            log.info("對話時讓頭出力：對話結束 %d 秒，放開頭部", AUTO_RELEASE_IDLE_S)
+            log.info("對話時讓頭出力：對話結束 %d 秒，放開頭部", self.auto_release_idle_s)
 
     # ================================================================ 每圈
     def _cancel_gesture(self, reason: str) -> None:
