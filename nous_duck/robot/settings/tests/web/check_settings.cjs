@@ -50,6 +50,7 @@ async function until(fn, ms = 15000, step = 150) {
 }
 const chip = (page, key) => page.locator(`[data-effect="${key}"]`).innerText();
 const card = (page, key) => page.locator(`[id="card-${key}"]`);
+const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞的文字欄）
 
 (async () => {
   const port = await freePort();
@@ -117,10 +118,10 @@ const card = (page, key) => page.locator(`[id="card-${key}"]`);
   // 模擬的 duckd 沒有接手頭部：頭部相關的項目不能寫「已生效」，要照實說現在不會動與原因（ADR-0014 補充 §C）
   const trackChip = await chip(page, "features.track_sound");
   ok("頭沒出力時，頭部項目顯示「已讀到，但現在不會動」與原因", /^已讀到，但現在不會動：/.test(trackChip) && /頭部沒有出力/.test(trackChip) && !/已生效/.test(trackChip), trackChip);
-  ok("「對話時讓頭出力」預設關", /目前 關/.test(await card(page, "features.head_auto_engage").innerText()) || (await card(page, "features.head_auto_engage").locator("input").isChecked()) === false);
+  ok("「對話時讓頭出力」預設關", /目前 關/.test(await card(page, "features.head_auto_engage").innerText()) || (await card(page, "features.head_auto_engage").locator(SW).isChecked()) === false);
   const blocked = card(page, "audio.volume_cap_night");
   ok("規劃中的項目停用、標示原因", (await blocked.locator("input").first().isDisabled()) && /規劃中/.test(await blocked.innerText()) && /還不能設定/.test(await blocked.innerText()));
-  ok("硬體未到的項目停用", (await card(page, "privacy.camera").locator("input").isDisabled()) && /硬體未到/.test(await card(page, "privacy.camera").innerText()));
+  ok("硬體未到的項目停用", (await card(page, "privacy.camera").locator(SW).isDisabled()) && /硬體未到/.test(await card(page, "privacy.camera").innerText()));
   ok("量測值沒勾確認前不能改", await card(page, "calibration.mic.front_angle_deg").locator("input[type=number]").isDisabled());
   ok("休息姿勢（量測值）沒勾確認前也不能改", await card(page, "head.rest.neck_pitch_deg").locator("input[type=number]").isDisabled()
     && await card(page, "head.rest.head_pitch_deg").locator("input[type=number]").isDisabled());
@@ -276,10 +277,10 @@ const card = (page, key) => page.locator(`[id="card-${key}"]`);
 
   // 隱私：收緊可以，之後這一頁打不開
   page.once("dialog", (d) => d.accept());
-  await card(page, "privacy.sound_direction").locator("input").uncheck({ force: true });
+  await card(page, "privacy.sound_direction").locator(SW).uncheck({ force: true });
   await page.click("#save");
   ok("關掉「讀取聲源方向」後服務停止讀取", await until(async () => (await chip(page, "privacy.sound_direction")) === "已生效" && /目前 關/.test(await card(page, "privacy.sound_direction").innerText()), 8000));
-  ok("收緊後這一頁的開關鎖住，並告訴你怎麼放寬", (await card(page, "privacy.sound_direction").locator("input").isDisabled()) && /duck-settings set privacy.sound_direction true/.test(await card(page, "privacy.sound_direction").innerText()));
+  ok("收緊後這一頁的開關鎖住，並告訴你怎麼放寬", (await card(page, "privacy.sound_direction").locator(SW).isDisabled()) && /duck-settings set privacy.sound_direction true/.test(await card(page, "privacy.sound_direction").innerText()));
   const forced = await page.evaluate(async () => (await fetch("/api/save", { method: "POST", headers: { "Content-Type": "application/json", "X-Duck-Settings": "1" }, body: JSON.stringify({ changes: { "privacy.sound_direction": true } }) })).status);
   ok("繞過頁面直接打 API 放寬也被拒絕", forced === 400);
   await card(page, "privacy.sound_direction").scrollIntoViewIfNeeded();
@@ -289,6 +290,43 @@ const card = (page, key) => page.locator(`[id="card-${key}"]`);
   await page.locator("#sec-system").scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(outDir, "settings-desktop-system.png") });
   ok("變更紀錄有記下來源", /設定頁/.test(await page.locator("#sec-system").innerText()));
+
+  // ---------------------------------------------------------------- 語音辨識詞（ADR-0021）：每個設定項目旁邊、每個表情旁邊
+  const vol = card(page, "audio.speaker_volume");
+  ok("喇叭音量旁邊有語音辨識詞（調小／調大、每次 10%，預設有「小聲一點」）",
+    /語音辨識詞/.test(await vol.innerText()) && /每次 10%/.test(await vol.innerText())
+    && (await vol.locator('input[aria-label="調小的語音辨識詞"]').inputValue()).includes("小聲一點"));
+  ok("聽聲轉頭的語音只能關，並說明原因", (await card(page, "features.track_sound").locator('input[aria-label="打開的語音辨識詞"]').count()) === 0
+    && /只能關/.test(await card(page, "features.track_sound").innerText()));
+  ok("機體量測值寫明不能用語音改", /不能用語音改：機體量測值/.test(await card(page, "calibration.mic.front_angle_deg").innerText()));
+  const down = vol.locator('input[aria-label="調小的語音辨識詞"]');
+  await down.fill("小聲一點 / 太大聲了 / 小聲<b>");
+  ok("不能用的字元在頁面上就擋下並說是哪個字", await until(async () => /「<」.*不能用/.test(await vol.innerText()), 3000));
+  await down.fill("小聲一點 / 太大聲了 / 安靜點");
+  await vol.locator("button", { hasText: "儲存說法" }).click();
+  ok("存了說法之後 duckd 讀到新的版本（會重送 hello 給 Nous）", await until(async () => { const v = (await api("/api/state")).voice; return v.revision === 1 && v.duckd_revision === 1; }, 8000));
+  ok("存檔後畫面顯示新的說法", (await card(page, "audio.speaker_volume").locator('input[aria-label="調小的語音辨識詞"]').inputValue()) === "小聲一點 / 太大聲了 / 安靜點");
+  const ev = page.locator("#voice-expr");
+  ok("眼睛區有表情的語音辨識詞，愛心預設是「眼睛給我愛心」", (await ev.locator('input[aria-label="愛心（love）的語音辨識詞"]').inputValue()).includes("眼睛給我愛心"));
+  await ev.locator('input[aria-label="愛心（love）的語音辨識詞"]').fill("眼睛給我愛心 / 抬頭");
+  await ev.locator("button", { hasText: "儲存說法" }).click();
+  ok("和語音動作重複的說法被擋下並說是哪一筆", await until(async () => /語音動作「抬頭」/.test(await ev.innerText()), 5000));
+  await ev.locator("button", { hasText: "放棄" }).click();
+  // Nous 用語音改設定（模擬：用 duckd 收到 settings_change 時同一個函式寫入，來源 duck_link）→ 頁面看得出是用語音改的
+  const sim = require("node:child_process").spawnSync(python, ["-c",
+    "import sys; from duck_settings import voice as v; from duck_settings.store import Store; print(v.change(Store(sys.argv[1]), 'audio.speaker_volume', 'down'))", settingsDir],
+    { cwd: path.join(robot, "settings"), encoding: "utf8" });
+  ok("（模擬）duck_link 來源把喇叭音量調小一格", sim.status === 0 && /'to': 90/.test(sim.stdout), sim.stderr);
+  await page.reload();
+  await page.waitForSelector('[id="card-hearing.min_speech_energy"]');
+  ok("用語音改的項目標出「上次用語音改」", await until(async () => /上次用語音改/.test(await card(page, "audio.speaker_volume").innerText()), 5000));
+  await card(page, "audio.speaker_volume").scrollIntoViewIfNeeded();
+  await card(page, "audio.speaker_volume").screenshot({ path: path.join(outDir, "voice-desktop-speaker-volume.png") });
+  await card(page, "features.track_sound").screenshot({ path: path.join(outDir, "voice-desktop-track-sound.png") });
+  await page.locator("#voice-expr").screenshot({ path: path.join(outDir, "voice-desktop-expressions.png") });
+  await page.locator("#voice-expr").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(outDir, "voice-desktop-eyes.png") });
+  ok("變更紀錄寫著是用語音（duck_link）改的", /duck_link|語音/.test(await page.locator("#sec-system").innerText()), (await page.locator("#sec-system").innerText()).slice(0, 400));
 
   // duck-voice 回報「麥克風沒有聲音」（模擬：用設定頁伺服器的 pid 寫一份回報，假裝是活著的 duck-voice）：頁面頂端明確顯示，
   // 喚醒詞的設定不寫「已生效」。回報拿掉之後警告消失。
@@ -597,6 +635,10 @@ const card = (page, key) => page.locator(`[id="card-${key}"]`);
   await phone.screenshot({ path: path.join(outDir, "settings-phone-hearing.png") });
   await phone.evaluate(() => document.getElementById("gallery").scrollIntoView());
   await phone.screenshot({ path: path.join(outDir, "settings-phone-eyes.png") });
+  ok("手機寬度：語音辨識詞的欄位沒有水平捲動", await phone.evaluate(() => document.documentElement.scrollWidth <= 391));
+  await card(phone, "audio.speaker_volume").screenshot({ path: path.join(outDir, "voice-phone-speaker-volume.png") });
+  await card(phone, "features.track_sound").screenshot({ path: path.join(outDir, "voice-phone-track-sound.png") });
+  await phone.locator("#voice-expr").screenshot({ path: path.join(outDir, "voice-phone-expressions.png") });
   const recenter = card(phone, "hearing.recenter_s").locator("input[type=number]");
   await recenter.fill("12");
   await recenter.blur();

@@ -140,6 +140,7 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 | `gesture` | 支援 `nod`、`shake`、`tilt`、`look_around`；一次一個，進行中再來一個會被拒絕 |
 | `presence` | 支援：眼睛表情＋頭部小動作；`speech_level` 有持續更新才會點動 |
 | `express` | 支援（實體螢幕或虛擬面板；確認的是渲染端的表情，不是螢幕回讀）；代表鴨子實際狀態的表情（例如沒電）Nous 叫不出來 |
+| `settings_change`、`settings_get` | 支援（要帶 `--settings-dir`；見下面「用說的改設定與叫表情」，只有單元測試） |
 | `track` | 有感知來源在餵 UDP 8793 時支援（只動頭；`body: true` 會被改成 false 並回報）；沒有來源回 `unsupported`。`sound` 見下面「聽聲辨位轉頭」 |
 | `walk` | `unsupported`：步態 host 還沒接進主程式、實機走路要有人在場（足底開關已接上，按壓與站姿讀值正確，走路踩地沒測；見[走路前提清單](../../docs/walk-prerequisites.md)） |
 | `antennas`、`sound` | `unsupported`：沒有天線舵機；聲音還沒接進 duckd（D 線） |
@@ -258,6 +259,16 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
 - 對話中轉向說話的人（ADR-0014 補充 §E；2026-11-29）：不用 Nous 送 `track`，鴨子「在聽」時跟著 `duck-doa` 的方向轉頭，想事情／說話時維持面向，對話結束回正。狀態看 `duckd-ctl status` 的 `voice_follow`。實機試過 ±15°、±30°、±45°：±45° 時右邊 22 次全對、左邊 8 次對 5 次；線材在 45° 會不會被拉到沒有檢查。
 - **頭部的優先順序**（ADR-0014 補充 §F；2026-11-29）：安全與 `stop` 永遠最先；其次是 Nous 的 `look`（停留到 ttl 與「到位＋3 秒」較晚者）與動作（播完為止）；最後才是對話小動作、轉向說話的人、說話點頭。停留期間 presence 照樣更新眼睛，只是不搶頭；停留結束交還。`duckd-ctl status` 的 `head_hold` 看得到。duckd 的 log 會記 `look` 的角度與動作名稱（不記對話）。本機可以用 `duckd-ctl look --head-pitch 10 --hold 3` 直接試角度（要先接手；回覆帶實際可動範圍 `bounds_deg`）。方向（2026-11-29 實機）：`head_pitch` 正＝抬頭、`neck_pitch` 正＝往後仰。放開時頭往前垂下的問題（[紀錄 §4](../../docs/validation/duckd-look-priority-2026-11-29.md)）已改成放開時保持扭力（ADR-0014 補充 §G）。
 - `duckd-ctl status` 多了 `commands_by_action`、`presence_log`、`speech_level_seen`、`settings_inactive`；設定頁用 `settings_inactive` 顯示「已讀到，但現在不會動」。
+
+## 用說的改設定與叫表情（ADR-0021）
+
+規則與說法表是 E 線的 [`duck_settings.voice`](../settings/duck_settings/voice.py)；這裡是 [`duckd/voice_in.py`](duckd/voice_in.py)。驗證層級：**單元測試（mock）**（`tests/test_voice_settings.py`），沒有實機語音測試。
+
+- 讀 `~/duck/settings/voice.json`（要帶 `--settings-dir`），每秒看一次說法表與 `moves.json` 有沒有變；變了就重送 `hello`。
+- `hello.voice_settings`：能用語音改的項目、允許的方向與說法（不帶目前的值）。`hello.voice_expressions`：有說法、眼睛叫得出來的表情。
+- `settings_change {key, direction, value?}`：照方向規則算出新值，用來源 `duck_link` 寫進設定（記進 `changes.jsonl`）。被擋回 `not_allowed`／`privacy`／`out_of_range`／`unknown_name`／`unsupported`；不夾限。ack 的 `accepted` 只表示寫進去了，`data.effective` 是當下的狀態。
+- `settings_get {keys?}`：值、`effective`（照各服務回報，和設定頁同一套判斷）、`last_change`。Nous 改完後等 `check_after_s`（2 秒）再讀。
+- `duck_settings` 沒有 `voice`（設定頁是舊版）或沒帶 `--settings-dir`：hello 不帶這兩個欄位，兩個指令回 `unsupported`。`duckd-ctl status` 的 `voice_phrases` 看讀到的版本與問題。
 
 ## 語音動作（具名動作，`moves.json`）
 

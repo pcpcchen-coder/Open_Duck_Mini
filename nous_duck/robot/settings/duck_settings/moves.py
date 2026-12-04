@@ -316,8 +316,12 @@ def known_duration_s(steps: list[dict]) -> float:
     return round(sum(s.get("duration_s", 0.0) + s.get("hold_s", 0.0) for s in steps if s.get("kind") in ("pose", "home")), 3)
 
 
-def validate_moves(raw: Any, *, head_limits: HeadLimits | None, gestures: Iterable[str] | None) -> list[dict]:
-    """檢查整張表：每一筆、`id` 不重複、說法不跨筆重複、內建的都還在。不合格丟 `MoveError`（全部原因）。"""
+def validate_moves(raw: Any, *, head_limits: HeadLimits | None, gestures: Iterable[str] | None,
+                   reserved: dict[str, str] | None = None) -> list[dict]:
+    """檢查整張表：每一筆、`id` 不重複、說法不跨筆重複、內建的都還在。不合格丟 `MoveError`（全部原因）。
+
+    `reserved`：別的地方已經用掉的說法（`phrase_key` → 誰在用，例如設定或表情的語音辨識詞，`voice.py`），
+    同一句不能同時對到動作和設定。"""
     if not isinstance(raw, list):
         raise MoveError({"_": "對應表要是一個清單"})
     if len(raw) > MOVES_MAX:
@@ -339,7 +343,9 @@ def validate_moves(raw: Any, *, head_limits: HeadLimits | None, gestures: Iterab
         ids[move["id"]] = move["label"]
         for j, p in enumerate(move["phrases"]):
             k = phrase_key(p)
-            if k in owners:
+            if reserved and k in reserved:
+                errors[f"{move['id']}.phrases[{j}]"] = f"「{p}」已經是{reserved[k]}的語音辨識詞，同一句不能對應兩件事"
+            elif k in owners:
                 oid, olabel = owners[k]
                 errors[f"{move['id']}.phrases[{j}]"] = f"「{p}」已經是「{olabel}」（{oid}）的說法，同一句不能對應兩個動作"
             else:
@@ -463,6 +469,8 @@ class MovesStore:
         self.directory = Path(directory) if directory else default_dir()
         self.clock = clock
         self._lock = threading.Lock()
+        #: 回傳別的地方用掉的說法（`phrase_key` → 誰在用）；設定頁接上語音辨識詞（voice.py），存檔時一起檢查
+        self.reserved_phrases = None
 
     def load(self, head_limits: HeadLimits | None = None, gestures: Iterable[str] | None = None) -> MovesView:
         return load_moves(self.directory, head_limits=head_limits, gestures=gestures)
@@ -477,7 +485,8 @@ class MovesStore:
             raise MoveError({"_": f"不認得的來源 {source!r}"})
         if source not in WRITE_SOURCES:
             raise MoveError({"_": "語音動作的對應只能在設定頁或鴨子本機改"})
-        new = validate_moves(moves, head_limits=head_limits, gestures=gestures)
+        reserved = self.reserved_phrases() if self.reserved_phrases else None
+        new = validate_moves(moves, head_limits=head_limits, gestures=gestures, reserved=reserved)
         with self._lock:
             cur = self.load()
             if base_revision is not None and base_revision != cur.revision:

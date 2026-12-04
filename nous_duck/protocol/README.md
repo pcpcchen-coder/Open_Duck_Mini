@@ -20,7 +20,7 @@ v0 的重點：
 
 - **傳輸**：WebSocket 文字框，一框一則 JSON。鴨子是 client，連自己的 `127.0.0.1:<port>/duck-link`，由 SSH 通道接到 Mac 的 loopback（[ADR-0009](../docs/adr/ADR-0009-duck-link-transport-and-command-bridge.md) §2.1）。
 - **租約**：Nous 每 500 ms 送 `heartbeat`；鴨子 1.5 s 沒收到就停下動作、送 `link_lost`。
-- **指令**（`action`）：`status`、`stop`、`resume`、`walk`、`look`、`track`、`gesture`、`express`、`antennas`、`sound`、`presence`、`where`、`places`、`mission_status`、`go_to`、`find_person`、`return_home`、`follow_me`、`wait_here`、`cancel_mission`。
+- **指令**（`action`）：`settings_get`、`settings_change`（2026-12-04）、`status`、`stop`、`resume`、`walk`、`look`、`track`、`gesture`、`express`、`antennas`、`sound`、`presence`、`where`、`places`、`mission_status`、`go_to`、`find_person`、`return_home`、`follow_me`、`wait_here`、`cancel_mission`。
 - **`presence`**：Nous 語音工作階段的真實狀態（`idle`／`wake`／`listening`／`thinking`／`speaking`／`working`／`error`／`sleeping`），鴨子依此做眼睛、頭、天線的動作。
 - **`track`**：視覺或聲音連動的頭部（可選身體）跟隨，在鴨子本機計算；Nous 只開關。
 - **`capabilities`**：每項能力回報 `available`／`degraded`／`unsupported`／`mock`。硬體沒裝或沒驗證過，不能回 `available`。
@@ -35,6 +35,18 @@ v0 的重點：
 - **執行沿用 `gesture`**：`name` 可以是動作庫的名稱，也可以是具名動作的 `name`（同一個名稱空間；具名動作也要列在 `gestures`）。
 - **`label` 與 `phrases` 的字元規則**（2026-11-29）：只收字母（ASCII、漢字、假名、諺文）、數字、ASCII 空白與 `，、。！？,.!?-`，1～20 字（`$defs/move_text`）。這些字會進到 Nous 給模型的說明，所以三層（設定頁、schema、AIOS）用同一份規則與樣本：[`examples/move-text.json`](examples/move-text.json)；定義見[提案 §7.1](../nous_adapter/docs/voice-move-mapping-proposal.md)。
 - **為什麼不升版號**：現在兩端遇到不認得的版本都不收——AIOS 會斷線；duckd 會丟掉那則訊息，丟掉 `heartbeat` 就會因租約到期而停下。升版號要先有版本協商，這次用不到。
+
+## 用說的改設定與叫表情（2026-12-04，不升版號）
+
+使用者在鴨子設定頁替設定項目與眼睛表情填「語音辨識詞」，Nous 聽到就改設定或叫表情（[ADR-0021](../docs/adr/ADR-0021-voice-settings.md)）。和具名動作一樣只加**舊的一端會忽略**的東西，`protocol_version` 維持 `"0.1"`，不放進 `capabilities`：
+
+- **`hello.voice_settings`**（鴨子才有、可省略）：能用語音改的項目，每項 `key`、`label`、`type`（`bool`／`number`）、數字的 `min`／`max`／`step`／`unit`，以及允許的方向與說法 `directions: [{direction: down|up|off|on, phrases}]`。**不帶目前的值**。
+- **`hello.voice_expressions`**（鴨子才有、可省略）：`[{name, label, phrases}]`，例如「眼睛給我愛心」→ `love`；用原本的 `express` 叫（建議 `duration_s: 5`）。
+- 說法改了就重送 `hello`。
+- 新指令 **`settings_change`** `{key, direction, value?}`：`value` 省略＝調一格（`step`）。沒有 `source`：來源由鴨子決定（`duck_link`）。**新指令 `settings_get`** `{keys?}`：目前的值、`effective`、最後是誰改的。
+- 新的 ack `reason` **`not_allowed`**：方向不允許（例如會讓舵機動的功能「語音只能關不能開」）。隱私往寬的方向回 `privacy`，超出範圍回 `out_of_range`（不夾限）。
+- 回讀：ack `accepted` 只表示寫進設定檔；`settings_get` 讀到新值而且 `effective: true` 才算 `confirmed`（ADR-0021 §5）。
+- `label` 與說法用同一份字元規則（`$defs/move_text`）。
 
 以下「預計內容」是 2026-11-12 的原規劃，保留當紀錄；v0 把 command／state／event／mission 合成一個檔案。
 

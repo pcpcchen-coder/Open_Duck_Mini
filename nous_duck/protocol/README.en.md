@@ -20,7 +20,7 @@ Key points of v0:
 
 - **Transport**: WebSocket text frames, one JSON message per frame. The duck is the client and connects to its own `127.0.0.1:<port>/duck-link`, which an SSH tunnel carries to the Mac's loopback ([ADR-0009](../docs/adr/ADR-0009-duck-link-transport-and-command-bridge.md) §2.1).
 - **Lease**: Nous sends a `heartbeat` every 500 ms; after 1.5 s without one the duck stops moving and sends `link_lost`.
-- **Commands** (`action`): `status`, `stop`, `resume`, `walk`, `look`, `track`, `gesture`, `express`, `antennas`, `sound`, `presence`, `where`, `places`, `mission_status`, `go_to`, `find_person`, `return_home`, `follow_me`, `wait_here`, `cancel_mission`.
+- **Commands** (`action`): `settings_get`, `settings_change` (2026-12-04), `status`, `stop`, `resume`, `walk`, `look`, `track`, `gesture`, `express`, `antennas`, `sound`, `presence`, `where`, `places`, `mission_status`, `go_to`, `find_person`, `return_home`, `follow_me`, `wait_here`, `cancel_mission`.
 - **`presence`**: the real state of the Nous voice session (`idle` / `wake` / `listening` / `thinking` / `speaking` / `working` / `error` / `sleeping`); the duck acts it out with its eyes, head, and antennas.
 - **`track`**: vision- or sound-linked head (optionally body) following, computed on the duck; Nous only switches it on and off.
 - **`capabilities`**: each capability reports `available` / `degraded` / `unsupported` / `mock`. Hardware that is absent or unverified must not be reported as `available`.
@@ -37,6 +37,18 @@ The user configures "what you say → which move" on the duck settings page ([pr
 - **Why no version bump**: today both ends refuse a version they do not know: AIOS closes the connection; duckd drops the message, and dropping `heartbeat` makes it stop when the lease expires. A version bump first needs version negotiation, which this change does not need.
 
 The "planned contents" below are the original 2026-11-12 plan, kept as a record; v0 merges command / state / event / mission into one file.
+
+## Changing settings and asking for expressions by voice (2026-12-04, no version bump)
+
+On the duck settings page the user attaches "voice phrases" to settings and eye expressions; Nous hears them and changes the setting or shows the expression ([ADR-0021](../docs/adr/ADR-0021-voice-settings.md), Chinese). Like named moves, only things **older peers ignore** are added; `protocol_version` stays `"0.1"` and nothing goes into `capabilities`:
+
+- **`hello.voice_settings`** (duck only, optional): settings that may be changed by voice, each with `key`, `label`, `type` (`bool`/`number`), `min`/`max`/`step`/`unit` for numbers, and the allowed directions with phrases `directions: [{direction: down|up|off|on, phrases}]`. **No current value.**
+- **`hello.voice_expressions`** (duck only, optional): `[{name, label, phrases}]`, e.g. 眼睛給我愛心 → `love`; requested with the existing `express` command (suggested `duration_s: 5`).
+- When phrases change the duck re-sends `hello`.
+- New command **`settings_change`** `{key, direction, value?}`: no `value` = one `step`. There is no `source`: the duck decides it (`duck_link`). New command **`settings_get`** `{keys?}`: current value, `effective`, who changed it last.
+- New ack `reason` **`not_allowed`**: the direction is not allowed (e.g. features that move servos can only be turned off by voice). Loosening privacy returns `privacy`; out of range returns `out_of_range` (never clamped).
+- Read-back: an `accepted` ack only means the settings file was written; it is `confirmed` once `settings_get` shows the new value with `effective: true` (ADR-0021 §5).
+- `label` and phrases use the same character rule (`$defs/move_text`).
 
 ## Responsibility
 

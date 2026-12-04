@@ -158,6 +158,10 @@ def build(args) -> tuple[Duckd, LinkRunner]:
 
         core.moves = MovesSource(args.settings_dir, limits.head_range, core.library.gestures)
         logging.info("語音動作對應表：第 %s 版，啟用 %d 筆", core.moves.revision, len(core.moves.enabled()))
+        from .voice_in import VoicePhrases  # noqa: PLC0415
+
+        core.voice_phrases = VoicePhrases(args.settings_dir)
+        logging.info("語音辨識詞（用說的改設定）：第 %s 版，%d 項", core.voice_phrases.revision, len(core.voice_phrases.public_settings()))
     return core, LinkRunner(core, args.url)
 
 
@@ -248,6 +252,10 @@ def main() -> int:
                 with core.lock:
                     if core.moves.poll():
                         logging.info("語音動作對應表變了：第 %s 版", core.moves.revision)
+            if core.voice_phrases is not None:
+                with core.lock:
+                    if core.voice_phrases.poll():
+                        logging.info("語音辨識詞變了：第 %s 版", core.voice_phrases.revision)
             if settings.poll(core):
                 core.settings_status = settings.status()
                 logging.info("已套用新的鴨子設定（第 %s 版）", core.settings_status.get("revision"))

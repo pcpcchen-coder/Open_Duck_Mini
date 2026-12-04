@@ -86,6 +86,7 @@
 | `duck_settings/server.py` | HTTP 伺服器與存取限制 |
 | `duck_settings/web/index.html` | 頁面（單一檔案，樣式與程式內嵌，不從網路載入任何東西；沒有建置步驟） |
 | `duck_settings/console_proxy.py` | 把舵機控制台（本機 8080）轉發到 `/console/`，以及頂端「緊急停止」叫控制台的部分（ADR-0019 §2.9） |
+| `duck_settings/voice.py` | 語音辨識詞（`voice.json`）：哪一項能用語音改、往哪個方向、說法檢查與讀寫、用 `duck_link` 改設定與回讀（ADR-0021） |
 | `duck_settings/moves.py` | 語音動作的對應表（`moves.json`）：格式、驗證、讀寫、歷史版本、變更紀錄、內建 8 筆。只用標準函式庫（見下面「語音動作的對應表」） |
 | `duck_settings/cli.py` | 本機命令列：`list`／`get`／`set`／`reset`／`import-doa` |
 | `tests/` | 單元測試、HTTP、對模擬聲源方位服務的端到端、語音動作對應表與 API（153 項，其中字元規則照 `protocol/examples/move-text.json` 的樣本） |
@@ -133,6 +134,21 @@ Nous 只有在頭有出力、或開著「對話時讓頭出力」時才看得到
 | `MovesStore(dir).save(moves, source, head_limits=, gestures=, base_revision=)` | 整張表換掉；另有 `upsert`、`delete`、`set_enabled`、`restore_previous`，都走 `save` |
 | `normalize_move(move, head_limits=, gestures=)`／`validate_moves(moves, head_limits=, gestures=)` | 只檢查不存（試播還沒存的內容時用） |
 | `MoveError` | 被拒絕。`errors`：`{"<id>.<欄位>": 原因}`（例如 `look_left.steps[0].head_yaw_deg`、`wave_hi.phrases[1]`），`code`：`invalid`／`conflict`／`io`；什麼都沒寫進去 |
+
+## 語音辨識詞（`voice.json`，ADR-0021）
+
+狀態：鴨子這端（2026-12-04）。驗證層級：單元測試、無頭瀏覽器對模擬服務（duckd 是模擬身體）。**Nous 端還沒接，沒有實機語音測試。**
+
+- 每個設定項目卡片下面有「🎙 語音辨識詞」：能用語音改的項目，依允許的方向（調小／調大／關掉／打開）各一欄，多句用 `/` 分開，旁邊寫每次調多少；不能用語音改的寫明原因（機體量測值、規劃中、各軸上下限、選項類、調校參數）。
+- 「眼睛」區多一張「表情的語音辨識詞」：每個 Nous 可以叫的表情一欄，愛心預設「眼睛給我愛心、愛心眼」。
+- 哪一項能往哪個方向改只寫在 [`duck_settings/voice.py`](duck_settings/voice.py) 的 `RULES`：隱私只能收緊、安全上限只能調小、會讓舵機動或用到麥克風的功能只能關、其他偏好兩個方向都可以；超出範圍就拒絕，不夾限。
+- 說法的字元與長度規則和語音動作同一份；同一句不能同時對到兩個項目、兩個方向、兩個表情或一個語音動作（兩邊存檔時互相檢查）。不合格整批不存。
+- 存在 `~/duck/settings/voice.json`，上一版放 `history/voice-NNNNNN.json`，變更記在 `changes.jsonl`（key `voice.<設定>.<方向>`、`voice.expr.<表情>`）。
+- 用語音改的設定（來源 `duck_link`）：卡片上標「上次用語音改・時間」，變更紀錄寫「Nous（用語音改）」。
+
+API：`POST /api/voice_save {voice: {settings, expressions}, base_revision}`；`/api/state` 多一塊 `voice`（規則、說法、預設、不能用語音改的原因、duckd 讀到的版本），每一項設定多 `last_change`。
+
+給 duckd 的介面：`voice.load_voice(dir, reserved)`、`voice.change(store, key, direction, value=None)`（用 `duck_link` 寫入）、`voice.read(store, dir, keys)`（值與是否生效）。
 
 ## 在電腦上試（不碰硬體）
 
@@ -239,7 +255,7 @@ ssh duck-pi4 '~/duck/settings/duck-settings set privacy.sound_direction true'
 - 頁面看不出 Pi 上裝的 duckd／duck-doa 是不是會讀設定的版本：服務沒在跑時一律說「下次啟動時會用這個值」（[驗證紀錄 §4.3](../../docs/validation/settings-2026-11-26.md)）。
 - 夜間時段與夜間音量上限：等夜間模式的排程。變聲：路線 2 不適用。
 - 隱私模式、鏡頭、常駐聆聽：等對應的服務與硬體。
-- Nous 經 duck-link 讀設定、收緊設定：只有[提案](../../protocol/proposals/e-settings-over-duck-link.md)。
+- 用說的改設定：鴨子這端做好了（[ADR-0021](../../docs/adr/ADR-0021-voice-settings.md)，見上面「語音辨識詞」），Nous／AIOS 端（B 線）還沒接，沒有實機語音測試。
 - presence 各狀態的個別角度、人臉追蹤的增益、聽聲轉頭的平滑視窗：還在程式裡。
 - 語音動作：duckd 讀表、試播與播放（A 線）、Nous 拿到名稱與說法（B 線）；都接上之後在實機上試播、補驗證紀錄。內建角度要使用者在場調。
 - 頁面只有繁體中文。
