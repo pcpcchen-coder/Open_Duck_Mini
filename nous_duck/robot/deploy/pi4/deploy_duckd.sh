@@ -40,14 +40,14 @@ fi
 echo "== 1/3 複製到 $HOST:~/duck/duckd"
 ssh "$HOST" 'test -x ~/duck/runtime-venv/bin/python && test -x ~/duck/uv-tool/bin/uv' || { echo "Pi 上沒有 ~/duck/runtime-venv 或 ~/duck/uv-tool，先跑 setup_runtime.sh"; exit 1; }
 if ssh "$HOST" "systemctl is-active --quiet $UNIT"; then
-  echo "duckd 服務正在跑：先停掉（它會把頭送回原位、恢復扭力、放開匯流排）"
+  echo "duckd 服務正在跑：先停掉（頭會先慢慢放到休息姿勢再放鬆，ADR-0014 §G）"
   ssh "$HOST" "sudo systemctl stop $UNIT"
 fi
-ssh "$HOST" 'mkdir -p ~/duck/duckd && rm -rf ~/duck/duckd/duckd ~/duck/duckd/tests ~/duck/duckd/servo_console ~/duck/duckd/duck_eyes'
+ssh "$HOST" 'mkdir -p ~/duck/duckd && rm -rf ~/duck/duckd/duckd ~/duck/duckd/tests ~/duck/duckd/tools ~/duck/duckd/servo_console ~/duck/duckd/duck_eyes'
 TAR_OPTS=()
 [ "$(uname)" = Darwin ] && TAR_OPTS=(--no-xattrs --no-mac-metadata)
 copy() { COPYFILE_DISABLE=1 tar "${TAR_OPTS[@]}" -C "$1" --exclude '__pycache__' --exclude '.pytest_cache' -cf - "${@:2}" | ssh "$HOST" 'tar -C ~/duck/duckd -xf -'; }
-copy "$ROBOT/duckd" duckd tests requirements.txt requirements-dev.txt
+copy "$ROBOT/duckd" duckd tests tools requirements.txt requirements-dev.txt
 copy "$ROBOT/servo_console" servo_console
 copy "$ROBOT/eyes" duck_eyes
 scp -q "$REPO/nous_duck/protocol/schemas/duck-link.v0.schema.json" "$HOST:duck/duckd/"
