@@ -82,3 +82,35 @@ def test_weekend_quick_runs():
         assert p["stage2_ground"]["stand_zero"]["fallen"] == 0
         assert p["stage3_walk"]["vx_0.15"]["fallen"] == 0
         assert p["stage3_walk"]["vx_0.15"]["speed_m_s"]["mean"] > 0.08
+
+
+def test_weigh_check_extra_items_and_verdict():
+    from walk_sim.mass import model_summary
+    from walk_sim.model import build_model
+    from walk_sim.weigh_check import nominal_masses, opts_for, verdict
+
+    nom = nominal_masses()
+    assert nom["total_g"] == pytest.approx(2455, abs=5)
+    s = model_summary(build_model(opts_for(100.0, 50.0, 1.0)))
+    assert s["total_mass_kg"] * 1000 == pytest.approx(nom["total_g"] + 150, abs=0.5)
+    assert s["head_assembly_mass_kg"] * 1000 == pytest.approx(nom["head_assembly_g"] + 100, abs=0.5)
+    ok = {"started": 9, "fallen": 0, "tilt_max_deg": 6.0}
+    row = {
+        "stand": {"fallen": False},
+        "walk": {"vx_0.15": dict(ok), "turn_+0.6": dict(ok), "turn_-0.6": dict(ok), "vx_-0.15": dict(ok)},
+        "fall_rate_weekend": {"falls": 0, "seeds": 20},
+        "soft_start": {"fallen_after": False},
+    }
+    assert verdict(row)["ok_to_ground_test"] is True
+    row["fall_rate_weekend"]["falls"] = 1
+    assert verdict(row)["ok_to_ground_test"] is False
+
+
+@pytest.mark.slow
+def test_weigh_check_measured_runs():
+    pytest.importorskip("onnxruntime")
+    from walk_sim.weigh_check import run_measured
+
+    out = run_measured(2455.0, None, 2)
+    assert out["simulated"] is True
+    assert out["rows"][0]["verdict"]["ok_to_ground_test"] is True

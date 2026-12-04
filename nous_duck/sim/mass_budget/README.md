@@ -39,4 +39,6 @@ cd nous_duck/sim
 
 4. 在 `docs/validation/` 寫一份新的驗證紀錄。`tests/test_mass_model.py`、`tests/test_weekend.py` 裡「沒有任何元件秤過」的檢查要一起改。
 
+只想先知道「秤到的重量能不能著地試走」：`python -m walk_sim.weigh_check measured --total-g <整隻 g> [--head-g <頭組 g>]`（約 20 秒，門檻見 [walk-weekend-sim §10.4](../../docs/validation/walk-weekend-sim-2026-12-04.md#104-秤重比估計重多少就先不要著地試走)）。
+
 最值得先秤的（影響最大、目前都是猜的）：麥克風（含外殼版，猜 80 g）、USB 喇叭（猜 80 g）、新頭殼列印後的實重、整隻鴨子的總重。
