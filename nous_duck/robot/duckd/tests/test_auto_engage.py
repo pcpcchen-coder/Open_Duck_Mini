@@ -262,3 +262,33 @@ def test_release_cancels_rise():
     assert h.core._rise is not None
     h.core.begin_release(h.t)
     assert h.core._rise is None and h.core.rise_last["reason"] == "release"
+
+
+# ---------------------------------------------------------------- 設定頁「沒有對話多久後頭放到休息姿勢」（總時間）
+def test_rest_after_setting_splits_total_and_clamps():
+    h = make_harness(engage=False)
+    c = h.core
+    assert c.auto_release_idle_s + c.park_idle_s == 720  # 預設 12 分鐘＝原本的 120＋600 秒
+    c.apply_settings({"head.rest_after_min": 30})
+    assert (c.auto_release_idle_s, c.park_idle_s) == (120, 1680)
+    assert c.settings_applied()["head.rest_after_min"] == 30
+    c.apply_settings({"head.rest_after_min": 1})
+    assert (c.auto_release_idle_s, c.park_idle_s) == (60, 0)  # 比 2 分鐘短：到時間就放開，停放後直接休息
+    c.apply_settings({"head.rest_after_min": 999})
+    assert c.auto_release_idle_s + c.park_idle_s == 3600
+    c.apply_settings({"head.rest_after_min": True})
+    assert c.auto_release_idle_s + c.park_idle_s == 3600  # 不是數字：不改
+
+
+def test_rest_after_one_minute_rests_after_one_minute():
+    body = MockBody()
+    h = make_harness(body=body, engage=False)
+    h.core.apply_settings({"features.head_auto_engage": True, "head.rest_after_min": 1})
+    h.cmd("presence", {"state": "wake"})
+    h.run(1.0)
+    assert h.core.engaged
+    h.cmd("presence", {"state": "idle"})
+    h.run(55.0)
+    assert h.core.engaged and not body.relaxed  # 還沒到 1 分鐘
+    h.run(20.0)
+    assert body.relaxed is True and h.core.hold_watch["state"] == "relaxed"  # 放到休息姿勢、關扭力
