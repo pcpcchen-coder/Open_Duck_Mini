@@ -160,6 +160,25 @@ class WalkSession:
                 return {"ok": True, "state": self.state}
             return {"ok": False, "error": f"沒有在走路（{self.state}）"}
 
+    def recover(self, now: float) -> dict:
+        """`failed` 之後的恢復（`duckd-ctl walk-recover`，人在旁邊處理過之後）：
+        步態 host 還在跑就先送 SIGTERM；序列埠空出來之後收回匯流排、重新接手頭與腿（先寫目前位置，不跳）。"""
+        with self.core.lock:
+            if self.state != "failed":
+                return {"ok": False, "error": f"不在 failed 狀態（{self.state}）"}
+            if self.proc is not None and self.proc.poll() is None:
+                try:
+                    self.proc.terminate()
+                except OSError:
+                    pass
+                self._event(now, "terminate", "walk-recover：步態 host 還在跑")
+                return {"ok": False, "error": f"步態 host 還在跑（PID {self.proc.pid}）：已送 SIGTERM，幾秒後再 walk-recover"}
+            if not self._port_free():
+                return {"ok": False, "error": "序列埠還被占用（看 `fuser /dev/ttyACM0`）；停掉那個程式後再 walk-recover"}
+            self._enter("reclaiming", now, PORT_FREE_TIMEOUT_S, "walk-recover")
+            self._finish_reclaim(now)
+            return {"ok": self.state == "idle", "state": self.state, "result": self.result}
+
     def status(self) -> dict:
         p = self.proc
         return {"state": self.state, "reason": self.reason, "since": self.since, "suspended": self.suspended, "fake": self.fake,

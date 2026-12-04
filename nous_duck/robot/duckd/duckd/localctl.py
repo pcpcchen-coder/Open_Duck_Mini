@@ -161,28 +161,38 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
             except (TypeError, ValueError, AttributeError):
                 return {"ok": False, "error": "targets_deg 要是 {關節: 度}、hold_s 要是數字"}
             return core.local_look(targets, hold, now)
-        if cmd in ("walk-start", "walk-cmd", "walk-resume", "walk-pause", "walk-stop", "walk-status", "walk-hold", "walk-release"):
+        if cmd in ("walk-start", "walk-cmd", "walk-resume", "walk-pause", "walk-stop", "walk-status", "walk-hold", "walk-release", "walk-recover"):
             w = getattr(core, "walk", None)
             if w is None:
-                return {"ok": False, "error": "這個 duckd 沒有走路交接（要用 --legs 啟動；ADR-0022）"}
+                if getattr(core, "posture", None) is None:
+                    why = "這個 duckd 沒有用 --legs 啟動：走路交接要 duckd 管腿（ADR-0022）"
+                elif getattr(core.body, "mock", False):
+                    why = "這個 duckd 用的是模擬身體（--body mock）：模擬身體不支援走路交接（沒有步態 host 可以接手）"
+                else:
+                    why = "這個 duckd 沒有建立走路交接（ADR-0022）"
+                return {"ok": False, "error": why}
             if cmd == "walk-status":
                 return {"ok": True, **w.status()}
             if cmd == "walk-start":
                 return w.start(now, suspended=bool(request.get("suspended")), fake=bool(request.get("fake")))
             if cmd == "walk-stop":
                 return w.finish(now, "walk-stop")
+            if cmd == "walk-recover":
+                return w.recover(now)
             if cmd == "walk-resume":
                 return w.send_simple("resume", now)
             if cmd == "walk-pause":
                 return w.send_simple("stop", now)
+            # 來源由入口決定，請求不能自己宣稱（walk-hold＝操作頁、walk-cmd＝本機指令）：
+            # 之後的 mission、duck_link 走它們自己的程式入口，本機 socket 上的程式不能冒充較高的優先順序（ADR-0022 §2.7）
             if cmd == "walk-release":
-                return w.release(now, str(request.get("source") or "operator_page"))
+                return w.release(now, "operator_page")
             if cmd == "walk-hold":
                 try:
                     vx, vy, yaw = (float(request.get(k, 0.0)) for k in ("vx", "vy", "yaw"))
                 except (TypeError, ValueError):
                     return {"ok": False, "error": "vx、vy、yaw 要是數字"}
-                return w.hold(vx, vy, yaw, now, str(request.get("source") or "operator_page"))
+                return w.hold(vx, vy, yaw, now, "operator_page")
             try:
                 vx, vy, yaw = (float(request.get(k, 0.0)) for k in ("vx", "vy", "yaw"))
                 ttl = int(float(request.get("duration_s", 1.0)) * 1000)
