@@ -1,0 +1,265 @@
+{
+ "budget": "p3_current_head",
+ "version": 3,
+ "date": "2026-12-04",
+ "description": "2026-12-04 的機身：單板 Pi 4 平放在機身背後；上游原版頭殼外面貼著麥克風（含外殼版）、兩片 GC9A01、USB 喇叭；沒有天線舵機、頭裡沒有 Pi Zero；鏡頭還沒裝。全部是估計，沒有一件秤過",
+ "frame": "pos_base_m 是起始姿勢時的 base 座標：x 向前、y 向左、z 向上（m）。頭殼座標與機身背殼座標的換算見 make_p3_budgets.py 檔頭",
+ "not_included": [
+  "鏡頭 AR0144：使用者 2026-12-04 說還沒裝（裝上後頭前方 +15～27 g，驗證紀錄另有「＋鏡頭」的情境）",
+  "背後充電觸點板、新電池盒（battery_box）、新肚子底殼（belly_bottom）：設計 v0、還沒裝；電池仍是上游模型的 2S 18650",
+  "足底開關：還沒接；重量很小"
+ ],
+ "components": [
+  {
+   "id": "pi_zero_2w",
+   "label": "上游頭裡的 Pi Zero 2 W（拿掉）",
+   "action": "remove",
+   "body": "head_assembly",
+   "mass_g": {
+    "low": 10,
+    "nominal": 15,
+    "high": 18
+   },
+   "pos_base_m": [
+    0.036,
+    0.0481,
+    0.2259
+   ],
+   "size_base_m": [
+    0.065,
+    0.03,
+    0.005
+   ],
+   "source": {
+    "kind": "retailer",
+    "note": "單板 Pi 4（ADR-0008）。零售與部落格標 10～18 g；位置是 robot.xml 的 raspberrypizerow geom"
+   }
+  },
+  {
+   "id": "sg90_x2",
+   "label": "上游頭裡的兩顆天線舵機 SG90（拿掉）",
+   "action": "remove",
+   "body": "head_assembly",
+   "mass_g": {
+    "low": 16,
+    "nominal": 18,
+    "high": 20
+   },
+   "pos_base_m": [
+    -0.0609,
+    0.0001,
+    0.1876
+   ],
+   "size_base_m": [
+    0.023,
+    0.07,
+    0.03
+   ],
+   "source": {
+    "kind": "datasheet",
+    "note": "天線舵機沒有裝（夥伴總體設計 §2；新頭殼決定 2：不要天線）。SG90 名目約 9 g × 2；位置取兩顆 geom 的中點。天線支架與天線本身是 robot.xml 裡獨立的 body（約 4 g × 2），這個工具拿不掉，留在模型裡：模型比實際重約 8 g，偏保守"
+   }
+  },
+  {
+   "id": "pi4_board",
+   "label": "Raspberry Pi 4 Model B 2 GB（平放在機身背後的平台上）",
+   "action": "add",
+   "body": "trunk_assembly",
+   "mass_g": {
+    "low": 46,
+    "nominal": 50,
+    "high": 60
+   },
+   "pos_base_m": [
+    -0.104,
+    0.0,
+    0.0629
+   ],
+   "size_base_m": [
+    0.056,
+    0.085,
+    0.02
+   ],
+   "source": {
+    "kind": "retailer",
+    "note": "零售標 50～60 g（含連接器）。位置用使用者 2026-11-30 量的範圍（hardware/battery_box params.py：往後凸出 18 mm、鎖合面下緣往上 75～110 mm、左右 ±55.3）；板子方向（長邊沿 y）是推測"
+   }
+  },
+  {
+   "id": "pi4_heatsink",
+   "label": "Pi 4 散熱片（可能有風扇）",
+   "action": "add",
+   "body": "trunk_assembly",
+   "mass_g": {
+    "low": 5,
+    "nominal": 10,
+    "high": 25
+   },
+   "pos_base_m": [
+    -0.104,
+    0.0,
+    0.0769
+   ],
+   "size_base_m": [
+    0.04,
+    0.04,
+    0.008
+   ],
+   "source": {
+    "kind": "guess",
+    "note": "型號未定（ADR-0008 §5.3）；high 含小風扇"
+   }
+  },
+  {
+   "id": "ubec_5v",
+   "label": "5 V UBEC（給 Pi 4）",
+   "action": "add",
+   "body": "trunk_assembly",
+   "mass_g": {
+    "low": 10,
+    "nominal": 15,
+    "high": 25
+   },
+   "pos_base_m": [
+    -0.095,
+    0.035,
+    0.03
+   ],
+   "size_base_m": [
+    0.04,
+    0.02,
+    0.01
+   ],
+   "source": {
+    "kind": "guess",
+    "note": "上游 CAD 沒有穩壓器；手上的 UBEC 沒秤過。位置照第 2 版預算（沒有量）"
+   }
+  },
+  {
+   "id": "wiring_trunk",
+   "label": "機身內新增線材（USB 到頭、電源、舵機驅動板）",
+   "action": "add",
+   "body": "trunk_assembly",
+   "mass_g": {
+    "low": 5,
+    "nominal": 15,
+    "high": 30
+   },
+   "pos_base_m": [
+    -0.06,
+    0.0,
+    0.07
+   ],
+   "size_base_m": [
+    0.1,
+    0.07,
+    0.04
+   ],
+   "source": {
+    "kind": "guess",
+    "note": "粗估；比第 2 版多 5 g：頭上的麥克風、眼睛、喇叭都有線經過脖子進機身"
+   }
+  },
+  {
+   "id": "mic_xvf3800_cased",
+   "label": "reSpeaker XVF3800 含外殼版（貼在原版頭殼頂上）",
+   "action": "add",
+   "body": "head_assembly",
+   "mass_g": {
+    "low": 40,
+    "nominal": 80,
+    "high": 150
+   },
+   "pos_base_m": [
+    0.001,
+    0.0001,
+    0.2428
+   ],
+   "size_base_m": [
+    0.11,
+    0.11,
+    0.016
+   ],
+   "source": {
+    "kind": "guess",
+    "note": "沒有官方重量（hardware/head_shell §5 待秤）；照 head_shell/cad mass.py 的猜測 80 g（40～150）。位置：原版頭殼頂面 z 169.1 mm 之上、厚約 15 mm；前後位置沒量，取頭頂中段"
+   }
+  },
+  {
+   "id": "gc9a01_eyes_x2",
+   "label": "GC9A01 圓形螢幕 × 2（貼在原版頭殼正面）",
+   "action": "add",
+   "body": "head_assembly",
+   "mass_g": {
+    "low": 16,
+    "nominal": 17,
+    "high": 30
+   },
+   "pos_base_m": [
+    0.104,
+    0.0001,
+    0.2042
+   ],
+   "size_base_m": [
+    0.006,
+    0.12,
+    0.036
+   ],
+   "source": {
+    "kind": "datasheet",
+    "note": "1.28 吋 TFT 規格書 8.4 g／片（含排針與膠的上限 15 g）。位置：原版頭殼正面 x 120 mm、眼睛中心 y ±40、z 139.4（head_shell §1）"
+   }
+  },
+  {
+   "id": "usb_speaker_head",
+   "label": "USB 喇叭（貼在原版頭殼外面）",
+   "action": "add",
+   "body": "head_assembly",
+   "mass_g": {
+    "low": 50,
+    "nominal": 80,
+    "high": 130
+   },
+   "pos_base_m": [
+    -0.114,
+    0.0001,
+    0.2048
+   ],
+   "size_base_m": [
+    0.045,
+    0.068,
+    0.068
+   ],
+   "source": {
+    "kind": "guess",
+    "note": "照片估的 USB 喇叭（head_shell §4：猜 80 g，50～130）；直徑約 65～70、高 40～45 mm。**位置沒量**：假設貼在頭殼後面（新頭殼也把喇叭放頭後下方）"
+   }
+  },
+  {
+   "id": "head_glue_wiring",
+   "label": "頭上的膠、膠帶、線材與 USB 頭",
+   "action": "add",
+   "body": "head_assembly",
+   "mass_g": {
+    "low": 5,
+    "nominal": 15,
+    "high": 30
+   },
+   "pos_base_m": [
+    -0.019,
+    0.0001,
+    0.2248
+   ],
+   "size_base_m": [
+    0.15,
+    0.15,
+    0.04
+   ],
+   "source": {
+    "kind": "guess",
+    "note": "粗估；麥克風、喇叭的 USB 線與眼睛的排線在頭上那一段"
+   }
+  }
+ ],
+ "generated_by": "nous_duck/sim/mass_budget/make_p3_budgets.py"
+}
