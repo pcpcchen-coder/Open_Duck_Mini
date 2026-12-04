@@ -64,13 +64,14 @@ class PresenceState:
 
 
 def head_target(p: PresenceState, now: float, *, amplitude: float = 1.0, motion: bool = True, speaking_bob: bool = True,
-                look_up: float = 0.0) -> dict[str, float]:
+                look_up: float = 0.0, neck: float = 0.0) -> dict[str, float]:
     """這個 presence 狀態在此刻的頭部目標（rad；head_pitch 正值＝抬頭、head_yaw 正值＝往左）。
 
     `amplitude`（0～1，只能調小）、`motion`、`speaking_bob` 來自鴨子設定（ADR-0019）；關掉的部分頭回正。
     對話進行中會加上 `face_yaw`（喚醒當下的聲源方位；仲裁器照樣夾限與限速），
     以及 `look_up`（設定頁「講話時抬頭的角度」：鴨子在地上、人站著時，對話中把頭抬高一點；不跟著幅度縮小，
     頭部小動作關掉時也照樣抬）。
+    `neck`：接手中脖子的基準角度（設定頁「對話時脖子的角度」，ADR-0014 補充 §H）；各狀態都用，不跟著幅度縮小。
     """
     t = max(0.0, now - p.since)
     out = dict(ZERO)
@@ -82,9 +83,11 @@ def head_target(p: PresenceState, now: float, *, amplitude: float = 1.0, motion:
         if not speaking_bob:
             out["head_yaw"] = face
             out["head_pitch"] = lift
+            out["neck_pitch"] = neck
             return out
     elif not motion:
         out["head_pitch"] = lift
+        out["neck_pitch"] = neck
         return out
     if s == "wake":
         out["head_pitch"] = 0.10  # 抬頭
@@ -104,4 +107,5 @@ def head_target(p: PresenceState, now: float, *, amplitude: float = 1.0, motion:
     out = {n: v * scale for n, v in out.items()}
     out["head_yaw"] += face
     out["head_pitch"] += lift
+    out["neck_pitch"] += neck
     return out

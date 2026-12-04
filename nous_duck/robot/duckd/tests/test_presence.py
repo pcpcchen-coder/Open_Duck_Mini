@@ -43,7 +43,9 @@ def test_presence_poses(h):
     assert h.body.head["head_pitch"] == pytest.approx(-0.25, abs=0.01) and h.body.head["head_roll"] == pytest.approx(0, abs=0.01)
     h.cmd("presence", {"state": "idle"})
     h.run(1.5)
-    assert all(abs(v) < 0.01 for v in h.body.head.values())
+    # idle：回到接手中的基準姿勢（脖子用「對話時脖子的角度」，ADR-0014 補充 §H），其他軸回 0
+    assert h.body.head["neck_pitch"] == pytest.approx(h.core.talk_neck, abs=0.01)
+    assert all(abs(v) < 0.01 for n, v in h.body.head.items() if n != "neck_pitch")
 
 
 def test_error_shakes_once_then_rests(h):
