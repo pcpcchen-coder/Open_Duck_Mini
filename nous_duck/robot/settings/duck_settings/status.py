@@ -256,7 +256,7 @@ def effects(view: View, directory: Path, services: dict[str, dict]) -> dict[str,
         why_idle = (rep.get("inactive") or {}).get(s.key) if isinstance(rep.get("inactive"), dict) else None
         if running == view.values[s.key] and why_idle:
             # 值讀到了，但現在不會有效果（例如頭部沒有出力）：不寫「已生效」，照實說原因
-            out[s.key] = {"state": "inactive", "label": f"已讀到，但現在不會動：{why_idle}"[:200], "running": running}
+            out[s.key] = {"state": "inactive", "label": f"已讀到，但現在沒有效果：{why_idle}"[:200], "running": running}
         elif running == view.values[s.key]:
             out[s.key] = {"state": "applied", "label": "已生效", "running": running}
         elif s.apply == "restart":

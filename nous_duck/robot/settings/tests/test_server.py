@@ -173,7 +173,7 @@ def test_effects_follow_what_services_report(served, store):
 
 
 def test_inactive_reason_replaces_applied(served, store):
-    """duckd 回報「讀到了但現在不會動」（例如頭沒有出力）：不顯示「已生效」，照實顯示原因。"""
+    """duckd 回報「讀到了但現在沒有效果」（例如頭沒有出力）：不顯示「已生效」，照實顯示原因。"""
     c, _ = served(services={"duckd": "active"})
     by = lambda: {s["key"]: s["effect"] for s in c.call("/api/state")[1]["settings"]}  # noqa: E731
     w = Watcher(store.directory, "duckd")

@@ -33,3 +33,5 @@
 {"protocol_version":"0.1","type":"hello","sent_at_ms":1796500000000,"role":"duck","software":"duckd 0.1.0","duck_id":"duck1","mock":true,"capabilities":{"eyes":{"status":"mock"}},"gestures":[],"expressions":["happy","sad","sorry","surprised"],"sounds":[],"speech_emotions":["happy","sad","sorry","surprised"]}
 {"protocol_version":"0.1","type":"command","sent_at_ms":1796500001000,"request_id":"req_00000201","action":"express","ttl_ms":3000,"params":{"expression":"sorry","until":"speech_end","duration_s":2.4}}
 {"protocol_version":"0.1","type":"command","sent_at_ms":1796500002000,"request_id":"req_00000202","action":"express","ttl_ms":3000,"params":{"expression":"happy","until":"speech_end"}}
+{"protocol_version":"0.1","type":"hello","sent_at_ms":1796600000000,"role":"duck","software":"duckd 0.1.0","duck_id":"duck1","mock":true,"capabilities":{"head":{"status":"mock"}},"gestures":[],"expressions":[],"sounds":[],"wake_silence_s":25}
+{"protocol_version":"0.1","type":"hello","sent_at_ms":1796600000001,"role":"nous","software":"duck-link-hub 0.1.0","mock":true,"wake_silence_s":25}
