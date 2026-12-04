@@ -25,6 +25,7 @@
     python -m duckd.ctl walk-pause                    # 停下、暫停
     python -m duckd.ctl walk-stop                     # 結束走路 → duckd 收回匯流排、重新接手
     python -m duckd.ctl walk-status
+    python -m duckd.ctl walk-recover                  # 交接停在 failed 時（人處理過之後）：收回匯流排、重新接手
 """
 from __future__ import annotations
 
@@ -42,7 +43,7 @@ def main() -> int:
         "cmd",
         choices=["status", "engage", "release", "estop", "clear-estop", "reset-fallen", "engage-legs", "posture", "posture-stop",
                  "look", "eyes-reinit", "rest",
-                 "walk-start", "walk-cmd", "walk-resume", "walk-pause", "walk-stop", "walk-status", "walk-hold", "walk-release"],
+                 "walk-start", "walk-cmd", "walk-resume", "walk-pause", "walk-stop", "walk-status", "walk-hold", "walk-release", "walk-recover"],
     )
     p.add_argument("target", nargs="?", choices=["crouch", "stand"], help="posture 的目標")
     p.add_argument("--duration", type=float, default=None, help="posture 走完整條路徑的秒數（3～10）")

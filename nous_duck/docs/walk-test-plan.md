@@ -32,6 +32,16 @@
 
 這次試走**頭固定在 0**（ADR-0022 §2.6），步態 host 的速度上限是前進 ±0.15、側移 0、轉向 ±0.6（ADR-0022 §2.4），兩種頭都用同一組。實際舵機多強沒校正過，所以新頭殼要更保守：每一步都先用比較短的時間。
 
+**前進 0.15 高於 ADR-0009 §2.7 的室內上限 0.10，是把安全上限往上調，使用者還沒有明確同意**（整合線在問）。在他回答之前，下面每一個用到 0.15 的步驟，都要他在現場**當下同意**才送；他不同意就停在 §4a（站立），不走。
+
+### 0.2 走路中沒有舵機電壓與溫度監看
+
+步態 host 握著匯流排時，duckd 讀不到舵機；**步態 host 目前也沒有讀電壓與溫度**（ADR-0009 §2.6「暫停時讀」是規劃中，還沒實作）。所以：
+
+- 走路中能讀的只有 Pi 自己的：`vcgencmd get_throttled`、`vcgencmd measure_temp`（任何時候都能讀，A 線每一筆指令之間讀一次）。
+- 舵機的電壓與溫度：**靠分段來讀**。每一段（§3 架高、§4a、§4b、§5 每走約 1 m）結束都 `walk-stop`，讓 duckd 收回匯流排，再用 `duckd-ctl status` 讀 `battery.voltage_v`、`temperature_c.servo_max`；沒問題才 `walk-start` 下一段。一段最多 30 秒。
+- 下面表格裡「電壓、溫度」的條件，都是在**段與段之間**判斷。
+
 ## 1. 誰按停、怎麼停
 
 指令來源：使用者 2026-12-04 決定用**操作頁「按住才走、放開就停」的按鈕**（ADR-0022 §2.4）。頁面是 E 線做；duckd 的本機介面（`walk-hold`／`walk-release`）已經準備好。**頁面做好之前**，用 `duckd-ctl walk-cmd`（A 線在對話裡下，每一筆最多 3 秒，不續就停）。手把不做。
@@ -128,9 +138,16 @@ ssh duck-pi4 '~/duck/duckd/duckd-ctl walk-start --suspended'
 | 足底開關 | 懸空時兩腳一直是「沒踩下」（`gait.feet` 兩個 false，`gait.touchdowns` 不增加） | 空中讀到「踩下」（接線或開關問題） |
 | 主迴圈 | `gait.polls` 一直增加；上游印的「Policy control budget exceeded」很少 | 一直超時 |
 | 頭 | 全程在 0 附近（ADR-0022 §2.6） | 頭亂動 |
-| 電壓、溫度、Pi | 暫停時讀電壓 ≥ 6.6 V；舵機 < 50°C；`get_throttled` 還是 `0x0` | < 6.5 V〔模擬建議〕、≥ 55°C、throttled 不是 0 |
+| 電壓、溫度、Pi | 段與段之間（`walk-stop` 後 duckd 讀）：電壓 ≥ 6.6 V、舵機 < 50°C；每一筆之間：`get_throttled` 還是 `0x0` | < 6.5 V〔模擬建議〕、≥ 55°C、throttled 不是 0 |
 
 **失敗時怎麼收**：`walk-stop`，或步態 host 當掉時由 duckd 自己收回（ADR-0022 §2.5）。收回後鴨子在支架上、腿出力，用舵機控制台放鬆腿（要先扶好）。
+
+**交接停在 `failed`（`walk-status.state`）時**：duckd 沒辦法自己收回（例如序列埠一直沒空出來），這時**扭力可能還開著、沒人監看**。
+
+1. 先扶住鴨子。
+2. `walk-status` 看原因、`journalctl -u duckd -n 50` 看經過。
+3. `duckd-ctl walk-recover`：步態 host 還在跑就先送 SIGTERM（幾秒後再下一次）；序列埠空出來後，duckd 收回並重新接手頭與腿，回到 `idle`。
+4. 還是不行：`fuser /dev/ttyACM0` 找出占著的程式、停掉它，再 `walk-recover`；最後手段是扶著鴨子關舵機電源。
 
 ## 4. 著地、扶著：站立與原地轉（第 6 項前半）
 

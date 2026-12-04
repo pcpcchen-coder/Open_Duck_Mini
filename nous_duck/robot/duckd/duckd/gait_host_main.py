@@ -28,7 +28,7 @@ from .fall import FallDetector
 from .limits import Limits
 
 log = logging.getLogger("duckd.gait_host")
-FINISH_TIMEOUT_S = 3.0
+FINISH_TIMEOUT_S = 3.0  # 收到 finish 之後最多等這麼久停下；到時間不論如何都結束主迴圈（扭力保持）
 FEET_DEBOUNCE_S = 0.04  # 足底開關要連續這麼久才算改變（C 線：模擬落地會彈，40 ms 去彈跳後的數字才對得上）
 
 
@@ -66,7 +66,7 @@ class FeetCounter:
                 self.both_off_since = now
             self.both_off_max = max(self.both_off_max, now - self.both_off_since)
         else:
-            self.both_off_since = None  # 收到 finish 之後最多等這麼久停下；到時間不論如何都結束主迴圈（扭力保持）
+            self.both_off_since = None
 
 
 class StopGait(KeyboardInterrupt):
@@ -84,6 +84,8 @@ def gait_limits() -> Limits:
     - 租約 0.5 s。
     - 速度上限：前進 ±0.15、側移 0（第一次不側移）、轉向 ±0.6。C 線 2026-12-04 模擬：現在的頭前進門檻 0.12，
       室內上限 0.10 會讓鴨子起不了步；轉向 1.0 是新頭殼不穩的主因（walk-weekend-sim-2026-12-04.md §1、§6）。"""
+    # **前進 0.15 高於 ADR-0009 §2.7 的室內上限 0.10，是把安全上限往上調：使用者還沒有明確同意**（整合線 2026-12-04 在問）。
+    # 同意之前，流程文件裡用到 0.15 的每一步都要使用者在現場當下同意（docs/walk-test-plan.md）。
     return Limits(lease_s=gait_link.LEASE_S, vel_indoor=(0.15, 0.0, 0.6))
 
 

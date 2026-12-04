@@ -241,3 +241,33 @@ def test_source_priority_and_preemption():
     assert not r.w.forward_walk(0.15, 0, 0, 1000, t + 0.3, source="mission")["ok"]  # 任務不能搶回
     assert r.w.forward_walk(0.15, 0, 0, 1000, t + 1.5, source="mission")["ok"]  # 操作頁 1 s 沒送：讓出
     assert not r.w.forward_walk(0.1, 0, 0, 1000, t, source="nope")["ok"]
+
+
+def test_failed_can_be_recovered_without_restarting_duckd():
+    r = Rig()
+    r.to_walking()
+    r.port[0] = False
+    r.proc.code = 0
+    r.run(4.0)
+    assert r.w.state == "failed" and r.core.bus_lent["kind"] == "gait"
+    assert not r.w.start(r.h.t)["ok"]  # 借出中：不能直接再開始
+    res = r.w.recover(r.h.t)
+    assert not res["ok"] and "占用" in res["error"]
+    r.port[0] = True
+    res = handle(r.core, None, {"cmd": "walk-recover"}, now=r.h.t)
+    assert res["ok"] and r.w.state == "idle" and r.core.bus_lent is None and r.core.engaged
+
+
+def test_recover_terminates_a_still_running_host_first():
+    r = Rig()
+    r.to_walking()
+    r.w._enter("failed", r.h.t, None, "test")
+    res = r.w.recover(r.h.t)
+    assert not res["ok"] and r.proc.terminated
+
+
+def test_source_is_decided_by_the_entry_not_the_request():
+    r = Rig()
+    r.to_walking()
+    handle(r.core, None, {"cmd": "walk-hold", "vx": 0.15, "source": "mission"}, now=r.h.t)
+    assert r.w.owner == "operator_page"
