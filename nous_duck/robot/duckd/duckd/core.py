@@ -39,6 +39,9 @@ DEDUPE_SIZE = 256
 RELEASE_TIMEOUT_S = 8.0
 #: 「對話時讓頭出力」（ADR-0014 補充 §A）：對話結束（presence 回到 idle 等）多久後放開頭部。
 AUTO_RELEASE_IDLE_S = 120.0
+#: 設定頁「沒有對話多久後頭放到休息姿勢」（分鐘，總時間）：前 AUTO_RELEASE_IDLE_S 秒是「出力中、等下一句」，
+#: 其餘是「停放」（扭力保持、duckd 監看）。總時間比 AUTO_RELEASE_IDLE_S 短時，到時間就放開，停放後下一圈就放到休息姿勢。
+REST_AFTER_MIN_RANGE = (1.0, 60.0)
 #: 自動接手失敗（匯流排被占、緊急停止、低電壓…）後，多久才再試。
 AUTO_RETRY_S = 30.0
 
@@ -74,6 +77,12 @@ LOOK_HOLD_S = 3.0
 #: 放開後保持扭力的「停放」（ADR-0014 §G）：duckd 繼續讀頭部 4 顆的電壓與溫度；沒有對話這麼久就放到休息姿勢、關扭力
 PARK_IDLE_S = 600.0
 REST_SPEED = math.radians(15.0)  # 放到休息姿勢的速度（比一般的 30°/s 慢）
+TALK_NECK_DEFAULT_DEG = -16.0  # 坐下3 的脖子（2026-12-04 使用者選的參考姿勢）
+RISE_SPEED = math.radians(15.0)  # 叫醒時從休息姿勢抬到對話姿勢的速度（和放下去一樣慢；ADR-0014 補充 §H）
+RISE_MIN = math.radians(3.0)  # 離對話姿勢不到這麼多就不另外抬
+RISE_TOL = math.radians(6.0)  # 回讀和目標差這麼多以內算抬到了
+RISE_EXTRA_S = 3.0  # 最多等「距離／速度＋這麼多秒」；到時沒抬到就放棄：放回休息姿勢、關扭力
+RISE_RETRY_S = 120.0  # 抬不起來之後，這麼久之內不再自動接手（不在對話中一直抬、一直失敗）
 REST_TIMEOUT_S = 10.0  # 放到休息姿勢最多等這麼久（systemd 的 TimeoutStopSec 是 15 s）
 MISSION_ACTIONS = ("where", "places", "go_to", "find_person", "return_home", "follow_me", "wait_here")
 
@@ -136,6 +145,10 @@ class Duckd:
         self.presence_amplitude = 1.0
         #: 講話時抬頭的角度（rad；設定頁 head.talk_pitch_deg）：對話中頭部俯仰往上加這麼多
         self.talk_pitch = 0.0
+        #: 對話時脖子的角度（rad；設定頁 head.talk_neck_pitch_deg，ADR-0014 補充 §H）
+        self.talk_neck = math.radians(TALK_NECK_DEFAULT_DEG)
+        self._rise: dict | None = None  # 叫醒後正在抬到對話姿勢：{goal, until, t0}
+        self.rise_last: dict | None = None  # 最近一次抬起的結果（duckd-ctl status）
         self.expression_map = dict(EXPRESSION)
         self.tracking = "none"
         self.tracking_paused = False
@@ -157,6 +170,8 @@ class Duckd:
         #: 休息姿勢（rad；--rest-pose 可以改）。預設是 2026-11-29 實機找的（limits.REST_POSE_DEFAULT）；None＝退回接手時的位置
         self.rest_pose: dict[str, float] | None = dict(REST_POSE_DEFAULT) if not body.mock else None
         self.park_idle_s = PARK_IDLE_S
+        #: 對話結束多久後放開（停放）；和 park_idle_s 加起來就是設定頁的總時間（head.rest_after_min）
+        self.auto_release_idle_s = AUTO_RELEASE_IDLE_S
         self.parked_since: float | None = None
         #: 保持扭力時誰在監看（status 的 hold_watch）：
         #: active＝duckd 在控制、parked＝放開控制但匯流排開著、繼續讀電壓溫度、resting＝正在放到休息姿勢、relaxed＝已關扭力
@@ -884,6 +899,8 @@ class Duckd:
             self._end_tracking()
             self.presence_motion = False
             self._clear_hold("release")
+            if self._rise is not None:
+                self._end_rise(now, None, "release")
             if self.parked:  # 停放中：暫時接回控制，才能慢慢放下
                 self.parked_since = None
                 self.arbiter.enable_head(self.reading.head or self.body.read(now).head or {}, window=False)
@@ -1004,6 +1021,14 @@ class Duckd:
                 self.rest_pose = {"neck_pitch": min(max(math.radians(neck), rng["neck_pitch"][0]), rng["neck_pitch"][1]),
                                   "head_pitch": min(max(math.radians(head), rng["head_pitch"][0]), rng["head_pitch"][1]),
                                   "head_yaw": 0.0, "head_roll": 0.0}
+            ra = values.get("head.rest_after_min")
+            if isinstance(ra, (int, float)) and not isinstance(ra, bool) and math.isfinite(ra):
+                total = min(max(float(ra), REST_AFTER_MIN_RANGE[0]), REST_AFTER_MIN_RANGE[1]) * 60.0
+                self.auto_release_idle_s = min(AUTO_RELEASE_IDLE_S, total)
+                self.park_idle_s = total - self.auto_release_idle_s
+            tn = values.get("head.talk_neck_pitch_deg")
+            if isinstance(tn, (int, float)) and not isinstance(tn, bool) and math.isfinite(tn):
+                self.talk_neck = math.radians(min(max(float(tn), -18.0), 40.0))
             tp = values.get("head.talk_pitch_deg")
             if isinstance(tp, (int, float)) and not isinstance(tp, bool) and math.isfinite(tp):
                 self.talk_pitch = math.radians(min(max(float(tp), 0.0), 30.0))
@@ -1053,6 +1078,8 @@ class Duckd:
         out.update({
             "head.presence_amplitude": self.presence_amplitude,
             "head.talk_pitch_deg": round(math.degrees(self.talk_pitch), 1),
+            "head.talk_neck_pitch_deg": round(math.degrees(self.talk_neck), 1),
+            "head.rest_after_min": round((self.auto_release_idle_s + self.park_idle_s) / 60.0, 2),
             "hearing.deadzone_deg": round(math.degrees(cfg.deadzone), 6),
             "hearing.settle_s": cfg.settle_s,
             "hearing.recenter_s": cfg.recenter_s,
@@ -1091,6 +1118,55 @@ class Duckd:
             for key in self.eyes.REFRESH_KEYS:
                 out[key] = f"實體眼睛螢幕沒有在用（{self.eyes.panel_kind}），重新初始化不會做"
         return out
+
+    def _talk_pose(self) -> dict[str, float]:
+        return {"neck_pitch": self.talk_neck, "head_pitch": self.talk_pitch}
+
+    def _begin_rise(self, now: float) -> None:
+        """叫醒時頭在低處（例如休息姿勢）：各軸同步慢慢抬到對話姿勢，接手視窗改以對話姿勢為中心（ADR-0014 補充 §H）。
+        停放的位置也改成對話姿勢，對話結束後停在這裡，閒置久了才放到休息姿勢。"""
+        a = self.arbiter
+        goal = {n: min(max(v, a.limits.head_range[n][0]), a.limits.head_range[n][1]) for n, v in self._talk_pose().items()}
+        start = {n: a.head_cmd[n] for n in goal}
+        far = max(abs(goal[n] - start[n]) for n in goal)
+        if far < RISE_MIN or not a.rise_goal(goal, RISE_SPEED):
+            return
+        if self._home is not None:
+            self._home.update(goal)
+        self._rise = {"goal": goal, "t0": now, "until": now + far / min(RISE_SPEED, a.limits.head_max_speed) + RISE_EXTRA_S,
+                      "from": start}
+        log.info("叫醒後抬到對話姿勢：脖子 %.0f° → %.0f°、頭 %.0f° → %.0f°",
+                 math.degrees(start["neck_pitch"]), math.degrees(goal["neck_pitch"]),
+                 math.degrees(start["head_pitch"]), math.degrees(goal["head_pitch"]))
+
+    def _rise_step(self, now: float, r: BodyReading) -> None:
+        a, rise = self.arbiter, self._rise
+        if a.head_source != "local":  # look 等更高優先的指令接手了：不再等
+            self._end_rise(now, None, "superseded")
+            return
+        goal = rise["goal"]
+        near = r.head is not None and all(abs(r.head[n] - goal[n]) <= RISE_TOL for n in goal)
+        if a.head_settled() and near:
+            self._end_rise(now, True, "")
+        elif now >= rise["until"]:
+            # 抬不到（新頭殼重、電壓掉）：不一直頂著（脖子低於一般範圍時，仲裁器只准往上，在原地接手也會一直頂），
+            # 放回休息姿勢、關扭力；一段時間內不再自動接手
+            self._end_rise(now, False, "timeout")
+            self._auto_next_try = now + RISE_RETRY_S
+            self.auto_engage.update(state="blocked", reason=f"叫醒後抬不到對話姿勢，{int(RISE_RETRY_S)} 秒內不再自動出力")
+            self.auto_engage["failures"] += 1
+            self.begin_release(now, relax=True, why="rise timeout")
+
+    def _end_rise(self, now: float, reached: bool | None, why: str) -> None:
+        rise, self._rise = self._rise, None
+        head = self.reading.head or {}
+        self.rise_last = {"at": round(now, 2), "reached": reached, "reason": why, "seconds": round(now - rise["t0"], 2),
+                          "goal_deg": {n: round(math.degrees(v), 1) for n, v in rise["goal"].items()},
+                          "actual_deg": {n: round(math.degrees(head[n]), 1) for n in rise["goal"] if n in head}}
+        if reached is False:
+            log.warning("叫醒後沒抬到對話姿勢（%s）：停在 %s，放回休息姿勢、關扭力", why, self.rise_last["actual_deg"])
+        else:
+            log.info("叫醒後抬到對話姿勢：%s", "到位" if reached else why)
 
     def _auto_engage_step(self, now: float, r: BodyReading) -> None:
         """「對話時讓頭出力」：對話開始（presence 進入 wake／listening／thinking／speaking）時接手頭部，
@@ -1138,6 +1214,7 @@ class Duckd:
             st["engages"] += 1
             st.update(state="engaged", reason="")
             log.info("對話時讓頭出力：已接手頭部（presence=%s）", self.presence.state)
+            self._begin_rise(now)
             return
         if not self._auto_engaged:
             st.update(state="manual", reason="")
@@ -1150,16 +1227,17 @@ class Duckd:
             return
         if active:
             self._auto_idle_since = None
-            st.update(state="engaged", reason="")
+            if self._releasing_until is None:  # 正在放（例如抬不起來、放回休息姿勢）時保留 blocked 的原因
+                st.update(state="engaged", reason="")
             return
         if self._auto_idle_since is None:
             self._auto_idle_since = now
-        if (now - self._auto_idle_since >= AUTO_RELEASE_IDLE_S and self._releasing_until is None
+        if (now - self._auto_idle_since >= self.auto_release_idle_s and self._releasing_until is None
                 and not r.legs_engaged):  # 腿接手中（--legs）不自動放：那是有人在旁邊的試跑
             self.begin_release(now)
             st["releases"] += 1
             st.update(state="releasing", reason="idle")
-            log.info("對話時讓頭出力：對話結束 %d 秒，放開頭部", AUTO_RELEASE_IDLE_S)
+            log.info("對話時讓頭出力：對話結束 %d 秒，放開頭部", self.auto_release_idle_s)
 
     # ================================================================ 每圈
     def _cancel_gesture(self, reason: str) -> None:
@@ -1392,7 +1470,7 @@ class Duckd:
             self._state_dirty = True
         elif what == "recenter":
             self._event("tracking_lost", reason="quiet", data={"target": "sound", "recentered": True})
-        return {"head_yaw": yaw, "head_pitch": 0.0, "head_roll": 0.0, "neck_pitch": 0.0}
+        return {"head_yaw": yaw, "head_pitch": self.talk_pitch, "head_roll": 0.0, "neck_pitch": self.talk_neck}
 
     def _follow_voice(self, now: float) -> None:
         """對話中轉向說話的人（ADR-0014 補充 §E）：更新 presence 的 `face_yaw`，頭部小動作照樣疊在上面。
@@ -1524,6 +1602,8 @@ class Duckd:
                     if done or now >= self._releasing_until or a.estop_reason:
                         self._release_reached = bool(done)
                         self._finish_release(now)
+                elif self._rise is not None:
+                    self._rise_step(now, r)
                 elif self.player.active:
                     targets, finished = self.player.sample(now)
                     full = {n: targets.get(n, 0.0) for n in HEAD_JOINTS}
@@ -1548,7 +1628,7 @@ class Duckd:
                     self._follow_voice(now)
                     a.stream_head(head_target(
                         self.presence, now, amplitude=self.presence_amplitude,
-                        motion=self.features["presence_head_motion"], speaking_bob=self.features["speaking_bob"], look_up=self.talk_pitch,
+                        motion=self.features["presence_head_motion"], speaking_bob=self.features["speaking_bob"], look_up=self.talk_pitch, neck=self.talk_neck,
                     ), now)
 
             self._try_step(now)

@@ -179,7 +179,7 @@ def main() -> int:
     p.add_argument("--serial", default="/dev/ttyACM0")
     p.add_argument("--rest-pose", default=None,
                    help="休息姿勢（度）：neck_pitch,head_pitch,head_yaw,head_roll。放鬆前先慢慢放到這裡；沒給就用接手時的位置")
-    p.add_argument("--park-idle-s", type=float, default=None, help="放開後保持扭力（停放）最多多久沒對話就放到休息姿勢、關扭力（預設 600）")
+    p.add_argument("--park-idle-s", type=float, default=None, help="放開後保持扭力（停放）最多多久沒對話就放到休息姿勢、關扭力（預設 600；設定頁的 head.rest_after_min 套用時會蓋過）")
     p.add_argument(
         "--release-torque", choices=["hold", "restore"], default="hold",
         help="放開頭部時的扭力：hold（預設）＝保持出力停在接手位置，頭不會垂下；restore＝恢復接手前的狀態（接手前沒出力就會垂下）。"
