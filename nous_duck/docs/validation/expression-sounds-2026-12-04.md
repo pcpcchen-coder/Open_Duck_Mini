@@ -31,8 +31,8 @@ python -m duck_audio.sfx_synth --audition /tmp/duck_sfx.wav && afplay /tmp/duck_
 | 模組 | 指令 | 結果 |
 |---|---|---|
 | `robot/audio`（numpy 2.5.3、websockets 17.4） | `python -m pytest tests -q` | 186 passed、4 skipped（沒有 aplay、sherpa-onnx） |
-| `robot/duckd`（numpy 1.26.4） | `python -m pytest tests -q` | 400 passed、3 skipped |
-| `robot/settings`（numpy 1.26.4） | `python -m pytest tests -q` | 231 passed |
+| `robot/duckd`（numpy 1.26.4） | `python -m pytest tests -q` | 407 passed、3 skipped（併入 v2 #148、#149 後） |
+| `robot/settings`（numpy 1.26.4） | `python -m pytest tests -q` | 265 passed（併入 v2 #151 後） |
 | `robot/eyes`（numpy 2.5.3；沒改，確認沒壞） | `python -m pytest tests -q` | 198 passed |
 
 新增的測試：
@@ -74,10 +74,11 @@ python -m duck_audio.sfx_synth --audition /tmp/duck_sfx.wav && afplay /tmp/duck_
 
 ## 7. 結果
 
-無頭瀏覽器（Mac，Playwright 1.63.0 Chromium，2026-12-04）：**193 項 ✓、0 項 ✗**，結束碼 0。新增的 4 項：
+無頭瀏覽器（Mac，Playwright 1.63.0 Chromium，2026-12-04）：**208 項 ✓、0 項 ✗**，結束碼 0（併入 v2 #151 後重跑；併入前是 193 項）。新增的 5 項：
 
 - ✓ 表情音效：有音效的表情有兩顆試聽按鈕、沒有音效的沒有
 - ✓ 表情音效：說明寫出總開關現在關著、對話中不播
+- ✓ 表情音效：「用鴨子喇叭播」旁寫明不看開關、夜間也會播、本機靜音擋得住；狀態類寫明鴨子不會自己叫
 - ✓ 表情音效：設定頁給得出 wav 讓瀏覽器試聽
 - ✓ 表情音效：沒有語音服務時「用鴨子喇叭播」照實說沒播
 
