@@ -10,6 +10,7 @@
 //      要先建好 assembly_viewer/dist/duck_console.html（npm run build:console）
 //   4. 第二個設定頁＋假的 duckd 本機控制介面（`tests/fake_duckd_moves.py`，mock），測「語音動作」區與試播：
 //      真的 duckd 還沒有試播與回報上限（A 線批次二），所以照 A 線定的格式用假的
+//      走路控制（按住才走、放開就停）也用這個假 duckd：真的步態 host 要上游 runtime，開發機與 CI 跑不了（ADR-0022 §4）
 // 驗證層級：無頭瀏覽器＋模擬服務。不是實機。
 const path = require("node:path");
 const fs = require("node:fs");
@@ -93,7 +94,7 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
 
   // ---------------------------------------------------------------- 桌面
   const page = await open({ width: 1280, height: 900 });
-  ok("八個分區加系統狀態都在", (await page.locator("nav a").allInnerTexts()).join("|") === "功能開關|語音與聲音|聽聲轉頭門檻|舵機|頭部動作|眼睛|隱私|機體量測值|語音動作|系統狀態|舵機控制台");
+  ok("走路、八個分區加系統狀態都在", (await page.locator("nav a").allInnerTexts()).join("|") === "走路|功能開關|語音與聲音|聽聲轉頭門檻|舵機|頭部動作|眼睛|隱私|機體量測值|語音動作|系統狀態|舵機控制台");
   // 2026-12-04 使用者回報寬螢幕上分區按鈕被截斷（最後一顆「舵機控制台」只露出一半）：桌面寬度要全部看得到、沒有被藏起來的
   for (const w of [1280, 1920]) {
     await page.setViewportSize({ width: w, height: 900 });
@@ -526,6 +527,119 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   await mphone.screenshot({ path: path.join(outDir, "moves-phone-edit.png") });
   await mphone.close();
   await mp.close();
+
+  // ---------------------------------------------------------------- 走路（按住才走、放開就停；ADR-0022 §2.4）：第二個設定頁＋假 duckd（mock，不是步態 host）
+  setMode("ok");
+  const wp = await browser.newPage({ viewport: { width: 1280, height: 900 }, locale: "zh-TW", hasTouch: true });
+  wp.on("pageerror", (e) => consoleErrors.push(String(e)));
+  const wreq = [];
+  wp.on("request", (r) => { const u = r.url(); if (/\/api\/walk_(hold|release)$/.test(u)) wreq.push({ kind: u.endsWith("hold") ? "hold" : "release", t: Date.now(), body: r.postData() }); });
+  await wp.goto(base2 + "/");
+  await wp.waitForSelector("#sec-walk [data-walk=forward]");
+  const W = (id) => wp.locator(`[data-walk="${id}"]`);
+  const wstate = async () => (await api2("/api/walk_status"));
+  ok("走路：分區排在最前面、分區列第一個是「走路」", (await wp.locator("nav a").first().innerText()) === "走路");
+  ok("走路：只有前進、左轉、右轉三顆（沒有後退、沒有側移）", (await wp.locator("[data-walk]").count()) === 3
+    && JSON.stringify(await wp.locator("[data-walk]").evaluateAll((els) => els.map((e) => e.dataset.walk))) === '["left","forward","right"]');
+  ok("走路：沒有在走時按鈕鎖住，寫出原因", await until(async () => await W("forward").isDisabled() && /按鈕鎖住：不在走路狀態/.test(await wp.locator("#walk-lock").innerText()), 5000));
+  ok("走路：頂端的「暫停走路」看得到（沒在走時不能按）", await wp.locator("#walk-pause-top").isVisible() && await wp.locator("#walk-pause-top").isDisabled());
+  ok("走路：寫明區網內任何人都按得到", /同一個 Wi-Fi 裡的任何人都按得到/.test(await wp.locator("#sec-walk").innerText()));
+  let dialogText = "";
+  wp.once("dialog", (d) => { dialogText = d.message(); d.accept(); });
+  await wp.click("#walk-start-suspended");
+  ok("走路：開始前跳確認，寫明人要在旁邊、腿會軟 1 秒（kp 降到 2）、著地要扶著", /人要在鴨子旁邊/.test(dialogText) && /1 秒腿會變軟/.test(dialogText) && /kp 降到 2/.test(dialogText) && /扶著/.test(dialogText), dialogText);
+  ok("走路：交接完成後是暫停中，按鈕還是鎖住（要先繼續踏步）", await until(async () => /暫停中/.test(await wp.locator("#walk-chip").innerText()) && await W("forward").isDisabled()
+    && /先按「繼續踏步」/.test(await wp.locator("#walk-lock").innerText()), 8000));
+  await wp.screenshot({ path: path.join(outDir, "walk-desktop-paused.png") });
+  await wp.click("#walk-resume");
+  ok("走路：繼續踏步之後按鈕解鎖", await until(async () => !(await W("forward").isDisabled()), 5000));
+  const pe = (sel, type, id) => wp.evaluate(([sel, type, id]) => {
+    const el = sel === "body" ? document.body : sel === "doc" ? document : document.querySelector(sel);
+    el.dispatchEvent(new PointerEvent(type, { pointerId: id, bubbles: type !== "pointerleave", cancelable: true, isPrimary: id === 1, pointerType: "touch" }));
+  }, [sel, type, id]);
+  const holdsSince = (t) => wreq.filter((r) => r.kind === "hold" && r.t > t).length;
+  async function pressAndEnd(label, end) {
+    const t0 = Date.now();
+    await pe('[data-walk="forward"]', "pointerdown", 1);
+    await sleep(450);
+    const during = holdsSince(t0);
+    const holding = await W("forward").evaluate((e) => e.classList.contains("holding"));
+    await end();
+    const tEnd = Date.now();
+    const released = await until(() => wreq.some((r) => r.kind === "release" && r.t >= tEnd - 50), 2000);
+    await sleep(500);
+    const after = wreq.filter((r) => r.kind === "hold" && r.t > tEnd + 150).length;  // 已經送出的那一筆可能剛好在路上
+    ok(`走路：按住時每 0.1 s 續送（${label}）`, during >= 3 && holding, { during, holding });
+    ok(`走路：${label} → 送 walk_release、之後不再送`, released && after === 0, { released, after });
+  }
+  await pressAndEnd("放開（pointerup）", () => pe("doc", "pointerup", 1));
+  await pressAndEnd("pointercancel", () => pe("doc", "pointercancel", 1));
+  await pressAndEnd("手指滑出按鈕（pointerleave）", () => pe('[data-walk="forward"]', "pointerleave", 1));
+  await pressAndEnd("視窗 blur", () => wp.evaluate(() => window.dispatchEvent(new Event("blur"))));
+  await pressAndEnd("頁面變 hidden", () => wp.evaluate(() => { Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true }); document.dispatchEvent(new Event("visibilitychange")); }));
+  await wp.evaluate(() => { Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true }); });
+  await pressAndEnd("另一根手指碰到別處", () => pe("body", "pointerdown", 2));
+  ok("走路：多點觸控停下後寫出原因", /另一根手指碰到畫面/.test(await wp.locator("#walk-err").innerText()));
+  // 送失敗或逾時：前端停止送，不自動重試
+  setMode("walk_slow");
+  let t0 = Date.now();
+  await pe('[data-walk="left"]', "pointerdown", 1);
+  ok("走路：一筆逾時就停止送、顯示原因（不重試）", await until(async () => /已停止送：送失敗：超過 400 ms 沒有回應/.test(await wp.locator("#walk-err").innerText()), 4000), await wp.locator("#walk-err").innerText());
+  await sleep(600);
+  ok("走路：逾時之後只送過那一筆、也送了 walk_release", holdsSince(t0) === 1 && wreq.some((r) => r.kind === "release" && r.t > t0), holdsSince(t0));
+  await pe("doc", "pointerup", 1);
+  setMode("walk_owner");
+  await sleep(1200);  // 假 duckd 一次只處理一個連線：等 walk_slow 那一筆睡完
+  t0 = Date.now();
+  await pe('[data-walk="right"]', "pointerdown", 1);
+  ok("走路：被別的來源占著 → 停止送，顯示誰在控制", await until(async () => /local_cli 正在控制/.test(await wp.locator("#walk-err").innerText()) && /本機指令/.test(await wp.locator("#walk-err").innerText()), 4000), await wp.locator("#walk-err").innerText());
+  await sleep(400);
+  ok("走路：被拒絕之後沒有再送", holdsSince(t0) === 1, holdsSince(t0));
+  await pe("doc", "pointerup", 1);
+  setMode("ok");
+  const wtext = await wp.locator("#sec-walk").innerText();
+  ok("走路：顯示傾角、足底開關、跌倒、緊急停止、傾角停下、腿部目標異常、被拒絕的原因、誰在控制",
+    ["相對站立的傾角", "足底開關", "跌倒", "緊急停止", "傾角停下", "腿部目標異常", "被拒絕", "現在誰在控制"].every((w) => wtext.includes(w)), wtext.slice(0, 400));
+  await pe('[data-walk="forward"]', "pointerdown", 1);
+  ok("走路：按住時顯示控制者是操作頁、速度 0.15", await until(async () => /操作頁（按住才走）/.test(await wp.locator("#walk-owner").innerText()) && /0\.15, 0\.00, 0\.00/.test(await wp.locator("#walk-gait").innerText()), 3000));
+  await wp.locator("#sec-walk").screenshot({ path: path.join(outDir, "walk-desktop-holding.png") });
+  await pe("doc", "pointerup", 1);
+  ok("走路：鍵盤不會走（Enter／空白鍵不送 walk_hold）", await (async () => { const t = Date.now(); await W("forward").focus(); await wp.keyboard.press("Enter"); await wp.keyboard.down(" "); await sleep(400); await wp.keyboard.up(" "); return holdsSince(t) === 0; })());
+  await wp.click("#walk-pause-top");
+  ok("走路：頂端的「暫停走路」→ 步態暫停、按鈕鎖住", await until(async () => (await wstate()).gait.paused === true && await W("forward").isDisabled(), 4000));
+  await wp.click("#walk-resume");
+  await until(async () => !(await W("forward").isDisabled()), 4000);
+  await wp.click("#estop-all");
+  ok("走路：頂端的緊急停止送到走路中的 duckd，按鈕鎖住並寫出原因", await until(async () => !!(await wstate()).gait.estop && /緊急停止鎖定中/.test(await wp.locator("#walk-lock").innerText()), 4000));
+  wp.once("dialog", (d) => d.accept());
+  await wp.click("#walk-stop");
+  ok("走路：結束走路 → 交還 duckd（idle）", await until(async () => (await wstate()).state === "idle", 5000));
+  ok("走路：每一次按都記進變更紀錄（看得懂的話）", await until(async () => { await wp.evaluate(() => load(true)); const s = await wp.locator("#sec-system").innerText(); return /結束走路：duckd 收到/.test(s) && /按住「前進」：開始/.test(s) && /放開「前進」：已送停止・按了/.test(s); }, 5000));
+  await wp.close();
+  // 手機寬度（375）：捲到最下面，暫停與緊急停止還在畫面裡
+  const wph = await browser.newPage({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: "zh-TW" });
+  await wph.goto(base2 + "/");
+  await wph.waitForSelector("#sec-walk [data-walk=forward]");
+  wph.once("dialog", (d) => d.accept());
+  await wph.locator("#walk-start-ground").tap();
+  await until(async () => /暫停中/.test(await wph.locator("#walk-chip").innerText()), 8000);
+  await wph.locator("#walk-resume").tap();
+  await until(async () => !(await wph.locator('[data-walk="forward"]').isDisabled()), 4000);
+  ok("手機 375：提示訊息不攔下手指（蓋在按鈕上時照樣按得到）", await wph.evaluate(() => getComputedStyle(document.getElementById("toast")).pointerEvents === "none"));
+  await sleep(3600);  // 等提示收起來再截圖
+  await wph.screenshot({ path: path.join(outDir, "walk-phone-top.png") });
+  const inView = async (sel) => { const b = await wph.locator(sel).boundingBox(); return !!b && b.y >= 0 && b.y + b.height <= 812 && b.x >= 0 && b.x + b.width <= 375; };
+  ok("手機 375：走路分區沒有水平捲動、按鈕夠大（≥ 80 px 高）", await wph.evaluate(() => document.documentElement.scrollWidth <= 376
+    && [...document.querySelectorAll("[data-walk]")].every((e) => e.getBoundingClientRect().height >= 80)));
+  ok("手機 375：最上面「暫停走路」「緊急停止」都在畫面裡", await inView("#walk-pause-top") && await inView("#estop-all"));
+  await wph.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await sleep(300);
+  ok("手機 375：捲到最下面，「暫停走路」「緊急停止」還在畫面裡（不用捲回去）", await inView("#walk-pause-top") && await inView("#estop-all") && !(await wph.locator("#walk-pause-top").isDisabled()));
+  await wph.screenshot({ path: path.join(outDir, "walk-phone-bottom.png") });
+  await wph.locator("#walk-pause-top").tap();
+  ok("手機 375：點頂端的暫停 → 步態暫停", await until(async () => (await wstate()).gait.paused === true, 4000));
+  await fetch(base2 + "/api/walk_stop", { method: "POST", headers: { "Content-Type": "application/json", "X-Duck-Settings": "1" }, body: "{}" });
+  await wph.close();
 
   // ---------------------------------------------------------------- 舵機控制台整合（真的 servo_console＋模擬匯流排；duckd 是模擬身體）
   ok("控制台服務起來了（模擬匯流排）", await until(async () => (await fetch(`http://127.0.0.1:${consolePort}/healthz`)).ok, 15000), fs.readFileSync(path.join(work, "console.log"), "utf8").slice(-400));

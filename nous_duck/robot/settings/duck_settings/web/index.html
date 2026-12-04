@@ -75,6 +75,7 @@ summary { cursor: pointer; color: var(--muted); font-size: 14px; padding: 6px 0;
 .savebar > div { max-width: 880px; margin: 0 auto; display: flex; align-items: center; gap: 10px; justify-content: space-between; flex-wrap: wrap; }
 .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: 96px; z-index: 7; background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-size: 14px; max-width: min(92vw, 560px); display: none; }
 .toast.on { display: block; }
+.toast { pointer-events: none; }  /* 走路時提示常蓋在按鈕上：不能攔下手指 */
 .toast.bad { background: var(--bad); color: #fff; }
 .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
 .expr { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px; text-align: center; }
@@ -133,12 +134,28 @@ input[type=text] { font: inherit; color: var(--ink); background: var(--bg); bord
 .thumb.small { width: 44px; }
 .chip.voiced { color: var(--accent); border: 1px solid currentColor; background: transparent; }
 @media (max-width: 480px) { .exrow .vrow > label.f { flex: 1 1 100%; } .thumb.small { width: 36px; } }
+/* 走路（ADR-0022 §2.4：操作頁按住才走、放開就停） */
+.top button.walkpause { min-height: 38px; padding: 6px 12px; font-weight: 800; background: #f0a53a; color: #1b1400; border-color: transparent; }
+.top button.walkpause:disabled { opacity: .45; }
+.top button.walkpause + button.estop { margin-left: 0; }
+.top .walkpause { margin-left: auto; }
+.walkpad { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+.walkpad button { min-height: 84px; font-size: 18px; font-weight: 800; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.walkpad button.holding { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+.walkpad button.locked { border-style: dashed; }
+.walkrow { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.gait { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px 12px; margin-top: 10px; font-size: 14px; }
+.gait .k { color: var(--muted); font-size: 12.5px; }
+.gait .v { font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.gait .v.bad { color: var(--bad); }
+.lockwhy { margin-top: 8px; font-size: 14px; color: var(--warn); font-weight: 600; }
 @media (max-width: 480px) { body { font-size: 15.5px; } .card { padding: 12px; } input[type=number] { width: 108px; } }
 </style>
 </head>
 <body>
 <header>
   <div class="top"><h1>鴨子設定</h1><span class="sub" id="conn">連線中…</span><span id="headchip"></span>
+    <button class="walkpause" id="walk-pause-top" hidden title="走路中：速度歸零、暫停（扭力保持，站著）。之後要按「繼續踏步」才會再走">暫停走路</button>
     <button class="estop" id="estop-all" title="控制台連著匯流排就叫它關全部扭力；duckd 一定叫（頭部放鬆、鎖定）">緊急停止</button></div>
   <nav id="nav" aria-label="分區"></nav>
 </header>
@@ -397,8 +414,9 @@ function sysBody() {
         c.event ? eventText(c) : Object.entries(c.changes || {}).map(([k, v]) => changeText(k, v)).join("；"))))))));
   return frag;
 }
-function eventText(c) {  // 試播紀錄：誰（來源 IP）在什麼時候讓頭動了
+function eventText(c) {  // 試播與走路紀錄：誰（來源 IP）在什麼時候讓頭或腿動了
   const tg = c.target || {};
+  if (c.event && c.event.startsWith("walk_")) return walkEventText(c, tg);
   const what = c.event === "try_move_stop" ? "按了停止試播" : c.event === "rest_head" ? "按了放到休息姿勢" : "試播" + (tg.draft ? "還沒存的版本" + (tg.id ? "（" + tg.id + "）" : "") : "「" + (tg.id || "?") + "」");
   const res = { started: "頭開始動" + (c.engaged_temporarily ? "（duckd 暫時接手）" : "") + (c.clamped ? "，有被夾到" : ""), stopped: "已停止",
     relaxed: "頭放到休息姿勢、放鬆了", noop: "頭本來就沒有由 duckd 出力，沒有動作",
@@ -437,11 +455,12 @@ function render() {
   const main = $("main"); main.textContent = "";
   (state.alerts || []).forEach((a) => main.append(h("div", { class: "banner bad", role: "alert" }, h("div", { class: "label" }, a.label), a.text)));
   if (stale) main.append(h("div", { class: "banner warn" }, "設定被別的地方改過了（另一支手機，或本機指令）。你還沒儲存的修改是照舊的值做的。 ", h("button", { class: "small", onclick: () => { dirty = {}; errors = {}; stale = false; render(); refreshSavebar(); } }, "放棄我的修改並重新載入")));
+  main.append(walkEl());
   state.sections.forEach((sec) => main.append(sectionEl(sec)));
   main.append(movesEl());
   main.append(systemEl());
   const nav = $("nav"); nav.textContent = "";
-  state.sections.concat([{ id: "moves", label: "語音動作" }, { id: "system", label: "系統狀態" }, { id: "console", label: "舵機控制台" }]).forEach((s) => nav.append(h("a", { href: "#sec-" + s.id, "data-sec": s.id, onclick: (ev) => { ev.preventDefault(); if (s.id === "console") { setConsoleMode(true); return; } setConsoleMode(false); document.getElementById("sec-" + s.id).scrollIntoView(); } }, s.label)));
+  [{ id: "walk", label: "走路" }].concat(state.sections, [{ id: "moves", label: "語音動作" }, { id: "system", label: "系統狀態" }, { id: "console", label: "舵機控制台" }]).forEach((s) => nav.append(h("a", { href: "#sec-" + s.id, "data-sec": s.id, onclick: (ev) => { ev.preventDefault(); if (s.id === "console") { setConsoleMode(true); return; } setConsoleMode(false); document.getElementById("sec-" + s.id).scrollIntoView(); } }, s.label)));
   window.scrollTo(0, y);
 }
 function mergeState(next) {
@@ -950,6 +969,204 @@ async function pollTry(key) {
 async function stopTry() {
   try { await api("/api/try_move_stop", {}); } catch (e) { toast("沒有停：" + (e.error || "原因不明"), true); }
 }
+// ---------------------------------------------------------------- 走路（ADR-0022 §2.4：按住才走、放開就停）
+// 按住時每 0.1 s 送一次 walk_hold，duckd 每筆只管 0.3 s。任何一筆失敗或逾時就停止送（不重試）；伺服器也不續送。
+// 放開（pointerup）、手指滑出按鈕（pointerleave）、pointercancel、失去捕捉、視窗 blur、頁面隱藏、另一根手指碰到畫面：都送 walk_release。
+// 鍵盤不能走（沒有綁按鍵，也就不會有自動重複）。
+let walk = null, walkEl_ = null, hold = null, walkBusy = false, walkErr = "", pressN = 0;
+const WALK_STATE = { idle: "沒有在走（duckd 握著匯流排）", preparing: "準備中：頭回正", launching: "啟動步態程式中（腿會軟約 1 秒）",
+  walking: "步態程式握著匯流排", finishing: "結束中：停下、等兩腳著地", reclaiming: "收回中：duckd 重新接手", failed: "交接失敗", unknown: "不知道" };
+const HOLD_TIMEOUT_MS = 400;
+async function apiT(path, body, ms, keepalive) {  // 有逾時的 POST；逾時就當失敗
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ms);
+  const headers = { "Accept": "application/json", "Content-Type": "application/json", "X-Duck-Settings": "1" };
+  if (token) headers["X-Duck-Token"] = token;
+  try {
+    const res = await fetch(path, { method: "POST", headers, body: JSON.stringify(body), cache: "no-store", signal: ctl.signal, keepalive: !!keepalive });
+    let data = null; try { data = await res.json(); } catch (e) { /* 不是 JSON */ }
+    if (!res.ok || !data || !data.ok) throw (data || { error: "伺服器回應 " + res.status });
+    return data;
+  } catch (e) {
+    if (e && e.name === "AbortError") throw { error: "超過 " + ms + " ms 沒有回應" };
+    if (e instanceof Error) throw { error: "連不上鴨子（" + e.message + "）" };
+    throw e;
+  } finally { clearTimeout(t); }
+}
+function gaitBlock(g) {  // 鎖住按鈕的原因（null＝可以按）
+  if (!walk || !walk.supported) return walk ? walk.why : "還沒讀到 duckd 的走路狀態";
+  if (walk.state !== "walking") return "不在走路狀態（" + (WALK_STATE[walk.state] || walk.state) + "）";
+  if (!g) return "還沒收到步態程式的狀態";
+  if (g.estop) return "緊急停止鎖定中：" + g.estop;
+  if (g.fallen) return "跌倒了";
+  if (g.leg_target_fault) return g.leg_target_fault;
+  if (g.tilt_stop) return "傾角超過 15°，步態程式已停下";
+  if (g.lease_ok === false) return "步態程式和 duckd 斷線（租約）";
+  if (g.paused) return "暫停中：先按「繼續踏步」";
+  return null;
+}
+function walkCanMove() { return walk && !walkBusy && gaitBlock(walk.gait) === null; }
+const yesno = (v) => (v ? "是" : "否");
+function gaitView(g) {
+  const items = [];
+  const add = (k, v, bad) => items.push(h("div", {}, h("div", { class: "k" }, k), h("div", { class: "v" + (bad ? " bad" : "") }, v)));
+  if (!g) return h("div", { class: "desc" }, "還沒有步態程式的狀態（不在走路，或步態程式還沒啟動）。");
+  add("相對站立的傾角", g.rel_tilt_deg == null ? "—" : Number(g.rel_tilt_deg).toFixed(1) + "°（15° 持續 0.2 s 會停）", !!g.tilt_stop);
+  const ft = (x) => (x == null ? "—" : x ? "著地" : "離地");
+  add("足底開關", g.feet ? "左 " + ft(g.feet[0]) + "・右 " + ft(g.feet[1]) : "沒有讀值");
+  add("暫停", yesno(g.paused)); add("跌倒", yesno(g.fallen), !!g.fallen); add("緊急停止", g.estop ? "是：" + g.estop : "否", !!g.estop);
+  add("傾角停下", yesno(g.tilt_stop), !!g.tilt_stop); add("腿部目標異常", g.leg_target_fault || "否", !!g.leg_target_fault);
+  add("速度（vx, vy, yaw）", g.velocity ? g.velocity.map((v) => Number(v).toFixed(2)).join(", ") : "—");
+  add("被拒絕", (g.rejected || 0) + " 次" + (g.last_reject ? "：" + g.last_reject : ""), !!g.last_reject);
+  if (g.touchdowns) add("落地次數", "左 " + g.touchdowns[0] + "・右 " + g.touchdowns[1]);
+  return h("div", { class: "gait", id: "walk-gait" }, items);
+}
+function ownerText() {
+  if (!walk || !walk.supported) return "—";
+  const L = walk.owner_labels || {};
+  return walk.owner ? (L[walk.owner] || walk.owner) : "沒有人（1 秒內沒有指令）";
+}
+function walkEl() {  // 骨架只建一次：按住中重畫按鈕會讓手指的事件斷掉
+  if (walkEl_) { updateWalk(); return walkEl_; }
+  const pad = h("div", { class: "walkpad", id: "walk-pad" });
+  const btns = walk && walk.buttons ? walk.buttons : [{ id: "left", label: "左轉" }, { id: "forward", label: "前進" }, { id: "right", label: "右轉" }];
+  ["left", "forward", "right"].map((id) => btns.find((b) => b.id === id)).filter(Boolean).forEach((b) => {
+    const el = h("button", { type: "button", "data-walk": b.id, disabled: true }, b.label);
+    el.addEventListener("pointerdown", (ev) => startHold(b.id, el, ev));
+    el.addEventListener("pointerleave", (ev) => { if (hold && ev.pointerId === hold.pointer) stopHold("手指滑出按鈕"); });
+    el.addEventListener("contextmenu", (ev) => ev.preventDefault());
+    pad.append(el);
+  });
+  walkEl_ = h("section", { id: "sec-walk" },
+    h("div", { class: "sec-head" }, h("h2", {}, "走路（按住才走、放開就停）")),
+    h("div", { class: "sec-desc" }, "第一次試走用。按住按鈕時鴨子才走，放開、手指滑出按鈕、切到別的 App、網路斷了，都會在 0.3 秒內停。頂端的「暫停走路」和「緊急停止」一直看得到。速度：前進 0.15 m/s、轉向 0.6 rad/s；沒有後退、沒有側移。"),
+    h("div", { class: "banner warn" }, "這一頁在家裡區網內沒有密碼：同一個 Wi-Fi 裡的任何人都按得到走路按鈕。每一次按都記在「系統狀態」的變更紀錄（時間、來源 IP）。"),
+    h("div", { class: "card", id: "walk-card" },
+      h("div", { class: "row" }, h("div", {}, h("div", { class: "label" }, "現在"), h("div", { class: "desc", id: "walk-now" })),
+        h("span", { class: "chip status", id: "walk-chip" })),
+      h("div", { class: "desc", id: "walk-owner" }),
+      h("div", { class: "walkrow", id: "walk-actions" }),
+      pad,
+      h("div", { class: "lockwhy", id: "walk-lock", role: "status" }),
+      h("div", { class: "err", id: "walk-err", role: "alert" }),
+      h("details", { open: true }, h("summary", {}, "步態狀態"), h("div", { id: "walk-gait-wrap" })),
+      h("details", {}, h("summary", {}, "交接紀錄"), h("ul", { class: "plain", id: "walk-events" }))));
+  updateWalk();
+  return walkEl_;
+}
+function actBtn(label, fn, opt) { return h("button", { type: "button", class: (opt && opt.cls) || "", id: opt && opt.id, disabled: walkBusy || (opt && opt.disabled), onclick: fn }, label); }
+function updateWalk() {
+  const top = $("walk-pause-top");
+  const sup = !!(walk && walk.supported), st = sup ? walk.state : null, g = sup ? walk.gait : null;
+  if (top) {
+    top.hidden = !sup;
+    top.disabled = !(st === "walking" || st === "preparing");
+    top.textContent = st === "preparing" ? "取消走路" : "暫停走路";
+  }
+  if (!walkEl_) return;
+  const q = (id) => walkEl_.querySelector("#" + id);  // 分區可能還沒放進頁面（render 先建再放）
+  const chip = q("walk-chip"), now = q("walk-now");
+  chip.textContent = !walk ? "讀取中" : !sup ? "不能走" : st === "walking" ? (g && !g.paused ? ((g.velocity || []).some((v) => Math.abs(v) > 1e-3) ? "走動中" : "可以走（按住按鈕）") : "暫停中") : (WALK_STATE[st] ? st : "不知道");
+  chip.className = "chip status " + (!sup ? "off" : st === "failed" ? "bad" : st === "walking" ? (g && !g.paused ? "warn" : "ok") : st === "idle" ? "off" : "warn");
+  now.textContent = !walk ? "正在問 duckd…" : !sup ? walk.why : (WALK_STATE[st] || st) + (walk.reason && st !== "walking" ? "（" + walk.reason + "）" : "") + (st !== "idle" ? "・" + (walk.suspended ? "架高（腳不著地）" : "著地") : "");
+  q("walk-owner").textContent = "現在誰在控制：" + ownerText() + (sup && (walk.preempted || []).length ? "・最近被搶占：" + walk.preempted.map((p) => p.from + " ← " + p.by).join("、") : "");
+  const acts = q("walk-actions");
+  // 動作按鈕只在狀態變了才重建：每 0.4 s 重建會吃掉正在按的那一下（按下和放開落在不同的按鈕上就不算 click）
+  const sig = JSON.stringify([sup, st, g ? !!g.paused : null, walkBusy, sup && walk.result ? walk.result.error : null]);
+  if (acts.dataset.sig !== sig) { acts.dataset.sig = sig; acts.textContent = ""; buildActions(acts, sup, st, g); }
+  const why = gaitBlock(g);
+  walkEl_.querySelectorAll("[data-walk]").forEach((b) => { b.disabled = why !== null && !(hold && hold.dir === b.dataset.walk); b.classList.toggle("locked", why !== null); b.classList.toggle("holding", !!(hold && hold.dir === b.dataset.walk)); });
+  q("walk-lock").textContent = why === null ? "" : "按鈕鎖住：" + why;
+  q("walk-err").textContent = walkErr;
+  const gw = q("walk-gait-wrap"); gw.textContent = ""; gw.append(gaitView(g));
+  const ev = q("walk-events"); ev.textContent = "";
+  ((sup && walk.events) || []).slice().reverse().forEach((e) => ev.append(h("li", {}, e.kind + "：" + e.detail)));
+  if (hold && why !== null) stopHold("按鈕鎖住了（" + why + "）", true);
+}
+function buildActions(acts, sup, st, g) {
+  if (sup && (st === "idle" || st === "failed")) {
+    acts.append(actBtn("開始（架高，腳不著地）", () => walkStart(true), { id: "walk-start-suspended" }), actBtn("開始（著地）", () => walkStart(false), { id: "walk-start-ground", cls: "primary" }));
+  }
+  if (sup && st === "walking") {
+    acts.append(g && g.paused ? actBtn("繼續踏步", walkResume, { id: "walk-resume", cls: "primary" }) : actBtn("暫停", walkPause, { id: "walk-pause" }));
+    acts.append(actBtn("結束走路（交還 duckd）", walkStop, { id: "walk-stop" }));
+  }
+  if (sup && st === "preparing") acts.append(actBtn("取消", walkStop, { id: "walk-stop" }));
+  if (sup && st === "failed" && walk.result) acts.append(h("div", { class: "banner bad", style: "flex: 1 1 100%" }, (walk.result.error || "交接失敗") + (walk.result.torque ? "。" + walk.result.torque : "")));
+}
+async function walkPoll() {
+  try { walk = await api("/api/walk_status"); } catch (e) { walk = { supported: false, why: e.error || "讀不到走路狀態" }; }
+  updateWalk();
+  const busy = walk && walk.supported && walk.state !== "idle";
+  clearTimeout(walkPoll.t); walkPoll.t = setTimeout(walkPoll, document.hidden ? 3000 : busy || hold ? 400 : 2000);
+}
+function startHold(dir, el, ev) {
+  ev.preventDefault();
+  if (hold) { stopHold("另一根手指碰到按鈕", true); return; }
+  if (!walkCanMove()) return;
+  try { el.releasePointerCapture(ev.pointerId); } catch (e) { /* 沒有捕捉 */ }  // 觸控預設會捕捉：放掉，手指滑出才收得到 pointerleave
+  pressN += 1;
+  hold = { dir, pointer: ev.pointerId, press: "p" + Date.now().toString(36) + "-" + pressN, n: 0, timer: null };
+  walkErr = ""; updateWalk();
+  sendHold();
+}
+async function sendHold() {
+  const hd = hold;
+  if (!hd) return;
+  const t0 = performance.now();
+  try { await apiT("/api/walk_hold", { dir: hd.dir, press: hd.press }, HOLD_TIMEOUT_MS); hd.n += 1; }
+  catch (e) { if (hold === hd) stopHold("送失敗：" + (e.error || "原因不明") + (e.owner ? "（現在控制的是 " + ((walk && walk.owner_labels || {})[e.owner] || e.owner) + "）" : ""), true); return; }
+  if (hold !== hd) return;  // 送的途中已經放開
+  hd.timer = setTimeout(sendHold, Math.max(0, 100 - (performance.now() - t0)));
+}
+function stopHold(why, failed) {
+  const hd = hold;
+  if (!hd) return;
+  hold = null; clearTimeout(hd.timer);
+  if (failed) walkErr = "已停止送：" + why + "。要再走請放開、重按。";
+  apiT("/api/walk_release", { press: hd.press, why: String(why).slice(0, 40) }, 1500, true).catch((e) => { walkErr = "放開沒有送到：" + (e.error || "原因不明") + "（duckd 每筆只管 0.3 秒，沒有續送就會自己停）"; updateWalk(); });
+  updateWalk();
+  clearTimeout(walkPoll.t); walkPoll.t = setTimeout(walkPoll, 150);
+}
+// 放開：不論在哪裡放開；另一根手指碰到畫面任何地方也停（多點觸控不能讓指令卡住）
+document.addEventListener("pointerup", (ev) => { if (hold && ev.pointerId === hold.pointer) stopHold("放開"); }, true);
+document.addEventListener("pointercancel", (ev) => { if (hold && ev.pointerId === hold.pointer) stopHold("觸控被取消（pointercancel）"); }, true);
+document.addEventListener("pointerdown", (ev) => { if (hold && ev.pointerId !== hold.pointer) stopHold("另一根手指碰到畫面", true); }, true);
+window.addEventListener("blur", () => stopHold("視窗失去焦點"));
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") stopHold("頁面被切到背景"); });
+window.addEventListener("pagehide", () => stopHold("離開頁面"));
+async function walkDo(path, body, okText) {
+  walkBusy = true; walkErr = ""; updateWalk();
+  try { await api(path, body); if (okText) toast(okText); }
+  catch (e) { walkErr = e.error || "原因不明"; toast(walkErr, true); }
+  finally { walkBusy = false; await walkPoll(); }
+}
+function walkStart(suspended) {
+  const msg = "開始走路交接（" + (suspended ? "架高，腳不著地" : "著地") + "）\n\n"
+    + "・人要在鴨子旁邊，一手扶著、一手拿手機。\n"
+    + "・啟動的大約 1 秒腿會變軟（上游把 kp 降到 2），頭會被拉回正中。" + (suspended ? "" : "著地時這一下要扶著，不然會塌下去。") + "\n"
+    + "・開始後步態是暫停的，要按「繼續踏步」，再按住按鈕才會走。\n"
+    + "・停：放開按鈕；頂端的「暫停走路」或「緊急停止」。\n\n"
+    + "這一頁在區網內沒有密碼，同一個 Wi-Fi 的人都按得到。要開始嗎？";
+  if (!confirm(msg)) return;
+  walkDo("/api/walk_start", { suspended, confirmed: true }, "已請 duckd 開始走路交接");
+}
+function walkResume() { walkDo("/api/walk_resume", {}, "已繼續踏步：按住按鈕才會走"); }
+function walkPause() { stopHold("按了暫停"); walkDo("/api/walk_pause", {}, "已暫停"); }
+function walkStop() {
+  stopHold("按了結束");
+  if (walk && walk.state === "walking" && !confirm("結束走路：停下、等兩腳著地，然後交還 duckd（扭力保持，鴨子站著）。要結束嗎？")) return;
+  walkDo("/api/walk_stop", {}, "已請 duckd 結束走路");
+}
+$("walk-pause-top").addEventListener("click", () => { if (walk && walk.state === "preparing") { stopHold("按了取消"); walkDo("/api/walk_stop", {}, "已取消"); } else walkPause(); });
+$("estop-all").addEventListener("click", () => stopHold("按了緊急停止"), true);
+function walkEventText(c, tg) {
+  const dir = { forward: "前進", left: "左轉", right: "右轉" }[tg.dir] || tg.dir;
+  const what = { walk_start: "開始走路" + (tg.suspended ? "（架高）" : "（著地）"), walk_resume: "繼續踏步", walk_pause: "暫停走路", walk_stop: "結束走路",
+    walk_hold: "按住「" + dir + "」", walk_release: "放開「" + dir + "」" }[c.event] || c.event;
+  const res = { started: "開始", ok: "duckd 收到", released: "已送停止", abandoned: "沒有收到放開", rejected: "被擋下，腿沒動", failed: "沒有做到", unavailable: "duckd 沒在跑，腿沒動" }[c.result] || c.result;
+  const extra = c.event === "walk_release" && c.held_s != null ? "・按了 " + c.held_s + " 秒、送了 " + c.holds + " 筆" : "";
+  return what + "：" + res + extra + (c.detail && c.result !== "started" && c.result !== "ok" ? "（" + c.detail + "）" : "");
+}
 // ---------------------------------------------------------------- 舵機控制台（同源 iframe，設定伺服器轉發到本機的 duck-console）
 function openConsole() {
   if ($("console-frame")) return;
@@ -992,6 +1209,7 @@ $("save").addEventListener("click", save);
 $("discard").addEventListener("click", () => { dirty = {}; errors = {}; stale = false; render(); refreshSavebar(); });
 window.addEventListener("beforeunload", (ev) => { if (Object.keys(dirty).length || Object.keys(moveDrafts).length) { ev.preventDefault(); ev.returnValue = ""; } });
 load(true).then(loadExpressions);
+walkPoll();
 setInterval(() => { if (!saving && !document.hidden) load(false); }, 3000);
 </script>
 </body>
