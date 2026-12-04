@@ -48,6 +48,7 @@ def harness(tmp_path, *, auto=None, opens=None, port_users=lambda: []):
     opens = opens or Opens()
     body = head_body(tmp_path, opens, port_users)
     h = make_harness(body=body, engage=False)
+    h.core.apply_settings({"head.talk_neck_pitch_deg": 0})  # 這裡測接手／放開；抬到對話姿勢另外測（§H，用 MockBody）
     if auto is not None:
         h.core.apply_settings({"features.head_auto_engage": auto})
     return h, body, opens
@@ -184,3 +185,80 @@ def test_status_has_diagnostics(tmp_path):
     assert st["presence_log"][-1]["state"] == "listening"
     assert st["auto_engage"]["state"] == "off"
     assert st["speech_level_seen"] == 0
+
+
+# ---------------------------------------------------------------- ADR-0014 補充 §H：叫醒後抬到對話姿勢
+# 用 MockBody（一階延遲追目標，**mock**）：模擬匯流排的控制器用真實時鐘限速，跟不上測試的模擬時間。
+import math  # noqa: E402
+
+from duckd.body import MockBody  # noqa: E402
+
+
+def _rest_harness(neck=-60.0, head=-44.0):
+    body = MockBody(start={"neck_pitch": math.radians(neck), "head_pitch": math.radians(head)})
+    h = make_harness(body=body, engage=False, limits=Limits(head_window=math.radians(35)))
+    h.core.apply_settings({"features.head_auto_engage": True, "head.talk_neck_pitch_deg": -16, "head.talk_pitch_deg": 10})
+    return h, body
+
+
+def test_wake_from_rest_rises_to_talk_pose():
+    h, body = _rest_harness()
+    h.cmd("presence", {"state": "wake"})
+    h.run(0.2)
+    assert h.core._rise is not None  # 開始抬
+    assert math.degrees(h.core._rise["from"]["neck_pitch"]) == pytest.approx(-60, abs=1.5)
+    h.run(8.0)
+    assert h.core._rise is None
+    assert h.core.rise_last["reached"] is True
+    assert math.degrees(body.head["neck_pitch"]) == pytest.approx(-16, abs=3)
+    # 頭是對話姿勢＋小動作，不再被「接手位置 ±35°」卡在 −9°
+    assert math.degrees(body.head["head_pitch"]) > 5
+    assert math.degrees(h.core._home["neck_pitch"]) == pytest.approx(-16, abs=0.5)  # 停放的位置也是對話姿勢
+
+
+def test_rise_is_slow_and_synced():
+    h, body = _rest_harness()
+    h.cmd("presence", {"state": "wake"})
+    h.run(0.02)
+    a = h.core.arbiter
+    assert h.core._rise is not None
+    d_neck = abs(a.head_goal["neck_pitch"] - a.head_cmd["neck_pitch"])
+    d_head = abs(a.head_goal["head_pitch"] - a.head_cmd["head_pitch"])
+    assert math.degrees(max(a.head_speed["neck_pitch"], a.head_speed["head_pitch"])) == pytest.approx(15, abs=0.01)
+    # 同步：兩軸同時到（速度和距離成比例）
+    assert a.head_speed["neck_pitch"] / a.head_speed["head_pitch"] == pytest.approx(d_neck / d_head, rel=0.02)
+
+
+def test_rise_gives_up_and_rests_when_servo_cannot_lift():
+    h, body = _rest_harness()
+    orig = body.step
+
+    def stuck(head, velocity, now, legs=None):  # mock：脖子抬不動（新頭殼重、電壓掉），停在 −50°
+        orig(head, velocity, now, legs)
+        body.head["neck_pitch"] = min(body.head["neck_pitch"], math.radians(-50))
+
+    body.step = stuck
+    h.cmd("presence", {"state": "wake"})
+    h.run(20.0)
+    assert h.core.rise_last["reached"] is False and h.core.rise_last["reason"] == "timeout"
+    assert body.relaxed is True and not h.core.engaged  # 放回休息姿勢、關扭力
+    assert h.core.auto_engage["state"] == "blocked"
+    h.cmd("presence", {"state": "listening"})
+    h.run(5.0)
+    assert not h.core.engaged  # RISE_RETRY_S 內不再自動接手
+
+
+def test_no_rise_when_already_near_talk_pose():
+    h, body = _rest_harness(neck=-15.0, head=9.0)
+    h.cmd("presence", {"state": "wake"})
+    h.run(0.5)
+    assert h.core.engaged and h.core._rise is None and h.core.rise_last is None
+
+
+def test_release_cancels_rise():
+    h, body = _rest_harness()
+    h.cmd("presence", {"state": "wake"})
+    h.run(0.5)
+    assert h.core._rise is not None
+    h.core.begin_release(h.t)
+    assert h.core._rise is None and h.core.rise_last["reason"] == "release"

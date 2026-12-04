@@ -85,6 +85,8 @@ def make_harness(*, limits: Limits | None = None, body=None, engage: bool = True
     arbiter = SafetyArbiter(limits, walk_supported=False, walk_unsupported_reason="feet switches not wired")
     core_kw.setdefault("allow_unverified_gestures", True)
     core = Duckd(PROTOCOL, body, arbiter, GestureLibrary(limits), **core_kw)
+    # 舊測試都假設接手中脖子的基準是 0；「對話時脖子的角度」（預設 −16°，ADR-0014 補充 §H）另外測
+    core.apply_settings({"head.talk_neck_pitch_deg": 0})
     h = Harness(core, body)
     if engage:
         core.engage(h.t)
