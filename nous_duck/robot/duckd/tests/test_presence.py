@@ -124,3 +124,37 @@ def test_face_yaw_is_kept_through_the_conversation_and_cleared_when_it_ends():
     assert pr.head_target(p, 2.1, speaking_bob=False)["head_yaw"] == pytest.approx(0.2)
     p.set("idle", None, 3.0)
     assert p.face_yaw == 0.0 and pr.head_target(p, 3.5) == pr.ZERO
+
+
+def test_look_up_lifts_head_in_conversation_only():
+    """設定頁「講話時抬頭的角度」：對話中（wake/listening/thinking/speaking）頭部俯仰加上 look_up，其他狀態不加。"""
+    lift = math.radians(10)
+    for state in pr.PRESENCE_STATES:
+        p = pr.PresenceState()
+        p.set(state, 0.0 if state == "speaking" else None, 0.0)
+        base = pr.head_target(p, 1.0)["head_pitch"]
+        up = pr.head_target(p, 1.0, look_up=lift)["head_pitch"]
+        want = lift if state in pr.CONVERSATION_STATES else 0.0
+        assert up - base == pytest.approx(want), state
+
+
+def test_look_up_not_scaled_and_kept_when_motion_off():
+    lift = math.radians(12)
+    p = pr.PresenceState()
+    p.set("listening", None, 0.0)
+    assert pr.head_target(p, 1.0, amplitude=0.0, look_up=lift)["head_pitch"] == pytest.approx(lift)
+    assert pr.head_target(p, 1.0, motion=False, look_up=lift)["head_pitch"] == pytest.approx(lift)
+    p.set("speaking", 1.0, 0.0)
+    assert pr.head_target(p, 0.5, speaking_bob=False, look_up=lift)["head_pitch"] == pytest.approx(lift)
+    assert pr.head_target(p, 1.0, look_up=-1.0)["head_pitch"] == pr.head_target(p, 1.0)["head_pitch"]  # 負值不往下壓
+
+
+def test_talk_pitch_setting_applies_and_clamps():
+    h = make_harness()
+    h.core.apply_settings({"head.talk_pitch_deg": 10})
+    assert h.core.talk_pitch == pytest.approx(math.radians(10))
+    assert h.core.settings_applied()["head.talk_pitch_deg"] == 10.0
+    h.core.apply_settings({"head.talk_pitch_deg": 99})
+    assert h.core.talk_pitch == pytest.approx(math.radians(30))
+    h.core.apply_settings({"head.talk_pitch_deg": True})
+    assert h.core.talk_pitch == pytest.approx(math.radians(30))

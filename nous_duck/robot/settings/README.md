@@ -28,7 +28,7 @@
 | 舵機控制台 | 原本 8080 的控制台，用同源 iframe 嵌在這一頁（設定服務只轉發）。「進入調校模式」時 duckd 先讓出匯流排、「結束調校」後還給它；頂端的「緊急停止」在任何分區都按得到 | 2026-12-03，只在模擬匯流排與模擬身體的 duckd 上驗證過，**沒有實機**（ADR-0019 §2.9） |
 | 系統狀態（唯讀） | **頭部狀態**（頁面頂端也有：出力中／停放／正在放到休息姿勢／休息／沒出力，照 duckd 回報的 `hold_watch`；停放與休息附原因與休息姿勢）、五個服務（duckd、duck-doa、duck-voice、duck-console、duck-settings）有沒有在跑、duckd 狀態、各服務回報的警告（例如麥克風沒有聲音）、Pi 溫度與負載、設定檔版本與問題、還原上一版、不在這一頁的東西、最近的變更 | 只讀，不啟動也不停止任何東西 |
 
-共 91 項，其中 79 項可以設定（有程式在讀：duckd 39、duck-doa 10、duck-voice 10、duck-console 20）、12 項顯示但停用（2026-12-01 數，`tests/test_schema.py` 會核對）。另外「語音動作」存在 `moves.json`，不算在這 91 項裡。
+共 92 項，其中 80 項可以設定（有程式在讀：duckd 40、duck-doa 10、duck-voice 10、duck-console 20）、12 項顯示但停用（2026-12-04 數，`tests/test_schema.py` 會核對）。另外「語音動作」存在 `moves.json`，不算在這 92 項裡。
 
 每一項的生效狀態照各服務的回報顯示：「已生效」、「已讀到，但現在不會動」（例如頭沒有出力，所以頭部小動作不會動；原因由服務回報）、「要重啟才生效」、「等服務套用」、「套用失敗：原因」、「沒在跑」、「還是舊版程式」。
 
@@ -49,7 +49,7 @@
 | 具名動作開關 | 沒有 | — | — | — | `features.gestures` |
 | 還沒實機驗證的動作要不要列出 | `--allow-unverified-gestures` | duckd | 要重啟 | 已實作 | 沒接（開發用，留在命令列） |
 | presence → 表情 | `duckd/presence.py` 的 `EXPRESSION` | duckd | 原本改程式；現在即時 | 已實作 | `eyes.presence.<狀態>` 8 項 |
-| presence → 頭部小動作的角度與節奏 | `duckd/presence.py` 的常數 | duckd | 原本改程式 | 已實作 | 開關兩個（`features.presence_head_motion`、`features.speaking_bob`）＋幅度倍率 `head.presence_amplitude`（0～1）；個別角度沒接 |
+| presence → 頭部小動作的角度與節奏 | `duckd/presence.py` 的常數 | duckd | 原本改程式 | 已實作 | 開關兩個（`features.presence_head_motion`、`features.speaking_bob`）＋幅度倍率 `head.presence_amplitude`（0～1）＋講話時抬頭的角度 `head.talk_pitch_deg`（0～30°，2026-12-04）；個別角度沒接 |
 | 動作庫的動作內容 | `duckd/library/*.json` | duckd | 重新部署 | 已實作 | 沒接（動作要過載入檢查，ADR-0015） |
 | 眼睛幀率 | `--eyes-fps`（服務預設 15） | duckd | 原本要重啟；現在即時 | 已實作 | `eyes.fps`（2～20，進階） |
 | 眼睛畫面亮度 | 沒有（全亮） | duckd | 即時 | 已實作（**軟體調暗**：BLK 在 GPIO 6，沒有硬體 PWM，背光一直全亮、不省電） | `eyes.brightness`（0.1～1） |
@@ -79,7 +79,7 @@
 
 | 檔案 | 內容 |
 |---|---|
-| `duck_settings/schema.py` | 91 項設定的定義、驗證、跨項目規則、禁止上頁面的 key |
+| `duck_settings/schema.py` | 92 項設定的定義、驗證、跨項目規則、禁止上頁面的 key |
 | `duck_settings/reader.py` | 讀檔（壞掉就退回預設並說明）、`Watcher`（檔案有變才重讀、回報實際套用的值）。只用標準函式庫 |
 | `duck_settings/store.py` | 唯一的寫入入口：驗證、整批不寫、只收緊規則、原子寫入、上一版、變更紀錄 |
 | `duck_settings/status.py` | 系統狀態（唯讀）、每一項「生效了沒」的判斷 |

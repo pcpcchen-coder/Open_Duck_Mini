@@ -330,6 +330,12 @@ def _build() -> tuple[Setting, ...]:
                         f"{zh}（{joint}）能轉到的範圍。舵機控制台與 duckd 的蹲低／起立都照這個夾限；上游的走路程式不讀這裡。"
                         "範圍一定要包含站姿，不然舵機控制台不採用這一軸（設定頁會說明）。最小要比最大小。改了要重啟舵機控制台（duck-console）。",
                         consumer=CONSOLE, apply="restart", min=lo, max=hi, step=0.1, unit="°", basis=_LEG_BASIS))
+    add(Setting("head.talk_pitch_deg", "head", "講話時抬頭的角度", "number", 0.0,
+                "對話中（被叫醒、在聽、在想、在說）把頭往上抬多少。鴨子在地上、人站著跟它講話時，抬一點才看得到人。"
+                "對話結束就回到原本的姿勢。實際能抬多高還受「舵機」區的頭上下上限限制（預設 +17.2°）。"
+                "走路時頭固定朝正前方（ADR-0022），不受這一項影響。",
+                consumer=DUCKD, min=0.0, max=30.0, step=1.0, unit="°",
+                basis="使用者 2026-12-04 要求：鴨子在地上走，講話時頭要抬高一點、角度要能在設定頁調"))
     add(Setting("head.presence_amplitude", "head", "對話小動作的幅度", "number", 1.0,
                 "對話時頭部小動作（歪頭、擺動、點頭）的幅度倍率。1＝設計值，只能調小。",
                 consumer=DUCKD, min=0.0, max=1.0, step=0.1, unit=" 倍"))
