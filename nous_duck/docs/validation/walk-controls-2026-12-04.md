@@ -41,9 +41,10 @@
 
 ![](img/walk-controls-2026-12-04/walk-phone-bottom.png)
 
-## 3. 和真的 duckd 的介面
+## 3. 和真的 duckd 的介面（A 線 PR #138，合併後）
 
-見 PR 說明。
+- 讀程式核對：`walk-status` 回 `walk_session.WalkSession.status()` 的欄位（`state`、`reason`、`since`、`suspended`、`fake`、`owner`、`preempted`、`pid`、`gait`、`bye`、`result`、`events`），`gait` 是步態 host 最後一則 `status`（`gait_host_main.GaitBridge.status`）。設定頁取用的欄位都在裡面（`walk.py` 的 `GAIT_KEYS`）。`walk-hold` 被搶占時回 `{ok: false, error, owner}`，頁面顯示 `owner`。頁面送的 `walk-hold`、`walk-release` 不帶 `source`，duckd 預設為 `operator_page`。
+- 實際跑：開發機上用真的 duckd（`--body mock --legs`）＋真的設定頁。duckd 在模擬身體時**不建立**走路交接（`__main__.py` 只在非 mock 時建 `WalkSession`），所以只驗證到「不能走」這條路：`walk_status` 回 `supported: false` 與 duckd 的原話「這個 duckd 沒有走路交接（要用 --legs 啟動；ADR-0022）」，`walk_hold`／`walk_start`／`walk_pause` 都照實拒絕，`walk_release` 回 `released: false`。可以走的那一條路只對假 duckd 測過。
 
 ## 4. 還沒驗證
 
