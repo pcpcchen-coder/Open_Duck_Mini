@@ -66,3 +66,14 @@ def test_events_are_reported_once():
     f.update(0.35, accel_pitch(50), (3, 0, 0))
     kinds = [k for k, _ in f.pop_events()]
     assert kinds == ["falling", "fallen"] and f.pop_events() == []
+
+
+def test_relative_tilt_against_baseline():
+    f = FallDetector()
+    f.set_baseline(accel_roll(5))
+    assert f.update(0.0, accel_roll(15)).rel_tilt_deg == pytest.approx(10, abs=0.1)
+    f.update(0.1, accel_roll(22))
+    s = f.update(0.35, accel_roll(22))
+    assert s.rel_over and not s.fallen
+    assert ("tilt_stop", {"rel_tilt_deg": s.rel_tilt_deg}) in f.pop_events()
+    assert not f.update(0.4, accel_roll(8)).rel_over

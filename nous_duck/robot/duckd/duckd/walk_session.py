@@ -29,6 +29,14 @@ LAUNCH_TIMEOUT_S = 25.0  # 上游 import＋start()（約 2～3 s）＋ONNX 載�
 FINISH_TIMEOUT_S = 6.0
 KILL_AFTER_S = 1.0
 PORT_FREE_TIMEOUT_S = 3.0
+#: 操作頁「按住才走」：頁面按住時每 0.1 s 送一次，每筆 ttl 固定 0.3 s（放開、頁面斷線、逾時都在 0.3 s 內停）
+HOLD_TTL_MS = 300
+#: 走路意圖的來源與優先順序（ADR-0022 §2.4）：數字大的可以搶占數字小的；同一個來源一直送就一直保有。
+#: 停止（任何來源）永遠接受；跌倒、低電壓、過熱、斷線、緊急停止在步態 host 的仲裁器裡，比所有來源都優先。
+#: mission、duck_link 是**規劃中**的來源（導航任務、Nous 直接送的 walk），現在沒有程式會用這兩個名字送。
+SOURCE_PRIORITY = {"operator_page": 30, "local_cli": 30, "mission": 20, "duck_link": 10}
+#: 一個來源最後一筆之後保有控制權多久；超過就讓別的來源接手
+OWNER_HOLD_S = 1.0
 
 
 def read_throttled() -> int | None:
@@ -71,6 +79,9 @@ class WalkSession:
         self.result: dict | None = None
         self.events: list[dict] = []
         self._lease_at = -math.inf
+        self.owner: str | None = None
+        self.owner_at = -math.inf
+        self.preempted: list[dict] = []  # 被搶占的紀錄（給之後的任務管理：任務被手動控制打斷後不自動繼續）
         self._killing_at: float | None = None
         self._deadline: float | None = None
 
@@ -92,16 +103,38 @@ class WalkSession:
             self._enter("preparing", now, PREPARE_TIMEOUT_S, "頭回正")
             return {"ok": True, "state": self.state, "suspended": suspended, "fake": fake}
 
-    def forward_walk(self, vx: float, vy: float, yaw: float, ttl_ms: int, now: float) -> dict:
-        """把一筆走路意圖轉給步態 host。來源（walk-cmd、之後的按鈕或 Nous）不管；夾限都在步態 host 的仲裁器。"""
+    def forward_walk(self, vx: float, vy: float, yaw: float, ttl_ms: int, now: float, source: str = "local_cli") -> dict:
+        """把一筆走路意圖轉給步態 host。夾限、加速度限制、ttl 都在步態 host 的仲裁器；這裡只決定「現在聽誰的」。"""
         if self.state != "walking":
             return {"ok": False, "error": f"不在走路狀態（{self.state}）"}
+        if source not in SOURCE_PRIORITY:
+            return {"ok": False, "error": f"不認得的指令來源 {source!r}"}
+        cur = self.owner if (self.owner is not None and now - self.owner_at < OWNER_HOLD_S) else None
+        if cur is not None and cur != source and SOURCE_PRIORITY[source] <= SOURCE_PRIORITY[cur]:
+            return {"ok": False, "error": f"{cur} 正在控制（{source} 的優先順序沒有比較高）", "owner": cur}
+        if cur is not None and cur != source:
+            self.preempted.append({"t": round(now, 2), "by": source, "from": cur})
+            self._event(now, "preempt", f"{source} 搶占 {cur}")
+        self.owner, self.owner_at = source, now
         try:
             msg = gait_link.validate({"kind": "walk", "vx": vx, "vy": vy, "yaw": yaw, "ttl_ms": int(ttl_ms)}, gait_link.TO_HOST)
         except gait_link.LinkError as exc:
             return {"ok": False, "error": str(exc)}
         sent = self.endpoint.send(msg)
         return {"ok": sent, **({} if sent else {"error": "送不到步態 host"})}
+
+    def hold(self, vx: float, vy: float, yaw: float, now: float, source: str = "operator_page") -> dict:
+        """操作頁「按住才走」：每 0.1 s 一次；ttl 固定 HOLD_TTL_MS，所以放開、頁面斷線都在 0.3 s 內停。"""
+        return self.forward_walk(vx, vy, yaw, HOLD_TTL_MS, now, source)
+
+    def release(self, now: float, source: str = "operator_page") -> dict:
+        """放開按鈕：送一筆速度 0（照加速度限制減速、兩腳著地後自己暫停）。任何來源的停都接受。"""
+        if self.state != "walking":
+            return {"ok": False, "error": f"不在走路狀態（{self.state}）"}
+        sent = self.endpoint.send({"kind": "walk", "vx": 0.0, "vy": 0.0, "yaw": 0.0, "ttl_ms": HOLD_TTL_MS})
+        if self.owner == source:
+            self.owner = None
+        return {"ok": sent}
 
     def send_simple(self, kind: str, now: float, reason: str = "") -> dict:
         if self.state != "walking":
@@ -130,6 +163,7 @@ class WalkSession:
     def status(self) -> dict:
         p = self.proc
         return {"state": self.state, "reason": self.reason, "since": self.since, "suspended": self.suspended, "fake": self.fake,
+                "owner": self.owner, "preempted": self.preempted[-5:],
                 "pid": getattr(p, "pid", None), "gait": self.last_status, "bye": self.bye, "result": self.result,
                 "events": self.events[-10:]}
 

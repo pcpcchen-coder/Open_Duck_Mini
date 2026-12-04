@@ -115,3 +115,63 @@ def test_status_is_rate_limited():
     r = Rig()
     r.poll(50)  # 1 s
     assert 8 <= len(r.statuses()) <= 11
+
+
+def test_speed_caps_follow_c_line_sim():
+    """前進 0.15（0.10 時現在的頭起不了步）、第一次不側移、轉向 0.6（C 線 walk-weekend-sim-2026-12-04 §6）。"""
+    r = Rig()
+    r.poll(5)
+    r.ep.inbox.append({"kind": "resume"})
+    r.poll(2)
+    r.ep.inbox.append({"kind": "walk", "vx": 0.3, "vy": 0.2, "yaw": 1.0, "ttl_ms": 3000})
+    cmd = r.poll(60)
+    assert cmd[0] == pytest.approx(0.15) and cmd[1] == 0.0 and cmd[2] == pytest.approx(0.6)
+
+
+def test_relative_tilt_over_15_deg_stops_walking():
+    import math
+    r = Rig()
+    r.rl.imu.last_imu_data = {"accelero": [0.0, -9.81 * math.sin(math.radians(5)), 9.81 * math.cos(math.radians(5))], "gyro": [0, 0, 0]}
+    r.poll(5)  # 站著本來就有 5° roll：當基準
+    r.ep.inbox.append({"kind": "resume"})
+    r.poll(2)
+    r.ep.inbox.append({"kind": "walk", "vx": 0.15, "vy": 0.0, "yaw": 0.0, "ttl_ms": 3000})
+    r.poll(10)
+    assert not r.rl.paused
+    a = math.radians(5 + 18)  # 相對多傾 18°（總共 23°，還沒到 45° 的跌倒）
+    r.rl.imu.last_imu_data = {"accelero": [0.0, -9.81 * math.sin(a), 9.81 * math.cos(a)], "gyro": [0, 0, 0]}
+    r.poll(15)
+    assert r.statuses()[-1]["tilt_stop"] and not r.statuses()[-1]["fallen"]
+    cmd = r.poll(40)  # 照加速度限制減速，兩腳著地 0.3 s 後暫停
+    assert cmd[0] == pytest.approx(0.0) and r.rl.paused
+
+
+def test_leg_target_far_from_stance_estops():
+    r = Rig()
+    r.rl.init_pos = [0.0] * 14
+    r.rl.motor_targets = [0.0] * 14
+    r.poll(5)
+    assert not r.statuses()[-1]["estop"]
+    r.rl.motor_targets[3] = 0.35  # 左膝偏離站姿 0.35 rad
+    r.poll(5)
+    st = r.statuses()[-1]
+    assert st["estop"] and "觀測" in st["leg_target_fault"] and r.rl.paused
+    r2 = Rig()
+    r2.rl.init_pos, r2.rl.motor_targets = [0.0] * 14, [0.0] * 14
+    r2.rl.motor_targets[6] = 0.5  # 頭（索引 5～8）不算
+    r2.poll(5)
+    assert not r2.statuses()[-1]["estop"]
+
+
+def test_feet_counter_debounces_and_counts_touchdowns():
+    from duckd.gait_host_main import FeetCounter
+    c, t = FeetCounter(), 0.0
+    seq = [(True, True)] * 5 + [(False, True)] * 8 + [(True, True)] * 8 + [(True, False)] * 1 + [(True, True)] * 5  # 單拍彈跳不算
+    for f in seq:
+        c.update(t, f)
+        t += 0.02
+    assert c.touchdowns == [1, 0] and c.both_off_max == 0.0
+    for f in [(False, False)] * 10 + [(True, True)] * 5:
+        c.update(t, f)
+        t += 0.02
+    assert c.both_off_max >= 0.15 and c.touchdowns == [2, 1]

@@ -218,3 +218,26 @@ def test_fake_flag_is_passed_to_spawn_and_status():
     r = Rig()
     assert r.w.start(r.h.t, suspended=True, fake=True)["fake"]
     assert r.w.status()["fake"]
+
+
+def test_hold_to_walk_uses_short_ttl_and_release_sends_zero():
+    r = Rig()
+    r.to_walking()
+    assert handle(r.core, None, {"cmd": "walk-hold", "vx": 0.15}, now=r.h.t)["ok"]
+    assert r.ep.sent[-1] == {"kind": "walk", "vx": 0.15, "vy": 0.0, "yaw": 0.0, "ttl_ms": 300}
+    assert r.w.status()["owner"] == "operator_page"
+    assert handle(r.core, None, {"cmd": "walk-release"}, now=r.h.t)["ok"]
+    assert r.ep.sent[-1]["vx"] == 0.0 and r.w.owner is None
+
+
+def test_source_priority_and_preemption():
+    r = Rig()
+    r.to_walking()
+    t = r.h.t
+    assert r.w.forward_walk(0.15, 0, 0, 1000, t, source="mission")["ok"]
+    assert not r.w.forward_walk(0.15, 0, 0, 1000, t + 0.1, source="duck_link")["ok"]  # 低的不能搶
+    assert r.w.hold(0.0, 0.0, 0.6, t + 0.2)["ok"]  # 操作頁搶占任務
+    assert r.w.preempted[-1] == {"t": round(t + 0.2, 2), "by": "operator_page", "from": "mission"}
+    assert not r.w.forward_walk(0.15, 0, 0, 1000, t + 0.3, source="mission")["ok"]  # 任務不能搶回
+    assert r.w.forward_walk(0.15, 0, 0, 1000, t + 1.5, source="mission")["ok"]  # 操作頁 1 s 沒送：讓出
+    assert not r.w.forward_walk(0.1, 0, 0, 1000, t, source="nope")["ok"]

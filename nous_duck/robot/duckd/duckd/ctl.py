@@ -42,7 +42,7 @@ def main() -> int:
         "cmd",
         choices=["status", "engage", "release", "estop", "clear-estop", "reset-fallen", "engage-legs", "posture", "posture-stop",
                  "look", "eyes-reinit", "rest",
-                 "walk-start", "walk-cmd", "walk-resume", "walk-pause", "walk-stop", "walk-status"],
+                 "walk-start", "walk-cmd", "walk-resume", "walk-pause", "walk-stop", "walk-status", "walk-hold", "walk-release"],
     )
     p.add_argument("target", nargs="?", choices=["crouch", "stand"], help="posture 的目標")
     p.add_argument("--duration", type=float, default=None, help="posture 走完整條路徑的秒數（3～10）")
@@ -72,6 +72,8 @@ def main() -> int:
     elif args.cmd == "walk-start":
         fields["suspended"] = args.suspended
         fields["fake"] = args.fake
+    elif args.cmd == "walk-hold":
+        fields.update(vx=args.vx, vy=args.vy, yaw=args.yaw)
     elif args.cmd == "walk-cmd":
         fields.update(vx=args.vx, vy=args.vy, yaw=args.yaw, duration_s=args.duration if args.duration is not None else 1.0)
     elif args.cmd == "eyes-reinit":

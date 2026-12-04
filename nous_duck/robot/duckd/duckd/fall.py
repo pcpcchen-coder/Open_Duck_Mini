@@ -27,6 +27,23 @@ FALL_TILT_DEG = 45.0  # ADR-0009 §2.7
 FALL_HOLD_S = 0.2
 FALLING_RATE = 2.5  # rad/s（約 143°/s），初始值
 FALLING_TILT_DEG = 25.0
+#: 相對「剛站好時」的傾角變化超過這個值、持續 REL_HOLD_S → 停下（不是跌倒）。C 線 2026-12-04 模擬推的初值
+#: （walk-weekend-sim-2026-12-04.md §6：模型站著本來就有 roll −5.1°，所以要用相對值；走路時最大約 6°）
+REL_STOP_DEG = 15.0
+REL_HOLD_S = 0.2
+
+
+def angle_between(a, b) -> float | None:
+    try:
+        ax, ay, az = (float(v) for v in a)
+        bx, by, bz = (float(v) for v in b)
+    except (TypeError, ValueError):
+        return None
+    na, nb = math.sqrt(ax * ax + ay * ay + az * az), math.sqrt(bx * bx + by * by + bz * bz)
+    if na < 1e-6 or nb < 1e-6:
+        return None
+    c = (ax * bx + ay * by + az * bz) / (na * nb)
+    return math.degrees(math.acos(max(-1.0, min(1.0, c))))
 
 
 def tilt_deg(accel) -> float | None:
@@ -64,6 +81,8 @@ class FallState:
     fallen: bool = False
     direction: str | None = None
     since: float | None = None
+    rel_tilt_deg: float | None = None  # 相對 baseline（剛站好時）的傾角變化；只依賴加速度計
+    rel_over: bool = False  # 相對變化 > REL_STOP_DEG 持續 REL_HOLD_S
     events: list = field(default_factory=list)
 
 
@@ -76,11 +95,33 @@ class FallDetector:
         self.falling_rate, self.falling_tilt = falling_rate, falling_tilt
         self.state = FallState()
         self._over_since: float | None = None
+        self.baseline = None
+        self._rel_since: float | None = None
+
+    def set_baseline(self, accel) -> bool:
+        """「剛站好」時的加速度（例如每次 resume 前）。之後的相對傾角都跟它比。"""
+        if accel is None or tilt_deg(accel) is None:
+            return False
+        self.baseline = tuple(float(v) for v in accel)
+        self._rel_since = None
+        self.state.rel_over = False
+        return True
 
     def update(self, now: float, accel=None, gyro=None) -> FallState:
         s = self.state
         t = tilt_deg(accel) if accel is not None else None
         s.tilt_deg = None if t is None else round(t, 1)
+        rel = angle_between(accel, self.baseline) if (accel is not None and self.baseline is not None) else None
+        s.rel_tilt_deg = None if rel is None else round(rel, 1)
+        if rel is not None and rel > REL_STOP_DEG:
+            if self._rel_since is None:
+                self._rel_since = now
+            elif now - self._rel_since >= REL_HOLD_S and not s.rel_over:
+                s.rel_over = True
+                s.events.append(("tilt_stop", {"rel_tilt_deg": s.rel_tilt_deg}))
+        else:
+            self._rel_since = None
+            s.rel_over = False
         rate = None
         if gyro is not None:
             try:
@@ -111,7 +152,7 @@ class FallDetector:
     def reset(self) -> bool:
         was = self.state.fallen
         self.state = FallState()
-        self._over_since = None
+        self._over_since = self._rel_since = None
         return was
 
     def pop_events(self) -> list:

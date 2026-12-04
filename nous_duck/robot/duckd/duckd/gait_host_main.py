@@ -28,16 +28,63 @@ from .fall import FallDetector
 from .limits import Limits
 
 log = logging.getLogger("duckd.gait_host")
-FINISH_TIMEOUT_S = 3.0  # 收到 finish 之後最多等這麼久停下；到時間不論如何都結束主迴圈（扭力保持）
+FINISH_TIMEOUT_S = 3.0
+FEET_DEBOUNCE_S = 0.04  # 足底開關要連續這麼久才算改變（C 線：模擬落地會彈，40 ms 去彈跳後的數字才對得上）
+
+
+class FeetCounter:
+    """每圈（50 Hz）數落地次數與雙腳同時離地的時間。duckd 的 status 是 10 Hz，數不到一次 0.16 s 的抬腳。"""
+
+    def __init__(self):
+        self.state: list[bool] | None = None
+        self._cand: list[bool | None] = [None, None]
+        self._cand_since: list[float | None] = [None, None]
+        self.touchdowns = [0, 0]
+        self.both_off_since: float | None = None
+        self.both_off_max = 0.0
+
+    def update(self, now: float, feet) -> None:
+        if feet is None:
+            return
+        if self.state is None:
+            self.state = [bool(feet[0]), bool(feet[1])]
+            return
+        for i in (0, 1):
+            v = bool(feet[i])
+            if v == self.state[i]:
+                self._cand[i] = self._cand_since[i] = None
+                continue
+            if self._cand[i] != v:
+                self._cand[i], self._cand_since[i] = v, now
+            elif now - self._cand_since[i] >= FEET_DEBOUNCE_S - 1e-9:
+                self.state[i] = v
+                self._cand[i] = self._cand_since[i] = None
+                if v:
+                    self.touchdowns[i] += 1
+        if not self.state[0] and not self.state[1]:
+            if self.both_off_since is None:
+                self.both_off_since = now
+            self.both_off_max = max(self.both_off_max, now - self.both_off_since)
+        else:
+            self.both_off_since = None  # 收到 finish 之後最多等這麼久停下；到時間不論如何都結束主迴圈（扭力保持）
 
 
 class StopGait(KeyboardInterrupt):
     """讓上游的 `while True` 主迴圈結束（它只接 KeyboardInterrupt）。"""
 
 
+#: 腿部目標偏離站姿超過這個值（rad）＝觀測可能組錯了，立刻緊急停止（C 線模擬：正常走路最多 15.4°，架高 12.5°）
+LEG_TARGET_MAX_DEV = 0.3
+#: 上游 HWI 的關節順序裡，腿是 0～4 與 9～13（5～8 是頭頸）
+LEG_INDEX = (0, 1, 2, 3, 4, 9, 10, 11, 12, 13)
+
+
 def gait_limits() -> Limits:
-    """步態 host 用的仲裁器設定：租約 0.5 s（ADR-0022 §2.3）。"""
-    return Limits(lease_s=gait_link.LEASE_S)
+    """步態 host 用的仲裁器設定（ADR-0022 §2.3、§2.4）：
+    - 租約 0.5 s。
+    - 速度上限：前進 ±0.15、側移 0（第一次不側移）、轉向 ±0.6。C 線 2026-12-04 模擬：現在的頭前進門檻 0.12，
+      室內上限 0.10 會讓鴨子起不了步；轉向 1.0 是新頭殼不穩的主因（walk-weekend-sim-2026-12-04.md §1、§6）。"""
+    return Limits(lease_s=gait_link.LEASE_S, vel_indoor=(0.15, 0.0, 0.6))
 
 
 class GaitBridge:
@@ -56,6 +103,9 @@ class GaitBridge:
         self.polls = 0
         self.imu_seen = False
         self.feet: tuple[bool, bool] | None = None
+        self.last_accel = None
+        self.leg_target_fault: str | None = None
+        self.feet_count = FeetCounter()
 
     # ---------------------------------------------------------- 每圈
     def before(self, now: float) -> None:
@@ -74,6 +124,8 @@ class GaitBridge:
             elif kind == "stop":
                 a.stop(now)
             elif kind == "resume":
+                if self.last_accel is not None:
+                    self.fall.set_baseline(self.last_accel)  # 每次從站好開始走，以那時的傾角為準
                 d = a.resume(now)
                 if not d.accepted:
                     self.rejected += 1
@@ -84,12 +136,36 @@ class GaitBridge:
                 self.finishing_since, self.finish_reason = now, m.get("reason") or "finish"
                 a.stop(now)
 
-    def sense(self, now: float, imu_data: dict | None, feet) -> None:
+    def sense(self, now: float, imu_data: dict | None, feet, rl=None) -> None:
         self.feet = feet
+        self.feet_count.update(now, feet)
+        a = self.arbiter
+        if rl is not None and self.leg_target_fault is None:
+            self._check_leg_targets(now, rl)
         if imu_data is None:
             return
         self.imu_seen = True
-        self.fall.update(now, imu_data.get("accelero"), imu_data.get("gyro"))
+        self.last_accel = imu_data.get("accelero")
+        if self.fall.baseline is None:
+            self.fall.set_baseline(self.last_accel)
+        was = self.fall.state.rel_over
+        s = self.fall.update(now, self.last_accel, imu_data.get("gyro"))
+        if s.rel_over and not was and not a.paused:
+            log.warning("相對站立的傾角 %.1f° 超過 15° 持續 0.2 s：停下", s.rel_tilt_deg or 0)
+            a.stop(now)
+
+    def _check_leg_targets(self, now: float, rl) -> None:
+        """上游送出去的腿部目標偏離站姿太多＝觀測組錯了（C 線建議）：緊急停止（凍結、扭力保持）。"""
+        try:
+            targets, init = rl.motor_targets, rl.init_pos
+            devs = [abs(float(targets[i]) - float(init[i])) for i in LEG_INDEX]
+        except (AttributeError, IndexError, TypeError, ValueError):
+            return
+        worst = max(devs)
+        if worst > LEG_TARGET_MAX_DEV:
+            self.leg_target_fault = f"腿部目標偏離站姿 {worst:.2f} rad（> {LEG_TARGET_MAX_DEV}）：觀測可能組錯了"
+            log.error(self.leg_target_fault)
+            self.arbiter.estop(self.leg_target_fault, now)
 
     def after(self, now: float, out) -> None:
         a = self.arbiter
@@ -112,6 +188,8 @@ class GaitBridge:
             "feet": list(self.feet) if self.feet is not None else None, "imu": self.imu_seen,
             "polls": self.polls, "rejected": self.rejected, "last_reject": self.last_reject or None,
             "finishing": self.finishing_since is not None,
+            "rel_tilt_deg": f.rel_tilt_deg, "tilt_stop": bool(f.rel_over), "leg_target_fault": self.leg_target_fault,
+            "touchdowns": list(self.feet_count.touchdowns), "both_off_max_s": round(self.feet_count.both_off_max, 3),
         }
 
 

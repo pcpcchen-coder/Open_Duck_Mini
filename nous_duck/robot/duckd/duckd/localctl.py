@@ -161,7 +161,7 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
             except (TypeError, ValueError, AttributeError):
                 return {"ok": False, "error": "targets_deg 要是 {關節: 度}、hold_s 要是數字"}
             return core.local_look(targets, hold, now)
-        if cmd in ("walk-start", "walk-cmd", "walk-resume", "walk-pause", "walk-stop", "walk-status"):
+        if cmd in ("walk-start", "walk-cmd", "walk-resume", "walk-pause", "walk-stop", "walk-status", "walk-hold", "walk-release"):
             w = getattr(core, "walk", None)
             if w is None:
                 return {"ok": False, "error": "這個 duckd 沒有走路交接（要用 --legs 啟動；ADR-0022）"}
@@ -175,6 +175,14 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
                 return w.send_simple("resume", now)
             if cmd == "walk-pause":
                 return w.send_simple("stop", now)
+            if cmd == "walk-release":
+                return w.release(now, str(request.get("source") or "operator_page"))
+            if cmd == "walk-hold":
+                try:
+                    vx, vy, yaw = (float(request.get(k, 0.0)) for k in ("vx", "vy", "yaw"))
+                except (TypeError, ValueError):
+                    return {"ok": False, "error": "vx、vy、yaw 要是數字"}
+                return w.hold(vx, vy, yaw, now, str(request.get("source") or "operator_page"))
             try:
                 vx, vy, yaw = (float(request.get(k, 0.0)) for k in ("vx", "vy", "yaw"))
                 ttl = int(float(request.get("duration_s", 1.0)) * 1000)

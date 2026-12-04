@@ -119,7 +119,7 @@ class ArbiterCommandSource:
                 left, right = contacts.get()
                 feet = (bool(left), bool(right))
         if self.bridge is not None:
-            self.bridge.sense(now, data if isinstance(data, dict) else None, feet)
+            self.bridge.sense(now, data if isinstance(data, dict) else None, feet, rl)
         self.arbiter.observe(now, tilt_deg=tilt, feet=feet)
         out = self.arbiter.update(now, dt)
         self.last_output = out
