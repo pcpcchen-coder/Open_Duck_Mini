@@ -54,7 +54,8 @@ class WalkSession:
                  port_free: Callable[[], bool] | None = None):
         self.core = core
         self.run_dir = Path(run_dir)
-        self._spawn = spawn or (lambda: default_spawn(self.run_dir))
+        self.fake = False  # walk-start --fake：步態 host 用假硬體（不碰舵機），只驗證交接
+        self._spawn = spawn or (lambda: default_spawn(self.run_dir, extra=["--fake"] if self.fake else None))
         self._endpoint_factory = endpoint_factory or (lambda: gait_link.duckd_endpoint(self.run_dir))
         self._throttled = throttled
         self._port_free = port_free or (lambda: True)
@@ -74,7 +75,7 @@ class WalkSession:
         self._deadline: float | None = None
 
     # ---------------------------------------------------------- 入口（本機 duckd-ctl）
-    def start(self, now: float, suspended: bool = False) -> dict:
+    def start(self, now: float, suspended: bool = False, fake: bool = False) -> dict:
         c = self.core
         with c.lock:
             if self.state not in ("idle", "failed"):
@@ -82,14 +83,14 @@ class WalkSession:
             why = self._preconditions(suspended)
             if why:
                 return {"ok": False, "error": why}
-            self.suspended, self.bye, self.last_status, self.result = suspended, None, None, None
+            self.suspended, self.fake, self.bye, self.last_status, self.result = suspended, fake, None, None, None
             c._cancel_gesture("interrupted")
             c._end_tracking()
             c._clear_hold("release")
             c.presence_motion = False
             c.arbiter.local_head_goal({n: 0.0 for n in HEAD_JOINTS})  # ADR-0016：走路時頭回正
             self._enter("preparing", now, PREPARE_TIMEOUT_S, "頭回正")
-            return {"ok": True, "state": self.state, "suspended": suspended}
+            return {"ok": True, "state": self.state, "suspended": suspended, "fake": fake}
 
     def forward_walk(self, vx: float, vy: float, yaw: float, ttl_ms: int, now: float) -> dict:
         """把一筆走路意圖轉給步態 host。來源（walk-cmd、之後的按鈕或 Nous）不管；夾限都在步態 host 的仲裁器。"""
@@ -108,6 +109,13 @@ class WalkSession:
         sent = self.endpoint.send({"kind": kind, **({"reason": reason} if reason else {})})
         return {"ok": sent}
 
+    def forward_estop(self, reason: str, now: float) -> bool:
+        """duckd 本機的緊急停止（duckd-ctl estop、SIGUSR1）轉給步態 host：速度歸零、暫停、扭力保持、鎖住。"""
+        if self.state not in ("launching", "walking", "finishing") or self.endpoint is None:
+            return False
+        self._event(now, "estop", reason)
+        return self.endpoint.send({"kind": "estop", "reason": reason})
+
     def finish(self, now: float, reason: str = "walk-stop") -> dict:
         with self.core.lock:
             if self.state == "walking":
@@ -121,7 +129,7 @@ class WalkSession:
 
     def status(self) -> dict:
         p = self.proc
-        return {"state": self.state, "reason": self.reason, "since": self.since, "suspended": self.suspended,
+        return {"state": self.state, "reason": self.reason, "since": self.since, "suspended": self.suspended, "fake": self.fake,
                 "pid": getattr(p, "pid", None), "gait": self.last_status, "bye": self.bye, "result": self.result,
                 "events": self.events[-10:]}
 

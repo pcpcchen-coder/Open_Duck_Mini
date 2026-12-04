@@ -51,6 +51,7 @@ def main() -> int:
     p.add_argument("--hold", type=float, default=3.0, help="look：到位後停留秒數（0.5～30）")
     p.add_argument("--soft", action="store_true", help="eyes-reinit 不拉 RES（不會黑一下；控制器真的被重置時可能不夠）")
     p.add_argument("--suspended", action="store_true", help="walk-start：鴨子架高（腳不著地），不檢查站姿")
+    p.add_argument("--fake", action="store_true", help="walk-start：步態 host 用假硬體（不碰舵機），只驗證交接")
     for k, h in (("--vx", "walk-cmd：前後 m/s"), ("--vy", "walk-cmd：左右 m/s"), ("--yaw", "walk-cmd：轉向 rad/s")):
         p.add_argument(k, type=float, default=0.0, help=h)
     p.add_argument("--socket", type=Path, default=None)
@@ -70,6 +71,7 @@ def main() -> int:
         fields["hold_s"] = args.hold
     elif args.cmd == "walk-start":
         fields["suspended"] = args.suspended
+        fields["fake"] = args.fake
     elif args.cmd == "walk-cmd":
         fields.update(vx=args.vx, vy=args.vy, yaw=args.yaw, duration_s=args.duration if args.duration is not None else 1.0)
     elif args.cmd == "eyes-reinit":

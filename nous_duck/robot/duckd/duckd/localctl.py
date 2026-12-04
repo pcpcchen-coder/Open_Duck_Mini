@@ -168,7 +168,7 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
             if cmd == "walk-status":
                 return {"ok": True, **w.status()}
             if cmd == "walk-start":
-                return w.start(now, suspended=bool(request.get("suspended")))
+                return w.start(now, suspended=bool(request.get("suspended")), fake=bool(request.get("fake")))
             if cmd == "walk-stop":
                 return w.finish(now, "walk-stop")
             if cmd == "walk-resume":

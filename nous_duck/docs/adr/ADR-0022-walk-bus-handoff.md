@@ -92,7 +92,8 @@ ADR-0016 §3.1 的模擬結果：走路時頭偏太多會讓步態停下或跌�
 
 ## 4. 後果與還沒做的
 
-- 有實作、假硬體測過：`duckd/gait_link.py`（訊息格式與通道）、`duckd/walk_session.py`（duckd 端的交接狀態機）、`duckd/gait_host_main.py` 的 `GaitBridge`（步態 host 端：通道、租約、結束）、`duckd-ctl walk-start／walk-cmd／walk-stop／walk-status`。
+- 有實作、單元測試（假程序、假通道、MockBody）：`duckd/gait_link.py`（訊息格式與通道）、`duckd/walk_session.py`（duckd 端的交接狀態機，含本機緊急停止轉送）、`duckd/gait_host_main.py` 的 `GaitBridge`（步態 host 端：通道、租約、結束）、`duckd-ctl walk-start／walk-resume／walk-cmd／walk-pause／walk-stop／walk-status`。
+- **整支步態 host 程式（`gait_host_main.main()`，載入上游、跑主迴圈）還沒有端到端跑過**：開發機沒有上游 runtime 的執行環境。週末在 Pi 上先用 `--fake`（假的舵機、IMU、足底開關）跑一次交接，再架高。
 - **規劃中**：duckd 重啟後接回還在跑的步態 host（目前 duckd 重啟時若看到 pidfile 的程序還在，只拒絕接手並在 status 說明，不會重新連上通道）；操作頁按鈕與手把兩種指令來源；duck-link 的 `walk` 接到步態 host（`capabilities.walk` 仍是 `unsupported`）。
 - 步態 host 用的是上游的序列埠介面（rustypot），讀不到 duckd 那邊的偏移以外的設定（例如設定頁「舵機」區的腿部上下限）：**走路時腿的上下限是上游策略自己的，設定頁的值不適用**。
 - kp 在走路之後停在上游的值（§1 第 5 項）。

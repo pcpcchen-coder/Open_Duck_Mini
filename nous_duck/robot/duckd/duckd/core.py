@@ -956,6 +956,8 @@ class Duckd:
                 self.posture_stop(now, "estop")
             self._cancel_gesture("estop")
             self._end_tracking()
+            if self.walk is not None:
+                self.walk.forward_estop(reason, now)  # 走路中匯流排在步態 host 手上：轉給它（ADR-0022 §2.5）
             if hasattr(self.body, "estop"):
                 self.body.estop(reason)
 

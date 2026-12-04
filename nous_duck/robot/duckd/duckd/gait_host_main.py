@@ -4,7 +4,8 @@
         --runtime-dir ~/duck/Open_Duck_Mini_Runtime --onnx ~/duck/BEST_WALK_ONNX_2.onnx
 
 **由 duckd 的 `walk-start` 啟動，不要自己手動跑**：duckd 要先放開匯流排。
-驗證層級：`GaitBridge` 是單元測試（假通道、假時鐘）；整支程式只在假硬體（`gait_fakes`）上跑過，**沒有連過真的舵機**。
+驗證層級：`GaitBridge` 是單元測試（假通道、假時鐘）。**整支程式還沒有端到端跑過**：開發機沒有上游 runtime 的執行環境；
+週末在 Pi 上第一次跑（先 `--fake` 不碰舵機，再架高）。沒有連過真的舵機。
 
 結束：
 - duckd 送 `finish` → 仲裁器停下並暫停 → 這裡丟 `StopGait`（`KeyboardInterrupt` 的子類別）→ 上游主迴圈結束。

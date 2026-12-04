@@ -21,3 +21,13 @@
 - IMU 校正檔：Pi 的 `~/duck/Open_Duck_Mini_Runtime/scripts/imu_calib_data.pkl`（11-28 21:29，修正軸向後）。只在 Pi 上，不進 repo。**重校要用 `robot/duckd/tools/imu_calibrate_mounted.py`，不要用上游的 `calibrate_imu.py`**（上游的會套回錯的軸向）。
 - 舵機零點：Pi 的 `~/duck_config.json`；數值記在 [Pi 4 runtime 紀錄](validation/pi4-runtime-2026-11-22.md)。
 - Pi 現在的服務與設定：[Pi 現況快照](../robot/deploy/pi4/pi-state-2026-11-29.md)。
+
+## 週末（2026-12-05、12-06）用的工具與流程
+
+流程：[走路測試流程](walk-test-plan.md)（每一步的通過條件、停止條件、誰按停、失敗時怎麼收）。工具都在 `robot/duckd/tools/`，判斷邏輯用合成資料測過（`tests/test_walk_tools.py`），**實機還沒跑過**：
+
+| 前提 | 工具 | 做什麼 |
+|---|---|---|
+| 2（陀螺儀方向） | `gyro_direction_check.py` | 照提示轉鴨子：軸向、正負號、單位；加速度計交叉檢查 |
+| 4（舵機零點） | `stance_vs_model.py` | 唯讀讀 14 顆位置，扣零點偏移後和上游 `init_pos` 比、看左右對稱 |
+| 6（電源） | `servo_voltage_limits.py` | 只送 READ 指令讀 EEPROM 的電壓上限；用 pypot 讀的現在電壓核對位址 |

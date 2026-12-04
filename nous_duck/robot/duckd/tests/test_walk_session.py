@@ -205,3 +205,16 @@ def test_local_control_commands():
     st = handle(r.core, None, {"cmd": "walk-status"}, now=r.h.t)
     assert st["ok"] and st["state"] == "preparing" and st["suspended"]
     assert not handle(r.core, None, {"cmd": "walk-cmd", "vx": "x"}, now=r.h.t)["ok"]
+
+
+def test_local_estop_is_forwarded_to_gait_host():
+    r = Rig()
+    r.to_walking()
+    r.core.local_estop("operator", r.h.t)
+    assert {"kind": "estop", "reason": "operator"} in r.ep.sent
+
+
+def test_fake_flag_is_passed_to_spawn_and_status():
+    r = Rig()
+    assert r.w.start(r.h.t, suspended=True, fake=True)["fake"]
+    assert r.w.status()["fake"]
