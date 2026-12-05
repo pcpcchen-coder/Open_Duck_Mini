@@ -66,6 +66,8 @@ class EyesOutput:
         self._base = "neutral"  # presence 決定的表情
         self._override: tuple[str, float] | None = None  # express 指定的（表情, 到期時間）
         self._override_kind: str | None = None  # None＝沒指定時限；"timed"＝有 duration_s；"speech"＝這段話的情緒（until=speech_end）
+        #: 本機警示（例如快沒電）：（表情, 到期時間）。蓋過 presence 與 express，到期自己消失（不永久蓋掉其他表情）
+        self._alert: tuple[str, float] | None = None
         self._speech_started = False  # "speech" 的：鴨子已經進入過 speaking（之後一離開 speaking 就結束）
         self._device = duck_eyes.DeviceState(camera_streaming=False)
         self._audio_level: float | None = None
@@ -136,6 +138,22 @@ class EyesOutput:
             until_t = float("inf") if duration_s is None else self._t() + duration_s
             self._override = (name, until_t)
             self._override_kind = None if duration_s is None else "timed"
+
+    def show_alert(self, name: str, seconds: float) -> None:
+        """本機警示插播 `seconds` 秒（快沒電，2026-12-05）。不經 Nous；到期後回到原本該顯示的表情。"""
+        with self._lock:
+            self._alert = (name, self._t() + float(seconds))
+
+    def clear_alert(self) -> None:
+        with self._lock:
+            self._alert = None
+
+    @property
+    def alert(self) -> str | None:
+        with self._lock:
+            if self._alert and self._t() >= self._alert[1]:
+                self._alert = None
+            return self._alert[0] if self._alert else None
 
     def clear_express(self) -> None:
         with self._lock:
@@ -282,6 +300,10 @@ class EyesOutput:
         return time.monotonic() - self._t0
 
     def _current(self) -> str:
+        if self._alert:
+            if self._t() < self._alert[1]:
+                return self._alert[0]
+            self._alert = None
         if self._override and self._t() >= self._override[1]:
             self._override, self._override_kind = None, None
         return self._override[0] if self._override else self._base

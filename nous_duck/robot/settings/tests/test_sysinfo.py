@@ -45,7 +45,7 @@ def by_key(items):
     return {i["key"]: i for i in items}
 
 
-@pytest.mark.parametrize("v, level", [(7.9, "ok"), (6.6, "ok"), (6.5, "warn"), (6.0, "warn"), (5.9, "bad")])
+@pytest.mark.parametrize("v, level", [(7.9, "ok"), (7.2, "ok"), (7.1, "warn"), (6.6, "warn"), (6.5, "warn"), (6.0, "warn"), (5.9, "bad")])
 def test_servo_voltage_levels(v, level):
     it = by_key(si.view(duck(servo_voltage_v=v), {}, si.ServoSeen(Clock())))["servo_v"]
     assert (it["value"], it["level"]) == (f"{v:.1f} V", level)
@@ -222,3 +222,13 @@ def test_state_without_duckd(served):
     assert items["duckd"]["value"] == "連不上" and items["servo_v"]["value"] == "沒有讀值"
     assert st["sysinfo"][0]["level"] == "bad"
     time.sleep(0)
+
+
+def test_low_battery_line_follows_setting_and_explains():
+    """快沒電預警線（設定頁 eyes.low_battery_warn_v）：低於它是警告等級，說明寫出是預警線、不是安全門檻。"""
+    it = by_key(si.view(duck(servo_voltage_v=7.3), {}, si.ServoSeen(Clock()), low_battery_v=7.4))["servo_v"]
+    assert it["level"] == "warn" and "快沒電預警線 7.4 V" in it["detail"]
+    it = by_key(si.view(duck(servo_voltage_v=6.5), {}, si.ServoSeen(Clock()), low_battery_v=7.4))["servo_v"]
+    assert it["level"] == "warn" and "duckd 不接新動作" in it["detail"]
+    it = by_key(si.view(duck(servo_voltage_v=7.5), {}, si.ServoSeen(Clock()), low_battery_v=7.4))["servo_v"]
+    assert it["level"] == "ok"

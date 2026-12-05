@@ -138,7 +138,11 @@ class SettingsApp:
                 walk_state = None
                 if duckd.get("reachable") and duckd.get("servo_voltage_v") is None:  # 沒讀值時才問是不是在走路交接
                     walk_state = self.walk.status().get("state")
-                self._sysinfo = si.strip_view(si.view(duckd, pi, self.servo_seen, walk_state, __version__))
+                try:
+                    lb = float(self.store.load().values["eyes.low_battery_warn_v"])
+                except Exception:  # noqa: BLE001  設定檔讀不到就用預設預警線
+                    lb = si.LOW_BATTERY_WARN_DEFAULT_V
+                self._sysinfo = si.strip_view(si.view(duckd, pi, self.servo_seen, walk_state, __version__, low_battery_v=lb))
                 self._status = (now, services, duckd, pi)
             return self._status[1], self._status[2], self._status[3]
 

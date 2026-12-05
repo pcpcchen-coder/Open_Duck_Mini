@@ -23,6 +23,7 @@ from pathlib import Path
 
 from . import SOFTWARE
 from .arbiter import Decision, SafetyArbiter
+from .battery_watch import BatteryWatch
 from .body import BodyReading, EngageError
 from .gestures import GestureLibrary, GesturePlayer
 from .moves import MoveCompileError, compile_move
@@ -45,6 +46,11 @@ REST_AFTER_MIN_RANGE = (1.0, 60.0)
 #: 喚醒後等人開口的秒數（設定頁 audio.wake_silence_s；用 hello.wake_silence_s 告訴 Nous，真正計時的是 Nous）
 WAKE_SILENCE_DEFAULT_S = 10
 WAKE_SILENCE_RANGE_S = (10, 60)
+#: 快沒電時眼睛插播 low_battery（2026-12-05，ADR-0012 補充）：每次顯示幾秒、多久插一次
+BATTERY_ALERT_SHOW_S = 5.0
+BATTERY_ALERT_EVERY_S = {"warn": 60.0, "critical": 20.0}
+#: 這些對話狀態不插播：預警（warn）整段對話都不插；低電壓（critical）只在 thinking 時插，不打斷喚醒、聆聽與說話
+BATTERY_ALERT_QUIET = {"warn": ("wake", "listening", "thinking", "speaking"), "critical": ("wake", "listening", "speaking")}
 #: 自動接手失敗（匯流排被占、緊急停止、低電壓…）後，多久才再試。
 AUTO_RETRY_S = 30.0
 
@@ -144,7 +150,13 @@ class Duckd:
         #: 鴨子設定（ADR-0019）給的功能開關與幅度；沒有設定來源時就是這些內建預設
         self.features = {"track_sound": True, "gestures": True, "presence_head_motion": True, "speaking_bob": True,
                          # 對話時讓頭出力（ADR-0014 補充 §A）：預設關；關著時 duckd 只有本機 engage 才會接手頭部
-                         "head_auto_engage": False}
+                         "head_auto_engage": False,
+                         # 快沒電時眼睛警示（2026-12-05）：預設開；音效照表情音效的規則（ADR-0024），那邊預設關
+                         "low_battery_alert": True}
+        self.battery = BatteryWatch()
+        self._battery_next = -math.inf  # 下一次可以插播的時間
+        self._battery_shown_level = "ok"  # 最近一次插播（並提示音效）時的等級：等級升高才再提示音效
+        self.battery_alerts = 0  # 插播了幾次
         self.presence_amplitude = 1.0
         #: 講話時抬頭的角度（rad；設定頁 head.talk_pitch_deg）：對話中頭部俯仰往上加這麼多
         self.talk_pitch = 0.0
@@ -1040,6 +1052,9 @@ class Duckd:
             tn = values.get("head.talk_neck_pitch_deg")
             if isinstance(tn, (int, float)) and not isinstance(tn, bool) and math.isfinite(tn):
                 self.talk_neck = math.radians(min(max(float(tn), -18.0), 40.0))
+            bw = values.get("eyes.low_battery_warn_v")
+            if isinstance(bw, (int, float)) and not isinstance(bw, bool) and math.isfinite(bw):
+                self.battery.set_warn_v(bw)
             ws = values.get("audio.wake_silence_s")
             if isinstance(ws, (int, float)) and not isinstance(ws, bool) and math.isfinite(ws):
                 self.wake_silence_s = int(min(max(round(ws), WAKE_SILENCE_RANGE_S[0]), WAKE_SILENCE_RANGE_S[1]))
@@ -1095,6 +1110,7 @@ class Duckd:
             "head.talk_neck_pitch_deg": round(math.degrees(self.talk_neck), 1),
             "head.rest_after_min": round((self.auto_release_idle_s + self.park_idle_s) / 60.0, 2),
             "audio.wake_silence_s": self.wake_silence_s,
+            "eyes.low_battery_warn_v": round(self.battery.warn_v, 2),
             "hearing.deadzone_deg": round(math.degrees(cfg.deadzone), 6),
             "hearing.settle_s": cfg.settle_s,
             "hearing.recenter_s": cfg.recenter_s,
@@ -1129,6 +1145,11 @@ class Duckd:
             src = self.percept.source("sound", 5.0) if self.percept else None
             if src is None or not src.ok:
                 out["features.track_sound"] = "聽聲轉頭的來源（duck-doa）沒有在跑"
+        if self.features["low_battery_alert"]:
+            if self.eyes is None:
+                out["features.low_battery_alert"] = "duckd 沒有開眼睛渲染：不會顯示"
+            elif self.battery.last_reading_at is None or self.reading.voltage_v is None:
+                out["features.low_battery_alert"] = "現在讀不到舵機電壓（頭沒有出力或放開了匯流排）：這段時間不會新觸發警示"
         why_ws = self.wake_silence_inactive()
         if why_ws:
             out["audio.wake_silence_s"] = why_ws
@@ -1151,6 +1172,36 @@ class Duckd:
         if nous != self.wake_silence_s:
             return f"已送出 {self.wake_silence_s} 秒給 Nous，Nous 回報現在用 {nous} 秒（等它套用）"
         return None
+
+    def _battery_step(self, now: float, r) -> None:
+        """快沒電預警（2026-12-05）：過濾後的舵機電壓到預警線、或已經因低電壓擋下動作，就定時讓眼睛插播 low_battery。
+
+        不永久蓋掉其他表情：每次 BATTERY_ALERT_SHOW_S 秒；不打斷喚醒、聆聽與說話。等級升高時（第一次預警、
+        進入低電壓）提示表情音效，播不播照 ADR-0024 的規則（總開關、靜音、對話中、夜間、battery_low 自己的冷卻）。"""
+        level = self.battery.update(now, r.voltage_v, "low_voltage" in (r.faults or ()))
+        if level == "ok":
+            self._battery_shown_level = "ok"
+            if self.eyes is not None and self.eyes.alert == "low_battery":
+                self.eyes.clear_alert()
+            return
+        if self.eyes is None or not self.features["low_battery_alert"]:
+            return
+        if self.presence.state in BATTERY_ALERT_QUIET[level]:
+            if self.eyes.alert == "low_battery":
+                self.eyes.clear_alert()  # 開始聽或說話了：馬上讓出來
+            return
+        rank = ("ok", "warn", "critical").index
+        escalated = rank(level) > rank(self._battery_shown_level)
+        if now < self._battery_next and not escalated:
+            return
+        self.eyes.show_alert("low_battery", BATTERY_ALERT_SHOW_S)
+        self._battery_next = now + BATTERY_ALERT_EVERY_S[level]
+        self.battery_alerts += 1
+        if escalated:
+            log.warning("舵機電池%s：過濾後 %s V（預警線 %.1f V）", "低電壓" if level == "critical" else "快沒電",
+                        self.battery.filtered_v, self.battery.warn_v)
+            self._cue_expression_sound("low_battery", "low_battery")
+        self._battery_shown_level = level
 
     def _talk_pose(self) -> dict[str, float]:
         return {"neck_pitch": self.talk_neck, "head_pitch": self.talk_pitch}
@@ -1689,6 +1740,7 @@ class Duckd:
                 self._latency_from = None
             self._prev_head_out = out.head
             self._sync_eyes(now)
+            self._battery_step(now, self.reading)
             if self.voice is not None:
                 self.voice.presence(self.presence.state, now)
 
