@@ -36,6 +36,7 @@ R-001（2026-11-12）後新增：
 | [`posture_sim/`](posture_sim/) | **原地蹲低與起立**（第一版「坐下」，ADR-0020 草案）：50 Hz 關鍵影格內插、重心餘裕、腳滑、力矩；中途停住、放鬆、控制迴圈卡住、舵機參數與加重的變化 | 可用（模擬值，2026-11-28，[驗證紀錄](../docs/validation/posture-crouch-sim-2026-11-28.md)）；**腿還沒在實機上動過** |
 | [`walk_sim/weekend.py`](walk_sim/weekend.py) | 2026-12-04 週末第一次試走的預演：用目前的機身質量（[`mass_budget/p3_*.json`](mass_budget/README.md)，現在的頭與新頭殼）重跑；架高、著地、慢走三階段的正常範圍；頭不回正時走路；對策試驗（[驗證紀錄](../docs/validation/walk-weekend-sim-2026-12-04.md)） | 可用（模擬值；重量是估計） |
 | [`walk_sim/weigh_check.py`](walk_sim/weigh_check.py) | 新頭殼（已裝上、還沒秤重）的加重餘裕、偏航修正、舵機偏弱的檢查；**收到實測重量後一行指令給出「可不可以著地試走」**（約 20 秒） | 可用（模擬值） |
+| [`walk_sim/straight_prep.py`](walk_sim/straight_prep.py) | 直走調整的準備：幾種「舵機偏弱」故障模型下，站著與走路時各關節的誤差、可調參數（P 增益、步頻、脖子、速度）的效果、步態 host 卡住後的處理（[驗證紀錄](../docs/validation/straight-prep-2026-12-05.md)，約 20 秒） | 可用（模擬值；偏弱用 kp 倍率代表） |
 | [`walk_sim/tilt_replay.py`](walk_sim/tilt_replay.py) | 第一次著地（2026-12-05）被傾角保護停下的重現：真傾角對照只用加速度計、低通、互補濾波的相對傾角，以及推倒時各方法多晚觸發（[驗證紀錄](../docs/validation/tilt-replay-sim-2026-12-05.md)，約 5 分鐘） | 可用（模擬值；加速度計沒有雜訊） |
 | [`nav_sim/`](nav_sim/) | 把導航核心 [`robot/navigation/duck_nav`](../robot/navigation/README.md) 接上全身走路模擬：依地圖蓋牆、家具、充電座與貼了 tag36h11 貼圖的標籤；標籤觀測、障礙點、充電訊號是 **mock** | 可用；充電座的 V 形導引與電氣行為**沒有模擬** |
 | [`nav_sim/tagcheck.py`](nav_sim/tagcheck.py) | 頭上相機算圖＋OpenCV 的 tag36h11 偵測器，對照 mock 的標籤觀測 | 可用；算圖沒有畸變、模糊、雜訊 |
