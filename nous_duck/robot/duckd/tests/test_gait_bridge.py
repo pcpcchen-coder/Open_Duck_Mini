@@ -128,22 +128,60 @@ def test_speed_caps_follow_c_line_sim():
     assert cmd[0] == pytest.approx(0.15) and cmd[1] == 0.0 and cmd[2] == pytest.approx(0.6)
 
 
+def _imu_roll(deg, w=0.0):
+    import math
+    a = math.radians(deg)
+    return {"accelero": [0.0, -9.81 * math.sin(a), 9.81 * math.cos(a)], "gyro": [w, 0.0, 0.0]}
+
+
 def test_relative_tilt_over_15_deg_stops_walking():
     import math
     r = Rig()
-    r.rl.imu.last_imu_data = {"accelero": [0.0, -9.81 * math.sin(math.radians(5)), 9.81 * math.cos(math.radians(5))], "gyro": [0, 0, 0]}
-    r.poll(5)  # 站著本來就有 5° roll：當基準
+    r.rl.imu.last_imu_data = _imu_roll(5)
+    r.poll(5)
     r.ep.inbox.append({"kind": "resume"})
     r.poll(2)
     r.ep.inbox.append({"kind": "walk", "vx": 0.15, "vy": 0.0, "yaw": 0.0, "ttl_ms": 3000})
-    r.poll(10)
-    assert not r.rl.paused
-    a = math.radians(5 + 18)  # 相對多傾 18°（總共 23°，還沒到 45° 的跌倒）
-    r.rl.imu.last_imu_data = {"accelero": [0.0, -9.81 * math.sin(a), 9.81 * math.cos(a)], "gyro": [0, 0, 0]}
-    r.poll(15)
-    assert r.statuses()[-1]["tilt_stop"] and not r.statuses()[-1]["fallen"]
+    for _ in range(10):  # 策略在跑：每圈一筆新的 IMU（新的 dict）；站著本來就有 5° roll，基準取這幾筆
+        r.rl.imu.last_imu_data = _imu_roll(5)
+        r.poll()
+    assert not r.rl.paused and r.statuses()[-1]["rel_tilt_deg"] == pytest.approx(0, abs=0.1)
+    w = -math.radians(18) / (10 * 0.02)  # 0.2 秒內相對多傾 18°（總共 23°，還沒到 45° 的跌倒）
+    for i in range(1, 11):
+        r.rl.imu.last_imu_data = _imu_roll(5 + 1.8 * i, w)
+        r.poll()
+    for _ in range(15):
+        r.rl.imu.last_imu_data = _imu_roll(23)
+        r.poll()
+    st = r.statuses()[-1]
+    assert st["tilt_stop"] and not st["fallen"] and st["rel_tilt_deg"] == pytest.approx(18, abs=1.0)
+    assert st["rel_tilt_raw_deg"] == pytest.approx(18, abs=0.2)
     cmd = r.poll(40)  # 照加速度限制減速，兩腳著地 0.3 s 後暫停
     assert cmd[0] == pytest.approx(0.0) and r.rl.paused
+
+
+def test_frozen_imu_while_paused_is_not_integrated():
+    """暫停時上游不換 IMU 的 dict：同一個物件不算新讀值，凍結的 ω 不會讓傾角一直漂。"""
+    r = Rig()
+    for _ in range(8):
+        r.rl.imu.last_imu_data = _imu_roll(0)
+        r.poll()
+    r.rl.imu.last_imu_data = _imu_roll(0, w=0.5)  # 停在一筆有角速度的讀值
+    r.poll(100)
+    assert r.statuses()[-1]["rel_tilt_deg"] == pytest.approx(0, abs=1.0)
+
+
+def test_imu_log_writes_one_line_per_fresh_sample():
+    import io
+    import json
+    r = Rig()
+    r.bridge.imu_log = io.StringIO()
+    for i in range(3):
+        r.rl.imu.last_imu_data = _imu_roll(i)
+        r.poll()
+    r.poll(5)  # 同一筆：不再記
+    lines = [json.loads(x) for x in r.bridge.imu_log.getvalue().splitlines()]
+    assert len(lines) == 3 and set(lines[0]) == {"t", "a", "w", "feet", "rel", "raw", "paused"}
 
 
 def test_leg_target_far_from_stance_estops():
