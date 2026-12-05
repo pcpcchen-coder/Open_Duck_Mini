@@ -7,6 +7,7 @@
    左右傾（roll，右邊往下為正）與陀螺儀 z 積分的偏航（左轉為正）。全部相對第一筆。
 2. `lean`：模擬直走時機身往前傾多少，掃舵機強度（kp 倍率）、頭的加重、速度。拿來對照實機的前傾。
 3. `stop`：模擬「走 2 秒後指令歸零」的停穩過程，比較減速快慢，以及 12° 保護觸發後凍結（暫停）或讓策略繼續跑。
+4. `weak_joint`：只有一顆腿部舵機弱（kp 與力量上限 × 0.5／0.3）時，vx 0.12 的前傾與偏航往哪邊。
 """
 from __future__ import annotations
 
@@ -131,6 +132,34 @@ def stop_one(args) -> dict:
             "pitch_min_after": pmin, "t_stop": t_stop}
 
 
+WEAK_JOINTS = ("right_knee", "left_knee", "right_hip_pitch", "left_hip_pitch", "right_ankle", "left_ankle", "right_hip_roll", "left_hip_roll")
+
+
+def weak_joint_one(args) -> dict:
+    """只有一顆舵機弱（kp 與力量上限乘 scale），其餘照 kp_all：vx 0.12 走 2 秒，量前傾與 1.4 s 時的偏航。"""
+    joint, scale, kp_all, phase0 = args
+    sim = WalkSim(SimOptions(model=opts_for(36.0, 0.0, kp_all, True)))
+    if joint is not None:
+        i = sim.m.actuator(joint).id
+        sim.m.actuator_gainprm[i, 0] *= scale
+        sim.m.actuator_biasprm[i, 1] *= scale
+        sim.m.actuator_forcerange[i] *= scale
+    sim.hold(HZ)
+    p_stand = _pitch(sim)
+    sim.imitation_i = float(phase0 - 1)
+    cur, pw, fallen, yaw14 = np.zeros(3), [], False, None
+    for i in range(3 * HZ):
+        cur = ramp(cur, np.array([0.12, 0, 0]) if i < 2 * HZ else np.zeros(3))
+        info = sim.step(list(cur))
+        if 0.5 * HZ <= i < 2 * HZ:
+            pw.append(_pitch(sim) - p_stand)
+        if i == int(1.4 * HZ):
+            yaw14 = math.degrees(info.yaw)
+        fallen |= info.fallen
+    return {"joint": joint or "none", "scale": scale, "kp_all": kp_all, "phase0": phase0, "fallen": fallen,
+            "pitch_mean": float(np.mean(pw)), "pitch_max": float(max(pw)), "yaw_at_1_4s": yaw14}
+
+
 def _agg(rows, keys, fields):
     out = defaultdict(list)
     for r in rows:
@@ -152,10 +181,14 @@ def run_sim(workers: int | None = None, quick: bool = False) -> dict:
     lean_jobs = [(h, b, kp, p, vx) for h, b in heads for kp in (1.0, 0.8, 0.7, 0.6) for p in phases for vx in (0.10, 0.12, 0.15)]
     stop_jobs = [(h, b, kp, p, dv, mode) for h, b in heads for kp in (1.0, 0.7, 0.6) for p in phases
                  for dv in (0.01, 0.003) for mode in ("run", "freeze")]
+    weak_jobs = [(None, 1.0, kp, p) for kp in (1.0, 0.8) for p in phases] + [
+        (j, sc, kp, p) for j in WEAK_JOINTS for sc in (0.5, 0.3) for kp in (1.0, 0.8) for p in phases]
     with ProcessPoolExecutor(max_workers=workers or os.cpu_count()) as ex:
         lean = list(ex.map(lean_one, lean_jobs, chunksize=2))
         stop = list(ex.map(stop_one, stop_jobs, chunksize=2))
+        weak = list(ex.map(weak_joint_one, weak_jobs, chunksize=2))
     return {
+        "weak_joint": _agg(weak, ("joint", "scale", "kp_all"), [("pitch_mean", "mean"), ("pitch_max", "max"), ("yaw_at_1_4s", "mean"), ("yaw_at_1_4s", "min"), ("yaw_at_1_4s", "max")]),
         "lean": _agg(lean, ("head_g", "kp", "vx"), [("pitch_mean", "mean"), ("pitch_max", "max"), ("dist_m", "mean"), ("yaw_abs_max", "max")]),
         "stop": _agg(stop, ("head_g", "kp", "dv_stop", "mode"), [("pitch_min_after", "min"), ("t_stop", "min")]),
         "phases": phases,
@@ -182,6 +215,8 @@ def main(argv: list[str] | None = None) -> int:
             print("lean", row)
         for row in res["sim"]["stop"]:
             print("stop", row)
+        for row in res["sim"]["weak_joint"]:
+            print("weak", row)
     if a.out:
         a.out.parent.mkdir(parents=True, exist_ok=True)
         a.out.write_text(json.dumps(res, ensure_ascii=False, indent=1))
