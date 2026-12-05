@@ -290,3 +290,24 @@ def test_tilt_stop_deg_is_passed_to_gait_host():
     r2 = Rig()
     assert "5～15" in r2.w.start(r2.h.t, tilt_stop_deg=20)["error"]
     assert not handle(r2.core, None, {"cmd": "walk-start", "tilt_stop_deg": "x"}, now=r2.h.t)["ok"]
+
+
+@pytest.mark.parametrize("sag_deg, hands_over", [(3.7, True), (6.0, False)])
+def test_head_sag_within_5_deg_still_hands_over(sag_deg, hands_over):
+    """2026-12-05 晚實機：新頭殼在 7.7 V 時撐不到 0，neck 停在 −3.7°。5° 以內照樣交接；超過就逾時、不交出匯流排。"""
+    r = Rig()
+    orig = r.body.read
+
+    def sagging(now):
+        reading = orig(now)
+        if reading.head:
+            reading.head["neck_pitch"] -= math.radians(sag_deg)
+        return reading
+
+    r.body.read = sagging
+    assert r.w.start(r.h.t)["ok"]
+    r.run(7.0)
+    if hands_over:
+        assert r.w.state in ("launching", "walking"), r.w.status()
+    else:
+        assert r.w.state == "idle" and "頭回正逾時" in r.w.status()["reason"]
