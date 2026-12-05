@@ -190,7 +190,9 @@ def hang_one(args) -> dict:
 
 
 # ---------------------------------------------------------------- 實機關節紀錄
-#: A 線 50 Hz 紀錄（PR #163，b1da263）的 `tgt`／`pos`：腿 10 顆，順序左 yaw、roll、pitch、膝、踝，右同（rad）
+#: A 線 50 Hz 紀錄的關節欄位（rad）。PR #167（76e26d1）起是 `q_tgt`／`q`：14 顆，上游 HWI.joints 順序
+#: （左腿 5、頭 4、右腿 5）；PR #163（b1da263）的舊格式 `tgt`／`pos` 只有腿 10 顆。兩種都讀。
+HWI14_LEG_INDEX = (0, 1, 2, 3, 4, 9, 10, 11, 12, 13)
 LOG_LEG_ORDER = ("left_hip_yaw", "left_hip_roll", "left_hip_pitch", "left_knee", "left_ankle",
                  "right_hip_yaw", "right_hip_roll", "right_hip_pitch", "right_knee", "right_ankle")
 #: §2 步驟 2 的門檻（模擬推的，見驗證紀錄 straight-prep-2026-12-05.md）
@@ -203,13 +205,24 @@ def joint_errors_from_log(path: Path | str, t_from: float = 0.5) -> dict:
     """一份 50 Hz 紀錄 → 每顆腿部舵機「目標 − 實際」的平均與 RMS（度）。只用策略在跑、tgt／pos 都有的筆。
     時間從第一筆策略在跑的紀錄算起，略過前 `t_from` 秒（起步）。"""
     rows = [json.loads(x) for x in Path(path).read_text().splitlines() if x.strip()]
-    run = [r for r in rows if not r.get("paused") and r.get("tgt") and r.get("pos")]
+
+    def legs(r):
+        if r.get("q_tgt") and r.get("q"):
+            return [r["q_tgt"][i] for i in HWI14_LEG_INDEX], [r["q"][i] for i in HWI14_LEG_INDEX]
+        if r.get("tgt") and r.get("pos"):
+            return r["tgt"], r["pos"]
+        return None
+
+    run = [(r, legs(r)) for r in rows if not r.get("paused")]
+    run = [(r, lg) for r, lg in run if lg is not None]
     if not run:
         return {"n": 0}
-    t0 = run[0]["t"]
-    use = [r for r in run if r["t"] - t0 >= t_from]
-    err = np.degrees(np.array([r["tgt"] for r in use], float) - np.array([r["pos"] for r in use], float))
-    return {"n": len(use), "duration_s": round(use[-1]["t"] - t0, 2) if use else 0.0,
+    t0 = run[0][0]["t"]
+    use = [lg for r, lg in run if r["t"] - t0 >= t_from]
+    if not use:
+        return {"n": 0}
+    err = np.degrees(np.array([u[0] for u in use], float) - np.array([u[1] for u in use], float))
+    return {"n": len(use), "duration_s": round(run[-1][0]["t"] - t0, 2),
             "mean_deg": {j: round(float(err[:, k].mean()), 2) for k, j in enumerate(LOG_LEG_ORDER)},
             "rms_deg": {j: round(float(np.sqrt((err[:, k] ** 2).mean())), 2) for k, j in enumerate(LOG_LEG_ORDER)}}
 

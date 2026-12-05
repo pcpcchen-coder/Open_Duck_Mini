@@ -35,7 +35,7 @@ def test_standing_knee_error_signs():
     assert weak["right_knee"] < 1.5 * weak["left_knee"]
 
 
-def _fake_log(path, rk, lk):
+def _fake_log(path, rk, lk, fmt="hwi14"):
     import json
 
     from walk_sim.straight_prep import LOG_LEG_ORDER
@@ -46,7 +46,11 @@ def _fake_log(path, rk, lk):
         pos = [0.1] * 10
         pos[LOG_LEG_ORDER.index("right_knee")] = 0.1 - math.radians(rk)  # 目標 − 實際 = rk 度
         pos[LOG_LEG_ORDER.index("left_knee")] = 0.1 - math.radians(lk)
-        rows.append({"t": 1.0 + i * 0.02, "paused": False, "tgt": tgt, "pos": pos})
+        if fmt == "hwi14":  # PR #167：14 顆，左 5、頭 4、右 5
+            rows.append({"t": 1.0 + i * 0.02, "paused": False, "q_tgt": tgt[:5] + [0.0] * 4 + tgt[5:],
+                         "q": pos[:5] + [0.0] * 4 + pos[5:]})
+        else:  # PR #163：腿 10 顆
+            rows.append({"t": 1.0 + i * 0.02, "paused": False, "tgt": tgt, "pos": pos})
     path.write_text("\n".join(json.dumps(r) for r in rows))
     return path
 
@@ -63,3 +67,5 @@ def test_knee_verdict_routes(tmp_path):
     assert route(-3.4, -3.3) == "A"
     assert route(-3.8, -3.0) == "A"
     assert route(-8.4, -4.4) == "B"
+    old = joint_errors_from_log(_fake_log(tmp_path / "old.jsonl", -8.4, -4.4, fmt="legs10"))
+    assert knee_verdict([old])["route"] == "B"
