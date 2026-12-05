@@ -6,8 +6,13 @@
     # 1. 秤重前：在估計重量之外再加重，找出「多重多少開始出問題」（約 10 分鐘，12 核）
     .venv/bin/python -m walk_sim.weigh_check sweep --out ../docs/validation/data/new-head-margin-2026-12-04.json
 
-    # 2. 秤重後：輸入實測重量（g），約 3～5 分鐘給出結論
+    # 2. 秤重後：輸入實測重量（g），約 20～30 秒給出結論
     .venv/bin/python -m walk_sim.weigh_check measured --total-g 2560 --head-g 720
+    #    電池已換成兩顆 21700（2026-12-05 起）：加 --battery21700，先扣掉這部分已知的機身變更
+    .venv/bin/python -m walk_sim.weigh_check measured --total-g 2600 --battery21700 --seeds 40
+
+    # 3. 秤的解析度不夠時：把可能的總重都跑一次（約 2 分鐘）
+    .venv/bin/python -m walk_sim.weigh_check range --totals-g 2550 2600 2650 --out /tmp/weigh.json
 
 秤重怎麼換算：
 
@@ -68,8 +73,29 @@ def extra_items(head_g: float, trunk_g: float) -> list[MassItem]:
     return out
 
 
-def opts_for(head_g: float, trunk_g: float, kp_scale: float) -> ModelOptions:
-    return ModelOptions(mass_items=tuple(base_items() + extra_items(head_g, trunk_g)), kp=KP_NOMINAL * kp_scale)
+#: 2026-12-05 使用者把電池換成兩顆 21700（裝在新電池盒，hardware/battery_box）。**全部是名目或估計，沒有秤過**。
+#: 上游模型的 2S 18650（每顆約 47 g）在 base (−0.130, ±0.0105, 0.0325)（robot.xml 的 cell 網格）；
+#: 21700（每顆約 70 g，battery_box README）直立在 Pi 後面：電池盒列印座標 x ≈ −126.7、z ≈ −14.5 mm、y ±14.5，
+#: 換成 base 約 (−0.146, 0, 0.050)。
+BATTERY_21700 = [
+    ("cells_18650_x2", -94.0, (-0.1296, 0.0, 0.0325), (0.02, 0.04, 0.065), "上游 2S 18650（名目 47 g × 2，拿掉）"),
+    ("cells_21700_x2", 140.0, (-0.1457, 0.0, 0.0504), (0.021, 0.05, 0.07), "21700 × 2（名目 70 g × 2）"),
+    ("holders_21700_x2", 15.0, (-0.1457, 0.0, 0.0504), (0.028, 0.06, 0.086), "兩個 21700 電池座比上游 18650 電池座多的重量（猜）"),
+    ("battery_box_delta", 8.0, (-0.129, 0.0, 0.038), (0.04, 0.12, 0.12), "新電池盒（約 138 g，切片估算）比上游 body_back 多的料（猜：兩者實體體積 111.7 對 105.5 cm³）"),
+]
+
+
+def battery_items() -> list[MassItem]:
+    return [MassItem(i, "trunk_assembly", g / 1000.0, pos, size) for i, g, pos, size, _ in BATTERY_21700]
+
+
+def battery_delta_g() -> float:
+    return float(sum(g for _, g, _, _, _ in BATTERY_21700))
+
+
+def opts_for(head_g: float, trunk_g: float, kp_scale: float, battery: bool = False) -> ModelOptions:
+    items = base_items() + (battery_items() if battery else []) + extra_items(head_g, trunk_g)
+    return ModelOptions(mass_items=tuple(items), kp=KP_NOMINAL * kp_scale)
 
 
 # --------------------------------------------------------------------------- 量測
@@ -125,8 +151,9 @@ def soft_start_check(opts: ModelOptions, kp_soft: float = 2.0, secs: float = 1.0
 
 
 def check_one(args) -> dict:
-    head_g, trunk_g, kp_scale, seeds = args
-    opts = opts_for(head_g, trunk_g, kp_scale)
+    head_g, trunk_g, kp_scale, seeds = args[:4]
+    battery = bool(args[4]) if len(args) > 4 else False
+    opts = opts_for(head_g, trunk_g, kp_scale, battery)
     s = model_summary(build_model(opts))
     st = WalkSim(SimOptions(model=opts))
     tr, infos, _ = run_segment(st, [0, 0, 0], 10.0)
@@ -134,6 +161,7 @@ def check_one(args) -> dict:
     return {
         "extra_head_g": head_g,
         "extra_trunk_g": trunk_g,
+        "battery_21700": battery,
         "kp_scale": kp_scale,
         "total_g": round(s["total_mass_kg"] * 1000, 1),
         "head_assembly_g": round(s["head_assembly_mass_kg"] * 1000, 1),
@@ -225,23 +253,59 @@ def run_sweep(workers: int | None) -> dict:
     }
 
 
-def run_measured(total_g: float, head_g: float | None, workers: int | None) -> dict:
+def run_measured(total_g: float, head_g: float | None, workers: int | None, battery: bool = False, seeds: int = 20) -> dict:
     nom = nominal_masses()
+    known = battery_delta_g() if battery else 0.0
     if head_g is not None:
         dh = head_g - nom["head_assembly_g"]
-        dt = (total_g - nom["total_g"]) - dh
+        dt = (total_g - nom["total_g"] - known) - dh
     else:
-        dh, dt = total_g - nom["total_g"], 0.0
-    jobs = [(dh, dt, kp, 20) for kp in (1.0, 0.8)]
+        dh, dt = total_g - nom["total_g"] - known, 0.0
+    jobs = [(dh, dt, kp, seeds, battery) for kp in (1.0, 0.8)]
     with ProcessPoolExecutor(max_workers=workers or 2) as ex:
         rows = list(ex.map(check_one, jobs))
     for r in rows:
         r["verdict"] = verdict(r)
     return {
         "simulated": True,
-        "input": {"total_g": total_g, "head_g": head_g},
+        "input": {"total_g": total_g, "head_g": head_g, "battery_21700": battery},
         "nominal": nom,
-        "applied": {"extra_head_g": round(dh, 1), "extra_trunk_g": round(dt, 1), "note": "只給整隻時，差額全部當成頭變重（保守）"},
+        "applied": {
+            "battery_21700_known_delta_g": known,
+            "extra_head_g": round(dh, 1),
+            "extra_trunk_g": round(dt, 1),
+            "note": "只給整隻時，扣掉已知的機身變更（21700）之後，差額全部當成頭變重（保守）",
+        },
+        "rows": rows,
+    }
+
+
+def run_range(totals: list[float], workers: int | None, seeds: int = 40) -> dict:
+    """秤重解析度不夠時（例如只知道 2.6 kg ≈ 2.55～2.65）：每個可能的總重 × 兩種歸屬 × 舵機強度。
+
+    歸屬：`battery`＝扣掉 21700 的已知變更、剩下的算頭；`all_head`＝全部差額都算頭（最保守，等於當作 21700 沒有比 18650 重）。
+    """
+    nom = nominal_masses()
+    known = battery_delta_g()
+    jobs, keys = [], []
+    for t in totals:
+        for attr in ("battery", "all_head"):
+            dh = t - nom["total_g"] - (known if attr == "battery" else 0.0)
+            for kp in (1.0, 0.9, 0.8):
+                jobs.append((dh, 0.0, kp, seeds, attr == "battery"))
+                keys.append((t, attr))
+    with ProcessPoolExecutor(max_workers=workers or os.cpu_count()) as ex:
+        rows = list(ex.map(check_one, jobs))
+    for r, (t, attr) in zip(rows, keys):
+        r["verdict"] = verdict(r)
+        r["measured_total_g"] = t
+        r["attribution"] = attr
+    return {
+        "simulated": True,
+        "note": "MuJoCo 模擬；新頭殼質量預算 p3_new_head_shell 的估計值＋實測總重的差額。21700 與新電池盒的變更是名目或估計，沒有秤過。不是實機量測",
+        "nominal": nom,
+        "battery_21700_items": [{"id": i, "delta_g": g, "pos_base_m": list(pos), "note": n} for i, g, pos, _, n in BATTERY_21700],
+        "weekend_command_limits_vx_vy_yaw": list(WEEKEND_LIMITS),
         "rows": rows,
     }
 
@@ -255,21 +319,36 @@ def main(argv: list[str] | None = None) -> int:
     s2 = sub.add_parser("measured")
     s2.add_argument("--total-g", type=float, required=True)
     s2.add_argument("--head-g", type=float, default=None)
+    s2.add_argument("--battery21700", action="store_true", help="電池已換成兩顆 21700（新電池盒）：先扣掉這部分已知的機身變更")
+    s2.add_argument("--seeds", type=int, default=20)
     s2.add_argument("--out", type=Path, default=None)
     s2.add_argument("--workers", type=int, default=None)
+    s3 = sub.add_parser("range")
+    s3.add_argument("--totals-g", type=float, nargs="+", required=True)
+    s3.add_argument("--out", type=Path, required=True)
+    s3.add_argument("--seeds", type=int, default=40)
+    s3.add_argument("--workers", type=int, default=None)
     a = ap.parse_args(argv)
     from .weekend import dumps
+
+    if a.cmd == "range":
+        out = run_range(a.totals_g, a.workers, a.seeds)
+        a.out.write_text(dumps(out), encoding="utf-8")
+        print(f"寫入 {a.out}")
+        return 0
 
     if a.cmd == "sweep":
         out = run_sweep(a.workers)
         a.out.write_text(dumps(out), encoding="utf-8")
         print(f"寫入 {a.out}")
         return 0
-    out = run_measured(a.total_g, a.head_g, a.workers)
+    out = run_measured(a.total_g, a.head_g, a.workers, a.battery21700, a.seeds)
     if a.out:
         a.out.write_text(dumps(out), encoding="utf-8")
     n = out["nominal"]
     print(f"模擬（不是實機）：估計 總重 {n['total_g']} g、頭組 {n['head_assembly_g']} g；輸入 總重 {a.total_g} g" + (f"、頭組 {a.head_g} g" if a.head_g else "（沒有頭的重量：差額全部算在頭上）"))
+    if a.battery21700:
+        print(f"已知的機身變更：21700 電池與新電池盒 {out['applied']['battery_21700_known_delta_g']:+} g（名目／估計）")
     print(f"套用：頭 {out['applied']['extra_head_g']:+} g、機身 {out['applied']['extra_trunk_g']:+} g")
     for r in out["rows"]:
         v = r["verdict"]

@@ -1,0 +1,117 @@
+{
+ "simulated": true,
+ "note": "實測：使用者 2026-12-05 用較精準的小秤分別秤右腳 1321 g、左腳 1239 g（含兩顆 21700），合計 2560 g。其餘是模擬與估計",
+ "feet_g": {"right": 1321, "left": 1239},
+ "battery21700": {
+  "simulated": true,
+  "input": {"total_g": 2560.0, "head_g": null, "battery_21700": true},
+  "nominal": {"total_g": 2455.1, "head_assembly_g": 664.6},
+  "applied": {"battery_21700_known_delta_g": 69.0, "extra_head_g": 35.9, "extra_trunk_g": 0.0, "note": "只給整隻時，扣掉已知的機身變更（21700）之後，差額全部當成頭變重（保守）"},
+  "rows": [
+   {
+    "extra_head_g": 35.90000000000009,
+    "extra_trunk_g": 0.0,
+    "battery_21700": true,
+    "kp_scale": 1.0,
+    "total_g": 2560.0,
+    "head_assembly_g": 700.5,
+    "com_z_mm": 68.9,
+    "stand": {"fallen": false, "tilt_max_deg": 6.3, "stepping": 0.0},
+    "walk": {
+     "vx_0.15": {"started": 9, "fallen": 0, "n": 9, "speed_mean": 0.1212, "yaw_deg_per_m_mean": 3.9, "tilt_max_deg": 5.9},
+     "vx_0.12": {"started": 9, "fallen": 0, "n": 9, "speed_mean": 0.0981, "yaw_deg_per_m_mean": 0.7, "tilt_max_deg": 5.9},
+     "turn_+0.6": {"started": 9, "fallen": 0, "n": 9, "speed_mean": 0.565, "yaw_deg_per_m_mean": null, "tilt_max_deg": 5.8},
+     "turn_-0.6": {"started": 9, "fallen": 0, "n": 9, "speed_mean": -0.4382, "yaw_deg_per_m_mean": null, "tilt_max_deg": 5.9},
+     "vx_-0.15": {"started": 9, "fallen": 0, "n": 9, "speed_mean": -0.0817, "yaw_deg_per_m_mean": -1.7, "tilt_max_deg": 5.9}
+    },
+    "soft_start": {"kp_soft_model": 2.0, "sag_mm": 14.9, "tilt_max_soft_deg": 9.2, "fallen_after": false},
+    "fall_rate_weekend": {"seeds": 40, "falls": 0, "fall_rate": 0.0, "tilt_max_deg_p50": 7.0, "tilt_max_deg_worst": 7.8},
+    "verdict": {
+     "ok_to_ground_test": true,
+     "problems": [],
+     "warnings": []
+    }
+   },
+   {
+    "extra_head_g": 35.90000000000009,
+    "extra_trunk_g": 0.0,
+    "battery_21700": true,
+    "kp_scale": 0.8,
+    "total_g": 2560.0,
+    "head_assembly_g": 700.5,
+    "com_z_mm": 68.9,
+    "stand": {"fallen": false, "tilt_max_deg": 5.9, "stepping": 0.0},
+    "walk": {
+     "vx_0.15": {"started": 9, "fallen": 0, "n": 9, "speed_mean": 0.077, "yaw_deg_per_m_mean": 36.0, "tilt_max_deg": 6.1},
+     "vx_0.12": {"started": 9, "fallen": 0, "n": 9, "speed_mean": 0.0425, "yaw_deg_per_m_mean": 71.7, "tilt_max_deg": 5.6},
+     "turn_+0.6": {"started": 9, "fallen": 0, "n": 9, "speed_mean": 0.396, "yaw_deg_per_m_mean": null, "tilt_max_deg": 5.5},
+     "turn_-0.6": {"started": 9, "fallen": 0, "n": 9, "speed_mean": -0.2877, "yaw_deg_per_m_mean": null, "tilt_max_deg": 5.6},
+     "vx_-0.15": {"started": 9, "fallen": 0, "n": 9, "speed_mean": -0.0211, "yaw_deg_per_m_mean": -58.9, "tilt_max_deg": 5.6}
+    },
+    "soft_start": {"kp_soft_model": 2.0, "sag_mm": 15.5, "tilt_max_soft_deg": 10.4, "fallen_after": false},
+    "fall_rate_weekend": {"seeds": 40, "falls": 0, "fall_rate": 0.0, "tilt_max_deg_p50": 6.5, "tilt_max_deg_worst": 7.2},
+    "verdict": {
+     "ok_to_ground_test": true,
+     "problems": [],
+     "warnings": []
+    }
+   }
+  ]
+ },
+ "all_head": {
+  "simulated": true,
+  "input": {"total_g": 2560.0, "head_g": null, "battery_21700": false},
+  "nominal": {"total_g": 2455.1, "head_assembly_g": 664.6},
+  "applied": {"battery_21700_known_delta_g": 0.0, "extra_head_g": 104.9, "extra_trunk_g": 0.0, "note": "只給整隻時，扣掉已知的機身變更（21700）之後，差額全部當成頭變重（保守）"},
+  "rows": [
+   {
+    "extra_head_g": 104.90000000000009,
+    "extra_trunk_g": 0.0,
+    "battery_21700": false,
+    "kp_scale": 1.0,
+    "total_g": 2560.0,
+    "head_assembly_g": 769.5,
+    "com_z_mm": 73.2,
+    "stand": {"fallen": false, "tilt_max_deg": 6.1, "stepping": 0.0},
+    "walk": {
+     "vx_0.15": {"started": 9, "fallen": 0, "n": 9, "speed_mean": 0.1104, "yaw_deg_per_m_mean": 12.1, "tilt_max_deg": 7.2},
+     "vx_0.12": {"started": 9, "fallen": 0, "n": 9, "speed_mean": 0.089, "yaw_deg_per_m_mean": 11.3, "tilt_max_deg": 6.5},
+     "turn_+0.6": {"started": 9, "fallen": 0, "n": 9, "speed_mean": 0.5691, "yaw_deg_per_m_mean": null, "tilt_max_deg": 5.3},
+     "turn_-0.6": {"started": 9, "fallen": 0, "n": 9, "speed_mean": -0.4678, "yaw_deg_per_m_mean": null, "tilt_max_deg": 5.4},
+     "vx_-0.15": {"started": 9, "fallen": 0, "n": 9, "speed_mean": -0.0846, "yaw_deg_per_m_mean": -12.6, "tilt_max_deg": 5.4}
+    },
+    "soft_start": {"kp_soft_model": 2.0, "sag_mm": 31.5, "tilt_max_soft_deg": 27.6, "fallen_after": true},
+    "fall_rate_weekend": {"seeds": 40, "falls": 0, "fall_rate": 0.0, "tilt_max_deg_p50": 7.0, "tilt_max_deg_worst": 8.1},
+    "verdict": {
+     "ok_to_ground_test": true,
+     "problems": [],
+     "warnings": ["啟動腿軟 1 秒後跌倒（模擬比實機悲觀；啟動時一定要托住）"]
+    }
+   },
+   {
+    "extra_head_g": 104.90000000000009,
+    "extra_trunk_g": 0.0,
+    "battery_21700": false,
+    "kp_scale": 0.8,
+    "total_g": 2560.0,
+    "head_assembly_g": 769.5,
+    "com_z_mm": 73.2,
+    "stand": {"fallen": false, "tilt_max_deg": 5.2, "stepping": 0.0},
+    "walk": {
+     "vx_0.15": {"started": 9, "fallen": 0, "n": 9, "speed_mean": 0.0627, "yaw_deg_per_m_mean": 46.7, "tilt_max_deg": 9.9},
+     "vx_0.12": {"started": 9, "fallen": 0, "n": 9, "speed_mean": 0.0422, "yaw_deg_per_m_mean": 53.3, "tilt_max_deg": 8.2},
+     "turn_+0.6": {"started": 9, "fallen": 0, "n": 9, "speed_mean": 0.4176, "yaw_deg_per_m_mean": null, "tilt_max_deg": 5.1},
+     "turn_-0.6": {"started": 9, "fallen": 0, "n": 9, "speed_mean": -0.2947, "yaw_deg_per_m_mean": null, "tilt_max_deg": 5.2},
+     "vx_-0.15": {"started": 4, "fallen": 0, "n": 9, "speed_mean": -0.0187, "yaw_deg_per_m_mean": -98.3, "tilt_max_deg": 5.2}
+    },
+    "soft_start": {"kp_soft_model": 2.0, "sag_mm": 35.1, "tilt_max_soft_deg": 34.7, "fallen_after": true},
+    "fall_rate_weekend": {"seeds": 40, "falls": 0, "fall_rate": 0.0, "tilt_max_deg_p50": 9.0, "tilt_max_deg_worst": 14.1},
+    "verdict": {
+     "ok_to_ground_test": true,
+     "problems": [],
+     "warnings": ["後退 −0.15 起步只有 4/9", "啟動腿軟 1 秒後跌倒（模擬比實機悲觀；啟動時一定要托住）"]
+    }
+   }
+  ]
+ }
+}
