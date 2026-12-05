@@ -24,7 +24,7 @@ from typing import Callable
 
 from . import gait_link
 from .arbiter import SafetyArbiter
-from .fall import FallDetector
+from .fall import REL_HOLD_S, FallDetector
 from .limits import Limits
 
 log = logging.getLogger("duckd.gait_host")
@@ -153,7 +153,7 @@ class GaitBridge:
         was = self.fall.state.rel_over
         s = self.fall.update(now, self.last_accel, imu_data.get("gyro"))
         if s.rel_over and not was and not a.paused:
-            log.warning("相對站立的傾角 %.1f° 超過 15° 持續 0.2 s：停下", s.rel_tilt_deg or 0)
+            log.warning("相對站立的傾角 %.1f° 超過 %.0f° 持續 %.1f s：停下", s.rel_tilt_deg or 0, self.fall.rel_stop_deg, REL_HOLD_S)
             a.stop(now)
 
     def _check_leg_targets(self, now: float, rl) -> None:
