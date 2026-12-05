@@ -66,3 +66,25 @@ def test_left_turn_replay_true_tilt_small():
     assert r["peak_first2s"]["true"] < 10.0
     assert r["peak_first2s"]["accel_raw"] > 15.0
     assert r["peak_first2s"]["comp_0.5"] < 10.0
+
+
+def test_attitude_from_log_backward_tilt(tmp_path):
+    """合成紀錄：靜止 → 繞 −y 轉（抬頭、往後仰）30°：pitch 要是 −30°（低頭為正），roll ≈ 0。"""
+    import json
+
+    from walk_sim.straight_check import attitude_from_log
+
+    rows, t, ang = [], 0.0, 0.0
+    for i in range(100):
+        rate = -math.radians(30) / 0.5 if 20 <= i < 45 else 0.0
+        ang += rate * DT
+        c, s = math.cos(ang), math.sin(ang)
+        # 機身繞 y 轉 ang：世界的「上」在機身座標是 (−sin, 0, cos)·g
+        a = [-s * G, 0.0, c * G]
+        rows.append({"t": t, "a": a, "w": [0.0, rate, 0.0], "feet": [True, True], "rel": None, "raw": None, "paused": False})
+        t += DT
+    p = tmp_path / "log.jsonl"
+    p.write_text("\n".join(json.dumps(r) for r in rows))
+    att = attitude_from_log(p)
+    assert att[-1]["pitch"] == pytest.approx(-30.0, abs=1.0)
+    assert abs(att[-1]["roll"]) < 0.5

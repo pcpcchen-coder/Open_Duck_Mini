@@ -37,6 +37,7 @@ R-001（2026-11-12）後新增：
 | [`walk_sim/weekend.py`](walk_sim/weekend.py) | 2026-12-04 週末第一次試走的預演：用目前的機身質量（[`mass_budget/p3_*.json`](mass_budget/README.md)，現在的頭與新頭殼）重跑；架高、著地、慢走三階段的正常範圍；頭不回正時走路；對策試驗（[驗證紀錄](../docs/validation/walk-weekend-sim-2026-12-04.md)） | 可用（模擬值；重量是估計） |
 | [`walk_sim/weigh_check.py`](walk_sim/weigh_check.py) | 新頭殼（已裝上、還沒秤重）的加重餘裕、偏航修正、舵機偏弱的檢查；**收到實測重量後一行指令給出「可不可以著地試走」**（約 20 秒） | 可用（模擬值） |
 | [`walk_sim/tilt_replay.py`](walk_sim/tilt_replay.py) | 第一次著地（2026-12-05）被傾角保護停下的重現：真傾角對照只用加速度計、低通、互補濾波的相對傾角，以及推倒時各方法多晚觸發（[驗證紀錄](../docs/validation/tilt-replay-sim-2026-12-05.md)，約 5 分鐘） | 可用（模擬值；加速度計沒有雜訊） |
+| [`walk_sim/straight_check.py`](walk_sim/straight_check.py) | 實機 50 Hz IMU 紀錄還原成前後傾、左右傾、偏航；模擬直走的前傾對舵機強度、停穩過程（[驗證紀錄](../docs/validation/straight-fall-2026-12-05.md)，約 30 秒） | 可用（模擬值；舵機偏弱用 kp 倍率代表） |
 | [`nav_sim/`](nav_sim/) | 把導航核心 [`robot/navigation/duck_nav`](../robot/navigation/README.md) 接上全身走路模擬：依地圖蓋牆、家具、充電座與貼了 tag36h11 貼圖的標籤；標籤觀測、障礙點、充電訊號是 **mock** | 可用；充電座的 V 形導引與電氣行為**沒有模擬** |
 | [`nav_sim/tagcheck.py`](nav_sim/tagcheck.py) | 頭上相機算圖＋OpenCV 的 tag36h11 偵測器，對照 mock 的標籤觀測 | 可用；算圖沒有畸變、模糊、雜訊 |
 
