@@ -183,8 +183,9 @@ def test_imu_log_writes_one_line_per_fresh_sample():
         r.poll()
     r.poll(5)  # 同一筆：不再記
     lines = [json.loads(x) for x in r.bridge.imu_log.getvalue().splitlines()]
-    assert len(lines) == 3 and set(lines[0]) == {"t", "a", "w", "feet", "rel", "raw", "paused", "tgt", "pos"}
-    assert lines[0]["tgt"] is None and lines[0]["pos"] is None  # 假的 RL 沒有目標、還沒包住讀角度
+    assert len(lines) == 3 and set(lines[0]) == {"t", "a", "w", "feet", "rel", "raw", "paused", "q_tgt", "q", "cmd", "loop_dt", "vbus"}
+    assert lines[0]["q_tgt"] is None and lines[0]["q"] is None and lines[0]["vbus"] is None  # 假的 RL 沒有目標、還沒包住讀角度
+    assert lines[1]["loop_dt"] == 0.02 and lines[1]["cmd"] == [0.0, 0.0, 0.0]
 
 
 def test_imu_log_records_leg_targets_and_present_positions():
@@ -201,9 +202,39 @@ def test_imu_log_records_leg_targets_and_present_positions():
     r.rl.imu.last_imu_data = _imu_roll(0)
     r.poll()
     rec = json.loads(r.bridge.imu_log.getvalue().splitlines()[-1])
-    assert rec["tgt"] == [0.0, 1.0, 2.0, 3.0, 4.0, 9.0, 10.0, 11.0, 12.0, 13.0]
-    assert rec["pos"] == [0.0, 0.1, 0.2, 0.3, 0.4, 0.9, 1.0, 1.1, 1.2, 1.3]
+    assert rec["q_tgt"] == [float(i) for i in range(14)]  # 14 顆全記（C 線 #166）
+    assert rec["q"] == [i / 10 for i in range(14)]
     assert len(calls) == 1  # 記錄不會多讀匯流排
+
+
+def test_vbus_is_read_round_robin_every_half_second_and_logged_once():
+    import io
+    import json
+    r = Rig()
+    r.bridge.imu_log = io.StringIO()
+    reads = []
+    r.bridge.vbus_read = lambda sid: reads.append(sid) or 7.9
+    for i in range(60):  # 1.2 s
+        r.rl.imu.last_imu_data = _imu_roll(0)
+        r.poll()
+    assert reads == [20, 21, 22]  # 0.5 s 一顆、輪流
+    recs = [json.loads(x) for x in r.bridge.imu_log.getvalue().splitlines()]
+    vb = [x["vbus"] for x in recs if x["vbus"] is not None]
+    assert vb == [[20, 7.9], [21, 7.9], [22, 7.9]]
+    r.bridge.vbus_read = lambda sid: 1 / 0  # 讀失敗：寫 null，不影響
+    r.poll(30)
+
+
+def test_vbus_reader_converts_raw_units_and_skips_missing_function():
+    from duckd.gait_host_main import make_vbus_reader
+    rl = type("R", (), {})()
+    rl.hwi = type("H", (), {})()
+    rl.hwi.io = type("IO", (), {"read_present_voltage": lambda self, ids: [79]})()
+    assert make_vbus_reader(rl)(12) == 7.9
+    rl.hwi.io = type("IO", (), {"read_present_voltage": lambda self, ids: [8.05]})()
+    assert make_vbus_reader(rl)(12) == 8.05
+    rl.hwi.io = object()
+    assert make_vbus_reader(rl) is None
 
 
 def test_leg_target_far_from_stance_estops():
