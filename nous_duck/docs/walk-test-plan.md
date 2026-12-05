@@ -216,7 +216,7 @@ ssh duck-pi4 '~/duck/duckd/duckd-ctl walk-start --suspended'
 接著：
 
 1. `walk-status`：`state` 變成 `walking`，`gait.paused` 是 true，`gait.imu` 是 true。
-2. `walk-resume`：**架高時指令 0 也會踏步**〔模擬：約 1.75 Hz〕，腳在空中擺約 10 秒。
+2. `walk-resume`：**沒有走路指令時不會踏步**（2026-12-05 實機：arbiter 沒有指令時維持暫停，上游主迴圈不跑策略、IMU 也不更新；[walk-first](validation/walk-first-2026-12-05.md) §4.1）。要下 `walk-cmd` 才會開始踏步。
 3. `walk-cmd --vx 0.15 --duration 2`（或操作頁按住 2 秒）；再試 `--yaw 0.6`。
 4. `walk-pause` → `walk-stop`：duckd 收回匯流排並重新接手，`walk-status` 的 `result.ok` 是 true。
 
@@ -251,11 +251,11 @@ C 線模擬：**著地時指令 0 不會原地踏步**（兩腳一直著地）�
 1. `walk-start`（**不加** `--suspended`；duckd 會檢查是不是站姿）。上游啟動時 14 顆的 kp 會降到 2 約 1 秒，腿會變軟（ADR-0022 §1）。
    - **硬性條件（這次用新頭殼）**：著地 `walk-start` 的那幾秒，**使用者一定要用手托住鴨子的身體**，直到 `walk-status` 顯示 `walking`；做不到就不准著地啟動，改成架高啟動之後再放下來。C 線模擬：同樣的軟度下，新頭殼接回策略後**會跌倒**（下沉 25～38 mm、傾角 20～33°）〔模擬；模型沒有齒輪靜摩擦，比實機悲觀，只能拿來比較不同質量〕。現在的頭（對照）在模擬裡會自己站回來。
    - A 線在使用者說「扶好了」之前不下 `walk-start`。
-2. **4a 站立**：`walk-resume`，不給任何走路指令，看 20 秒。
+2. **4a 站立**：`walk-resume`，不給任何走路指令，看 20 秒。**注意**：這時策略沒在跑，只是出力站著，傾角保護也還沒建立基準（2026-12-05 實機，[walk-first](validation/walk-first-2026-12-05.md) §4.1）。
 3. **4b 原地轉**：`walk-cmd --yaw 0.6 --duration 3`（或操作頁按住「左轉」），再 `--yaw -0.6`。新頭殼先只轉 3 秒，沒問題再到 10 秒。
 4. `walk-pause` → `walk-stop`。
 
-傾角都看 `gait.rel_tilt_deg`：相對**剛站好、按下 resume 那一刻**的變化（模型站著本來就有 roll −5.1°，所以不用絕對值）。
+傾角都看 `gait.rel_tilt_deg`：相對**步態開始跑之後第一筆 IMU 資料**的變化（不是按下 resume 那一刻；沒有 `walk-cmd` 前 IMU 不更新）（模型站著本來就有 roll −5.1°，所以不用絕對值）。
 
 | 看什麼 | 通過條件〔模擬〕 | 停止條件〔模擬〕 |
 |---|---|---|
