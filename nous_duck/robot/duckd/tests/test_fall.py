@@ -3,7 +3,7 @@ import math
 
 import pytest
 
-from duckd.fall import FallDetector, direction, tilt_deg
+from duckd.fall import BASE_SKIP, BASE_WAIT, FallDetector, direction, tilt_deg
 
 G = 9.81
 
@@ -164,24 +164,53 @@ def test_baseline_is_average_of_still_samples():
     f = FallDetector()
     f.begin_baseline()
     t = 0.0
+    for _ in range(BASE_SKIP):  # 暫停前留下的舊讀值：丟掉
+        t += DT
+        f.update(t, accel_roll(30), (0.0, 0.0, 0.0))
+    t += DT
     s = f.update(t, accel_roll(20), (1.0, 0.0, 0.0))  # 在動：不算進基準
-    assert s.rel_tilt_deg is None
+    assert s.rel_tilt_deg is None and not s.baseline_ready
     for deg in (4, 6, 4, 6, 5):
         t += DT
         s = f.update(t, accel_roll(deg), (0.0, 0.0, 0.0))
     assert tilt_deg(f.baseline) == pytest.approx(5, abs=0.05)
-    assert s.rel_tilt_deg is not None
+    assert s.baseline_ready and not s.baseline_fallback and s.rel_tilt_deg is not None
 
 
-def test_baseline_gives_up_waiting_after_a_while():
+def test_stale_samples_after_resume_are_skipped():
+    """整合線 2026-12-05：resume 後最先的 2 筆是上次停下那一刻的舊讀值（今天凍結在 6.4°）。不能進基準，也不能拉歪濾波。"""
+    f = FallDetector()
+    f.set_baseline((0.0, 0.0, G))
+    t, _ = hold(f, 0.0, 0, 0.1)
+    f.begin_baseline()
+    t += 3.0  # 暫停了一陣子
+    for _ in range(BASE_SKIP):
+        t += DT
+        f.update(t, accel_roll(6.4), (0.49, 0.0, 0.0))  # 舊的
+    t, s = hold(f, t, 0, 0.2)  # 現在站得正正的
+    assert s.baseline_ready and tilt_deg(f.baseline) == pytest.approx(0, abs=0.05)
+    assert s.rel_tilt_deg == pytest.approx(0, abs=0.1)
+
+
+def test_baseline_falls_back_to_filter_not_a_swing_sample():
+    """一直在擺、湊不到靜止的讀值：等 BASE_WAIT 筆後用濾波的重力方向當基準並標記，不挑 |ω| 過零那一筆（擺到最歪）。"""
     f = FallDetector()
     f.begin_baseline()
     t = 0.0
-    f.update(t, accel_roll(5), (0.0, 0.0, 0.0))
-    for _ in range(20):
+    for _ in range(BASE_SKIP):
         t += DT
-        s = f.update(t, accel_roll(5), (1.0, 0.0, 0.0))  # 一直在轉
-    assert f.baseline is not None and s.rel_tilt_deg is not None
+        f.update(t, accel_roll(0), (0.0, 0.0, 0.0))
+    t, s = hold(f, t, 0, DT)  # 第一筆（真的）：濾波對齊 0°
+    assert not s.baseline_ready
+    seen = 1
+    while not s.baseline_ready:
+        t += DT
+        s = f.update(t, accel_roll(12), (1.0, 0.0, 0.0))  # 一直在轉；加速度說歪 12°，但只有 1 筆就換基準了
+        seen += 1
+        assert seen <= BASE_WAIT
+    assert seen == BASE_WAIT and s.baseline_fallback
+    assert ("baseline_fallback", {"still_samples": 1}) in f.pop_events()
+    assert s.rel_tilt_deg == pytest.approx(0, abs=0.01)
 
 
 def test_rel_stop_threshold_can_only_be_tightened():
