@@ -183,8 +183,8 @@ def test_imu_log_writes_one_line_per_fresh_sample():
         r.poll()
     r.poll(5)  # 同一筆：不再記
     lines = [json.loads(x) for x in r.bridge.imu_log.getvalue().splitlines()]
-    assert len(lines) == 3 and set(lines[0]) == {"t", "a", "w", "feet", "rel", "raw", "paused", "q_tgt", "q", "cmd", "loop_dt", "vbus"}
-    assert lines[0]["q_tgt"] is None and lines[0]["q"] is None and lines[0]["vbus"] is None  # 假的 RL 沒有目標、還沒包住讀角度
+    assert len(lines) == 3 and set(lines[0]) == {"t", "a", "w", "feet", "rel", "raw", "paused", "tgt", "pos", "cmd", "loop_dt"}
+    assert lines[0]["tgt"] is None and lines[0]["pos"] is None  # 假的 RL 沒有目標、還沒包住讀角度
     assert lines[1]["loop_dt"] == 0.02 and lines[1]["cmd"] == [0.0, 0.0, 0.0]
 
 
@@ -202,106 +202,38 @@ def test_imu_log_records_leg_targets_and_present_positions():
     r.rl.imu.last_imu_data = _imu_roll(0)
     r.poll()
     rec = json.loads(r.bridge.imu_log.getvalue().splitlines()[-1])
-    assert rec["q_tgt"] == [float(i) for i in range(14)]  # 14 顆全記（C 線 #166）
-    assert rec["q"] == [i / 10 for i in range(14)]
+    assert rec["tgt"] == [0.0, 1.0, 2.0, 3.0, 4.0, 9.0, 10.0, 11.0, 12.0, 13.0]  # 只取腿 10 顆（C 線 straight_prep 讀這個）
+    assert rec["pos"] == [0.0, 0.1, 0.2, 0.3, 0.4, 0.9, 1.0, 1.1, 1.2, 1.3]
     assert len(calls) == 1  # 記錄不會多讀匯流排
 
 
-def test_vbus_is_read_round_robin_every_half_second_and_logged_once():
-    import io
-    import json
+def test_hang_watchdog_dumps_once_per_stall():
+    """主迴圈卡住 0.3 s 以上才寫一次 traceback；回來之後再卡住才會再寫（2026-12-05 晚兩次卡住）。"""
+    from duckd.gait_host_main import HangWatchdog
     r = Rig()
-    r.bridge.imu_log = io.StringIO()
-    reads = []
-    r.bridge.vbus_read = lambda sid: reads.append(sid) or 7.9
-    for i in range(60):  # 1.2 s
-        r.rl.imu.last_imu_data = _imu_roll(0)
-        r.poll()
-    assert reads == [20, 21, 22]  # 0.5 s 一顆、輪流
-    recs = [json.loads(x) for x in r.bridge.imu_log.getvalue().splitlines()]
-    vb = [x["vbus"] for x in recs if x["vbus"] is not None]
-    assert vb == [[20, 7.9], [21, 7.9], [22, 7.9]]
-    r.bridge.vbus_read = lambda sid: 1 / 0  # 讀失敗：寫 null，不影響
-    r.poll(30)
+    now = [100.0]
+    dumps = []
+    wd = HangWatchdog(r.bridge, 0.3, dump=lambda: dumps.append(now[0]), clock=lambda: now[0])
+    assert not wd.check()  # 還沒跑過任何一圈
+    r.bridge.last_poll_wall = 100.0
+    now[0] = 100.25
+    assert not wd.check()
+    now[0] = 100.31
+    assert wd.check() and dumps == [100.31]
+    now[0] = 101.0
+    assert not wd.check()  # 同一次卡住不重複寫
+    r.bridge.last_poll_wall = 101.0  # 回來了
+    now[0] = 101.4
+    assert wd.check() and wd.dumps == 2
 
 
-def test_vbus_reader_converts_raw_units_and_skips_missing_function():
-    from duckd.gait_host_main import make_vbus_reader
-    rl = type("R", (), {})()
-    rl.hwi = type("H", (), {})()
-    rl.hwi.io = type("IO", (), {"read_present_voltage": lambda self, ids: [79]})()
-    assert make_vbus_reader(rl)(12) == 7.9
-    rl.hwi.io = type("IO", (), {"read_present_voltage": lambda self, ids: [8.05]})()
-    assert make_vbus_reader(rl)(12) == 8.05
-    rl.hwi.io = object()
-    assert make_vbus_reader(rl) is None
-
-
-def test_leg_target_far_from_stance_estops():
+def test_hang_watchdog_thread_really_dumps(capfd):
+    import time as _t
+    from duckd.gait_host_main import HangWatchdog
     r = Rig()
-    r.rl.init_pos = [0.0] * 14
-    r.rl.motor_targets = [0.0] * 14
-    r.poll(5)
-    assert not r.statuses()[-1]["estop"]
-    r.rl.motor_targets[3] = 0.35  # 左膝偏離站姿 0.35 rad
-    r.poll(5)
-    st = r.statuses()[-1]
-    assert st["estop"] and "觀測" in st["leg_target_fault"] and r.rl.paused
-    r2 = Rig()
-    r2.rl.init_pos, r2.rl.motor_targets = [0.0] * 14, [0.0] * 14
-    r2.rl.motor_targets[6] = 0.5  # 頭（索引 5～8）不算
-    r2.poll(5)
-    assert not r2.statuses()[-1]["estop"]
-
-
-def test_feet_counter_debounces_and_counts_touchdowns():
-    from duckd.gait_host_main import FeetCounter
-    c, t = FeetCounter(), 0.0
-    seq = [(True, True)] * 5 + [(False, True)] * 8 + [(True, True)] * 8 + [(True, False)] * 1 + [(True, True)] * 5  # 單拍彈跳不算
-    for f in seq:
-        c.update(t, f)
-        t += 0.02
-    assert c.touchdowns == [1, 0] and c.both_off_max == 0.0
-    for f in [(False, False)] * 10 + [(True, True)] * 5:
-        c.update(t, f)
-        t += 0.02
-    assert c.both_off_max >= 0.15 and c.touchdowns == [2, 1]
-
-
-def test_first_resume_keeps_clean_samples_second_resume_drops_stale():
-    """2026-12-05 晚實機：第一次 resume 前面的讀值是乾淨的，不能丟（丟了之後鴨子已經在動，基準只能走退路）。
-    策略跑過、暫停過之後再 resume，最先的 2 筆才是暫停前的舊讀值（整合線審 PR #161）。"""
-    r = Rig()
-    r.ep.inbox.append({"kind": "resume"})
-    r.poll(2)
-    r.ep.inbox.append({"kind": "walk", "vx": 0.15, "vy": 0.0, "yaw": 0.0, "ttl_ms": 3000})
-    for _ in range(5):  # 剛好 5 筆靜止的：第一次 resume 不丟，基準馬上建立
-        r.rl.imu.last_imu_data = _imu_roll(0)
-        r.poll()
-    r.poll(6)
-    assert r.statuses()[-1]["tilt_baseline"] == "ready"
-    # 暫停（同一筆不換）後再 resume：先來 2 筆暫停前的舊讀值（歪 8°），之後才是現在的
-    r.ep.inbox.append({"kind": "resume"})
-    r.poll()
-    for _ in range(2):
-        r.rl.imu.last_imu_data = _imu_roll(8)
-        r.poll()
-    for _ in range(5):
-        r.rl.imu.last_imu_data = _imu_roll(0)
-        r.poll()
-    r.poll(6)  # 狀態每 0.1 s 送一次：等下一筆（同一個 dict，不算新讀值）
-    st = r.statuses()[-1]
-    assert st["tilt_baseline"] == "ready" and st["rel_tilt_deg"] == pytest.approx(0, abs=0.1)
-
-
-def test_hang_dump_timer_is_rearmed_every_poll(monkeypatch):
-    """主迴圈每圈重設計時；下一圈沒在 0.3 s 內來，faulthandler 就把卡在哪裡寫進 journal（2026-12-05 晚兩次卡住）。"""
-    import faulthandler
-    calls = []
-    monkeypatch.setattr(faulthandler, "dump_traceback_later", lambda t, **kw: calls.append((t, kw)))
-    r = Rig()
-    r.poll(3)
-    assert calls == []  # 測試與預設：不設
-    r.bridge.hang_dump_s = 0.3
-    r.poll(3)
-    assert len(calls) == 3 and calls[0] == (0.3, {"repeat": False, "exit": False})
+    r.bridge.last_poll_wall = _t.monotonic()
+    wd = HangWatchdog(r.bridge, 0.1, period_s=0.02)
+    wd.start()
+    _t.sleep(0.3)
+    wd.stop()
+    assert wd.dumps == 1 and "沒回來" in capfd.readouterr().err

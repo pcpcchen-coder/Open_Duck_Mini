@@ -160,7 +160,7 @@ A 線建議先做 3 和 2，再著地。
 
 ### 9.4 之後的處理（PR：claude/duck-walk-hang，都是單元測試層級，還沒在實機驗證）
 
-- 50 Hz 紀錄每筆多了（格式和 C 線 PR #166 對過）：`q_tgt`、`q`（14 顆的目標與實際角度，rad，上游 `HWI.joints` 順序：左腿 5、頭 4、右腿 5；`q` 取自上游每圈本來就會讀的 `get_present_positions`，不多讀匯流排）、`cmd`（送給策略的 [vx, vy, yaw]）、`loop_dt`、`vbus`（每 0.5 s 輪流讀一顆腿部舵機的電壓，[ID, V]，其他行 null；rustypot 有沒有這個讀取函式、單位，還沒在實機核對）。
-- 步態 host 主迴圈 0.3 s 沒回來，就把所有執行緒的 traceback 寫到 journal（`faulthandler.dump_traceback_later`）。
+- 50 Hz 紀錄每筆多了 `tgt`、`pos`（腿 10 顆的目標與實際角度，rad，順序同 `LEG_JOINTS`；C 線 straight_prep 讀這兩個欄位），以及 `cmd`（送給策略的 [vx, vy, yaw]）、`loop_dt`。`pos` 取自上游每圈本來就會讀的 `get_present_positions`，不多讀匯流排。
+- 步態 host 主迴圈 0.3 s 沒回來，常駐的看門狗執行緒就把所有執行緒的 traceback 寫到 journal（只比對時間戳，不在控制迴圈裡每圈重設計時器）。
 - duckd 在走路中（最後一份 status 沒暫停）判斷步態 host 卡住而結束它時，結果的 `fallen` 寫 `null`，並鎖定成跌倒，要人看過再 `reset-fallen`。
 - 明天照著做的清單：[walk-straight-checklist-2026-12-06.md](../walk-straight-checklist-2026-12-06.md)。

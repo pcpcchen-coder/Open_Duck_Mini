@@ -22,6 +22,7 @@ import math
 import os
 import signal
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Callable
@@ -80,8 +81,6 @@ class StopGait(KeyboardInterrupt):
 #: 腿部目標偏離站姿超過這個值（rad）＝觀測可能組錯了，立刻緊急停止（C 線模擬：正常走路最多 15.4°，架高 12.5°）
 LEG_TARGET_MAX_DEV = 0.3
 #: 上游 HWI 的關節順序裡，腿是 0～4 與 9～13（5～8 是頭頸）
-VBUS_PERIOD_S = 0.5
-VBUS_IDS = (20, 21, 22, 23, 24, 10, 11, 12, 13, 14)  # 腿部 10 顆，輪流
 HANG_DUMP_S = 0.3  # 比 duckd 判斷卡住的 0.5 s 早；上游暫停時每 0.1 s 一圈，走路時 0.02 s
 LEG_INDEX = (0, 1, 2, 3, 4, 9, 10, 11, 12, 13)
 
@@ -122,33 +121,16 @@ class GaitBridge:
         self.last_cmd = None  # 上一圈送給策略的 [vx, vy, yaw]
         self._prev_poll: float | None = None
         self.loop_dt: float | None = None
-        #: 匯流排電壓：每 VBUS_PERIOD_S 輪流讀一顆腿部舵機（C 線），讀到的值只寫進下一筆紀錄
-        self.vbus_read: Callable[[int], float | None] | None = None
-        self._vbus_next = -math.inf
-        self._vbus_i = 0
-        self._vbus_pending = None
         self.leg_target_fault: str | None = None
         self.feet_count = FeetCounter()
-        #: 主迴圈卡住多久就把所有執行緒的 traceback 寫到 stderr（journal）；None＝不設（測試）。
-        #: 2026-12-05 晚實機兩次快倒時卡住，duckd 0.5 s 後才結束它：在那之前先留下卡在哪裡
-        self.hang_dump_s: float | None = None
+        self.last_poll_wall: float | None = None
 
     # ---------------------------------------------------------- 每圈
     def before(self, now: float) -> None:
         self.polls += 1
         self.loop_dt = None if self._prev_poll is None else now - self._prev_poll
         self._prev_poll = now
-        if self.vbus_read is not None and now >= self._vbus_next:
-            self._vbus_next = now + VBUS_PERIOD_S
-            sid = VBUS_IDS[self._vbus_i % len(VBUS_IDS)]
-            self._vbus_i += 1
-            try:
-                v = self.vbus_read(sid)
-            except Exception:  # noqa: BLE001 - 讀不到就寫 null，不影響走路
-                v = None
-            self._vbus_pending = [sid, None if v is None else round(float(v), 2)]
-        if self.hang_dump_s is not None:
-            faulthandler.dump_traceback_later(self.hang_dump_s, repeat=False, exit=False)  # 每圈重設；下一圈沒來就印
+        self.last_poll_wall = time.monotonic()  # 給 HangWatchdog 看（常駐執行緒只比對時間戳，迴圈裡不做別的事）
         a = self.arbiter
         for m in self.endpoint.recv_all():
             kind = m["kind"]
@@ -231,24 +213,22 @@ class GaitBridge:
         rec = {"t": round(now, 4), "a": r(imu_data.get("accelero")), "w": r(imu_data.get("gyro")),
                "feet": list(self.feet) if self.feet is not None else None,
                "rel": s.rel_tilt_deg, "raw": s.rel_tilt_raw_deg, "paused": bool(self.arbiter.paused),
-               # C 線 #166 定的格式：14 顆（上游 HWI.joints 順序：左腿 5、頭 4、右腿 5），rad。
-               # q_tgt＝上游最近送出的 motor_targets；q＝上游 get_obs 讀回的 dof_pos（扣 init_pos 之前）
-               "q_tgt": self._all14(getattr(self._rl, "motor_targets", None)), "q": self._all14(self.last_dof_pos),
-               "cmd": self.last_cmd, "loop_dt": None if self.loop_dt is None else round(self.loop_dt, 4),
-               "vbus": self._vbus_pending}
-        self._vbus_pending = None
+               # 腿 10 顆（LEG_JOINTS 順序：左 yaw、roll、pitch、膝、踝，右同），rad。C 線 straight_prep 讀這兩個欄位：
+               # tgt＝上游最近送出的 motor_targets；pos＝上游 get_obs 讀回的 dof_pos（扣 init_pos 之前）
+               "tgt": self._legs(getattr(self._rl, "motor_targets", None)), "pos": self._legs(self.last_dof_pos),
+               # 不讀匯流排的附帶資料：上一圈送給策略的 [vx, vy, yaw]、這一圈的時間（s）
+               "cmd": self.last_cmd, "loop_dt": None if self.loop_dt is None else round(self.loop_dt, 4)}
         try:
             self.imu_log.write(json.dumps(rec) + "\n")
         except (OSError, ValueError):
             self.imu_log = None  # 寫不進去就停止記錄，不影響走路
 
     @staticmethod
-    def _all14(v):
+    def _legs(v):
         try:
-            out = [round(float(x), 4) for x in v]
-        except (TypeError, ValueError):
+            return [round(float(v[i]), 4) for i in LEG_INDEX]
+        except (TypeError, ValueError, IndexError):
             return None
-        return out if len(out) == 14 else None
 
     def _check_leg_targets(self, now: float, rl) -> None:
         """上游送出去的腿部目標偏離站姿太多＝觀測組錯了（C 線建議）：緊急停止（凍結、扭力保持）。"""
@@ -290,22 +270,40 @@ class GaitBridge:
         }
 
 
-def make_vbus_reader(rl):
-    """讀一顆舵機的電壓（V）。用上游已經開好的 rustypot 連線，在主迴圈的空檔讀（同一條執行緒，不會和上游搶匯流排）。
-    rustypot 0.1.0 有沒有 `read_present_voltage`、回傳的單位，**還沒在實機核對**：沒有這個函式就不讀（vbus 一律 null）；
-    回傳值 > 20 當作 0.1 V 單位的原始值換算。"""
-    io = getattr(getattr(rl, "hwi", None), "io", None)
-    fn = getattr(io, "read_present_voltage", None)
-    if fn is None:
-        log.warning("rustypot 沒有 read_present_voltage：50 Hz 紀錄的 vbus 一律 null")
-        return None
+class HangWatchdog:
+    """主迴圈卡住 `limit_s` 以上，就把所有執行緒的 traceback 寫到 stderr（journal），每次卡住只寫一次。
 
-    def read(sid: int) -> float | None:
-        v = fn([sid])
-        v = float(v[0] if isinstance(v, (list, tuple)) else v)
-        return v / 10.0 if v > 20 else v
+    2026-12-05 晚實機兩次快倒時卡住，duckd 0.5 s 後才結束它：在那之前先留下卡在哪裡。
+    用一條常駐執行緒比對 `bridge.last_poll_wall`；不在 20 ms 的控制迴圈裡每圈重設 faulthandler 的計時器
+    （那樣每圈會建立、結束一條執行緒；整合線審 PR #167）。"""
 
-    return read
+    def __init__(self, bridge, limit_s: float = 0.3, period_s: float = 0.05, dump=None, clock=time.monotonic):
+        self.bridge, self.limit_s, self.period_s, self.clock = bridge, limit_s, period_s, clock
+        self.dump = dump or (lambda: faulthandler.dump_traceback(all_threads=True))
+        self.dumps = 0
+        self._stalled_at: float | None = None  # 這次卡住已經寫過了（同一個 last_poll_wall）
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def check(self) -> bool:
+        last = self.bridge.last_poll_wall
+        if last is None or self.clock() - last < self.limit_s or self._stalled_at == last:
+            return False
+        self._stalled_at = last
+        self.dumps += 1
+        sys.stderr.write(f"步態 host 主迴圈 {self.clock() - last:.2f} s 沒回來，所有執行緒：\n")
+        self.dump()
+        return True
+
+    def start(self) -> None:
+        def run():
+            while not self._stop.wait(self.period_s):
+                self.check()
+        self._thread = threading.Thread(target=run, name="hang-watchdog", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
 
 
 def main() -> int:  # pragma: no cover - 只在鴨子上跑（要上游 runtime 與真的硬體，或 --fake）
@@ -357,17 +355,19 @@ def main() -> int:  # pragma: no cover - 只在鴨子上跑（要上游 runtime 
         overrides = dict(FAKE_OVERRIDES)
     pidfile = args.run_dir / gait_link.PIDFILE
     pidfile.write_text(str(os.getpid()))
+    watchdog = None
     try:
         rl_walk, source, _ = build_rl_walk(args.runtime_dir, args.onnx, arbiter, overrides=overrides,
                                            duck_config=args.duck_config, check_commit=not args.fake)
         source.bridge = bridge
         bridge.watch_positions(rl_walk)
-        bridge.hang_dump_s = HANG_DUMP_S
-        bridge.vbus_read = make_vbus_reader(rl_walk)
+        watchdog = HangWatchdog(bridge, HANG_DUMP_S)
+        watchdog.start()
         log.info("步態 host 開始（暫停中，等 duckd 的 resume／walk）")
         rl_walk.run()  # StopGait 會被上游的 except KeyboardInterrupt 接住；上游不關扭力
     finally:
-        faulthandler.cancel_dump_traceback_later()
+        if watchdog is not None:
+            watchdog.stop()  # 正常結束時不要被當成卡住
         endpoint.close()
         if bridge.imu_log is not None:
             try:
