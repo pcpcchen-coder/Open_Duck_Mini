@@ -261,3 +261,16 @@ def test_first_resume_keeps_clean_samples_second_resume_drops_stale():
     r.poll(6)  # 狀態每 0.1 s 送一次：等下一筆（同一個 dict，不算新讀值）
     st = r.statuses()[-1]
     assert st["tilt_baseline"] == "ready" and st["rel_tilt_deg"] == pytest.approx(0, abs=0.1)
+
+
+def test_hang_dump_timer_is_rearmed_every_poll(monkeypatch):
+    """主迴圈每圈重設計時；下一圈沒在 0.3 s 內來，faulthandler 就把卡在哪裡寫進 journal（2026-12-05 晚兩次卡住）。"""
+    import faulthandler
+    calls = []
+    monkeypatch.setattr(faulthandler, "dump_traceback_later", lambda t, **kw: calls.append((t, kw)))
+    r = Rig()
+    r.poll(3)
+    assert calls == []  # 測試與預設：不設
+    r.bridge.hang_dump_s = 0.3
+    r.poll(3)
+    assert len(calls) == 3 and calls[0] == (0.3, {"repeat": False, "exit": False})

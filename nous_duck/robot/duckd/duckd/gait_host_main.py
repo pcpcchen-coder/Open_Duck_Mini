@@ -80,6 +80,7 @@ class StopGait(KeyboardInterrupt):
 #: 腿部目標偏離站姿超過這個值（rad）＝觀測可能組錯了，立刻緊急停止（C 線模擬：正常走路最多 15.4°，架高 12.5°）
 LEG_TARGET_MAX_DEV = 0.3
 #: 上游 HWI 的關節順序裡，腿是 0～4 與 9～13（5～8 是頭頸）
+HANG_DUMP_S = 0.3  # 比 duckd 判斷卡住的 0.5 s 早；上游暫停時每 0.1 s 一圈，走路時 0.02 s
 LEG_INDEX = (0, 1, 2, 3, 4, 9, 10, 11, 12, 13)
 
 
@@ -118,10 +119,15 @@ class GaitBridge:
         self.last_dof_pos = None  # 上游 get_obs 最近一次讀回的 14 個關節角度（rad）；watch_positions 之後才有
         self.leg_target_fault: str | None = None
         self.feet_count = FeetCounter()
+        #: 主迴圈卡住多久就把所有執行緒的 traceback 寫到 stderr（journal）；None＝不設（測試）。
+        #: 2026-12-05 晚實機兩次快倒時卡住，duckd 0.5 s 後才結束它：在那之前先留下卡在哪裡
+        self.hang_dump_s: float | None = None
 
     # ---------------------------------------------------------- 每圈
     def before(self, now: float) -> None:
         self.polls += 1
+        if self.hang_dump_s is not None:
+            faulthandler.dump_traceback_later(self.hang_dump_s, repeat=False, exit=False)  # 每圈重設；下一圈沒來就印
         a = self.arbiter
         for m in self.endpoint.recv_all():
             kind = m["kind"]
@@ -311,9 +317,11 @@ def main() -> int:  # pragma: no cover - 只在鴨子上跑（要上游 runtime 
                                            duck_config=args.duck_config, check_commit=not args.fake)
         source.bridge = bridge
         bridge.watch_positions(rl_walk)
+        bridge.hang_dump_s = HANG_DUMP_S
         log.info("步態 host 開始（暫停中，等 duckd 的 resume／walk）")
         rl_walk.run()  # StopGait 會被上游的 except KeyboardInterrupt 接住；上游不關扭力
     finally:
+        faulthandler.cancel_dump_traceback_later()
         endpoint.close()
         if bridge.imu_log is not None:
             try:

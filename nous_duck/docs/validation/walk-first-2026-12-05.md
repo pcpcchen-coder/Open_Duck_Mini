@@ -157,3 +157,10 @@ A 線建議先做 3 和 2，再著地。
 
 - **直走 0.12：沒通過**，兩趟都在 2 秒內超過或接近 12°，20:38 那趟倒下。依 C 線條件，直走停在這裡，交給 C 線分析。
 - 待查：步態 host 卡住的位置（下次看 traceback）、ID 12 是哪個關節、基準要等就緒再送指令。
+
+### 9.4 之後的處理（PR：claude/duck-walk-hang，都是單元測試層級，還沒在實機驗證）
+
+- 50 Hz 紀錄每筆多了 `tgt`、`pos`：腿 10 顆的目標與實際角度（rad），順序同 `LEG_JOINTS`。實際角度取自上游每圈本來就會讀的 `get_present_positions`，不多讀匯流排。
+- 步態 host 主迴圈 0.3 s 沒回來，就把所有執行緒的 traceback 寫到 journal（`faulthandler.dump_traceback_later`）。
+- duckd 在走路中（最後一份 status 沒暫停）判斷步態 host 卡住而結束它時，結果的 `fallen` 寫 `null`，並鎖定成跌倒，要人看過再 `reset-fallen`。
+- 明天照著做的清單：[walk-straight-checklist-2026-12-06.md](../walk-straight-checklist-2026-12-06.md)。
