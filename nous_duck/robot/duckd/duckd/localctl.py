@@ -77,6 +77,7 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
                 "rise_last": getattr(core, "rise_last", None),
                 "try_move": core.try_view() if hasattr(core, "try_view") else None,
                 "hello_resends": getattr(core, "hello_resends", None),
+                "battery_alert": {**core.battery.status(now), "alerts": getattr(core, "battery_alerts", None)} if hasattr(core, "battery") else None,
                 "wake_silence_s": {"sent": getattr(core, "wake_silence_s", None),
                                    "nous": (getattr(core, "peer", None) or {}).get("wake_silence_s")},
                 "settings_inactive": core.settings_inactive() if hasattr(core, "settings_inactive") else None,

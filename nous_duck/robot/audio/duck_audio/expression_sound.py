@@ -39,10 +39,10 @@ KWS_TAIL_S = 0.5
 #: 兩次試聽至少間隔這麼久（秒）：設定頁對區網開放，連按不能讓鴨子一直叫
 PREVIEW_GAP_S = 1.0
 #: 代表真實狀態的音效（求救、低電量、充電）：不受社交節流限制，但有自己的冷卻時間（manifest 的 cooldown_s）。
-#: 這些表情現在沒有程式觸發（ADR-0024 §2.3），只有設定頁的試聽會用到。
+#: duckd 的快沒電預警（2026-12-05，cause `low_battery`）會提示 battery_low；help_call、charge_start 還沒有程式觸發，只有試聽。
 STATE_SOUNDS = frozenset({"help_call", "battery_low", "charge_start"})
 #: duckd 送來的原因
-CAUSES = ("nous_express",)
+CAUSES = ("nous_express", "low_battery")
 
 REASON_ZH = {
     "unknown_sound": "不認得這個音效",
