@@ -146,7 +146,7 @@ class FallDetector:
         self._base_pending = True
         self._base_samples: list = []
         self._base_seen = 0
-        self._skip = BASE_SKIP
+        self._skip = 0  # 剛建立：還沒有「暫停前」的讀值，不用丟
         self._rel_since: float | None = None
 
     def set_baseline(self, accel) -> bool:
@@ -162,10 +162,10 @@ class FallDetector:
         self.state.baseline_ready = True
         return True
 
-    def begin_baseline(self) -> None:
+    def begin_baseline(self, skip: int = BASE_SKIP) -> None:
         """從接下來的 IMU 讀值重新取基準（例如每次 resume）：靜止、加速度可信的前 BASE_N 筆平均。"""
         self._base_pending, self._base_samples, self._base_seen = True, [], 0
-        self._skip = BASE_SKIP
+        self._skip = max(0, int(skip))
         self._rel_since = None
         self.state.rel_over = False
         self.state.rel_tilt_deg = self.state.rel_tilt_raw_deg = None

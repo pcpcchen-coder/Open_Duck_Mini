@@ -215,3 +215,29 @@ def test_feet_counter_debounces_and_counts_touchdowns():
         c.update(t, f)
         t += 0.02
     assert c.both_off_max >= 0.15 and c.touchdowns == [2, 1]
+
+
+def test_first_resume_keeps_clean_samples_second_resume_drops_stale():
+    """2026-12-05 晚實機：第一次 resume 前面的讀值是乾淨的，不能丟（丟了之後鴨子已經在動，基準只能走退路）。
+    策略跑過、暫停過之後再 resume，最先的 2 筆才是暫停前的舊讀值（整合線審 PR #161）。"""
+    r = Rig()
+    r.ep.inbox.append({"kind": "resume"})
+    r.poll(2)
+    r.ep.inbox.append({"kind": "walk", "vx": 0.15, "vy": 0.0, "yaw": 0.0, "ttl_ms": 3000})
+    for _ in range(5):  # 剛好 5 筆靜止的：第一次 resume 不丟，基準馬上建立
+        r.rl.imu.last_imu_data = _imu_roll(0)
+        r.poll()
+    r.poll(6)
+    assert r.statuses()[-1]["tilt_baseline"] == "ready"
+    # 暫停（同一筆不換）後再 resume：先來 2 筆暫停前的舊讀值（歪 8°），之後才是現在的
+    r.ep.inbox.append({"kind": "resume"})
+    r.poll()
+    for _ in range(2):
+        r.rl.imu.last_imu_data = _imu_roll(8)
+        r.poll()
+    for _ in range(5):
+        r.rl.imu.last_imu_data = _imu_roll(0)
+        r.poll()
+    r.poll(6)  # 狀態每 0.1 s 送一次：等下一筆（同一個 dict，不算新讀值）
+    st = r.statuses()[-1]
+    assert st["tilt_baseline"] == "ready" and st["rel_tilt_deg"] == pytest.approx(0, abs=0.1)
