@@ -23,7 +23,9 @@ from .limits import HEAD_JOINTS
 
 log = logging.getLogger("duckd.walk")
 
-HEAD_CENTER_TOL = math.radians(2.0)
+#: 頭回正到這個範圍內才交出匯流排。原本 2°；2026-12-05 晚實機電壓 7.7 V 時，新頭殼撐不到 0（neck −3.7°、
+#: head_pitch −2.9°），回正逾時，要使用者用手托。C 線的條件是 ±0.1 rad（約 5.7°），使用者同意放寬到 5°
+HEAD_CENTER_TOL = math.radians(5.0)
 PREPARE_TIMEOUT_S = 6.0  # 頭回正最多等這麼久（30°/s，最遠約 160° 的極端情況也來得及）
 LAUNCH_TIMEOUT_S = 25.0  # 上游 import＋start()（約 2～3 s）＋ONNX 載入；第一則 status 要在這之內到
 FINISH_TIMEOUT_S = 6.0
