@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import math
 import os
@@ -24,7 +25,7 @@ from typing import Callable
 
 from . import gait_link
 from .arbiter import SafetyArbiter
-from .fall import FallDetector
+from .fall import REL_HOLD_S, FallDetector
 from .limits import Limits
 
 log = logging.getLogger("duckd.gait_host")
@@ -93,7 +94,7 @@ class GaitBridge:
     """步態 host 端：每圈被 `ArbiterCommandSource` 呼叫三次（before／sense／after）。"""
 
     def __init__(self, arbiter: SafetyArbiter, endpoint, fall: FallDetector | None = None,
-                 clock: Callable[[], float] = time.monotonic):
+                 clock: Callable[[], float] = time.monotonic, imu_log=None):
         self.arbiter, self.endpoint, self.clock = arbiter, endpoint, clock
         self.fall = fall or FallDetector()
         self.finishing_since: float | None = None
@@ -106,6 +107,8 @@ class GaitBridge:
         self.imu_seen = False
         self.feet: tuple[bool, bool] | None = None
         self.last_accel = None
+        self._last_imu_obj = None
+        self.imu_log = imu_log  # 50 Hz 原始 IMU 紀錄（每筆新讀值一行 JSON）；None＝不記
         self.leg_target_fault: str | None = None
         self.feet_count = FeetCounter()
 
@@ -126,8 +129,7 @@ class GaitBridge:
             elif kind == "stop":
                 a.stop(now)
             elif kind == "resume":
-                if self.last_accel is not None:
-                    self.fall.set_baseline(self.last_accel)  # 每次從站好開始走，以那時的傾角為準
+                self.fall.begin_baseline()  # 每次從站好開始走：基準取接下來靜止的幾筆平均
                 d = a.resume(now)
                 if not d.accepted:
                     self.rejected += 1
@@ -147,14 +149,32 @@ class GaitBridge:
         if imu_data is None:
             return
         self.imu_seen = True
+        # 上游只在主迴圈跑策略時（get_obs → get_data）換新的 dict；暫停時是同一個物件，不重複餵進濾波
+        fresh = imu_data is not self._last_imu_obj
+        self._last_imu_obj = imu_data
         self.last_accel = imu_data.get("accelero")
-        if self.fall.baseline is None:
-            self.fall.set_baseline(self.last_accel)
         was = self.fall.state.rel_over
-        s = self.fall.update(now, self.last_accel, imu_data.get("gyro"))
+        s = self.fall.update(now, self.last_accel, imu_data.get("gyro"), fresh=fresh)
+        if fresh and self.imu_log is not None:
+            self._log_imu(now, imu_data, s)
         if s.rel_over and not was and not a.paused:
-            log.warning("相對站立的傾角 %.1f° 超過 15° 持續 0.2 s：停下", s.rel_tilt_deg or 0)
+            log.warning("相對站立的傾角 %.1f° 超過 %.0f° 持續 %.1f s：停下（只用加速度計的舊算法 %s°）",
+                        s.rel_tilt_deg or 0, self.fall.rel_stop_deg, REL_HOLD_S, s.rel_tilt_raw_deg)
             a.stop(now)
+
+    def _log_imu(self, now: float, imu_data: dict, s) -> None:
+        def r(v):
+            try:
+                return [round(float(c), 4) for c in v]
+            except (TypeError, ValueError):
+                return None
+        rec = {"t": round(now, 4), "a": r(imu_data.get("accelero")), "w": r(imu_data.get("gyro")),
+               "feet": list(self.feet) if self.feet is not None else None,
+               "rel": s.rel_tilt_deg, "raw": s.rel_tilt_raw_deg, "paused": bool(self.arbiter.paused)}
+        try:
+            self.imu_log.write(json.dumps(rec) + "\n")
+        except (OSError, ValueError):
+            self.imu_log = None  # 寫不進去就停止記錄，不影響走路
 
     def _check_leg_targets(self, now: float, rl) -> None:
         """上游送出去的腿部目標偏離站姿太多＝觀測組錯了（C 線建議）：緊急停止（凍結、扭力保持）。"""
@@ -190,7 +210,7 @@ class GaitBridge:
             "feet": list(self.feet) if self.feet is not None else None, "imu": self.imu_seen,
             "polls": self.polls, "rejected": self.rejected, "last_reject": self.last_reject or None,
             "finishing": self.finishing_since is not None,
-            "rel_tilt_deg": f.rel_tilt_deg, "tilt_stop": bool(f.rel_over), "tilt_stop_deg": self.fall.rel_stop_deg, "leg_target_fault": self.leg_target_fault,
+            "rel_tilt_deg": f.rel_tilt_deg, "rel_tilt_raw_deg": f.rel_tilt_raw_deg, "tilt_stop": bool(f.rel_over), "tilt_stop_deg": self.fall.rel_stop_deg, "leg_target_fault": self.leg_target_fault,
             "touchdowns": list(self.feet_count.touchdowns), "both_off_max_s": round(self.feet_count.both_off_max, 3),
         }
 
@@ -206,6 +226,9 @@ def main() -> int:  # pragma: no cover - 只在鴨子上跑（要上游 runtime 
     p.add_argument("--command-source", choices=["duckd"], default="duckd",
                    help="指令來源：duckd（walk-cmd、之後的操作頁按鈕）。手把：規劃中（ADR-0022 §2.4）")
     p.add_argument("--fake", action="store_true", help="假硬體（gait_fakes；不碰舵機），給開發機測試用")
+    p.add_argument("--imu-log-dir", type=Path, default=Path.home() / "duck" / "walk-logs",
+                   help="每筆新的 IMU 讀值（約 50 Hz）記一行 JSON：imu-<時間>.jsonl；給 C 線對照新舊傾角")
+    p.add_argument("--no-imu-log", action="store_true", help="不記 IMU")
     args = p.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
@@ -215,8 +238,18 @@ def main() -> int:  # pragma: no cover - 只在鴨子上跑（要上游 runtime 
     endpoint = gait_link.host_endpoint(args.run_dir)
     from .fall import REL_STOP_DEG  # noqa: PLC0415
 
-    bridge = GaitBridge(arbiter, endpoint, fall=FallDetector(rel_stop_deg=args.tilt_stop_deg or REL_STOP_DEG))
-    log.info("相對傾角停止門檻 %.1f°", bridge.fall.rel_stop_deg)
+    imu_log = None
+    if not args.no_imu_log:
+        try:
+            args.imu_log_dir.mkdir(parents=True, exist_ok=True)
+            path = args.imu_log_dir / time.strftime("imu-%Y%m%d-%H%M%S.jsonl")
+            imu_log = open(path, "w", buffering=1 << 16)  # noqa: SIM115 - 走完才關
+            log.info("IMU 紀錄：%s", path)
+        except OSError as e:
+            log.warning("IMU 紀錄開不了（%s）：不記，照常走", e)
+    bridge = GaitBridge(arbiter, endpoint, fall=FallDetector(rel_stop_deg=args.tilt_stop_deg or REL_STOP_DEG),
+                        imu_log=imu_log)
+    log.info("相對傾角停止門檻 %.1f°（互補濾波）", bridge.fall.rel_stop_deg)
     overrides = None
     if args.fake:
         from .gait_fakes import FAKE_OVERRIDES  # noqa: PLC0415
@@ -232,6 +265,11 @@ def main() -> int:  # pragma: no cover - 只在鴨子上跑（要上游 runtime 
         rl_walk.run()  # StopGait 會被上游的 except KeyboardInterrupt 接住；上游不關扭力
     finally:
         endpoint.close()
+        if bridge.imu_log is not None:
+            try:
+                bridge.imu_log.close()
+            except OSError:
+                pass
         try:
             pidfile.unlink()
         except OSError:

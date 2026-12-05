@@ -68,21 +68,128 @@ def test_events_are_reported_once():
     assert kinds == ["falling", "fallen"] and f.pop_events() == []
 
 
+DT = 0.02
+
+
+def roll_to(f, t, from_deg, to_deg, secs):
+    """往左倒（accel_roll 的方向）從 from_deg 轉到 to_deg，陀螺儀和加速度一致（機身繞 x 軸轉，往左倒是 ω_x < 0）。"""
+    n = max(1, round(secs / DT))
+    w = -math.radians(to_deg - from_deg) / (n * DT)
+    s = None
+    for i in range(1, n + 1):
+        t += DT
+        s = f.update(t, accel_roll(from_deg + (to_deg - from_deg) * i / n), (w, 0.0, 0.0))
+    return t, s
+
+
+def hold(f, t, deg, secs, extra=(0.0, 0.0, 0.0)):
+    s = None
+    for _ in range(max(1, round(secs / DT))):
+        t += DT
+        a = accel_roll(deg)
+        s = f.update(t, (a[0] + extra[0], a[1] + extra[1], a[2] + extra[2]), (0.0, 0.0, 0.0))
+    return t, s
+
+
 def test_relative_tilt_against_baseline():
     f = FallDetector()
     f.set_baseline(accel_roll(5))
-    assert f.update(0.0, accel_roll(15)).rel_tilt_deg == pytest.approx(10, abs=0.1)
-    f.update(0.1, accel_roll(22))
-    s = f.update(0.35, accel_roll(22))
+    t, s = hold(f, 0.0, 5, 0.1)
+    assert s.rel_tilt_deg == pytest.approx(0, abs=0.1)
+    t, s = roll_to(f, t, 5, 15, 0.3)
+    assert s.rel_tilt_deg == pytest.approx(10, abs=0.5)
+    t, s = roll_to(f, t, 15, 22, 0.1)
+    t, s = hold(f, t, 22, 0.25)
     assert s.rel_over and not s.fallen
     assert ("tilt_stop", {"rel_tilt_deg": s.rel_tilt_deg}) in f.pop_events()
-    assert not f.update(0.4, accel_roll(8)).rel_over
+    t, s = roll_to(f, t, 22, 8, 0.3)
+    assert not s.rel_over
+
+
+def test_sideways_acceleration_fools_raw_but_not_complementary():
+    """C 線 PR #160 的合成情況 1：機身沒轉、側向加速度 3 m/s² 0.3 秒。舊算法約 17°，互補濾波 < 8°，不會停。"""
+    f = FallDetector(rel_stop_deg=10)
+    f.set_baseline((0.0, 0.0, G))
+    t, _ = hold(f, 0.0, 0, 0.1)
+    peak_raw = peak = 0.0
+    for _ in range(15):
+        t, s = hold(f, t, 0, DT, extra=(0.0, 3.0, 0.0))
+        peak_raw, peak = max(peak_raw, s.rel_tilt_raw_deg), max(peak, s.rel_tilt_deg)
+    assert peak_raw == pytest.approx(math.degrees(math.atan2(3.0, G)), abs=0.1)
+    assert peak < 8.0
+    t, s = hold(f, t, 0, 0.5)
+    assert not s.rel_over and f.pop_events() == []
+
+
+def test_real_tilt_tracked_by_gyro():
+    """合成情況 2：真的往左倒 20°（0.5 秒內）：互補濾波靠陀螺儀跟上，誤差 < 1°。"""
+    f = FallDetector()
+    f.set_baseline((0.0, 0.0, G))
+    t, _ = hold(f, 0.0, 0, 0.1)
+    t, s = roll_to(f, t, 0, 20, 0.5)
+    assert s.rel_tilt_deg == pytest.approx(20, abs=1.0)
+    assert s.rel_tilt_raw_deg == pytest.approx(20, abs=0.1)
+
+
+def test_impact_spike_is_gated():
+    """合成情況 3：落地衝擊 |a| ≈ 2g 的一筆不拿來修正，互補濾波不動；舊算法會跳。"""
+    f = FallDetector()
+    f.set_baseline((0.0, 0.0, G))
+    t, _ = hold(f, 0.0, 0, 0.1)
+    s = f.update(t + DT, (0.0, 8.0, 2 * G), (0.0, 0.0, 0.0))
+    assert s.rel_tilt_raw_deg > 10.0
+    assert s.rel_tilt_deg < 0.05
+
+
+def test_stale_samples_do_not_integrate():
+    """上游暫停時 IMU 是同一筆：fresh=False 不積分陀螺儀（否則凍結的 ω 會一直轉 g）。"""
+    f = FallDetector()
+    f.set_baseline((0.0, 0.0, G))
+    t, _ = hold(f, 0.0, 0, 0.1)
+    for i in range(100):
+        s = f.update(t + DT * (i + 1), (0.0, 0.0, G), (0.5, 0.0, 0.0), fresh=False)
+    assert s.rel_tilt_deg == pytest.approx(0, abs=0.01)
+
+
+def test_gap_realigns_to_accel():
+    """兩筆之間隔超過 0.1 s（暫停後）：不拿上一筆的 ω 積分整段，直接用加速度對齊。"""
+    f = FallDetector()
+    f.set_baseline((0.0, 0.0, G))
+    t, _ = hold(f, 0.0, 0, 0.1)
+    s = f.update(t + 3.0, accel_roll(6), (2.0, 0.0, 0.0))
+    assert s.rel_tilt_deg == pytest.approx(6, abs=0.1)
+
+
+def test_baseline_is_average_of_still_samples():
+    f = FallDetector()
+    f.begin_baseline()
+    t = 0.0
+    s = f.update(t, accel_roll(20), (1.0, 0.0, 0.0))  # 在動：不算進基準
+    assert s.rel_tilt_deg is None
+    for deg in (4, 6, 4, 6, 5):
+        t += DT
+        s = f.update(t, accel_roll(deg), (0.0, 0.0, 0.0))
+    assert tilt_deg(f.baseline) == pytest.approx(5, abs=0.05)
+    assert s.rel_tilt_deg is not None
+
+
+def test_baseline_gives_up_waiting_after_a_while():
+    f = FallDetector()
+    f.begin_baseline()
+    t = 0.0
+    f.update(t, accel_roll(5), (0.0, 0.0, 0.0))
+    for _ in range(20):
+        t += DT
+        s = f.update(t, accel_roll(5), (1.0, 0.0, 0.0))  # 一直在轉
+    assert f.baseline is not None and s.rel_tilt_deg is not None
 
 
 def test_rel_stop_threshold_can_only_be_tightened():
     f = FallDetector(rel_stop_deg=10)
     f.set_baseline(accel_roll(5))
-    f.update(0.0, accel_roll(17))
-    assert f.update(0.25, accel_roll(17)).rel_over  # 12° > 10°
+    t, _ = hold(f, 0.0, 5, 0.1)
+    t, _ = roll_to(f, t, 5, 17, 0.2)
+    t, s = hold(f, t, 17, 0.25)
+    assert s.rel_over  # 12° > 10°
     assert FallDetector(rel_stop_deg=30).rel_stop_deg == 15.0  # 不能放寬
     assert FallDetector(rel_stop_deg=1).rel_stop_deg == 5.0
