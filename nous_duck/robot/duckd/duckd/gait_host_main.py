@@ -25,7 +25,7 @@ from typing import Callable
 
 from . import gait_link
 from .arbiter import SafetyArbiter
-from .fall import BASE_WAIT, REL_HOLD_S, FallDetector
+from .fall import BASE_SKIP, BASE_WAIT, REL_HOLD_S, FallDetector
 from .limits import Limits
 
 log = logging.getLogger("duckd.gait_host")
@@ -109,6 +109,7 @@ class GaitBridge:
         self.last_accel = None
         self._last_imu_obj = None
         self._fallback_logged = False
+        self._fresh_seen = False  # 這個行程裡策略有沒有跑過（跑過才會在暫停時留下舊讀值）
         self.imu_log = imu_log  # 50 Hz 原始 IMU 紀錄（每筆新讀值一行 JSON）；None＝不記
         self.leg_target_fault: str | None = None
         self.feet_count = FeetCounter()
@@ -130,7 +131,9 @@ class GaitBridge:
             elif kind == "stop":
                 a.stop(now)
             elif kind == "resume":
-                self.fall.begin_baseline()  # 每次從站好開始走：基準取接下來靜止的幾筆平均
+                # 每次從站好開始走：基準取接下來靜止的幾筆平均。只有策略跑過、又暫停過，佇列裡才有暫停前的舊讀值要丟；
+                # 這個行程第一次 resume 前面的讀值是乾淨的（2026-12-05 晚實機：丟掉的正是靜止的那幾筆，基準只好走退路）
+                self.fall.begin_baseline(skip=BASE_SKIP if self._fresh_seen else 0)
                 d = a.resume(now)
                 if not d.accepted:
                     self.rejected += 1
@@ -153,6 +156,8 @@ class GaitBridge:
         # 上游只在主迴圈跑策略時（get_obs → get_data）換新的 dict；暫停時是同一個物件，不重複餵進濾波
         fresh = imu_data is not self._last_imu_obj
         self._last_imu_obj = imu_data
+        if fresh and self.arbiter is not None and not self.arbiter.paused:
+            self._fresh_seen = True
         self.last_accel = imu_data.get("accelero")
         was = self.fall.state.rel_over
         s = self.fall.update(now, self.last_accel, imu_data.get("gyro"), fresh=fresh)
