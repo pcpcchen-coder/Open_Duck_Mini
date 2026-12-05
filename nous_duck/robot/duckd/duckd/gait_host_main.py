@@ -15,10 +15,13 @@
 from __future__ import annotations
 
 import argparse
+import faulthandler
 import json
 import logging
 import math
 import os
+import signal
+import sys
 import time
 from pathlib import Path
 from typing import Callable
@@ -242,6 +245,11 @@ def main() -> int:  # pragma: no cover - 只在鴨子上跑（要上游 runtime 
     p.add_argument("--no-imu-log", action="store_true", help="不記 IMU")
     args = p.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    # 2026-12-05 晚實機：直走時步態 host 兩次卡住、被 duckd 用 SIGTERM 結束，看不到卡在哪裡。
+    # 上游用 print 報舵機 CRC 錯誤，stdout 接 journal 時是整塊緩衝，被結束就丟了：改成一行一寫；
+    # 收到 SIGTERM 先把所有執行緒的 traceback 寫到 stderr（journal），再照原本的處理結束（chain）
+    sys.stdout.reconfigure(line_buffering=True)
+    faulthandler.register(signal.SIGTERM, all_threads=True, chain=True)
 
     from .gait_host import build_rl_walk  # noqa: PLC0415
 
