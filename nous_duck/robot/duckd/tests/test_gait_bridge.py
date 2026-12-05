@@ -141,11 +141,13 @@ def test_relative_tilt_over_15_deg_stops_walking():
     r.poll(5)
     r.ep.inbox.append({"kind": "resume"})
     r.poll(2)
+    assert r.statuses()[-1]["tilt_baseline"] == "pending" and r.statuses()[-1]["rel_tilt_deg"] is None
     r.ep.inbox.append({"kind": "walk", "vx": 0.15, "vy": 0.0, "yaw": 0.0, "ttl_ms": 3000})
     for _ in range(10):  # 策略在跑：每圈一筆新的 IMU（新的 dict）；站著本來就有 5° roll，基準取這幾筆
         r.rl.imu.last_imu_data = _imu_roll(5)
         r.poll()
     assert not r.rl.paused and r.statuses()[-1]["rel_tilt_deg"] == pytest.approx(0, abs=0.1)
+    assert r.statuses()[-1]["tilt_baseline"] == "ready"
     w = -math.radians(18) / (10 * 0.02)  # 0.2 秒內相對多傾 18°（總共 23°，還沒到 45° 的跌倒）
     for i in range(1, 11):
         r.rl.imu.last_imu_data = _imu_roll(5 + 1.8 * i, w)

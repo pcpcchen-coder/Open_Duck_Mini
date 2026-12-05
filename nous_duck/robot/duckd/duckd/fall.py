@@ -40,10 +40,14 @@ COMP_GATE = 0.25
 G = 9.81
 #: 兩筆 IMU 之間隔超過這麼久（例如暫停過）：不積分陀螺儀，直接用加速度重新對齊
 COMP_MAX_DT_S = 0.1
-#: 基準取靜止的幾筆平均：|ω| 小於這個值、加速度可信的前 BASE_N 筆；等了 BASE_WAIT 筆還湊不滿就用已經有的
+#: 基準取靜止的幾筆平均：|ω| 小於這個值、加速度可信的前 BASE_N 筆。
+#: 等了 BASE_WAIT 筆還湊不滿：改用互補濾波當下的重力方向當基準，並標記 `baseline_fallback`（不拿擺動中某一筆當基準）
 BASE_N = 5
 BASE_MAX_RATE = 0.3
 BASE_WAIT = 15
+#: 每次重新取基準時，先丟掉這麼多筆「新」讀值：上游 imu_queue 是 maxsize=1，暫停時佇列裡留一筆、worker 卡在 put
+#: 另一筆，兩筆都是上次停下那一刻讀的（整合線 2026-12-05 審 PR #161 指出）。丟掉之後下一筆隔了很久，濾波會直接對齊加速度
+BASE_SKIP = 2
 
 
 def angle_between(a, b) -> float | None:
@@ -117,6 +121,8 @@ class FallState:
     since: float | None = None
     rel_tilt_deg: float | None = None  # 相對 baseline（剛站好時）的傾角變化；互補濾波（停下用這個）
     rel_tilt_raw_deg: float | None = None  # 同上，只用加速度計（2026-12-05 以前的算法；只回報，對照用）
+    baseline_ready: bool = False  # False＝基準還沒建立：rel_tilt_deg 是 null，相對傾角保護還沒作用（45° 跌倒照樣判斷）
+    baseline_fallback: bool = False  # 湊不到靜止的讀值，改用濾波當下的重力方向當基準
     rel_over: bool = False  # 相對變化 > REL_STOP_DEG 持續 REL_HOLD_S
     events: list = field(default_factory=list)
 
@@ -140,6 +146,7 @@ class FallDetector:
         self._base_pending = True
         self._base_samples: list = []
         self._base_seen = 0
+        self._skip = BASE_SKIP
         self._rel_since: float | None = None
 
     def set_baseline(self, accel) -> bool:
@@ -149,26 +156,37 @@ class FallDetector:
         self.baseline = tuple(float(v) for v in accel)
         self._g0 = _unit(self.baseline)
         self._g = self._g0
-        self._base_pending, self._base_samples, self._base_seen = False, [], 0
+        self._base_pending, self._base_samples, self._base_seen, self._skip = False, [], 0, 0
         self._rel_since = None
         self.state.rel_over = False
+        self.state.baseline_ready = True
         return True
 
     def begin_baseline(self) -> None:
         """從接下來的 IMU 讀值重新取基準（例如每次 resume）：靜止、加速度可信的前 BASE_N 筆平均。"""
         self._base_pending, self._base_samples, self._base_seen = True, [], 0
+        self._skip = BASE_SKIP
         self._rel_since = None
         self.state.rel_over = False
         self.state.rel_tilt_deg = self.state.rel_tilt_raw_deg = None
+        self.state.baseline_ready = self.state.baseline_fallback = False
 
     def _collect_baseline(self, a, rate) -> None:
         self._base_seen += 1
         if _trusted(a) and (rate is None or rate < BASE_MAX_RATE):
             self._base_samples.append(a)
-        if len(self._base_samples) >= BASE_N or (self._base_seen >= BASE_WAIT and self._base_samples):
+        if len(self._base_samples) >= BASE_N:
             n = len(self._base_samples)
             avg = tuple(sum(v[i] for v in self._base_samples) / n for i in range(3))
             self.set_baseline(avg)
+        elif self._base_seen >= BASE_WAIT:
+            still = len(self._base_samples)
+            g = self._g if self._g is not None else _unit(a)
+            gx, gy, gz = g
+            self.set_baseline((gx * G, gy * G, gz * G))
+            self._g = g
+            self.state.baseline_fallback = True
+            self.state.events.append(("baseline_fallback", {"still_samples": still}))
 
     def _filter(self, now: float, a, gyro) -> None:
         """互補濾波一步：g ← g − (ω×g)·dt；加速度可信就 g ← (1−k)·g + k·a/|a|，k = dt/(τ+dt)；再正規化。"""
@@ -197,6 +215,9 @@ class FallDetector:
         a = _vec(accel)
         w = _vec(gyro)
         rate_now = None if w is None else math.sqrt(sum(v * v for v in w))
+        if fresh and a is not None and t is not None and self._skip > 0:
+            self._skip -= 1  # 重新取基準後的前幾筆可能是暫停前的舊讀值：不進濾波、不進基準
+            fresh = False
         if fresh and a is not None and t is not None:
             self._filter(now, a, w)
             if self._base_pending:

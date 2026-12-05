@@ -80,6 +80,8 @@
   - 只用新的 IMU 讀值，暫停時凍結的那一筆不重複積分。
   - `walk-status` 的 `gait.rel_tilt_deg` 是新算法，停下用這個；`gait.rel_tilt_raw_deg` 是舊算法，只回報、對照用。
   - 跌倒（45°）的判斷不變。
+  - **基準**：每次 resume 之後，先丟掉前 2 筆讀值（上游佇列裡留著暫停前的舊讀值），再取靜止的前 5 筆平均。看過 15 筆還湊不滿，就改用濾波當下的重力方向，`gait.tilt_baseline` 回報 `fallback`，日誌也會記一筆警告。
+  - `gait.tilt_baseline` 是 `pending` 的時候，`rel_tilt_deg` 是 null，**相對傾角保護還沒作用**（45° 跌倒照樣判斷）。著地時要看到它變成 `ready` 或 `fallback`，才放開手。正常情況下，`walk-cmd` 之後約 0.15 秒就會變。
 - **IMU 紀錄**：步態 host 每次把每筆新的 IMU 讀值（約 50 Hz：加速度、陀螺儀、足底、新舊兩個傾角）寫到 Pi 上的 `~/duck/walk-logs/imu-<時間>.jsonl`，給 C 線對照。
 - **門檻**（C 線）：原地轉 `--tilt-stop-deg 10`，直走 0.15 用 `--tilt-stop-deg 12`，持續 0.2 s 不變。
 - **下一次著地的順序**（每一步都要使用者當場同意）：

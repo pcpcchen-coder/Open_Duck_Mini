@@ -25,7 +25,7 @@ from typing import Callable
 
 from . import gait_link
 from .arbiter import SafetyArbiter
-from .fall import REL_HOLD_S, FallDetector
+from .fall import BASE_WAIT, REL_HOLD_S, FallDetector
 from .limits import Limits
 
 log = logging.getLogger("duckd.gait_host")
@@ -108,6 +108,7 @@ class GaitBridge:
         self.feet: tuple[bool, bool] | None = None
         self.last_accel = None
         self._last_imu_obj = None
+        self._fallback_logged = False
         self.imu_log = imu_log  # 50 Hz 原始 IMU 紀錄（每筆新讀值一行 JSON）；None＝不記
         self.leg_target_fault: str | None = None
         self.feet_count = FeetCounter()
@@ -155,6 +156,11 @@ class GaitBridge:
         self.last_accel = imu_data.get("accelero")
         was = self.fall.state.rel_over
         s = self.fall.update(now, self.last_accel, imu_data.get("gyro"), fresh=fresh)
+        if s.baseline_fallback and not self._fallback_logged:
+            self._fallback_logged = True
+            log.warning("相對傾角的基準湊不到靜止的讀值（%d 筆內）：改用濾波當下的重力方向", BASE_WAIT)
+        elif not s.baseline_fallback:
+            self._fallback_logged = False
         if fresh and self.imu_log is not None:
             self._log_imu(now, imu_data, s)
         if s.rel_over and not was and not a.paused:
@@ -210,7 +216,7 @@ class GaitBridge:
             "feet": list(self.feet) if self.feet is not None else None, "imu": self.imu_seen,
             "polls": self.polls, "rejected": self.rejected, "last_reject": self.last_reject or None,
             "finishing": self.finishing_since is not None,
-            "rel_tilt_deg": f.rel_tilt_deg, "rel_tilt_raw_deg": f.rel_tilt_raw_deg, "tilt_stop": bool(f.rel_over), "tilt_stop_deg": self.fall.rel_stop_deg, "leg_target_fault": self.leg_target_fault,
+            "rel_tilt_deg": f.rel_tilt_deg, "rel_tilt_raw_deg": f.rel_tilt_raw_deg, "tilt_baseline": "fallback" if f.baseline_fallback else ("ready" if f.baseline_ready else "pending"), "tilt_stop": bool(f.rel_over), "tilt_stop_deg": self.fall.rel_stop_deg, "leg_target_fault": self.leg_target_fault,
             "touchdowns": list(self.feet_count.touchdowns), "both_off_max_s": round(self.feet_count.both_off_max, 3),
         }
 
