@@ -114,6 +114,8 @@ class GaitBridge:
         self._fallback_logged = False
         self._fresh_seen = False  # 這個行程裡策略有沒有跑過（跑過才會在暫停時留下舊讀值）
         self.imu_log = imu_log  # 50 Hz 原始 IMU 紀錄（每筆新讀值一行 JSON）；None＝不記
+        self._rl = None  # 上游的 RLWalk：記錄時讀 motor_targets
+        self.last_dof_pos = None  # 上游 get_obs 最近一次讀回的 14 個關節角度（rad）；watch_positions 之後才有
         self.leg_target_fault: str | None = None
         self.feet_count = FeetCounter()
 
@@ -147,8 +149,25 @@ class GaitBridge:
                 self.finishing_since, self.finish_reason = now, m.get("reason") or "finish"
                 a.stop(now)
 
+    def watch_positions(self, rl) -> None:
+        """包住上游的 `hwi.get_present_positions`，把每次讀回的角度留一份給 IMU 紀錄（C 線：對照目標與實際角度）。
+        不多讀匯流排：上游本來每圈就會讀一次。"""
+        hwi = getattr(rl, "hwi", None)
+        orig = getattr(hwi, "get_present_positions", None)
+        if orig is None:
+            return
+
+        def wrapped(*args, **kwargs):
+            pos = orig(*args, **kwargs)
+            self.last_dof_pos = pos
+            return pos
+
+        hwi.get_present_positions = wrapped
+
     def sense(self, now: float, imu_data: dict | None, feet, rl=None) -> None:
         self.feet = feet
+        if rl is not None:
+            self._rl = rl
         self.feet_count.update(now, feet)
         a = self.arbiter
         if rl is not None and self.leg_target_fault is None:
@@ -184,11 +203,20 @@ class GaitBridge:
                 return None
         rec = {"t": round(now, 4), "a": r(imu_data.get("accelero")), "w": r(imu_data.get("gyro")),
                "feet": list(self.feet) if self.feet is not None else None,
-               "rel": s.rel_tilt_deg, "raw": s.rel_tilt_raw_deg, "paused": bool(self.arbiter.paused)}
+               "rel": s.rel_tilt_deg, "raw": s.rel_tilt_raw_deg, "paused": bool(self.arbiter.paused),
+               # 腿 10 顆（LEG_JOINTS 順序：左 yaw、roll、pitch、膝、踝，右同）：上游送出的目標與最近一次讀回的角度（rad）
+               "tgt": self._legs(getattr(self._rl, "motor_targets", None)), "pos": self._legs(self.last_dof_pos)}
         try:
             self.imu_log.write(json.dumps(rec) + "\n")
         except (OSError, ValueError):
             self.imu_log = None  # 寫不進去就停止記錄，不影響走路
+
+    @staticmethod
+    def _legs(v):
+        try:
+            return [round(float(v[i]), 4) for i in LEG_INDEX]
+        except (TypeError, ValueError, IndexError):
+            return None
 
     def _check_leg_targets(self, now: float, rl) -> None:
         """上游送出去的腿部目標偏離站姿太多＝觀測組錯了（C 線建議）：緊急停止（凍結、扭力保持）。"""
@@ -282,6 +310,7 @@ def main() -> int:  # pragma: no cover - 只在鴨子上跑（要上游 runtime 
         rl_walk, source, _ = build_rl_walk(args.runtime_dir, args.onnx, arbiter, overrides=overrides,
                                            duck_config=args.duck_config, check_commit=not args.fake)
         source.bridge = bridge
+        bridge.watch_positions(rl_walk)
         log.info("步態 host 開始（暫停中，等 duckd 的 resume／walk）")
         rl_walk.run()  # StopGait 會被上游的 except KeyboardInterrupt 接住；上游不關扭力
     finally:

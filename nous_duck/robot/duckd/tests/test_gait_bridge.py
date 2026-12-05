@@ -183,7 +183,27 @@ def test_imu_log_writes_one_line_per_fresh_sample():
         r.poll()
     r.poll(5)  # 同一筆：不再記
     lines = [json.loads(x) for x in r.bridge.imu_log.getvalue().splitlines()]
-    assert len(lines) == 3 and set(lines[0]) == {"t", "a", "w", "feet", "rel", "raw", "paused"}
+    assert len(lines) == 3 and set(lines[0]) == {"t", "a", "w", "feet", "rel", "raw", "paused", "tgt", "pos"}
+    assert lines[0]["tgt"] is None and lines[0]["pos"] is None  # 假的 RL 沒有目標、還沒包住讀角度
+
+
+def test_imu_log_records_leg_targets_and_present_positions():
+    """C 線要對照每顆腿部舵機的目標與實際角度（右膝是不是追不上）。只取腿的 10 個（頭的索引 5～8 不記）。"""
+    import io
+    import json
+    r = Rig()
+    r.bridge.imu_log = io.StringIO()
+    r.rl.motor_targets = [float(i) for i in range(14)]
+    calls = []
+    r.rl.hwi = type("H", (), {"get_present_positions": lambda self, ignore=(): calls.append(1) or [i / 10 for i in range(14)]})()
+    r.bridge.watch_positions(r.rl)
+    assert r.rl.hwi.get_present_positions(ignore=["left_antenna"])[13] == 1.3  # 上游照常拿到回傳值
+    r.rl.imu.last_imu_data = _imu_roll(0)
+    r.poll()
+    rec = json.loads(r.bridge.imu_log.getvalue().splitlines()[-1])
+    assert rec["tgt"] == [0.0, 1.0, 2.0, 3.0, 4.0, 9.0, 10.0, 11.0, 12.0, 13.0]
+    assert rec["pos"] == [0.0, 0.1, 0.2, 0.3, 0.4, 0.9, 1.0, 1.1, 1.2, 1.3]
+    assert len(calls) == 1  # 記錄不會多讀匯流排
 
 
 def test_leg_target_far_from_stance_estops():
