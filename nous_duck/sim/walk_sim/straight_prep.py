@@ -189,6 +189,52 @@ def hang_one(args) -> dict:
     return {"fault": fault, "action": action, "t_hang": t_hang, "detect_s": detect, "fallen_before": fallen_before, "fallen": fallen}
 
 
+# ---------------------------------------------------------------- 實機關節紀錄
+#: A 線 50 Hz 紀錄（PR #163，b1da263）的 `tgt`／`pos`：腿 10 顆，順序左 yaw、roll、pitch、膝、踝，右同（rad）
+LOG_LEG_ORDER = ("left_hip_yaw", "left_hip_roll", "left_hip_pitch", "left_knee", "left_ankle",
+                 "right_hip_yaw", "right_hip_roll", "right_hip_pitch", "right_knee", "right_ankle")
+#: §2 步驟 2 的門檻（模擬推的，見驗證紀錄 straight-prep-2026-12-05.md）
+KNEE_RATIO_LEG = 1.2
+KNEE_RATIO_KNEE = 1.5
+KNEE_WEAK_DEG = -3.0
+
+
+def joint_errors_from_log(path: Path | str, t_from: float = 0.5) -> dict:
+    """一份 50 Hz 紀錄 → 每顆腿部舵機「目標 − 實際」的平均與 RMS（度）。只用策略在跑、tgt／pos 都有的筆。
+    時間從第一筆策略在跑的紀錄算起，略過前 `t_from` 秒（起步）。"""
+    rows = [json.loads(x) for x in Path(path).read_text().splitlines() if x.strip()]
+    run = [r for r in rows if not r.get("paused") and r.get("tgt") and r.get("pos")]
+    if not run:
+        return {"n": 0}
+    t0 = run[0]["t"]
+    use = [r for r in run if r["t"] - t0 >= t_from]
+    err = np.degrees(np.array([r["tgt"] for r in use], float) - np.array([r["pos"] for r in use], float))
+    return {"n": len(use), "duration_s": round(use[-1]["t"] - t0, 2) if use else 0.0,
+            "mean_deg": {j: round(float(err[:, k].mean()), 2) for k, j in enumerate(LOG_LEG_ORDER)},
+            "rms_deg": {j: round(float(np.sqrt((err[:, k] ** 2).mean())), 2) for k, j in enumerate(LOG_LEG_ORDER)}}
+
+
+def knee_verdict(reports: list[dict]) -> dict:
+    """左轉、右轉兩份（或更多）的膝平均誤差取平均，照 §2 步驟 2 的表給路線。"""
+    ok = [r for r in reports if r.get("n")]
+    if not ok:
+        return {"route": None, "why": "沒有可用的關節紀錄"}
+    rk = float(np.mean([r["mean_deg"]["right_knee"] for r in ok]))
+    lk = float(np.mean([r["mean_deg"]["left_knee"] for r in ok]))
+    ratio = rk / lk if abs(lk) > 1e-6 else float("inf")
+    if ratio >= KNEE_RATIO_KNEE:
+        route, why = "B", "右膝明顯偏弱：先查 ID 13 的接頭、溫度、舵機本身，不用 P 補"
+    elif ratio >= KNEE_RATIO_LEG:
+        route, why = "A", "右腿偏弱：P 32（先架高），同時查右腿硬體"
+    elif rk <= KNEE_WEAK_DEG and lk <= KNEE_WEAK_DEG:
+        route, why = "A", "全身偏弱：P 32（先架高）"
+    else:
+        route, why = "C", "舵機看起來正常：P 30 直走一次收完整資料"
+    return {"right_knee_mean_deg": round(rk, 2), "left_knee_mean_deg": round(lk, 2), "ratio": round(ratio, 2),
+            "route": route, "why": why, "logs": len(ok),
+            "note": "門檻是模擬值；兩趟要一左一右，轉向本身會讓兩膝負擔不同"}
+
+
 def _agg(rows, keys, fields):
     groups = defaultdict(list)
     for r in rows:
@@ -240,7 +286,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", type=Path)
     ap.add_argument("--quick", action="store_true")
     ap.add_argument("--workers", type=int)
+    ap.add_argument("--joints-log", type=Path, action="append", default=[],
+                    help="只分析實機 50 Hz 關節紀錄（原地左轉、右轉各一份），給 §2 步驟 2 的路線；不跑模擬")
     a = ap.parse_args(argv)
+    if a.joints_log:
+        reps = [joint_errors_from_log(p) | {"log": p.name} for p in a.joints_log]
+        for r in reps:
+            print(r["log"], "n", r.get("n"), "mean", r.get("mean_deg"))
+        v = knee_verdict(reps)
+        print("判斷", v)
+        if a.out:
+            a.out.write_text(json.dumps({"level": "實機紀錄分析", "logs": reps, "verdict": v}, ensure_ascii=False, indent=1))
+        return 0
     res = run_all(a.quick, a.workers)
     for s in res["standing"]:
         print("standing", s["fault"], "err", s["err_deg"])

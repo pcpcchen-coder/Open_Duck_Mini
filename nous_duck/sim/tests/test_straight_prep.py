@@ -2,6 +2,8 @@
 
 import math
 
+import pytest
+
 from walk_sim.model import ModelOptions, build_model
 from walk_sim.mass import model_summary
 from walk_sim.straight_prep import COM_RIGHT_ITEMS, standing
@@ -31,3 +33,33 @@ def test_standing_knee_error_signs():
     weak = standing("rknee_0.3")["err_deg"]
     assert -4.0 < nom["right_knee"] < -1.0 and -4.0 < nom["left_knee"] < -1.0
     assert weak["right_knee"] < 1.5 * weak["left_knee"]
+
+
+def _fake_log(path, rk, lk):
+    import json
+
+    from walk_sim.straight_prep import LOG_LEG_ORDER
+
+    rows = [{"t": 0.0, "paused": True, "tgt": None, "pos": None}]
+    for i in range(150):
+        tgt = [0.1] * 10
+        pos = [0.1] * 10
+        pos[LOG_LEG_ORDER.index("right_knee")] = 0.1 - math.radians(rk)  # 目標 − 實際 = rk 度
+        pos[LOG_LEG_ORDER.index("left_knee")] = 0.1 - math.radians(lk)
+        rows.append({"t": 1.0 + i * 0.02, "paused": False, "tgt": tgt, "pos": pos})
+    path.write_text("\n".join(json.dumps(r) for r in rows))
+    return path
+
+
+def test_knee_verdict_routes(tmp_path):
+    from walk_sim.straight_prep import joint_errors_from_log, knee_verdict
+
+    def route(rk, lk):
+        r = joint_errors_from_log(_fake_log(tmp_path / f"{rk}_{lk}.jsonl", rk, lk))
+        assert r["mean_deg"]["right_knee"] == pytest.approx(rk, abs=0.01)
+        return knee_verdict([r])["route"]
+
+    assert route(-2.5, -2.2) == "C"
+    assert route(-3.4, -3.3) == "A"
+    assert route(-3.8, -3.0) == "A"
+    assert route(-8.4, -4.4) == "B"
