@@ -254,7 +254,9 @@ def main() -> int:  # pragma: no cover - 只在鴨子上跑（要上游 runtime 
         try:
             args.imu_log_dir.mkdir(parents=True, exist_ok=True)
             path = args.imu_log_dir / time.strftime("imu-%Y%m%d-%H%M%S.jsonl")
-            imu_log = open(path, "w", buffering=1 << 16)  # noqa: SIM115 - 走完才關
+            # 一行一寫（line buffering，約 50 次／秒，很便宜）：步態 host 卡住被 duckd 用 SIGTERM 結束時，緩衝區來不及寫出。
+            # 2026-12-05 晚實機：直走那段被結束，64 KB 緩衝整份沒寫進檔案
+            imu_log = open(path, "w", buffering=1)  # noqa: SIM115 - 走完才關
             log.info("IMU 紀錄：%s", path)
         except OSError as e:
             log.warning("IMU 紀錄開不了（%s）：不記，照常走", e)
