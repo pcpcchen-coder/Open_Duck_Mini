@@ -27,7 +27,7 @@
 - [ ] 在 Pi 上跑唯讀取樣（只讀控制台狀態，不送指令）：
   `python3 ~/duck/tools/stance_load_sample.py --seconds 20 --out ~/duck/stance-load-$(date +%H%M%S).json`
 - [ ] 看輸出：每顆的 `目標−實際`（3 秒以上的平均）、負載、有沒有異常旗標。判讀照 C 線 §2（例如右膝比左膝多 ≥ 1.5° 算可疑）。負載比沒有 C 線的門檻，只當參考。
-- [ ] 同時在控制台讀腿部 10 顆的 kp（唯讀）。上游 `RLWalk` 的 `pid` 參數只在 `start()` 裡套用，上游的 `__main__` 和我們的步態 host 都沒呼叫 `start()`，所以走路時用的是舵機裡原本的 P 值，要先知道是多少。
+- [ ] 同時在控制台讀腿部 10 顆的 kp（唯讀）。上游 376de65 的 `RLWalk.__init__` 會呼叫 `start()`，把腿的 P 寫成 `pid[0]`（預設 30，頭 8），所以每次 walk-start 都會寫成 30；預期讀到 30。rustypot 寫的是 RAM 還是 EEPROM、會不會被鎖定旗標擋，還沒核對，讀到別的值就照實記下來。
 - [ ] 可選：使用者用手把重心輕推到右腳、再推到左腳，各取 10 秒（模擬單腳撐）。
 - [ ] 結果和 JSON 交給 C 線。
 
@@ -35,7 +35,7 @@
 
     cd nous_duck/sim && .venv/bin/python -m walk_sim.straight_prep --joints-log <左轉.jsonl> --joints-log <右轉.jsonl>
 
-路線 A（調 P）**怎麼改 P 還沒定**（見上面 kp 那條），要使用者和整合線決定。
+路線 A（調 P）：做法是讓 `walk-start` 把 `pid=[P,0,0]` 傳給 `RLWalk`（C 線建議 32，範圍 30～36），不改上游。**這是另一批，還沒做**，而且要使用者同意才實作、才用。
 
 ## 3. 原地轉收新版 50 Hz 紀錄（C 線 c）
 
