@@ -114,3 +114,15 @@ def test_weigh_check_measured_runs():
     out = run_measured(2455.0, None, 2)
     assert out["simulated"] is True
     assert out["rows"][0]["verdict"]["ok_to_ground_test"] is True
+
+
+def test_battery_21700_delta():
+    from walk_sim.mass import model_summary
+    from walk_sim.model import build_model
+    from walk_sim.weigh_check import battery_delta_g, nominal_masses, opts_for
+
+    assert battery_delta_g() == pytest.approx(69.0)
+    s = model_summary(build_model(opts_for(0.0, 0.0, 1.0, battery=True)))
+    nom = nominal_masses()
+    assert s["total_mass_kg"] * 1000 == pytest.approx(nom["total_g"] + 69.0, abs=0.5)
+    assert s["head_assembly_mass_kg"] * 1000 == pytest.approx(nom["head_assembly_g"], abs=0.5)  # 電池只動機身
