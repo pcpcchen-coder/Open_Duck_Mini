@@ -142,6 +142,26 @@ def test_hung_host_is_terminated_then_killed_then_reclaimed():
     assert r.w.state == "idle" and r.core.engaged
 
 
+def test_hang_while_walking_locks_fallen_because_last_status_is_stale():
+    """2026-12-05 晚實機：步態 host 兩次在快倒時卡住，最後一份 status 寫沒倒，實際上倒了。"""
+    r = Rig()
+    r.to_walking()
+    r.run(0.3, status={"paused": False, "fallen": False})  # 策略在跑
+    r.run(1.0)  # 之後沒有 status：卡住 → SIGTERM → 收回
+    assert r.proc.terminated and r.w.state == "idle"
+    assert r.w.result["fallen"] is None and r.core.arbiter.fallen
+    assert any("reset-fallen" in x for x in r.w.result["reasons"])
+    assert handle(r.core, None, {"cmd": "reset-fallen"}, now=r.h.t)["reset"]
+
+
+def test_hang_while_paused_does_not_lock_fallen():
+    r = Rig()
+    r.to_walking()  # status 都是 paused
+    r.run(1.0)
+    assert r.proc.terminated and r.w.state == "idle"
+    assert r.w.result["fallen"] is False and not r.core.arbiter.fallen
+
+
 def test_launch_timeout_reclaims():
     r = Rig()
     assert r.w.start(r.h.t)["ok"]

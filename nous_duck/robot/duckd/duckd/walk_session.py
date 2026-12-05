@@ -87,6 +87,8 @@ class WalkSession:
         self.preempted: list[dict] = []  # 被搶占的紀錄（給之後的任務管理：任務被手動控制打斷後不自動繼續）
         self._killing_at: float | None = None
         self._deadline: float | None = None
+        #: 走路中（策略在跑）步態 host 沒回應被結束：最後一份 status 不代表結束時的狀態
+        self._hung_while_moving = False
 
     # ---------------------------------------------------------- 入口（本機 duckd-ctl）
     def _spawn_extra(self) -> list[str]:
@@ -111,6 +113,7 @@ class WalkSession:
                     return {"ok": False, "error": f"--tilt-stop-deg 只能是 {lo:g}～{hi:g}（只能比預設 15° 嚴）"}
             self.tilt_stop_deg = None if tilt_stop_deg is None else float(tilt_stop_deg)
             self.suspended, self.fake, self.bye, self.last_status, self.result = suspended, fake, None, None, None
+            self._hung_while_moving = False
             c._cancel_gesture("interrupted")
             c._end_tracking()
             c._clear_hold("release")
@@ -232,6 +235,8 @@ class WalkSession:
             if self._killing_at is None and (
                     (self.state == "walking" and stale) or (self._deadline is not None and now >= self._deadline)):
                 why = "0.5 s 沒有收到步態 host 的狀態" if stale else f"{self.state} 逾時"
+                if stale and not (self.last_status or {}).get("paused", True):
+                    self._hung_while_moving = True
                 self._kill(now, why)
             if self._killing_at is not None and now - self._killing_at >= KILL_AFTER_S and self.proc.poll() is None:
                 self._event(now, "kill", "SIGTERM 之後還在，送 SIGKILL")
@@ -350,9 +355,15 @@ class WalkSession:
                                "torque": "腿與頭的扭力可能還開著、沒人監看：請扶著鴨子"}
                 self._enter("failed", now, None, self.result["error"])
                 return
-            if last.get("fallen"):
+            fallen: bool | None = bool(last.get("fallen"))
+            if self._hung_while_moving and not self.suspended:
+                # 2026-12-05 晚實機：兩次都在快倒時卡住，最後一份 status 寫沒倒，實際上倒了。
+                # 卡住期間舵機停在最後的目標上，倒沒倒 duckd 不知道：寧可當作倒了，人看過再 reset-fallen
+                fallen = None
+                reasons.append("步態 host 走路中卡住：不知道有沒有倒，先鎖定成跌倒；扶好、看過之後用 duckd-ctl reset-fallen 解除")
+            if fallen is not False:
                 c.arbiter.fallen = True
-            self.result = {"ok": True, "reasons": reasons, "fallen": bool(last.get("fallen")),
+            self.result = {"ok": True, "reasons": reasons, "fallen": fallen,
                            "settled": bool((self.bye or {}).get("settled"))}
             self.proc = None
             self._enter("idle", now, None, "；".join(r for r in reasons if r))
