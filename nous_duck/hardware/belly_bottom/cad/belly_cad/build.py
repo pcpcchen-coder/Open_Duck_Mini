@@ -16,7 +16,7 @@ from . import params as P
 from .geom import to_trimesh
 from .parts import Part, build_all
 from .upstream import load
-from .variant import VARIANTS, widen
+from .variant import VARIANTS, use
 
 OUT_DIR = Path(__file__).resolve().parents[2] / "stl"
 SHELL_T = 1.2
@@ -38,8 +38,8 @@ class BuildResult:
 
 
 def build(suffix: str = "") -> BuildResult:
-    mm = VARIANTS[suffix]
-    with widen(mm):
+    mm = VARIANTS[suffix]["widen"]
+    with use(suffix):
         parts = build_all()
     up = load("body_middle_bottom")
     entries = []
@@ -64,6 +64,7 @@ def build(suffix: str = "") -> BuildResult:
         "rear_floor_thickness_mm": [3.1, P.REAR_FLOOR_T],
         "rear_screw_depth_mm": [7.0, P.REAR_BLOCK_X1 - P.REAR_X0],
         "parts": entries,
+        "variant": "現行版" if not suffix else "試試看：兩個螺絲孔中間的高度（z {:.2f}）前後側板各加一條橫向肋，穿過所有垂直肋".format(P.H_RIB_Z),
         "upstream_solid_cm3": round(up.volume() / 1000, 1),
         "upstream_estimated_g": round(est_grams(up), 0),
         "plate_thickness_mm": [P.PLATE_T, P.NEW_T],

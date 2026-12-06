@@ -79,7 +79,8 @@ def test_plate_doubled(body, s):
             solid = box(x - 0.3, x + 0.3, s * (P.PLATE_Y_OUT - P.NEW_T + 0.2), s * (P.PLATE_Y_OUT - 0.2), z - 0.3, z + 0.3)
             assert (body ^ solid).volume() > 0.95 * solid.volume(), f"x={x} z={z}"
             inside = box(x - 0.3, x + 0.3, s * (P.PLATE_Y_OUT - P.NEW_T - 2.0), s * (P.PLATE_Y_OUT - P.NEW_T - 0.3), z - 0.3, z + 0.3)
-            assert (body ^ inside).volume() < 0.01, "肋以外不能更厚"
+            if not (P.H_RIB and P.H_RIB_Z - 9.0 < z < P.H_RIB_Z + 2.0):
+                assert (body ^ inside).volume() < 0.01, "肋以外不能更厚"
     behind = box(x0 - 2.0, x0 - 0.2, s * 50, s * 54, -45, -30)
     assert (body ^ behind).volume() < 0.01, "側板後緣沒有往後（不擋髖部轉向）"
 
@@ -116,3 +117,18 @@ def test_front_ribs_gusseted_down_to_floor(body, s):
     for x in (36.0, 44.0, 57.0, 61.0):
         probe = box(x - 0.3, x + 0.3, s * 39.7, s * 40.3, ft + 2.7, ft + 3.3)
         assert (body ^ probe).volume() > 0.97 * probe.volume(), f"內角斜角 x={x}"
+
+
+@pytest.mark.parametrize("s", (1, -1))
+def test_horizontal_rib_only_in_hrib_variant(body, s):
+    """_hrib 版本（使用者 2026-12-06「試試看」）：兩個螺絲孔中間的高度，前後兩段側板各一條橫向肋，穿過所有垂直肋；現行版沒有。"""
+    z = P.H_RIB_Z
+    xs = [plate_x0() + 1.0, *[(a + b) / 2 for a, b in zip(rib_xs(), rib_xs()[1:])], *rib_xs(), front_x() - P.FRONT_WALL_T - 1.0,
+          -78.0, -57.5, *P.REAR_RIB_XS, P.REAR_WALL_X1 - 1.0]
+    for x in xs:
+        probe = box(x - 0.3, x + 0.3, s * (P.RIB_IN_Y + 0.5), s * (P.RIB_IN_Y + 1.5), z - 1.0, z + 1.0)
+        full = (body ^ probe).volume() > 0.97 * probe.volume()
+        if P.H_RIB:
+            assert full, f"橫向肋 x={x}"
+        elif all(abs(x - r) > P.RIB_T for r in [*rib_xs(), *P.REAR_RIB_XS]):
+            assert (body ^ probe).volume() < 0.01, f"現行版不該有橫向肋 x={x}"

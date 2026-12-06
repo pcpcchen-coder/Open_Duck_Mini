@@ -51,8 +51,8 @@ def test_rear_screw_hole_deeper(body, y, z):
 def test_rear_bosses_joined_down_to_floor(body, s):
     """同一側兩顆鎖孔連成一整塊，往下一路接到底板、往外接側牆（中間、下面都沒有空）。"""
     y0 = s * (P.REAR_BLOCK_Y_IN + 0.5)
-    # 下段從 x −90 開始量（後方角落 4.6 mm 讓腿，REAR_LEG_CLEAR），往外只量到 |y| 46（再外面是斜邊外面）
-    for x0, x1, y1, z0, z1 in ((P.REAR_X0 + 3.0, P.REAR_BLOCK_X1 - 1.0, P.PLATE_Y_OUT - 0.5, -58.0, -27.0), (-90.0, P.REAR_BLOCK_X1 - 1.0, 46.0, -78.0, -66.0)):
+    # 下段從接電池盒那面就開始實心（使用者追問後取消讓腿的角落），往外只量到 |y| 46（再外面是斜邊外面）
+    for x0, x1, y1, z0, z1 in ((P.REAR_X0 + 3.0, P.REAR_BLOCK_X1 - 1.0, P.PLATE_Y_OUT - 0.5, -58.0, -27.0), (P.REAR_X0 + 0.5, P.REAR_BLOCK_X1 - 1.0, 46.0, -78.0, -66.0)):
         probe = box(x0, x1, y0, s * y1, z0, z1)
         hole = cyl("x", (0, s * 45.0, -62.03), 2.1, x0 - 1, x1 + 1)
         assert _solid(body, probe - hole), f"z {z0}～{z1}"
@@ -66,7 +66,8 @@ def test_rear_walls_thick_with_ribs(body, s):
             solid = box(x - 0.3, x + 0.3, s * (P.PLATE_Y_OUT - P.NEW_T + 0.2), s * (P.PLATE_Y_OUT - 0.2), z - 0.3, z + 0.3)
             assert _solid(body, solid, 0.95), f"x={x} z={z}"
             inside = box(x - 0.3, x + 0.3, s * (P.PLATE_Y_OUT - P.NEW_T - 2.0), s * (P.PLATE_Y_OUT - P.NEW_T - 0.3), z - 0.3, z + 0.3)
-            assert (body ^ inside).volume() < 0.01
+            if not (P.H_RIB and P.H_RIB_Z - 9.0 < z < P.H_RIB_Z + 2.0):
+                assert (body ^ inside).volume() < 0.01
     for x in P.REAR_RIB_XS:
         for z in (P.PLATE_Z_TOP - 1.0, -40.0, -65.0):
             probe = box(x - 0.8, x + 0.8, s * (P.RIB_IN_Y + 0.5), s * (P.RIB_IN_Y + 1.5), z - 0.5, z + 0.5)

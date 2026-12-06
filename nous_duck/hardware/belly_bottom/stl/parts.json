@@ -20,11 +20,12 @@
         110.0,
         86.2
       ],
-      "solid_volume_cm3": 254.2,
+      "solid_volume_cm3": 255.4,
       "estimated_g_each": 159.0,
       "orientation": "和上游 body_middle_bottom 同方向放進切片軟體"
     }
   ],
+  "variant": "現行版",
   "upstream_solid_cm3": 147.5,
   "upstream_estimated_g": 102.0,
   "plate_thickness_mm": [

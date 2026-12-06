@@ -27,8 +27,9 @@ def _static_upstream(dk, exclude_roots):
     return union_all(parts)
 
 
-def _new_hits(body, bodies_of, grids, whole_trunk=False):
-    """whole_trunk：上游「整個機身」（含上蓋、背殼、電池）本來就會撞到的姿勢不算（那些姿勢實機到不了）。"""
+def _new_hits(body, bodies_of, grids, whole_trunk=False, blocked_by=None):
+    """whole_trunk：上游「整個機身」（含上蓋、背殼、電池）本來就會撞到的姿勢不算（那些姿勢實機到不了）。
+    blocked_by：這串零件有任何一個撞到它的姿勢不算（腿：電池盒 body_back 擋住、實機到不了的姿勢）。"""
     dk = K.duck()
     old = load("body_middle_bottom") + load("body_front")
     if whole_trunk:
@@ -44,6 +45,8 @@ def _new_hits(body, bodies_of, grids, whole_trunk=False):
             for vals in itertools.product(*ranges):
                 dk.set_pose(dict(zip(joints, vals)))
                 meshes = dk.meshes(bodies)
+                if blocked_by is not None and any((K.solid(v, f) ^ blocked_by).volume() > 0.5 for _, v, f in meshes):
+                    continue
                 if whole_trunk and any((K.solid(v, f) ^ old).volume() > 0.5 for _, v, f in meshes):
                     continue  # 這串零件有任何一個在上游本來就撞到機身：這個姿勢實機到不了
                 for name, v, f in meshes:
@@ -60,7 +63,7 @@ def _new_hits(body, bodies_of, grids, whole_trunk=False):
 @pytest.fixture(scope="module")
 def leg_hits(body):
     legs = {s: (h, [f"{s}_{j}" for j in LEG_GRID]) for s, h in K.HIP.items()}
-    return _new_hits(body, legs, list(LEG_GRID.values()))
+    return _new_hits(body, legs, list(LEG_GRID.values()), blocked_by=load("body_back"))
 
 
 def test_legs_only_extreme_folded_poses(leg_hits):
@@ -73,6 +76,19 @@ def test_head_no_new_collision(body):
     """頭沒有多撞；上游整個機身（上蓋、背殼、電池）本來就擋住的姿勢不算。"""
     hits = _new_hits(body, {"head": ("neck_pitch_assembly", list(HEAD_GRID))}, list(HEAD_GRID.values()), whole_trunk=True)
     assert hits == [], hits[:5]
+
+
+def test_rear_corner_poses_blocked_by_battery_box():
+    """後方角落不再讓腿：髖部三個關節同時到極限、會掃進後方角落的姿勢，腿已經先穿進電池盒（body_back），實機到不了。"""
+    dk = K.duck()
+    back = load("body_back")
+    try:
+        for side, q in (("left", dict(hip_yaw=25, hip_roll=-25, hip_pitch=-70, knee=0)), ("right", dict(hip_yaw=-25, hip_roll=25, hip_pitch=70, knee=0))):
+            dk.set_pose({f"{side}_{j}": a for j, a in q.items()})
+            inside = sum((K.solid(v, f) ^ back).volume() for _, v, f in dk.meshes(dk.subtree(K.HIP[side])))
+            assert inside > 1000.0, (side, inside)
+    finally:
+        dk.set_pose()
 
 
 def test_static_parts_clear(body):
