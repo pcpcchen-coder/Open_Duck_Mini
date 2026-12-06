@@ -19,8 +19,11 @@ def test_upstream_kept_entirely(body, up_ext):
     """切口後面的上游原樣；前段往前移後也每一點都在（只加料，不挖料）。"""
     up = load("body_middle_bottom")
     rear = box(-200, P.EXTEND_SPLIT_X, -100, 100, -200, 100)
-    assert ((up ^ rear) - body).volume() < 0.5
-    assert (up_ext - body).volume() < 0.5
+    # 鎖電池盒的 Ø4 熱熔螺母段照上游孔徑重新打（只差圓柱的多邊形細分）
+    inserts = [cyl("x", (0, y, z), P.REAR_INSERT_D / 2 + 0.1, P.REAR_X0 - 1, P.REAR_X0 + P.REAR_INSERT_DEPTH + 0.1) for y, z in P.REAR_SCREWS]
+    keep = (up ^ rear) - inserts[0] - inserts[1] - inserts[2] - inserts[3]
+    assert (keep - body).volume() < 0.5
+    assert (up_ext - body - inserts[0] - inserts[1] - inserts[2] - inserts[3]).volume() < 0.5
 
 
 def test_extended_10mm_including_side_plates(body):
@@ -44,6 +47,8 @@ def test_outside_unchanged(body, up_ext):
     for s in SIDES:
         skin = box(P.PLATE_X0, fx, s * (P.PLATE_Y_OUT - 1.0), s * (P.PLATE_Y_OUT + 1.0), -64.0, P.PLATE_Z_TOP)
         assert ((body ^ skin) - up_ext).volume() < 0.5
+    # 新加的料全部在上游外形（凸包）裡面：底下、後面（接電池盒）、斜邊外面都沒有多
+    assert (body - up_ext.hull()).volume() < 0.5
 
 
 @pytest.mark.parametrize("y,z", P.CHEST_SCREWS)

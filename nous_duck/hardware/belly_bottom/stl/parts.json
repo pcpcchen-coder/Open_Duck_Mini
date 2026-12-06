@@ -1,7 +1,15 @@
 {
   "generated_by": "nous_duck/hardware/belly_bottom/cad (python -m belly_cad)",
   "frame": "上游 print/body_middle_bottom.stl 座標：x 前、y 左、z 上，mm；STL 和上游同座標同方向",
-  "status": "設計 v0：上游原樣（前段往前延伸）＋前方側板加厚加肋＋正面封板；未列印、未實機",
+  "status": "設計 v0：上游原樣（前段往前延伸）＋前方側板加厚加肋＋正面封板＋後段（接電池盒）螺柱補強塊、斜底板加厚、側牆加厚加肋；未列印、未實機",
+  "rear_floor_thickness_mm": [
+    3.1,
+    7.0
+  ],
+  "rear_screw_depth_mm": [
+    7.0,
+    15.0
+  ],
   "parts": [
     {
       "file": "body_middle_bottom_strong.stl",
@@ -12,8 +20,8 @@
         110.0,
         86.2
       ],
-      "solid_volume_cm3": 195.2,
-      "estimated_g_each": 138.0,
+      "solid_volume_cm3": 243.1,
+      "estimated_g_each": 153.0,
       "orientation": "和上游 body_middle_bottom 同方向放進切片軟體"
     }
   ],

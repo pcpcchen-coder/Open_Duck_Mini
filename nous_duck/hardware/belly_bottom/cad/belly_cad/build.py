@@ -60,7 +60,9 @@ def build(suffix: str = "") -> BuildResult:
     summary = {
         "generated_by": "nous_duck/hardware/belly_bottom/cad (python -m belly_cad)",
         "frame": "上游 print/body_middle_bottom.stl 座標：x 前、y 左、z 上，mm；STL 和上游同座標同方向",
-        "status": "設計 v0：上游原樣（前段往前延伸）＋前方側板加厚加肋＋正面封板；未列印、未實機",
+        "status": "設計 v0：上游原樣（前段往前延伸）＋前方側板加厚加肋＋正面封板＋後段（接電池盒）螺柱補強塊、斜底板加厚、側牆加厚加肋；未列印、未實機",
+        "rear_floor_thickness_mm": [3.1, P.REAR_FLOOR_T],
+        "rear_screw_depth_mm": [7.0, P.REAR_BLOCK_X1 - P.REAR_X0],
         "parts": entries,
         "upstream_solid_cm3": round(up.volume() / 1000, 1),
         "upstream_estimated_g": round(est_grams(up), 0),
