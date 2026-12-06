@@ -102,3 +102,17 @@ def test_front_closed(body):
             probe = box(fx - P.FRONT_WALL_T + 0.3, fx - 0.3, y - 0.5, y + 0.5, z - 0.5, z + 0.5)
             assert (body ^ probe).volume() > 0.95 * probe.volume(), f"y={y} z={z} 沒封"
     assert (load("body_middle_bottom") ^ box(52.3, 54.7, -1, 1, -50, -40)).volume() < 0.01, "上游這裡本來是空的"
+
+
+@pytest.mark.parametrize("s", (1, -1))
+def test_front_ribs_gusseted_down_to_floor(body, s):
+    """使用者 2026-12-06：前段（胸板那頭）兩條肋也往下延伸成角撐接到底板，內角整條加斜角（和後段同一組尺寸）。"""
+    ft = P.FLAT_FLOOR_TOP
+    t = P.REAR_GUSSET_T / 2 - 0.3
+    for x in rib_xs():
+        for y, z in [(42.0, ft + 20.0), (35.0, ft + 10.0), (26.0, ft + 2.0)]:
+            probe = box(x - t, x + t, s * (y - 0.3), s * (y + 0.3), z - 0.3, z + 0.3)
+            assert (body ^ probe).volume() > 0.97 * probe.volume(), f"角撐 x={x} y={s * y} z={z}"
+    for x in (36.0, 44.0, 57.0, 61.0):
+        probe = box(x - 0.3, x + 0.3, s * 39.7, s * 40.3, ft + 2.7, ft + 3.3)
+        assert (body ^ probe).volume() > 0.97 * probe.volume(), f"內角斜角 x={x}"

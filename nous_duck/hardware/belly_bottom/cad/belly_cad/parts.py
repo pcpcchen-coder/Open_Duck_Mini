@@ -69,9 +69,21 @@ def _side_plus_y() -> Manifold:
     return union_all(pieces)
 
 
+def _front_gussets_plus_y() -> list[Manifold]:
+    """[使用者] 2026-12-06：前段（胸板那頭）也照後段，肋往下延伸成角撐接到底板、內角整條加斜角。底板上面平在 z −88.8。"""
+    ft = P.FLAT_FLOOR_TOP
+    g = [(P.RIB_IN_Y + 0.5, ft + P.REAR_GUSSET_H), (P.RIB_IN_Y + 0.5, ft - 3.0), (P.REAR_GUSSET_Y_IN, ft - 3.0), (P.REAR_GUSSET_Y_IN, ft - 0.3)]
+    out = [extrude_yz(g, x - P.REAR_GUSSET_T / 2, x + P.REAR_GUSSET_T / 2) for x in rib_xs()]
+    (ya, ha), (yb, hb) = P.REAR_FILLET
+    out.append(extrude_yz([(ya, ft + ha), (ya, ft - 4), (yb, ft - 4), (yb, ft + hb - 0.3)], plate_x0(), front_x() - P.FRONT_WALL_T + 0.5))
+    return out
+
+
 def reinforcement() -> Manifold:
     s = _side_plus_y()
-    return s + s.mirror([0, 1, 0])
+    g = union_all(_front_gussets_plus_y())
+    g = (g + g.mirror([0, 1, 0])) ^ extend_front(load("body_middle_bottom")).hull()
+    return s + s.mirror([0, 1, 0]) + g
 
 
 def front_wall() -> Manifold:
@@ -89,7 +101,7 @@ def rear_floor_top(x: float) -> float:
 
 def _floor_top(x: float) -> float:
     """補強後後段底板上面的 z（斜板段 rear_floor_top，前面是平底板上面 −88.8）。"""
-    return max(rear_floor_top(x), -88.8)
+    return max(rear_floor_top(x), P.FLAT_FLOOR_TOP)
 
 
 def rear_reinforcement() -> Manifold:
