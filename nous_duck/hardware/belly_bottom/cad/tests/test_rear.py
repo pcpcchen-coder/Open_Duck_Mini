@@ -4,7 +4,7 @@ import pytest
 
 from belly_cad import params as P
 from belly_cad.geom import box, cyl
-from belly_cad.parts import rear_floor_top
+from belly_cad.parts import _floor_top, rear_floor_top
 from belly_cad.upstream import load
 
 SIDES = (1, -1)
@@ -71,6 +71,27 @@ def test_rear_walls_thick_with_ribs(body, s):
         for z in (P.PLATE_Z_TOP - 1.0, -40.0, -65.0):
             probe = box(x - 0.8, x + 0.8, s * (P.RIB_IN_Y + 0.5), s * (P.RIB_IN_Y + 1.5), z - 0.5, z + 0.5)
             assert _solid(body, probe, 0.9), f"肋 x={x} z={z}"
+
+
+@pytest.mark.parametrize("s", SIDES)
+@pytest.mark.parametrize("x", P.REAR_RIB_XS)
+def test_rear_ribs_gusseted_down_to_floor(body, s, x):
+    """使用者第二次（2026-12-06）：斷在側板接底板的內角 → 每條肋往下延伸成角撐，一路接到底板上面 |y| 22。"""
+    ft = _floor_top(x)
+    t = P.REAR_GUSSET_T / 2 - 0.3
+    for y, z in [(42.0, ft + 20.0), (35.0, ft + 10.0), (26.0, ft + 2.0)]:
+        probe = box(x - t, x + t, s * (y - 0.3), s * (y + 0.3), z - 0.3, z + 0.3)
+        assert _solid(body, probe), f"x={x} y={s * y} z={z:.1f}"
+
+
+@pytest.mark.parametrize("s", SIDES)
+@pytest.mark.parametrize("x", [-77.0, -70.0, -57.0, -45.0, -40.0])
+def test_rear_wall_floor_corner_filleted(body, s, x):
+    """側板接底板的內角整條加斜角：角落 (|y| 40, 底板上面＋3) 是實心，不再是直角內角。"""
+    ft = _floor_top(x)
+    probe = box(x - 0.3, x + 0.3, s * 39.7, s * 40.3, ft + 2.7, ft + 3.3)
+    assert _solid(body, probe), f"x={x}"
+    assert not _solid(load("body_middle_bottom"), probe, 0.1) or x > -50, "上游在斜板段這裡是空的"
 
 
 def test_rear_face_flat_for_battery_box(body):

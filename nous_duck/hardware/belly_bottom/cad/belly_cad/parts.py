@@ -87,6 +87,11 @@ def rear_floor_top(x: float) -> float:
     return za + (zb - za) * (x - xa) / (xb - xa) + P.REAR_FLOOR_T
 
 
+def _floor_top(x: float) -> float:
+    """補強後後段底板上面的 z（斜板段 rear_floor_top，前面是平底板上面 −88.8）。"""
+    return max(rear_floor_top(x), -88.8)
+
+
 def rear_reinforcement() -> Manifold:
     """後段補強，全部裁在上游外形（凸包）裡面：外面一點都不多。"""
     x0 = P.REAR_X0
@@ -102,6 +107,17 @@ def rear_reinforcement() -> Manifold:
         sy = lambda pts: [(s * y, z) for y, z in pts]  # noqa: E731
         pieces.append(extrude_yz(sy(wall), x0 - 1, P.REAR_WALL_X1))
         pieces += [extrude_yz(sy(rib), x - P.RIB_T / 2, x + P.RIB_T / 2) for x in P.REAR_RIB_XS]
+        # 角撐：肋往下延伸接到底板（底板上面以下的料埋進底板、底下多出的被凸包裁掉）
+        for x in P.REAR_RIB_XS:
+            ft = _floor_top(x)
+            g = [(P.RIB_IN_Y + 0.5, ft + P.REAR_GUSSET_H), (P.RIB_IN_Y + 0.5, -101.0), (P.REAR_GUSSET_Y_IN, -101.0), (P.REAR_GUSSET_Y_IN, ft - 0.3)]
+            pieces.append(extrude_yz(sy(g), x - P.REAR_GUSSET_T / 2, x + P.REAR_GUSSET_T / 2))
+        # 內角斜角：斜底板那段用兩端截面做凸包（跟著斜度走），平底板那段直接擠出
+        (ya, ha), (yb, hb) = P.REAR_FILLET
+        tri = lambda x: sy([(ya, _floor_top(x) + ha), (ya, _floor_top(x) - 4), (yb, _floor_top(x) - 4), (yb, _floor_top(x) + hb - 0.3)])  # noqa: E731
+        xa, xb = P.REAR_BLOCK_X1 - 0.5, x_meet
+        pieces.append((extrude_yz(tri(xa), xa, xa + 0.01) + extrude_yz(tri(xb), xb - 0.01, xb)).hull())
+        pieces.append(extrude_yz(tri(xb), xb - 0.01, P.REAR_WALL_X1))
         pieces.append(box(x0 - 1, P.REAR_BLOCK_X1, s * P.REAR_BLOCK_Y_IN, s * (P.PLATE_Y_OUT - 1.0), -101.0, P.REAR_BLOCK_Z_TOP))
     clear = [box(x0_, x1_, s * y0_, s * y1_, z0_, z1_) for x0_, x1_, y0_, y1_, z0_, z1_ in [*P.REAR_LEG_CLEAR, P.REAR_TRUNK_CLEAR] for s in (1, -1)]
     return subtract_all(union_all(pieces) ^ load("body_middle_bottom").hull(), clear)
