@@ -7,7 +7,7 @@ CAD_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(CAD_DIR))
 
 from belly_cad.build import build  # noqa: E402
-from belly_cad.variant import VARIANTS, widen  # noqa: E402
+from belly_cad.variant import VARIANTS, use  # noqa: E402
 
 _CACHE = {}
 
@@ -17,7 +17,7 @@ def result(request):
     if request.param not in _CACHE:
         _CACHE[request.param] = build(request.param)
     r = _CACHE[request.param]
-    with widen(r.widen):
+    with use(r.suffix):
         yield r
 
 

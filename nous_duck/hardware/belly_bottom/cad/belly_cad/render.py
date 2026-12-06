@@ -37,6 +37,7 @@ def _shade(t, base):
 
 
 def draw(path: Path, mm: float, views=((25, -120), (25, 120))) -> None:
+    """3D 預覽；views＝(仰角, 方位角)。"""
     from .parts import extend_front
 
     up = extend_front(load("body_middle_bottom"))
@@ -98,11 +99,80 @@ def sections(path: Path, mm: float) -> None:
     plt.close(fig)
 
 
+def rear_sections(path: Path, mm: float) -> None:
+    """後段（接電池盒那頭）剖面：側視 y = 0（底板轉折）、側視 y = 45（螺柱補強塊與鎖孔）、正視 x = −87（補強塊）、正視 x = −65（肋）。"""
+    from . import params as P
+    from .geom import to_trimesh
+
+    up = to_trimesh(load("body_middle_bottom"))
+    with widen(mm):
+        new = to_trimesh(build_body())
+    cuts = [("y", 0.0, "側視 y = 0：後段斜底板（左＝接電池盒）"), ("y", 45.0, "側視 y = 45：螺柱補強塊、鎖孔"),
+            ("x", -87.0, "正視 x = −87：補強塊（兩顆鎖孔之間）"), ("x", P.REAR_RIB_XS[0], f"正視 x = {P.REAR_RIB_XS[0]:.0f}：側牆加厚＋肋")]
+    fig, ax = plt.subplots(1, 4, figsize=(24, 6.5))
+    for a, (axis, v, title) in zip(ax, cuts):
+        n, o, ij = ([0, 1, 0], [0, v, 0], [0, 2]) if axis == "y" else ([1, 0, 0], [v, 0, 0], [1, 2])
+        for m, kw in ((new, dict(color="#e07b28", lw=1.6)), (up, dict(color="#555555", lw=1.0, ls="--"))):
+            sec = m.section(n, o)
+            if sec is None:
+                continue
+            for e in sec.discrete:
+                a.plot(e[:, ij[0]], e[:, ij[1]], **kw)
+        if axis == "y":
+            a.set_xlim(-100, -20)
+        else:
+            a.set_xlim(-60, 60)
+        a.set_ylim(-105, -10)
+        a.set_title(title)
+        a.set_aspect("equal")
+        a.grid(alpha=0.3)
+    ax[0].plot([], [], color="#e07b28", label="補強後")
+    ax[0].plot([], [], color="#555555", ls="--", label="上游原本")
+    ax[0].legend(loc="upper right")
+    fig.tight_layout()
+    fig.savefig(path, dpi=80)
+    plt.close(fig)
+
+
+def hrib_sections(path: Path) -> None:
+    """_hrib 版本（試試看）：側視 y = 46 看橫向肋穿過垂直肋、俯視 z = 肋高、前後段各一個正視。"""
+    from . import params as P
+    from .geom import to_trimesh
+    from .variant import use
+
+    up = to_trimesh(load("body_middle_bottom"))
+    with use("_hrib"):
+        new = to_trimesh(build_body())
+    cuts = [([0, 1, 0], [0, 46, 0], [0, 2], (-100, 70), (-100, -10), "側視 y = 46：中間那條水平帶＝橫向肋（左＝電池盒、右＝胸板）"),
+            ([0, 0, 1], [0, 0, P.H_RIB_Z], [0, 1], (-100, 70), (-60, 60), f"俯視 z = {P.H_RIB_Z:.1f}（橫向肋的高度）"),
+            ([1, 0, 0], [44, 0, 0], [1, 2], (20, 58), (-100, -10), "正視 x = 44（前段，肋與肋之間）"),
+            ([1, 0, 0], [-57, 0, 0], [1, 2], (20, 58), (-100, -10), "正視 x = −57（後段，肋與肋之間）")]
+    fig, ax = plt.subplots(1, 4, figsize=(24, 6.5))
+    for a, (n, o, ij, xl, yl, title) in zip(ax, cuts):
+        for m, kw in ((new, dict(color="#e07b28", lw=1.6)), (up, dict(color="#555555", lw=1.0, ls="--"))):
+            sec = m.section(n, o)
+            if sec is None:
+                continue
+            for e in sec.discrete:
+                a.plot(e[:, ij[0]], e[:, ij[1]], **kw)
+        a.set_xlim(*xl)
+        a.set_ylim(*yl)
+        a.set_title(title)
+        a.set_aspect("equal")
+        a.grid(alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(path, dpi=75)
+    plt.close(fig)
+
+
 def main() -> None:
     plt.rcParams["font.family"] = ["Heiti TC", "Noto Sans CJK TC", "sans-serif"]
     IMG_DIR.mkdir(parents=True, exist_ok=True)
     draw(IMG_DIR / "belly_bottom_strong.png", 0.0)
     sections(IMG_DIR / "belly_bottom_sections.png", 0.0)
+    rear_sections(IMG_DIR / "belly_bottom_rear_sections.png", 0.0)
+    draw(IMG_DIR / "belly_bottom_rear.png", 0.0, views=((40, 25), (55, -20)))
+    hrib_sections(IMG_DIR / "belly_bottom_hrib_sections.png")
     print("\n".join(str(p) for p in sorted(IMG_DIR.glob("*.png"))))
 
 

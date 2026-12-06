@@ -16,7 +16,7 @@ from . import params as P
 from .geom import to_trimesh
 from .parts import Part, build_all
 from .upstream import load
-from .variant import VARIANTS, widen
+from .variant import VARIANTS, use
 
 OUT_DIR = Path(__file__).resolve().parents[2] / "stl"
 SHELL_T = 1.2
@@ -38,8 +38,8 @@ class BuildResult:
 
 
 def build(suffix: str = "") -> BuildResult:
-    mm = VARIANTS[suffix]
-    with widen(mm):
+    mm = VARIANTS[suffix]["widen"]
+    with use(suffix):
         parts = build_all()
     up = load("body_middle_bottom")
     entries = []
@@ -60,8 +60,11 @@ def build(suffix: str = "") -> BuildResult:
     summary = {
         "generated_by": "nous_duck/hardware/belly_bottom/cad (python -m belly_cad)",
         "frame": "上游 print/body_middle_bottom.stl 座標：x 前、y 左、z 上，mm；STL 和上游同座標同方向",
-        "status": "設計 v0：上游原樣（前段往前延伸）＋前方側板加厚加肋＋正面封板；未列印、未實機",
+        "status": "設計 v0：上游原樣（前段往前延伸）＋前方側板加厚加肋＋正面封板＋後段（接電池盒）螺柱補強塊、斜底板加厚、側牆加厚加肋；未列印、未實機",
+        "rear_floor_thickness_mm": [3.1, P.REAR_FLOOR_T],
+        "rear_screw_depth_mm": [7.0, P.REAR_BLOCK_X1 - P.REAR_X0],
         "parts": entries,
+        "variant": "現行版" if not suffix else "試試看：兩個螺絲孔中間的高度（z {:.2f}）前後側板各加一條橫向肋，穿過所有垂直肋".format(P.H_RIB_Z),
         "upstream_solid_cm3": round(up.volume() / 1000, 1),
         "upstream_estimated_g": round(est_grams(up), 0),
         "plate_thickness_mm": [P.PLATE_T, P.NEW_T],
