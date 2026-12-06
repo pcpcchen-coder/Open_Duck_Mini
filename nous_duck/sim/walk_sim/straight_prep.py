@@ -199,11 +199,18 @@ LOG_LEG_ORDER = ("left_hip_yaw", "left_hip_roll", "left_hip_pitch", "left_knee",
 KNEE_RATIO_LEG = 1.2
 KNEE_RATIO_KNEE = 1.5
 KNEE_WEAK_DEG = -3.0
+#: 有 `cmd` 欄位時，只算指令大小 ≥ 最大值這個比例的筆（轉向或前進進行中），不算前後站著的段落。
+CMD_ACTIVE_FRAC = 0.5
+#: 進行中的筆少於這個數（50 Hz 約 2 秒），判斷只當參考。
+MIN_ACTIVE_ROWS = 100
 
 
 def joint_errors_from_log(path: Path | str, t_from: float = 0.5) -> dict:
     """一份 50 Hz 紀錄 → 每顆腿部舵機「目標 − 實際」的平均與 RMS（度）。只用策略在跑、tgt／pos 都有的筆。
-    時間從第一筆策略在跑的紀錄算起，略過前 `t_from` 秒（起步）。"""
+
+    紀錄有 `cmd`（A 線 #167 起）時，只算指令進行中的筆（|cmd| ≥ 最大值 × `CMD_ACTIVE_FRAC`），
+    時間從第一筆進行中的紀錄算起。站著不動的段落每趟重心都不一樣（12-06 實機兩趟右轉，站著時右膝差 0.85°），
+    混進來會蓋過要分辨的差距。沒有 `cmd` 時，從第一筆策略在跑的紀錄算起。兩種都略過前 `t_from` 秒（起步）。"""
     rows = [json.loads(x) for x in Path(path).read_text().splitlines() if x.strip()]
 
     def legs(r):
@@ -217,12 +224,18 @@ def joint_errors_from_log(path: Path | str, t_from: float = 0.5) -> dict:
     run = [(r, lg) for r, lg in run if lg is not None]
     if not run:
         return {"n": 0}
+    cmd_mag = [float(np.linalg.norm(r["cmd"])) if r.get("cmd") else None for r, _ in run]
+    by_cmd = any(c is not None for c in cmd_mag) and max(c or 0.0 for c in cmd_mag) > 0.0
+    if by_cmd:
+        top = max(c or 0.0 for c in cmd_mag)
+        run = [(r, lg) for (r, lg), c in zip(run, cmd_mag) if c is not None and c >= top * CMD_ACTIVE_FRAC]
     t0 = run[0][0]["t"]
     use = [lg for r, lg in run if r["t"] - t0 >= t_from]
     if not use:
         return {"n": 0}
     err = np.degrees(np.array([u[0] for u in use], float) - np.array([u[1] for u in use], float))
-    return {"n": len(use), "duration_s": round(run[-1][0]["t"] - t0, 2),
+    return {"n": len(use), "duration_s": round(run[-1][0]["t"] - t0, 2), "by_cmd": by_cmd,
+            "short": len(use) < MIN_ACTIVE_ROWS,
             "mean_deg": {j: round(float(err[:, k].mean()), 2) for k, j in enumerate(LOG_LEG_ORDER)},
             "rms_deg": {j: round(float(np.sqrt((err[:, k] ** 2).mean())), 2) for k, j in enumerate(LOG_LEG_ORDER)}}
 
@@ -243,9 +256,14 @@ def knee_verdict(reports: list[dict]) -> dict:
         route, why = "A", "全身偏弱：P 32（先架高）"
     else:
         route, why = "C", "舵機看起來正常：P 30 直走一次收完整資料"
-    return {"right_knee_mean_deg": round(rk, 2), "left_knee_mean_deg": round(lk, 2), "ratio": round(ratio, 2),
-            "route": route, "why": why, "logs": len(ok),
-            "note": "門檻是模擬值；兩趟要一左一右，轉向本身會讓兩膝負擔不同"}
+    out = {"right_knee_mean_deg": round(rk, 2), "left_knee_mean_deg": round(lk, 2), "ratio": round(ratio, 2),
+           "route": route, "why": why, "logs": len(ok),
+           "note": "門檻是模擬值；兩趟要一左一右，轉向本身會讓兩膝負擔不同"}
+    short = [i for i, r in enumerate(ok) if r.get("short")]
+    if short:
+        out["warning"] = (f"第 {', '.join(str(i + 1) for i in short)} 份進行中的筆少於 {MIN_ACTIVE_ROWS}（約 2 秒），"
+                          "比值的雜訊可能比要分辨的差距還大，路線只當參考")
+    return out
 
 
 def _agg(rows, keys, fields):

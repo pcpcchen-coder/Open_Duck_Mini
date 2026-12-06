@@ -69,3 +69,29 @@ def test_knee_verdict_routes(tmp_path):
     assert route(-8.4, -4.4) == "B"
     old = joint_errors_from_log(_fake_log(tmp_path / "old.jsonl", -8.4, -4.4, fmt="legs10"))
     assert knee_verdict([old])["route"] == "B"
+
+
+def test_joint_errors_only_count_active_cmd(tmp_path):
+    """有 cmd 時只算指令進行中的筆：前面站著（右膝 −5°）不能混進轉向段（右膝 −2°）。進行中太短要有警告。"""
+    import json
+
+    from walk_sim.straight_prep import LOG_LEG_ORDER, joint_errors_from_log, knee_verdict
+
+    def row(t, rk, yaw):
+        pos = [0.1] * 10
+        pos[LOG_LEG_ORDER.index("right_knee")] = 0.1 - math.radians(rk)
+        pos[LOG_LEG_ORDER.index("left_knee")] = 0.1 - math.radians(-2.0)
+        return {"t": t, "paused": False, "tgt": [0.1] * 10, "pos": pos, "cmd": [0.0, 0.0, yaw]}
+
+    rows = [row(i * 0.02, -5.0, 0.0) for i in range(60)] + [row(1.2 + i * 0.02, -2.0, -0.6) for i in range(150)]
+    p = tmp_path / "turn.jsonl"
+    p.write_text("\n".join(json.dumps(r) for r in rows))
+    r = joint_errors_from_log(p)
+    assert r["by_cmd"] and not r["short"]
+    assert r["n"] == 150 - 25  # 略過進行中的前 0.5 s
+    assert r["mean_deg"]["right_knee"] == pytest.approx(-2.0, abs=0.01)
+    assert "warning" not in knee_verdict([r])
+
+    p.write_text("\n".join(json.dumps(x) for x in rows[:60 + 50]))
+    short = joint_errors_from_log(p)
+    assert short["short"] and "warning" in knee_verdict([short])
