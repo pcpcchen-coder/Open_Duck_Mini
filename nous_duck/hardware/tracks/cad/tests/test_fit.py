@@ -9,6 +9,7 @@ import trimesh
 
 from tracks_cad import params as P
 from tracks_cad.geom import to_trimesh
+from tracks_cad.belly import saddle_top, underside
 from tracks_cad.parts import assembly_solids, pod_box, saddle_top_z, servo_box, servo_boxes
 
 
@@ -104,10 +105,41 @@ def test_feet_off_floor(duck):
 
 def test_saddle_meets_flat_belly(duck):
     v = duck.vertices(P.LIFT)
-    inside = (v[:, 0] >= P.SADDLE_X0) & (v[:, 0] <= P.SADDLE_X1) & (np.abs(v[:, 1]) <= P.SADDLE_HALF_W)
+    inside = (v[:, 0] >= P.BELLY_FLAT_X0) & (v[:, 0] <= P.BELLY_FLAT_X1) & (np.abs(v[:, 1]) <= P.BELLY_FLAT_HALF_W)
     belly = v[inside][:, 2].min()
     assert belly == pytest.approx(P.BELLY_FLAT_Z + P.LIFT, abs=0.2)
     assert belly - saddle_top_z() == pytest.approx(P.VELCRO_T, abs=0.2)
+
+
+def test_saddle_top_follows_belly_without_poking_in():
+    """支撐座頂面（節點之間線性內插）處處在肚子下方至少 VELCRO_T；前段平面正好差 VELCRO_T。"""
+    from scipy.interpolate import RegularGridInterpolator
+
+    xs, ys, H = underside()
+    xn, yn, T = saddle_top()
+    f = RegularGridInterpolator((xn, yn), T)
+    mi = (xs >= xn[0]) & (xs <= xn[-1])
+    mj = (ys >= yn[0]) & (ys <= yn[-1])
+    X, Y = np.meshgrid(xs[mi], ys[mj], indexing="ij")
+    top = f(np.column_stack([X.ravel(), Y.ravel()])).reshape(X.shape)
+    gap = H[np.ix_(mi, mj)] - top
+    assert np.isfinite(gap).all()
+    assert gap.min() >= P.VELCRO_T - 1e-6
+    flat = (X >= P.BELLY_FLAT_X0) & (X <= P.BELLY_FLAT_X1) & (np.abs(Y) <= P.BELLY_FLAT_HALF_W - 3)
+    # 肚子底面有幾個螺絲孔（x −30、−10，y ±10），孔的位置間隙大，所以用比例
+    assert (gap[flat] <= P.VELCRO_T + 0.2).mean() >= 0.95
+    # 後段跟著肚子往上翹：頂面和肚子的間隙不超過魔鬼氈＋1 mm（貼得住）
+    assert (gap <= P.VELCRO_T + 1.0).mean() >= 0.95
+
+
+def test_duck_stays_on_saddle(result):
+    """鴨子對支撐座（不算魔鬼氈）：前後、左右都要有餘裕；質心前後偏 20 mm 也要過。"""
+    s = result.summary["seat_stability_estimate"]
+    assert s["rear_tip_deg"] >= 35 and s["rear_tip_deg_com_shift_20mm"] >= 25
+    assert s["front_tip_deg"] >= 35 and s["front_tip_deg_com_shift_20mm"] >= 25
+    assert s["side_tip_deg"] >= 24
+    # 支撐面要包住質心的投影，而且前後至少各 40 mm
+    assert s["rear_margin_mm"] >= 40 and s["front_margin_mm"] >= 40
 
 
 def _surface_points(m, n=3000, seed=0):
@@ -132,6 +164,7 @@ def test_cart_clears_duck(placed, duck_tris):
                 continue
             pts = _surface_points(m)
             if key == "saddle":
+                # 頂面（含後段往上翹的部分）由 test_saddle_top_follows_belly_without_poking_in 檢查
                 pts = pts[pts[:, 2] < saddle_top_z() - 1.0]
             local = trimesh.Trimesh(vertices=near.reshape(-1, 3), faces=np.arange(len(near) * 3).reshape(-1, 3), process=False)
             _, d, _ = trimesh.proximity.closest_point(local, pts)

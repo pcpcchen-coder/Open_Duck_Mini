@@ -218,6 +218,7 @@ def build_cap_left() -> Manifold:
 # 底盤與支撐座
 # ---------------------------------------------------------------------------
 def saddle_top_z() -> float:
+    """支撐座頂面最低處（前段平面）的高度。"""
     return P.BELLY_FLAT_Z + P.LIFT - P.VELCRO_T
 
 
@@ -253,19 +254,24 @@ def build_chassis() -> Manifold:
         cuts.append(cyl("z", (sx, sy, 0), P.M3_HEAD_D / 2, z0 - 1, z0 + 3, 32))
     # 中脊減重（避開支撐座螺絲）
     for xa, xb in ((P.REAR_BEAM_X1 + 8, P.SADDLE_X0 + 2), (P.SADDLE_X0 + 18, P.SADDLE_X1 - 18)):
-        cuts.append(box(xa, xb, -P.SPINE_HALF_W + 6, P.SPINE_HALF_W - 6, z0 - 1, z1 + 1))
+        if xb - xa >= 10:
+            cuts.append(box(xa, xb, -P.SPINE_HALF_W + 6, P.SPINE_HALF_W - 6, z0 - 1, z1 + 1))
     return subtract_all(m, cuts)
 
 
 def build_saddle() -> Manifold:
-    """支撐座：肚子平面的正下方，頂面貼魔鬼氈。實心外形，切片時用填充。"""
-    z0, z1 = P.CHASSIS_Z1, saddle_top_z()
-    m = box(P.SADDLE_X0, P.SADDLE_X1, -P.SADDLE_HALF_W, P.SADDLE_HALF_W, z0, z1)
+    """支撐座：頂面貼合肚子（前段平、後段跟著肚子往上翹），整個頂面貼魔鬼氈。外形實心、中間挖空減重。"""
+    from .belly import heightfield_solid, saddle_top
+
+    xn, yn, T = saddle_top()
+    z0 = P.CHASSIS_Z1
+    m = heightfield_solid(xn, yn, T, z0)
     cuts = [cyl("z", (sx, sy, 0), P.INSERT_D / 2, z0 - 1, z0 + P.INSERT_DEPTH, 32) for sx, sy in saddle_screws()]
-    # 中間挖空減重，留 4 mm 牆、底 8 mm、頂 6 mm
-    cuts.append(box(P.SADDLE_X0 + 4, P.SADDLE_X1 - 4, -P.SADDLE_HALF_W + 4, P.SADDLE_HALF_W - 4, z0 + 8, z1 - 6))
-    # 側面開窗（看得到裡面、也能散熱；不影響頂面）
-    cuts.append(box(P.SADDLE_X0 + 14, P.SADDLE_X1 - 14, -P.SADDLE_HALF_W - 1, P.SADDLE_HALF_W + 1, z0 + 20, z1 - 22))
+    # 中間挖空減重，留 4 mm 牆、底 8 mm、頂至少 6 mm
+    w = P.SADDLE_HALF_W - 4
+    cuts.append(box(P.SADDLE_X0 + 4, P.SADDLE_X1 - 4, -w, w, z0 + 8, float(T.min()) - 6))
+    # 側面開窗（減重；不碰頂面）
+    cuts.append(box(P.SADDLE_X0 + 20, P.SADDLE_X1 - 20, -P.SADDLE_HALF_W - 1, P.SADDLE_HALF_W + 1, z0 + 20, float(T.min()) - 22))
     return subtract_all(m, cuts)
 
 
@@ -338,7 +344,7 @@ def build_all() -> list[Part]:
         Part("servo_pod_right", mirror_y(pod), "PETG 或 PLA", 1, "底面朝下（和裝在車上同方向）", place=lambda m: [m]),
         Part("servo_cap", cap, "PETG 或 PLA", 2, "平放；左右共用（右邊轉 180° 使用）", place=lambda m: [m, mirror_y(m)]),
         Part("chassis", build_chassis(), "PETG 或 PLA", 1, "底面朝下；導輪板直立", place=lambda m: [m]),
-        Part("saddle", build_saddle(), "PLA", 1, "底面朝下；頂面貼魔鬼氈", place=lambda m: [m]),
+        Part("saddle", build_saddle(), "PLA", 1, "底面朝下；整個頂面貼魔鬼氈", place=lambda m: [m]),
     ]
 
 

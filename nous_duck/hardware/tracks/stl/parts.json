@@ -103,8 +103,8 @@
         234.0,
         30.0
       ],
-      "solid_volume_cm3": 160.7,
-      "estimated_g_each": 91.0,
+      "solid_volume_cm3": 159.4,
+      "estimated_g_each": 90.0,
       "orientation": "底面朝下；導輪板直立"
     },
     {
@@ -112,18 +112,24 @@
       "material": "PLA",
       "qty": 1,
       "print_size_mm": [
-        80.0,
-        56.0,
-        108.7
+        145.0,
+        72.0,
+        124.9
       ],
-      "solid_volume_cm3": 131.6,
-      "estimated_g_each": 96.0,
-      "orientation": "底面朝下；頂面貼魔鬼氈"
+      "solid_volume_cm3": 279.4,
+      "estimated_g_each": 180.0,
+      "orientation": "底面朝下；整個頂面貼魔鬼氈"
     }
   ],
   "layout": {
     "lift_mm": 10.0,
     "saddle_top_z_mm": 138.7,
+    "saddle_top_z_rear_mm": 154.9,
+    "saddle_xy_mm": [
+      -110.0,
+      35.0,
+      36.0
+    ],
     "velcro_t_mm_assumed": 3.0,
     "wheel_center_z_mm": 24.17,
     "pitch_radius_mm": 22.918,
@@ -162,34 +168,51 @@
       0.2,
       217.2
     ],
-    "cart_g": 657.0,
+    "cart_g": 740.0,
     "cart_com_mm": [
-      -50.4,
+      -53.2,
       0.0,
-      32.8
+      40.6
     ],
     "assumptions": "舵機 55 g × 2（規格）、五金 60 g；列印件用外殼 1.2 mm＋15 % 填充估"
   },
   "stability_estimate": {
-    "total_kg": 3.22,
+    "total_kg": 3.3,
     "com_mm": [
-      -32.0,
+      -33.1,
       0.2,
-      179.5
+      177.6
     ],
-    "tip_front_deg": 31.0,
+    "tip_front_deg": 31.6,
     "tip_rear_deg": 31.0,
-    "tip_side_deg_outer_edge": 40.3,
-    "tip_side_deg_track_center": 37.4,
-    "decel_to_tip_forward_m_s2": 5.9,
+    "tip_side_deg_outer_edge": 40.6,
+    "tip_side_deg_track_center": 37.7,
+    "decel_to_tip_forward_m_s2": 6.0,
     "accel_to_tip_backward_m_s2": 5.9
+  },
+  "seat_stability_estimate": {
+    "rear_margin_mm": 82.7,
+    "rear_height_above_pivot_mm": 59.3,
+    "rear_tip_deg": 54.4,
+    "rear_tip_accel_m_s2": 13.7,
+    "front_margin_mm": 62.3,
+    "front_height_above_pivot_mm": 75.5,
+    "front_tip_deg": 39.5,
+    "front_tip_accel_m_s2": 8.1,
+    "side_margin_mm": 35.8,
+    "side_height_above_pivot_mm": 75.5,
+    "side_tip_deg": 25.4,
+    "side_tip_accel_m_s2": 4.7,
+    "rear_tip_deg_com_shift_20mm": 46.6,
+    "front_tip_deg_com_shift_20mm": 29.3,
+    "note": "不算魔鬼氈的拉力；質心用上游模型（實秤多的 0.5 kg 位置不明）。支撐面 x -110～35、|y| ≤ 36"
   },
   "hardware": [
     "STS3215 × 2（ID 40 左、41 右，輪模式）",
     "M2.5 × 10 螺絲 × 8（鏈輪鎖舵盤；舵盤孔若是 M2 就用 M2）",
     "624ZZ 軸承 × 4、M4 × 45 螺栓 × 2、M4 防鬆螺帽 × 2",
     "M3 熱熔螺母 × 12、M3 × 16 螺絲 × 12（擱板 4、舵機蓋 4、支撐座 4）",
-    "魔鬼氈（背膠）約 80 × 56 mm 一組"
+    "背膠魔鬼氈約 145 × 72 mm（貼滿支撐座頂面）一組"
   ],
   "estimate_note": "重量、質心、翻倒角都是估計；列印重量以切片軟體為準，整車重心要實秤"
 }

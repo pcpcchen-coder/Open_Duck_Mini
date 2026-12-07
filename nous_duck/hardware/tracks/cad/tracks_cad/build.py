@@ -17,6 +17,7 @@ from pathlib import Path
 import numpy as np
 
 from . import params as P
+from .belly import saddle_top
 from .duck import load_duck
 from .geom import to_trimesh
 from .parts import Part, build_all, idler_bearing_z, saddle_top_z, spacer_length
@@ -87,6 +88,42 @@ def stability(duck_kg: float, duck_com: np.ndarray, cart_g: float, cart_com: np.
     }
 
 
+#: 鴨子質心前後位置的不確定度（實秤比模型多 0.5 kg，不知道在哪；電池在後面）。
+SEAT_COM_DX = 20.0
+
+
+def seat_stability(duck_com: np.ndarray) -> dict:
+    """鴨子在支撐座上會不會自己翻下來（不是整車翻倒），**不算魔鬼氈的拉力**。
+
+    支點是支撐座頂面的邊（加上魔鬼氈厚度，就是肚子碰到的地方）。角度＝質心到支點的水平距離／垂直距離；
+    加速度＝g × 水平／垂直（車往前加速時鴨子往後倒，往前急停時往前倒）。
+    """
+    xn, yn, T = saddle_top()
+    zc = lambda i, j: float(T[i, j]) + P.VELCRO_T  # noqa: E731
+    jc = int(np.argmin(np.abs(yn - duck_com[1])))
+    ic = int(np.argmin(np.abs(xn - duck_com[0])))
+    out = {}
+    for name, dx, dz in (
+        ("rear", duck_com[0] - xn[0], duck_com[2] - zc(0, jc)),
+        ("front", xn[-1] - duck_com[0], duck_com[2] - zc(-1, jc)),
+        ("side", yn[-1] - abs(duck_com[1]), duck_com[2] - max(zc(ic, 0), zc(ic, -1))),
+    ):
+        out[f"{name}_margin_mm"] = round(dx, 1)
+        out[f"{name}_height_above_pivot_mm"] = round(dz, 1)
+        out[f"{name}_tip_deg"] = round(math.degrees(math.atan2(dx, dz)), 1)
+        out[f"{name}_tip_accel_m_s2"] = round(G * dx / dz, 1)
+    # 質心前後偏 SEAT_COM_DX 的最壞情況
+    for name, dx, dz in (
+        ("rear", duck_com[0] - SEAT_COM_DX - xn[0], duck_com[2] - zc(0, jc)),
+        ("front", xn[-1] - duck_com[0] - SEAT_COM_DX, duck_com[2] - zc(-1, jc)),
+    ):
+        out[f"{name}_tip_deg_com_shift_{SEAT_COM_DX:.0f}mm"] = round(math.degrees(math.atan2(dx, dz)), 1)
+    out["note"] = "不算魔鬼氈的拉力；質心用上游模型（實秤多的 0.5 kg 位置不明）。支撐面 x {:.0f}～{:.0f}、|y| ≤ {:.0f}".format(
+        xn[0], xn[-1], yn[-1]
+    )
+    return out
+
+
 def build() -> BuildResult:
     parts = build_all()
     duck = load_duck()
@@ -118,6 +155,8 @@ def build() -> BuildResult:
         "layout": {
             "lift_mm": P.LIFT,
             "saddle_top_z_mm": round(saddle_top_z(), 1),
+            "saddle_top_z_rear_mm": round(float(saddle_top()[2].max()), 1),
+            "saddle_xy_mm": [P.SADDLE_X0, P.SADDLE_X1, P.SADDLE_HALF_W],
             "velcro_t_mm_assumed": P.VELCRO_T,
             "wheel_center_z_mm": round(P.WHEEL_Z, 2),
             "pitch_radius_mm": round(P.R_P, 3),
@@ -150,12 +189,13 @@ def build() -> BuildResult:
             "assumptions": f"舵機 {P.SERVO_G:.0f} g × 2（規格）、五金 {P.HARDWARE_G:.0f} g；列印件用外殼 1.2 mm＋15 % 填充估",
         },
         "stability_estimate": stability(DUCK_REAL_KG, duck_com_lifted, cart_g, cart_com),
+        "seat_stability_estimate": seat_stability(duck_com_lifted),
         "hardware": [
             "STS3215 × 2（ID 40 左、41 右，輪模式）",
             "M2.5 × 10 螺絲 × 8（鏈輪鎖舵盤；舵盤孔若是 M2 就用 M2）",
             "624ZZ 軸承 × 4、M4 × 45 螺栓 × 2、M4 防鬆螺帽 × 2",
             "M3 熱熔螺母 × 12、M3 × 16 螺絲 × 12（擱板 4、舵機蓋 4、支撐座 4）",
-            "魔鬼氈（背膠）約 80 × 56 mm 一組",
+            "背膠魔鬼氈約 145 × 72 mm（貼滿支撐座頂面）一組",
         ],
         "estimate_note": "重量、質心、翻倒角都是估計；列印重量以切片軟體為準，整車重心要實秤",
     }

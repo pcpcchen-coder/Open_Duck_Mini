@@ -127,7 +127,6 @@ python -m duck_tracks run   --sim --sim-state /tmp/sim.json --vx 0.1 --seconds 5
 - 沒有 duck-link：不能從 Nous 控制，也不回報給 Nous。
 - 沒有 IMU（陀螺儀）輸入的 CLI；`Odometry` 已經支援 yaw rate 輸入，等接上 IMU 再用。
 - 沒有傾角保護（快翻倒時停車），要等有 IMU。
-- 沒有 CI job：要跑測試請用下面的指令（CI 設定不在這次的範圍）。
 
 ## 測試
 
@@ -135,5 +134,7 @@ python -m duck_tracks run   --sim --sim-state /tmp/sim.json --vx 0.1 --seconds 5
 # 在 repo 根目錄
 python -m pytest nous_duck/robot/tracks/tests -q
 ```
+
+CI：`.github/workflows/nous-duck-ci.yml` 的 `robot-tracks` job 跑同一組測試（Python 3.13）。
 
 涵蓋：封包與速度編碼、進出輪模式的寫入順序與讀回（含讀回不符、不回應）、左右正負號、斜坡（含停止與緊急停止都不超過減速度）、deadman、里程、各安全條件、Ctrl-C 流程、CLI 用 `--sim` 跑 `setup` → `run` → `restore`、`setid`、`calibrate`、`sweep`、`heat` 與故障注入。
