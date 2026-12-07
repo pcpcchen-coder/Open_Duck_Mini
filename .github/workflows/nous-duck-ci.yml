@@ -193,6 +193,17 @@ jobs:
       - name: 內建檢查（眼孔、螺絲孔、頭殼內高、SPI 頻寬）
         run: python3 -I nous_duck/tools/eye_display_fit.py --check
 
+  tracks-feasibility:
+    name: 履帶底盤推算（上游 robot.xml 質量核對）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: 內建檢查（腿與上半身質量、翻倒角與扭力公式、STS3215 規格點）
+        run: python3 -I nous_duck/tools/tracks_feasibility.py --check
+
   robot-eyes:
     name: 眼睛渲染程式測試
     runs-on: ubuntu-latest

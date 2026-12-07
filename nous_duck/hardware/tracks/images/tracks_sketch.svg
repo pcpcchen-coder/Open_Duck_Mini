@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 400" font-family="sans-serif" font-size="12">
+  <!-- 示意圖：尺寸依 tools/tracks_feasibility.py 的「建議尺寸」，比例 1 px = 1 mm（約）；不是 CAD -->
+  <rect x="0" y="0" width="760" height="400" fill="#ffffff"/>
+  <text x="380" y="20" text-anchor="middle" font-size="14" font-weight="bold">履帶底盤（示意，不是 CAD；比例約 1 px = 1 mm）</text>
+
+  <!-- 側視 -->
+  <text x="190" y="44" text-anchor="middle" font-weight="bold">側視（左邊是鴨子前方）</text>
+  <line x1="20" y1="360" x2="360" y2="360" stroke="#555"/>
+  <text x="25" y="376" fill="#555">地面</text>
+  <!-- 履帶三角形：接地 240 mm、驅動輪在上 -->
+  <polygon points="70,358 310,358 190,232" fill="#e8e8e8" stroke="#333" stroke-width="3" stroke-linejoin="round"/>
+  <circle cx="190" cy="262" r="22" fill="#fff" stroke="#333"/>
+  <text x="190" y="266" text-anchor="middle" font-size="10">驅動輪</text>
+  <circle cx="85" cy="345" r="13" fill="#fff" stroke="#333"/>
+  <circle cx="295" cy="345" r="13" fill="#fff" stroke="#333"/>
+  <text x="190" y="352" text-anchor="middle" font-size="10">接地長 L ≈ 240 mm</text>
+  <!-- 軀幹：底離地 132 mm（保持現在高度） -->
+  <rect x="110" y="88" width="200" height="140" fill="#cfe3f7" stroke="#2a6db0"/>
+  <text x="210" y="150" text-anchor="middle">軀幹（上游件不改）</text>
+  <text x="210" y="166" text-anchor="middle" font-size="10">底離地約 132 mm（同現在）</text>
+  <!-- 骨盆座 -->
+  <rect x="160" y="218" width="70" height="22" fill="#f6d28b" stroke="#a07010"/>
+  <text x="195" y="233" text-anchor="middle" font-size="10">骨盆座</text>
+  <!-- 頭（簡化方塊） -->
+  <rect x="130" y="50" width="90" height="38" fill="#f0f0f0" stroke="#888" stroke-dasharray="4 3"/>
+  <text x="175" y="73" text-anchor="middle" font-size="10">頭（上方省略）</text>
+  <!-- 質心 -->
+  <circle cx="195" cy="127" r="6" fill="#c0392b"/>
+  <text x="205" y="131" fill="#c0392b" font-size="10">質心 約 200～250 mm</text>
+  <line x1="195" y1="133" x2="195" y2="358" stroke="#c0392b" stroke-dasharray="3 3"/>
+
+  <!-- 正視 -->
+  <text x="570" y="44" text-anchor="middle" font-weight="bold">正視</text>
+  <line x1="420" y1="360" x2="740" y2="360" stroke="#555"/>
+  <!-- 兩條履帶：中心距 210、寬 30 -->
+  <rect x="450" y="232" width="30" height="126" fill="#e8e8e8" stroke="#333" stroke-width="2"/>
+  <rect x="660" y="232" width="30" height="126" fill="#e8e8e8" stroke="#333" stroke-width="2"/>
+  <!-- 軀幹寬 110 -->
+  <rect x="515" y="88" width="110" height="140" fill="#cfe3f7" stroke="#2a6db0"/>
+  <text x="570" y="160" text-anchor="middle" font-size="10">軀幹 110 mm 寬</text>
+  <!-- 橫梁 -->
+  <rect x="465" y="218" width="210" height="16" fill="#f6d28b" stroke="#a07010"/>
+  <text x="570" y="250" text-anchor="middle" font-size="10">橫梁（兩個髖介面＋托住肚子底）</text>
+  <!-- 髖介面 -->
+  <circle cx="535" cy="218" r="5" fill="#2a6db0"/>
+  <circle cx="605" cy="218" r="5" fill="#2a6db0"/>
+  <text x="570" y="200" text-anchor="middle" font-size="10">髖 yaw 介面 y = ±35 mm</text>
+  <line x1="465" y1="380" x2="675" y2="380" stroke="#333"/>
+  <text x="570" y="394" text-anchor="middle" font-size="10">履帶中心距 B ≈ 210 mm（外寬約 240，和現在兩腳外緣差不多）</text>
+  <circle cx="570" cy="127" r="6" fill="#c0392b"/>
+</svg>
