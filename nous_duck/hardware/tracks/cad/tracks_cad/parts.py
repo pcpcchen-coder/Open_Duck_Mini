@@ -1,0 +1,359 @@
+"""履帶測試車的零件。
+
+每個零件有兩種擺法：
+- `solid`：列印方向（放在列印床上，z = 0 是床面）；
+- `placed()`：裝在車上的位置（車座標，見 params.py），左右各一個的零件回傳兩個。
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from typing import Callable
+
+from manifold3d import CrossSection, Manifold
+
+from . import params as P
+from .geom import box, cyl, subtract_all, union_all
+
+SEG = 96
+
+
+@dataclass
+class Part:
+    key: str
+    solid: Manifold  # 列印方向
+    material: str
+    qty: int
+    note: str
+    #: 把列印方向的實體擺到車上（每個回傳值一個位置）。
+    place: Callable[[Manifold], list[Manifold]] = field(repr=False, default=lambda m: [m])
+
+    def printable(self) -> Manifold:
+        x0, y0, z0, x1, y1, z1 = self.solid.bounding_box()
+        return self.solid.translate([-(x0 + x1) / 2, -(y0 + y1) / 2, -z0])
+
+    def placed(self) -> list[Manifold]:
+        return self.place(self.solid)
+
+
+def mirror_y(m: Manifold) -> Manifold:
+    return m.mirror([0, 1, 0])
+
+
+# ---------------------------------------------------------------------------
+# 齒形
+# ---------------------------------------------------------------------------
+def _trapezoid(w_out: float, r_out: float, w_in: float, r_in: float) -> list[tuple[float, float]]:
+    """朝 +Y 的梯形（x 為切線方向、y 為半徑方向）。"""
+    return [(-w_in / 2, r_in), (w_in / 2, r_in), (w_out / 2, r_out), (-w_out / 2, r_out)]
+
+
+def sprocket_profile() -> CrossSection:
+    """鏈輪齒形：外圓＝履帶內表面，挖出 18 個比履帶齒大一圈的齒槽。"""
+    r_tip = P.R_P - P.BELT_T / 2
+    r_bot = r_tip - P.TOOTH_H - P.GROOVE_CLEAR
+    w_top = P.TOOTH_W_ROOT + 2 * P.GROOVE_CLEAR
+    w_bot = P.TOOTH_W_TIP + 2 * P.GROOVE_CLEAR
+    # 往外延伸 1 mm 讓切口乾淨（沿同一斜率）
+    slope = (w_top - w_bot) / 2 / (r_tip - r_bot)
+    groove = CrossSection([_trapezoid(w_top + 2 * slope, r_tip + 1.0, w_bot, r_bot)])
+    cs = CrossSection.circle(r_tip, SEG)
+    for i in range(P.SPROCKET_TEETH):
+        cs = cs - groove.rotate(360.0 * i / P.SPROCKET_TEETH)
+    return cs
+
+
+def belt_ring_profile() -> CrossSection:
+    """履帶印成圓環：中性面半徑 = 周長／2π；齒在內側。"""
+    n = round(P.belt_teeth())
+    rb = n * P.PITCH / (2 * math.pi)
+    r_in, r_out = rb - P.BELT_T / 2, rb + P.BELT_T / 2
+    ring = CrossSection.circle(r_out, 4 * SEG) - CrossSection.circle(r_in, 4 * SEG)
+    tooth = CrossSection([_trapezoid(P.TOOTH_W_ROOT, r_in + 0.5, P.TOOTH_W_TIP, r_in - P.TOOTH_H)])
+    teeth = [tooth.rotate(360.0 * i / n) for i in range(n)]
+    return CrossSection.batch_boolean([ring, *teeth], _op("Add"))
+
+
+def _op(name: str):
+    from manifold3d import OpType
+
+    return getattr(OpType, name)
+
+
+# ---------------------------------------------------------------------------
+# 鏈輪（區域座標：軸 = +z）
+# ---------------------------------------------------------------------------
+def _wheel_body(z0: float) -> Manifold:
+    """擋邊＋齒＋擋邊，從 z0 開始。"""
+    teeth = sprocket_profile().extrude(P.SPROCKET_TOOTH_W).translate([0, 0, z0 + P.FLANGE_T])
+    fl = Manifold.cylinder(P.FLANGE_T, P.FLANGE_R, P.FLANGE_R, SEG)
+    return union_all([fl.translate([0, 0, z0]), teeth, fl.translate([0, 0, z0 + P.FLANGE_T + P.SPROCKET_TOOTH_W])])
+
+
+def wheel_width() -> float:
+    return 2 * P.FLANGE_T + P.SPROCKET_TOOTH_W
+
+
+def build_drive_sprocket() -> Manifold:
+    """驅動鏈輪：z = 0 是貼舵盤的面；凸台 → 腹板 → 中空的齒圈。螺絲從外側伸進中空處鎖進舵盤。"""
+    zb = P.DRIVE_BOSS_T
+    w = wheel_width()
+    boss = cyl("z", (0, 0, 0), P.DRIVE_BOSS_D / 2, 0, zb, SEG)
+    web = cyl("z", (0, 0, 0), P.R_P - P.BELT_T / 2 - P.TOOTH_H - 0.5, zb, zb + P.DRIVE_WEB_T, SEG)
+    body = _wheel_body(zb) - cyl("z", (0, 0, 0), P.RIM_IN_R, zb + P.DRIVE_WEB_T, zb + w + 1, SEG)
+    m = union_all([boss, web, body])
+    cuts = [cyl("z", (0, 0, 0), P.HORN_SCREW_POCKET_D / 2, -1, P.HORN_SCREW_POCKET_DEPTH, SEG)]
+    r = P.HORN_HOLE_PCD / 2
+    for k in range(4):
+        a = math.radians(45 + 90 * k)
+        cuts.append(cyl("z", (r * math.cos(a), r * math.sin(a), 0), 2.9 / 2, -1, zb + P.DRIVE_WEB_T + 1, 32))
+    return subtract_all(m, cuts)
+
+
+def idler_bearing_z() -> tuple[float, float]:
+    """導輪裡兩顆軸承的 z 範圍（區域座標，z = 0 是內側面）。"""
+    z1 = wheel_width() - P.NUT_POCKET_DEPTH
+    return z1 - P.BEARING_N * P.BEARING_W, z1
+
+
+def build_idler() -> Manifold:
+    """導輪：和驅動鏈輪同齒形；z = 0 是靠車身那面。內側 Ø9.5 讓間隔管穿過，接著兩顆 624ZZ，外側是螺帽沉孔。"""
+    w = wheel_width()
+    b0, b1 = idler_bearing_z()
+    m = _wheel_body(0.0)
+    cuts = [
+        cyl("z", (0, 0, 0), P.BEARING_SHOULDER_D / 2, -1, b0 + 0.01, SEG),
+        cyl("z", (0, 0, 0), (P.BEARING_D + P.BEARING_FIT) / 2, b0, b1, SEG),
+        cyl("z", (0, 0, 0), P.NUT_POCKET_D / 2, b1 - 0.01, w + 1, SEG),
+    ]
+    # 減重：齒圈和軸承座之間挖 6 個孔
+    for k in range(6):
+        a = math.radians(60 * k)
+        cuts.append(cyl("z", (13.0 * math.cos(a), 13.0 * math.sin(a), 0), 3.0, -1, w + 1, 48))
+    return subtract_all(m, cuts)
+
+
+def spacer_length() -> float:
+    """導輪板外側面到內側軸承內圈的距離。"""
+    return P.WHEEL_Y0 + idler_bearing_z()[0] - P.IDLER_PLATE_Y1
+
+
+def build_spacer() -> Manifold:
+    L = spacer_length()
+    return cyl("z", (0, 0, 0), P.SPACER_OD / 2, 0, L, 48) - cyl("z", (0, 0, 0), P.SPACER_ID / 2, -1, L + 1, 32)
+
+
+def _axis_to_y(m: Manifold, x: float, y0: float, z: float) -> Manifold:
+    """區域 +z 軸 → 車座標 +y，區域原點 → (x, y0, z)。"""
+    return m.rotate([-90, 0, 0]).translate([x, y0, z])
+
+
+# ---------------------------------------------------------------------------
+# 舵機座（左邊；右邊鏡像）
+# ---------------------------------------------------------------------------
+def servo_box() -> tuple[float, float, float, float, float, float]:
+    """舵機外殼在車上的範圍（左邊）。"""
+    return (
+        P.X_DRIVE - P.SERVO_SHAFT_TO_REAR,
+        P.X_DRIVE + P.SERVO_SHAFT_TO_FRONT,
+        P.SERVO_TOP_Y - P.SERVO_T,
+        P.SERVO_TOP_Y,
+        P.WHEEL_Z - P.SERVO_H / 2,
+        P.WHEEL_Z + P.SERVO_H / 2,
+    )
+
+
+def pod_box() -> tuple[float, float, float, float, float, float]:
+    x0, x1, y0, y1, z0, z1 = servo_box()
+    c, w = P.SERVO_CLEAR, P.POD_WALL
+    return (x0 - c - w, x1 + c + w, y0 - c - w, y1 + c + P.POD_FACE_T, z0 - c - w, z1 + c)
+
+
+def cap_bosses() -> list[tuple[float, float]]:
+    """舵機蓋的兩個螺絲柱（在內側牆外；對舵機座 x 中心對稱，蓋子左右共用）。"""
+    x0, x1, y0, *_ = pod_box()
+    xc = (x0 + x1) / 2
+    return [(xc - 21.0, y0 - 4.0), (xc + 21.0, y0 - 4.0)]  # 避開後梁（x −136～−112）
+
+
+def ledge_inserts() -> list[tuple[float, float]]:
+    y = (P.LEDGE_Y0 + pod_box()[2]) / 2
+    return [(P.REAR_BEAM_X0 + 6, y), (P.REAR_BEAM_X1 - 6, y)]
+
+
+def build_pod_left() -> Manifold:
+    x0, x1, y0, y1, z0, z1 = pod_box()
+    sx0, sx1, sy0, sy1, sz0, sz1 = servo_box()
+    c = P.SERVO_CLEAR
+    shell = box(x0, x1, y0, y1, z0, z1)
+    bosses = [cyl("z", (bx, by, 0), 4.5, z0, z1, 48) for bx, by in cap_bosses()]
+    ledge = box(P.REAR_BEAM_X0, P.REAR_BEAM_X1, P.LEDGE_Y0, y0 + 0.5, z0, P.LEDGE_TOP_Z)
+    m = union_all([shell, ledge, *bosses])
+    cuts = [
+        # 舵機槽（上方開口，舵機從上面放進去）
+        box(sx0 - c, sx1 + c, sy0 - c, sy1 + c, sz0 - c, z1 + 1),
+        # 出軸那面的圓孔（舵盤在裡面轉）
+        cyl("y", (P.X_DRIVE, 0, P.WHEEL_Z), P.POD_FACE_HOLE_D / 2, sy1, y1 + 1, SEG),
+        # 前端牆開口（線從這裡出來）
+        box(x1 - P.POD_WALL - 1, x1 + 1, sy0 + 5, sy1 - 5, sz0 + 2, z1 + 1),
+    ]
+    for bx, by in cap_bosses():
+        cuts.append(cyl("z", (bx, by, 0), P.INSERT_D / 2, z1 - P.INSERT_DEPTH, z1 + 1, 32))
+    for ix, iy in ledge_inserts():
+        cuts.append(cyl("z", (ix, iy, 0), P.INSERT_D / 2, P.LEDGE_TOP_Z - P.INSERT_DEPTH, P.LEDGE_TOP_Z + 1, 32))
+    return subtract_all(m, cuts)
+
+
+def build_cap_left() -> Manifold:
+    x0, x1, y0, y1, z0, z1 = pod_box()
+    bys = [b[1] for b in cap_bosses()]
+    plate = box(x0, x1, min(bys) - 4.5, y1, z1, z1 + 3.0)
+    lugs = [cyl("z", (bx, by, 0), 4.5, z1, z1 + 3.0, 48) for bx, by in cap_bosses()]
+    m = union_all([plate, *lugs])
+    return subtract_all(m, [cyl("z", (bx, by, 0), P.M3_CLEAR / 2, z1 - 1, z1 + 4, 32) for bx, by in cap_bosses()])
+
+
+# ---------------------------------------------------------------------------
+# 底盤與支撐座
+# ---------------------------------------------------------------------------
+def saddle_top_z() -> float:
+    """支撐座頂面最低處（前段平面）的高度。"""
+    return P.BELLY_FLAT_Z + P.LIFT - P.VELCRO_T
+
+
+def saddle_screws() -> list[tuple[float, float]]:
+    return [(x, y) for x in (P.SADDLE_X0 + 10, P.SADDLE_X1 - 10) for y in (-10.0, 10.0)]
+
+
+def build_chassis() -> Manifold:
+    z0, z1 = P.CHASSIS_Z0, P.CHASSIS_Z1
+    yb = pod_box()[2] - P.SERVO_CLEAR  # 後梁兩端架在擱板上，和舵機座內側牆留間隙
+    rear = box(P.REAR_BEAM_X0, P.REAR_BEAM_X1, -yb, yb, z0, z1)
+    spine = box(P.REAR_BEAM_X0, P.FRONT_BEAM_X1, -P.SPINE_HALF_W, P.SPINE_HALF_W, z0, z1)
+    front = box(P.FRONT_BEAM_X0, P.FRONT_BEAM_X1, -P.IDLER_PLATE_Y1, P.IDLER_PLATE_Y1, z0, z1)
+    plates = [
+        box(P.FRONT_BEAM_X0, P.IDLER_PLATE_X1, s * P.IDLER_PLATE_Y0, s * P.IDLER_PLATE_Y1, P.IDLER_PLATE_Z0, P.IDLER_PLATE_Z1)
+        for s in (1, -1)
+    ]
+    m = union_all([rear, spine, front, *plates])
+    cuts = []
+    for s in (1, -1):
+        cuts.append(
+            Manifold.batch_hull(
+                [
+                    cyl("y", (P.X_IDLER - P.IDLER_ADJUST, 0, P.WHEEL_Z), P.M4_CLEAR / 2, -P.IDLER_PLATE_Y1 - 1, P.IDLER_PLATE_Y1 + 1, 32),
+                    cyl("y", (P.X_IDLER + P.IDLER_ADJUST, 0, P.WHEEL_Z), P.M4_CLEAR / 2, -P.IDLER_PLATE_Y1 - 1, P.IDLER_PLATE_Y1 + 1, 32),
+                ]
+            )
+        )
+        for ix, iy in ledge_inserts():
+            cuts.append(cyl("z", (ix, s * iy, 0), P.M3_CLEAR / 2, z0 - 1, z1 + 1, 32))
+    for sx, sy in saddle_screws():
+        cuts.append(cyl("z", (sx, sy, 0), P.M3_CLEAR / 2, z0 - 1, z1 + 1, 32))
+        cuts.append(cyl("z", (sx, sy, 0), P.M3_HEAD_D / 2, z0 - 1, z0 + 3, 32))
+    # 中脊減重（避開支撐座螺絲）
+    for xa, xb in ((P.REAR_BEAM_X1 + 8, P.SADDLE_X0 + 2), (P.SADDLE_X0 + 18, P.SADDLE_X1 - 18)):
+        if xb - xa >= 10:
+            cuts.append(box(xa, xb, -P.SPINE_HALF_W + 6, P.SPINE_HALF_W - 6, z0 - 1, z1 + 1))
+    return subtract_all(m, cuts)
+
+
+def build_saddle() -> Manifold:
+    """支撐座：頂面貼合肚子（前段平、後段跟著肚子往上翹），整個頂面貼魔鬼氈。外形實心、中間挖空減重。"""
+    from .belly import heightfield_solid, saddle_top
+
+    xn, yn, T = saddle_top()
+    z0 = P.CHASSIS_Z1
+    m = heightfield_solid(xn, yn, T, z0)
+    cuts = [cyl("z", (sx, sy, 0), P.INSERT_D / 2, z0 - 1, z0 + P.INSERT_DEPTH, 32) for sx, sy in saddle_screws()]
+    # 中間挖空減重，留 4 mm 牆、底 8 mm、頂至少 6 mm
+    w = P.SADDLE_HALF_W - 4
+    cuts.append(box(P.SADDLE_X0 + 4, P.SADDLE_X1 - 4, -w, w, z0 + 8, float(T.min()) - 6))
+    # 側面開窗（減重；不碰頂面）
+    cuts.append(box(P.SADDLE_X0 + 20, P.SADDLE_X1 - 20, -P.SADDLE_HALF_W - 1, P.SADDLE_HALF_W + 1, z0 + 20, float(T.min()) - 22))
+    return subtract_all(m, cuts)
+
+
+# ---------------------------------------------------------------------------
+# 履帶裝在車上的樣子（示意：只有本體，沒有齒）
+# ---------------------------------------------------------------------------
+def belt_assembled_left() -> Manifold:
+    def stadium(r: float) -> Manifold:
+        return Manifold.batch_hull(
+            [
+                cyl("y", (P.X_DRIVE, 0, P.WHEEL_Z), r, P.BELT_Y0, P.BELT_Y1, SEG),
+                cyl("y", (P.X_IDLER, 0, P.WHEEL_Z), r, P.BELT_Y0, P.BELT_Y1, SEG),
+            ]
+        )
+
+    outer = stadium(P.R_P + P.BELT_T / 2)
+    inner = Manifold.batch_hull(
+        [
+            cyl("y", (P.X_DRIVE, 0, P.WHEEL_Z), P.R_P - P.BELT_T / 2, P.BELT_Y0 - 1, P.BELT_Y1 + 1, SEG),
+            cyl("y", (P.X_IDLER, 0, P.WHEEL_Z), P.R_P - P.BELT_T / 2, P.BELT_Y0 - 1, P.BELT_Y1 + 1, SEG),
+        ]
+    )
+    return outer - inner
+
+
+# ---------------------------------------------------------------------------
+def _both(f: Callable[[Manifold], Manifold]) -> Callable[[Manifold], list[Manifold]]:
+    return lambda m: [f(m), mirror_y(f(m))]
+
+
+def build_all() -> list[Part]:
+    belt = belt_ring_profile().extrude(P.BELT_W)
+    pod = build_pod_left()
+    cap = build_cap_left()
+    b0, _ = idler_bearing_z()
+    return [
+        Part(
+            "track_belt",
+            belt,
+            "TPU 95A",
+            2,
+            "平放（圓環軸朝上）；印成圓環，裝上後被撐成跑道形。外表面平的，齒在內側",
+            place=lambda m: [belt_assembled_left(), mirror_y(belt_assembled_left())],
+        ),
+        Part(
+            "drive_sprocket",
+            build_drive_sprocket(),
+            "PETG 或 PLA",
+            2,
+            "貼舵盤的那面（凸台）朝下；不用支撐",
+            place=_both(lambda m: _axis_to_y(m, P.X_DRIVE, P.HORN_FACE_Y, P.WHEEL_Z)),
+        ),
+        Part(
+            "idler_sprocket",
+            build_idler(),
+            "PETG 或 PLA",
+            2,
+            "靠車身那面朝下；軸承孔在上半段，不用支撐",
+            place=_both(lambda m: _axis_to_y(m, P.X_IDLER, P.WHEEL_Y0, P.WHEEL_Z)),
+        ),
+        Part(
+            "idler_spacer",
+            build_spacer(),
+            "PETG 或 PLA",
+            2,
+            "直立；套在 M4 螺栓上，頂住內側軸承的內圈",
+            place=_both(lambda m: _axis_to_y(m, P.X_IDLER, P.IDLER_PLATE_Y1, P.WHEEL_Z)),
+        ),
+        Part("servo_pod_left", pod, "PETG 或 PLA", 1, "底面朝下（和裝在車上同方向）", place=lambda m: [m]),
+        Part("servo_pod_right", mirror_y(pod), "PETG 或 PLA", 1, "底面朝下（和裝在車上同方向）", place=lambda m: [m]),
+        Part("servo_cap", cap, "PETG 或 PLA", 2, "平放；左右共用（右邊轉 180° 使用）", place=lambda m: [m, mirror_y(m)]),
+        Part("chassis", build_chassis(), "PETG 或 PLA", 1, "底面朝下；導輪板直立", place=lambda m: [m]),
+        Part("saddle", build_saddle(), "PLA", 1, "底面朝下；整個頂面貼魔鬼氈", place=lambda m: [m]),
+    ]
+
+
+def assembly_solids(parts: list[Part] | None = None) -> dict[str, list[Manifold]]:
+    parts = parts or build_all()
+    return {p.key: p.placed() for p in parts}
+
+
+def servo_boxes() -> list[Manifold]:
+    """舵機外殼（示意，用來檢查干涉）。"""
+    s = box(*servo_box())
+    return [s, mirror_y(s)]
