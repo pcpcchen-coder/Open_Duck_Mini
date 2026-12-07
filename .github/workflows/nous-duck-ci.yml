@@ -204,6 +204,32 @@ jobs:
       - name: 內建檢查（腿與上半身質量、翻倒角與扭力公式、STS3215 規格點）
         run: python3 -I nous_duck/tools/tracks_feasibility.py --check
 
+  tracks-cad:
+    name: 履帶測試車 CAD 測試
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: 安裝依賴
+        run: pip install -r nous_duck/hardware/tracks/cad/requirements-dev.txt
+      - name: 執行測試（列印性、履帶齒數、充電座相容、零件不打架、和坐在車上的鴨子不干涉、STL 與程式一致）
+        run: python -m pytest nous_duck/hardware/tracks/cad/tests -v
+
+  robot-tracks:
+    name: 履帶控制程式單元測試（模擬匯流排）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: 安裝依賴
+        run: pip install -r nous_duck/robot/tracks/requirements-dev.txt
+      - name: 執行測試（STS3215 協定與輪模式、差速與斜坡、里程、安全停車、CLI）
+        run: python -m pytest nous_duck/robot/tracks/tests -v
+
   robot-eyes:
     name: 眼睛渲染程式測試
     runs-on: ubuntu-latest

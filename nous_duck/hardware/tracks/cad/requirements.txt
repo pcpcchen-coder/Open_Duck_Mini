@@ -1,0 +1,6 @@
+# 履帶測試車 CAD 產生程式執行依賴（鎖定版本，和其他 CAD 相同）
+numpy==2.5.4
+trimesh==5.2.1
+manifold3d==3.5.5
+# 讀上游 MJCF 算鴨子站姿（home 姿態）、質心
+mujoco==4.0.1
