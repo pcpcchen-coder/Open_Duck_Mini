@@ -159,6 +159,8 @@ jobs:
   belly-bottom-cad:
     name: 肚子底殼補強 CAD 測試
     runs-on: ubuntu-latest
+    # 本機實測 1 分 33 秒（2026-12-08；改前 20 分 51 秒）。卡住時明確失敗，不要再拖到一小時以上
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -167,7 +169,7 @@ jobs:
       - name: 安裝依賴
         run: pip install -r nous_duck/hardware/belly_bottom/cad/requirements-dev.txt
       - name: 執行測試（列印性、上游原樣保留、胸板與上蓋介面、加厚與肋、腿擺動不多撞、STL 與程式一致）
-        run: python -m pytest nous_duck/hardware/belly_bottom/cad/tests -v
+        run: python -m pytest nous_duck/hardware/belly_bottom/cad/tests -v --durations=10
 
   neck-ribs-cad:
     name: 頸部連接件加肋 CAD 測試

@@ -22,6 +22,8 @@ class Duck:
         self.mj = mujoco
         self.m = mujoco.MjModel.from_xml_path(str(ROBOT_XML))
         self.d = mujoco.MjData(self.m)
+        self._solids: dict[int, Manifold] = {}
+        self._hulls: dict[int, np.ndarray] = {}
 
     def set_pose(self, q_deg: dict[str, float] | None = None) -> None:
         self.d.qpos[:] = self.m.qpos0
@@ -39,6 +41,42 @@ class Duck:
                     out.add(b)
                     changed = True
         return out
+
+    def posed(self, bodies: set[int]) -> list[tuple[str, Manifold, tuple[np.ndarray, np.ndarray]]]:
+        """這些 body 現在姿勢的實體與外框（body_middle_bottom 座標，mm）。
+
+        外框由網格凸包頂點轉換後算出，和網格頂點的外框完全相同，但不用逼實體把整個網格轉換一次。
+
+        和對 meshes() 的頂點呼叫 `solid()` 結果相同，但實體在網格自己的座標裡只建一次（`solid()` 很慢），
+        之後每個姿勢只做仿射轉換；凸包退路對仿射轉換也成立（轉換後的凸包＝凸包的轉換）。"""
+        tb = self.m.body("trunk_assembly").id
+        rot, p0 = self.d.xmat[tb].reshape(3, 3), self.d.xpos[tb]
+        out = []
+        for gi in self._mesh_geoms(bodies):
+            mid = self.m.geom_dataid[gi]
+            rg, pg = self.d.geom_xmat[gi].reshape(3, 3), self.d.geom_xpos[gi]
+            a = 1000.0 * rot.T @ rg
+            b = 1000.0 * (rot.T @ (pg - p0) - BODY_GEOM_POS)
+            hv = self._hull_verts(mid) @ a.T + b
+            out.append((self.m.mesh(mid).name, self._local_solid(mid).transform(np.hstack([a, b[:, None]])), (hv.min(0), hv.max(0))))
+        return out
+
+    def _hull_verts(self, mid: int) -> np.ndarray:
+        if mid not in self._hulls:
+            va, vn = self.m.mesh_vertadr[mid], self.m.mesh_vertnum[mid]
+            hull = Manifold.hull_points(self.m.mesh_vert[va : va + vn].astype(np.float64).tolist())
+            self._hulls[mid] = np.asarray(hull.to_mesh().vert_properties, np.float64)[:, :3]
+        return self._hulls[mid]
+
+    def _local_solid(self, mid: int) -> Manifold:
+        if mid not in self._solids:
+            va, vn = self.m.mesh_vertadr[mid], self.m.mesh_vertnum[mid]
+            fa, fn = self.m.mesh_faceadr[mid], self.m.mesh_facenum[mid]
+            self._solids[mid] = solid(self.m.mesh_vert[va : va + vn].astype(np.float64), self.m.mesh_face[fa : fa + fn])
+        return self._solids[mid]
+
+    def _mesh_geoms(self, bodies: set[int]) -> list[int]:
+        return [gi for gi in range(self.m.ngeom) if self.m.geom_type[gi] == self.mj.mjtGeom.mjGEOM_MESH and self.m.geom_bodyid[gi] in bodies]
 
     def meshes(self, bodies: set[int]) -> list[tuple[str, np.ndarray, np.ndarray]]:
         """這些 body 的網格頂點（body_middle_bottom 座標，mm）與面。"""
