@@ -4,5 +4,8 @@ pytest==9.2.0
 # trimesh 的最近點、點在網格內判斷與表面取樣需要
 rtree==1.4.1
 scipy==1.18.1
+# 拆腿版測試：把上游 left_roll_to_pitch 切片轉成 2D 找孔（trimesh 的 to_2D 與組多邊形需要）
+shapely==2.2.0
+networkx==3.7
 # 預覽圖（開發工具）
 matplotlib==3.10.8
