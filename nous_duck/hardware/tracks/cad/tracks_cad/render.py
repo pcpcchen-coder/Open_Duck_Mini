@@ -2,7 +2,7 @@
 
     python -m tracks_cad.render     # 輸出到 ../images/
 
-灰色＝鴨子（上游模型、站姿、抬高 LIFT）；其他顏色＝車的零件；舵機外殼是示意方塊。
+灰色＝鴨子（上游模型、站姿；坐車版抬高 LIFT，拆腿版拿掉腿、不抬高）；其他顏色＝車的零件；舵機外殼是示意方塊。
 """
 
 from __future__ import annotations
@@ -31,6 +31,8 @@ COLORS = {
     "servo_cap": "#5fa3dc",
     "chassis": "#3d9a5b",
     "saddle": "#9b59b6",
+    "saddle_legless": "#9b59b6",
+    "hip_bracket": "#c0392b",
 }
 
 
@@ -47,23 +49,24 @@ def _shade(t, base):
     return np.clip(np.array(matplotlib.colors.to_rgb(base))[None, :] * k[:, None], 0, 1)
 
 
-def _scene(with_duck: bool):
+def _scene(with_duck: bool, kit: str = "sit"):
     items = []
-    for key, solids in assembly_solids().items():
+    for key, solids in assembly_solids(kit=kit).items():
         for s in solids:
             items.append((_tris(s), COLORS[key], 1.0))
     for s in servo_boxes():
         items.append((_tris(s), "#20262e", 1.0))
     if with_duck:
-        duck = load_duck()
-        for _, _, tm in duck.meshes(P.LIFT):
+        legless = kit == "legless"
+        duck = load_duck(legless=legless)
+        for _, _, tm in duck.meshes(P.LEGLESS_LIFT if legless else P.LIFT):
             t = np.asarray(tm.vertices)[np.asarray(tm.faces)]
             items.append((t, "#b9b9b9", 0.35))
     return items
 
 
-def draw(path: Path, with_duck: bool, views, lims) -> None:
-    items = _scene(with_duck)
+def draw(path: Path, with_duck: bool, views, lims, kit: str = "sit") -> None:
+    items = _scene(with_duck, kit)
     fig = plt.figure(figsize=(7 * len(views), 7))
     for i, (el, az) in enumerate(views):
         ax = fig.add_subplot(1, len(views), i + 1, projection="3d")
@@ -86,6 +89,8 @@ def main() -> None:
     IMG_DIR.mkdir(parents=True, exist_ok=True)
     draw(IMG_DIR / "cart_with_duck.png", True, ((15, -60), (5, -90)), ((-170, -160, 0), (110, 160, 420)))
     draw(IMG_DIR / "cart_only.png", False, ((35, -55), (60, 130)), ((-170, -160, 0), (110, 160, 140)))
+    draw(IMG_DIR / "legless_with_duck.png", True, ((15, -60), (5, -90)), ((-170, -160, 0), (110, 160, 420)), kit="legless")
+    draw(IMG_DIR / "legless_cart.png", False, ((30, -50), (10, -90)), ((-170, -160, 0), (110, 160, 200)), kit="legless")
     print("\n".join(str(p) for p in sorted(IMG_DIR.glob("*.png"))))
 
 

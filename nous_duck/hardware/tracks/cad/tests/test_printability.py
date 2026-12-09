@@ -20,6 +20,8 @@ KEYS = [
     "servo_cap",
     "chassis",
     "saddle",
+    "saddle_legless",
+    "hip_bracket",
 ]
 
 

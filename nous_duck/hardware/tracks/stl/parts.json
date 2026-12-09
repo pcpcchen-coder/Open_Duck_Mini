@@ -14,7 +14,8 @@
       ],
       "solid_volume_cm3": 60.3,
       "estimated_g_each": 69.0,
-      "orientation": "平放（圓環軸朝上）；印成圓環，裝上後被撐成跑道形。外表面平的，齒在內側"
+      "orientation": "平放（圓環軸朝上）；印成圓環，裝上後被撐成跑道形。外表面平的，齒在內側",
+      "kit": "共用"
     },
     {
       "file": "drive_sprocket.stl",
@@ -27,7 +28,8 @@
       ],
       "solid_volume_cm3": 24.8,
       "estimated_g_each": 23.0,
-      "orientation": "貼舵盤的那面（凸台）朝下；不用支撐"
+      "orientation": "貼舵盤的那面（凸台）朝下；不用支撐",
+      "kit": "共用"
     },
     {
       "file": "idler_sprocket.stl",
@@ -40,7 +42,8 @@
       ],
       "solid_volume_cm3": 37.0,
       "estimated_g_each": 27.0,
-      "orientation": "靠車身那面朝下；軸承孔在上半段，不用支撐"
+      "orientation": "靠車身那面朝下；軸承孔在上半段，不用支撐",
+      "kit": "共用"
     },
     {
       "file": "idler_spacer.stl",
@@ -53,7 +56,8 @@
       ],
       "solid_volume_cm3": 0.3,
       "estimated_g_each": 0.0,
-      "orientation": "直立；套在 M4 螺栓上，頂住內側軸承的內圈"
+      "orientation": "直立；套在 M4 螺栓上，頂住內側軸承的內圈",
+      "kit": "共用"
     },
     {
       "file": "servo_pod_left.stl",
@@ -66,7 +70,8 @@
       ],
       "solid_volume_cm3": 22.0,
       "estimated_g_each": 22.0,
-      "orientation": "底面朝下（和裝在車上同方向）"
+      "orientation": "底面朝下（和裝在車上同方向）",
+      "kit": "共用"
     },
     {
       "file": "servo_pod_right.stl",
@@ -79,7 +84,8 @@
       ],
       "solid_volume_cm3": 22.0,
       "estimated_g_each": 22.0,
-      "orientation": "底面朝下（和裝在車上同方向）"
+      "orientation": "底面朝下（和裝在車上同方向）",
+      "kit": "共用"
     },
     {
       "file": "servo_cap.stl",
@@ -92,7 +98,8 @@
       ],
       "solid_volume_cm3": 7.6,
       "estimated_g_each": 9.0,
-      "orientation": "平放；左右共用（右邊轉 180° 使用）"
+      "orientation": "平放；左右共用（右邊轉 180° 使用）",
+      "kit": "共用"
     },
     {
       "file": "chassis.stl",
@@ -105,7 +112,8 @@
       ],
       "solid_volume_cm3": 159.4,
       "estimated_g_each": 90.0,
-      "orientation": "底面朝下；導輪板直立"
+      "orientation": "底面朝下；導輪板直立",
+      "kit": "共用"
     },
     {
       "file": "saddle.stl",
@@ -118,7 +126,36 @@
       ],
       "solid_volume_cm3": 279.4,
       "estimated_g_each": 180.0,
-      "orientation": "底面朝下；整個頂面貼魔鬼氈"
+      "orientation": "底面朝下；整個頂面貼魔鬼氈",
+      "kit": "坐車版"
+    },
+    {
+      "file": "saddle_legless.stl",
+      "material": "PETG 或 PLA",
+      "qty": 1,
+      "print_size_mm": [
+        145.0,
+        164.0,
+        114.9
+      ],
+      "solid_volume_cm3": 364.5,
+      "estimated_g_each": 213.0,
+      "orientation": "底面朝下（翼板貼床）；頂面貼魔鬼氈或泡棉膠帶",
+      "kit": "拆腿版"
+    },
+    {
+      "file": "hip_bracket.stl",
+      "material": "PETG",
+      "qty": 2,
+      "print_size_mm": [
+        72.9,
+        140.1,
+        48.0
+      ],
+      "solid_volume_cm3": 90.5,
+      "estimated_g_each": 47.0,
+      "orientation": "立柱外側面（離鴨子遠的那面）朝下，夾板朝上；不用支撐。左右共用（右邊轉 180°）",
+      "kit": "拆腿版"
     }
   ],
   "layout": {
@@ -214,5 +251,66 @@
     "M3 熱熔螺母 × 12、M3 × 16 螺絲 × 12（擱板 4、舵機蓋 4、支撐座 4）",
     "背膠魔鬼氈約 145 × 72 mm（貼滿支撐座頂面）一組"
   ],
-  "estimate_note": "重量、質心、翻倒角都是估計；列印重量以切片軟體為準，整車重心要實秤"
+  "estimate_note": "重量、質心、翻倒角都是估計；列印重量以切片軟體為準，整車重心要實秤",
+  "legless": {
+    "status": "設計 v0：拆掉髖 pitch 以下，骨盆架鎖在髖 roll 舵盤上；未列印、未實機",
+    "lift_mm": 0.0,
+    "camera_raise_mm": 0.0,
+    "saddle_top_z_mm": 128.7,
+    "saddle_top_z_rear_mm": 144.9,
+    "hip_roll_axis_left_mm": [
+      0.05,
+      35.0,
+      166.76
+    ],
+    "hip_bracket_axis_z_mm": 166.76,
+    "hip_foot_screws_left_mm": [
+      [
+        -48.35,
+        66.0
+      ],
+      [
+        11.55,
+        66.0
+      ]
+    ],
+    "removed": "上游 left/right_roll_to_pitch 以下：髖 pitch、膝、踝三顆舵機與腳（每邊）",
+    "freed_servos": "6 顆（ID 12、13、14、22、23、24），其中 2 顆可以改成履帶驅動（ID 40、41）",
+    "kept_servos": "髖 yaw、髖 roll（ID 10、11、20、21）留在鴨子上，拆腿版要關扭力",
+    "mass_estimate": {
+      "removed_model_kg": 0.694,
+      "duck_model_kg": 1.367,
+      "duck_real_kg": 1.87,
+      "duck_com_mm_on_cart": [
+        -22.1,
+        0.1,
+        262.7
+      ],
+      "cart_g": 866.0,
+      "cart_com_mm": [
+        -48.8,
+        0.0,
+        49.1
+      ],
+      "assumptions": "鴨子＝實秤 2.56 kg 減掉模型裡拆掉的重量（假設腿的實際重量和模型一樣）；質心用模型（實秤多的 0.5 kg 位置不明）"
+    },
+    "stability_estimate": {
+      "total_kg": 2.73,
+      "com_mm": [
+        -30.6,
+        0.1,
+        195.0
+      ],
+      "tip_front_deg": 28.7,
+      "tip_rear_deg": 29.3,
+      "tip_side_deg_outer_edge": 38.0,
+      "tip_side_deg_track_center": 35.1,
+      "decel_to_tip_forward_m_s2": 5.4,
+      "accel_to_tip_backward_m_s2": 5.5
+    },
+    "hardware_extra": [
+      "骨盆架鎖舵盤：沿用原本鎖 left/right_roll_to_pitch 的螺絲（每邊 8 顆，主動、被動舵盤各 4 顆）",
+      "M3 熱熔螺母 × 4、M3 × 16 螺絲 × 4（骨盆架的腳鎖翼板）"
+    ]
+  }
 }

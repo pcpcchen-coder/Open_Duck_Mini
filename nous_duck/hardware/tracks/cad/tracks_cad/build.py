@@ -5,6 +5,7 @@
 
 摘要裡的重量、質心與翻倒角都是**估計**：零件重量用「外殼 1.2 mm＋15 % 填充」估，
 鴨子用上游模型的質心，再把整隻的重量換成實秤的 2.56 kg（假設質心位置不變）。
+拆腿版的鴨子＝實秤 2.56 kg 減掉上游模型裡拆掉那段的重量（假設腿的實際重量和模型一樣）。
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from . import params as P
 from .belly import saddle_top
 from .duck import load_duck
 from .geom import to_trimesh
-from .parts import Part, build_all, idler_bearing_z, saddle_top_z, spacer_length
+from .parts import KITS, Part, build_all, hip_axis_z, hip_foot_holes, idler_bearing_z, saddle_top_z, spacer_length
 
 OUT_DIR = Path(__file__).resolve().parents[2] / "stl"
 SHELL_T = 1.2
@@ -46,10 +47,12 @@ class BuildResult:
     summary: dict
 
 
-def cart_mass_and_com(parts: list[Part]) -> tuple[float, np.ndarray]:
-    """車（不含鴨子）的估計重量（g）與質心（mm）。"""
+def cart_mass_and_com(parts: list[Part], kit: str = "sit") -> tuple[float, np.ndarray]:
+    """車（不含鴨子）的估計重量（g）與質心（mm）。kit：坐車版 "sit" 或拆腿版 "legless"。"""
     total, moment = 0.0, np.zeros(3)
     for p in parts:
+        if p.kit not in KITS[kit]:
+            continue
         g_each = est_grams(p.solid, _density(p.material))
         for m in p.placed():
             x0, y0, z0, x1, y1, z1 = m.bounding_box()
@@ -124,6 +127,42 @@ def seat_stability(duck_com: np.ndarray) -> dict:
     return out
 
 
+def legless_summary(parts: list[Part]) -> dict:
+    """拆腿版（同一台車，換 saddle_legless＋兩個 hip_bracket）的估計。"""
+    duck = load_duck(legless=True)
+    duck_kg = DUCK_REAL_KG - duck.removed_kg
+    duck_com = duck.com + np.array([0, 0, P.LEGLESS_LIFT])
+    cart_g, cart_com = cart_mass_and_com(parts, "legless")
+    left_axis = duck.hip_roll_axes[0][0]
+    return {
+        "status": "設計 v0：拆掉髖 pitch 以下，骨盆架鎖在髖 roll 舵盤上；未列印、未實機",
+        "lift_mm": P.LEGLESS_LIFT,
+        "camera_raise_mm": P.LEGLESS_LIFT,
+        "saddle_top_z_mm": round(saddle_top_z(legless=True), 1),
+        "saddle_top_z_rear_mm": round(float(saddle_top(legless=True)[2].max()), 1),
+        "hip_roll_axis_left_mm": [round(float(v), 2) for v in left_axis],
+        "hip_bracket_axis_z_mm": round(hip_axis_z(), 2),
+        "hip_foot_screws_left_mm": [[round(x, 2), round(y, 2)] for x, y in hip_foot_holes()],
+        "removed": "上游 left/right_roll_to_pitch 以下：髖 pitch、膝、踝三顆舵機與腳（每邊）",
+        "freed_servos": "6 顆（ID 12、13、14、22、23、24），其中 2 顆可以改成履帶驅動（ID 40、41）",
+        "kept_servos": "髖 yaw、髖 roll（ID 10、11、20、21）留在鴨子上，拆腿版要關扭力",
+        "mass_estimate": {
+            "removed_model_kg": round(duck.removed_kg, 3),
+            "duck_model_kg": round(duck.mass_kg, 3),
+            "duck_real_kg": round(duck_kg, 2),
+            "duck_com_mm_on_cart": [round(v, 1) for v in duck_com],
+            "cart_g": round(cart_g, 0),
+            "cart_com_mm": [round(v, 1) for v in cart_com],
+            "assumptions": "鴨子＝實秤 2.56 kg 減掉模型裡拆掉的重量（假設腿的實際重量和模型一樣）；質心用模型（實秤多的 0.5 kg 位置不明）",
+        },
+        "stability_estimate": stability(duck_kg, duck_com, cart_g, cart_com),
+        "hardware_extra": [
+            "骨盆架鎖舵盤：沿用原本鎖 left/right_roll_to_pitch 的螺絲（每邊 8 顆，主動、被動舵盤各 4 顆）",
+            "M3 熱熔螺母 × 4、M3 × 16 螺絲 × 4（骨盆架的腳鎖翼板）",
+        ],
+    }
+
+
 def build() -> BuildResult:
     parts = build_all()
     duck = load_duck()
@@ -140,6 +179,7 @@ def build() -> BuildResult:
                 "solid_volume_cm3": round(pm.volume() / 1000, 1),
                 "estimated_g_each": round(est_grams(pm, _density(p.material)), 0),
                 "orientation": p.note,
+                "kit": {"common": "共用", "sit": "坐車版", "legless": "拆腿版"}[p.kit],
             }
         )
     cart_g, cart_com = cart_mass_and_com(parts)
@@ -198,6 +238,7 @@ def build() -> BuildResult:
             "背膠魔鬼氈約 145 × 72 mm（貼滿支撐座頂面）一組",
         ],
         "estimate_note": "重量、質心、翻倒角都是估計；列印重量以切片軟體為準，整車重心要實秤",
+        "legless": legless_summary(parts),
     }
     return BuildResult(parts, summary)
 

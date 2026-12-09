@@ -1,0 +1,233 @@
+"""拆腿版：骨盆架的孔位照上游、貼住舵盤；零件不打架、不碰鴨子；腳的螺絲從上面鎖得到；充電座相容；整車穩定。"""
+
+import itertools
+
+import numpy as np
+import pytest
+import trimesh
+
+from tracks_cad import params as P
+from tracks_cad.duck import load_duck, upstream_roll_to_pitch
+from tracks_cad.geom import box, from_trimesh, to_trimesh
+from tracks_cad.parts import (
+    assembly_solids,
+    build_hip_bracket_left,
+    hip_axis_z,
+    hip_bracket_right,
+    hip_foot_holes,
+    saddle_top_z,
+    servo_boxes,
+)
+
+HIP_BODIES = ("hip_roll_assembly", "hip_roll_assembly_2")
+
+
+@pytest.fixture(scope="module")
+def legless():
+    return load_duck(legless=True)
+
+
+@pytest.fixture(scope="module")
+def placed(parts):
+    return assembly_solids(list(parts.values()), kit="legless")
+
+
+@pytest.fixture(scope="module")
+def upstream():
+    v, f = upstream_roll_to_pitch()
+    return trimesh.Trimesh(v, f, process=True)
+
+
+# ---------------------------------------------------------------- 鴨子
+def test_legless_duck(legless, duck):
+    # 軀幹位置不變（充電座觸點面一樣）、只拿掉腿的下半段
+    assert legless.dock_face_x == pytest.approx(duck.dock_face_x)
+    assert 0.6 < legless.removed_kg < 0.83
+    assert legless.mass_kg == pytest.approx(duck.mass_kg - legless.removed_kg, abs=1e-6)
+    assert legless.vertices()[:, 2].min() == pytest.approx(P.BELLY_FLAT_Z, abs=0.1)
+    for (anchor, axis), s in zip(legless.hip_roll_axes, (1, -1)):
+        assert anchor[1] == pytest.approx(s * P.HIP_ROLL_Y, abs=0.01)
+        assert anchor[2] == pytest.approx(P.HIP_ROLL_Z, abs=0.01)
+        assert abs(axis[0]) == pytest.approx(1.0)
+
+
+def test_lift_keeps_camera_height():
+    """拆腿版不抬高：鏡頭和充電座都和雙足站著時一樣。"""
+    assert P.LEGLESS_LIFT == 0.0
+
+
+# ---------------------------------------------------------------- 骨盆架和上游一樣
+def _holes(mesh: trimesh.Trimesh, x: float) -> list[tuple[float, float, float]]:
+    import shapely
+
+    sec = mesh.section(plane_origin=(x, 0, 0), plane_normal=(1, 0, 0))
+    p2, _ = sec.to_2D(to_2D=np.array([[0, 1, 0, 0], [0, 0, 1, 0], [1, 0, 0, -x], [0, 0, 0, 1]], dtype=float))
+    out = []
+    for poly in p2.polygons_full:
+        for ring in poly.interiors:
+            h = shapely.geometry.Polygon(ring)
+            if h.centroid.x < 50:  # 只看舵盤附近（上游的前片還一路伸到髖 pitch 舵機）
+                out.append((h.centroid.x, h.centroid.y, (h.area / np.pi) ** 0.5))
+    return sorted(out, key=lambda h: (round(h[0], 1), round(h[1], 1)))
+
+
+@pytest.mark.parametrize("x", [2.5, -39.0])
+def test_hip_bracket_holes_match_upstream(upstream, x):
+    """在夾板中間切一刀（避開凹槽與沉頭孔）：孔的位置、大小和上游 left_roll_to_pitch 一樣。"""
+    ours = _holes(to_trimesh(build_hip_bracket_left()), x)
+    theirs = _holes(upstream, x)
+    assert len(ours) == len(theirs) == 5
+    for (ya, za, ra), (yb, zb, rb) in zip(ours, theirs):
+        assert ya == pytest.approx(yb, abs=0.05) and za == pytest.approx(zb, abs=0.05)
+        assert ra == pytest.approx(rb, abs=0.1)
+
+
+def test_hip_bracket_plates_inside_upstream_envelope(upstream):
+    """夾板（立柱以內）幾乎都在上游那一件的範圍內：上游裝得進去的地方，這件也裝得進去。差的是上游邊緣的倒角。"""
+    plates = build_hip_bracket_left() ^ box(-50, 10, 20, P.HIP_POST_Y0, 140, 190)
+    outside = (plates - from_trimesh(upstream)).volume()
+    assert outside < 0.05 * plates.volume()
+
+
+def test_hip_bracket_sits_on_horns(legless):
+    """夾板內側面（凹槽外）就是上游夾板的位置；舵盤在凹槽裡；左右兩件對得上兩邊的舵盤。"""
+    L = build_hip_bracket_left()
+    R = hip_bracket_right(L)
+    assert (R ^ L.mirror([0, 1, 0])).volume() == pytest.approx(L.volume(), rel=1e-6)  # 前後對稱，所以左右共用一件
+    for part in legless.parts:
+        if part.body in HIP_BODIES and "palonier" in part.name:
+            v = part.vertices
+            r = np.hypot(np.abs(v[:, 1]) - P.HIP_ROLL_Y, v[:, 2] - hip_axis_z())
+            assert r.max() < P.HIP_POCKET_D / 2
+            if part.name == "drive_palonier":
+                assert v[:, 0].max() == pytest.approx(P.HIP_PLATE_FRONT_X[0], abs=0.1)
+            else:
+                assert v[:, 0].min() == pytest.approx(P.HIP_PLATE_REAR_X[1], abs=0.1)
+
+
+# ---------------------------------------------------------------- 零件
+def test_legless_part_set(placed):
+    assert "saddle" not in placed and {"saddle_legless", "hip_bracket", "chassis", "track_belt"} <= set(placed)
+    assert len(placed["hip_bracket"]) == 2
+
+
+def test_legless_no_part_overlaps(placed):
+    solids = [(k, i, m) for k, ms in placed.items() for i, m in enumerate(ms)]
+    solids += [("servo", i, m) for i, m in enumerate(servo_boxes())]
+    for (ka, ia, a), (kb, ib, b) in itertools.combinations(solids, 2):
+        v = (a ^ b).volume()
+        assert v < 0.5, f"{ka}[{ia}] 和 {kb}[{ib}] 重疊 {v:.2f} mm³"
+
+
+def test_bracket_feet_sit_on_wings(placed):
+    saddle = placed["saddle_legless"][0]
+    for b in placed["hip_bracket"]:
+        assert b.bounding_box()[2] == pytest.approx(P.WING_Z1, abs=1e-6)
+        x0, y0, _, x1, y1, _ = b.bounding_box()
+        contact = saddle ^ box(x0, x1, y0, y1, P.WING_Z1 - 0.5, P.WING_Z1)
+        assert contact.volume() > 0.4 * 0.5 * 2 * P.HIP_FOOT_LEN * (P.HIP_POST_Y1 - P.HIP_POST_Y0)
+
+
+def test_legless_ground_and_track_clearance(placed):
+    for key in ("saddle_legless", "hip_bracket"):
+        for m in placed[key]:
+            x0, y0, z0, x1, y1, z1 = m.bounding_box()
+            assert z0 >= P.GROUND_CLEAR, key
+            assert max(abs(y0), abs(y1)) < P.WHEEL_Y0 - 1.0, key
+
+
+# ---------------------------------------------------------------- 鴨子間隙
+def _surface_points(m, n=4000, seed=0):
+    tm = to_trimesh(m)
+    pts, _ = trimesh.sample.sample_surface_even(tm, n, seed=seed)
+    return np.vstack([pts, tm.vertices])
+
+
+def test_legless_cart_clears_duck(placed, legless):
+    """每個零件離鴨子至少 DUCK_CLEAR。例外：支撐座頂面（另外測）、骨盆架的夾板（由「在上游範圍內」那個測試管）。"""
+    tris = np.vstack([np.asarray(tm.vertices)[np.asarray(tm.faces)] for _, _, tm in legless.meshes(P.LEGLESS_LIFT)])
+    tris = tris[tris[:, :, 2].min(axis=1) < 200]
+    lo_t, hi_t = tris.min(axis=1), tris.max(axis=1)
+    worst = {}
+    for key, ms in placed.items():
+        for m in ms:
+            x0, y0, z0, x1, y1, z1 = m.bounding_box()
+            lo, hi = np.array([x0, y0, z0]) - P.DUCK_CLEAR - 1, np.array([x1, y1, z1]) + P.DUCK_CLEAR + 1
+            near = tris[np.all((hi_t >= lo) & (lo_t <= hi), axis=1)]
+            if not len(near):
+                continue
+            pts = _surface_points(m)
+            if key == "saddle_legless":
+                pts = pts[pts[:, 2] < saddle_top_z(legless=True) - 1.0]
+            if key == "hip_bracket":
+                pts = pts[np.abs(pts[:, 1]) >= P.HIP_POST_Y0]
+            local = trimesh.Trimesh(vertices=near.reshape(-1, 3), faces=np.arange(len(near) * 3).reshape(-1, 3), process=False)
+            _, d, _ = trimesh.proximity.closest_point(local, pts)
+            worst[key] = min(worst.get(key, np.inf), d.min())
+    print({k: round(v, 1) for k, v in worst.items()})
+    bad = {k: round(v, 2) for k, v in worst.items() if v < P.DUCK_CLEAR}
+    assert not bad, f"離鴨子太近（mm）：{bad}"
+    assert "hip_bracket" in worst and "saddle_legless" in worst
+
+
+def test_duck_not_inside_legless_parts(placed, legless):
+    """鴨子的頂點不在零件裡面（骨盆架夾板旁邊的髖 roll 舵機除外：那一區和上游一樣）。"""
+    for p in legless.parts:
+        v = p.vertices + np.array([0, 0, P.LEGLESS_LIFT])
+        v = v[v[:, 2] < 200]
+        if not len(v):
+            continue
+        for key, ms in placed.items():
+            if key == "hip_bracket" and p.body in HIP_BODIES:
+                continue
+            for m in ms:
+                tm = to_trimesh(m)
+                lo, hi = tm.bounds
+                sel = v[np.all((v >= lo - 1) & (v <= hi + 1), axis=1)]
+                if len(sel):
+                    assert not tm.contains(sel).any(), (key, p.name)
+
+
+def test_saddle_legless_follows_belly():
+    from scipy.interpolate import RegularGridInterpolator
+
+    from tracks_cad.belly import saddle_top, underside
+
+    xs, ys, H = underside(legless=True)
+    xn, yn, T = saddle_top(legless=True)
+    f = RegularGridInterpolator((xn, yn), T)
+    mi = (xs >= xn[0]) & (xs <= xn[-1])
+    mj = (ys >= yn[0]) & (ys <= yn[-1])
+    X, Y = np.meshgrid(xs[mi], ys[mj], indexing="ij")
+    gap = H[np.ix_(mi, mj)] - f(np.column_stack([X.ravel(), Y.ravel()])).reshape(X.shape)
+    assert gap.min() >= P.VELCRO_T - 1e-6
+    assert (gap <= P.VELCRO_T + 1.0).mean() >= 0.95
+    assert saddle_top_z(legless=True) == pytest.approx(P.BELLY_FLAT_Z - P.VELCRO_T)
+
+
+def test_foot_screws_reachable_from_above(legless):
+    """骨盆架腳上的 M3 從上面鎖：螺絲孔正上方（半徑 6 mm、往上 250 mm，起子加手）沒有鴨子。
+
+    再上面是頭（離腳頂約 290 mm），不擋一般長度的起子。
+    """
+    v = legless.vertices(P.LEGLESS_LIFT)
+    top = P.WING_Z1 + P.HIP_FOOT_T
+    for hx, hy in hip_foot_holes():
+        for s in (1, -1):
+            r = np.hypot(v[:, 0] - hx, v[:, 1] - s * hy)
+            assert not ((r < 6.0) & (v[:, 2] > top) & (v[:, 2] < top + 250.0)).any()
+
+
+# ---------------------------------------------------------------- 充電座、穩定
+def test_legless_dock_fit(placed, legless):
+    rear = min(m.bounding_box()[0] for ms in placed.values() for m in ms)
+    assert rear >= legless.dock_face_x - P.DOCK_PLINTH_BEHIND + P.DOCK_HARD_STOP + P.DOCK_REAR_CLEAR
+    half = max(max(abs(m.bounding_box()[1]), abs(m.bounding_box()[4])) for ms in placed.values() for m in ms)
+    assert half <= P.DOCK_ARM_INNER_Y - P.DOCK_SIDE_CLEAR
+
+
+def test_legless_stability(result):
+    s = result.summary["legless"]["stability_estimate"]
+    assert s["tip_front_deg"] >= 25 and s["tip_rear_deg"] >= 25
+    assert s["tip_side_deg_track_center"] >= 30
+    assert s["decel_to_tip_forward_m_s2"] >= 4.0

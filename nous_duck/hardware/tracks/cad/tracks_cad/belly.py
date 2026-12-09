@@ -1,6 +1,6 @@
 """鴨子肚子底面的高度圖，以及貼合它的支撐座頂面。
 
-做法：把坐在車上的鴨子（上游模型、站姿、抬高 LIFT）所有 z < 200 mm 的三角形投影到 XY，
+做法：把車上的鴨子（上游模型、站姿；坐車版抬高 LIFT，拆腿版拿掉腿、抬高 LEGLESS_LIFT）所有 z < 200 mm 的三角形投影到 XY，
 在 1 mm 格點上取「正上方最低的那一面」的高度。支撐座頂面在每個節點取周圍 ±BELLY_WINDOW 內的最低值，
 再往下讓出魔鬼氈厚度，所以頂面一定在肚子下方。
 """
@@ -22,14 +22,18 @@ NODE = 2.5  # 支撐座頂面節點格距（mm）
 BELLY_WINDOW = NODE  # 每個節點往外看多遠取最低（mm）：= 節點格距，格子裡任一點都在四個角的視窗內，內插後的頂面一定在肚子下方
 
 
-@lru_cache(maxsize=1)
-def underside() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def lift_of(legless: bool) -> float:
+    return P.LEGLESS_LIFT if legless else P.LIFT
+
+
+@lru_cache(maxsize=2)
+def underside(legless: bool = False) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """回傳 (xs, ys, H)：H[i, j] 是 (xs[i], ys[j]) 正上方鴨子最低的高度（車座標、已抬高）；上方沒有東西是 inf。"""
     pad = BELLY_WINDOW + NODE
     xs = np.arange(P.SADDLE_X0 - pad, P.SADDLE_X1 + pad + 1e-9, FINE)
     ys = np.arange(-P.SADDLE_HALF_W - pad, P.SADDLE_HALF_W + pad + 1e-9, FINE)
     H = np.full((len(xs), len(ys)), np.inf)
-    tris = np.vstack([np.asarray(tm.vertices)[np.asarray(tm.faces)] for _, _, tm in load_duck().meshes(P.LIFT)])
+    tris = np.vstack([np.asarray(tm.vertices)[np.asarray(tm.faces)] for _, _, tm in load_duck(legless=legless).meshes(lift_of(legless))])
     lo, hi = tris.min(axis=1), tris.max(axis=1)
     keep = (lo[:, 2] < 200) & (hi[:, 0] >= xs[0]) & (lo[:, 0] <= xs[-1]) & (hi[:, 1] >= ys[0]) & (lo[:, 1] <= ys[-1])
     for a, b, c in tris[keep]:
@@ -52,20 +56,20 @@ def underside() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     return xs, ys, H
 
 
-def belly_at(x: float, y: float, window: float = BELLY_WINDOW) -> float:
+def belly_at(x: float, y: float, window: float = BELLY_WINDOW, legless: bool = False) -> float:
     """(x, y) 周圍 ±window 內肚子的最低高度。"""
-    xs, ys, H = underside()
+    xs, ys, H = underside(legless)
     mi = np.abs(xs - x) <= window + 1e-9
     mj = np.abs(ys - y) <= window + 1e-9
     return float(H[np.ix_(mi, mj)].min())
 
 
-@lru_cache(maxsize=1)
-def saddle_top() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+@lru_cache(maxsize=2)
+def saddle_top(legless: bool = False) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """支撐座頂面節點 (xn, yn, T)：T = 周圍最低的肚子高度 − 魔鬼氈厚度。"""
     xn = np.linspace(P.SADDLE_X0, P.SADDLE_X1, int(round((P.SADDLE_X1 - P.SADDLE_X0) / NODE)) + 1)
     yn = np.linspace(-P.SADDLE_HALF_W, P.SADDLE_HALF_W, int(round(2 * P.SADDLE_HALF_W / NODE)) + 1)
-    T = np.array([[belly_at(x, y) for y in yn] for x in xn]) - P.VELCRO_T
+    T = np.array([[belly_at(x, y, legless=legless) for y in yn] for x in xn]) - P.VELCRO_T
     if not np.isfinite(T).all():
         raise ValueError("支撐座範圍內有地方上方沒有鴨子的肚子（開口）；請縮小 SADDLE_* 範圍")
     return xn, yn, T
