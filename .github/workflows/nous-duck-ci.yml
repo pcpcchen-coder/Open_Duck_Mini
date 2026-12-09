@@ -216,7 +216,7 @@ jobs:
           python-version: "3.13"
       - name: 安裝依賴
         run: pip install -r nous_duck/hardware/tracks/cad/requirements-dev.txt
-      - name: 執行測試（列印性、履帶齒數、充電座相容、零件不打架、和坐在車上的鴨子不干涉、STL 與程式一致）
+      - name: 執行測試（列印性、履帶齒數、充電座相容、零件不打架、和鴨子不干涉（坐車版、拆腿版）、骨盆架孔位對上游、STL 與程式一致）
         run: python -m pytest nous_duck/hardware/tracks/cad/tests -v
 
   robot-tracks:

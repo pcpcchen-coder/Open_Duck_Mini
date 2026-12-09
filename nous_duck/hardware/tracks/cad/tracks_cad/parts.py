@@ -1,5 +1,9 @@
 """履帶測試車的零件。
 
+兩種用法共用同一台車（履帶、鏈輪、舵機座、底盤）：
+- 坐車版（kit = "sit"）：鴨子不拆腳，坐在 `saddle` 上；
+- 拆腿版（kit = "legless"）：拆掉髖 pitch 以下，換成 `saddle_legless`，兩個 `hip_bracket` 鎖在髖 roll 舵盤上。
+
 每個零件有兩種擺法：
 - `solid`：列印方向（放在列印床上，z = 0 是床面）；
 - `placed()`：裝在車上的位置（車座標，見 params.py），左右各一個的零件回傳兩個。
@@ -14,7 +18,7 @@ from typing import Callable
 from manifold3d import CrossSection, Manifold
 
 from . import params as P
-from .geom import box, cyl, subtract_all, union_all
+from .geom import box, cyl, extrude_xz, rotate_about, subtract_all, union_all
 
 SEG = 96
 
@@ -28,6 +32,8 @@ class Part:
     note: str
     #: 把列印方向的實體擺到車上（每個回傳值一個位置）。
     place: Callable[[Manifold], list[Manifold]] = field(repr=False, default=lambda m: [m])
+    #: "common"（兩種都用）、"sit"（坐車版）、"legless"（拆腿版）。
+    kit: str = "common"
 
     def printable(self) -> Manifold:
         x0, y0, z0, x1, y1, z1 = self.solid.bounding_box()
@@ -217,9 +223,9 @@ def build_cap_left() -> Manifold:
 # ---------------------------------------------------------------------------
 # 底盤與支撐座
 # ---------------------------------------------------------------------------
-def saddle_top_z() -> float:
+def saddle_top_z(legless: bool = False) -> float:
     """支撐座頂面最低處（前段平面）的高度。"""
-    return P.BELLY_FLAT_Z + P.LIFT - P.VELCRO_T
+    return P.BELLY_FLAT_Z + (P.LEGLESS_LIFT if legless else P.LIFT) - P.VELCRO_T
 
 
 def saddle_screws() -> list[tuple[float, float]]:
@@ -259,20 +265,107 @@ def build_chassis() -> Manifold:
     return subtract_all(m, cuts)
 
 
-def build_saddle() -> Manifold:
-    """支撐座：頂面貼合肚子（前段平、後段跟著肚子往上翹），整個頂面貼魔鬼氈。外形實心、中間挖空減重。"""
+def build_saddle(legless: bool = False) -> Manifold:
+    """支撐座：頂面貼合肚子（前段平、後段跟著肚子往上翹），整個頂面貼魔鬼氈。外形實心、中間挖空減重。
+
+    legless=True：拆腿版。鴨子不抬高，所以頂面低 LIFT；兩側多出翼板，骨盆架的腳鎖在上面。
+    """
     from .belly import heightfield_solid, saddle_top
 
-    xn, yn, T = saddle_top()
+    xn, yn, T = saddle_top(legless)
     z0 = P.CHASSIS_Z1
     m = heightfield_solid(xn, yn, T, z0)
+    if legless:
+        x0, x1 = wing_x()
+        m = union_all([m, *(box(x0, x1, s * (P.SADDLE_HALF_W - 1), s * P.WING_Y1, z0, P.WING_Z1) for s in (1, -1))])
     cuts = [cyl("z", (sx, sy, 0), P.INSERT_D / 2, z0 - 1, z0 + P.INSERT_DEPTH, 32) for sx, sy in saddle_screws()]
+    if legless:
+        for fx, fy in hip_foot_holes():
+            for s in (1, -1):
+                cuts.append(cyl("z", (fx, s * fy, 0), P.INSERT_D / 2, P.WING_Z1 - P.INSERT_DEPTH, P.WING_Z1 + 1, 32))
     # 中間挖空減重，留 4 mm 牆、底 8 mm、頂至少 6 mm
     w = P.SADDLE_HALF_W - 4
     cuts.append(box(P.SADDLE_X0 + 4, P.SADDLE_X1 - 4, -w, w, z0 + 8, float(T.min()) - 6))
     # 側面開窗（減重；不碰頂面）
     cuts.append(box(P.SADDLE_X0 + 20, P.SADDLE_X1 - 20, -P.SADDLE_HALF_W - 1, P.SADDLE_HALF_W + 1, z0 + 20, float(T.min()) - 22))
     return subtract_all(m, cuts)
+
+
+# ---------------------------------------------------------------------------
+# 拆腿版：骨盆架（鎖在髖 roll 舵機的兩個舵盤上，取代上游 left/right_roll_to_pitch）
+# ---------------------------------------------------------------------------
+def hip_xc() -> float:
+    """骨盆架前後對稱的中心 x（兩片夾板中間）。"""
+    return (P.HIP_PLATE_REAR_X[0] + P.HIP_PLATE_FRONT_X[1]) / 2
+
+
+def hip_axis_z() -> float:
+    return P.HIP_ROLL_Z + P.LEGLESS_LIFT
+
+
+def hip_foot_holes() -> list[tuple[float, float]]:
+    """骨盆架腳上的 M3 孔（左邊；右邊 y 取負）。"""
+    half = (P.HIP_PLATE_FRONT_X[1] - P.HIP_PLATE_REAR_X[0]) / 2 + P.HIP_FOOT_LEN / 2
+    y = (P.HIP_POST_Y0 + P.HIP_POST_Y1) / 2
+    return [(hip_xc() - half, y), (hip_xc() + half, y)]
+
+
+def hip_horn_holes() -> list[tuple[float, float]]:
+    """舵盤孔在 (y, z) 的位置（左邊）：上下左右各一個。"""
+    r, y, z = P.HIP_HOLE_PCD / 2, P.HIP_ROLL_Y, hip_axis_z()
+    return [(y + r, z), (y - r, z), (y, z + r), (y, z - r)]
+
+
+def wing_x() -> tuple[float, float]:
+    half = (P.HIP_PLATE_FRONT_X[1] - P.HIP_PLATE_REAR_X[0]) / 2 + P.HIP_FOOT_LEN + 6.0
+    return hip_xc() - half, hip_xc() + half
+
+
+def build_hip_bracket_left() -> Manifold:
+    """左邊的骨盆架（車座標）。前後對稱，右邊用同一件轉 180°。"""
+    fx0, fx1 = P.HIP_PLATE_FRONT_X
+    rx0, rx1 = P.HIP_PLATE_REAR_X
+    zc, h = hip_axis_z(), P.HIP_PLATE_HALF_H
+    y0, y1 = P.HIP_POST_Y0, P.HIP_POST_Y1
+    # 夾板外形照上游：軸心那端是圓頭（半徑 = 軸心到 HIP_PLATE_Y0），往外漸寬到 ±h
+    r_end = P.HIP_ROLL_Y - P.HIP_PLATE_Y0
+    plates = [
+        Manifold.batch_hull([cyl("x", (0, P.HIP_ROLL_Y, zc), r_end, a, b, SEG), box(a, b, P.HIP_PLATE_FULL_Y, y0 + 1, zc - h, zc + h)])
+        for a, b in ((fx0, fx1), (rx0, rx1))
+    ]
+    post = box(rx0, fx1, y0, y1, P.WING_Z1, zc + h)
+    feet = [
+        box(rx0 - P.HIP_FOOT_LEN, rx0 + 0.5, y0, y1, P.WING_Z1, P.WING_Z1 + P.HIP_FOOT_T),  # 伸進立柱 0.5，避免面貼面
+        box(fx1 - 0.5, fx1 + P.HIP_FOOT_LEN, y0, y1, P.WING_Z1, P.WING_Z1 + P.HIP_FOOT_T),
+    ]
+    # 腳和立柱之間的斜撐（三角形，沿 y 擠出；稍微伸進腳和立柱裡，聯集才乾淨）
+    zf, zg = P.WING_Z1 + P.HIP_FOOT_T, P.WING_Z1 + 30.0
+    gussets = [
+        extrude_xz([(rx0 - P.HIP_FOOT_LEN + 3, zf - 0.5), (rx0 + 0.5, zf - 0.5), (rx0 + 0.5, zg)], y0, y1),
+        extrude_xz([(fx1 + P.HIP_FOOT_LEN - 3, zf - 0.5), (fx1 - 0.5, zf - 0.5), (fx1 - 0.5, zg)], y0, y1),
+    ]
+    m = union_all([*plates, post, *feet, *gussets])
+    cuts = []
+    for y, z in hip_horn_holes():
+        cuts.append(cyl("x", (0, y, z), P.HIP_HOLE_D / 2, rx0 - 1, fx1 + 1, 32))
+        cuts.append(cyl("x", (0, y, z), P.HIP_CBORE_D / 2, fx1 - P.HIP_CBORE_DEPTH, fx1 + 1, 32))
+        cuts.append(cyl("x", (0, y, z), P.HIP_CBORE_D / 2, rx0 - 1, rx0 + P.HIP_CBORE_DEPTH, 32))
+    cuts.append(cyl("x", (0, P.HIP_ROLL_Y, zc), P.HIP_CENTER_HOLE_D / 2, rx0 - 1, fx1 + 1, 48))
+    # 凹槽和圓頭幾乎同半徑，在圓頭那端會穿出去（上游也是），所以往 −y 拉長，不留紙一樣薄的邊
+    for a0, a1 in ((fx0 - 1, fx0 + P.HIP_POCKET_DEPTH), (rx1 - P.HIP_POCKET_DEPTH, rx1 + 1)):
+        cuts.append(
+            Manifold.batch_hull(
+                [cyl("x", (0, P.HIP_ROLL_Y - dy, zc), P.HIP_POCKET_D / 2, a0, a1, SEG) for dy in (0.0, 6.0)]
+            )
+        )
+    for hx, hy in hip_foot_holes():
+        cuts.append(cyl("z", (hx, hy, 0), P.M3_CLEAR / 2, P.WING_Z1 - 1, P.WING_Z1 + 40, 32))
+    return subtract_all(m, cuts)
+
+
+def hip_bracket_right(left: Manifold) -> Manifold:
+    """左邊那件繞 (x = hip_xc, y = 0) 的垂直軸轉 180°。"""
+    return rotate_about(left, "z", 180.0, (hip_xc(), 0.0, 0.0))
 
 
 # ---------------------------------------------------------------------------
@@ -306,7 +399,7 @@ def build_all() -> list[Part]:
     belt = belt_ring_profile().extrude(P.BELT_W)
     pod = build_pod_left()
     cap = build_cap_left()
-    b0, _ = idler_bearing_z()
+    hip = build_hip_bracket_left()
     return [
         Part(
             "track_belt",
@@ -344,13 +437,34 @@ def build_all() -> list[Part]:
         Part("servo_pod_right", mirror_y(pod), "PETG 或 PLA", 1, "底面朝下（和裝在車上同方向）", place=lambda m: [m]),
         Part("servo_cap", cap, "PETG 或 PLA", 2, "平放；左右共用（右邊轉 180° 使用）", place=lambda m: [m, mirror_y(m)]),
         Part("chassis", build_chassis(), "PETG 或 PLA", 1, "底面朝下；導輪板直立", place=lambda m: [m]),
-        Part("saddle", build_saddle(), "PLA", 1, "底面朝下；整個頂面貼魔鬼氈", place=lambda m: [m]),
+        Part("saddle", build_saddle(), "PLA", 1, "底面朝下；整個頂面貼魔鬼氈", place=lambda m: [m], kit="sit"),
+        Part(
+            "saddle_legless",
+            build_saddle(legless=True),
+            "PETG 或 PLA",
+            1,
+            "底面朝下（翼板貼床）；頂面貼魔鬼氈或泡棉膠帶",
+            place=lambda m: [m],
+            kit="legless",
+        ),
+        Part(
+            "hip_bracket",
+            hip.rotate([-90, 0, 0]),
+            "PETG",
+            2,
+            "立柱外側面（離鴨子遠的那面）朝下，夾板朝上；不用支撐。左右共用（右邊轉 180°）",
+            place=lambda m: [m.rotate([90, 0, 0]), hip_bracket_right(m.rotate([90, 0, 0]))],
+            kit="legless",
+        ),
     ]
 
 
-def assembly_solids(parts: list[Part] | None = None) -> dict[str, list[Manifold]]:
+KITS = {"sit": ("common", "sit"), "legless": ("common", "legless")}
+
+
+def assembly_solids(parts: list[Part] | None = None, kit: str = "sit") -> dict[str, list[Manifold]]:
     parts = parts or build_all()
-    return {p.key: p.placed() for p in parts}
+    return {p.key: p.placed() for p in parts if p.kit in KITS[kit]}
 
 
 def servo_boxes() -> list[Manifold]:
