@@ -29,6 +29,8 @@
 
 **2026-11-29 更新**：2026-11-26 之後上實機的項目與還沒做的事，整理在 [`docs/companion/status-2026-11-29.md`](docs/companion/status-2026-11-29.md)。上面「軟體」「設計」兩列與下面目錄表的狀態欄停在 2026-11-26，和現況不一致的地方以那一頁為準。
 
+**2026-12-10 更新**：開發歷程整理成互動網頁 [`docs/devlog/index.html`](docs/devlog/index.html)（下載後用瀏覽器開）：每天合併了哪些 PR、驗證紀錄、ADR、每日觀察，以及給學生照順序重建的 16 步路徑。說明見 [`docs/devlog/README.md`](docs/devlog/README.md)。
+
 ## 目錄
 
 | 路徑 | 內容 | 狀態 |

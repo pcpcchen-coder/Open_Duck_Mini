@@ -1,0 +1,209 @@
+{
+  "_說明": "學生重建路徑：依相依順序排的步驟。手寫維護；路徑一律相對於 repo 根目錄。build_devlog.py 會檢查每個路徑存在、自動帶出各 README／ADR 的「狀態」行，並用 paths 找出相關的 PR。狀態以各文件為準，這裡不寫「已完成」。",
+  "milestones": [
+    {"date": "2026-11-12", "title": "fork 建立，定下開發規則", "doc": "CLAUDE.md"},
+    {"date": "2026-11-13", "title": "3D 組裝檢視器 pipeline", "doc": "nous_duck/docs/validation/viewer-pipeline-2026-11-13.md"},
+    {"date": "2026-11-21", "title": "14 顆舵機設定 ID 與零位", "doc": "nous_duck/docs/build_log/servo_setup_2026-11-21.md"},
+    {"date": "2026-11-22", "title": "Pi 4 首次開機、裝上游 runtime", "doc": "nous_duck/docs/validation/pi4-firstboot-2026-11-22.md"},
+    {"date": "2026-11-25", "title": "四條開發線啟動：身體、Nous、模擬、感知", "doc": "nous_duck/docs/companion/log-2026-11-25.md"},
+    {"date": "2026-11-27", "title": "第一次在鴨子旁邊語音對話", "doc": "nous_duck/docs/validation/duck-first-voice-call-2026-11-27.md"},
+    {"date": "2026-11-28", "title": "原地蹲低與起立（實機）", "doc": "nous_duck/docs/validation/duckd-posture-2026-11-28.md"},
+    {"date": "2026-12-03", "title": "舵機控制台併入設定頁", "doc": "nous_duck/docs/validation/console-merge-2026-12-03.md"},
+    {"date": "2026-12-05", "title": "第一次試走（架高＋著地）", "doc": "nous_duck/docs/validation/walk-first-2026-12-05.md"},
+    {"date": "2026-12-07", "title": "履帶底盤可行性評估", "doc": "nous_duck/docs/validation/tracks-feasibility-2026-12-07.md"},
+    {"date": "2026-12-10", "title": "鴨掌模擬比較與零件", "doc": "nous_duck/docs/validation/foot-web-sim-2026-12-10.md"}
+  ],
+  "stages": [
+    {
+      "id": "s00-understand",
+      "title": "認識專案與分工",
+      "goal": "知道這隻鴨子要做什麼、Nous（Mac mini）和鴨子各負責什麼、哪些檔案不能改。",
+      "steps": [
+        "讀根目錄 CLAUDE.md：上游檔案不改，我們只動 nous_duck/。",
+        "讀 nous_duck/README.md 與架構文件，畫出「Nous ↔ duck-link ↔ 鴨子」的方塊圖。",
+        "讀路線圖，找出目前在哪個階段（P0～P9），哪些 gate 還沒過。"
+      ],
+      "docs": ["CLAUDE.md", "nous_duck/README.md", "nous_duck/docs/architecture.md", "nous_duck/docs/roadmap.md", "nous_duck/docs/adr/ADR-0001-duck-role-in-nous.md", "nous_duck/docs/handoff/handoff_summary.md"],
+      "paths": ["CLAUDE.md", "nous_duck/README.md", "nous_duck/docs/architecture.md", "nous_duck/docs/roadmap.md", "nous_duck/docs/handoff/"],
+      "check": "能說出：安全判斷（跌倒、過熱、低電壓、斷線）為什麼一定在鴨子本機做。"
+    },
+    {
+      "id": "s01-procure",
+      "title": "採購零件",
+      "goal": "備齊原版 Open Duck Mini v2 的電子件、舵機、電池與耗材。",
+      "steps": [
+        "從 GitHub 下載採購清單 HTML，用瀏覽器開，填手上數量與價格。",
+        "對照上游 BOM；電池座、BMS、開關、線材依實際尺寸與電流額定核對。"
+      ],
+      "docs": ["nous_duck/docs/build_log/README.md", "nous_duck/docs/build_log/Open_Duck_Mini_v2_Procurement.html", "nous_duck/docs/handoff/upstream_bom.csv"],
+      "paths": ["nous_duck/docs/build_log/Open_Duck_Mini_v2_Procurement.html", "nous_duck/docs/handoff/upstream_bom.csv"],
+      "check": "清單每一項都有著落，匯出 CSV 留存。"
+    },
+    {
+      "id": "s02-print",
+      "title": "列印結構件",
+      "goal": "印出原版全部結構件。",
+      "steps": [
+        "STL 在上游 print/（唯讀，不要改）。",
+        "照列印進度清單逐件打勾。"
+      ],
+      "docs": ["nous_duck/docs/build_log/print_status.md", "print"],
+      "paths": ["nous_duck/docs/build_log/print_status.md"],
+      "check": "列印清單每一件都打勾。"
+    },
+    {
+      "id": "s03-viewer",
+      "title": "用 3D 組裝檢視器看懂組裝",
+      "goal": "動手前先在 3D 裡看每個零件和 14 顆舵機的位置與 ID。",
+      "steps": [
+        "下載 release/duck_viewer.html，用瀏覽器直接開（離線可用）。",
+        "想自己重建：先跑 pipeline，再到 web/ 用 npm 建置（指令見檢視器 README）。"
+      ],
+      "docs": ["nous_duck/assembly_viewer/README.md", "nous_duck/assembly_viewer/release/README.md", "nous_duck/docs/validation/viewer-pipeline-2026-11-13.md", "nous_duck/docs/validation/viewer-web-2026-11-15.md"],
+      "paths": ["nous_duck/assembly_viewer/"],
+      "check": "在檢視器裡找出 14 顆舵機的 ID 與左右腿位置。"
+    },
+    {
+      "id": "s04-servos",
+      "title": "設定 14 顆舵機的 ID 與零位",
+      "goal": "每顆 STS3215 在裝上機身前先設好 ID 與零位。",
+      "steps": [
+        "照繁中組裝指引 §2。",
+        "用舵機工作台：python3 nous_duck/tools/servo_bench.py selftest → ports → wizard → check --scan-extra。"
+      ],
+      "docs": ["nous_duck/docs/build_log/Open_Duck_Mini_v2_Assembly_Guide_zh-TW.md", "nous_duck/docs/build_log/servo_setup_2026-11-21.md", "nous_duck/tools/README.md"],
+      "paths": ["nous_duck/docs/build_log/servo_setup_2026-11-21", "nous_duck/tools/servo_bench.py"],
+      "check": "check 指令掃到 14 顆、ID 都對。"
+    },
+    {
+      "id": "s05-assemble",
+      "title": "組機構、接線、分段上電",
+      "goal": "把軀幹、腿、頭頸組起來，按建議接法接電源。",
+      "steps": [
+        "照組裝指引 §3～§5，對照上游 docs/assembly_guide.md。",
+        "供電照接線 v1：總開關＋舵機開關，先不接舵機電源上電一次。"
+      ],
+      "docs": ["nous_duck/docs/build_log/Open_Duck_Mini_v2_Assembly_Guide_zh-TW.md", "docs/assembly_guide.md", "nous_duck/hardware/wiring/README.md"],
+      "paths": ["nous_duck/hardware/wiring/", "nous_duck/docs/build_log/Open_Duck_Mini_v2_Assembly_Guide_zh-TW.md"],
+      "check": "分段上電沒有冒煙、舵機匯流排讀得到電壓。"
+    },
+    {
+      "id": "s06-pi4",
+      "title": "Pi 4 系統與上游 runtime",
+      "goal": "Pi 4 開機、SSH 可連、裝好鎖版本的上游 runtime。",
+      "steps": [
+        "讀 ADR-0008：為什麼先用一片 Pi 4。",
+        "用 robot/deploy/pi4 的腳本燒 SD 卡、首次開機檢查（check_pi4.sh）、裝 runtime（setup_runtime.sh）。"
+      ],
+      "docs": ["nous_duck/docs/adr/ADR-0008-single-board-pi4.md", "nous_duck/robot/deploy/pi4/README.md", "nous_duck/docs/validation/pi4-sd-image-2026-11-22.md", "nous_duck/docs/validation/pi4-firstboot-2026-11-22.md", "nous_duck/docs/validation/pi4-runtime-2026-11-22.md"],
+      "paths": ["nous_duck/robot/deploy/"],
+      "check": "check_pi4.sh 報告正常，唯讀掃描 14 顆舵機成功。"
+    },
+    {
+      "id": "s07-console",
+      "title": "舵機控制台與鴨子設定頁",
+      "goal": "用網頁看 14 顆舵機的實際角度、調設定，並了解匯流排交接的安全規則。",
+      "steps": [
+        "讀控制台與設定頁的 README，照 deploy 腳本部署。",
+        "先只動頭部小角度；動腿一律要人在旁邊、先架高。"
+      ],
+      "docs": ["nous_duck/robot/servo_console/README.md", "nous_duck/robot/settings/README.md", "nous_duck/docs/adr/ADR-0019-duck-settings-page.md", "nous_duck/docs/validation/servo-console-2026-11-25.md", "nous_duck/docs/validation/console-merge-2026-12-03.md"],
+      "paths": ["nous_duck/robot/servo_console/", "nous_duck/robot/settings/"],
+      "check": "設定頁頂端看得到舵機電壓與溫度、Pi 溫度。"
+    },
+    {
+      "id": "s08-duckd",
+      "title": "duckd 與 duck-link：讓 Nous 動鴨子的頭",
+      "goal": "鴨子端常駐程式 duckd 透過版本化協定接上 Nous，所有指令都有回讀確認。",
+      "steps": [
+        "讀協定 schema 與 ADR-0009、ADR-0014。",
+        "先用 mock 跑通（duckctl mock-duck），再上實機只動頭部。"
+      ],
+      "docs": ["nous_duck/protocol/README.md", "nous_duck/robot/duckd/README.md", "nous_duck/nous_adapter/README.md", "nous_duck/docs/adr/ADR-0009-duck-link-transport-and-command-bridge.md", "nous_duck/docs/adr/ADR-0014-duckd-head-direct-and-single-process.md", "nous_duck/docs/validation/duckd-2026-11-25.md", "nous_duck/docs/validation/nous-adapter-2026-11-25.md"],
+      "paths": ["nous_duck/protocol/", "nous_duck/robot/duckd/", "nous_duck/robot/nous_link/", "nous_duck/robot/safety/", "nous_duck/robot/behaviors/", "nous_duck/nous_adapter/"],
+      "check": "Nous 下 look 指令，鴨子的頭動，結果是 confirmed（有回讀）。"
+    },
+    {
+      "id": "s09-eyes",
+      "title": "眼睛：兩片 GC9A01 圓螢幕",
+      "goal": "鴨子用兩片圓螢幕做表情。",
+      "steps": [
+        "讀眼睛硬體設計與表情設計。",
+        "先在電腦上產生預覽圖，再接 SPI 螢幕上機。"
+      ],
+      "docs": ["nous_duck/robot/eyes/README.md", "nous_duck/hardware/expression_mods/gc9a01_eyes.md", "nous_duck/docs/eye_expressions.md", "nous_duck/docs/validation/gc9a01-eyes-fit-2026-11-17.md", "nous_duck/docs/validation/eyes-render-2026-11-18.md"],
+      "paths": ["nous_duck/robot/eyes/", "nous_duck/hardware/expression_mods/", "nous_duck/docs/eye_expressions.md"],
+      "check": "兩眼都點亮、表情會換；眼睛黑屏時會自動重新初始化。"
+    },
+    {
+      "id": "s10-audio-vision",
+      "title": "聲音、麥克風陣列與鏡頭",
+      "goal": "鴨子能播放、收音、聽聲辨位，鏡頭看得到人臉。",
+      "steps": [
+        "麥克風選型與擺放、喇叭路徑（ADR-0010、ADR-0017）。",
+        "鏡頭換成 AR0144 後的量測與隱私規則（ADR-0013、ADR-0006）。"
+      ],
+      "docs": ["nous_duck/robot/audio/README.md", "nous_duck/robot/perception/README.md", "nous_duck/hardware/sensors/mic_array_selection.md", "nous_duck/docs/adr/ADR-0010-duck-voice.md", "nous_duck/docs/adr/ADR-0017-audio-playback-path-v1.md", "nous_duck/docs/validation/audio-2026-11-25.md", "nous_duck/docs/validation/camera-ar0144-2026-11-29.md"],
+      "paths": ["nous_duck/robot/audio/", "nous_duck/robot/perception/", "nous_duck/hardware/sensors/"],
+      "check": "說話時鴨子轉頭看向聲音方向；原始影像與未喚醒音訊不寫檔。"
+    },
+    {
+      "id": "s11-posture",
+      "title": "站姿、蹲低與起立",
+      "goal": "不靠步態策略，用關鍵影格讓鴨子原地蹲低再站起來。",
+      "steps": [
+        "先在 MuJoCo 模擬跑，再架高上實機。"
+      ],
+      "docs": ["nous_duck/docs/adr/ADR-0020-crouch-and-stand.md", "nous_duck/docs/validation/posture-crouch-sim-2026-11-28.md", "nous_duck/docs/validation/duckd-posture-2026-11-28.md"],
+      "paths": ["nous_duck/sim/posture_sim/", "nous_duck/docs/adr/ADR-0020"],
+      "check": "蹲低、起立全程兩腳足底開關都讀到著地。"
+    },
+    {
+      "id": "s12-sim",
+      "title": "模擬：走路與室內導航",
+      "goal": "在 MuJoCo 裡跑上游步態策略、量走停轉，並在合成的家裡導航。",
+      "steps": [
+        "照 sim/README 建環境、跑測試。",
+        "讀導航核心 ADR-0016。"
+      ],
+      "docs": ["nous_duck/sim/README.md", "nous_duck/robot/navigation/README.md", "nous_duck/docs/adr/ADR-0016-navigation-core-and-sim-findings.md", "nous_duck/docs/validation/sim-nav-2026-11-25.md", "nous_duck/docs/validation/walk-weekend-sim-2026-12-04.md"],
+      "paths": ["nous_duck/sim/", "nous_duck/robot/navigation/"],
+      "check": "模擬裡來回走、原地轉，數字和驗證紀錄對得上。"
+    },
+    {
+      "id": "s13-walk",
+      "title": "第一次走路",
+      "goal": "照前提清單一項項確認，再架高、著地、直走。",
+      "steps": [
+        "逐項看走路前提清單（足底開關、IMU、跌倒判斷、零點、電源）。",
+        "照試走計畫：架高 → 著地 → 轉彎 → 直走；每一步都要人在旁邊同意。"
+      ],
+      "docs": ["nous_duck/docs/walk-prerequisites.md", "nous_duck/docs/walk-test-plan.md", "nous_duck/docs/walk-straight-checklist-2026-12-06.md", "nous_duck/docs/adr/ADR-0022-walk-bus-handoff.md", "nous_duck/docs/validation/walk-first-2026-12-05.md", "nous_duck/docs/validation/straight-fall-2026-12-05.md"],
+      "paths": ["nous_duck/docs/walk-", "nous_duck/docs/adr/ADR-0022", "nous_duck/sim/walk_sim/"],
+      "check": "以驗證紀錄為準：目前證明到哪一步，紀錄裡都有寫。"
+    },
+    {
+      "id": "s14-body-mods",
+      "title": "機身改裝：新頭殼、肚子、頸部、電池盒",
+      "goal": "加了鏡頭、麥克風、眼睛之後，補強機身並換新電池盒。",
+      "steps": [
+        "每個改裝零件的 README 有產生 STL 的指令與幾何測試。"
+      ],
+      "docs": ["nous_duck/hardware/head_shell/README.md", "nous_duck/hardware/belly_bottom/README.md", "nous_duck/hardware/neck_ribs/README.md", "nous_duck/hardware/battery_box/README.md"],
+      "paths": ["nous_duck/hardware/head_shell/", "nous_duck/hardware/belly_bottom/", "nous_duck/hardware/neck_ribs/", "nous_duck/hardware/battery_box/", "nous_duck/hardware/mg995_head_proto/"],
+      "check": "STL 由程式產生、測試通過；列印後裝上機身並記錄。"
+    },
+    {
+      "id": "s15-chassis",
+      "title": "底盤實驗：鴨掌與履帶",
+      "goal": "比較加大腳掌（鴨掌）和履帶底盤，作為走路不穩時的備案。",
+      "steps": [
+        "先讀履帶可行性評估（評估，未決定）。",
+        "看鴨掌模擬比較，再印 PETG／TPU 版試裝。"
+      ],
+      "docs": ["nous_duck/hardware/tracks/README.md", "nous_duck/robot/tracks/README.md", "nous_duck/hardware/duck_feet/README.md", "nous_duck/docs/validation/tracks-feasibility-2026-12-07.md", "nous_duck/docs/validation/foot-web-sim-2026-12-10.md"],
+      "paths": ["nous_duck/hardware/tracks/", "nous_duck/robot/tracks/", "nous_duck/hardware/duck_feet/", "nous_duck/docs/validation/foot-web-sim", "nous_duck/docs/validation/tracks-"],
+      "check": "以驗證紀錄為準：模擬比較的數字可以重跑得到。"
+    }
+  ]
+}
