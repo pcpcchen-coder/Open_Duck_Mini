@@ -144,7 +144,32 @@ FEET = (
     Foot("big", "整個腳掌放大 1.3 倍（前後各長 15 mm、左右各寬 6 mm），整片平的", "big", 0.0),
     Foot("web_up3", "鴨掌，蹼比鞋底高 3 mm（只做外觀）", "web", 3.0),
     Foot("web_up6", "鴨掌，蹼比鞋底高 6 mm（只做外觀）", "web", 6.0),
+    Foot("part", "實際的鴨掌零件（hardware/duck_feet：蹼高 6 mm＋腳尖罩＋側板），PETG 版", "part", 0.0),
+    Foot("part_tpu", "實際的鴨掌零件，TPU 版（側板加厚、斜屋頂；模擬裡當剛體）", "part_tpu", 0.0),
 )
+
+#: 實際零件的 shape 名稱 → `sim_meshes.json` 裡的版本。
+PART_SHAPES = {"part": "petg", "part_tpu": "tpu"}
+
+#: `hardware/duck_feet` CAD 輸出的碰撞凸包、顯示網格與質量性質（腳 body 座標，m）。
+PART_JSON = Path(__file__).resolve().parents[3] / "nous_duck/hardware/duck_feet/stl/sim_meshes.json"
+
+
+@functools.lru_cache(maxsize=1)
+def _part_json() -> dict:
+    return json.loads(PART_JSON.read_text(encoding="utf-8"))
+
+
+def part_data(variant: str = "petg") -> dict:
+    return _part_json()["variants"][variant]["sides"]
+
+
+def extra_mass_g(foot: Foot) -> float:
+    if foot.shape is None:
+        return 0.0
+    if foot.shape in PART_SHAPES:
+        return part_data(PART_SHAPES[foot.shape])["left"]["mass_kg"] * 1000.0
+    return plate_mass_g(foot.shape)
 
 FEETS = {f.name: f for f in FEET}
 
@@ -185,6 +210,9 @@ def add_feet(spec: mujoco.MjSpec, foot: Foot) -> None:
     """`ModelOptions.extend` 掛勾：兩隻腳各加一片擴充板（碰撞＋估計質量）。"""
     if foot.shape is None:
         return
+    if foot.shape in PART_SHAPES:
+        _add_part(spec, PART_SHAPES[foot.shape])
+        return
     s = sole()
     poly = plate_outline(foot.shape)
     mass_kg = plate_mass_g(foot.shape) / 1000.0
@@ -214,6 +242,31 @@ def add_feet(spec: mujoco.MjSpec, foot: Foot) -> None:
         Inertial.from_body(body).combine(mass_kg, p_local, _box_inertia(mass_kg, size), 1.0).write_to(body, body_name)
 
 
+def _add_part(spec: mujoco.MjSpec, variant: str = "petg") -> None:
+    """實際的鴨掌零件：三塊凸包參與碰撞（第一塊叫 `<side>_foot_plate`），另加顯示用網格；質量合進腳的慣量。"""
+    for side, body_name in FOOT_BODIES.items():
+        d = part_data(variant)[side]
+        body = spec.body(body_name)
+        for i, hull in enumerate(d["hulls"]):
+            mesh = spec.add_mesh(name=f"{side}_foot_part_hull{i}")
+            mesh.uservert = np.asarray(hull, dtype=float).ravel().tolist()
+            body.add_geom(
+                name=f"{side}_foot_plate" if i == 0 else f"{side}_foot_plate{i}",
+                type=mujoco.mjtGeom.mjGEOM_MESH,
+                meshname=mesh.name,
+                contype=1,
+                conaffinity=1 | 2,
+                mass=0.0,
+                rgba=[0.95, 0.55, 0.1, 0.0],
+                group=3,
+            )
+        vis = spec.add_mesh(name=f"{side}_foot_part_visual")
+        vis.uservert = np.asarray(d["visual"]["vertices"], dtype=float).ravel().tolist()
+        vis.userface = np.asarray(d["visual"]["faces"], dtype=int).ravel().tolist()
+        body.add_geom(name=f"{side}_foot_part_visual", type=mujoco.mjtGeom.mjGEOM_MESH, meshname=vis.name, contype=0, conaffinity=0, mass=0.0, rgba=[0.85, 0.3, 0.05, 1.0])
+        Inertial.from_body(body).combine(d["mass_kg"], np.asarray(d["com_m"]), np.asarray(d["inertia_com_kgm2"]), 1.0).write_to(body, body_name)
+
+
 def foot_options(foot: Foot, **kw) -> ModelOptions:
     return ModelOptions(extend=functools.partial(add_feet, foot=foot), **kw)
 
@@ -226,7 +279,10 @@ class ContactScan:
         g = lambda n: m.geom(n).id if n in [m.geom(i).name for i in range(m.ngeom)] else -1  # noqa: E731
         self.floor = m.geom("floor").id
         self.sole = {s: m.geom(f"{s}_foot_bottom_tpu").id for s in FOOT_BODIES}
-        self.plate = {s: g(f"{s}_foot_plate") for s in FOOT_BODIES}
+        # 擴充板＝腳上除了原鞋底以外、會碰撞的 geom。
+        self.plate = {
+            s: {i for i in range(m.ngeom) if m.geom_bodyid[i] == m.body(b).id and m.geom_contype[i] and i != self.sole[s]} for s, b in FOOT_BODIES.items()
+        }
         self.foot_geoms = {s: {i for i in range(m.ngeom) if m.geom_bodyid[i] == m.body(b).id} for s, b in FOOT_BODIES.items()}
         self.n = self.plate_touch = self.stub = self.clash = 0
 
@@ -242,7 +298,7 @@ class ContactScan:
                 clash = True
         self.n += 1
         for s in FOOT_BODIES:
-            if self.plate[s] >= 0 and self.plate[s] in on:
+            if self.plate[s] & on:
                 self.plate_touch += 1
                 if self.sole[s] not in on:
                     self.stub += 1
@@ -462,7 +518,7 @@ def measure(args) -> dict:
         "foot": foot.name,
         "profile": prof["name"],
         "foot_mass_g": round(float(m.body_subtreemass[m.body("foot_assembly").id]) * 1000, 1),
-        "plate_extra_g_each": round(plate_mass_g(foot.shape), 1) if foot.shape else 0.0,
+        "plate_extra_g_each": round(extra_mass_g(foot), 1),
         "static": static_margin(opts),
         "stand": stand(opts, 5.0 if quick else 20.0),
         "walk": walk_detail(opts, phases, seconds=8.0),
@@ -476,7 +532,7 @@ def measure(args) -> dict:
                     "start_threshold": start_threshold(opts, phases, sim_cls=AnyContactSim),
                 }
             }
-            if foot.shape and foot.lift_mm == 0
+            if foot.shape not in (None, *PART_SHAPES) and foot.lift_mm == 0
             else {}
         ),
         "fall_rate": fall_rate(seeds, secs, label=f"{foot.name}/{prof['name']}", model_kw={"mass_items": tuple(prof["items"]), "extend": functools.partial(add_feet, foot=foot), **prof["model"]}),
@@ -509,9 +565,9 @@ def run_all(quick: bool = False, workers: int | None = None) -> dict:
                 "name": f.name,
                 "label": f.label,
                 "lift_mm": f.lift_mm,
-                "outline_xv_mm": plate_outline(f.shape).round(1).tolist() if f.shape else None,
-                "extra_area_mm2_each": round(plate_extra_area_mm2(f.shape)) if f.shape else 0,
-                "extra_mass_g_each": round(plate_mass_g(f.shape), 1) if f.shape else 0.0,
+                "outline_xv_mm": plate_outline(f.shape).round(1).tolist() if f.shape not in (None, *PART_SHAPES) else None,
+                "extra_area_mm2_each": round(plate_extra_area_mm2(f.shape)) if f.shape not in (None, *PART_SHAPES) else None,
+                "extra_mass_g_each": round(extra_mass_g(f), 1),
             }
             for f in feet
         ],
@@ -542,7 +598,21 @@ def snapshots(out: Path) -> list[Path]:
     strip = np.concatenate(imgs, axis=1)
     p = out / "foot_variants.png"
     Image.fromarray(strip).save(p, optimize=True)
-    return [p]
+
+    # 實際的鴨掌零件：兩個角度的近照。
+    sim = WalkSim(SimOptions(model=foot_options(FEETS["part"])))
+    run_segment(sim, [0, 0, 0], 2.0)
+    snap = Snapshotter(sim.m, width=640, height=420)
+    shots = []
+    for az, el in ((215, -25), (130, -20)):
+        snap.cam.distance = 0.42
+        snap.cam.elevation = el
+        snap.cam.azimuth = az
+        shots.append(snap.grab(sim.d, lookat=[0.02, 0.0, 0.03], keep=False))
+    snap.close()
+    p2 = out / "duck_web_part.png"
+    Image.fromarray(np.concatenate(shots, axis=1)).save(p2, optimize=True)
+    return [p, p2]
 
 
 def main(argv: list[str] | None = None) -> int:

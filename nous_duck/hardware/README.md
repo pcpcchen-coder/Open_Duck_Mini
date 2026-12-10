@@ -15,6 +15,7 @@
 | [`neck_ribs/`](neck_ribs/README.md) | 頭變重（新頭殼估計 660 g）後的頸部連接件加肋：脖子兩片側板外側三條直肋（受 `body_middle_top` 開口限制，左 1.0、右 2.5 mm）、`head_pitch_to_yaw` C 形牆背面兩條肋＋轉角補強、`head_yaw_to_roll` 側擺立牆兩側三角補強；上游原件不少、螺絲照用 | **設計 v0**（2026-12-03）：STL 已產生、幾何測試通過；**已列印、已上機**（2026-12-05，使用者回報沒問題） |
 | [`dock/`](dock/README.md) | 充電座「屋形靠背扶手椅」：V 形導引座＋彈簧頂針、AprilTag、狀態燈、電子艙；鴨子背後的外掛觸點板（[ADR-0004](../docs/adr/ADR-0004-docking-and-charging.md)） | **設計 v0**：STL 已產生、幾何測試通過；未列印、未實機 |
 | [`tracks/`](tracks/README.md) | 履帶底盤：可行性評估（換腳 vs 坐車、重心與翻倒角、STS3215 輪模式、電力、成本）；**測試車 CAD：坐車版（不拆腳）與拆腿版**（[`tracks/cad/`](tracks/cad/README.md)：TPU 履帶、STS3215 直驅鏈輪、底盤、肚子支撐座；拆腿版加骨盆架鎖髖 roll 舵盤，鏡頭高度不變；都相容充電座） | 評估，未決定；CAD 設計 v0（坐車版 2026-12-07、拆腿版 2026-12-09）：幾何測試通過，**未列印、未實機** |
+| [`duck_feet/`](duck_feet/README.md) | 鴨掌：套在原本腳掌外面的蹼（往前 38 mm、往外 14 mm，三根腳趾），**蹼比鞋底高 6 mm、只做外觀**（模擬：貼地會讓上游步態倒退、側移變差）；腳尖罩＋側板，用原本 foot_side 的兩個螺絲換 30 mm 長的鎖住 | **設計 v0**（2026-12-10）：PETG 版與 TPU 版 STL 已產生、幾何測試通過、模擬過；**未列印、未實機** |
 
 **列印提醒（2026-11-13 更新）**：使用者回報原版 51 件已全部印完（[列印進度](../docs/build_log/print_status.md)）。背後充電觸點改用**外掛觸點板**貼在已印好的 `body_back` 上，不用重印（[`dock/`](dock/README.md#21-背後觸點板建議外掛在已印好的原版-body_back-上)）。以下是 2026-11-12 的原始提醒，保留作紀錄：`body_back` 確定要改（背後充電觸點），**不要印原版**；`head`（**確定要重新設計**：AR0144 裝頭上）、`body_middle_bottom`、`battery_pack_lid`（Pi 4 安裝與散熱）可能要改，**先暫緩**，等量完內部空間再決定。`left_cache`、`right_cache`、`body_front`、`head_bot_sheet`、`left_eye`、`right_eye`、`bulb`、`flash_light_module`、`flash_reflector_interface`、`speaker_interface`、`speaker_stand` 可以先印。
 

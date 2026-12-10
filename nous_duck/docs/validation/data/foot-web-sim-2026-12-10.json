@@ -21,7 +21,7 @@
    "label": "原本的腳掌",
    "lift_mm": 0.0,
    "outline_xv_mm": null,
-   "extra_area_mm2_each": 0,
+   "extra_area_mm2_each": null,
    "extra_mass_g_each": 0.0
   },
   {
@@ -1156,6 +1156,22 @@
    ],
    "extra_area_mm2_each": 2897,
    "extra_mass_g_each": 8.4
+  },
+  {
+   "name": "part",
+   "label": "實際的鴨掌零件（hardware/duck_feet：蹼高 6 mm＋腳尖罩＋側板），PETG 版",
+   "lift_mm": 0.0,
+   "outline_xv_mm": null,
+   "extra_area_mm2_each": null,
+   "extra_mass_g_each": 17.3
+  },
+  {
+   "name": "part_tpu",
+   "label": "實際的鴨掌零件，TPU 版（側板加厚、斜屋頂；模擬裡當剛體）",
+   "lift_mm": 0.0,
+   "outline_xv_mm": null,
+   "extra_area_mm2_each": null,
+   "extra_mass_g_each": 19.5
   }
  ],
  "profiles": [
@@ -3097,6 +3113,524 @@
    }
   },
   {
+   "foot": "part",
+   "profile": "upstream",
+   "foot_mass_g": 92.5,
+   "plate_extra_g_each": 17.3,
+   "static": {
+    "com_xy_mm": [
+     -23.8,
+     10.0
+    ],
+    "support_min_margin_mm": 37.1,
+    "support_x_mm": [
+     -62.3,
+     35.1
+    ],
+    "support_y_mm": [
+     -92.6,
+     87.5
+    ]
+   },
+   "stand": {
+    "fallen": false,
+    "stepping_fraction": 0.002,
+    "drift_m": 0.0113,
+    "tilt_max_deg": 6.33,
+    "base_z_mean_m": 0.1659
+   },
+   "walk": [
+    {
+     "axis": "vx",
+     "cmd": 0.15,
+     "n": 9,
+     "started": 9,
+     "fallen": 0,
+     "ratio": 0.768,
+     "tilt_max_deg": 6.2,
+     "ankle_torque_max_Nm": 2.55,
+     "ankle_torque_p95_Nm": 2.03,
+     "ankle_saturated_frac": 0.0,
+     "plate_touch_frac": 0.036,
+     "stub_frac": 0.0346,
+     "feet_clash_steps": 0
+    },
+    {
+     "axis": "vx",
+     "cmd": -0.15,
+     "n": 9,
+     "started": 9,
+     "fallen": 0,
+     "ratio": 0.316,
+     "tilt_max_deg": 6.1,
+     "ankle_torque_max_Nm": 1.86,
+     "ankle_torque_p95_Nm": 1.6,
+     "ankle_saturated_frac": 0.0,
+     "plate_touch_frac": 0.0,
+     "stub_frac": 0.0,
+     "feet_clash_steps": 0
+    },
+    {
+     "axis": "yaw_rate",
+     "cmd": 1.0,
+     "n": 9,
+     "started": 9,
+     "fallen": 0,
+     "ratio": 0.803,
+     "tilt_max_deg": 5.5,
+     "ankle_torque_max_Nm": 3.09,
+     "ankle_torque_p95_Nm": 2.29,
+     "ankle_saturated_frac": 0.0003,
+     "plate_touch_frac": 0.0,
+     "stub_frac": 0.0,
+     "feet_clash_steps": 0
+    },
+    {
+     "axis": "yaw_rate",
+     "cmd": -1.0,
+     "n": 9,
+     "started": 9,
+     "fallen": 0,
+     "ratio": 0.852,
+     "tilt_max_deg": 5.6,
+     "ankle_torque_max_Nm": 2.36,
+     "ankle_torque_p95_Nm": 1.86,
+     "ankle_saturated_frac": 0.0,
+     "plate_touch_frac": 0.031,
+     "stub_frac": 0.0004,
+     "feet_clash_steps": 0
+    },
+    {
+     "axis": "vy",
+     "cmd": 0.2,
+     "n": 9,
+     "started": 9,
+     "fallen": 0,
+     "ratio": 0.573,
+     "tilt_max_deg": 5.6,
+     "ankle_torque_max_Nm": 2.25,
+     "ankle_torque_p95_Nm": 2.06,
+     "ankle_saturated_frac": 0.0,
+     "plate_touch_frac": 0.099,
+     "stub_frac": 0.0,
+     "feet_clash_steps": 0
+    }
+   ],
+   "start_threshold": [
+    {
+     "vx": 0.06,
+     "n": 9,
+     "started": 0,
+     "fallen": 0
+    },
+    {
+     "vx": 0.08,
+     "n": 9,
+     "started": 0,
+     "fallen": 0
+    },
+    {
+     "vx": 0.1,
+     "n": 9,
+     "started": 9,
+     "fallen": 0
+    },
+    {
+     "vx": 0.12,
+     "n": 9,
+     "started": 9,
+     "fallen": 0
+    },
+    {
+     "vx": -0.1,
+     "n": 9,
+     "started": 0,
+     "fallen": 0
+    },
+    {
+     "vx": -0.12,
+     "n": 9,
+     "started": 9,
+     "fallen": 0
+    },
+    {
+     "vx": -0.15,
+     "n": 9,
+     "started": 9,
+     "fallen": 0
+    }
+   ],
+   "push_standing": [
+    {
+     "direction": "front",
+     "cmd": [
+      0,
+      0,
+      0
+     ],
+     "force_min_N": 24.6,
+     "force_mean_N": 24.6,
+     "impulse_min_Ns": 2.46,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "back",
+     "cmd": [
+      0,
+      0,
+      0
+     ],
+     "force_min_N": 7.7,
+     "force_mean_N": 7.7,
+     "impulse_min_Ns": 0.77,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "left",
+     "cmd": [
+      0,
+      0,
+      0
+     ],
+     "force_min_N": 17.1,
+     "force_mean_N": 17.1,
+     "impulse_min_Ns": 1.71,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "right",
+     "cmd": [
+      0,
+      0,
+      0
+     ],
+     "force_min_N": 24.6,
+     "force_mean_N": 24.6,
+     "impulse_min_Ns": 2.46,
+     "capped_at_N": 60.0
+    }
+   ],
+   "push_walking": [
+    {
+     "direction": "front",
+     "cmd": [
+      0.15,
+      0,
+      0
+     ],
+     "force_min_N": 20.4,
+     "force_mean_N": 23.0,
+     "impulse_min_Ns": 2.04,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "back",
+     "cmd": [
+      0.15,
+      0,
+      0
+     ],
+     "force_min_N": 8.2,
+     "force_mean_N": 9.8,
+     "impulse_min_Ns": 0.82,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "left",
+     "cmd": [
+      0.15,
+      0,
+      0
+     ],
+     "force_min_N": 11.5,
+     "force_mean_N": 18.8,
+     "impulse_min_Ns": 1.15,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "right",
+     "cmd": [
+      0.15,
+      0,
+      0
+     ],
+     "force_min_N": 12.4,
+     "force_mean_N": 19.7,
+     "impulse_min_Ns": 1.24,
+     "capped_at_N": 60.0
+    }
+   ],
+   "fall_rate": {
+    "label": "part/upstream",
+    "seeds": 40,
+    "seconds_each": 60.0,
+    "falls": 0,
+    "fall_rate": 0.0,
+    "fall_times_s": [],
+    "tilt_max_deg_p50": 6.8,
+    "tilt_max_deg_worst": 8.4
+   }
+  },
+  {
+   "foot": "part_tpu",
+   "profile": "upstream",
+   "foot_mass_g": 94.7,
+   "plate_extra_g_each": 19.5,
+   "static": {
+    "com_xy_mm": [
+     -23.7,
+     9.9
+    ],
+    "support_min_margin_mm": 37.0,
+    "support_x_mm": [
+     -62.2,
+     35.2
+    ],
+    "support_y_mm": [
+     -92.5,
+     87.5
+    ]
+   },
+   "stand": {
+    "fallen": false,
+    "stepping_fraction": 0.001,
+    "drift_m": 0.0114,
+    "tilt_max_deg": 6.26,
+    "base_z_mean_m": 0.1659
+   },
+   "walk": [
+    {
+     "axis": "vx",
+     "cmd": 0.15,
+     "n": 9,
+     "started": 9,
+     "fallen": 0,
+     "ratio": 0.764,
+     "tilt_max_deg": 6.3,
+     "ankle_torque_max_Nm": 2.57,
+     "ankle_torque_p95_Nm": 2.03,
+     "ankle_saturated_frac": 0.0,
+     "plate_touch_frac": 0.036,
+     "stub_frac": 0.0344,
+     "feet_clash_steps": 0
+    },
+    {
+     "axis": "vx",
+     "cmd": -0.15,
+     "n": 9,
+     "started": 9,
+     "fallen": 0,
+     "ratio": 0.32,
+     "tilt_max_deg": 6.0,
+     "ankle_torque_max_Nm": 1.9,
+     "ankle_torque_p95_Nm": 1.6,
+     "ankle_saturated_frac": 0.0,
+     "plate_touch_frac": 0.001,
+     "stub_frac": 0.0,
+     "feet_clash_steps": 0
+    },
+    {
+     "axis": "yaw_rate",
+     "cmd": 1.0,
+     "n": 9,
+     "started": 9,
+     "fallen": 0,
+     "ratio": 0.802,
+     "tilt_max_deg": 5.5,
+     "ankle_torque_max_Nm": 3.07,
+     "ankle_torque_p95_Nm": 2.28,
+     "ankle_saturated_frac": 0.0001,
+     "plate_touch_frac": 0.0,
+     "stub_frac": 0.0,
+     "feet_clash_steps": 0
+    },
+    {
+     "axis": "yaw_rate",
+     "cmd": -1.0,
+     "n": 9,
+     "started": 9,
+     "fallen": 0,
+     "ratio": 0.85,
+     "tilt_max_deg": 5.7,
+     "ankle_torque_max_Nm": 2.37,
+     "ankle_torque_p95_Nm": 1.86,
+     "ankle_saturated_frac": 0.0,
+     "plate_touch_frac": 0.029,
+     "stub_frac": 0.0006,
+     "feet_clash_steps": 0
+    },
+    {
+     "axis": "vy",
+     "cmd": 0.2,
+     "n": 9,
+     "started": 9,
+     "fallen": 0,
+     "ratio": 0.574,
+     "tilt_max_deg": 5.6,
+     "ankle_torque_max_Nm": 2.25,
+     "ankle_torque_p95_Nm": 2.06,
+     "ankle_saturated_frac": 0.0,
+     "plate_touch_frac": 0.094,
+     "stub_frac": 0.0,
+     "feet_clash_steps": 0
+    }
+   ],
+   "start_threshold": [
+    {
+     "vx": 0.06,
+     "n": 9,
+     "started": 0,
+     "fallen": 0
+    },
+    {
+     "vx": 0.08,
+     "n": 9,
+     "started": 0,
+     "fallen": 0
+    },
+    {
+     "vx": 0.1,
+     "n": 9,
+     "started": 9,
+     "fallen": 0
+    },
+    {
+     "vx": 0.12,
+     "n": 9,
+     "started": 9,
+     "fallen": 0
+    },
+    {
+     "vx": -0.1,
+     "n": 9,
+     "started": 0,
+     "fallen": 0
+    },
+    {
+     "vx": -0.12,
+     "n": 9,
+     "started": 9,
+     "fallen": 0
+    },
+    {
+     "vx": -0.15,
+     "n": 9,
+     "started": 9,
+     "fallen": 0
+    }
+   ],
+   "push_standing": [
+    {
+     "direction": "front",
+     "cmd": [
+      0,
+      0,
+      0
+     ],
+     "force_min_N": 24.6,
+     "force_mean_N": 24.6,
+     "impulse_min_Ns": 2.46,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "back",
+     "cmd": [
+      0,
+      0,
+      0
+     ],
+     "force_min_N": 7.7,
+     "force_mean_N": 7.7,
+     "impulse_min_Ns": 0.77,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "left",
+     "cmd": [
+      0,
+      0,
+      0
+     ],
+     "force_min_N": 17.6,
+     "force_mean_N": 17.6,
+     "impulse_min_Ns": 1.76,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "right",
+     "cmd": [
+      0,
+      0,
+      0
+     ],
+     "force_min_N": 25.1,
+     "force_mean_N": 25.1,
+     "impulse_min_Ns": 2.51,
+     "capped_at_N": 60.0
+    }
+   ],
+   "push_walking": [
+    {
+     "direction": "front",
+     "cmd": [
+      0.15,
+      0,
+      0
+     ],
+     "force_min_N": 19.9,
+     "force_mean_N": 23.0,
+     "impulse_min_Ns": 1.99,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "back",
+     "cmd": [
+      0.15,
+      0,
+      0
+     ],
+     "force_min_N": 8.2,
+     "force_mean_N": 9.9,
+     "impulse_min_Ns": 0.82,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "left",
+     "cmd": [
+      0.15,
+      0,
+      0
+     ],
+     "force_min_N": 11.5,
+     "force_mean_N": 18.7,
+     "impulse_min_Ns": 1.15,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "right",
+     "cmd": [
+      0.15,
+      0,
+      0
+     ],
+     "force_min_N": 12.9,
+     "force_mean_N": 19.9,
+     "impulse_min_Ns": 1.29,
+     "capped_at_N": 60.0
+    }
+   ],
+   "fall_rate": {
+    "label": "part_tpu/upstream",
+    "seeds": 40,
+    "seconds_each": 60.0,
+    "falls": 0,
+    "fall_rate": 0.0,
+    "fall_times_s": [],
+    "tilt_max_deg_p50": 6.8,
+    "tilt_max_deg_worst": 8.3
+   }
+  },
+  {
    "foot": "orig",
    "profile": "new_nominal",
    "foot_mass_g": 75.2,
@@ -5020,6 +5554,524 @@
    }
   },
   {
+   "foot": "part",
+   "profile": "new_nominal",
+   "foot_mass_g": 92.5,
+   "plate_extra_g_each": 17.3,
+   "static": {
+    "com_xy_mm": [
+     -26.4,
+     13.8
+    ],
+    "support_min_margin_mm": 35.5,
+    "support_x_mm": [
+     -62.3,
+     33.2
+    ],
+    "support_y_mm": [
+     -92.5,
+     91.0
+    ]
+   },
+   "stand": {
+    "fallen": false,
+    "stepping_fraction": 0.001,
+    "drift_m": 0.0125,
+    "tilt_max_deg": 6.04,
+    "base_z_mean_m": 0.165
+   },
+   "walk": [
+    {
+     "axis": "vx",
+     "cmd": 0.15,
+     "n": 9,
+     "started": 9,
+     "fallen": 0,
+     "ratio": 0.774,
+     "tilt_max_deg": 6.9,
+     "ankle_torque_max_Nm": 2.82,
+     "ankle_torque_p95_Nm": 2.11,
+     "ankle_saturated_frac": 0.0,
+     "plate_touch_frac": 0.033,
+     "stub_frac": 0.0272,
+     "feet_clash_steps": 0
+    },
+    {
+     "axis": "vx",
+     "cmd": -0.15,
+     "n": 9,
+     "started": 9,
+     "fallen": 0,
+     "ratio": 0.539,
+     "tilt_max_deg": 5.6,
+     "ankle_torque_max_Nm": 2.13,
+     "ankle_torque_p95_Nm": 1.77,
+     "ankle_saturated_frac": 0.0,
+     "plate_touch_frac": 0.024,
+     "stub_frac": 0.0,
+     "feet_clash_steps": 0
+    },
+    {
+     "axis": "yaw_rate",
+     "cmd": 1.0,
+     "n": 9,
+     "started": 9,
+     "fallen": 0,
+     "ratio": 0.91,
+     "tilt_max_deg": 5.5,
+     "ankle_torque_max_Nm": 2.88,
+     "ankle_torque_p95_Nm": 2.19,
+     "ankle_saturated_frac": 0.0,
+     "plate_touch_frac": 0.003,
+     "stub_frac": 0.0006,
+     "feet_clash_steps": 0
+    },
+    {
+     "axis": "yaw_rate",
+     "cmd": -1.0,
+     "n": 9,
+     "started": 9,
+     "fallen": 0,
+     "ratio": 0.893,
+     "tilt_max_deg": 5.5,
+     "ankle_torque_max_Nm": 2.34,
+     "ankle_torque_p95_Nm": 2.15,
+     "ankle_saturated_frac": 0.0,
+     "plate_touch_frac": 0.036,
+     "stub_frac": 0.0018,
+     "feet_clash_steps": 0
+    },
+    {
+     "axis": "vy",
+     "cmd": 0.2,
+     "n": 9,
+     "started": 9,
+     "fallen": 0,
+     "ratio": 0.546,
+     "tilt_max_deg": 5.6,
+     "ankle_torque_max_Nm": 2.35,
+     "ankle_torque_p95_Nm": 2.15,
+     "ankle_saturated_frac": 0.0,
+     "plate_touch_frac": 0.004,
+     "stub_frac": 0.0,
+     "feet_clash_steps": 0
+    }
+   ],
+   "start_threshold": [
+    {
+     "vx": 0.06,
+     "n": 9,
+     "started": 0,
+     "fallen": 0
+    },
+    {
+     "vx": 0.08,
+     "n": 9,
+     "started": 0,
+     "fallen": 0
+    },
+    {
+     "vx": 0.1,
+     "n": 9,
+     "started": 9,
+     "fallen": 0
+    },
+    {
+     "vx": 0.12,
+     "n": 9,
+     "started": 9,
+     "fallen": 0
+    },
+    {
+     "vx": -0.1,
+     "n": 9,
+     "started": 0,
+     "fallen": 0
+    },
+    {
+     "vx": -0.12,
+     "n": 9,
+     "started": 9,
+     "fallen": 0
+    },
+    {
+     "vx": -0.15,
+     "n": 9,
+     "started": 9,
+     "fallen": 0
+    }
+   ],
+   "push_standing": [
+    {
+     "direction": "front",
+     "cmd": [
+      0,
+      0,
+      0
+     ],
+     "force_min_N": 29.8,
+     "force_mean_N": 29.8,
+     "impulse_min_Ns": 2.98,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "back",
+     "cmd": [
+      0,
+      0,
+      0
+     ],
+     "force_min_N": 8.7,
+     "force_mean_N": 8.7,
+     "impulse_min_Ns": 0.87,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "left",
+     "cmd": [
+      0,
+      0,
+      0
+     ],
+     "force_min_N": 20.4,
+     "force_mean_N": 20.4,
+     "impulse_min_Ns": 2.04,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "right",
+     "cmd": [
+      0,
+      0,
+      0
+     ],
+     "force_min_N": 29.3,
+     "force_mean_N": 29.3,
+     "impulse_min_Ns": 2.93,
+     "capped_at_N": 60.0
+    }
+   ],
+   "push_walking": [
+    {
+     "direction": "front",
+     "cmd": [
+      0.15,
+      0,
+      0
+     ],
+     "force_min_N": 25.5,
+     "force_mean_N": 27.5,
+     "impulse_min_Ns": 2.55,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "back",
+     "cmd": [
+      0.15,
+      0,
+      0
+     ],
+     "force_min_N": 9.6,
+     "force_mean_N": 13.2,
+     "impulse_min_Ns": 0.96,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "left",
+     "cmd": [
+      0.15,
+      0,
+      0
+     ],
+     "force_min_N": 14.3,
+     "force_mean_N": 22.7,
+     "impulse_min_Ns": 1.43,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "right",
+     "cmd": [
+      0.15,
+      0,
+      0
+     ],
+     "force_min_N": 15.7,
+     "force_mean_N": 23.0,
+     "impulse_min_Ns": 1.57,
+     "capped_at_N": 60.0
+    }
+   ],
+   "fall_rate": {
+    "label": "part/new_nominal",
+    "seeds": 40,
+    "seconds_each": 60.0,
+    "falls": 0,
+    "fall_rate": 0.0,
+    "fall_times_s": [],
+    "tilt_max_deg_p50": 7.2,
+    "tilt_max_deg_worst": 8.7
+   }
+  },
+  {
+   "foot": "part_tpu",
+   "profile": "new_nominal",
+   "foot_mass_g": 94.7,
+   "plate_extra_g_each": 19.5,
+   "static": {
+    "com_xy_mm": [
+     -26.4,
+     13.7
+    ],
+    "support_min_margin_mm": 35.6,
+    "support_x_mm": [
+     -62.1,
+     33.1
+    ],
+    "support_y_mm": [
+     -92.6,
+     91.0
+    ]
+   },
+   "stand": {
+    "fallen": false,
+    "stepping_fraction": 0.001,
+    "drift_m": 0.0126,
+    "tilt_max_deg": 5.98,
+    "base_z_mean_m": 0.165
+   },
+   "walk": [
+    {
+     "axis": "vx",
+     "cmd": 0.15,
+     "n": 9,
+     "started": 9,
+     "fallen": 0,
+     "ratio": 0.774,
+     "tilt_max_deg": 6.9,
+     "ankle_torque_max_Nm": 2.85,
+     "ankle_torque_p95_Nm": 2.11,
+     "ankle_saturated_frac": 0.0,
+     "plate_touch_frac": 0.034,
+     "stub_frac": 0.0269,
+     "feet_clash_steps": 0
+    },
+    {
+     "axis": "vx",
+     "cmd": -0.15,
+     "n": 9,
+     "started": 9,
+     "fallen": 0,
+     "ratio": 0.534,
+     "tilt_max_deg": 5.6,
+     "ankle_torque_max_Nm": 2.08,
+     "ankle_torque_p95_Nm": 1.77,
+     "ankle_saturated_frac": 0.0,
+     "plate_touch_frac": 0.021,
+     "stub_frac": 0.0,
+     "feet_clash_steps": 0
+    },
+    {
+     "axis": "yaw_rate",
+     "cmd": 1.0,
+     "n": 9,
+     "started": 9,
+     "fallen": 0,
+     "ratio": 0.908,
+     "tilt_max_deg": 5.5,
+     "ankle_torque_max_Nm": 2.88,
+     "ankle_torque_p95_Nm": 2.2,
+     "ankle_saturated_frac": 0.0,
+     "plate_touch_frac": 0.002,
+     "stub_frac": 0.0003,
+     "feet_clash_steps": 0
+    },
+    {
+     "axis": "yaw_rate",
+     "cmd": -1.0,
+     "n": 9,
+     "started": 9,
+     "fallen": 0,
+     "ratio": 0.893,
+     "tilt_max_deg": 5.5,
+     "ankle_torque_max_Nm": 2.37,
+     "ankle_torque_p95_Nm": 2.16,
+     "ankle_saturated_frac": 0.0,
+     "plate_touch_frac": 0.036,
+     "stub_frac": 0.0019,
+     "feet_clash_steps": 0
+    },
+    {
+     "axis": "vy",
+     "cmd": 0.2,
+     "n": 9,
+     "started": 9,
+     "fallen": 0,
+     "ratio": 0.548,
+     "tilt_max_deg": 5.6,
+     "ankle_torque_max_Nm": 2.34,
+     "ankle_torque_p95_Nm": 2.16,
+     "ankle_saturated_frac": 0.0,
+     "plate_touch_frac": 0.004,
+     "stub_frac": 0.0,
+     "feet_clash_steps": 0
+    }
+   ],
+   "start_threshold": [
+    {
+     "vx": 0.06,
+     "n": 9,
+     "started": 0,
+     "fallen": 0
+    },
+    {
+     "vx": 0.08,
+     "n": 9,
+     "started": 0,
+     "fallen": 0
+    },
+    {
+     "vx": 0.1,
+     "n": 9,
+     "started": 9,
+     "fallen": 0
+    },
+    {
+     "vx": 0.12,
+     "n": 9,
+     "started": 9,
+     "fallen": 0
+    },
+    {
+     "vx": -0.1,
+     "n": 9,
+     "started": 0,
+     "fallen": 0
+    },
+    {
+     "vx": -0.12,
+     "n": 9,
+     "started": 9,
+     "fallen": 0
+    },
+    {
+     "vx": -0.15,
+     "n": 9,
+     "started": 9,
+     "fallen": 0
+    }
+   ],
+   "push_standing": [
+    {
+     "direction": "front",
+     "cmd": [
+      0,
+      0,
+      0
+     ],
+     "force_min_N": 29.8,
+     "force_mean_N": 29.8,
+     "impulse_min_Ns": 2.98,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "back",
+     "cmd": [
+      0,
+      0,
+      0
+     ],
+     "force_min_N": 8.7,
+     "force_mean_N": 8.7,
+     "impulse_min_Ns": 0.87,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "left",
+     "cmd": [
+      0,
+      0,
+      0
+     ],
+     "force_min_N": 20.4,
+     "force_mean_N": 20.4,
+     "impulse_min_Ns": 2.04,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "right",
+     "cmd": [
+      0,
+      0,
+      0
+     ],
+     "force_min_N": 30.2,
+     "force_mean_N": 30.2,
+     "impulse_min_Ns": 3.02,
+     "capped_at_N": 60.0
+    }
+   ],
+   "push_walking": [
+    {
+     "direction": "front",
+     "cmd": [
+      0.15,
+      0,
+      0
+     ],
+     "force_min_N": 25.1,
+     "force_mean_N": 27.3,
+     "impulse_min_Ns": 2.51,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "back",
+     "cmd": [
+      0.15,
+      0,
+      0
+     ],
+     "force_min_N": 9.6,
+     "force_mean_N": 13.2,
+     "impulse_min_Ns": 0.96,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "left",
+     "cmd": [
+      0.15,
+      0,
+      0
+     ],
+     "force_min_N": 14.3,
+     "force_mean_N": 22.8,
+     "impulse_min_Ns": 1.43,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "right",
+     "cmd": [
+      0.15,
+      0,
+      0
+     ],
+     "force_min_N": 16.2,
+     "force_mean_N": 23.7,
+     "impulse_min_Ns": 1.62,
+     "capped_at_N": 60.0
+    }
+   ],
+   "fall_rate": {
+    "label": "part_tpu/new_nominal",
+    "seeds": 40,
+    "seconds_each": 60.0,
+    "falls": 0,
+    "fall_rate": 0.0,
+    "fall_times_s": [],
+    "tilt_max_deg_p50": 7.1,
+    "tilt_max_deg_worst": 8.4
+   }
+  },
+  {
    "foot": "orig",
    "profile": "new_nominal_kp80",
    "foot_mass_g": 75.2,
@@ -6940,6 +7992,524 @@
     "fall_times_s": [],
     "tilt_max_deg_p50": 8.1,
     "tilt_max_deg_worst": 9.7
+   }
+  },
+  {
+   "foot": "part",
+   "profile": "new_nominal_kp80",
+   "foot_mass_g": 92.5,
+   "plate_extra_g_each": 17.3,
+   "static": {
+    "com_xy_mm": [
+     -23.8,
+     15.4
+    ],
+    "support_min_margin_mm": 39.0,
+    "support_x_mm": [
+     -62.9,
+     31.7
+    ],
+    "support_y_mm": [
+     -93.0,
+     94.3
+    ]
+   },
+   "stand": {
+    "fallen": false,
+    "stepping_fraction": 0.0,
+    "drift_m": 0.0142,
+    "tilt_max_deg": 5.31,
+    "base_z_mean_m": 0.163
+   },
+   "walk": [
+    {
+     "axis": "vx",
+     "cmd": 0.15,
+     "n": 9,
+     "started": 9,
+     "fallen": 0,
+     "ratio": 0.507,
+     "tilt_max_deg": 7.4,
+     "ankle_torque_max_Nm": 2.41,
+     "ankle_torque_p95_Nm": 2.04,
+     "ankle_saturated_frac": 0.0,
+     "plate_touch_frac": 0.018,
+     "stub_frac": 0.0164,
+     "feet_clash_steps": 0
+    },
+    {
+     "axis": "vx",
+     "cmd": -0.15,
+     "n": 9,
+     "started": 3,
+     "fallen": 0,
+     "ratio": 0.113,
+     "tilt_max_deg": 5.2,
+     "ankle_torque_max_Nm": 1.59,
+     "ankle_torque_p95_Nm": 1.33,
+     "ankle_saturated_frac": 0.0,
+     "plate_touch_frac": 0.0,
+     "stub_frac": 0.0,
+     "feet_clash_steps": 0
+    },
+    {
+     "axis": "yaw_rate",
+     "cmd": 1.0,
+     "n": 9,
+     "started": 9,
+     "fallen": 0,
+     "ratio": 0.682,
+     "tilt_max_deg": 5.4,
+     "ankle_torque_max_Nm": 2.41,
+     "ankle_torque_p95_Nm": 2.0,
+     "ankle_saturated_frac": 0.0,
+     "plate_touch_frac": 0.0,
+     "stub_frac": 0.0,
+     "feet_clash_steps": 0
+    },
+    {
+     "axis": "yaw_rate",
+     "cmd": -1.0,
+     "n": 9,
+     "started": 9,
+     "fallen": 0,
+     "ratio": 0.607,
+     "tilt_max_deg": 5.2,
+     "ankle_torque_max_Nm": 1.96,
+     "ankle_torque_p95_Nm": 1.7,
+     "ankle_saturated_frac": 0.0,
+     "plate_touch_frac": 0.001,
+     "stub_frac": 0.0006,
+     "feet_clash_steps": 0
+    },
+    {
+     "axis": "vy",
+     "cmd": 0.2,
+     "n": 9,
+     "started": 9,
+     "fallen": 0,
+     "ratio": 0.373,
+     "tilt_max_deg": 5.2,
+     "ankle_torque_max_Nm": 1.81,
+     "ankle_torque_p95_Nm": 1.61,
+     "ankle_saturated_frac": 0.0,
+     "plate_touch_frac": 0.0,
+     "stub_frac": 0.0,
+     "feet_clash_steps": 0
+    }
+   ],
+   "start_threshold": [
+    {
+     "vx": 0.06,
+     "n": 9,
+     "started": 0,
+     "fallen": 0
+    },
+    {
+     "vx": 0.08,
+     "n": 9,
+     "started": 0,
+     "fallen": 0
+    },
+    {
+     "vx": 0.1,
+     "n": 9,
+     "started": 9,
+     "fallen": 0
+    },
+    {
+     "vx": 0.12,
+     "n": 9,
+     "started": 9,
+     "fallen": 0
+    },
+    {
+     "vx": -0.1,
+     "n": 9,
+     "started": 0,
+     "fallen": 0
+    },
+    {
+     "vx": -0.12,
+     "n": 9,
+     "started": 0,
+     "fallen": 0
+    },
+    {
+     "vx": -0.15,
+     "n": 9,
+     "started": 2,
+     "fallen": 0
+    }
+   ],
+   "push_standing": [
+    {
+     "direction": "front",
+     "cmd": [
+      0,
+      0,
+      0
+     ],
+     "force_min_N": 27.4,
+     "force_mean_N": 27.4,
+     "impulse_min_Ns": 2.74,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "back",
+     "cmd": [
+      0,
+      0,
+      0
+     ],
+     "force_min_N": 9.6,
+     "force_mean_N": 9.6,
+     "impulse_min_Ns": 0.96,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "left",
+     "cmd": [
+      0,
+      0,
+      0
+     ],
+     "force_min_N": 20.9,
+     "force_mean_N": 20.9,
+     "impulse_min_Ns": 2.09,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "right",
+     "cmd": [
+      0,
+      0,
+      0
+     ],
+     "force_min_N": 29.8,
+     "force_mean_N": 29.8,
+     "impulse_min_Ns": 2.98,
+     "capped_at_N": 60.0
+    }
+   ],
+   "push_walking": [
+    {
+     "direction": "front",
+     "cmd": [
+      0.15,
+      0,
+      0
+     ],
+     "force_min_N": 21.8,
+     "force_mean_N": 23.5,
+     "impulse_min_Ns": 2.18,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "back",
+     "cmd": [
+      0.15,
+      0,
+      0
+     ],
+     "force_min_N": 12.4,
+     "force_mean_N": 15.3,
+     "impulse_min_Ns": 1.24,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "left",
+     "cmd": [
+      0.15,
+      0,
+      0
+     ],
+     "force_min_N": 17.6,
+     "force_mean_N": 24.6,
+     "impulse_min_Ns": 1.76,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "right",
+     "cmd": [
+      0.15,
+      0,
+      0
+     ],
+     "force_min_N": 17.6,
+     "force_mean_N": 25.5,
+     "impulse_min_Ns": 1.76,
+     "capped_at_N": 60.0
+    }
+   ],
+   "fall_rate": {
+    "label": "part/new_nominal_kp80",
+    "seeds": 40,
+    "seconds_each": 60.0,
+    "falls": 0,
+    "fall_rate": 0.0,
+    "fall_times_s": [],
+    "tilt_max_deg_p50": 8.2,
+    "tilt_max_deg_worst": 9.9
+   }
+  },
+  {
+   "foot": "part_tpu",
+   "profile": "new_nominal_kp80",
+   "foot_mass_g": 94.7,
+   "plate_extra_g_each": 19.5,
+   "static": {
+    "com_xy_mm": [
+     -23.8,
+     15.3
+    ],
+    "support_min_margin_mm": 38.9,
+    "support_x_mm": [
+     -62.9,
+     31.7
+    ],
+    "support_y_mm": [
+     -93.0,
+     94.3
+    ]
+   },
+   "stand": {
+    "fallen": false,
+    "stepping_fraction": 0.0,
+    "drift_m": 0.0143,
+    "tilt_max_deg": 5.31,
+    "base_z_mean_m": 0.163
+   },
+   "walk": [
+    {
+     "axis": "vx",
+     "cmd": 0.15,
+     "n": 9,
+     "started": 9,
+     "fallen": 0,
+     "ratio": 0.506,
+     "tilt_max_deg": 7.4,
+     "ankle_torque_max_Nm": 2.41,
+     "ankle_torque_p95_Nm": 2.04,
+     "ankle_saturated_frac": 0.0,
+     "plate_touch_frac": 0.018,
+     "stub_frac": 0.0168,
+     "feet_clash_steps": 0
+    },
+    {
+     "axis": "vx",
+     "cmd": -0.15,
+     "n": 9,
+     "started": 2,
+     "fallen": 0,
+     "ratio": 0.114,
+     "tilt_max_deg": 5.2,
+     "ankle_torque_max_Nm": 1.63,
+     "ankle_torque_p95_Nm": 1.34,
+     "ankle_saturated_frac": 0.0,
+     "plate_touch_frac": 0.0,
+     "stub_frac": 0.0,
+     "feet_clash_steps": 0
+    },
+    {
+     "axis": "yaw_rate",
+     "cmd": 1.0,
+     "n": 9,
+     "started": 9,
+     "fallen": 0,
+     "ratio": 0.68,
+     "tilt_max_deg": 5.4,
+     "ankle_torque_max_Nm": 2.38,
+     "ankle_torque_p95_Nm": 2.0,
+     "ankle_saturated_frac": 0.0,
+     "plate_touch_frac": 0.0,
+     "stub_frac": 0.0001,
+     "feet_clash_steps": 0
+    },
+    {
+     "axis": "yaw_rate",
+     "cmd": -1.0,
+     "n": 9,
+     "started": 9,
+     "fallen": 0,
+     "ratio": 0.605,
+     "tilt_max_deg": 5.2,
+     "ankle_torque_max_Nm": 1.96,
+     "ankle_torque_p95_Nm": 1.69,
+     "ankle_saturated_frac": 0.0,
+     "plate_touch_frac": 0.0,
+     "stub_frac": 0.0003,
+     "feet_clash_steps": 0
+    },
+    {
+     "axis": "vy",
+     "cmd": 0.2,
+     "n": 9,
+     "started": 9,
+     "fallen": 0,
+     "ratio": 0.368,
+     "tilt_max_deg": 5.2,
+     "ankle_torque_max_Nm": 1.79,
+     "ankle_torque_p95_Nm": 1.6,
+     "ankle_saturated_frac": 0.0,
+     "plate_touch_frac": 0.0,
+     "stub_frac": 0.0,
+     "feet_clash_steps": 0
+    }
+   ],
+   "start_threshold": [
+    {
+     "vx": 0.06,
+     "n": 9,
+     "started": 0,
+     "fallen": 0
+    },
+    {
+     "vx": 0.08,
+     "n": 9,
+     "started": 0,
+     "fallen": 0
+    },
+    {
+     "vx": 0.1,
+     "n": 9,
+     "started": 9,
+     "fallen": 0
+    },
+    {
+     "vx": 0.12,
+     "n": 9,
+     "started": 9,
+     "fallen": 0
+    },
+    {
+     "vx": -0.1,
+     "n": 9,
+     "started": 0,
+     "fallen": 0
+    },
+    {
+     "vx": -0.12,
+     "n": 9,
+     "started": 0,
+     "fallen": 0
+    },
+    {
+     "vx": -0.15,
+     "n": 9,
+     "started": 2,
+     "fallen": 0
+    }
+   ],
+   "push_standing": [
+    {
+     "direction": "front",
+     "cmd": [
+      0,
+      0,
+      0
+     ],
+     "force_min_N": 27.4,
+     "force_mean_N": 27.4,
+     "impulse_min_Ns": 2.74,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "back",
+     "cmd": [
+      0,
+      0,
+      0
+     ],
+     "force_min_N": 9.6,
+     "force_mean_N": 9.6,
+     "impulse_min_Ns": 0.96,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "left",
+     "cmd": [
+      0,
+      0,
+      0
+     ],
+     "force_min_N": 20.9,
+     "force_mean_N": 20.9,
+     "impulse_min_Ns": 2.09,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "right",
+     "cmd": [
+      0,
+      0,
+      0
+     ],
+     "force_min_N": 30.2,
+     "force_mean_N": 30.2,
+     "impulse_min_Ns": 3.02,
+     "capped_at_N": 60.0
+    }
+   ],
+   "push_walking": [
+    {
+     "direction": "front",
+     "cmd": [
+      0.15,
+      0,
+      0
+     ],
+     "force_min_N": 22.7,
+     "force_mean_N": 24.1,
+     "impulse_min_Ns": 2.27,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "back",
+     "cmd": [
+      0.15,
+      0,
+      0
+     ],
+     "force_min_N": 12.4,
+     "force_mean_N": 14.7,
+     "impulse_min_Ns": 1.24,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "left",
+     "cmd": [
+      0.15,
+      0,
+      0
+     ],
+     "force_min_N": 17.1,
+     "force_mean_N": 24.6,
+     "impulse_min_Ns": 1.71,
+     "capped_at_N": 60.0
+    },
+    {
+     "direction": "right",
+     "cmd": [
+      0.15,
+      0,
+      0
+     ],
+     "force_min_N": 18.0,
+     "force_mean_N": 25.5,
+     "impulse_min_Ns": 1.8,
+     "capped_at_N": 60.0
+    }
+   ],
+   "fall_rate": {
+    "label": "part_tpu/new_nominal_kp80",
+    "seeds": 40,
+    "seconds_each": 60.0,
+    "falls": 0,
+    "fall_rate": 0.0,
+    "fall_times_s": [],
+    "tilt_max_deg_p50": 8.2,
+    "tilt_max_deg_worst": 9.8
    }
   }
  ]
