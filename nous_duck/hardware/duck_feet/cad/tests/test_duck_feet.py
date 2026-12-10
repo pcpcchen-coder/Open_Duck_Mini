@@ -193,9 +193,22 @@ def test_parts_json_and_hulls_match_code():
     assert data == fresh
     sim = json.loads((B.STL_DIR / "sim_meshes.json").read_text(encoding="utf-8"))
     fresh_sim = json.loads(json.dumps(B.sim_meshes()))
-    assert sim == fresh_sim
+    # 浮點數在不同平台（CI 的 Linux 和本機 macOS）最後幾位會不同，凸包的頂點組合也可能不同，
+    # 所以照幾何比：質量、質心、慣量用容差，凸包與網格比體積和外框。
+    assert sim["note"] == fresh_sim["note"]
     for (name, v), s in itertools.product(F.VARIANTS.items(), ("left", "right")):
-        d = sim["variants"][name]["sides"][s]
+        d, f = sim["variants"][name]["sides"][s], fresh_sim["variants"][name]["sides"][s]
+        assert d["mass_kg"] == f["mass_kg"]
+        assert np.allclose(d["com_m"], f["com_m"], atol=2e-6)
+        assert np.allclose(d["inertia_com_kgm2"], f["inertia_com_kgm2"], rtol=1e-3, atol=1e-10)
+        for hd, hf in zip(d["hulls"], f["hulls"], strict=True):
+            a, b = trimesh.convex.convex_hull(np.asarray(hd)), trimesh.convex.convex_hull(np.asarray(hf))
+            assert a.volume == pytest.approx(b.volume, rel=1e-3)
+            assert np.allclose(a.bounds, b.bounds, atol=2e-6)
+        vd = trimesh.Trimesh(d["visual"]["vertices"], d["visual"]["faces"], process=False)
+        vf = trimesh.Trimesh(f["visual"]["vertices"], f["visual"]["faces"], process=False)
+        assert abs(vd.volume) == pytest.approx(abs(vf.volume), rel=1e-4)
+        assert np.allclose(vd.bounds, vf.bounds, atol=2e-6)
         assert len(d["hulls"]) == 3
         lo_y = min(np.asarray(h)[:, 1].min() for h in d["hulls"]) * 1000
         assert lo_y - F.foot_geom().sole_bottom_y == pytest.approx(F.WEB_LIFT, abs=0.01)
