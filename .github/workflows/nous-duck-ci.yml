@@ -229,7 +229,7 @@ jobs:
           python-version: "3.13"
       - name: 安裝依賴
         run: pip install -r nous_duck/hardware/duck_feet/cad/requirements-dev.txt
-      - name: 執行測試（封閉實體、和腳掌不重疊、蹼高 6 mm、橫推裝得上去、凸台對沉頭孔、螺絲長度、列印方向、STL 與程式一致）
+      - name: 執行測試（PETG 與 TPU 兩版：封閉實體、和腳掌不重疊、蹼高 6 mm、橫推裝得上去、凸台對沉頭孔、螺絲長度與墊圈座、列印懸空面、STL 與程式一致）
         run: python -m pytest nous_duck/hardware/duck_feet/cad/tests -v
 
   robot-tracks:

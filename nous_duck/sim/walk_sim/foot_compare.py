@@ -144,23 +144,31 @@ FEET = (
     Foot("big", "整個腳掌放大 1.3 倍（前後各長 15 mm、左右各寬 6 mm），整片平的", "big", 0.0),
     Foot("web_up3", "鴨掌，蹼比鞋底高 3 mm（只做外觀）", "web", 3.0),
     Foot("web_up6", "鴨掌，蹼比鞋底高 6 mm（只做外觀）", "web", 6.0),
-    Foot("part", "實際的鴨掌零件（hardware/duck_feet：蹼高 6 mm＋腳尖罩＋側板）", "part", 0.0),
+    Foot("part", "實際的鴨掌零件（hardware/duck_feet：蹼高 6 mm＋腳尖罩＋側板），PETG 版", "part", 0.0),
+    Foot("part_tpu", "實際的鴨掌零件，TPU 版（側板加厚、斜屋頂；模擬裡當剛體）", "part_tpu", 0.0),
 )
+
+#: 實際零件的 shape 名稱 → `sim_meshes.json` 裡的版本。
+PART_SHAPES = {"part": "petg", "part_tpu": "tpu"}
 
 #: `hardware/duck_feet` CAD 輸出的碰撞凸包、顯示網格與質量性質（腳 body 座標，m）。
 PART_JSON = Path(__file__).resolve().parents[3] / "nous_duck/hardware/duck_feet/stl/sim_meshes.json"
 
 
 @functools.lru_cache(maxsize=1)
-def part_data() -> dict:
-    return json.loads(PART_JSON.read_text(encoding="utf-8"))["sides"]
+def _part_json() -> dict:
+    return json.loads(PART_JSON.read_text(encoding="utf-8"))
+
+
+def part_data(variant: str = "petg") -> dict:
+    return _part_json()["variants"][variant]["sides"]
 
 
 def extra_mass_g(foot: Foot) -> float:
     if foot.shape is None:
         return 0.0
-    if foot.shape == "part":
-        return part_data()["left"]["mass_kg"] * 1000.0
+    if foot.shape in PART_SHAPES:
+        return part_data(PART_SHAPES[foot.shape])["left"]["mass_kg"] * 1000.0
     return plate_mass_g(foot.shape)
 
 FEETS = {f.name: f for f in FEET}
@@ -202,8 +210,8 @@ def add_feet(spec: mujoco.MjSpec, foot: Foot) -> None:
     """`ModelOptions.extend` 掛勾：兩隻腳各加一片擴充板（碰撞＋估計質量）。"""
     if foot.shape is None:
         return
-    if foot.shape == "part":
-        _add_part(spec)
+    if foot.shape in PART_SHAPES:
+        _add_part(spec, PART_SHAPES[foot.shape])
         return
     s = sole()
     poly = plate_outline(foot.shape)
@@ -234,10 +242,10 @@ def add_feet(spec: mujoco.MjSpec, foot: Foot) -> None:
         Inertial.from_body(body).combine(mass_kg, p_local, _box_inertia(mass_kg, size), 1.0).write_to(body, body_name)
 
 
-def _add_part(spec: mujoco.MjSpec) -> None:
+def _add_part(spec: mujoco.MjSpec, variant: str = "petg") -> None:
     """實際的鴨掌零件：三塊凸包參與碰撞（第一塊叫 `<side>_foot_plate`），另加顯示用網格；質量合進腳的慣量。"""
     for side, body_name in FOOT_BODIES.items():
-        d = part_data()[side]
+        d = part_data(variant)[side]
         body = spec.body(body_name)
         for i, hull in enumerate(d["hulls"]):
             mesh = spec.add_mesh(name=f"{side}_foot_part_hull{i}")
@@ -524,7 +532,7 @@ def measure(args) -> dict:
                     "start_threshold": start_threshold(opts, phases, sim_cls=AnyContactSim),
                 }
             }
-            if foot.shape not in (None, "part") and foot.lift_mm == 0
+            if foot.shape not in (None, *PART_SHAPES) and foot.lift_mm == 0
             else {}
         ),
         "fall_rate": fall_rate(seeds, secs, label=f"{foot.name}/{prof['name']}", model_kw={"mass_items": tuple(prof["items"]), "extend": functools.partial(add_feet, foot=foot), **prof["model"]}),
@@ -557,8 +565,8 @@ def run_all(quick: bool = False, workers: int | None = None) -> dict:
                 "name": f.name,
                 "label": f.label,
                 "lift_mm": f.lift_mm,
-                "outline_xv_mm": plate_outline(f.shape).round(1).tolist() if f.shape not in (None, "part") else None,
-                "extra_area_mm2_each": round(plate_extra_area_mm2(f.shape)) if f.shape not in (None, "part") else None,
+                "outline_xv_mm": plate_outline(f.shape).round(1).tolist() if f.shape not in (None, *PART_SHAPES) else None,
+                "extra_area_mm2_each": round(plate_extra_area_mm2(f.shape)) if f.shape not in (None, *PART_SHAPES) else None,
                 "extra_mass_g_each": round(extra_mass_g(f), 1),
             }
             for f in feet

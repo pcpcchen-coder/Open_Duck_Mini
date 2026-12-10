@@ -7,10 +7,13 @@
   左腳往外是 −z（`foot_side` 在內側），右腳往外是 +z（`foot_side` 在外側）。
 
 零件三段，一體列印：
-1. 側板：貼在 `foot_side` 外面（z 42.3～44.7），兩個凸台塞進上游的 Ø6.5 沉頭孔，
-   用加長的原規格螺絲穿過側板、`foot_side`，鎖回 `foot_top` 的導孔（上游原本那兩顆的位置）。
-2. 腳尖罩：包住腳尖的上面、前面和另一側（不包底下），擋住蹼被頂起來時的轉動。
+1. 側板：貼在 `foot_side` 外面（從 z 42.3 起，PETG 版厚 2.4、TPU 版厚 3.6），兩個凸台塞進上游的
+   Ø6.5 沉頭孔，用加長的原規格螺絲穿過側板、`foot_side`，鎖回 `foot_top` 的導孔（上游原本那兩顆的位置）。
+2. 腳尖罩：包住腳尖的上面和前面（不包底下、不包外側），擋住蹼被頂起來時的轉動。
 3. 蹼：腳尖往前約 38 mm、往外約 14 mm，底面比鞋底高 6 mm；上面三條「腳趾」肋。
+
+兩種版本（`Variant`）：PETG（硬）與 TPU（軟）。TPU 版側板加厚、螺絲頭下墊墊圈，腳尖罩內頂改成
+50° 的斜屋頂，列印不用支撐（TPU 的支撐很難拆）。
 
 鞋底（TPU）和足底開關完全不碰。上游檔案唯讀：從 `mini_bdx/robots/open_duck_mini_v2/robot.xml`
 與同目錄的 STL 取幾何，不修改。
@@ -63,6 +66,24 @@ SIDE_Z1 = SIDE_Z0 + WALL  # 側板外面（螺絲頭貼這面）
 #: 前緣做成三個腳趾、中間內凹。
 TOE_TIPS = ((98.0, -20.5), (103.0, 8.0), (95.5, 32.5))
 WEB_BACK_X = 60.0
+
+
+@dataclass(frozen=True)
+class Variant:
+    name: str
+    material: str
+    strap_wall: float  # 側板厚
+    #: 腳尖罩內頂的最小斜度（tan，離水平面）；None＝照腳尖頂面的形狀（約 33°，要支撐）。
+    roof_slope: float | None
+    washer_t: float  # 螺絲頭下的墊圈厚（算螺絲長度用）
+    recommended_screw_mm: int
+    density_g_cm3: float
+
+
+PETG = Variant("petg", "PETG（PLA 也可以，但蹼比較容易斷）", WALL, None, 0.0, 30, 1.27)
+#: TPU：側板加厚 1.2 mm（螺絲夾得住、比較不會被壓扁鬆掉），內頂 50°（tan 50° ≈ 1.19）。
+TPU = Variant("tpu", "TPU（95A 左右；和原本鞋底同一種就可以）", 3.6, 1.19, 0.5, 35, 1.21)
+VARIANTS = {v.name: v for v in (PETG, TPU)}
 
 
 @dataclass(frozen=True)
@@ -190,7 +211,44 @@ def _v_to_z(poly_v: Polygon, side: str) -> Polygon:
     return Polygon([(x, g.z_center + sign * v) for x, v in np.asarray(poly_v.exterior.coords)[:-1]])
 
 
-def build_web(side: str) -> Manifold:
+def side_z1(v: Variant = PETG) -> float:
+    """側板外面（螺絲頭／墊圈貼這面）的 z。"""
+    return SIDE_Z0 + v.strap_wall
+
+
+def hood_cavity_xy(v: Variant = PETG) -> Polygon:
+    """腳尖罩裡面要挖空的範圍（x, y）：腳掌側面輪廓＋間隙；TPU 版在 x ≥ 50 把內頂墊高成斜屋頂。
+
+    屋頂高度 r(x) = min(L(x), R(x))，L(x) = max_{50≤x'≤x} c(x') + s·(x − x')，
+    R(x) = max_{x'≥x} c(x') + s·(x' − x)；c 是腳尖頂面（含間隙）。r ≥ c，而且兩邊斜度都至少 s。
+    """
+    base = side_profile().buffer(CLEAR, quad_segs=8)
+    if v.roof_slope is None:
+        return base
+    s = v.roof_slope
+    x1 = base.bounds[2]
+    xs = np.arange(HOOD_X0 - 0.5, x1 + 1e-9, 0.25)
+    c = []
+    for x in xs:
+        cut = base.intersection(LineString([(x, -200), (x, 200)]))
+        c.append(cut.bounds[3] if not cut.is_empty else -200.0)
+    c = np.array(c)
+    left = np.maximum.accumulate(c - s * xs) + s * xs
+    right = (np.maximum.accumulate((c + s * xs)[::-1]))[::-1] - s * xs
+    r = np.minimum(left, right)
+    pts = list(zip(xs, r))
+    # 屋脊：L 與 R 交叉的那一格補上精確的交點，免得取樣在屋脊留下一小段平頂（平頂朝下就是懸空）。
+    d = left - right
+    k = int(np.argmax(d >= 0))
+    if 0 < k and d[k - 1] < 0:
+        xa = xs[k - 1] + (right[k - 1] - left[k - 1]) / (2 * s)
+        pts = pts[:k] + [(xa, left[k - 1] + s * (xa - xs[k - 1]))] + pts[k:]
+    y_low = foot_geom().sole_bottom_y - 5.0
+    roof = Polygon([(xs[0], y_low), *pts, (xs[-1], y_low)])
+    return unary_union([base, roof.buffer(0)])
+
+
+def build_web(side: str, v: Variant = PETG) -> Manifold:
     """左右的差別只有蹼往哪邊張：左腳往 −z、右腳往 +z。側板都在 foot_side 那側（+z）。
 
     裝法：零件從 +z 那側（foot_side 那面）沿著螺絲方向橫著推上去。腳尖罩只有上面和前面、
@@ -211,8 +269,10 @@ def build_web(side: str) -> Manifold:
     #      也要挖掉，不然橫推時會卡；+z 那端比罩子多 0.7 mm）。
     #   2. 再加側板（從 zb 到 SIDE_Z1；在 x ≥ 49.7 的外形比罩子大 0.3 mm）。
     #   3. 凸台、螺絲孔。
-    cavity = extrude_xy_z(prof.buffer(CLEAR, quad_segs=8), -100.0, zb + 1.0)
-    hood_poly = prof.buffer(CLEAR + WALL, quad_segs=8).intersection(Polygon([(HOOD_X0, y_bottom), (200, y_bottom), (200, 100), (HOOD_X0, 100)]))
+    cav_xy = hood_cavity_xy(v)
+    cavity = extrude_xy_z(cav_xy, -100.0, zb + 1.0)
+    outer_xy = cav_xy.buffer(WALL, quad_segs=8)
+    hood_poly = outer_xy.intersection(Polygon([(HOOD_X0, y_bottom), (200, y_bottom), (200, 100), (HOOD_X0, 100)]))
     hood = extrude_xy_z(hood_poly, za, zb + 0.3)
 
     y0 = g.sole_bottom_y + WEB_LIFT
@@ -223,20 +283,20 @@ def build_web(side: str) -> Manifold:
         ribs = ribs + extrude_xz_y(rib, y0 + WEB_T - 0.5, y0 + WEB_T + TOE_RIB_H)
     part = (hood + web + ribs) - cavity
 
-    hood_side = prof.buffer(CLEAR + WALL + 0.3, quad_segs=8).intersection(Polygon([(HOOD_X0 - 0.3, y_bottom), (200, y_bottom), (200, 100), (HOOD_X0 - 0.3, 100)]))
+    hood_side = cav_xy.buffer(WALL + 0.3, quad_segs=8).intersection(Polygon([(HOOD_X0 - 0.3, y_bottom), (200, y_bottom), (200, 100), (HOOD_X0 - 0.3, 100)]))
     strap_back = Polygon([(STRAP_X0, y_bottom), (HOOD_X0 + 5, y_bottom), (HOOD_X0 + 5, STRAP_TOP_Y), (STRAP_X0, STRAP_TOP_Y)]).buffer(-3, join_style="mitre").buffer(3, quad_segs=8)
     side_poly = unary_union([strap_back.intersection(Polygon([(-200, y_bottom), (HOOD_X0 + 1, y_bottom), (HOOD_X0 + 1, 100), (-200, 100)])), hood_side])
-    part = part + extrude_xy_z(side_poly, zb, SIDE_Z1)
+    part = part + extrude_xy_z(side_poly, zb, side_z1(v))
 
     part = part + cyl_z(*SCREW_XY[0], BOSS_D / 2, BOSS_Z0, zb + 0.5) + cyl_z(*SCREW_XY[1], BOSS_D / 2, BOSS_Z0, zb + 0.5)
     for x, y in SCREW_XY:
-        part = part - cyl_z(x, y, SCREW_HOLE_D / 2 + 0.05, BOSS_Z0 - 1, SIDE_Z1 + 1)
+        part = part - cyl_z(x, y, SCREW_HOLE_D / 2 + 0.05, BOSS_Z0 - 1, side_z1(v) + 1)
     return part
 
 
-def screw_length_range() -> tuple[float, float]:
-    """換用的螺絲長度（螺絲頭下到螺尖）：至少咬進導孔 8 mm，不超過導孔底。"""
-    head_seat = SIDE_Z1
+def screw_length_range(v: Variant = PETG) -> tuple[float, float]:
+    """換用的螺絲長度（螺絲頭下到螺尖）：至少咬進導孔 8 mm，不超過導孔底（含墊圈厚）。"""
+    head_seat = side_z1(v) + v.washer_t
     return head_seat - (PILOT_Z[1] - 8.0), head_seat - PILOT_Z[0]
 
 
@@ -250,13 +310,13 @@ def print_orientation(m: Manifold) -> Manifold:
     return out.translate((-lo).tolist())
 
 
-def collision_hulls(side: str) -> list[np.ndarray]:
+def collision_hulls(side: str, v: Variant = PETG) -> list[np.ndarray]:
     """給模擬用的凸包（腳 body 座標，m）：蹼＋肋、腳尖罩、側板各一塊。
 
     凸包會比實際零件胖（例如腳尖罩的凸包把腳尖也包進去），只拿來算和地板、小腿的碰撞；
     最低點和實際零件一樣。
     """
-    part = build_web(side)
+    part = build_web(side, v)
     g = foot_geom()
     pieces = [
         part ^ box(g.toe_x - 2, 300, -100, 100, -200, 200),  # 蹼（含罩子前面）

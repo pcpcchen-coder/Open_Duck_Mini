@@ -44,7 +44,7 @@ def test_orig_is_baseline_model():
     assert np.allclose(a.body_mass, b.body_mass)
 
 
-@pytest.mark.parametrize("foot", [f for f in fc.FEET if f.shape not in (None, "part")], ids=lambda f: f.name)
+@pytest.mark.parametrize("foot", [f for f in fc.FEET if f.shape not in (None, *fc.PART_SHAPES)], ids=lambda f: f.name)
 def test_plate_added_on_both_feet(foot):
     base = build_model(ModelOptions())
     m = build_model(fc.foot_options(foot))
@@ -92,12 +92,13 @@ def test_quick_run_structure():
         assert len(r["push_standing"]) == 4
 
 
-def test_part_from_cad():
+@pytest.mark.parametrize("shape", list(fc.PART_SHAPES))
+def test_part_from_cad(shape):
     """實際的鴨掌零件（hardware/duck_feet 的輸出）：質量合進腳、碰撞凸包最低點比鞋底高 6 mm。"""
     base = build_model(ModelOptions())
-    m = build_model(fc.foot_options(fc.FEETS["part"]))
+    m = build_model(fc.foot_options(fc.FEETS[shape]))
     for side, body in fc.FOOT_BODIES.items():
-        d = fc.part_data()[side]
+        d = fc.part_data(fc.PART_SHAPES[shape])[side]
         assert 0.01 < d["mass_kg"] < 0.03
         assert m.body_mass[m.body(body).id] == pytest.approx(base.body_mass[base.body(body).id] + d["mass_kg"], abs=1e-6)
         lo = min(np.asarray(h)[:, 1].min() for h in d["hulls"]) * 1000
@@ -105,9 +106,10 @@ def test_part_from_cad():
         assert m.geom(f"{side}_foot_part_visual").contype == 0
 
 
-def test_part_clear_of_leg_while_walking():
+@pytest.mark.parametrize("shape", list(fc.PART_SHAPES))
+def test_part_clear_of_leg_while_walking(shape):
     """走路、轉彎、側移時，小腿（踝舵機、連桿）離鴨掌零件的碰撞凸包至少 5 mm。"""
-    opts = fc.foot_options(fc.FEETS["part"])
+    opts = fc.foot_options(fc.FEETS[shape])
     m = build_model(opts)
     worst = 1.0
     for side, root in (("left", "left_roll_to_pitch_assembly"), ("right", "right_roll_to_pitch_assembly")):

@@ -1,5 +1,6 @@
 """鴨掌的幾何測試。驗證層級：單元測試（幾何），沒有列印、沒有實機。"""
 
+import itertools
 import json
 
 import numpy as np
@@ -113,32 +114,47 @@ def test_left_right_mirror(webs):
 
 
 @pytest.mark.parametrize("side", ["left", "right"])
-def test_bosses_in_counterbores(webs, side):
+def test_bosses_in_counterbores(webs, variant, side):
     """凸台中心對準上游螺絲孔，伸進沉頭孔、不碰孔底；螺絲孔穿通。"""
     part = F.to_trimesh(webs[side])
     for x, y in F.SCREW_XY:
         assert part.contains([[x + F.BOSS_D / 2 - 0.3, y, F.BOSS_Z0 + 0.5]])[0]
         assert not part.contains([[x, y, F.BOSS_Z0 + 2]])[0]  # 中間是螺絲孔
-        assert not part.contains([[x, y, F.SIDE_Z1 - 0.5]])[0]
+        assert not part.contains([[x, y, F.side_z1(variant) - 0.5]])[0]
         assert F.BOSS_Z0 > F.CBORE_Z0
     assert F.BOSS_D < F.CBORE_D
 
 
-def test_screw_length():
-    lo, hi = F.screw_length_range()
-    assert lo < 30 < hi
-    assert lo == pytest.approx(28.2, abs=0.1)
-    assert hi == pytest.approx(36.2, abs=0.1)
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_washer_seat_flat(webs, variant, side):
+    """螺絲頭（TPU 版加外徑 8 mm 墊圈）壓的那圈都在側板上（側板外面是平的）。"""
+    part = F.to_trimesh(webs[side])
+    z = F.side_z1(variant) - 0.2
+    ang = np.linspace(0, 2 * np.pi, 24, endpoint=False)
+    for x, y in F.SCREW_XY:
+        for r in (2.2, 3.0, 4.0):
+            pts = np.c_[x + r * np.cos(ang), y + r * np.sin(ang), np.full_like(ang, z)]
+            assert part.contains(pts).all(), f"螺絲 x={x} 半徑 {r} 有一圈不在側板上"
 
 
-def test_wall_thickness_strap(webs):
-    """側板 2.4 mm、蹼 4 mm。"""
+@pytest.mark.parametrize("name, lo_mm, hi_mm", [("petg", 28.2, 36.2), ("tpu", 29.9, 37.9)])
+def test_screw_length(name, lo_mm, hi_mm):
+    """螺絲頭（TPU 版含 0.5 mm 墊圈）下到螺尖：咬進導孔至少 8 mm、不超過導孔底。"""
+    v = F.VARIANTS[name]
+    lo, hi = F.screw_length_range(v)
+    assert lo == pytest.approx(lo_mm, abs=0.1)
+    assert hi == pytest.approx(hi_mm, abs=0.1)
+    assert lo < v.recommended_screw_mm < hi
+
+
+def test_wall_thickness_strap(webs, variant):
+    """側板 2.4 mm（TPU 版 3.6 mm）、蹼 4 mm。"""
     part = F.to_trimesh(webs["left"])
     zb = F.SIDE_Z0
     for x in (-20.0, 0.0, 20.0):
         ray = part.ray.intersects_location([[x, -25.0, 60.0]], [[0, 0, -1]])[0]
         zs = sorted(ray[:, 2], reverse=True)
-        assert zs[0] - zs[1] == pytest.approx(F.WALL, abs=0.05)
+        assert zs[0] - zs[1] == pytest.approx(variant.strap_wall, abs=0.05)
         assert zs[1] == pytest.approx(zb, abs=0.05)
     y0 = F.foot_geom().sole_bottom_y + F.WEB_LIFT
     ray = part.ray.intersects_location([[85.0, -60.0, F.foot_geom().z_center - 15.0]], [[0, 1, 0]])[0]  # 兩條肋之間
@@ -163,8 +179,8 @@ def test_print_orientation(webs, side):
 
 
 @pytest.mark.parametrize("side", ["left", "right"])
-def test_stl_matches_code(webs, side):
-    stl = trimesh.load(B.STL_DIR / f"duck_web_{side}.stl")
+def test_stl_matches_code(webs, variant, side):
+    stl = trimesh.load(B.STL_DIR / B.stl_name(side, variant))
     code = F.to_trimesh(F.print_orientation(webs[side]))
     assert stl.is_watertight
     assert stl.volume == pytest.approx(code.volume, rel=1e-3)
@@ -178,19 +194,22 @@ def test_parts_json_and_hulls_match_code():
     sim = json.loads((B.STL_DIR / "sim_meshes.json").read_text(encoding="utf-8"))
     fresh_sim = json.loads(json.dumps(B.sim_meshes()))
     assert sim == fresh_sim
-    for s in ("left", "right"):
-        d = sim["sides"][s]
+    for (name, v), s in itertools.product(F.VARIANTS.items(), ("left", "right")):
+        d = sim["variants"][name]["sides"][s]
         assert len(d["hulls"]) == 3
         lo_y = min(np.asarray(h)[:, 1].min() for h in d["hulls"]) * 1000
         assert lo_y - F.foot_geom().sole_bottom_y == pytest.approx(F.WEB_LIFT, abs=0.01)
         assert 0.01 < d["mass_kg"] < 0.03
-        vis = trimesh.Trimesh(d["vertices"] if "vertices" in d else d["visual"]["vertices"], d["visual"]["faces"])
-        assert abs(vis.volume) * 1e9 == pytest.approx(F.build_web(s).volume(), rel=1e-3)
+        vis = trimesh.Trimesh(d["visual"]["vertices"], d["visual"]["faces"])
+        assert abs(vis.volume) * 1e9 == pytest.approx(F.build_web(s, v).volume(), rel=1e-3)
 
 
 @pytest.mark.parametrize("side", ["left", "right"])
-def test_overhangs_only_inside_toe_cap(webs, side):
-    """列印方向下的懸空面（離垂直超過 45°、不在床上）只有腳尖罩裡面的頂和螺絲孔附近，總共不超過 8 cm²。"""
+def test_overhangs_only_inside_toe_cap(webs, variant, side):
+    """列印方向下的懸空面（離垂直超過 45°、不在床上）只有腳尖罩裡面的頂和螺絲孔附近，總共不超過 8 cm²。
+
+    TPU 版不開支撐：腳尖罩裡面連比 47° 平的懸空都沒有（內頂是 50° 斜屋頂），剩下的只在螺絲孔附近。
+    """
     m = webs[side]
     lo = np.asarray(m.bounding_box()[:3])
     p = F.to_trimesh(F.print_orientation(m))
@@ -200,3 +219,8 @@ def test_overhangs_only_inside_toe_cap(webs, side):
     body_x = p.triangles_center[sel][:, 0] + lo[0]  # 列印方向的 x 和腳的 x 只差平移
     near_screw = np.min([np.abs(body_x - x) for x, _ in F.SCREW_XY], axis=0) < F.BOSS_D
     assert np.all((body_x > F.HOOD_X0 - 0.5) | near_screw)
+    if variant is F.TPU:
+        steep = (p.face_normals[:, 2] < -np.cos(np.radians(47))) & (zmin > 0.3)
+        hood_x = p.triangles_center[steep][:, 0] + lo[0]
+        assert p.area_faces[steep][hood_x > F.HOOD_X0 - 0.5].sum() < 0.5
+        assert p.area_faces[sel].sum() < 150

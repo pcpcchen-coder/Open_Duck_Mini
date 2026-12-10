@@ -5,16 +5,32 @@
  "screws": {
   "where": "上游 foot_side 的兩個橫向螺絲（x 45.8 與 −27.2），拿掉原本的，換長的鎖回去",
   "diameter": "和原本的一樣（上游導孔 Ø2、穿孔 Ø3.5、沉頭 Ø6.5）",
-  "length_mm_range": [
-   28.2,
-   36.2
-  ],
-  "recommended_length_mm": 30,
-  "qty_per_foot": 2
+  "qty_per_foot": 2,
+  "by_variant": {
+   "petg": {
+    "length_mm_range": [
+     28.2,
+     36.2
+    ],
+    "recommended_length_mm": 30,
+    "washer": "不用",
+    "strap_mm": 2.4
+   },
+   "tpu": {
+    "length_mm_range": [
+     29.9,
+     37.9
+    ],
+    "recommended_length_mm": 35,
+    "washer": "螺絲頭下墊平墊圈（外徑 8 mm 以內、厚約 0.5 mm）",
+    "strap_mm": 3.6
+   }
+  }
  },
  "parts": [
   {
    "file": "duck_web_left.stl",
+   "variant": "petg",
    "side": "left",
    "qty": 1,
    "material": "PETG（PLA 也可以，但蹼比較容易斷）",
@@ -30,6 +46,7 @@
   },
   {
    "file": "duck_web_right.stl",
+   "variant": "petg",
    "side": "right",
    "qty": 1,
    "material": "PETG（PLA 也可以，但蹼比較容易斷）",
@@ -42,6 +59,38 @@
    "estimated_g": 17.4,
    "orientation": "蹼的底面朝下貼床（蹼、側板下緣、腳尖罩下緣都在床上）",
    "supports": "只有腳尖罩裡面的頂要支撐（照腳尖頂面的形狀，約 7 cm²、離床 10～16 mm）：開「只在列印床上」的樹狀支撐，印完從後面的開口拿掉；螺絲孔與凸台是小圓孔，不用支撐"
+  },
+  {
+   "file": "duck_web_tpu_left.stl",
+   "variant": "tpu",
+   "side": "left",
+   "qty": 1,
+   "material": "TPU（95A 左右；和原本鞋底同一種就可以）",
+   "print_size_mm": [
+    136.2,
+    61.1,
+    23.6
+   ],
+   "volume_cm3": 17.95,
+   "estimated_g": 19.5,
+   "orientation": "蹼的底面朝下貼床（蹼、側板下緣、腳尖罩下緣都在床上）",
+   "supports": "不用支撐：腳尖罩內頂做成 50° 斜屋頂；螺絲孔與凸台是小圓孔，側板後下角的小圓角貼近床面"
+  },
+  {
+   "file": "duck_web_tpu_right.stl",
+   "variant": "tpu",
+   "side": "right",
+   "qty": 1,
+   "material": "TPU（95A 左右；和原本鞋底同一種就可以）",
+   "print_size_mm": [
+    136.2,
+    58.8,
+    23.6
+   ],
+   "volume_cm3": 17.97,
+   "estimated_g": 19.6,
+   "orientation": "蹼的底面朝下貼床（蹼、側板下緣、腳尖罩下緣都在床上）",
+   "supports": "不用支撐：腳尖罩內頂做成 50° 斜屋頂；螺絲孔與凸台是小圓孔，側板後下角的小圓角貼近床面"
   }
  ]
 }
