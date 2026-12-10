@@ -1,5 +1,6 @@
 """腳掌加大（鴨掌）模擬的測試。驗證層級：模擬。"""
 
+import mujoco
 import numpy as np
 import pytest
 
@@ -43,7 +44,7 @@ def test_orig_is_baseline_model():
     assert np.allclose(a.body_mass, b.body_mass)
 
 
-@pytest.mark.parametrize("foot", [f for f in fc.FEET if f.shape], ids=lambda f: f.name)
+@pytest.mark.parametrize("foot", [f for f in fc.FEET if f.shape not in (None, "part")], ids=lambda f: f.name)
 def test_plate_added_on_both_feet(foot):
     base = build_model(ModelOptions())
     m = build_model(fc.foot_options(foot))
@@ -89,3 +90,44 @@ def test_quick_run_structure():
     for r in out["results"]:
         assert not r["stand"]["fallen"]
         assert len(r["push_standing"]) == 4
+
+
+def test_part_from_cad():
+    """實際的鴨掌零件（hardware/duck_feet 的輸出）：質量合進腳、碰撞凸包最低點比鞋底高 6 mm。"""
+    base = build_model(ModelOptions())
+    m = build_model(fc.foot_options(fc.FEETS["part"]))
+    for side, body in fc.FOOT_BODIES.items():
+        d = fc.part_data()[side]
+        assert 0.01 < d["mass_kg"] < 0.03
+        assert m.body_mass[m.body(body).id] == pytest.approx(base.body_mass[base.body(body).id] + d["mass_kg"], abs=1e-6)
+        lo = min(np.asarray(h)[:, 1].min() for h in d["hulls"]) * 1000
+        assert lo - fc.sole().bottom_y == pytest.approx(6.0, abs=0.05)
+        assert m.geom(f"{side}_foot_part_visual").contype == 0
+
+
+def test_part_clear_of_leg_while_walking():
+    """走路、轉彎、側移時，小腿（踝舵機、連桿）離鴨掌零件的碰撞凸包至少 5 mm。"""
+    opts = fc.foot_options(fc.FEETS["part"])
+    m = build_model(opts)
+    worst = 1.0
+    for side, root in (("left", "left_roll_to_pitch_assembly"), ("right", "right_roll_to_pitch_assembly")):
+        foot = m.body(fc.FOOT_BODIES[side]).id
+        rid = m.body(root).id
+
+        def in_leg(b):
+            while b not in (0, rid):
+                b = m.body_parentid[b]
+            return b == rid
+
+        leg = [g for g in range(m.ngeom) if in_leg(m.geom_bodyid[g]) and m.geom_bodyid[g] != foot and m.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH]
+        part = [g for g in range(m.ngeom) if m.geom_bodyid[g] == foot and m.geom(g).name.startswith(f"{side}_foot_plate")]
+        assert len(part) == 3 and leg
+        for cmd in ([0.15, 0, 0], [-0.15, 0, 0], [0, 0, 1.0], [0, 0.2, 0]):
+            sim = WalkSim(SimOptions(model=opts), model=m)
+            run_segment(sim, [0, 0, 0], 1.0)
+            for _ in range(150):
+                sim.step(cmd)
+                for a in part:
+                    for b in leg:
+                        worst = min(worst, mujoco.mj_geomDistance(m, sim.d, a, b, 0.05, None))
+    assert worst > 0.005, f"最近 {worst * 1000:.1f} mm"
