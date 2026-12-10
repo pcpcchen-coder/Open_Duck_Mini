@@ -39,6 +39,7 @@ R-001（2026-11-12）後新增：
 | [`walk_sim/straight_prep.py`](walk_sim/straight_prep.py) | 直走調整的準備：幾種「舵機偏弱」故障模型下，站著與走路時各關節的誤差、可調參數（P 增益、步頻、脖子、速度）的效果、步態 host 卡住後的處理（[驗證紀錄](../docs/validation/straight-prep-2026-12-05.md)，約 20 秒） | 可用（模擬值；偏弱用 kp 倍率代表） |
 | [`walk_sim/tilt_replay.py`](walk_sim/tilt_replay.py) | 第一次著地（2026-12-05）被傾角保護停下的重現：真傾角對照只用加速度計、低通、互補濾波的相對傾角，以及推倒時各方法多晚觸發（[驗證紀錄](../docs/validation/tilt-replay-sim-2026-12-05.md)，約 5 分鐘） | 可用（模擬值；加速度計沒有雜訊） |
 | [`walk_sim/straight_check.py`](walk_sim/straight_check.py) | 實機 50 Hz IMU 紀錄還原成前後傾、左右傾、偏航；模擬直走的前傾對舵機強度、停穩過程（[驗證紀錄](../docs/validation/straight-fall-2026-12-05.md)，約 30 秒） | 可用（模擬值；舵機偏弱用 kp 倍率代表） |
+| [`walk_sim/foot_compare.py`](walk_sim/foot_compare.py) | 腳掌加大（鴨掌、整片平底、放大 1.3 倍、只做外觀的蹼）對上游步態策略的影響：站立支撐面、走路速度、起步門檻、被推多大會倒、隨機指令跌倒率、踝力矩、擴充板碰地與踢到地（[驗證紀錄](../docs/validation/foot-web-sim-2026-12-10.md)，12 核約 4 分鐘） | 可用（模擬值；策略沒有重新訓練，擴充板重量是估計） |
 | [`nav_sim/`](nav_sim/) | 把導航核心 [`robot/navigation/duck_nav`](../robot/navigation/README.md) 接上全身走路模擬：依地圖蓋牆、家具、充電座與貼了 tag36h11 貼圖的標籤；標籤觀測、障礙點、充電訊號是 **mock** | 可用；充電座的 V 形導引與電氣行為**沒有模擬** |
 | [`nav_sim/tagcheck.py`](nav_sim/tagcheck.py) | 頭上相機算圖＋OpenCV 的 tag36h11 偵測器，對照 mock 的標籤觀測 | 可用；算圖沒有畸變、模糊、雜訊 |
 
