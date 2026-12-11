@@ -116,3 +116,44 @@ def test_gait_like_push_earlier_threshold_saves():
     assert none["fell"] and now["fell"]
     assert not thr8["fell"] and not rate["fell"]
     assert rate["trigger_s"] < now["trigger_s"]
+
+
+def test_hold_resets_across_gap_longer_than_hold():
+    """取樣中斷超過 hold（例如暫停段被濾掉）：空檔前後不接成「持續」。"""
+    st = RuleState(Rule("r", 8.0))
+    assert not st.step(9.0, 0.0, 0.00)
+    assert not st.step(9.0, 0.0, 0.10)
+    # 中斷 2 s 後恢復，第一筆就超過 8°：不可以立刻觸發
+    assert not st.step(9.0, 0.0, 2.10)
+    assert not st.step(9.0, 0.0, 2.20)
+    assert st.step(9.0, 0.0, 2.30)
+
+
+def test_rates_from_does_not_difference_across_gap():
+    ts = [0.0, 0.02, 0.04, 1.04, 1.06, 1.08]
+    th = [0.0, 0.0, 0.0, 9.0, 9.0, 9.0]
+    rt = rates_from(th, ts)
+    assert rt[3] == 0.0 and rt[4] == 0.0 and rt[5] == 0.0
+
+
+def test_replay_log_walk_pause_walk(tmp_path):
+    """fixture（合成紀錄）：走 → 暫停（paused 列約 10 Hz，被濾掉）→ 再走。
+    暫停前最後一筆和恢復後的筆都 > 8°；修正前會把空檔接起來，在恢復後第一筆就觸發。"""
+    rows = []
+    t = 100.0
+    for i in range(30):  # 第一段走：0.6 s，最後 0.1 s 超過 8°
+        rows.append({"t": t, "rel": 9.0 if i >= 25 else 3.0, "paused": False, "cmd": [0.0, 0.0, -0.3]})
+        t += 0.02
+    for _ in range(20):  # 暫停 2 s，10 Hz
+        rows.append({"t": t, "rel": 2.0, "paused": True, "cmd": [0.0, 0.0, 0.0]})
+        t += 0.1
+    t_resume = t
+    for i in range(30):  # 第二段走：一開始就 > 8°
+        rows.append({"t": t, "rel": 9.0, "paused": False, "cmd": [0.0, 0.0, -0.3]})
+        t += 0.02
+    p = tmp_path / "imu-fixture-walk-pause-walk.jsonl"
+    p.write_text("\n".join(json.dumps(r) for r in rows))
+    out = tc.replay_log(p)
+    t_cmd = rows[0]["t"]
+    # 恢復後要再撐滿 0.2 s 才觸發
+    assert out["trigger_s"]["thr_8"] == pytest.approx(t_resume + 0.2 - t_cmd)
