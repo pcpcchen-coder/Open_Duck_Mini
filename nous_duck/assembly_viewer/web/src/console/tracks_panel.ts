@@ -50,6 +50,14 @@ export class TracksPanel {
   ) {
     root.replaceChildren();
     root.appendChild(el("p", "note note-warn", "設計 v0：履帶底盤還沒印、沒有實機測試。速度單位、方向、左右安裝正負號都是假設值，第一次上電要把車架空。"));
+    root.appendChild(
+      el(
+        "p",
+        "note note-warn",
+        "輪模式的舵機會照最後收到的速度一直轉：控制台程式或 Pi 當掉、舵機電源還開著時，軟體停不了車。台架一律把車架空，手邊要能直接切斷舵機電源。",
+      ),
+    );
+    root.appendChild(el("p", "muted small", "控制台連線（調校模式）期間由這裡驅動履帶，duckd 不驅動；同一時間只有一個地方能讓車動。結束調校時履帶先停下、關扭力，duckd 收回後也不會自己開動。"));
     root.appendChild(this.status);
     const row = el("div", "row-actions");
     this.torqueBtn.type = "button";

@@ -11,7 +11,8 @@
   **不改模式、不寫 EEPROM**；不是輪模式就不准出力（用 `python -m duck_tracks setup`）。
 - 出力：先寫速度 0 再開扭力，讀回確認。
 - 速度上限讓使用者在 `SPEED_CHOICES_MPS` 裡選（伺服器夾住），最高 0.11 m/s，低於 duck_tracks 的 3400 steps/s（約 0.1195 m/s）。
-- 加速 0.5 m/s²、減速 1.0 m/s²，不能從頁面改。
+- 加速度、減速度、指令期限、安全門檻都用 duck_tracks 的預設值（`DriveConfig()`、`safety.Limits()`），
+  和 duckd 同一份，不在這裡另寫數字；台架修訂 duck_tracks 後兩邊一起變。不能從頁面改。
 - 頁面要一直送 `drive`（按住按鈕時每 0.15 s 一次），超過 `DEADMAN_S` 沒收到就照減速斜坡停下（斷線、關分頁都一樣）。
 - 任何停止都照減速斜坡；緊急停止停下後關扭力並鎖住，要按「解除緊急停止」。
 - 結束調校（還給 duckd）前：照斜坡停下、寫速度 0、關扭力、讀回。duckd 收回後不會自動開動。
@@ -31,9 +32,6 @@ from .tracks_ids import LEFT_ID, RIGHT_ID
 
 SPEED_CHOICES_MPS = (0.03, 0.06, 0.09, 0.11)  # 最高檔要低於 duck_tracks 的 3400 steps/s（約 0.1195 m/s）
 DEFAULT_SPEED_MPS = 0.06
-ACCEL_MPS2 = 0.5
-DECEL_MPS2 = 1.0
-DEADMAN_S = 0.5
 RELEASE_STOP_TIMEOUT_S = 1.5
 FAST_EVERY_S = 0.05  # 20 Hz，和 duckd 相同
 SLOW_EVERY_S = 0.5  # 溫度、電壓、狀態、扭力、負載
@@ -56,6 +54,12 @@ ensure_duck_tracks()
 from duck_tracks import wheel as W  # noqa: E402
 from duck_tracks.drive import DifferentialDrive, DriveConfig  # noqa: E402
 from duck_tracks.safety import SafetyMonitor  # noqa: E402
+
+# 和 duckd 一樣用 duck_tracks 的預設值（不覆寫）；這裡只是取出來給狀態與測試用
+_DEFAULTS = DriveConfig()
+ACCEL_MPS2 = _DEFAULTS.accel
+DECEL_MPS2 = _DEFAULTS.decel
+DEADMAN_S = _DEFAULTS.deadman_s
 
 BusErrors = (ConsoleBusError, OSError)
 
@@ -95,8 +99,9 @@ class TrackDrive:
         return self.controller.bus
 
     def _cfg(self) -> DriveConfig:
-        base = DriveConfig(accel=ACCEL_MPS2, decel=DECEL_MPS2, deadman_s=DEADMAN_S)
-        base.max_steps = min(W.DEFAULT_MAX_STEPS, self.speed_mps * base.steps_per_meter)
+        base = DriveConfig()
+        # 唯一的差別：使用者選的速度上限（只會比 duck_tracks 的上限低，不會放寬）
+        base.max_steps = min(base.max_steps, self.speed_mps * base.steps_per_meter)
         return base
 
     def _new_drive(self) -> None:

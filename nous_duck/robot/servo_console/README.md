@@ -132,13 +132,17 @@ cd nous_duck/robot/servo_console && python3 -m servo_console --mock --bind 127.0
 
 ### 履帶控制（全部在伺服器，`tracks.py`）
 
+> **安全**：輪模式的舵機會照最後收到的速度一直轉。控制台程式或 Pi 當掉、舵機電源還開著時，軟體停不了車（三種情況的說明見 duckd README 的履帶段落，A 線 #197）。台架一律把車架空，手邊要能直接切斷舵機電源。
+>
+> **同一時間只有一個地方能讓車動**：控制台只有在借到匯流排（調校模式）時才能驅動履帶，這段時間 duckd 不持有匯流排、不驅動履帶；結束調校後還給 duckd，duckd 不會自己開動。
+
 和 duckd 的履帶驅動（`duckd/tracks.py`，A 線）用同一套：
 - 匯流排：控制台自己的 FeetechBus（pypot）上 A 線加的 `read_mode`、`read_drive_fast`、`write_speeds`，拿控制台的鎖，和頭頸的讀寫不交錯。不另外送封包。
 - 斜坡與安全：`duck_tracks.drive.DifferentialDrive`、`duck_tracks.safety.SafetyMonitor`。
 
 規則：
 - 速度：前進後退（m/s）＋原地轉（rad/s）。上限讓使用者在 0.03／0.06／0.09／0.11 m/s 裡選（最高檔低於 `duck_tracks` 的 3400 steps/s）；原地轉上限＝速度上限÷（輪距/2）。
-- 加速 0.5 m/s²、減速 1 m/s²。每 0.05 s 讀一次位置、速度、電流，每 0.5 s 讀一次溫度、電壓、狀態、扭力（和 duckd 相同）。
+- 加速 0.5 m/s²、減速 1 m/s²、指令期限 0.5 s、安全門檻：都是 `duck_tracks` 的預設值（`DriveConfig()`、`safety.Limits()`），和 duckd 同一份，控制台不另寫數字；只有使用者選的速度上限會比預設低。每 0.05 s 讀一次位置、速度、電流，每 0.5 s 讀一次溫度、電壓、狀態、扭力（和 duckd 相同）。
 - **放開就停**：頁面按住方向鍵時每 0.15 秒送一次 `drive`；伺服器 0.5 秒沒收到，就照減速斜坡停下（瀏覽器斷線、關分頁也一樣）。放開按鈕、視窗失焦時，頁面會送 `drive_stop`。
 - **緊急停止**（頂端按鈕、Esc，或頭頸過熱／低電壓自動觸發）：履帶照減速斜坡停下，停下後寫速度 0、關扭力；解除前不能再走。
 - 安全門檻（`duck_tracks.safety`）：驅動舵機 60 °C 警告、65 °C 停；電壓低於 6.6 V 停；電流超過 1.5 A 持續 1 秒（堵轉）停；連續 3 次讀不到停。寫速度失敗就直接關扭力。
@@ -170,6 +174,8 @@ cd nous_duck/robot/servo_console && python3 -m servo_console --mock --body-profi
   - 輸出 `dist/build/legless_cart.json`／`.bin`。組裝檢視器本身不讀這兩個檔案。
 
 ### 還沒確定
+
+- 控制台和 duckd 各有一個 `TrackDrive`（斜坡、門檻用同一套 duck_tracks）。A 線會在 #193 與這個 PR 合併後，把 duckd 的那份搬到 `servo_console/tracks.py` 共用，控制台改用它。
 
 - 左右履帶的安裝正負號、速度單位：沿用 `duck_tracks` 的假設，要上台架用 calibrate 核對。
 - pypot 的輪模式方法（A 線）沒有在實機上跑過。
