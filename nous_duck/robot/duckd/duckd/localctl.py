@@ -55,6 +55,7 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
                 "wake": dict(getattr(core, "wake_stats", {})),
                 "voice_relay": core.voice.stats() if getattr(core, "voice", None) else None,
                 "posture": core.posture_status() if hasattr(core, "posture_status") else None,
+                "tracks": core.tracks.snapshot() if getattr(core, "tracks", None) is not None else None,
                 "body_profile": {**core.body_profile.snapshot(), **dict(getattr(core, "body_profile_notes", {})),
                                  "hips_locked": getattr(core.body, "locked_report", None)} if hasattr(core, "body_profile") else None,
                 "auto_engage": dict(getattr(core, "auto_engage", {})),
@@ -148,6 +149,30 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
         if cmd == "reclaim_bus":
             pid = request.get("pid")
             return core.reclaim_bus(now, int(pid) if isinstance(pid, int) and not isinstance(pid, bool) else None)
+        if cmd in ("drive-start", "drive-cmd", "drive-stop", "drive-status"):
+            t = getattr(core, "tracks", None)
+            if t is None:
+                legless = getattr(getattr(core, "body_profile", None), "legless", False)
+                return {"ok": False, "error": "這個 duckd 沒有啟用履帶驅動（拆腿版加 --tracks）" if legless
+                        else "履帶驅動只在拆腿版（body_profile=legless）加 --tracks 時可用"}
+            with core.lock:
+                if cmd == "drive-status":
+                    return {"ok": True, **t.snapshot()}
+                if cmd == "drive-stop":
+                    return t.stop(now, "local drive-stop")
+                if cmd == "drive-start":
+                    if core.bus_lent is not None:
+                        return {"ok": False, "error": f"匯流排借給{core.bus_lent['holder']}中"}
+                    if core.arbiter.estop_reason:
+                        return {"ok": False, "error": f"緊急停止鎖定中：{core.arbiter.estop_reason}"}
+                    return t.start(now)
+                try:
+                    vals = [float(request.get(k, 0.0)) for k in ("vx", "vy", "yaw")] + [float(request.get("duration", 1.0))]
+                except (TypeError, ValueError):
+                    return {"ok": False, "error": "vx、vy、yaw、duration 要是數字"}
+                if core.arbiter.estop_reason:
+                    return {"ok": False, "error": f"緊急停止鎖定中：{core.arbiter.estop_reason}"}
+                return t.command(vals[0], vals[1], vals[2], vals[3], now)
         if cmd == "engage-legs":
             return {"ok": True, **core.engage_legs(now)}
         if cmd == "posture":

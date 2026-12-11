@@ -9,7 +9,7 @@
 # 前提：Pi 上已經跑過 setup_runtime.sh（~/duck/runtime-venv、~/duck/Open_Duck_Mini_Runtime、~/duck/uv-tool）。
 #
 # 做的事：
-#   1. 複製 duckd、它重用的 servo_console 與 duck_eyes 套件、duck-link schema 到 ~/duck/duckd/
+#   1. 複製 duckd、它重用的 servo_console、duck_eyes、duck_tracks 套件、duck-link schema 到 ~/duck/duckd/
 #      （和舵機控制台的 ~/duck/console/ 分開，不動那邊）。
 #   2. 建獨立的 venv ~/duck/duckd-venv，依 duckd/requirements.txt 裝 websockets、jsonschema。
 #      **不動 ~/duck/runtime-venv**：pypot、numpy、onnxruntime 等用一個 .pth 把 runtime-venv 的 site-packages
@@ -43,13 +43,14 @@ if ssh "$HOST" "systemctl is-active --quiet $UNIT"; then
   echo "duckd 服務正在跑：先停掉（頭會先慢慢放到休息姿勢再放鬆，ADR-0014 §G）"
   ssh "$HOST" "sudo systemctl stop $UNIT"
 fi
-ssh "$HOST" 'mkdir -p ~/duck/duckd && rm -rf ~/duck/duckd/duckd ~/duck/duckd/tests ~/duck/duckd/tools ~/duck/duckd/servo_console ~/duck/duckd/duck_eyes'
+ssh "$HOST" 'mkdir -p ~/duck/duckd && rm -rf ~/duck/duckd/duckd ~/duck/duckd/tests ~/duck/duckd/tools ~/duck/duckd/servo_console ~/duck/duckd/duck_eyes ~/duck/duckd/duck_tracks'
 TAR_OPTS=()
 [ "$(uname)" = Darwin ] && TAR_OPTS=(--no-xattrs --no-mac-metadata)
 copy() { COPYFILE_DISABLE=1 tar "${TAR_OPTS[@]}" -C "$1" --exclude '__pycache__' --exclude '.pytest_cache' -cf - "${@:2}" | ssh "$HOST" 'tar -C ~/duck/duckd -xf -'; }
 copy "$ROBOT/duckd" duckd tests tools requirements.txt requirements-dev.txt
 copy "$ROBOT/servo_console" servo_console
 copy "$ROBOT/eyes" duck_eyes
+copy "$ROBOT/tracks" duck_tracks  # 履帶驅動的運動學、斜坡、安全、里程（拆腿版 duckd --tracks 重用）
 scp -q "$REPO/nous_duck/protocol/schemas/duck-link.v0.schema.json" "$HOST:duck/duckd/"
 ssh "$HOST" 'cat > ~/duck/duckd/duckd-ctl && chmod +x ~/duck/duckd/duckd-ctl' <<'CTL'
 #!/bin/bash
@@ -76,7 +77,7 @@ printf '%s\nimport site; site.addsitedir(%s)\n' "$HOME/duck/duckd" "'$RT_SITE'" 
 after="$("$UV" pip freeze --python "$RT_PY" | sha256sum)"
 [ "$before" = "$after" ] || { echo "runtime-venv 的套件變了，不應該發生"; exit 1; }
 "$VENV/bin/python" - <<'PY'
-import duckd, websockets, jsonschema, numpy, pypot, servo_console, duck_eyes, mini_bdx_runtime, spidev, gpiod
+import duckd, websockets, jsonschema, numpy, pypot, servo_console, duck_eyes, duck_tracks, mini_bdx_runtime, spidev, gpiod
 print(f"   duckd {duckd.__version__}；websockets {websockets.__version__}、jsonschema {jsonschema.__version__}（duckd-venv）；"
       f"numpy {numpy.__version__}、pypot（runtime-venv，唯讀沿用）")
 PY

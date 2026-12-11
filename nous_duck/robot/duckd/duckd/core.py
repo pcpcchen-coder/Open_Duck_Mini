@@ -206,6 +206,8 @@ class Duckd:
         self.bus_lend_last: dict | None = None
         #: 走路時的匯流排交接（ADR-0022，walk_session.WalkSession）；只有 --legs 時由 __main__ 建立
         self.walk = None
+        #: 拆腿版的履帶驅動（duckd/tracks.TrackDrive）；只有 --tracks 時由 __main__ 建立
+        self.tracks = None
         self._lend_check_at = 0.0
         #: 上一次「放到休息姿勢再放鬆」的結果：有沒有在時限內到位、扭力有沒有回讀確認關掉
         self.last_relax: dict | None = None
@@ -260,8 +262,10 @@ class Duckd:
         def put(name: str, status: str, reason: str | None = None) -> None:
             caps[name] = {"status": status, **({"reason": reason[:120]} if reason else {})}
 
-        if self.body_profile.legless:
-            put("walk", "unsupported", "legless body profile: biped gait removed; track drive not integrated yet")
+        if self.body_profile.legless and self.tracks is not None:
+            put("walk", "unsupported", "track drive: local control only (duckd-ctl drive-*), not verified on hardware")
+        elif self.body_profile.legless:
+            put("walk", "unsupported", "legless body profile: biped gait removed; track drive not enabled (--tracks)")
         else:
             put("walk", "unsupported", self.arbiter.walk_unsupported_reason or "gait host not integrated")
         if self.parked:
@@ -935,6 +939,8 @@ class Duckd:
         with self.lock:
             if self.posture is not None:
                 self.posture_stop(now, "release")
+            if self.tracks is not None:
+                self.tracks.stop(now, f"release: {why}")  # 放開匯流排前 HeadBody 還會再寫 0、關扭力
             if not self.reading.engaged and not getattr(self.body, "engaged", False):
                 return False
             if self.parked and not relax:
@@ -1040,6 +1046,8 @@ class Duckd:
             self._end_tracking()
             if self.walk is not None:
                 self.walk.forward_estop(reason, now)  # 走路中匯流排在步態 host 手上：轉給它（ADR-0022 §2.5）
+            if self.tracks is not None:
+                self.tracks.estop(reason, now)  # 照減速斜坡停下、鎖住（再一次就直接關扭力）
             if hasattr(self.body, "estop"):
                 self.body.estop(reason)
 
@@ -1695,6 +1703,8 @@ class Duckd:
             self._lend_step(now)
             if self.walk is not None:
                 self.walk.step(now)
+            if self.tracks is not None:
+                self.tracks.step(now)
             self._auto_engage_step(now, r)
             r = self.reading  # 接手或放開後重讀過
 
