@@ -14,13 +14,13 @@ from duckd.localctl import handle
 from duckd.tracks import DRIVE_IDS, TrackDrive
 
 from duck_tracks.wheel import decode_signed
-from servo_console.body_profile import LEGLESS_TORQUE_LOCKED_IDS, load_body_profile
+from servo_console.body_profile import LEGLESS_REMOVED_IDS, LEGLESS_TORQUE_LOCKED_IDS, load_body_profile
 
 DT = 0.05
 
 
-def rig(tmp_path, *, wheel=True):
-    ids = sorted(HEAD_IDS | LEGLESS_TORQUE_LOCKED_IDS | DRIVE_IDS)
+def rig(tmp_path, *, wheel=True, extra_ids=()):
+    ids = sorted(HEAD_IDS | LEGLESS_TORQUE_LOCKED_IDS | DRIVE_IDS | set(extra_ids))
     bus = SpyBus(ids)
     bus._wheel_init()
     for i in DRIVE_IDS:
@@ -28,8 +28,9 @@ def rig(tmp_path, *, wheel=True):
     cfg = tmp_path / "duck_config.json"
     cfg.write_text(json.dumps({"joints_offsets": {}}))
     body = HeadBody(Limits(), lambda: bus, cfg, clock=Clock(), mock=True,
-                    torque_locked_ids=LEGLESS_TORQUE_LOCKED_IDS, drive_ids=DRIVE_IDS)
-    body.engage()
+                    torque_locked_ids=LEGLESS_TORQUE_LOCKED_IDS, drive_ids=DRIVE_IDS, absent_ids=LEGLESS_REMOVED_IDS)
+    if not extra_ids:
+        body.engage()
     t = TrackDrive(body.drive_io)
     return t, bus, body
 
@@ -229,3 +230,32 @@ def test_rest_while_driving_leaves_no_misleading_fault(tmp_path):
     t.step(h.t + 1.0)  # 之後的控制迴圈不再要匯流排
     assert t.state == "off" and not any(bus.torque[i] for i in DRIVE_IDS)
     assert not any("匯流排不在" in f for f in t.fault)
+
+
+def test_legless_engage_refused_when_legs_still_on_bus(tmp_path):
+    """設定是 legless 但腳踝還接著（ADR-0026 §2.5）：不接手頭部，訊息寫明設定與實機不符；腿完全沒被寫入。"""
+    from duckd.body import EngageError
+
+    t, bus, body = rig(tmp_path, extra_ids=(14, 24))
+    with pytest.raises(EngageError, match="設定與實機不符"):
+        body.engage()
+    assert not body.engaged and not bus.touched_write & set(LEGLESS_REMOVED_IDS)
+
+
+def test_legless_drive_start_refused_when_legs_appear(tmp_path):
+    t, bus, body = rig(tmp_path)
+    bus.pos[13] = 0.0  # 接手之後才出現（例如接觸不良後恢復）
+    res = t.start(0.0)
+    assert not res["ok"] and "[13]" in res["error"] and "設定與實機不符" in res["error"]
+    assert not any(bus.torque[i] for i in DRIVE_IDS)
+
+
+def test_removed_legs_only_pingable():
+    bus = SpyBus(sorted(HEAD_IDS | {13}))
+    bus.open()
+    b = HeadOnlyBus(bus, HEAD_IDS, probe=frozenset(LEGLESS_REMOVED_IDS))
+    assert b.ping([13, 30]) == [13, 30]
+    with pytest.raises(LegAccessBlocked):
+        b.read_status([13])
+    with pytest.raises(LegAccessBlocked):
+        b.set_torque([13], False)

@@ -102,7 +102,7 @@ def build(args) -> tuple[Duckd, LinkRunner]:
         from .head_real import HeadBody
 
         leg_values = dict(settings.watcher.view.values) if settings is not None and settings.watcher is not None else None
-        from servo_console.body_profile import LEGLESS_TORQUE_LOCKED_IDS  # noqa: PLC0415
+        from servo_console.body_profile import LEGLESS_REMOVED_IDS, LEGLESS_TORQUE_LOCKED_IDS  # noqa: PLC0415
 
         want_tracks = bool(getattr(args, "tracks", False))
         if want_tracks and not profile.legless:
@@ -112,7 +112,8 @@ def build(args) -> tuple[Duckd, LinkRunner]:
         body = HeadBody.real(limits, args.serial, args.duck_config, legs=getattr(args, "legs", False),
                              restore_torque=args.release_torque == "restore", leg_settings=leg_values,
                              torque_locked_ids=LEGLESS_TORQUE_LOCKED_IDS if profile.legless else frozenset(),
-                             drive_ids=DRIVE_IDS if want_tracks else frozenset())
+                             drive_ids=DRIVE_IDS if want_tracks else frozenset(),
+                             absent_ids=LEGLESS_REMOVED_IDS if profile.legless else frozenset())
     eyes = None
     if not args.no_eyes:
         try:

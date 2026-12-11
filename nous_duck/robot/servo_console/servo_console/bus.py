@@ -169,7 +169,8 @@ class MockBus:
                 self.pos[i] += (self.goal[i] - self.pos[i]) * 0.4
 
     def ping(self, ids: list[int]) -> list[int]:
-        return [i for i in ids if i not in self.missing]
+        # 只有匯流排上有的 ID 會回應（拆腿版要靠這個分辨腿部 ID 在不在）
+        return [i for i in ids if i in self.pos and i not in self.missing]
 
     def read_positions(self, ids: list[int]) -> list[float]:
         self._check(ids)

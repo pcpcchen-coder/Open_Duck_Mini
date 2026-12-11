@@ -301,3 +301,15 @@ def test_stall_stops_tracks(joints_file, config_file, tmp_path):  # noqa: F811
     with pytest.raises(CommandError, match="緊急停止"):
         app.command("drive", {"vx": 0.06})
     assert t.drive.estop_reason and ("堵轉" in t.drive.estop_reason or "電流" in t.drive.estop_reason)
+
+
+def test_legless_with_legs_still_on_bus_refuses_tracks(joints_file, config_file, tmp_path):  # noqa: F811
+    """設定是 legless 但腿裝回去了（匯流排上找得到 12～14、22～24）：履帶不能用（ADR-0026 §2.5）。"""
+    app, c, bus, clock = make_app(joints_file, config_file, tmp_path)
+    for i in (14, 24):
+        bus.pos[i] = 0.0  # 模擬腳踝還接在匯流排上
+    c.connect()
+    app.tracks.attach()
+    assert app.tracks.reason and "設定與實機不符" in app.tracks.reason and "[14, 24]" in app.tracks.reason
+    with pytest.raises(CommandError, match="設定與實機不符"):
+        app._drive("drive_torque", {"on": True})
