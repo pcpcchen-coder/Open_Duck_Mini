@@ -31,6 +31,10 @@ C 的做法（照 A 線 2026-12-11 的 PR #193 更新）：
    - 先停掉 duckd，以 A 線的停止流程為準：停之前頭放到休息姿勢、關扭力，或用手扶著。
    - 然後在 Pi 上直接跑 `duck_tracks`。
    - duckd 不改舵機模式，所以輪模式一定要在這一步用 `duck_tracks setup` 改好。
+   - **T1 的 `setid` 要匯流排上只有一顆**：它先掃描 0～253，超過一顆就拒絕；改的時候是對掃到的那顆原 ID 寫，不是廣播。
+     - Pi 上的匯流排還接著頭、髖，所以要先關舵機電源，拔掉其他舵機的線，只留要改的那顆，再開電。
+     - 頭沒電會放鬆，鴨子要扶好或坐著。
+     - 改完兩顆再接回去。
 2. **T4 以後**改用 duckd 的履帶後端：`duckd-ctl drive-start`／`drive-cmd`／`drive-stop`／`drive-status`。
    - 要有機體設定 `legless`（[拆腿與組裝](legless-assembly.md) §0.1）。
    - T1、T2 做完才把 `--tracks` 加進 `DUCKD_EXTRA_ARGS`（§8 第 7 步）。只在 `legless` 加上 `--body head` 時可用。
