@@ -345,25 +345,34 @@ class WalkSession:
             if lent:
                 c.bus_lent = None
             reasons = [self.reason] + ([why] if why else [])
-            try:
-                if not c.engaged:
-                    c.engage(now)  # 先寫目前位置，不跳
-                if c.posture is not None and not c.reading.legs_engaged:
-                    c.engage_legs(now)
-            except EngageError as exc:
-                self.result = {"ok": False, "error": f"收回了，但重新接手失敗：{exc}",
-                               "torque": "腿與頭的扭力可能還開著、沒人監看：請扶著鴨子"}
-                self._enter("failed", now, None, self.result["error"])
-                return
             fallen: bool | None = bool(last.get("fallen"))
             if self._hung_while_moving and not self.suspended:
                 # 2026-12-05 晚實機：兩次都在快倒時卡住，最後一份 status 寫沒倒，實際上倒了。
                 # 卡住期間舵機停在最後的目標上，倒沒倒 duckd 不知道：寧可當作倒了，人看過再 reset-fallen
                 fallen = None
                 reasons.append("步態 host 走路中卡住：不知道有沒有倒，先鎖定成跌倒；扶好、看過之後用 duckd-ctl reset-fallen 解除")
+            legs_relax: dict | None = None
+            try:
+                if not c.engaged:
+                    c.engage(now)  # 先寫目前位置，不跳
+                if c.posture is not None and fallen is True:
+                    # 2026-12-11 實機：倒地後收回又把腿開扭力，躺著時腿一直出力。步態 host 確認倒了（45°）才放鬆腿；
+                    # 卡住、不知道倒沒倒（fallen=None）時照舊接手，可能還站著，放鬆會倒
+                    legs_relax = c.relax_legs(now, "fallen")
+                    reasons.append("確認跌倒：腿的扭力已關" if legs_relax.get("torque_off_confirmed")
+                                   else f"確認跌倒：關腿扭力沒有確認成功（{legs_relax.get('error') or '未知'}）")
+                elif c.posture is not None and not c.reading.legs_engaged:
+                    c.engage_legs(now)
+            except EngageError as exc:
+                self.result = {"ok": False, "error": f"收回了，但重新接手失敗：{exc}",
+                               "torque": "腿與頭的扭力可能還開著、沒人監看：請扶著鴨子"}
+                self._enter("failed", now, None, self.result["error"])
+                return
             if fallen is not False:
                 c.arbiter.fallen = True
             self.result = {"ok": True, "reasons": reasons, "fallen": fallen,
                            "settled": bool((self.bye or {}).get("settled"))}
+            if legs_relax is not None:
+                self.result["legs_relaxed"] = legs_relax
             self.proc = None
             self._enter("idle", now, None, "；".join(r for r in reasons if r))

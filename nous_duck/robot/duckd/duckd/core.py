@@ -806,6 +806,19 @@ class Duckd:
             self._posture_log(now, "legs_engaged", posture=state)
             return {"legs_rad": actual, "posture": self.posture.snapshot()}
 
+    def relax_legs(self, now: float, why: str) -> dict:
+        """關掉腿的扭力（倒地後用）。回傳 body 的結果 {torque_off_confirmed, error}。失敗丟 EngageError。"""
+        with self.lock:
+            if self.posture is None:
+                raise EngageError("這個 duckd 沒有用 --legs 啟動")
+            self._require_bus()
+            out = self.body.relax_legs()
+            self.posture.detach()
+            self.reading = self.body.read(now)
+            self._posture_log(now, "legs_relaxed", reason=why, confirmed=out.get("torque_off_confirmed"),
+                              error=out.get("error") or None)
+            return out
+
     def posture_command(self, target: str, duration_s: float | None, now: float) -> dict:
         """開始蹲低（crouch）或起立（stand）。回傳 {ok, ...}；拒絕時 ok=False 並附原因。"""
         with self.lock:

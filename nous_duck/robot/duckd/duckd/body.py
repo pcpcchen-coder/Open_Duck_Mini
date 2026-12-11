@@ -80,6 +80,20 @@ class MockBody:
         self.legs_engaged = True
         return dict(self.legs)
 
+    legs_relaxed = False  # 測試用：最後有沒有呼叫 relax_legs
+    legs_torque_stuck = False  # 測試用：模擬關腿扭力後回讀還開著
+
+    def relax_legs(self) -> dict:
+        """關掉 10 顆腿的扭力（倒地後用）。回傳 {torque_off_confirmed, error}。"""
+        if not self.legs_supported:
+            raise EngageError("這個 duckd 沒有用 --legs 啟動")
+        if not self.engaged:
+            raise EngageError("先 engage（接手頭部與匯流排）")
+        self.legs_engaged = False
+        self.legs_relaxed = not self.legs_torque_stuck
+        return {"torque_off_confirmed": not self.legs_torque_stuck,
+                "error": "回讀腿部扭力還開著（模擬）" if self.legs_torque_stuck else "", "mock": True}
+
     def estop(self, reason: str) -> None:
         self.fault_estop = reason
 
