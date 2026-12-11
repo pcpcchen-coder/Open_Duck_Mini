@@ -130,6 +130,46 @@ def test_crash_reclaims_and_marks_fallen_from_last_status():
     assert "exit -11" in r.w.reason and r.core.engaged
 
 
+def test_confirmed_fall_relaxes_legs_on_reclaim():
+    """2026-12-11 實機：倒地後 walk-stop 收回又把腿開扭力，躺著時腿一直出力。"""
+    r = Rig()
+    r.to_walking()
+    r.ep.inbox.append({"kind": "status", "paused": True, "fallen": True})
+    r.h.run(0.04)
+    r.proc.code = 0
+    r.run(0.2)
+    assert r.w.state == "idle" and r.w.result["fallen"] is True and r.core.arbiter.fallen
+    assert r.core.engaged  # 頭照舊接手
+    assert r.body.legs_relaxed and not r.core.reading.legs_engaged and not r.core.reading.legs_torque
+    assert r.w.result["legs_relaxed"]["torque_off_confirmed"] is True
+    assert r.core.posture.state == "unknown"
+    assert any("腿的扭力已關" in x for x in r.w.result["reasons"])
+    assert any(e["event"] == "legs_relaxed" for e in r.core.posture_events)
+
+
+def test_confirmed_fall_reports_unconfirmed_leg_relax():
+    r = Rig()
+    r.body.legs_torque_stuck = True
+    r.to_walking()
+    r.ep.inbox.append({"kind": "status", "paused": True, "fallen": True})
+    r.h.run(0.04)
+    r.proc.code = 0
+    r.run(0.2)
+    assert r.w.result["legs_relaxed"]["torque_off_confirmed"] is False
+    assert any("沒有確認成功" in x for x in r.w.result["reasons"])
+
+
+def test_not_fallen_reclaim_keeps_legs_engaged():
+    r = Rig()
+    r.to_walking()
+    r.ep.inbox.append({"kind": "status", "paused": True, "fallen": False})
+    r.h.run(0.04)
+    r.proc.code = 0
+    r.run(0.2)
+    assert r.w.result["fallen"] is False and r.core.reading.legs_engaged and not r.body.legs_relaxed
+    assert "legs_relaxed" not in r.w.result
+
+
 def test_hung_host_is_terminated_then_killed_then_reclaimed():
     r = Rig()
     r.to_walking()
@@ -151,6 +191,8 @@ def test_hang_while_walking_locks_fallen_because_last_status_is_stale():
     assert r.proc.terminated and r.w.state == "idle"
     assert r.w.result["fallen"] is None and r.core.arbiter.fallen
     assert any("reset-fallen" in x for x in r.w.result["reasons"])
+    # 不知道倒沒倒：可能還站著，腿照舊接手、不放鬆
+    assert r.core.reading.legs_engaged and not r.body.legs_relaxed
     assert handle(r.core, None, {"cmd": "reset-fallen"}, now=r.h.t)["reset"]
 
 

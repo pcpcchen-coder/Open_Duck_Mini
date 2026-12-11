@@ -227,6 +227,30 @@ class HeadBody:
         self.legs_engaged = True
         return self._legs_actual()
 
+    def relax_legs(self) -> dict:
+        """關掉 10 顆腿的扭力並回讀確認（倒地後用：躺著時腿一直出力會發熱、和地板互頂）。
+        回傳 {torque_off_confirmed, error}；關不掉或讀不到照實回報，不推定成功。"""
+        if not self.legs_supported:
+            raise EngageError("這個 duckd 沒有用 --legs 啟動")
+        if not self.engaged:
+            raise EngageError("先 engage（接手頭部與匯流排）")
+        self.legs_engaged = False
+        out = {"torque_off_confirmed": None, "error": ""}
+        try:
+            self.controller.set_torque(list(LEG_JOINTS), False)
+        except CommandError as exc:
+            out.update(torque_off_confirmed=False, error=f"關腿部扭力失敗：{exc}")
+            return out
+        try:
+            ids = [LEG_SERVO_ID_BY_NAME[n] for n in LEG_JOINTS]
+            on = self.controller.bus.read_status(ids)["torque"]
+            out["torque_off_confirmed"] = not any(on)
+            if any(on):
+                out["error"] = "回讀腿部扭力還開著：" + "、".join(str(i) for i, x in zip(ids, on) if x)
+        except Exception as exc:  # noqa: BLE001
+            out.update(torque_off_confirmed=False, error=f"讀不到腿部扭力狀態：{exc}")
+        return out
+
     def _legs_actual(self) -> dict[str, float]:
         return {n: float(self.controller.joints[n].actual) for n in LEG_JOINTS}
 
