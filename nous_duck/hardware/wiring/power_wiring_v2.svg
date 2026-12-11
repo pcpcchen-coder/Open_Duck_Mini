@@ -1,0 +1,198 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" style="color:#111318;background:#ffffff" viewBox="0 0 1480 860" role="img" aria-label="v2 建議接線圖（Pi 獨立電源）：上面是新增的 Pi 電池，兩顆電芯接第二塊 HW-391，輸出經 Pi 開關（切正極）到 P05C，再到 Pi 4；選配的電壓監測接在 Pi 電池輸出，用 I2C 接 Pi。下面是原本的 P50B 舵機電池，接原本的 HW-391，經背上的舵機開關（切正極）和建議加的舵機電源允許繼電器到舵機板，再接頭頸、髖、履帶三組舵機。繼電器線圈由 Pi 的 5 V 經 GPIO 控制。兩顆電池的 P− 用一條專用負極線在一處相接；Pi 和舵機板之間的 USB 線也會接通兩邊的 GND。充電座觸片的 5 V 分給兩塊充電板，各自充一顆電池。每條電源都畫出正負兩條線。" font-family="Noto Sans TC, PingFang TC, Microsoft JhengHei, sans-serif" font-size="13">
+<rect x="0" y="0" width="1480" height="860" fill="#ffffff"/>
+<!-- 區域 -->
+<rect x="140" y="20" width="500" height="290" fill="none" stroke="#c9cfdf" stroke-width="1.5"/>
+<text x="150" y="38" fill="#5a6070" font-size="12">Pi 電池（新增，第二組）</text>
+<rect x="140" y="390" width="500" height="280" fill="none" stroke="#c9cfdf" stroke-width="1.5"/>
+<text x="150" y="664" fill="#5a6070" font-size="12">舵機電池（原本的 P50B，電池盒裡）</text>
+
+<g fill="none" stroke-width="2.6" stroke-linejoin="round">
+  <!-- 充電座 → 5 V 匯流 -->
+  <path d="M130 325 H146" stroke="#c96a00" stroke-dasharray="8 5"/>
+  <path d="M130 355 H138 a8 8 0 0 1 16 0 H158" stroke="#151515" stroke-dasharray="8 5"/>
+  <path d="M146 58 V436" stroke="#c96a00" stroke-dasharray="8 5"/>
+  <path d="M158 76 V418" stroke="#151515" stroke-dasharray="8 5"/>
+  <path d="M146 58 H330" stroke="#c96a00" stroke-dasharray="8 5"/>
+  <path d="M158 76 H330" stroke="#151515" stroke-dasharray="8 5"/>
+  <path d="M158 418 H330" stroke="#151515" stroke-dasharray="8 5"/>
+  <path d="M146 436 H330" stroke="#c96a00" stroke-dasharray="8 5"/>
+
+  <!-- Pi 電池：電芯 → BMS#2 -->
+  <path d="M280 140 H330" stroke="#c8231e" stroke-dasharray="8 5"/>
+  <path d="M280 165 H305 V230 H280" stroke="#8a8f9c" stroke-dasharray="8 5"/>
+  <path d="M305 205 H330" stroke="#8a8f9c" stroke-dasharray="8 5"/>
+  <path d="M280 255 H330" stroke="#151515" stroke-dasharray="8 5"/>
+  <!-- BMS#2 輸出 -->
+  <path d="M410 160 H560" stroke="#c8231e" stroke-dasharray="8 5"/>
+  <path d="M410 262 H690 V210 H720" stroke="#151515" stroke-dasharray="8 5"/>
+  <!-- 充電板#2 → P+/P− -->
+  <path d="M480 96 V160" stroke="#c8231e" stroke-dasharray="8 5"/>
+  <path d="M440 96 V152 a8 8 0 0 1 0 16 V262" stroke="#151515" stroke-dasharray="8 5"/>
+  <!-- Pi 開關 → P05C -->
+  <path d="M620 160 H720" stroke="#c8231e" stroke-dasharray="8 5"/>
+  <!-- P05C → Pi -->
+  <path d="M840 160 H1080" stroke="#c96a00" stroke-dasharray="8 5"/>
+  <path d="M840 210 H1080" stroke="#151515" stroke-dasharray="8 5"/>
+
+  <!-- 舵機電池：電芯 → BMS#1 -->
+  <path d="M280 500 H330" stroke="#c8231e"/>
+  <path d="M280 525 H305 V590 H280" stroke="#8a8f9c"/>
+  <path d="M305 565 H330" stroke="#8a8f9c"/>
+  <path d="M280 615 H330" stroke="#151515"/>
+  <!-- BMS#1 輸出 -->
+  <path d="M410 520 H540" stroke="#c8231e" stroke-dasharray="8 5"/>
+  <path d="M410 622 H800 V580 H820" stroke="#151515" stroke-dasharray="8 5"/>
+  <!-- 充電板#1 → P+/P− -->
+  <path d="M480 456 V520" stroke="#c8231e" stroke-dasharray="8 5"/>
+  <path d="M440 456 V512 a8 8 0 0 1 0 16 V622" stroke="#151515" stroke-dasharray="8 5"/>
+  <!-- 舵機開關 → 繼電器 → 舵機板 -->
+  <path d="M600 520 H652 a8 8 0 0 1 16 0 H700" stroke="#c8231e" stroke-dasharray="8 5"/>
+  <path d="M760 520 H820" stroke="#c8231e" stroke-dasharray="8 5"/>
+
+  <!-- 共地點：兩顆 P− 之間的專用負極線 -->
+  <path d="M660 262 V282 a8 8 0 0 1 0 16 V512 a8 8 0 0 1 0 16 V622" stroke="#151515" stroke-width="3.4" stroke-dasharray="3 4"/>
+
+  <!-- Pi USB → 舵機板 USB -->
+  <path d="M1080 530 H980" stroke="#c96a00"/>
+  <path d="M1080 540 H980" stroke="#151515"/>
+  <path d="M1080 550 H980" stroke="#1240e0"/>
+
+  <!-- 繼電器線圈（Pi 5 V，經 GPIO 控制的電晶體） -->
+  <path d="M1080 450 H730 V500" stroke="#7a3fb5" stroke-dasharray="8 5"/>
+  <!-- 電壓監測 → Pi I2C -->
+  <path d="M490 236 V290 H652 a8 8 0 0 1 16 0 H1080" stroke="#1a8a3a" stroke-dasharray="8 5"/>
+  <path d="M470 196 V168" stroke="#c8231e" stroke-width="1.6" stroke-dasharray="4 4"/>
+  <path d="M520 236 V254" stroke="#151515" stroke-width="1.6" stroke-dasharray="4 4"/>
+
+  <!-- 舵機板 → 三組舵機（三芯：V+、GND、資料） -->
+  <path d="M850 600 V690 H750 V720" stroke="#c8231e"/>
+  <path d="M860 600 V700 H760 V720" stroke="#151515"/>
+  <path d="M870 600 V710 H770 V720" stroke="#1240e0"/>
+  <path d="M900 600 V720" stroke="#c8231e"/>
+  <path d="M910 600 V720" stroke="#151515"/>
+  <path d="M920 600 V720" stroke="#1240e0"/>
+  <path d="M950 600 V650 H1180 V720" stroke="#c8231e"/>
+  <path d="M960 600 V640 H1190 V720" stroke="#151515"/>
+  <path d="M970 600 V630 H1200 V720" stroke="#1240e0"/>
+
+  <!-- Pi → 周邊 -->
+  <path d="M1250 120 H1300" stroke="#8a8f9c"/>
+  <path d="M1250 240 H1300" stroke="#8a8f9c"/>
+</g>
+
+<!-- 相連點 -->
+<g fill="#151515">
+  <circle cx="480" cy="160" r="4.5" fill="#c8231e"/>
+  <circle cx="440" cy="262" r="4.5"/>
+  <circle cx="480" cy="520" r="4.5" fill="#c8231e"/>
+  <circle cx="440" cy="622" r="4.5"/>
+  <circle cx="660" cy="262" r="5.5"/>
+  <circle cx="660" cy="622" r="5.5"/>
+  <circle cx="146" cy="325" r="4.5" fill="#c96a00"/>
+  <circle cx="158" cy="355" r="4.5"/>
+  <circle cx="470" cy="160" r="3.5" fill="#c8231e"/>
+  <circle cx="520" cy="262" r="3.5"/>
+</g>
+
+<!-- 方塊 -->
+<g fill="none" stroke="#3a3f4c" stroke-width="1.6">
+  <rect x="14" y="300" width="116" height="80" rx="3" stroke-dasharray="6 5"/>
+  <rect x="330" y="36" width="190" height="60" rx="3" stroke-dasharray="6 5"/>
+  <rect x="170" y="110" width="110" height="70" rx="3" stroke-dasharray="6 5"/>
+  <rect x="170" y="200" width="110" height="70" rx="3" stroke-dasharray="6 5"/>
+  <rect x="330" y="116" width="80" height="164" rx="3" stroke-dasharray="6 5"/>
+  <rect x="440" y="196" width="100" height="40" rx="3" stroke="#1a8a3a" stroke-dasharray="6 5"/>
+  <rect x="560" y="148" width="60" height="24" rx="3" stroke-dasharray="6 5"/>
+  <rect x="720" y="130" width="120" height="100" rx="3" stroke="#c96a00" stroke-width="2.4"/>
+  <rect x="330" y="400" width="190" height="56" rx="3"/>
+  <rect x="170" y="470" width="110" height="70" rx="3"/>
+  <rect x="170" y="560" width="110" height="70" rx="3"/>
+  <rect x="330" y="476" width="80" height="164" rx="3"/>
+  <rect x="540" y="508" width="60" height="24" rx="3"/>
+  <rect x="700" y="500" width="60" height="40" rx="3" stroke="#7a3fb5" stroke-width="2" stroke-dasharray="6 5"/>
+  <rect x="820" y="480" width="160" height="120" rx="3"/>
+  <rect x="1080" y="40" width="170" height="600" rx="4" stroke="#1240e0" stroke-width="2.4"/>
+  <rect x="660" y="720" width="200" height="80" rx="3"/>
+  <rect x="880" y="720" width="200" height="80" rx="3"/>
+  <rect x="1100" y="720" width="220" height="80" rx="3"/>
+  <rect x="1300" y="90" width="170" height="70" rx="3"/>
+  <rect x="1300" y="200" width="170" height="80" rx="3"/>
+</g>
+
+<!-- 端子標籤 -->
+<g font-size="11" fill="currentColor">
+  <text x="336" y="137">B+</text><text x="336" y="220">BM</text><text x="336" y="252">B−</text>
+  <text x="404" y="156" text-anchor="end">P+</text><text x="404" y="276" text-anchor="end">P−</text>
+  <text x="336" y="497">B+</text><text x="336" y="580">BM</text><text x="336" y="612">B−</text>
+  <text x="404" y="516" text-anchor="end">P+</text><text x="404" y="636" text-anchor="end">P−</text>
+  <text x="726" y="153">IN+</text><text x="726" y="224">IN−</text>
+  <text x="834" y="153" text-anchor="end">5V</text><text x="834" y="224" text-anchor="end">GND</text>
+  <text x="826" y="514">DC+</text><text x="826" y="594">DC−</text>
+  <text x="974" y="524" text-anchor="end">USB</text>
+  <text x="1086" y="153">5V</text><text x="1086" y="224">GND</text>
+  <text x="1086" y="524">USB-A</text>
+  <text x="1086" y="444">5V／GPIO</text>
+  <text x="1086" y="284">I²C</text>
+  <text x="270" y="126" fill="#c8231e" text-anchor="end">+</text><text x="270" y="172" text-anchor="end">−</text>
+  <text x="270" y="216" fill="#c8231e" text-anchor="end">+</text><text x="270" y="262" text-anchor="end">−</text>
+  <text x="270" y="486" fill="#c8231e" text-anchor="end">+</text><text x="270" y="532" text-anchor="end">−</text>
+  <text x="270" y="576" fill="#c8231e" text-anchor="end">+</text><text x="270" y="622" text-anchor="end">−</text>
+  <text x="124" y="321" text-anchor="end" fill="#c96a00">+</text><text x="124" y="351" text-anchor="end">−</text>
+</g>
+
+<!-- 方塊文字 -->
+<g fill="currentColor">
+  <text x="22" y="318" font-weight="700" font-size="12">充電座觸片</text>
+  <text x="22" y="336" fill="#5a6070" font-size="11">二極體保護後</text>
+  <text x="22" y="352" fill="#5a6070" font-size="11">5 V，座端 3 A</text>
+  <text x="22" y="368" fill="#5a6070" font-size="11">觸片數量不改</text>
+  <text x="425" y="58" text-anchor="middle" font-weight="700" font-size="12">充電板 #2（新增）</text>
+  <text x="425" y="74" text-anchor="middle" font-size="11">2S 8.4 V · 2 A 版</text>
+  <text x="425" y="89" text-anchor="middle" fill="#5a6070" font-size="11">5 V 進 · 充電 1.1 A</text>
+  <text x="182" y="132" font-weight="700" font-size="12">電芯 A1</text><text x="182" y="150" font-size="11">型號未定</text><text x="182" y="166" fill="#5a6070" font-size="11">見 §6 問題 1</text>
+  <text x="182" y="222" font-weight="700" font-size="12">電芯 A2</text><text x="182" y="240" font-size="11">型號未定</text>
+  <text x="370" y="180" text-anchor="middle" font-weight="700" font-size="13">BMS #2</text><text x="370" y="196" text-anchor="middle" font-size="11">HW-391</text><text x="376" y="240" text-anchor="middle" fill="#5a6070" font-size="10">新增</text>
+  <text x="490" y="212" text-anchor="middle" font-size="10" font-weight="700" fill="#1a8a3a">電壓監測（選配）</text>
+  <text x="490" y="228" text-anchor="middle" font-size="10" fill="#1a8a3a">INA219／ADS1115</text>
+  <text x="590" y="165" text-anchor="middle" font-size="11" font-weight="700">Pi 開關</text>
+  <text x="590" y="142" text-anchor="middle" font-size="10" fill="#5a6070">切正極（新增）</text>
+  <text x="780" y="180" text-anchor="middle" font-weight="700">P05C</text><text x="780" y="198" text-anchor="middle" font-size="11" fill="#5a6070">5 V 5 A 降壓</text><text x="780" y="246" text-anchor="middle" font-size="10" fill="#5a6070">只接 Pi 電池</text>
+  <text x="960" y="152" text-anchor="middle" font-size="11" fill="#5a6070">短、粗的線（驗收要量）</text>
+  <text x="425" y="420" text-anchor="middle" font-weight="700" font-size="12">充電板 #1（原本的）</text>
+  <text x="425" y="436" text-anchor="middle" font-size="11">2 A 版，或改 1 A 版</text>
+  <text x="425" y="450" text-anchor="middle" fill="#5a6070" font-size="11">見 §4 充電</text>
+  <text x="182" y="492" font-weight="700" font-size="12">電芯 B1</text><text x="182" y="510" font-size="11">P50B 21700</text><text x="182" y="526" fill="#5a6070" font-size="11">3.6 V · 5 Ah</text>
+  <text x="182" y="582" font-weight="700" font-size="12">電芯 B2</text><text x="182" y="600" font-size="11">P50B 21700</text><text x="182" y="616" fill="#5a6070" font-size="11">3.6 V · 5 Ah</text>
+  <text x="370" y="540" text-anchor="middle" font-weight="700" font-size="13">BMS #1</text><text x="370" y="556" text-anchor="middle" font-size="11">HW-391</text><text x="376" y="600" text-anchor="middle" fill="#5a6070" font-size="10">2 串 20 A</text>
+  <text x="570" y="525" text-anchor="middle" font-size="11" font-weight="700">舵機開關</text>
+  <text x="570" y="502" text-anchor="middle" font-size="10" fill="#5a6070">已裝在背上</text>
+  <text x="570" y="548" text-anchor="middle" font-size="10" fill="#5a6070">切正極</text>
+  <text x="730" y="518" text-anchor="middle" font-size="10" font-weight="700" fill="#7a3fb5">繼電器</text>
+  <text x="730" y="532" text-anchor="middle" font-size="10" fill="#7a3fb5">常開</text>
+  <text x="730" y="558" text-anchor="middle" font-size="10" fill="#7a3fb5">舵機電源允許</text>
+  <text x="730" y="572" text-anchor="middle" font-size="10" fill="#7a3fb5">（建議加，§3）</text>
+  <text x="900" y="440" text-anchor="middle" font-size="11" fill="#7a3fb5">線圈：Pi 5 V，經 GPIO 控制</text>
+  <text x="900" y="300" text-anchor="middle" font-size="11" fill="#1a8a3a">I²C：Pi 電池電壓</text>
+  <text x="680" y="392" font-size="11" font-weight="700">共地點</text>
+  <text x="680" y="408" font-size="10" fill="#5a6070">兩顆 P− 用一條</text>
+  <text x="680" y="422" font-size="10" fill="#5a6070">專用負極線相接</text>
+  <text x="836" y="506" font-weight="700" dx="40">舵機板</text>
+  <text x="900" y="548" text-anchor="middle" font-size="11">Waveshare (A)</text>
+  <text x="900" y="564" text-anchor="middle" font-size="11" fill="#5a6070">2S 直通舵機</text>
+  <text x="1030" y="566" text-anchor="middle" font-size="10" fill="#5a6070">USB 線也接通</text>
+  <text x="1030" y="580" text-anchor="middle" font-size="10" fill="#5a6070">兩邊 GND</text>
+  <text x="1165" y="330" text-anchor="middle" font-weight="700" font-size="16">Raspberry Pi 4</text>
+  <text x="1165" y="352" text-anchor="middle">機身背後</text>
+  <text x="1165" y="380" text-anchor="middle" font-size="12" fill="#5a6070">欠壓 &lt; 約 4.63 V</text>
+  <text x="1165" y="400" text-anchor="middle" font-size="12" fill="#5a6070">GPIO 腳位 A 線定</text>
+  <text x="672" y="746" font-weight="700">頭頸 STS3215 × 4</text><text x="672" y="766">ID 30–33</text><text x="672" y="786" fill="#5a6070" font-size="12">duckd 照舊</text>
+  <text x="892" y="746" font-weight="700">髖 STS3215 × 4</text><text x="892" y="766">ID 10、11、20、21</text><text x="892" y="786" fill="#5a6070" font-size="12">一律關扭力</text>
+  <text x="1112" y="746" font-weight="700">履帶 STS3215 × 2</text><text x="1112" y="766">ID 40、41 · 輪模式</text><text x="1112" y="786" fill="#5a6070" font-size="12">串接順序照 J 線文件</text>
+  <text x="1310" y="114" font-weight="700" font-size="12">USB 周邊</text><text x="1310" y="132" fill="#5a6070" font-size="11">麥克風、鏡頭、喇叭</text><text x="1310" y="148" fill="#5a6070" font-size="11">吃 Pi 的 5 V</text>
+  <text x="1310" y="224" font-weight="700" font-size="12">GPIO 周邊</text><text x="1310" y="242" fill="#5a6070" font-size="11">眼睛 SPI、BNO055 I²C</text><text x="1310" y="258" fill="#5a6070" font-size="11">拆腿版沒有足底開關</text>
+</g>
+
+<text x="20" y="836" font-size="12" fill="#5a6070">v2 建議接法：Pi 獨立電源（2026-12-12，未實機驗證）。虛線＝建議接法或還沒做；虛線方塊＝要新增的零件。顏色是圖上的約定，不是線皮顏色。小半圓＝交叉不相連；實心圓點＝相連。</text>
+<text x="20" y="852" font-size="12" fill="#5a6070">紅＝正極、黑＝負極、橘＝5 V、藍＝資料、綠＝I²C、紫＝繼電器線圈、灰＝電芯中點。</text>
+</svg>
