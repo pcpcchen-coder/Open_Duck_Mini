@@ -74,6 +74,8 @@ class Duck:
     #: 拆腿版才有：拿掉的質量（kg，上游模型）、左右髖 roll 軸（[左, 右]，每個是 (錨點 mm, 單位方向)）。
     removed_kg: float = 0.0
     hip_roll_axes: tuple = ()
+    #: 頭（上游 head_assembly 以下）的質心（mm，車座標，站在地上）。估計「多出來的重量在頭上」時用。
+    head_com: np.ndarray | None = None
 
     def vertices(self, lift: float = 0.0) -> np.ndarray:
         return np.vstack([p.vertices for p in self.parts]) + np.array([0, 0, lift])
@@ -161,10 +163,15 @@ def load_duck(repo_root: Path | None = None, legless: bool = False) -> Duck:
     mass = float(sum(m.body_mass[b] for b in keep))
     com = sum(m.body_mass[b] * d.xipos[b] for b in keep) / mass * 1000.0 - origin
 
+    head = _subtree(m, m.body("head_assembly").id)
+    head_com = sum(m.body_mass[b] * d.xipos[b] for b in head) / sum(m.body_mass[b] for b in head) * 1000.0 - origin
+
     parts = [
         DuckPart(n, m.body(m.geom_bodyid[gi]).name, v - origin, f) for gi, n, v, f in mesh_geoms() if m.geom_bodyid[gi] not in cut
     ]
-    return Duck(parts=parts, mass_kg=mass, com=com, dock_face_x=float(face_x), removed_kg=removed, hip_roll_axes=axes)
+    return Duck(
+        parts=parts, mass_kg=mass, com=com, dock_face_x=float(face_x), removed_kg=removed, hip_roll_axes=axes, head_com=head_com
+    )
 
 
 def upstream_roll_to_pitch(repo_root: Path | None = None) -> tuple[np.ndarray, np.ndarray]:

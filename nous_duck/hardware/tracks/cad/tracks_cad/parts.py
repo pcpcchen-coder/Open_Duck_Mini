@@ -35,9 +35,13 @@ class Part:
     #: "common"（兩種都用）、"sit"（坐車版）、"legless"（拆腿版）。
     kit: str = "common"
 
+    #: 列印時上下翻過來（繞 x 轉 180°）。`solid` 仍是設計用的方向（`place` 用它）。
+    print_flip: bool = False
+
     def printable(self) -> Manifold:
-        x0, y0, z0, x1, y1, z1 = self.solid.bounding_box()
-        return self.solid.translate([-(x0 + x1) / 2, -(y0 + y1) / 2, -z0])
+        m = self.solid.rotate([180, 0, 0]) if self.print_flip else self.solid
+        x0, y0, z0, x1, y1, z1 = m.bounding_box()
+        return m.translate([-(x0 + x1) / 2, -(y0 + y1) / 2, -z0])
 
     def placed(self) -> list[Manifold]:
         return self.place(self.solid)
@@ -110,11 +114,16 @@ def build_drive_sprocket() -> Manifold:
     body = _wheel_body(zb) - cyl("z", (0, 0, 0), P.RIM_IN_R, zb + P.DRIVE_WEB_T, zb + w + 1, SEG)
     m = union_all([boss, web, body])
     cuts = [cyl("z", (0, 0, 0), P.HORN_SCREW_POCKET_D / 2, -1, P.HORN_SCREW_POCKET_DEPTH, SEG)]
-    r = P.HORN_HOLE_PCD / 2
-    for k in range(4):
-        a = math.radians(45 + 90 * k)
-        cuts.append(cyl("z", (r * math.cos(a), r * math.sin(a), 0), 2.9 / 2, -1, zb + P.DRIVE_WEB_T + 1, 32))
+    for x, y in sprocket_screw_xy():
+        cuts.append(cyl("z", (x, y, 0), P.SPROCKET_SCREW_D / 2, -1, zb + P.DRIVE_WEB_T + 1, 32))
+        cuts.append(cyl("z", (x, y, 0), P.SPROCKET_CBORE_D / 2, P.SPROCKET_CLAMP_T, zb + P.DRIVE_WEB_T + 1, 48))
     return subtract_all(m, cuts)
+
+
+def sprocket_screw_xy() -> list[tuple[float, float]]:
+    """驅動鏈輪鎖舵盤的 4 個孔（區域座標；鏈輪是圓的，裝的時候轉到對準舵盤孔就好）。"""
+    r = P.HORN_HOLE_PCD / 2
+    return [(r * math.cos(math.radians(45 + 90 * k)), r * math.sin(math.radians(45 + 90 * k))) for k in range(4)]
 
 
 def idler_bearing_z() -> tuple[float, float]:
@@ -185,7 +194,31 @@ def cap_bosses() -> list[tuple[float, float]]:
 
 def ledge_inserts() -> list[tuple[float, float]]:
     y = (P.LEDGE_Y0 + pod_box()[2]) / 2
-    return [(P.REAR_BEAM_X0 + 6, y), (P.REAR_BEAM_X1 - 6, y)]
+    return [(P.REAR_BEAM_X0 + 5, y), (P.REAR_BEAM_X1 - 5, y)]
+
+
+def servo_bottom_y() -> float:
+    """舵機底面平面（接頭插座所在）的 y（左邊）。"""
+    return P.SERVO_TOP_Y - P.SERVO_BOTTOM_FLAT
+
+
+def plug_keepout() -> tuple[float, float, float, float, float, float]:
+    """插頭與線需要的空間（左邊）：從舵機底面往內 SERVO_PLUG_DEPTH。"""
+    yb = servo_bottom_y()
+    return (
+        P.X_DRIVE + P.SERVO_PLUG_X[0],
+        P.X_DRIVE + P.SERVO_PLUG_X[1],
+        yb - P.SERVO_PLUG_DEPTH,
+        yb,
+        P.WHEEL_Z - P.SERVO_PLUG_HALF_H,
+        P.WHEEL_Z + P.SERVO_PLUG_HALF_H,
+    )
+
+
+def plug_slot(y_lo: float, y_hi: float) -> Manifold:
+    """接頭槽（左邊）：插頭的範圍再寬 0.5 mm，從插頭下緣一路開到頂（插好線的舵機從上面放進去）。"""
+    x0, x1, _, _, z0, _ = plug_keepout()
+    return box(x0 - 0.5, x1 + 0.5, y_lo, y_hi, z0 - 0.5, 200.0)
 
 
 def build_pod_left() -> Manifold:
@@ -203,6 +236,8 @@ def build_pod_left() -> Manifold:
         cyl("y", (P.X_DRIVE, 0, P.WHEEL_Z), P.POD_FACE_HOLE_D / 2, sy1, y1 + 1, SEG),
         # 前端牆開口（線從這裡出來）
         box(x1 - P.POD_WALL - 1, x1 + 1, sy0 + 5, sy1 - 5, sz0 + 2, z1 + 1),
+        # 接頭槽：內牆與擱板（插座在舵機底面，插頭往內伸）
+        plug_slot(P.LEDGE_Y0 - 1, sy0),
     ]
     for bx, by in cap_bosses():
         cuts.append(cyl("z", (bx, by, 0), P.INSERT_D / 2, z1 - P.INSERT_DEPTH, z1 + 1, 32))
@@ -255,6 +290,9 @@ def build_chassis() -> Manifold:
         )
         for ix, iy in ledge_inserts():
             cuts.append(cyl("z", (ix, s * iy, 0), P.M3_CLEAR / 2, z0 - 1, z1 + 1, 32))
+        # 後梁兩端讓出接頭槽
+        y_lo = plug_keepout()[2] - 0.5
+        cuts.append(plug_slot(y_lo, yb + 1) if s > 0 else plug_slot(y_lo, yb + 1).mirror([0, 1, 0]))
     for sx, sy in saddle_screws():
         cuts.append(cyl("z", (sx, sy, 0), P.M3_CLEAR / 2, z0 - 1, z1 + 1, 32))
         cuts.append(cyl("z", (sx, sy, 0), P.M3_HEAD_D / 2, z0 - 1, z0 + 3, 32))
@@ -283,11 +321,8 @@ def build_saddle(legless: bool = False) -> Manifold:
         for fx, fy in hip_foot_holes():
             for s in (1, -1):
                 cuts.append(cyl("z", (fx, s * fy, 0), P.INSERT_D / 2, P.WING_Z1 - P.INSERT_DEPTH, P.WING_Z1 + 1, 32))
-    # 中間挖空減重，留 4 mm 牆、底 8 mm、頂至少 6 mm
-    w = P.SADDLE_HALF_W - 4
-    cuts.append(box(P.SADDLE_X0 + 4, P.SADDLE_X1 - 4, -w, w, z0 + 8, float(T.min()) - 6))
-    # 側面開窗（減重；不碰頂面）
-    cuts.append(box(P.SADDLE_X0 + 20, P.SADDLE_X1 - 20, -P.SADDLE_HALF_W - 1, P.SADDLE_HALF_W + 1, z0 + 20, float(T.min()) - 22))
+    # v0 在中間挖空、側面開窗減重，但挖空的頂是 56 mm 寬的封閉平面、側窗頂是 105 mm 的橋，印不出來。
+    # 2026-12-11 拿掉：外形實心，減重交給切片軟體的填充（重量估計本來就是「外殼＋15 % 填充」）。
     return subtract_all(m, cuts)
 
 
@@ -414,8 +449,9 @@ def build_all() -> list[Part]:
             build_drive_sprocket(),
             "PETG 或 PLA",
             2,
-            "貼舵盤的那面（凸台）朝下；不用支撐",
+            "外側（中空那面）朝下、凸台朝上；腹板是 Ø30 的橋接，不用支撐（凸台朝下的話外圈整圈懸空，要支撐）",
             place=_both(lambda m: _axis_to_y(m, P.X_DRIVE, P.HORN_FACE_Y, P.WHEEL_Z)),
+            print_flip=True,
         ),
         Part(
             "idler_sprocket",
@@ -436,14 +472,14 @@ def build_all() -> list[Part]:
         Part("servo_pod_left", pod, "PETG 或 PLA", 1, "底面朝下（和裝在車上同方向）", place=lambda m: [m]),
         Part("servo_pod_right", mirror_y(pod), "PETG 或 PLA", 1, "底面朝下（和裝在車上同方向）", place=lambda m: [m]),
         Part("servo_cap", cap, "PETG 或 PLA", 2, "平放；左右共用（右邊轉 180° 使用）", place=lambda m: [m, mirror_y(m)]),
-        Part("chassis", build_chassis(), "PETG 或 PLA", 1, "底面朝下；導輪板直立", place=lambda m: [m]),
-        Part("saddle", build_saddle(), "PLA", 1, "底面朝下；整個頂面貼魔鬼氈", place=lambda m: [m], kit="sit"),
+        Part("chassis", build_chassis(), "PETG 或 PLA", 1, "底面朝下（主體和導輪板一起平貼列印板）；不用支撐", place=lambda m: [m]),
+        Part("saddle", build_saddle(), "PLA", 1, "底面朝下；整個頂面貼魔鬼氈；外形實心，靠填充減重", place=lambda m: [m], kit="sit"),
         Part(
             "saddle_legless",
             build_saddle(legless=True),
             "PETG 或 PLA",
             1,
-            "底面朝下（翼板貼床）；頂面貼魔鬼氈或泡棉膠帶",
+            "底面朝下（翼板貼床）；外形實心，靠填充減重；頂面貼魔鬼氈或泡棉膠帶",
             place=lambda m: [m],
             kit="legless",
         ),
