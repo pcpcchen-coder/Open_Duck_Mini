@@ -306,7 +306,9 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
 - `duckd-ctl walk-start [--suspended]`：要 `--legs`、頭與腿都已接手、站姿（架高時帶 `--suspended`）、沒有緊急停止或跌倒、Pi 沒有欠壓或降頻（`vcgencmd get_throttled`）。頭先回正，再放開匯流排（扭力保持），啟動步態 host（`duckd/gait_host_main.py`，runtime-venv），以暫停狀態開始。
 - `walk-resume`／`walk-cmd --vx … --duration …`／`walk-pause`：轉給步態 host。夾限、加速度限制、ttl、跌倒、緊急停止都在步態 host 的仲裁器。
 - `walk-stop`：步態 host 停穩、結束主迴圈（上游不關扭力）→ duckd 收回匯流排並重新接手頭與腿（先寫目前位置，不跳），站著不動。
-- 步態 host 當掉、0.5 s 沒回報（先 SIGTERM，1 s 後 SIGKILL）、啟動逾時：同樣收回並重新接手；最後一次回報是跌倒就標記 `fallen`。收回失敗（序列埠沒空出來、接手失敗）會停在 `failed`，並照實說扭力可能還開著。
+- 步態 host 當掉、0.5 s 沒回報（先 SIGTERM，1 s 後 SIGKILL）、啟動逾時：同樣收回並重新接手；最後一次回報是跌倒就標記 `fallen`。
+- **收回時確認跌倒（步態 host 回報 `fallen`，45° 持續 0.2 s）就不重新接手腿，改關掉 10 顆腿的扭力並回讀確認**（2026-12-11：倒地後收回又讓腿出力，躺著時腿一直撐）；頭照舊接手。結果寫在 `walk-status` 的 `result.legs_relaxed` 與 `reasons`，關不掉照實寫。卡住、不知道倒沒倒（`fallen: null`）時照舊接手腿，因為可能還站著。驗證：`tests/test_walk_session.py`、`tests/test_posture.py`（MockBody／模擬匯流排，未實機驗證）。
+- 注意：`duckd-ctl release` 只放鬆頭，**腿的扭力不關**（站著時關掉會倒）；`posture.legs_engaged: false` 只代表 duckd 不再送腿部目標。收回失敗（序列埠沒空出來、接手失敗）會停在 `failed`，並照實說扭力可能還開著。
 - 跌倒偵測：[`duckd/fall.py`](duckd/fall.py)（哪些判斷依賴陀螺儀正負號寫在檔案開頭）。
 - 指令來源（ADR-0022 §2.4、§2.7；使用者 2026-12-04 決定用操作頁按鈕）：操作頁按住時每 0.1 s 送本機的 `{"cmd":"walk-hold","vx","vy","yaw"}`（每筆只管 0.3 s），放開送 `{"cmd":"walk-release"}`。來源優先順序：手動（`operator_page`、`local_cli`）> 任務 `mission`（規劃中）> Nous 的 `walk`（規劃中）；停止一律接受，本機安全永遠最優先。
 - 步態 host 的速度上限：前進 ±0.15、側移 0、轉向 ±0.6（C 線 2026-12-04 模擬）；相對站好時的傾角 > 15° 持續 0.2 s 自己停下；腿部目標偏離站姿 > 0.3 rad 緊急停止；足底開關 50 Hz 去彈跳計數（`gait.touchdowns`、`gait.both_off_max_s`）。

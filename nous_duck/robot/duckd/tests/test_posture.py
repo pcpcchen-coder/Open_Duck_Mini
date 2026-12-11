@@ -291,6 +291,36 @@ def test_real_backend_release_keeps_leg_torque(tmp_path):
     assert not body.legs_engaged
 
 
+def test_real_backend_relax_legs_turns_off_leg_torque_and_confirms(tmp_path):
+    """倒地後收回用（2026-12-11）：10 顆腿關扭力並回讀確認；頭不受影響。"""
+    body, bus, _ = make_real(tmp_path, legs=True, legs_torque=True)
+    body.engage()
+    body.engage_legs()
+    head_before = {i: bus.torque[i] for i in HEAD_IDS}
+    out = body.relax_legs()
+    assert out["torque_off_confirmed"] is True and out["error"] == ""
+    assert not any(bus.torque[i] for i in LEG_SERVO_IDS)
+    assert {i: bus.torque[i] for i in HEAD_IDS} == head_before
+    assert not body.legs_engaged and not body.read(0.0).legs_torque
+
+
+def test_real_backend_relax_legs_reports_failed_readback(tmp_path):
+    body, bus, _ = make_real(tmp_path, legs=True, legs_torque=True)
+    body.engage()
+    body.engage_legs()
+    real_set = bus.set_torque
+    bus.set_torque = lambda ids_, on: None if not on else real_set(ids_, on)  # 關扭力沒生效
+    out = body.relax_legs()
+    assert out["torque_off_confirmed"] is False and "還開著" in out["error"]
+
+
+def test_real_backend_relax_legs_requires_legs_mode(tmp_path):
+    body, _, _ = make_real(tmp_path, legs=False)
+    body.engage()
+    with pytest.raises(EngageError):
+        body.relax_legs()
+
+
 def test_real_backend_without_legs_still_blocks_leg_ids(tmp_path):
     body, bus, writes = make_real(tmp_path, legs=False)
     body.engage()
