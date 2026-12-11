@@ -251,6 +251,9 @@ class WalkSession:
     # ---------------------------------------------------------- 內部
     def _preconditions(self, suspended: bool) -> str | None:
         c, a, r = self.core, self.core.arbiter, self.core.reading
+        legless = c.body_profile.legs_unavailable_reason() if hasattr(c, "body_profile") else None
+        if legless:
+            return legless
         if c.posture is None:
             return "duckd 沒有用 --legs 啟動：走路要 duckd 管腿"
         if c.bus_lent is not None:

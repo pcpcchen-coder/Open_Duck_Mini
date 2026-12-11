@@ -55,6 +55,8 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
                 "wake": dict(getattr(core, "wake_stats", {})),
                 "voice_relay": core.voice.stats() if getattr(core, "voice", None) else None,
                 "posture": core.posture_status() if hasattr(core, "posture_status") else None,
+                "body_profile": {**core.body_profile.snapshot(), **dict(getattr(core, "body_profile_notes", {})),
+                                 "hips_locked": getattr(core.body, "locked_report", None)} if hasattr(core, "body_profile") else None,
                 "auto_engage": dict(getattr(core, "auto_engage", {})),
                 "commands_by_action": dict(getattr(core, "commands_by_action", {})),
                 "presence_log": list(getattr(core, "presence_log", []))[-10:],
@@ -173,7 +175,10 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
         if cmd in ("walk-start", "walk-cmd", "walk-resume", "walk-pause", "walk-stop", "walk-status", "walk-hold", "walk-release", "walk-recover"):
             w = getattr(core, "walk", None)
             if w is None:
-                if getattr(core, "posture", None) is None:
+                legless = core.body_profile.legs_unavailable_reason() if hasattr(core, "body_profile") else None
+                if legless:
+                    why = legless
+                elif getattr(core, "posture", None) is None:
                     why = "這個 duckd 沒有用 --legs 啟動：走路交接要 duckd 管腿（ADR-0022）"
                 elif getattr(core.body, "mock", False):
                     why = "這個 duckd 用的是模擬身體（--body mock）：模擬身體不支援走路交接（沒有步態 host 可以接手）"

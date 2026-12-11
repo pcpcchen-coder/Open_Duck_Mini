@@ -299,6 +299,18 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
   socket 請求 `{"cmd":"try_move","id":"look_up"}` 或 `{"cmd":"try_move","move":{…}}`，立刻回 `{"ok":true,"play_id",…,"clamp_detail",…}`；失敗回 `code`：`not_found`／`invalid`（`errors`）／`disabled`／`busy`／`blocked`／`engage_failed`／`unavailable`（沒有對應表）。`{"cmd":"try_move_stop"}` 停在目前位置。
   頭沒出力時短暫接手，播完或中止後放開（回到接手位置，扭力保持）。不需要 Nous 的租約。試播不送 `gesture_done` 給 Nous。
 
+## 拆腿版（履帶）機體設定（`body_profile=legless`，2026-12-11）
+
+拆腿版的硬體見 [`hardware/tracks/README.md`](../../hardware/tracks/README.md) §14：每邊拆掉髖 pitch、膝、踝（ID 12～14、22～24），留下的髖 yaw、髖 roll（ID 10、11、20、21）鎖在骨盆架上，必須關扭力。duckd、舵機控制台、步態 host 讀**同一份**設定（[`servo_console/body_profile.py`](../servo_console/servo_console/body_profile.py)）：
+
+- 設定方式：在 Pi 上寫 `~/duck/body_profile.json`，內容 `{"body": "legless"}`，再重啟 duckd 與 duck-console（重啟前頭會放到休息姿勢）。**沒有這個檔案就是雙足**（現在的行為）。改回雙足：刪掉檔案或寫 `{"body": "biped"}`。命令列 `--body-profile legless|biped` 會蓋過檔案（開發用）。檔案壞掉或值不認得：程式拒絕啟動，不猜。
+- duckd：只碰頭頸 4 顆；ID 10、11、20、21 只能讀、只能關扭力（白名單包裝 `HeadOnlyBus` 擋掉寫目標與開扭力），接手頭時檢查一次，開著就關掉並讀回，結果在 `duckd-ctl status` 的 `body_profile.hips_locked`；讀不到（例如沒接）只回報，不擋頭。ID 12～14、22～24 從頭到尾不碰。
+- `--legs`（`DUCKD_TEST_ARGS`）在拆腿版不生效，`status` 的 `body_profile.legs_flag_ignored` 會是 `true`。
+- `walk-start`、`engage-legs`、`posture` 一律拒絕並回報「拆腿版…」的原因；給 Nous 的能力 `walk` 是 `unsupported`（`legless body profile: biped gait removed; track drive not integrated yet`）。履帶驅動後端另外做。
+- 步態 host（`gait_host_main.py`）自己也讀設定檔：拆腿版或檔案壞掉就不啟動。
+- 頭部功能（對話、表情、轉頭、休息姿勢）照舊。
+- 驗證層級：**單元測試＋模擬匯流排**（`tests/test_body_profile.py`、`servo_console/tests/test_body_profile.py`），沒有在拆腿的實機上跑過。
+
 ## 走路時的匯流排交接（ADR-0022，草案）
 
 設計：[ADR-0022](../../docs/adr/ADR-0022-walk-bus-handoff.md)；流程：[走路測試流程](../../docs/walk-test-plan.md)。驗證層級：**單元測試（假程序、假通道、MockBody）**，沒有連過真的舵機。

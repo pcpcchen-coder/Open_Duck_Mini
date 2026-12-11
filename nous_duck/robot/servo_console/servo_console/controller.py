@@ -122,8 +122,11 @@ class Controller:
         clock: Callable[[], float] = time.monotonic,
         port_users: Callable[[], list[tuple[int, str]]] = lambda: [],
         mock: bool = False,
+        torque_locked: frozenset[str] = frozenset(),
     ):
         self.joints: dict[str, Joint] = {j.name: Joint(j) for j in joints}
+        #: 拆腿版（body_profile.py）：這些關節一律關扭力——不能開扭力；連線時發現開著就關掉並讀回
+        self.torque_locked: frozenset[str] = frozenset(n for n in torque_locked if n in self.joints)
         self.ids = [j.servo_id for j in joints]
         self.name_of = {j.servo_id: j.name for j in joints}
         self.bus_factory = bus_factory
@@ -290,7 +293,32 @@ class Controller:
             self.last_status = self.clock()
             self.last_tick = None
             on = sum(1 for j in self.joints.values() if j.torque)
-            self.log("info", f"已連線：14 顆都回應，{on} 顆出力中" + ("（模擬匯流排）" if self.mock else ""))
+            self.log("info", f"已連線：{len(self.ids)} 顆都回應，{on} 顆出力中" + ("（模擬匯流排）" if self.mock else ""))
+            if self.torque_locked:
+                self._enforce_torque_locked()
+
+    def _enforce_torque_locked(self) -> None:
+        """拆腿版：鎖定的關節如果開著扭力就關掉，再讀回確認。讀回還是開著就發停止等級的警報。"""
+        on = [n for n in sorted(self.torque_locked) if self.joints[n].torque]
+        if not on:
+            return
+        ids = [self.joints[n].info.servo_id for n in on]
+        try:
+            self.bus.set_torque(ids, False)
+            back = self.bus.read_status(ids)["torque"]
+        except BusError as exc:
+            self._set_alarm("torque_locked", "stop", f"拆腿版鎖定關扭力的 ID {ids} 關不掉（{exc}），請直接關舵機電源")
+            self.log("error", f"拆腿版：ID {ids} 開著扭力，關扭力失敗：{exc}")
+            return
+        still = [i for i, t in zip(ids, back) if t]
+        for n, t in zip(on, back):
+            self.joints[n].torque = bool(t)
+            self.joints[n].target = self.joints[n].cmd = self.joints[n].actual
+        if still:
+            self._set_alarm("torque_locked", "stop", f"拆腿版鎖定關扭力的 ID {still} 讀回還是出力中，請直接關舵機電源")
+            self.log("error", f"拆腿版：ID {still} 關扭力後讀回還是出力中")
+        else:
+            self.log("warn", f"拆腿版：ID {ids} 原本開著扭力，已關掉（讀回確認）")
 
     def release(self) -> None:
         with self.lock:
@@ -347,6 +375,13 @@ class Controller:
             self._require_connected()
             if on:
                 self._require_no_estop()
+                locked = [n for n in names if n in self.torque_locked]
+                if locked:
+                    ids_locked = sorted(self._joint(n).info.servo_id for n in locked)
+                    names = [n for n in names if n not in self.torque_locked]
+                    if not names:
+                        raise CommandError(f"拆腿版：ID {ids_locked} 鎖定關扭力，不能出力")
+                    self.log("warn", f"拆腿版：ID {ids_locked} 鎖定關扭力，略過")
             joints = [self._joint(n) for n in names]
             ids = [j.info.servo_id for j in joints]
             try:
@@ -507,6 +542,8 @@ class Controller:
         if volts:
             self.bus_volt_hist.append(statistics.median(volts))
         self._check_limits()
+        if self.torque_locked and self.bus is not None:  # 定期讀值也檢查：不管是誰開的，拆腿版的髖部都關回去
+            self._enforce_torque_locked()
 
     def bus_voltage(self) -> float | None:
         """最近一次的電源電壓（各顆的中位數）。"""
@@ -687,6 +724,7 @@ class Controller:
                 "kp_choices": list(KP_CHOICES),
                 "offsets_dirty": any(abs(self.offsets[n] - self.offsets_saved.get(n, 0.0)) > 1e-6 for n in self.offsets),
                 "config_path": str(self.config_path),
+                "torque_locked": sorted(self.torque_locked),
                 "joints": joints,
                 "poses": self.poses(),
                 "limits": {
