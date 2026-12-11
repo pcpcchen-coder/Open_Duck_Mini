@@ -20,9 +20,19 @@ FAKE_SCRIPT = textwrap.dedent(
             raise RuntimeError("沒有手把")  # 真的上游在這裡會去開 pygame joystick
 
     class _Imu:
-        last_imu_data = {"gyro": [0, 0, 0], "accelero": [0.0, 0.0, 9.81]}
+        """模仿上游：讀值放在佇列（這裡是 pending），get_data() 取出來變成 last_imu_data。"""
+        def __init__(self):
+            self.last_imu_data = {"gyro": [0, 0, 0], "accelero": [0.0, 0.0, 9.81]}
+            self.pending = None
+            self.calls = 0
+            self.rl = None
         def get_data(self):
-            raise AssertionError("仲裁器不可以呼叫 get_data()")
+            if not self.rl.paused:
+                raise AssertionError("策略在跑時仲裁器不可以呼叫 get_data()（會搶走策略的讀值）")
+            self.calls += 1
+            if self.pending is not None:
+                self.last_imu_data, self.pending = self.pending, None
+            return self.last_imu_data
 
     class _Feet:
         def get(self):
@@ -32,6 +42,7 @@ FAKE_SCRIPT = textwrap.dedent(
         def __init__(self):
             self.paused = False
             self.imu = _Imu()
+            self.imu.rl = self
             self.feet_contacts = _Feet()
             self.xbox_controller = XBoxController(20)
             self.sent = []
@@ -144,6 +155,32 @@ def test_fall_pauses_immediately(script):
         arb.heartbeat(clock.t)
         rl.run(1)
     assert arb.fallen and rl.paused is True
+
+
+def test_fall_while_paused_is_detected_from_fresh_imu(script):
+    """2026-12-11 實機：停下後暫停站著慢慢倒下；暫停時上游不取 IMU，舊版一直看暫停前的讀值。"""
+    arb, source, rl, clock = make(script)
+    arb.heartbeat(clock.t)
+    rl.run(5)  # 一開始就是暫停（沒有 resume）
+    assert rl.paused is True and not arb.fallen
+    rl.imu.pending = {"gyro": [0, 0, 0], "accelero": [9.0, 0.0, 3.0]}  # 佇列裡的新讀值：傾斜約 72°
+    for _ in range(15):
+        arb.heartbeat(clock.t)
+        rl.run(1)
+    assert rl.imu.calls > 0 and arb.fallen
+
+
+def test_running_policy_never_has_imu_taken(script):
+    arb, source, rl, clock = make(script)
+    arb.heartbeat(clock.t)
+    arb.resume(clock.t)
+    arb.request_walk({"vx": 0.1, "duration_s": 3.0}, 60000, clock.t)
+    rl.run(1)  # 第一圈還在暫停的旗標下（上一圈沒有輸出）
+    calls = rl.imu.calls
+    for _ in range(30):
+        arb.heartbeat(clock.t)
+        rl.run(1)
+    assert rl.paused is False and rl.imu.calls == calls  # 走路中一次都沒代取（get_data 會丟 AssertionError）
 
 
 def test_tilt_from_accel():
