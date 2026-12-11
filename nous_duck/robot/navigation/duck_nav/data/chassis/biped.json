@@ -1,0 +1,21 @@
+{
+ "name": "biped",
+ "kind": "biped",
+ "simulated": true,
+ "gait_table": "gait_response.sim.json",
+ "commands": {"fwd": 0.15, "back": -0.15, "turn": 1.0, "turn_fine": 0.6},
+ "tau_s": 0.45,
+ "nav": {},
+ "planner": {},
+ "localizer": {},
+ "assumptions": {
+  "gait_table_source": "MuJoCo 模擬（sim/walk_sim/measure.py），不是實機量測；實機能走之後要重量",
+  "stepping_meaning": "腳有沒有交替離地（足底開關）",
+  "dock_lateral_trim_note": "雙足步態的系統側滑要靠 dock_lateral_trim_m 補；模擬值在 data/dock_trim.sim.json（−29 mm），實機要自己量，由呼叫端用 nav_config(dock_lateral_trim_m=...) 給"
+ },
+ "source": "現況：和不給設定檔時一樣（NavConfig() 預設值＋GaitModel.load() 的 gait_response.sim.json 與類別常數）",
+ "notes": [
+  "雙足線 2026-12-11 起暫停；這份只是把原本的預設寫成檔案，數值不動",
+  "tests/test_chassis.py 會檢查這份和預設完全一樣"
+ ]
+}

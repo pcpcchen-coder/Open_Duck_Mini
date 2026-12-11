@@ -100,5 +100,5 @@ def load_params(path: Path = PARTS_JSON) -> TrackParams:
         contact_face_x=dock["contact_face_x_mm"] / 1000,
         arm_side_gap_m=dock["side_gap_to_arms_mm"] / 1000,
         decel_to_tip_forward=stab["decel_to_tip_forward_m_s2"],
-        mass_note="拆腿版估計（parts.json legless：鴨子 = 實秤 2.56 kg 減模型裡拆掉的腿）；有腿實秤 2.715 kg 是另一個狀態，拆腿後沒秤",
+        mass_note="拆腿版估計（parts.json legless.stability_estimate；其他重量情況見 legless.mass_scenarios）。拆腿後還沒秤",
     )

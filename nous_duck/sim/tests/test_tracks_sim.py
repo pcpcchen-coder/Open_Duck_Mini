@@ -137,3 +137,41 @@ def test_round_trip_tracks_dock_living_room():
     assert loop.body.max_body_decel <= load_params().decel + 1e-6
     # 整趟沒有送出 vy
     assert loop.body.cmd[1] == 0.0
+
+
+# ---------------------------------------------------------------- 底盤設定檔（2026-12-12）
+
+def test_committed_tracks_profile_matches_generator():
+    from tracks_sim.profile import PROFILE_PATH, TABLE_PATH, build_profile, build_table, dump
+
+    assert PROFILE_PATH.read_text(encoding="utf-8") == dump(build_profile()), "重跑 python -m tracks_sim.profile"
+    assert TABLE_PATH.read_text(encoding="utf-8") == dump(build_table()), "重跑 python -m tracks_sim.profile"
+
+
+def _trip(variant, seed=301, place="living_room", **kw):
+    from tracks_sim.study import run_trip
+
+    return run_trip((variant, 0.8, seed, place, kw))
+
+
+def _strip(t):
+    return {k: v for k, v in t.items() if k != "variant"}
+
+
+def test_chassis_biped_reproduces_biped_nav():
+    assert _strip(_trip("chassis_biped")) == _strip(_trip("biped_nav"))
+
+
+@pytest.mark.parametrize("seed", [300, 301, 305])
+def test_chassis_tracks_reproduces_tracks_dock(seed):
+    """設定檔 = tracks_dock 的設定（反應表四捨五入到 1e-6，閉迴路仍逐步一致）。"""
+    a = _trip("chassis_tracks", seed=seed)
+    assert _strip(a) == _strip(_trip("tracks_dock", seed=seed))
+
+
+def test_no_arms_map_drops_only_the_arms():
+    with_arms, without = synthetic_home(True), synthetic_home(False)
+    ids = {s.id for s in with_arms.structures} - {s.id for s in without.structures}
+    assert ids == {"dock_arm_left", "dock_arm_right"}
+    t = _trip("chassis_tracks", dock_arms=False)
+    assert t["ok"] and t["return_home"]["arm_entries"] == []
