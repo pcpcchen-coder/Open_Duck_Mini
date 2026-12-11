@@ -946,7 +946,7 @@ class Duckd:
             if self.posture is not None:
                 self.posture_stop(now, "release")
             if self.tracks is not None:
-                self.tracks.stop(now, f"release: {why}")  # 放開匯流排前 HeadBody 還會再寫 0、關扭力
+                self.tracks.stop(now, f"release: {why}")  # 頭回位期間履帶照減速斜坡停下（通常 0.2 s 內停穩、關扭力）
             if not self.reading.engaged and not getattr(self.body, "engaged", False):
                 return False
             if self.parked and not relax:
@@ -976,11 +976,18 @@ class Duckd:
                     self.arbiter.local_head_goal(self._release_target)
             return True
 
+    def halt_tracks(self, why: str) -> None:
+        """放開匯流排之前：履帶還沒停穩就直接寫 0、關扭力（TrackDrive.halt_now），狀態回 off，
+        之後的控制迴圈不會再去要匯流排、也不會記一筆「匯流排不在 duckd 手上」的誤導 fault。"""
+        if self.tracks is not None:
+            self.tracks.halt_now(why)
+
     def _finish_release(self, now: float) -> None:
         self._releasing_until = None
         relax, self._release_relax = self._release_relax, False
         try:
             if relax or self.arbiter.estop_reason:
+                self.halt_tracks("release bus")
                 self.body.release(relax=True)
                 lr = getattr(self.body, "last_release", None) or {}
                 self.last_relax = {"at": round(now, 2), "reached_rest": self._release_reached if relax else None,

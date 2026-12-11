@@ -213,3 +213,19 @@ def test_hips_rechecked_periodically_while_engaged(tmp_path):
     bus.torque[10] = True  # 有人（或干擾）把髖部打開了
     body.read(100.0)
     assert not bus.torque[10] and body.locked_report["turned_off"] == [10]
+
+
+def test_rest_while_driving_leaves_no_misleading_fault(tmp_path):
+    t, bus, body = rig(tmp_path)
+    h = make_harness(body=body, engage=False)
+    h.core.body_profile = load_body_profile(override="legless")
+    h.core.tracks = t
+    assert handle(h.core, None, {"cmd": "drive-start"}, now=h.t)["ok"]
+    handle(h.core, None, {"cmd": "drive-cmd", "vx": 0.1, "duration": 3.0}, now=h.t)
+    h.run(0.5)
+    h.core.halt_tracks("release bus")  # _finish_release／停止服務在 body.release 之前呼叫
+    assert t.state == "off"
+    body.release(relax=True)
+    t.step(h.t + 1.0)  # 之後的控制迴圈不再要匯流排
+    assert t.state == "off" and not any(bus.torque[i] for i in DRIVE_IDS)
+    assert not any("匯流排不在" in f for f in t.fault)

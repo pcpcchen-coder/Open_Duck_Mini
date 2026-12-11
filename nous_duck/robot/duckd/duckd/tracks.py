@@ -27,8 +27,10 @@
 還沒有、要先說清楚的：
 
 - **沒有翻倒（傾角）保護**：BNO055 目前只有雙足的步態 host 在讀。拆腿版要接 IMU 到 duckd 才有。
-- **duckd 當掉時沒有軟體能讓輪子停**：STS3215 輪模式會一直照最後的速度轉（有沒有通訊逾時保護沒查到）。
-  台架與第一次上車都要有人在旁邊、手邊能切舵機電源。
+- **控制端消失時輪子不會停**：STS3215 輪模式會一直照最後的速度轉；查 Feetech 公開資料沒有通訊逾時保護。
+  Pi 斷電或當機但舵機電源還在（12-11 就發生過）時軟體完全救不到。Pi 5 V 供電問題解決前履帶不落地跑；
+  要有能切舵機電源的實體開關。軟體緩解（systemd ExecStopPost／WatchdogSec、改用模式 3 步進短指令）
+  的評估寫在 duckd/README.md「履帶驅動」，都還沒做。
 - 給 Nous 的 `walk` 還是 unsupported：只有本機 `duckd-ctl drive-*` 能開車，台架驗證過再開放。
 - 速度單位、方向位元、左右安裝正負號都沿用 duck_tracks 的假設，**沒有在實機核對**（台架 `calibrate` 核對）。
 - pypot 的 `get_mode`／`get_present_position_raw`／`get_present_speed`／`set_goal_speed` 沒有在實機上跑過。
