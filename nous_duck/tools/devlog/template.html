@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nous Duck 開發日誌</title>
+<meta name="claude:search" content="Open Duck Mini v2 機器鴨的開發日誌：從 git 歷史自動產生的互動時間軸，每天合併了哪些 PR、改了哪些模組，連到驗證紀錄、決策紀錄（ADR）與每日觀察。另有給學生照順序重建這隻鴨子的步驟路徑。黃色頁首上有一條依日期排列、按模組上色的方塊圖，像工作坊的施工日誌。">
+<style>
+/* VOICE  everyday learning log, kept as carefully as a workshop logbook
+   IDEA   the build logbook pinned above a maker's bench: one strip per day, one block per merged change
+   PICTURE a true-time-scale strip of days, each merged PR a block coloured by module, milestone pins above
+   COLOUR duck yellow band, ink brown-black, beak orange accent; module colours for blocks
+   TYPE   system CJK sans, heavy display weight; tabular numerals for figures
+   LAYOUT band with title + figures, full-width strip below; tabs; one reading column of up to 1240px */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#14120e);--ink:light-dark(#1b1712,#f3ecdc);--mute:light-dark(#6b6355,#b3a88f);--band:light-dark(#ffcd2e,#2a2412);--bandink:light-dark(#1b1712,#ffd84d);--line:light-dark(#e6dfcf,#3a3427);--panel:light-dark(#fbf7ec,#1d1a14);--acc:light-dark(#d9480f,#ff8a4c);
+--m-viewer:#3b6fd8;--m-eyes:#0e8f9b;--m-sense:#8c52d6;--m-settings:#d6407f;--m-nav:#2f9e44;--m-nous:#24457f;--m-hardware:#e8590c;--m-body:#7a4b1c;--m-tools:#5c6068;--m-docs:#8e8467}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:64px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;overflow-x:clip}
+a{color:inherit;text-decoration-color:var(--acc);text-underline-offset:3px}
+a:hover{color:var(--acc)}
+.wrap{max-width:1240px;margin:0 auto}
+.band{background:var(--band);color:var(--bandink);padding:clamp(24px,4vw,48px) max(4vw,16px) 20px}
+h1{font-size:clamp(32px,5vw,48px);line-height:1.05;letter-spacing:-.02em;margin:0 0 8px;font-weight:800;text-wrap:balance}
+.lede{margin:0 0 18px;max-width:62ch}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(8.5em,1fr));gap:4px 20px;margin:0 0 18px}
+.figs b{display:block;font-size:clamp(26px,3.4vw,36px);line-height:1.1;font-variant-numeric:tabular-nums;font-weight:800}
+.figs span{font-size:14px}
+.strip{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:2px;align-items:end;height:230px;border-bottom:2px solid var(--bandink);padding-top:22px;position:relative}
+.day{display:flex;flex-direction:column-reverse;gap:1px;height:100%;cursor:pointer;position:relative;border-radius:2px;padding:0;border:0;background:none;color:inherit}
+.day:hover,.day:focus-visible{background:color-mix(in srgb,var(--bandink) 10%,transparent);outline:none}
+.day.sel{background:color-mix(in srgb,var(--bandink) 16%,transparent)}
+.blk{height:var(--h);border-radius:2px;flex:none}
+.pin{position:absolute;top:-20px;left:50%;width:12px;height:12px;margin-left:-6px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:var(--acc);border:2px solid var(--band)}
+.axis{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:2px;font-size:13px;height:20px}
+.axis span{white-space:nowrap;overflow:visible}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;margin:12px 0 4px;font-size:14px}
+.legend button{display:inline-flex;align-items:center;gap:6px;border:0;background:none;color:inherit;font:inherit;padding:4px 2px;cursor:pointer;min-height:32px}
+.legend button[aria-pressed=false]{opacity:.45}
+.sw{width:12px;height:12px;border-radius:3px;display:inline-block;flex:none}
+.miles{display:flex;gap:8px;overflow-x:auto;padding:10px 0 4px;scroll-snap-type:x proximity}
+.miles button{flex:none;scroll-snap-align:start;border:1.5px solid var(--bandink);border-radius:20px;background:none;color:inherit;font:inherit;font-size:14px;padding:6px 12px;cursor:pointer;min-height:36px}
+.miles button b{font-variant-numeric:tabular-nums;margin-right:6px}
+nav{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;flex-wrap:wrap;gap:4px;padding:0 max(4vw,16px);align-items:center}
+nav a{padding:14px 12px;text-decoration:none;font-weight:600;border-bottom:3px solid transparent;white-space:nowrap}
+nav a[aria-current=page]{border-color:var(--acc);color:var(--acc)}
+nav .sp{flex:1}
+nav label{font-size:14px;color:var(--mute);display:flex;gap:6px;align-items:center}
+select,input{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1.5px solid var(--line);border-radius:8px;padding:8px 10px;min-height:44px}
+select:focus,input:focus,button:focus-visible,a:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+main{padding:24px max(4vw,16px) 64px}
+section[hidden]{display:none}
+h2{font-size:28px;line-height:1.15;margin:8px 0 6px;letter-spacing:-.01em}
+h3{font-size:20px;margin:0}
+.note{color:var(--mute);font-size:14px;margin:0 0 16px}
+.filters{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 18px}
+.filters input{flex:1 1 16em}
+.dg{border-top:2px solid var(--ink);padding:14px 0 6px;margin-top:18px}
+.dg header{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;margin-bottom:8px}
+.dg header .ct{color:var(--mute);font-size:14px}
+.tag{display:inline-block;font-size:13px;padding:1px 8px;border-radius:10px;background:var(--panel);border:1px solid var(--line);white-space:nowrap;margin:2px 4px 2px 0}
+.tag.v{border-color:var(--acc);color:var(--acc);white-space:normal}
+.pr{display:grid;grid-template-columns:14px minmax(0,1fr);gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
+.pr .sw{margin-top:7px}
+.pr summary{cursor:pointer;list-style:none}
+.pr summary::-webkit-details-marker{display:none}
+.pr .t{font-weight:600}
+.pr .meta{font-size:14px;color:var(--mute)}
+.pr .num{font-variant-numeric:tabular-nums;color:var(--acc);font-weight:700;margin-right:6px;white-space:nowrap}
+.pr .body{font-size:14px;margin:8px 0 4px;display:grid;grid-template-columns:repeat(auto-fit,minmax(18em,1fr));gap:4px 24px}
+.pr ul{margin:4px 0;padding-left:1.2em}
+.pr code,code{font-size:13px;overflow-wrap:anywhere}
+.pr li{overflow-wrap:anywhere}
+.stage{display:grid;grid-template-columns:4.2em minmax(0,1fr);gap:16px;padding:22px 0;border-top:1px solid var(--line)}
+.stage .n{font-size:15px;color:var(--acc);font-weight:800;line-height:1.3}
+.stage .n b{display:block;font-size:34px;font-variant-numeric:tabular-nums}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(20em,1fr));gap:8px 28px;margin-top:8px}
+.cols h4{font-size:15px;margin:8px 0 4px}
+.cols ul,.cols ol{margin:0;padding-left:1.2em}
+.doc small{display:block;color:var(--mute);font-size:13px}
+.check{background:var(--panel);border-left:4px solid var(--acc);padding:8px 12px;margin-top:10px;font-size:15px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:14px;color:var(--mute);font-weight:600}
+td.d{white-space:nowrap;font-variant-numeric:tabular-nums}
+.lv{display:flex;height:28px;border-radius:6px;overflow:hidden;margin:6px 0 4px}
+.lv div{height:100%}
+.lvk{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:14px;margin-bottom:16px}
+.daily article{border-top:2px solid var(--ink);padding:10px 0 20px;max-width:80ch}
+.daily h2{font-size:24px}
+.daily h3{font-size:18px;margin:16px 0 6px}
+.daily pre{background:var(--panel);padding:10px;border-radius:6px;overflow-x:auto}
+.empty{color:var(--mute);padding:20px 0}
+footer{border-top:1px solid var(--line);padding:20px max(4vw,16px) 40px;font-size:14px;color:var(--mute)}
+@media (prefers-reduced-motion:no-preference){.blk{animation:rise .5s ease-out both}@keyframes rise{from{transform:scaleY(0);transform-origin:bottom}to{transform:none}}}
+@media(max-width:600px){.strip{height:170px}.axis span:not(.k){visibility:hidden}.stage{grid-template-columns:1fr;gap:4px}.stage .n b{display:inline;font-size:22px;margin-right:6px}table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:8px}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:2px 0}.stack td::before{content:attr(data-l);color:var(--mute);flex:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<div class="band"><div class="wrap">
+  <h1>Nous Duck 開發日誌</h1>
+  <p class="lede">這隻 Open Duck Mini v2 從 fork 那天起的每一個合併，依日期排在下面。一格是一個 PR，顏色是它主要改到的模組；點某一天看那天做了什麼。</p>
+  <div class="figs" id="figs"></div>
+  <div class="strip" id="strip" role="list" aria-label="每天合併的 PR"></div>
+  <div class="axis" id="axis" aria-hidden="true"></div>
+  <div class="legend" id="legend"></div>
+  <div class="miles" id="miles" aria-label="里程碑"></div>
+</div></div>
+<nav><div class="wrap">
+  <a href="#timeline">時間軸</a><a href="#rebuild">重建路徑</a><a href="#validation">驗證紀錄</a><a href="#adr">決策紀錄</a><a href="#daily">每日觀察</a>
+  <span class="sp"></span>
+  <label for="linkmode">檔案連結</label><select id="linkmode"><option value="gh">GitHub</option><option value="local">本機 clone</option></select>
+</div></nav>
+<main><div class="wrap">
+<section id="v-timeline">
+  <h2>每天合併了什麼</h2>
+  <p class="note">資料直接從 git 歷史讀出（v2 的合併紀錄）。點一筆展開 PR 內的 commit 與改到的檔案。驗證層級以各驗證紀錄為準，這裡不代表已在實機完成。</p>
+  <div class="filters">
+    <input id="q" type="search" placeholder="搜尋標題、分支、commit、檔案" aria-label="搜尋">
+    <select id="fm" aria-label="模組"><option value="">全部模組</option></select>
+    <select id="ft" aria-label="類型"><option value="">全部類型</option></select>
+    <select id="fd" aria-label="日期"><option value="">全部日期</option></select>
+  </div>
+  <div id="tl"></div>
+</section>
+<section id="v-rebuild" hidden>
+  <h2>學生重建路徑</h2>
+  <p class="note">依相依順序排。每一步列出要讀的文件（含文件自己寫的「狀態」）、驗收方式，以及這一步實際經過的 PR。狀態寫「規劃中」「模擬」「未實機」的，照文件理解，不要當成已完成。</p>
+  <div id="rb"></div>
+</section>
+<section id="v-validation" hidden>
+  <h2>驗證紀錄</h2>
+  <p class="note">每份紀錄自己寫的「驗證層級」。下面的長條依紀錄裡出現的最高層級分類（實機 &gt; 模擬 &gt; 無頭瀏覽器 &gt; 單元測試 &gt; 推算）。</p>
+  <div class="lv" id="lvbar"></div><div class="lvk" id="lvkey"></div>
+  <div class="filters"><input id="vq" type="search" placeholder="搜尋驗證紀錄" aria-label="搜尋驗證紀錄"></div>
+  <div class="scroll"><table class="stack"><thead><tr><th>日期</th><th>紀錄</th><th>驗證層級</th></tr></thead><tbody id="vt"></tbody></table></div>
+</section>
+<section id="v-adr" hidden>
+  <h2>決策紀錄（ADR）</h2>
+  <p class="note">每一個架構或硬體決定為什麼這樣做。狀態照各 ADR 的寫法。</p>
+  <div class="scroll"><table class="stack"><thead><tr><th>編號</th><th>決定</th><th>狀態</th><th>日期</th></tr></thead><tbody id="at"></tbody></table></div>
+</section>
+<section id="v-daily" class="daily" hidden>
+  <h2>每日觀察</h2>
+  <p class="note">每天一篇，記錄前一天合併了什麼、驗證到哪一層、卡在哪裡、下一步。檔案在 nous_duck/docs/devlog/daily/。</p>
+  <div id="dl"></div>
+</section>
+</div></main>
+<footer><div class="wrap" id="foot"></div></footer>
+<script id="devlog-data" type="application/json">/*__DEVLOG_DATA__*/null</script>
+<script>
+{
+const D=JSON.parse(document.getElementById('devlog-data').textContent);
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ML=Object.fromEntries(D.modules.map(m=>[m.key,m.label]));
+const col=k=>`var(--m-${k})`;
+let mode='gh';try{mode=localStorage.getItem('devlog-linkmode')||'gh'}catch(e){}
+const href=p=>mode==='local'?'../../../'+p:D.blob+p;
+const prUrl=n=>`${D.repo}/pull/${n}`;
+const cmUrl=s=>`${D.repo}/commit/${s}`;
+const WD='日一二三四五六';
+const parseDay=s=>{const[y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d)};
+const fmt=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+const E=D.entries;
+const byDay={};for(const e of E)(byDay[e.date]=byDay[e.date]||[]).push(e);
+const valByDay={};for(const v of D.validation)(valByDay[v.date]=valByDay[v.date]||[]).push(v);
+const dailyDates=new Set(D.daily.map(d=>d.date));
+const days=[];{const last=E.length?E[E.length-1].date:D.forkStart;for(let d=parseDay(D.forkStart);fmt(d)<=last;d.setDate(d.getDate()+1))days.push(fmt(d))}
+const prs=E.filter(e=>e.kind==='pr');
+const active=days.filter(d=>byDay[d]);
+const state={q:'',m:'',t:'',d:'',off:new Set()};
+
+$('#figs').innerHTML=[[days.length,'天（'+D.forkStart.slice(5)+' 起）'],[active.length,'天有合併'],[prs.length,'個 PR'],[D.commitCount,'個 commit'],[D.validation.length,'份驗證紀錄'],[D.adrs.length,'份 ADR']].map(([n,l])=>`<div><b>${n}</b><span>${esc(l)}</span></div>`).join('');
+
+const miles=D.rebuild.milestones||[];
+const mileDay={};miles.forEach(m=>{mileDay[m.date]=(mileDay[m.date]||[]).concat(m.title)});
+function drawStrip(){
+  const max=Math.max(1,...days.map(d=>(byDay[d]||[]).length));
+  const strip=$('#strip');const H=strip.clientHeight-24;
+  const h=Math.max(2,Math.min(14,Math.floor((H-max)/max)));
+  strip.innerHTML=days.map(d=>{const es=byDay[d]||[];const title=`${d}（${WD[parseDay(d).getDay()]}）${es.length} 筆`+(mileDay[d]?'｜'+mileDay[d].join('、'):'');
+    return `<button class="day${state.d===d?' sel':''}" role="listitem" data-d="${d}" title="${esc(title)}" aria-label="${esc(title)}">${es.map((e,i)=>`<span class="blk" style="--h:${h}px;background:${col(e.module)};animation-delay:${Math.min(i*20,400)}ms;${state.off.has(e.module)?'opacity:.15':''}"></span>`).join('')}${mileDay[d]?'<span class="pin"></span>':''}</button>`}).join('');
+  $('#axis').innerHTML=days.map((d,i)=>{const dd=parseDay(d);const k=i===0||dd.getDate()===1||i===days.length-1;const show=k||(dd.getDay()===1);return `<span class="${k?'k':''}">${show?esc((dd.getDate()===1||i===0?(dd.getMonth()+1)+'/':'')+dd.getDate()):''}</span>`}).join('');
+}
+const ro=new ResizeObserver(drawStrip);ro.observe($('#strip'));
+$('#strip').addEventListener('click',ev=>{const b=ev.target.closest('.day');if(!b)return;pickDay(state.d===b.dataset.d?'':b.dataset.d)});
+function pickDay(d){state.d=d;$('#fd').value=d;if(location.hash!=='#timeline')location.hash='timeline';drawStrip();renderTL();if(d){const el=document.getElementById('d-'+d);el&&el.scrollIntoView({block:'start'})}}
+$('#legend').innerHTML=D.modules.map(m=>`<button data-m="${m.key}" aria-pressed="true"><span class="sw" style="background:${col(m.key)}"></span>${esc(m.label)}</button>`).join('');
+$('#legend').addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b)return;const k=b.dataset.m;state.off.has(k)?state.off.delete(k):state.off.add(k);b.setAttribute('aria-pressed',!state.off.has(k));drawStrip();renderTL()});
+$('#miles').innerHTML=miles.map(m=>`<button data-d="${m.date}"><b>${esc(m.date.slice(5))}</b>${esc(m.title)}</button>`).join('');
+$('#miles').addEventListener('click',ev=>{const b=ev.target.closest('button');if(b)pickDay(b.dataset.d)});
+
+$('#fm').insertAdjacentHTML('beforeend',D.modules.map(m=>`<option value="${m.key}">${esc(m.label)}</option>`).join(''));
+$('#ft').insertAdjacentHTML('beforeend',Object.entries(D.types).map(([k,l])=>`<option value="${k}">${esc(l)}（${k}）</option>`).join(''));
+$('#fd').insertAdjacentHTML('beforeend',active.slice().reverse().map(d=>`<option value="${d}">${d}（${(byDay[d]||[]).length}）</option>`).join(''));
+const hay=e=>(e.title+' '+e.branch+' '+(e.n??'')+' '+e.commits.map(c=>c[1]).join(' ')+' '+e.files.join(' ')).toLowerCase();
+const H=new Map(E.map(e=>[e,hay(e)]));
+function entryHTML(e){
+  const num=e.kind==='pr'?`<a class="num" href="${prUrl(e.n)}">#${e.n}</a>`:`<a class="num" href="${cmUrl(e.sha)}">${esc(e.sha)}</a>`;
+  const tags=[`<span class="tag">${esc(D.types[e.type]||e.type)}</span>`,`<span class="tag">${esc(ML[e.module])}</span>`,e.stream?`<span class="tag">${esc(e.stream)} 線</span>`:'',e.kind==='direct'?'<span class="tag">直接推到 v2</span>':''].join('');
+  const files=e.files.map(f=>`<li><a href="${esc(href(f))}"><code>${esc(f)}</code></a></li>`).join('')+(e.filesTotal>e.files.length?`<li>…另外 ${e.filesTotal-e.files.length} 個檔案</li>`:'');
+  const commits=e.commits.map(c=>`<li><a href="${cmUrl(c[0])}"><code>${esc(c[0])}</code></a> ${esc(c[1])}</li>`).join('');
+  return `<div class="pr"><span class="sw" style="background:${col(e.module)}"></span><details><summary>${num}<span class="t">${esc(e.title)}</span><div class="meta">${esc(e.time)} ${tags}${e.branch?` <code>${esc(e.branch)}</code>`:''}</div></summary><div class="body"><div><b>PR 內的 commit（${e.commits.length}）</b><ul>${commits}</ul></div><div><b>改到的檔案（${e.filesTotal}）</b><ul>${files}</ul></div></div></details></div>`;
+}
+function renderTL(){
+  const q=state.q.toLowerCase();
+  const keep=e=>(!state.m||e.module===state.m)&&(!state.t||e.type===state.t)&&(!state.d||e.date===state.d)&&!state.off.has(e.module)&&(!q||H.get(e).includes(q));
+  const out=[];let shown=0;
+  for(const d of active.slice().reverse()){
+    const es=byDay[d].filter(keep).reverse();if(!es.length)continue;shown+=es.length;
+    const vs=(valByDay[d]||[]).map(v=>`<a class="tag v" href="${esc(href(v.path))}">驗證：${esc(v.title)}</a>`).join('');
+    const dn=dailyDates.has(d)?`<a class="tag v" href="#daily" data-daily="${d}">每日觀察</a>`:'';
+    out.push(`<div class="dg" id="d-${d}"><header><h3>${d}（${WD[parseDay(d).getDay()]}）</h3><span class="ct">${es.length} 筆${es.length!==byDay[d].length?' / 共 '+byDay[d].length:''}</span></header><div>${vs}${dn}</div>${es.map(entryHTML).join('')}</div>`);
+  }
+  $('#tl').innerHTML=out.join('')||'<p class="empty">沒有符合條件的紀錄。清掉搜尋或篩選再試一次。</p>';
+}
+const bind=(id,key)=>$(id).addEventListener('input',ev=>{state[key]=ev.target.value;if(key==='d')drawStrip();renderTL()});
+bind('#q','q');bind('#fm','m');bind('#ft','t');bind('#fd','d');
+
+const byKey=new Map(E.map(e=>[e.n??e.sha,e]));
+function renderRB(){
+  $('#rb').innerHTML=D.rebuild.stages.map((s,i)=>{
+    const docs=s.docs.map(d=>`<li class="doc"><a href="${esc(href(d.path))}"><code>${esc(d.path)}</code></a>${d.status?`<small>狀態：${esc(d.status)}</small>`:''}</li>`).join('');
+    const rel=s.related.map(k=>byKey.get(k)).filter(Boolean);
+    const relHTML=rel.length?`<details><summary>這一步經過的 PR（${rel.length}）</summary><ul>${rel.map(e=>`<li>${e.date} ${e.kind==='pr'?`<a href="${prUrl(e.n)}">#${e.n}</a>`:`<a href="${cmUrl(e.sha)}">${esc(e.sha)}</a>`} ${esc(e.title)}</li>`).join('')}</ul></details>`:'<p class="note">還沒有相關的 PR。</p>';
+    return `<div class="stage" id="${esc(s.id)}"><div class="n">第<b>${i+1}</b>步</div><div><h3>${esc(s.title)}</h3><p>${esc(s.goal)}</p><div class="cols"><div><h4>怎麼做</h4><ol>${s.steps.map(t=>`<li>${esc(t)}</li>`).join('')}</ol></div><div><h4>要讀的文件</h4><ul>${docs}</ul></div></div><div class="check"><b>驗收：</b>${esc(s.check)}</div>${relHTML}</div></div>`}).join('');
+}
+const LV=[['實機','實機','#d9480f'],['模擬','模擬','#2f9e44'],['無頭瀏覽器','無頭瀏覽器','#3b6fd8'],['單元測試','單元測試','#8c52d6'],['推算','推算／計算／其他','#8e8467']];
+const lvOf=v=>{const s=v.level+' '+v.title;for(const[k]of LV.slice(0,4))if(s.includes(k))return k;return '推算'};
+function renderVal(){
+  const c={};D.validation.forEach(v=>{const k=lvOf(v);c[k]=(c[k]||0)+1});
+  const n=D.validation.length||1;
+  $('#lvbar').innerHTML=LV.map(([k,,co])=>c[k]?`<div style="width:${c[k]/n*100}%;background:${co}" title="${k} ${c[k]}"></div>`:'').join('');
+  $('#lvkey').innerHTML=LV.map(([k,l,co])=>`<span><span class="sw" style="background:${co}"></span> ${esc(l)} ${c[k]||0}</span>`).join('');
+  const q=($('#vq').value||'').toLowerCase();
+  const rows=D.validation.slice().reverse().filter(v=>!q||(v.title+v.level+v.path).toLowerCase().includes(q));
+  $('#vt').innerHTML=rows.map(v=>`<tr><td class="d">${esc(v.date)}</td><td><a href="${esc(href(v.path))}">${esc(v.title)}</a></td><td>${esc(v.level||'（紀錄裡沒寫）')}</td></tr>`).join('')||'<tr><td colspan=3 class="empty">沒有符合的紀錄。</td></tr>';
+}
+$('#vq').addEventListener('input',renderVal);
+function renderADR(){$('#at').innerHTML=D.adrs.map(a=>`<tr><td class="d">${esc(a.id)}</td><td><a href="${esc(href(a.path))}">${esc(a.title.replace(/^ADR-\d+[：:]\s*/,''))}</a></td><td>${esc(a.status)}</td><td class="d">${esc(a.date)}</td></tr>`).join('')}
+function renderDaily(){
+  $('#dl').innerHTML=D.daily.length?D.daily.map(d=>`<article id="n-${esc(d.date)}"><p class="note"><a href="${esc(href(d.path))}">${esc(d.path)}</a></p>${d.html}</article>`).join(''):'<p class="empty">還沒有每日觀察。</p>';
+  for(const a of document.querySelectorAll('#dl a[href^="repo:"]')){a.dataset.p=a.getAttribute('href').slice(5);}
+  for(const a of document.querySelectorAll('#dl a[data-p]'))a.href=href(a.dataset.p);
+}
+$('#tl').addEventListener('click',ev=>{const a=ev.target.closest('[data-daily]');if(a){ev.preventDefault();location.hash='daily';setTimeout(()=>{const el=document.getElementById('n-'+a.dataset.daily);el&&el.scrollIntoView()},0)}});
+const views=['timeline','rebuild','validation','adr','daily'];
+function route(){const v=views.includes(location.hash.slice(1))?location.hash.slice(1):'timeline';for(const k of views)$('#v-'+k).hidden=k!==v;for(const a of document.querySelectorAll('nav a')){if(a.getAttribute('href')==='#'+v)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}}
+addEventListener('hashchange',route);
+function renderAll(){renderTL();renderRB();renderVal();renderADR();renderDaily()}
+$('#linkmode').value=mode;
+$('#linkmode').addEventListener('input',ev=>{mode=ev.target.value;try{localStorage.setItem('devlog-linkmode',mode)}catch(e){}renderAll()});
+$('#foot').innerHTML=`由 <code>nous_duck/tools/devlog/build_devlog.py</code> 從 <code>${esc(D.ref)}</code> @ <a href="${cmUrl(D.head)}"><code>${esc(D.head)}</code></a>（${esc(D.headDate)}）產生。資料只取 commit 標題、日期、分支與檔案路徑，不含作者資訊。重新產生：<code>python3 nous_duck/tools/devlog/build_devlog.py</code>。「本機 clone」連結假設這個檔案在 repo 的 nous_duck/docs/devlog/ 裡開啟。`;
+renderAll();route();drawStrip();
+}
+</script>
+</body>
+</html>

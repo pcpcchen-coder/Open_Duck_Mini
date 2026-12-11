@@ -29,6 +29,8 @@ See the [architecture](docs/architecture.md) and [ADR-0001](docs/adr/ADR-0001-du
 
 **Update 2026-11-29**: what has run on the real duck since 2026-11-26, and what is still not done, is collected in [`docs/companion/status-2026-11-29.md`](docs/companion/status-2026-11-29.md) (Traditional Chinese only). The "Software" and "Design" rows above and the status column of the directory table below stop at 2026-11-26; where they disagree with the current state, that page is authoritative.
 
+**Update 2026-12-10**: the development history is collected in an interactive page, [`docs/devlog/index.html`](docs/devlog/index.html) (download it and open it in a browser): which PRs were merged each day, the validation records, the ADRs, the daily observations, and a 16-step path for students to rebuild the duck in order. See [`docs/devlog/README.md`](docs/devlog/README.md) (Traditional Chinese only).
+
 ## Directories
 
 | Path | Contents | Status |

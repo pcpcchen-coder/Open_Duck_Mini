@@ -419,3 +419,21 @@ jobs:
         run: bash nous_duck/tools/mac_duck_menubar/build.sh --test
       - name: 建置 App（ad-hoc 簽章；不安裝、不執行）
         run: bash nous_duck/tools/mac_duck_menubar/build.sh
+
+  devlog:
+    name: 開發日誌產生器（測試、引用檔案檢查）
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: 安裝 pytest
+        run: pip install pytest
+      - name: 單元測試（用 repo 的 git 歷史實際產生一次）
+        run: python -m pytest nous_duck/tools/devlog/tests -v
+      - name: 重建路徑、里程碑、每日觀察引用的檔案都存在
+        run: python nous_duck/tools/devlog/build_devlog.py --ref HEAD --check
