@@ -420,6 +420,42 @@ def broken_links(repo: Path, daily: list[dict]) -> list[str]:
     return bad
 
 
+_SOCIAL_HEAD = re.compile(r"^##\s+FB 發文對照")
+_SOCIAL_TIME = re.compile(r"(\d{4}-\d{2}-\d{2})\s+(\d{1,2}:\d{2})")
+_SOCIAL_URL = re.compile(r"\[([^\]]+)\]\((https://(?:www\.)?facebook\.com/[^)\s]+)\)")
+
+
+def collect_social(repo: Path) -> list[dict]:
+    """每日觀察裡「## FB 發文對照」表格的每一列：發文時間、進度、連結。
+    表格格式：| FB 發文時間 | 進度 | 對應的紀錄時間 | FB |。只收 facebook.com 連結。"""
+    posts: dict[str, dict] = {}
+    for p in sorted((repo / DEVLOG_DIR / "daily").glob("*.md")):
+        rel = p.relative_to(repo).as_posix()
+        inside = False
+        for ln in p.read_text(encoding="utf-8").splitlines():
+            if ln.startswith("## "):
+                inside = bool(_SOCIAL_HEAD.match(ln))
+                continue
+            if not inside or not ln.startswith("|"):
+                continue
+            cells = [c.strip() for c in ln.strip().strip("|").split("|")]
+            if len(cells) < 4:
+                continue
+            t = _SOCIAL_TIME.search(cells[0])
+            u = _SOCIAL_URL.search(cells[-1])
+            if not (t and u):
+                continue
+            posts[u.group(2)] = {
+                "date": t.group(1),
+                "time": t.group(2).zfill(5),
+                "title": strip_md(cells[1]),
+                "kind": "影片" if "/reel/" in u.group(2) or "影片" in u.group(1) else "發文",
+                "url": u.group(2),
+                "note": rel,
+            }
+    return sorted(posts.values(), key=lambda d: (d["date"], d["time"]))
+
+
 def collect_daily(repo: Path) -> list[dict]:
     out = []
     for p in sorted((repo / DEVLOG_DIR / "daily").glob("*.md"), reverse=True):
@@ -497,6 +533,7 @@ def build_data(repo: Path, ref: str) -> tuple[dict, list[str]]:
         "validation": collect_validation(repo),
         "adrs": collect_adrs(repo),
         "daily": daily,
+        "social": collect_social(repo),
         "rebuild": rebuild,
     }
     return data, missing
@@ -527,7 +564,8 @@ def main(argv: list[str] | None = None) -> int:
     n_pr = sum(1 for e in data["entries"] if e["kind"] == "pr")
     summary = (
         f"{n_pr} 個 PR、{data['commitCount']} 個 commit、{len(data['validation'])} 份驗證紀錄、"
-        f"{len(data['adrs'])} 份 ADR、{len(data['daily'])} 篇每日觀察（{data['ref']} @ {data['head']}）"
+        f"{len(data['adrs'])} 份 ADR、{len(data['daily'])} 篇每日觀察、{len(data['social'])} 則 FB 發文"
+        f"（{data['ref']} @ {data['head']}）"
     )
     if args.check:
         print("檢查通過：" + summary)

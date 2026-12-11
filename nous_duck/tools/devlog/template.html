@@ -12,7 +12,7 @@
    COLOUR duck yellow band, ink brown-black, beak orange accent; module colours for blocks
    TYPE   system CJK sans, heavy display weight; tabular numerals for figures
    LAYOUT band with title + figures, full-width strip below; tabs; one reading column of up to 1240px */
-:root{color-scheme:light dark;--bg:light-dark(#ffffff,#14120e);--ink:light-dark(#1b1712,#f3ecdc);--mute:light-dark(#6b6355,#b3a88f);--band:light-dark(#ffcd2e,#2a2412);--bandink:light-dark(#1b1712,#ffd84d);--line:light-dark(#e6dfcf,#3a3427);--panel:light-dark(#fbf7ec,#1d1a14);--acc:light-dark(#d9480f,#ff8a4c);
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#14120e);--ink:light-dark(#1b1712,#f3ecdc);--mute:light-dark(#6b6355,#b3a88f);--band:light-dark(#ffcd2e,#2a2412);--bandink:light-dark(#1b1712,#ffd84d);--line:light-dark(#e6dfcf,#3a3427);--panel:light-dark(#fbf7ec,#1d1a14);--acc:light-dark(#d9480f,#ff8a4c);--fb:light-dark(#1659c7,#7fb0ff);
 --m-viewer:#3b6fd8;--m-eyes:#0e8f9b;--m-sense:#8c52d6;--m-settings:#d6407f;--m-nav:#2f9e44;--m-nous:#24457f;--m-hardware:#e8590c;--m-body:#7a4b1c;--m-tools:#5c6068;--m-docs:#8e8467}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
@@ -62,6 +62,9 @@ h3{font-size:20px;margin:0}
 .dg header .ct{color:var(--mute);font-size:14px}
 .tag{display:inline-block;font-size:13px;padding:1px 8px;border-radius:10px;background:var(--panel);border:1px solid var(--line);white-space:nowrap;margin:2px 4px 2px 0}
 .tag.v{border-color:var(--acc);color:var(--acc);white-space:normal}
+.tag.fb{border-color:var(--fb);color:var(--fb);white-space:normal}
+.fbm{position:absolute;top:-4px;left:50%;width:8px;height:8px;margin-left:-4px;border-radius:50%;background:var(--fb)}
+.sw.fbk{background:var(--fb);border-radius:50%}
 .pr{display:grid;grid-template-columns:14px minmax(0,1fr);gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
 .pr .sw{margin-top:7px}
 .pr summary{cursor:pointer;list-style:none}
@@ -170,12 +173,13 @@ const E=D.entries;
 const byDay={};for(const e of E)(byDay[e.date]=byDay[e.date]||[]).push(e);
 const valByDay={};for(const v of D.validation)(valByDay[v.date]=valByDay[v.date]||[]).push(v);
 const dailyDates=new Set(D.daily.map(d=>d.date));
+const SO=D.social||[];const soByDay={};for(const p of SO)(soByDay[p.date]=soByDay[p.date]||[]).push(p);
 const days=[];{const last=E.length?E[E.length-1].date:D.forkStart;for(let d=parseDay(D.forkStart);fmt(d)<=last;d.setDate(d.getDate()+1))days.push(fmt(d))}
 const prs=E.filter(e=>e.kind==='pr');
-const active=days.filter(d=>byDay[d]);
+const active=days.filter(d=>byDay[d]||soByDay[d]);
 const state={q:'',m:'',t:'',d:'',off:new Set()};
 
-$('#figs').innerHTML=[[days.length,'天（'+D.forkStart.slice(5)+' 起）'],[active.length,'天有合併'],[prs.length,'個 PR'],[D.commitCount,'個 commit'],[D.validation.length,'份驗證紀錄'],[D.adrs.length,'份 ADR']].map(([n,l])=>`<div><b>${n}</b><span>${esc(l)}</span></div>`).join('');
+$('#figs').innerHTML=[[days.length,'天（'+D.forkStart.slice(5)+' 起）'],[active.length,'天有合併'],[prs.length,'個 PR'],[D.commitCount,'個 commit'],[D.validation.length,'份驗證紀錄'],[D.adrs.length,'份 ADR'],[SO.length,'則 FB 發文']].map(([n,l])=>`<div><b>${n}</b><span>${esc(l)}</span></div>`).join('');
 
 const miles=D.rebuild.milestones||[];
 const mileDay={};miles.forEach(m=>{mileDay[m.date]=(mileDay[m.date]||[]).concat(m.title)});
@@ -183,14 +187,14 @@ function drawStrip(){
   const max=Math.max(1,...days.map(d=>(byDay[d]||[]).length));
   const strip=$('#strip');const H=strip.clientHeight-24;
   const h=Math.max(2,Math.min(14,Math.floor((H-max)/max)));
-  strip.innerHTML=days.map(d=>{const es=byDay[d]||[];const title=`${d}（${WD[parseDay(d).getDay()]}）${es.length} 筆`+(mileDay[d]?'｜'+mileDay[d].join('、'):'');
-    return `<button class="day${state.d===d?' sel':''}" role="listitem" data-d="${d}" title="${esc(title)}" aria-label="${esc(title)}">${es.map((e,i)=>`<span class="blk" style="--h:${h}px;background:${col(e.module)};animation-delay:${Math.min(i*20,400)}ms;${state.off.has(e.module)?'opacity:.15':''}"></span>`).join('')}${mileDay[d]?'<span class="pin"></span>':''}</button>`}).join('');
+  strip.innerHTML=days.map(d=>{const es=byDay[d]||[];const title=`${d}（${WD[parseDay(d).getDay()]}）${es.length} 筆`+(mileDay[d]?'｜'+mileDay[d].join('、'):'')+(soByDay[d]?'｜FB：'+soByDay[d].map(p=>p.title).join('、'):'');
+    return `<button class="day${state.d===d?' sel':''}" role="listitem" data-d="${d}" title="${esc(title)}" aria-label="${esc(title)}">${es.map((e,i)=>`<span class="blk" style="--h:${h}px;background:${col(e.module)};animation-delay:${Math.min(i*20,400)}ms;${state.off.has(e.module)?'opacity:.15':''}"></span>`).join('')}${mileDay[d]?'<span class="pin"></span>':''}${soByDay[d]?'<span class="fbm"></span>':''}</button>`}).join('');
   $('#axis').innerHTML=days.map((d,i)=>{const dd=parseDay(d);const k=i===0||dd.getDate()===1||i===days.length-1;const show=k||(dd.getDay()===1);return `<span class="${k?'k':''}">${show?esc((dd.getDate()===1||i===0?(dd.getMonth()+1)+'/':'')+dd.getDate()):''}</span>`}).join('');
 }
 const ro=new ResizeObserver(drawStrip);ro.observe($('#strip'));
 $('#strip').addEventListener('click',ev=>{const b=ev.target.closest('.day');if(!b)return;pickDay(state.d===b.dataset.d?'':b.dataset.d)});
 function pickDay(d){state.d=d;$('#fd').value=d;if(location.hash!=='#timeline')location.hash='timeline';drawStrip();renderTL();if(d){const el=document.getElementById('d-'+d);el&&el.scrollIntoView({block:'start'})}}
-$('#legend').innerHTML=D.modules.map(m=>`<button data-m="${m.key}" aria-pressed="true"><span class="sw" style="background:${col(m.key)}"></span>${esc(m.label)}</button>`).join('');
+$('#legend').innerHTML=D.modules.map(m=>`<button data-m="${m.key}" aria-pressed="true"><span class="sw" style="background:${col(m.key)}"></span>${esc(m.label)}</button>`).join('')+(SO.length?'<span style="display:inline-flex;align-items:center;gap:6px;font-size:14px"><span class="sw fbk"></span>藍點＝當天有 FB 發文</span>':'');
 $('#legend').addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b)return;const k=b.dataset.m;state.off.has(k)?state.off.delete(k):state.off.add(k);b.setAttribute('aria-pressed',!state.off.has(k));drawStrip();renderTL()});
 $('#miles').innerHTML=miles.map(m=>`<button data-d="${m.date}"><b>${esc(m.date.slice(5))}</b>${esc(m.title)}</button>`).join('');
 $('#miles').addEventListener('click',ev=>{const b=ev.target.closest('button');if(b)pickDay(b.dataset.d)});
@@ -212,10 +216,11 @@ function renderTL(){
   const keep=e=>(!state.m||e.module===state.m)&&(!state.t||e.type===state.t)&&(!state.d||e.date===state.d)&&!state.off.has(e.module)&&(!q||H.get(e).includes(q));
   const out=[];let shown=0;
   for(const d of active.slice().reverse()){
-    const es=byDay[d].filter(keep).reverse();if(!es.length)continue;shown+=es.length;
+    const all=byDay[d]||[];const es=all.filter(keep).reverse();const so=soByDay[d]||[];if(!es.length&&!(so.length&&!state.q&&!state.m&&!state.t))continue;shown+=es.length;
     const vs=(valByDay[d]||[]).map(v=>`<a class="tag v" href="${esc(href(v.path))}">驗證：${esc(v.title)}</a>`).join('');
+    const fb=so.map(p=>`<a class="tag fb" href="${esc(p.url)}">FB ${esc(p.kind)} ${esc(p.time)}：${esc(p.title)}</a>`).join('');
     const dn=dailyDates.has(d)?`<a class="tag v" href="#daily" data-daily="${d}">每日觀察</a>`:'';
-    out.push(`<div class="dg" id="d-${d}"><header><h3>${d}（${WD[parseDay(d).getDay()]}）</h3><span class="ct">${es.length} 筆${es.length!==byDay[d].length?' / 共 '+byDay[d].length:''}</span></header><div>${vs}${dn}</div>${es.map(entryHTML).join('')}</div>`);
+    out.push(`<div class="dg" id="d-${d}"><header><h3>${d}（${WD[parseDay(d).getDay()]}）</h3><span class="ct">${es.length} 筆${es.length!==all.length?' / 共 '+all.length:''}</span></header><div>${vs}${fb}${dn}</div>${es.map(entryHTML).join('')}</div>`);
   }
   $('#tl').innerHTML=out.join('')||'<p class="empty">沒有符合條件的紀錄。清掉搜尋或篩選再試一次。</p>';
 }
