@@ -59,16 +59,22 @@ class LegAccessBlocked(BusError):
 class HeadOnlyBus:
     """匯流排的白名單包裝：預設只放行 ID 30–33；`allowed` 可以加上腿（`--legs`）。"""
 
-    def __init__(self, inner, allowed: frozenset[int] = HEAD_IDS):
+    def __init__(self, inner, allowed: frozenset[int] = HEAD_IDS, passive: frozenset[int] = frozenset()):
         self._inner = inner
         self.allowed = frozenset(allowed)
+        #: 拆腿版鎖定關扭力的舵機（ID 10、11、20、21）：只能讀、只能關扭力；寫目標、開扭力都擋
+        self.passive = frozenset(passive) - self.allowed
         self.mock = getattr(inner, "mock", False)
         self.blocked = 0
 
-    def _check(self, ids) -> None:
-        bad = sorted(set(int(i) for i in ids) - self.allowed)
+    def _check(self, ids, *, passive_ok: bool = False) -> None:
+        ok = self.allowed | self.passive if passive_ok else self.allowed
+        bad = sorted(set(int(i) for i in ids) - ok)
         if bad:
             self.blocked += 1
+            locked = sorted(set(bad) & self.passive)
+            if locked:
+                raise LegAccessBlocked(f"拆腿版：舵機 ID {locked} 鎖定關扭力，只能讀、只能關扭力")
             raise LegAccessBlocked(f"這個後端不能碰舵機 ID {bad}")
 
     def open(self) -> None:
@@ -78,15 +84,15 @@ class HeadOnlyBus:
         self._inner.close()
 
     def ping(self, ids):
-        self._check(ids)
+        self._check(ids, passive_ok=True)
         return self._inner.ping(list(ids))
 
     def read_positions(self, ids):
-        self._check(ids)
+        self._check(ids, passive_ok=True)
         return self._inner.read_positions(list(ids))
 
     def read_status(self, ids):
-        self._check(ids)
+        self._check(ids, passive_ok=True)
         return self._inner.read_status(list(ids))
 
     def read_kp(self, ids):
@@ -98,7 +104,7 @@ class HeadOnlyBus:
         self._inner.write_goals(dict(goals))
 
     def set_torque(self, ids, on):
-        self._check(ids)
+        self._check(ids, passive_ok=not on)
         self._inner.set_torque(list(ids), on)
 
     def set_kp(self, values):
@@ -147,6 +153,7 @@ class HeadBody:
         mock: bool = False,
         legs: bool = False,
         leg_settings: dict | None = None,
+        torque_locked_ids: frozenset[int] = frozenset(),
     ):
         self.limits = limits
         self.mock = mock
@@ -156,8 +163,14 @@ class HeadBody:
         self.restore_torque = restore_torque
         self.bus: HeadOnlyBus | None = None
 
+        if torque_locked_ids and legs:
+            raise ValueError("拆腿版（鎖定關扭力的髖部）不能和 legs=True 一起用")
+        #: 拆腿版：髖 yaw、髖 roll（ID 10、11、20、21）鎖定關扭力。接手時檢查一次：開著就關掉並讀回
+        self.torque_locked_ids = frozenset(torque_locked_ids)
+        self.locked_report: dict | None = None
+
         def factory():
-            self.bus = HeadOnlyBus(bus_factory(), allowed)
+            self.bus = HeadOnlyBus(bus_factory(), allowed, passive=self.torque_locked_ids)
             return self.bus
 
         kwargs = {"clock": clock} if clock else {}
@@ -208,7 +221,29 @@ class HeadBody:
             raise EngageError(str(exc)) from exc
         self.engaged = True
         self._last_read = self._clock()
+        if self.torque_locked_ids:
+            self.locked_report = self._enforce_torque_locked()
         return self._actual()
+
+    def _enforce_torque_locked(self) -> dict:
+        """拆腿版：讀鎖定關扭力的髖部；開著就關掉再讀回。讀不到不擋頭部接手，照實回報。"""
+        ids = sorted(self.torque_locked_ids)
+        out = {"ids": ids, "torque_off_confirmed": False, "turned_off": [], "error": ""}
+        try:
+            with self.controller.lock:
+                torque = self.controller.bus.read_status(ids)["torque"]
+                on = [i for i, t in zip(ids, torque) if t]
+                if on:
+                    self.controller.bus.set_torque(on, False)
+                    torque = self.controller.bus.read_status(ids)["torque"]
+                    out["turned_off"] = on
+            still = [i for i, t in zip(ids, torque) if t]
+            out["torque_off_confirmed"] = not still
+            if still:
+                out["error"] = f"ID {still} 關扭力後讀回還是出力中，請直接關舵機電源"
+        except Exception as exc:  # noqa: BLE001 - 讀不到（例如沒接）只回報，不擋頭
+            out["error"] = f"讀不到 ID {ids}：{exc}"
+        return out
 
     def engage_legs(self) -> dict[str, float]:
         """`--legs` 模式：把沒出力的腿開扭力（先寫目前位置，不跳），之後才接受腿部目標。回傳腿的角度。"""

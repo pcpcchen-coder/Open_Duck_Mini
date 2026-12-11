@@ -38,6 +38,8 @@
 | 硬體衝突 | 連線前檢查 `/dev/ttyACM0`、`/dev/i2c-1`、`/dev/gpiochip*` 有沒有被其他程式開著（例如上游走路程式），有就拒絕 |
 | 存取 | **預設不需要 token**（使用者在家裡區網使用，2026-11-25 決定）：同一個網路裡任何人只要知道網址，都能讓舵機動、改偏移設定，頁面上方會標「不需 token」。要開：伺服器加 `--require-token`（部署時 `CONSOLE_REQUIRE_TOKEN=1`），API 就要標頭 `X-Duck-Token`；token 在 Pi 的 `~/.config/nous-duck/console_token`（600），網址用 `#t=<token>` 帶進頁面 |
 
+**拆腿版（`body_profile=legless`，2026-12-11）**：`~/duck/body_profile.json` 寫 `{"body": "legless"}`（或 `--body-profile legless`）時，關節表拿掉 ID 12～14、22～24（不 ping、不讀、不寫，也不算「沒有回應的舵機」）；ID 10、11、20、21 **鎖定關扭力**：「全部出力」會略過它們、只對它們按出力會被拒絕；連線時與每次讀狀態時發現它們開著扭力就關掉並讀回，關不掉發停止等級的警報「請直接關舵機電源」。站姿只會動頭（髖部沒出力就略過）。偏移存檔只改表上關節的值，拆掉關節的偏移留在 `duck_config.json` 裡，換回雙足時還在。設定檔和 duckd 共用，見 [`servo_console/body_profile.py`](servo_console/body_profile.py)。頁面沒有改：拆掉的關節不會出現在列表裡（3D 模型照舊畫腿）。驗證層級：單元測試＋模擬匯流排（`tests/test_body_profile.py`），沒有實機。
+
 kp 寫的是 STS3215 的 P 係數暫存器（位址 21，在 EEPROM 區）。上游 `turn_on` 每次啟動也會寫；控制台只在按下時寫，不會在迴圈裡反覆寫。
 
 ## 安裝與使用
@@ -65,6 +67,21 @@ ssh duck-pi4 'sudo systemctl stop duck-console'
 ```
 
 移除服務：`bash nous_duck/robot/deploy/pi4/deploy_console.sh --uninstall`。
+
+## 互換兩顆舵機的 ID（`tools/servo_swap_id.py`，2026-12-10）
+
+兩顆舵機實體對調之後（例如右膝 ID 13 和頭 pitch ID 31 對調做比較），把 ID 換回對應的位置。**會寫 EEPROM**，每次都要使用者當場同意。
+
+```bash
+~/duck/runtime-venv/bin/python ~/duck/duckd/servo_console/tools/servo_swap_id.py 13 31 --duckd-handoff          # 只檢查、印出計畫
+~/duck/runtime-venv/bin/python ~/duck/duckd/servo_console/tools/servo_swap_id.py 13 31 --duckd-handoff --write  # 真的寫
+```
+
+- 先檢查：兩顆都在、扭力都關、暫時 ID 99 沒人用。任何一顆扭力開著就不做（工具不會替你關）。
+- 步驟：A→99→B 的位置、B→A、99→B。每一步都解鎖、寫 ID、上鎖，再 PING 新舊 ID 確認；失敗就停下，並印出目前哪個 ID 在哪裡。
+- 回應裡的 0x01 電壓位元（電池高於 8.0 V 上限）不算寫入錯誤。2026-12-10 第一次寫入就是因為這個停下，修正後重跑成功。
+- 匯流排上只有一顆、要改成任意 ID（例如拆腿版的履帶驅動 40、41）：用 [`robot/tracks`](../tracks/README.md) 的 `duck_tracks setid`，不是這支。
+- 驗證：假匯流排單元測試（`tests/test_servo_swap_id.py`）；實機用過一次（ID 13 ↔ 31）。
 
 ## 程式結構
 
