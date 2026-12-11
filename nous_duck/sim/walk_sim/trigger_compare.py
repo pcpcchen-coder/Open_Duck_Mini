@@ -52,6 +52,7 @@ from .weigh_check import opts_for
 FALL_DEG = 45.0
 BOTH_FEET_N = int(round(0.3 * HZ))
 RATE_LAG = 2  # 變化率用幾拍前的估計值
+GAP_S = 0.1  # 實機紀錄的取樣間隔超過這個值，就當作中斷（暫停、漏取樣多筆）
 REBASE_S = 0.3  # 實機紀錄的對照：送指令前多久取基準
 ACC_NOISE = 0.3  # m/s²，均勻 ±
 GYRO_NOISE = 0.05  # rad/s，均勻 ±
@@ -95,12 +96,18 @@ class RuleState:
         self.r = rule
         self.since_main: float | None = None
         self.since_rate: float | None = None
+        self.last_t: float | None = None
 
     def metric(self, theta: float, rate: float) -> float:
         return theta + self.r.pred_s * rate
 
     def step(self, theta: float, rate: float, t: float) -> bool:
         eps = 1e-6
+        # 取樣中斷（例如紀錄裡濾掉的暫停段）超過 hold 時間：計時歸零，不把空檔前後接成「持續」。
+        if self.last_t is not None and t - self.last_t > self.r.hold_s + eps:
+            self.since_main = None
+            self.since_rate = None
+        self.last_t = t
         if self.metric(theta, rate) > self.r.deg:
             self.since_main = t if self.since_main is None else self.since_main
         else:
@@ -123,11 +130,14 @@ def first_trigger(rule: Rule, thetas, rates, ts=None) -> int | None:
     return None
 
 
-def rates_from(thetas, ts=None) -> list[float]:
-    """變化率：和 RATE_LAG 筆之前的差分，用實際時間差。"""
+def rates_from(thetas, ts=None, gap_s: float = GAP_S) -> list[float]:
+    """變化率：和 RATE_LAG 筆之前的差分，用實際時間差。取樣中斷超過 gap_s 時從中斷後重新起算（不跨空檔差分）。"""
     out = []
+    seg = 0
     for i, th in enumerate(thetas):
-        j = max(0, i - RATE_LAG)
+        if ts is not None and i > 0 and ts[i] - ts[i - 1] > gap_s:
+            seg = i
+        j = max(seg, i - RATE_LAG)
         dt = (ts[i] - ts[j]) if ts is not None else (i - j) * CONTROL_DT
         out.append((th - thetas[j]) / dt if dt > 0 else 0.0)
     return out
