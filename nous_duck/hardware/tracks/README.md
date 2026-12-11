@@ -200,7 +200,7 @@
 
 | 部分 | 影響 | 說明 |
 |---|---|---|
-| duck-link 協定 | **這一版不用改 schema** | `walk` 已經是 `vx`、`vy`、`yaw_rate`＋時限，超出能力的值會被夾限、`ack` 回報實際值。履帶沒有側移：`vy` 夾成 0、在 `ack` 回報即可。`capabilities.walk.reason` 可以寫「履帶，沒有側移」。`mode` 的 `walking`、`fallen` 意思照用（`fallen`＝翻倒）。若要讓 Nous 知道是哪種底盤，照協定 README 的前例加一個「舊的一端會忽略」的可省略欄位，不升版號 |
+| duck-link 協定 | **這一版不用改 schema** | `walk` 已經是 `vx`、`vy`、`yaw_rate`＋時限，超出能力的值會被夾限、`ack` 回報實際值。履帶沒有側移。原本建議 `vy` 夾成 0、在 `ack` 回報；**2026-12-11 A 線定案改成拒絕**：|vy| > 0.005 m/s 整筆回 `unsupported`，見 ADR-0026 §2.5。`capabilities.walk.reason` 可以寫「履帶，沒有側移」。`mode` 的 `walking`、`fallen` 意思照用（`fallen`＝翻倒）。若要讓 Nous 知道是哪種底盤，照協定 README 的前例加一個「舊的一端會忽略」的可省略欄位，不升版號 |
 | Nous 端 adapter | 幾乎不用改 | 工具 ID、effect、回讀語意都不變；工具說明的「走路」改成「移動」即可 |
 | duckd：步態 | **整段換掉，變簡單** | 現在的步態 host（[`gait_host.py`](../../robot/duckd/duckd/gait_host.py)、`gait_link.py`、`walk_session.py`，跑上游 RLWalk 策略的另一個程式）不用了。換成 duckd 裡的差速驅動：`(vx, yaw_rate)` → 左右履帶速度，加速度與減速度斜坡 |
 | duckd：匯流排交接 | 不需要 | [ADR-0022](../../docs/adr/ADR-0022-walk-bus-handoff.md) 的交接是因為步態 host 和 duckd 要輪流握匯流排；履帶由 duckd 自己驅動，就沒有交接。但 duckd 的「只碰頭部 ID 30～33」保護（`HeadOnlyBus`）要放寬到驅動舵機的 ID，這是安全規則的改動，要寫測試 |

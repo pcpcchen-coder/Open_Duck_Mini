@@ -31,8 +31,10 @@ C 的做法（照 A 線 2026-12-11 的 PR #193 更新）：
    - 先停掉 duckd，以 A 線的停止流程為準：停之前頭放到休息姿勢、關扭力，或用手扶著。
    - 然後在 Pi 上直接跑 `duck_tracks`。
    - duckd 不改舵機模式，所以輪模式一定要在這一步用 `duck_tracks setup` 改好。
-2. **T4 以後**改用 duckd 的履帶後端：`duckd-ctl drive-start`／`drive-cmd`／`drive-stop`。
-   - 要有機體設定 `legless`，duckd 也要加 `--tracks`（[拆腿與組裝](legless-assembly.md) §8 第 7 步）。
+2. **T4 以後**改用 duckd 的履帶後端：`duckd-ctl drive-start`／`drive-cmd`／`drive-stop`／`drive-status`。
+   - 要有機體設定 `legless`（[拆腿與組裝](legless-assembly.md) §0.1）。
+   - T1、T2 做完才把 `--tracks` 加進 `DUCKD_EXTRA_ARGS`（§8 第 7 步）。只在 `legless` 加上 `--body head` 時可用。
+   - 每筆指令最長 3 秒；停車一律照 1 m/s² 的斜坡停下，再關扭力。`vy` ≠ 0 會被拒絕。
    - duckd 直接 import `duck_tracks` 的 `DifferentialDrive`、`SafetyMonitor` 等，門檻和斜坡是同一份。
 3. 台架期間舵機控制台不要連線；控制台的拆腿設定由 G 線在做。
 
@@ -136,7 +138,7 @@ C 的做法（照 A 線 2026-12-11 的 PR #193 更新）：
   1. 看得到 10、11、20、21、30～33、40、41。
   2. 看不到 12～14、22～24。
   3. 10、11、20、21 的扭力是關的。
-  4. 頭（30～33）照 duckd 的流程接手、動作正常。要先寫好 `~/duck/body_profile.json`（[拆腿與組裝](legless-assembly.md) §8 第 7 步），用的是 A 線 #190 的機體設定 `legless`。
+  4. 頭（30～33）照 duckd 的流程接手、動作正常。要先寫好 `~/duck/body_profile.json`（[拆腿與組裝](legless-assembly.md) §8 第 7 步），用的是 A 線 #190 的機體設定 `legless`；`duckd-ctl status` 的 `body_profile.hips_locked` 要是關扭力。
   5. 輕推鴨子：在車上只有髖舵機齒輪背隙的小晃動，沒有鬆脫。
 
 ### T7 地面＋整隻鴨子
