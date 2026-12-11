@@ -77,6 +77,8 @@ python -m duck_tracks run   --sim --sim-state /tmp/sim.json --vx 0.1 --seconds 5
 
 ## 台架第一步（舵機到貨後）
 
+拆腿版（2026-12-11 起的主線，[ADR-0026](../../docs/adr/ADR-0026-tracks-legless-main-locomotion.md)）用拆下來的腿部舵機。完整的步驟、控制端的三種接法與通過條件見 [台架測試](../../hardware/tracks/bench-test.md)；下面是工具本身的流程。
+
 1. **一次只接一顆**，`scan` 看它是幾號（新舵機出廠是 1）。`setid --from 1 --to 40`，貼標籤；換另一顆 `setid --from 1 --to 41`。如果是從鴨子拆下來的腿部舵機，`--from` 填它原本的關節 ID，並記下來（之後要改回去）。
 2. 兩顆都接上，`scan --ids 40,41` 確認都在、電壓正常。
 3. `setup --left 40 --right 41`，看清楚印出的原本模式，輸入 `yes`。
