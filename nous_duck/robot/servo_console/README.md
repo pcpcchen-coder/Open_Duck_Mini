@@ -38,6 +38,8 @@
 | 硬體衝突 | 連線前檢查 `/dev/ttyACM0`、`/dev/i2c-1`、`/dev/gpiochip*` 有沒有被其他程式開著（例如上游走路程式），有就拒絕 |
 | 存取 | **預設不需要 token**（使用者在家裡區網使用，2026-11-25 決定）：同一個網路裡任何人只要知道網址，都能讓舵機動、改偏移設定，頁面上方會標「不需 token」。要開：伺服器加 `--require-token`（部署時 `CONSOLE_REQUIRE_TOKEN=1`），API 就要標頭 `X-Duck-Token`；token 在 Pi 的 `~/.config/nous-duck/console_token`（600），網址用 `#t=<token>` 帶進頁面 |
 
+**拆腿版（`body_profile=legless`，2026-12-11）**：`~/duck/body_profile.json` 寫 `{"body": "legless"}`（或 `--body-profile legless`）時，關節表拿掉 ID 12～14、22～24（不 ping、不讀、不寫，也不算「沒有回應的舵機」）；ID 10、11、20、21 **鎖定關扭力**：「全部出力」會略過它們、只對它們按出力會被拒絕；連線時與每次讀狀態時發現它們開著扭力就關掉並讀回，關不掉發停止等級的警報「請直接關舵機電源」。站姿只會動頭（髖部沒出力就略過）。偏移存檔只改表上關節的值，拆掉關節的偏移留在 `duck_config.json` 裡，換回雙足時還在。設定檔和 duckd 共用，見 [`servo_console/body_profile.py`](servo_console/body_profile.py)。頁面沒有改：拆掉的關節不會出現在列表裡（3D 模型照舊畫腿）。驗證層級：單元測試＋模擬匯流排（`tests/test_body_profile.py`），沒有實機。
+
 kp 寫的是 STS3215 的 P 係數暫存器（位址 21，在 EEPROM 區）。上游 `turn_on` 每次啟動也會寫；控制台只在按下時寫，不會在迴圈裡反覆寫。
 
 ## 安裝與使用

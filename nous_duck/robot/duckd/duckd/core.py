@@ -22,6 +22,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from . import SOFTWARE
+from ._paths import ensure_sibling_packages
 from .arbiter import Decision, SafetyArbiter
 from .battery_watch import BatteryWatch
 from .body import BodyReading, EngageError
@@ -32,6 +33,9 @@ from .posture import PostureMotion
 from .presence import CONVERSATION_STATES, EXPRESSION, PresenceState, head_target
 from .protocol import PROTOCOL_VERSION, Protocol
 from .track import SoundTrackConfig, SoundTracker
+
+ensure_sibling_packages()
+from servo_console.body_profile import BodyProfile  # noqa: E402  duckd、控制台、步態 host 共用的機體設定
 
 log = logging.getLogger("duckd.core")
 
@@ -122,6 +126,8 @@ class Duckd:
         self.voice = voice  # 把 presence 送回喚醒服務（voice_out.PresenceRelay）；None＝不送
         self.duck_id = duck_id
         self.hardware_profile = hardware_profile
+        #: 機體設定（servo_console.body_profile）：雙足或拆腿版。__main__ 依設定檔／命令列換掉
+        self.body_profile = BodyProfile()
         self.allow_unverified_gestures = allow_unverified_gestures
         self.head_reason = head_reason
         self.tracking_reason = {"sound": "XVF3800 DOA, head yaw only; accuracy not characterised"}
@@ -254,7 +260,10 @@ class Duckd:
         def put(name: str, status: str, reason: str | None = None) -> None:
             caps[name] = {"status": status, **({"reason": reason[:120]} if reason else {})}
 
-        put("walk", "unsupported", self.arbiter.walk_unsupported_reason or "gait host not integrated")
+        if self.body_profile.legless:
+            put("walk", "unsupported", "legless body profile: biped gait removed; track drive not integrated yet")
+        else:
+            put("walk", "unsupported", self.arbiter.walk_unsupported_reason or "gait host not integrated")
         if self.parked:
             put("head", "unsupported", "head parked: torque held, duckd monitoring voltage/temperature; re-engages on conversation")
             put("battery", "degraded", "voltage read from head servos only; no charge sensing")
@@ -796,7 +805,7 @@ class Duckd:
         """接手腿（`--legs` 模式）。失敗丟 EngageError。"""
         with self.lock:
             if self.posture is None:
-                raise EngageError("這個 duckd 沒有用 --legs 啟動，不能接手腿")
+                raise EngageError(self.body_profile.legs_unavailable_reason() or "這個 duckd 沒有用 --legs 啟動，不能接手腿")
             self._require_bus()
             if self.arbiter.estop_reason:
                 raise EngageError(f"緊急停止鎖定中：{self.arbiter.estop_reason}")
@@ -810,7 +819,7 @@ class Duckd:
         """關掉腿的扭力（倒地後用）。回傳 body 的結果 {torque_off_confirmed, error}。失敗丟 EngageError。"""
         with self.lock:
             if self.posture is None:
-                raise EngageError("這個 duckd 沒有用 --legs 啟動")
+                raise EngageError(self.body_profile.legs_unavailable_reason() or "這個 duckd 沒有用 --legs 啟動")
             self._require_bus()
             out = self.body.relax_legs()
             self.posture.detach()
@@ -824,7 +833,8 @@ class Duckd:
         with self.lock:
             p, r, a = self.posture, self.reading, self.arbiter
             if p is None:
-                return {"ok": False, "reason": "unsupported", "error": "duckd was not started with --legs"}
+                return {"ok": False, "reason": "unsupported",
+                        "error": self.body_profile.legs_unavailable_reason() or "duckd was not started with --legs"}
             if not r.legs_engaged or r.legs is None:
                 return {"ok": False, "reason": "unsupported", "error": "legs are not engaged (duckd-ctl engage-legs)"}
             if a.estop_reason:
@@ -845,7 +855,7 @@ class Duckd:
     def posture_stop(self, now: float, why: str = "stop") -> dict:
         with self.lock:
             if self.posture is None:
-                return {"ok": False, "error": "duckd was not started with --legs"}
+                return {"ok": False, "error": self.body_profile.legs_unavailable_reason() or "duckd was not started with --legs"}
             was = self.posture.state
             state = self.posture.hold()
             if was == "moving":

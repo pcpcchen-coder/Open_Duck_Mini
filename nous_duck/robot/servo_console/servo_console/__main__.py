@@ -17,6 +17,8 @@ import secrets
 import signal
 from pathlib import Path
 
+from .body_profile import DEFAULT_PATH as BODY_PROFILE_PATH
+from .body_profile import PROFILES, filter_joints, load_body_profile
 from .bus import FeetechBus, MockBus
 from .controller import Controller, scan_port_users
 from .joints import STANCE, load_joints
@@ -63,11 +65,19 @@ def main() -> None:
                    help="從區網打開 / 時導到這個埠的設定頁（整合後的網址）；本機照舊給頁面（設定頁轉發用）")
     p.add_argument("--settings-dir", type=Path, default=HOME / "duck" / "settings",
                    help="鴨子設定的資料夾：讀「舵機」區的腿部上下限（只能收緊）。讀不到就照原本的範圍")
+    p.add_argument("--body-profile", choices=PROFILES, default=None,
+                   help="機體設定：biped＝雙足、legless＝拆腿版（履帶）。沒給就讀 --body-profile-file；檔案也沒有就是雙足")
+    p.add_argument("--body-profile-file", type=Path, default=BODY_PROFILE_PATH,
+                   help="機體設定檔（duckd、控制台、步態 host 共用），內容 {\"body\": \"legless\"}")
     args = p.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    profile = load_body_profile(args.body_profile_file, args.body_profile)  # 壞掉就丟例外、不啟動（不猜）
     joints = load_joints(args.joints)
     joints = apply_duck_settings(joints, args.settings_dir)
+    joints = filter_joints(joints, profile)
+    if profile.legless:
+        logging.warning("機體設定：拆腿版（%s）。不管 ID 12～14、22～24；ID 10、11、20、21 鎖定關扭力", profile.source)
     if args.mock:
         start = {j.servo_id: math.degrees(STANCE[j.name]) for j in joints}
         mock_bus = MockBus([j.servo_id for j in joints], start_deg=start)
@@ -85,7 +95,8 @@ def main() -> None:
         handoff = NoHandoff()
     else:
         handoff = DuckdHandoff(args.duckd_socket or DEFAULT_SOCKET, required=not args.no_duckd_handoff)
-    controller = Controller(joints, bus_factory, args.config, args.poses, port_users=port_users, mock=args.mock)
+    controller = Controller(joints, bus_factory, args.config, args.poses, port_users=port_users, mock=args.mock,
+                            torque_locked=profile.torque_locked)
     app = ConsoleApp(
         controller,
         Sensors(mock=args.mock),
