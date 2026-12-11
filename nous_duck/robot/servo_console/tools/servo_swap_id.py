@@ -18,6 +18,14 @@ C 線建議做對調測試。使用者把 ID 13 和頭部俯仰 ID 31 兩顆實�
     ~/duck/runtime-venv/bin/python servo_swap_id.py 13 31 --duckd-handoff --write  # 真的寫
 
 封包與計畫用假匯流排做單元測試（`tests/test_servo_swap_id.py`）；**實機寫入要使用者當場同意**。
+2026-12-10 實機用過一次（ID 13 ↔ 31），重掃確認兩顆的位置互換。
+
+和其他改 ID 的工具怎麼分（都會寫 EEPROM 的 ID）：
+
+- 這支：**兩顆都裝在鴨子上、都在同一條匯流排**時互換 ID（經暫時 ID 99），可以經 duckd 借匯流排。
+- `robot/tracks` 的 `duck_tracks setid --from A --to B`：**匯流排上只接一顆**時改成任意 ID（會先掃描確認只有一顆）。
+  拆腿版把拆下來的腿部舵機改成履帶驅動 ID 40、41，用這個。
+- `tools/servo_bench.py`：新舵機的整套初始設定（模式、加速度、PID、ID、轉到零位），一次一顆。
 """
 from __future__ import annotations
 
