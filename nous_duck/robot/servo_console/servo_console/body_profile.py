@@ -106,3 +106,16 @@ def load_body_profile(path: Path | None = None, override: str | None = None) -> 
 def filter_joints(joints: list, profile: BodyProfile) -> list:
     """把拆掉的關節從關節表拿掉（不 ping、不讀、不寫，也不算缺件）。`joints` 是有 `.name` 的 JointInfo。"""
     return [j for j in joints if j.name not in profile.removed]
+
+
+def legs_present(bus, removed_ids=LEGLESS_REMOVED_IDS) -> list[int]:
+    """拆腿版：匯流排上還回應的腿部 ID（應該是空的）。ping 只讀，不會讓舵機動。"""
+    try:
+        found = bus.ping(sorted(removed_ids))
+    except Exception:  # noqa: BLE001 - 讀不到就當作沒有（拆掉的本來就不會回應）
+        return []
+    return sorted(int(i) for i in found if int(i) in removed_ids)
+
+
+def legs_present_message(ids) -> str:
+    return f"body_profile=legless 但匯流排上有腿部 ID {sorted(ids)}：設定與實機不符（腿裝回去了就改回 biped）"

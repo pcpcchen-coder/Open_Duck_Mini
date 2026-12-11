@@ -317,7 +317,8 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
 
 - 啟用：拆腿版機體設定加 `--tracks`（`DUCKD_EXTRA_ARGS` 或 `DUCKD_TEST_ARGS`），只能和 `--body head` 一起用；雙足時加 `--tracks` 會拒絕啟動。
 - **duckd 自己驅動 ID 40、41，不走 ADR-0022 的匯流排交接**：匯流排一直在 duckd 的 HeadBody 手上，履帶透過 `HeadBody.drive_io()` 用同一個匯流排物件和同一把鎖。白名單包裝只讓 40、41 做輪模式讀寫（`read_mode`、`read_drive_fast`、`write_speeds`）、讀狀態、開關扭力，不能寫目標位置；頭不能收速度。
-- 重用 [`robot/tracks`](../tracks/README.md) 的 duck_tracks（直接相依，不複製）：差速、速度上限、加速 0.5 m/s²、減速 1.0 m/s²、0.5 s 指令期限、溫度／電壓／狀態位元／堵轉／讀取失敗的停車條件、里程。部署腳本會把 `duck_tracks` 一起複製到 Pi。
+- 匯流排讀寫、出力／關扭力、安全判斷、斜坡、寫速度都在 [`servo_console/track_core.py`](../servo_console/servo_console/track_core.py)，控制台的拆腿版用同一份（2026-12-12 合成一份）；duckd 這邊只管狀態、每筆 3 s 的指令、停著 10 s 關扭力、里程。核心重用 [`robot/tracks`](../tracks/README.md) 的 duck_tracks（直接相依，不複製）：差速、速度上限、加速 0.5 m/s²、減速 1.0 m/s²、0.5 s 指令期限、溫度／電壓／狀態位元／堵轉／讀取失敗的停車條件、里程。部署腳本會把 `duck_tracks` 一起複製到 Pi。
+- 拆腿版發現匯流排上還有腿部 ID（12～14、22～24）就拒絕：接手頭部（`engage`）和 `drive-start` 都會 ping 這 6 顆，有回應就回「設定與實機不符」（ADR-0026 §2.5；腿裝回去了就把機體設定改回 biped）。白名單只讓這 6 顆被 ping，其他讀寫一律擋。
 - 本機指令：`duckd-ctl drive-start`（ID 40、41 要回應、已經是輪模式，duckd **不會自己改模式**；電壓、溫度正常；先寫速度 0 再開扭力並讀回）→ `drive-cmd --vx … --yaw … --duration …`（`vy` 不支援，不是 0 就回 `unsupported`；每筆最多 3 s）→ `drive-stop` → `drive-status`（狀態、停車原因、里程）。`status` 也有 `tracks` 欄位。
 - 停車一律照減速斜坡降到 0，停穩後關扭力（輪模式關扭力＝滑行）。安全條件觸發就鎖住，要再 `drive-start`。緊急停止同樣走斜坡；斜坡途中再一次就直接關扭力。停著超過 10 s 沒有指令就關扭力。duckd 要放開匯流排（rest、借給控制台、停止服務）前，先寫速度 0、關扭力。
 - 給 Nous 的 `walk` 還是 `unsupported`（`track drive: local control only …`）：台架驗證之前只能本機開。

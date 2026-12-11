@@ -93,7 +93,8 @@ ssh duck-pi4 'sudo systemctl stop duck-console'
 | `servo_console/system.py` | Pi 狀態、BNO055、足底開關、音效 |
 | `servo_console/server.py` | HTTP 伺服器（只用標準函式庫）與 API |
 | `servo_console/body_profile.py` | 機體設定 `biped`／`legless`（A 線，和 duckd 共用 `~/duck/body_profile.json`） |
-| `servo_console/tracks.py`、`tracks_ids.py` | 拆腿版的驅動舵機 40／41（速度控制，沿用 [`robot/tracks/duck_tracks`](../tracks/README.md) 的斜坡與安全規則） |
+| `servo_console/tracks.py`、`tracks_ids.py` | 拆腿版的驅動舵機 40／41：控制台這邊的借還匯流排、按住才走、速度檔位、狀態欄位 |
+| `servo_console/track_core.py` | 履帶的共用核心（duckd 也用這份）：匯流排讀寫、出力／關扭力、安全判斷、斜坡（沿用 [`robot/tracks/duck_tracks`](../tracks/README.md)）；匯流排上還有腿部 ID 就不能用 |
 | `tests/` | 單元測試（模擬匯流排；`test_body_profile.py`、`test_legless_tracks.py` 是拆腿版） |
 | 頁面原始碼 | [`assembly_viewer/web/src/console/`](../../assembly_viewer/web/src/console/)（沿用檢視器的網格解碼、樣式與打包；`npm run build:console` 產生 `dist/duck_console.html` 與 `dist/console_joints.json`） |
 

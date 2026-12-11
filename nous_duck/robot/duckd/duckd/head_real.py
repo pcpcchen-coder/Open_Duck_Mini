@@ -39,6 +39,7 @@ from .limits import (
 
 ensure_sibling_packages()
 from servo_console.bus import BusError  # noqa: E402
+from servo_console.body_profile import legs_present, legs_present_message  # noqa: E402
 from servo_console.controller import SPEED_CHOICES_DEG, CommandError, Controller, scan_port_users  # noqa: E402
 
 log = logging.getLogger("duckd.head_real")
@@ -63,9 +64,11 @@ class HeadOnlyBus:
     """匯流排的白名單包裝：預設只放行 ID 30–33；`allowed` 可以加上腿（`--legs`）。"""
 
     def __init__(self, inner, allowed: frozenset[int] = HEAD_IDS, passive: frozenset[int] = frozenset(),
-                 drive: frozenset[int] = frozenset()):
+                 drive: frozenset[int] = frozenset(), probe: frozenset[int] = frozenset()):
         self._inner = inner
         self.allowed = frozenset(allowed)
+        #: 拆腿版拆掉的腿（ID 12～14、22～24）：只能 ping（確認它們真的不在），其他一律擋
+        self.probe = frozenset(probe) - self.allowed
         #: 拆腿版的履帶驅動（ID 40、41，輪模式）：只能用輪模式的讀寫（read_mode、read_drive_fast、write_speeds）、
         #: 讀狀態、開關扭力；不能寫目標位置
         self.drive = frozenset(drive) - self.allowed
@@ -91,7 +94,8 @@ class HeadOnlyBus:
         self._inner.close()
 
     def ping(self, ids):
-        self._check(ids, passive_ok=True, drive_ok=True)
+        probe = set(int(i) for i in ids) & self.probe
+        self._check(set(int(i) for i in ids) - probe, passive_ok=True, drive_ok=True)
         return self._inner.ping(list(ids))
 
     def read_positions(self, ids):
@@ -181,6 +185,7 @@ class HeadBody:
         leg_settings: dict | None = None,
         torque_locked_ids: frozenset[int] = frozenset(),
         drive_ids: frozenset[int] = frozenset(),
+        absent_ids: frozenset[int] = frozenset(),
     ):
         self.limits = limits
         self.mock = mock
@@ -199,11 +204,16 @@ class HeadBody:
         #: 拆腿版的履帶驅動（ID 40、41）：duckd/tracks.py 透過 drive_io() 用同一條匯流排；放開匯流排前關扭力（滑行）
         self.drive_ids = frozenset(drive_ids)
         self.last_drive_off: dict | None = None
+        #: 拆腿版拆掉的腿（ID 12～14、22～24）：接手時 ping，還在就拒絕（設定與實機不符，ADR-0026 §2.5）
+        self.absent_ids = frozenset(absent_ids)
+        if self.absent_ids and legs:
+            raise ValueError("拆腿版（拆掉的腿）不能和 legs=True 一起用")
         if self.drive_ids & (HEAD_IDS | LEG_SERVO_IDS):
             raise ValueError(f"履帶驅動 ID {sorted(self.drive_ids)} 不能和頭、腿的 ID 重複")
 
         def factory():
-            self.bus = HeadOnlyBus(bus_factory(), allowed, passive=self.torque_locked_ids, drive=self.drive_ids)
+            self.bus = HeadOnlyBus(bus_factory(), allowed, passive=self.torque_locked_ids, drive=self.drive_ids,
+                                   probe=self.absent_ids)
             return self.bus
 
         kwargs = {"clock": clock} if clock else {}
@@ -244,6 +254,12 @@ class HeadBody:
         if self.controller.estop_reason:
             self.controller.release()
             raise EngageError(f"頭部後端在緊急停止狀態：{self.controller.estop_reason}")
+        if self.absent_ids:
+            with self.controller.lock:
+                present = legs_present(self.controller.bus, self.absent_ids)
+            if present:
+                self.controller.release()
+                raise EngageError(legs_present_message(present))
         self.torque_before = {n: bool(self.controller.joints[n].torque) for n in HEAD_JOINTS}
         off = [n for n, on in self.torque_before.items() if not on]
         try:
