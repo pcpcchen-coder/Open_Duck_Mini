@@ -306,6 +306,20 @@ class HangWatchdog:
         self._stop.set()
 
 
+def legless_refusal(path: Path | None) -> str | None:
+    """拆腿版（或機體設定檔壞掉）就不啟動雙足步態：上游會對 14 顆下指令，腿已經拆了。回傳拒絕原因；雙足回 None。"""
+    from ._paths import ensure_sibling_packages  # noqa: PLC0415
+
+    ensure_sibling_packages()
+    from servo_console.body_profile import BodyProfileError, load_body_profile  # noqa: PLC0415
+
+    try:
+        profile = load_body_profile(path)
+    except BodyProfileError as exc:
+        return f"機體設定檔讀不懂，不啟動雙足步態：{exc}"
+    return profile.legs_unavailable_reason()
+
+
 def main() -> int:  # pragma: no cover - 只在鴨子上跑（要上游 runtime 與真的硬體，或 --fake）
     p = argparse.ArgumentParser(description="步態 host（由 duckd walk-start 啟動）")
     p.add_argument("--run-dir", type=Path, default=Path("/run/duckd"))
@@ -320,6 +334,8 @@ def main() -> int:  # pragma: no cover - 只在鴨子上跑（要上游 runtime 
     p.add_argument("--imu-log-dir", type=Path, default=Path.home() / "duck" / "walk-logs",
                    help="每筆新的 IMU 讀值（約 50 Hz）記一行 JSON：imu-<時間>.jsonl；給 C 線對照新舊傾角")
     p.add_argument("--no-imu-log", action="store_true", help="不記 IMU")
+    p.add_argument("--body-profile-file", type=Path, default=Path.home() / "duck" / "body_profile.json",
+                   help="機體設定檔（和 duckd、控制台共用）；拆腿版就拒絕啟動")
     args = p.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     # 2026-12-05 晚實機：直走時步態 host 兩次卡住、被 duckd 用 SIGTERM 結束，看不到卡在哪裡。
@@ -327,6 +343,10 @@ def main() -> int:  # pragma: no cover - 只在鴨子上跑（要上游 runtime 
     # 收到 SIGTERM 先把所有執行緒的 traceback 寫到 stderr（journal），再照原本的處理結束（chain）
     sys.stdout.reconfigure(line_buffering=True)
     faulthandler.register(signal.SIGTERM, all_threads=True, chain=True)
+    why = legless_refusal(args.body_profile_file)
+    if why:
+        logging.error("步態 host 不啟動：%s", why)
+        return 3
 
     from .gait_host import build_rl_walk  # noqa: PLC0415
 

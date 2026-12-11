@@ -1,0 +1,231 @@
+"""拆腿版的履帶驅動後端（duckd/tracks.py）。
+
+用 servo_console 的模擬匯流排（mock，輪模式是假的動態）跑，不需要硬體；**不證明速度單位、方向或安裝正負號正確**。
+"""
+import json
+
+import pytest
+from conftest import make_harness
+from test_head_real import Clock, SpyBus
+
+from duckd.head_real import HEAD_IDS, HeadBody, HeadOnlyBus, LegAccessBlocked
+from duckd.limits import Limits
+from duckd.localctl import handle
+from duckd.tracks import DRIVE_IDS, TrackDrive
+
+from duck_tracks.wheel import decode_signed
+from servo_console.body_profile import LEGLESS_TORQUE_LOCKED_IDS, load_body_profile
+
+DT = 0.05
+
+
+def rig(tmp_path, *, wheel=True):
+    ids = sorted(HEAD_IDS | LEGLESS_TORQUE_LOCKED_IDS | DRIVE_IDS)
+    bus = SpyBus(ids)
+    bus._wheel_init()
+    for i in DRIVE_IDS:
+        bus.mode[i] = 1 if wheel else 0
+    cfg = tmp_path / "duck_config.json"
+    cfg.write_text(json.dumps({"joints_offsets": {}}))
+    body = HeadBody(Limits(), lambda: bus, cfg, clock=Clock(), mock=True,
+                    torque_locked_ids=LEGLESS_TORQUE_LOCKED_IDS, drive_ids=DRIVE_IDS)
+    body.engage()
+    t = TrackDrive(body.drive_io)
+    return t, bus, body
+
+
+def run(t, now, seconds):
+    for k in range(int(round(seconds / DT))):
+        now += DT
+        t.step(now)
+    return now
+
+
+def steps_written(bus, sid):
+    return [decode_signed(w[sid]) for w in bus.speed_writes if sid in w]
+
+
+def test_drive_ids_only_get_wheel_operations():
+    bus = SpyBus(sorted(HEAD_IDS | DRIVE_IDS))
+    bus.open()
+    b = HeadOnlyBus(bus, HEAD_IDS, drive=DRIVE_IDS)
+    b.read_mode([40, 41])
+    b.read_drive_fast([40, 41])
+    b.write_speeds({40: 100})
+    b.set_torque([40, 41], True)
+    with pytest.raises(LegAccessBlocked):
+        b.write_goals({40: 0.0})  # 輪模式不寫目標位置
+    with pytest.raises(LegAccessBlocked):
+        b.write_speeds({30: 100})  # 頭不能收速度
+    with pytest.raises(LegAccessBlocked):
+        b.read_drive_fast([13])
+
+
+def test_start_requires_wheel_mode_and_never_changes_mode(tmp_path):
+    t, bus, _ = rig(tmp_path, wheel=False)
+    res = t.start(0.0)
+    assert not res["ok"] and "輪模式" in res["error"]
+    assert t.state == "off" and all(bus.mode[i] == 0 for i in DRIVE_IDS)
+    assert not any(bus.torque[i] for i in DRIVE_IDS)
+
+
+def test_start_writes_zero_then_torque_and_confirms(tmp_path):
+    t, bus, _ = rig(tmp_path)
+    assert t.start(0.0)["ok"] and t.state == "ready"
+    assert bus.speed_writes[0] == {40: 0, 41: 0}
+    assert all(bus.torque[i] for i in DRIVE_IDS)
+
+
+def test_vy_is_reported_unsupported(tmp_path):
+    t, bus, _ = rig(tmp_path)
+    t.start(0.0)
+    res = t.command(0.05, 0.02, 0.0, 1.0, 0.0)
+    assert not res["ok"] and res["reason"] == "unsupported" and "vy" in res["error"]
+    assert not t.command(0.05, 0.0, 0.0, 5.0, 0.0)["ok"]  # 最多 3 s
+
+
+def test_forward_ramps_up_then_command_expiry_ramps_down_and_relaxes(tmp_path):
+    t, bus, _ = rig(tmp_path)
+    t.start(0.0)
+    assert t.command(0.1, 0.0, 0.0, 1.0, 0.0)["ok"]
+    now = run(t, 0.0, 0.1)
+    first = abs(steps_written(bus, 40)[-1])
+    now = run(t, now, 0.5)
+    assert abs(steps_written(bus, 40)[-1]) > first  # 加速斜坡（0.5 m/s²），不是一下跳到目標
+    assert t.last["tracks_mps"][0] == pytest.approx(0.1, abs=1e-6)
+    # 左右鏡像安裝：預設右邊反向（猜的，待台架核對）
+    assert steps_written(bus, 40)[-1] > 0 > steps_written(bus, 41)[-1]
+    now = run(t, now, 1.0)  # 指令 1 s 到期 → 照減速斜坡停，扭力保持
+    assert t.state == "ready" and t.last["tracks_mps"] == [0.0, 0.0] and steps_written(bus, 40)[-1] == 0
+    now = run(t, now, 10.5)  # 停著 10 s 沒指令 → 關扭力
+    assert t.state == "off" and t.torque_off["confirmed"]
+    assert not any(bus.torque[i] for i in DRIVE_IDS)
+    assert t.odom.pose.distance > 0.05 and t.odom.pose.yaw_source == "tracks"
+
+
+def test_stop_never_exceeds_decel(tmp_path):
+    t, bus, _ = rig(tmp_path)
+    t.start(0.0)
+    t.command(0.12, 0.0, 0.0, 3.0, 0.0)
+    now = run(t, 0.0, 1.0)
+    t.stop(now, "test")
+    speeds = []
+    while t.state != "off":
+        now += DT
+        t.step(now)
+        if t.last:
+            speeds.append(t.last["tracks_mps"][0])
+    drops = [a - b for a, b in zip(speeds, speeds[1:])]
+    assert max(drops) <= 1.0 * DT + 1e-9  # 減速度 ≤ 1 m/s²（J 線評估：約 4 m/s² 會往前翻）
+
+
+def test_turn_in_place_spins_tracks_opposite(tmp_path):
+    t, bus, _ = rig(tmp_path)
+    t.start(0.0)
+    t.command(0.0, 0.0, 0.5, 1.0, 0.0)  # 逆時針
+    run(t, 0.0, 0.6)
+    vl, vr = t.last["tracks_mps"]
+    assert vl < 0 < vr
+
+
+def test_stall_trips_safety_stop_and_locks(tmp_path):
+    t, bus, _ = rig(tmp_path)
+    t.start(0.0)
+    t.command(0.1, 0.0, 0.0, 3.0, 0.0)
+    now = run(t, 0.0, 0.3)
+    bus.stalled.add(41)
+    now = run(t, now, 2.0)
+    assert t.state == "off" and any("堵轉" in f for f in t.fault)
+    res = t.command(0.1, 0.0, 0.0, 1.0, now)
+    assert not res["ok"] and "堵轉" in res["error"]
+
+
+def test_low_voltage_trips(tmp_path):
+    t, bus, _ = rig(tmp_path)
+    t.start(0.0)
+    t.command(0.05, 0.0, 0.0, 3.0, 0.0)
+    now = run(t, 0.0, 0.3)
+    bus.voltage = 6.2
+    run(t, now, 1.0)
+    assert t.state == "off" and any("電壓" in f for f in t.fault)
+
+
+def test_read_failures_stop(tmp_path):
+    t, bus, _ = rig(tmp_path)
+    t.start(0.0)
+    t.command(0.05, 0.0, 0.0, 3.0, 0.0)
+    now = run(t, 0.0, 0.3)
+    bus.fail_reads = 1000
+    run(t, now, 1.0)
+    assert t.state == "off" and any("讀取失敗" in f for f in t.fault)
+
+
+def test_second_estop_cuts_torque_immediately(tmp_path):
+    t, bus, _ = rig(tmp_path)
+    t.start(0.0)
+    t.command(0.12, 0.0, 0.0, 3.0, 0.0)
+    now = run(t, 0.0, 1.0)
+    t.estop("button", now)
+    assert t.state == "stopping" and any(bus.torque[i] for i in DRIVE_IDS)  # 第一次：照斜坡
+    t.estop("button again", now)
+    assert t.state == "off" and not any(bus.torque[i] for i in DRIVE_IDS)
+
+
+def test_body_release_cuts_drive_torque(tmp_path):
+    t, bus, body = rig(tmp_path)
+    t.start(0.0)
+    t.command(0.1, 0.0, 0.0, 3.0, 0.0)
+    run(t, 0.0, 0.5)
+    body.release(relax=True)
+    assert not any(bus.torque[i] for i in DRIVE_IDS) and bus.speed_reg[40] == 0
+    assert body.last_drive_off["ok"]
+
+
+def test_core_and_local_control_integration(tmp_path):
+    t, bus, body = rig(tmp_path)
+    h = make_harness(body=body, engage=False)
+    h.core.body_profile = load_body_profile(override="legless")
+    h.core.tracks = t
+    assert handle(h.core, None, {"cmd": "drive-start"}, now=h.t)["ok"]
+    assert handle(h.core, None, {"cmd": "drive-cmd", "vx": 0.05, "duration": 1.0}, now=h.t)["ok"]
+    res = handle(h.core, None, {"cmd": "drive-cmd", "vy": 0.05, "duration": 1.0}, now=h.t)
+    assert not res["ok"] and "vy" in res["error"]
+    h.run(0.5)
+    assert any(steps_written(bus, 40))
+    assert "local control only" in h.core.capabilities()["walk"]["reason"]
+    st = handle(h.core, None, {"cmd": "status"}, now=h.t)
+    assert st["tracks"]["state"] == "ready"
+    h.core.local_estop("test", h.t)
+    h.run(0.5)
+    assert t.state == "off" and not any(bus.torque[i] for i in DRIVE_IDS)
+    assert not handle(h.core, None, {"cmd": "drive-start"}, now=h.t)["ok"]  # 緊急停止鎖住時不能開
+
+
+def test_drive_commands_refused_without_tracks():
+    h = make_harness()
+    res = handle(h.core, None, {"cmd": "drive-start"}, now=h.t)
+    assert not res["ok"] and "拆腿版" in res["error"]
+
+
+def test_hips_rechecked_periodically_while_engaged(tmp_path):
+    t, bus, body = rig(tmp_path)
+    assert body.locked_report["torque_off_confirmed"]
+    bus.torque[10] = True  # 有人（或干擾）把髖部打開了
+    body.read(100.0)
+    assert not bus.torque[10] and body.locked_report["turned_off"] == [10]
+
+
+def test_rest_while_driving_leaves_no_misleading_fault(tmp_path):
+    t, bus, body = rig(tmp_path)
+    h = make_harness(body=body, engage=False)
+    h.core.body_profile = load_body_profile(override="legless")
+    h.core.tracks = t
+    assert handle(h.core, None, {"cmd": "drive-start"}, now=h.t)["ok"]
+    handle(h.core, None, {"cmd": "drive-cmd", "vx": 0.1, "duration": 3.0}, now=h.t)
+    h.run(0.5)
+    h.core.halt_tracks("release bus")  # _finish_release／停止服務在 body.release 之前呼叫
+    assert t.state == "off"
+    body.release(relax=True)
+    t.step(h.t + 1.0)  # 之後的控制迴圈不再要匯流排
+    assert t.state == "off" and not any(bus.torque[i] for i in DRIVE_IDS)
+    assert not any("匯流排不在" in f for f in t.fault)

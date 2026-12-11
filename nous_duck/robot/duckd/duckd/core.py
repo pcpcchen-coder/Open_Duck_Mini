@@ -22,6 +22,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from . import SOFTWARE
+from ._paths import ensure_sibling_packages
 from .arbiter import Decision, SafetyArbiter
 from .battery_watch import BatteryWatch
 from .body import BodyReading, EngageError
@@ -32,6 +33,15 @@ from .posture import PostureMotion
 from .presence import CONVERSATION_STATES, EXPRESSION, PresenceState, head_target
 from .protocol import PROTOCOL_VERSION, Protocol
 from .track import SoundTrackConfig, SoundTracker
+
+ensure_sibling_packages()
+try:
+    from servo_console.body_profile import BodyProfile  # noqa: E402  duckd、控制台、步態 host 共用的機體設定
+except ImportError as exc:  # 模擬身體也需要：機體設定決定哪些指令可用
+    raise ImportError(
+        f"duckd 找不到 servo_console.body_profile（{exc}）。repo 裡要有 nous_duck/robot/servo_console；"
+        "Pi 上要用 deploy_duckd.sh 部署（會複製到 ~/duck/duckd/servo_console）"
+    ) from exc
 
 log = logging.getLogger("duckd.core")
 
@@ -122,6 +132,8 @@ class Duckd:
         self.voice = voice  # 把 presence 送回喚醒服務（voice_out.PresenceRelay）；None＝不送
         self.duck_id = duck_id
         self.hardware_profile = hardware_profile
+        #: 機體設定（servo_console.body_profile）：雙足或拆腿版。__main__ 依設定檔／命令列換掉
+        self.body_profile = BodyProfile()
         self.allow_unverified_gestures = allow_unverified_gestures
         self.head_reason = head_reason
         self.tracking_reason = {"sound": "XVF3800 DOA, head yaw only; accuracy not characterised"}
@@ -200,6 +212,8 @@ class Duckd:
         self.bus_lend_last: dict | None = None
         #: 走路時的匯流排交接（ADR-0022，walk_session.WalkSession）；只有 --legs 時由 __main__ 建立
         self.walk = None
+        #: 拆腿版的履帶驅動（duckd/tracks.TrackDrive）；只有 --tracks 時由 __main__ 建立
+        self.tracks = None
         self._lend_check_at = 0.0
         #: 上一次「放到休息姿勢再放鬆」的結果：有沒有在時限內到位、扭力有沒有回讀確認關掉
         self.last_relax: dict | None = None
@@ -254,7 +268,12 @@ class Duckd:
         def put(name: str, status: str, reason: str | None = None) -> None:
             caps[name] = {"status": status, **({"reason": reason[:120]} if reason else {})}
 
-        put("walk", "unsupported", self.arbiter.walk_unsupported_reason or "gait host not integrated")
+        if self.body_profile.legless and self.tracks is not None:
+            put("walk", "unsupported", "track drive: local control only (duckd-ctl drive-*), not verified on hardware")
+        elif self.body_profile.legless:
+            put("walk", "unsupported", "legless body profile: biped gait removed; track drive not enabled (--tracks)")
+        else:
+            put("walk", "unsupported", self.arbiter.walk_unsupported_reason or "gait host not integrated")
         if self.parked:
             put("head", "unsupported", "head parked: torque held, duckd monitoring voltage/temperature; re-engages on conversation")
             put("battery", "degraded", "voltage read from head servos only; no charge sensing")
@@ -796,7 +815,7 @@ class Duckd:
         """接手腿（`--legs` 模式）。失敗丟 EngageError。"""
         with self.lock:
             if self.posture is None:
-                raise EngageError("這個 duckd 沒有用 --legs 啟動，不能接手腿")
+                raise EngageError(self.body_profile.legs_unavailable_reason() or "這個 duckd 沒有用 --legs 啟動，不能接手腿")
             self._require_bus()
             if self.arbiter.estop_reason:
                 raise EngageError(f"緊急停止鎖定中：{self.arbiter.estop_reason}")
@@ -810,7 +829,7 @@ class Duckd:
         """關掉腿的扭力（倒地後用）。回傳 body 的結果 {torque_off_confirmed, error}。失敗丟 EngageError。"""
         with self.lock:
             if self.posture is None:
-                raise EngageError("這個 duckd 沒有用 --legs 啟動")
+                raise EngageError(self.body_profile.legs_unavailable_reason() or "這個 duckd 沒有用 --legs 啟動")
             self._require_bus()
             out = self.body.relax_legs()
             self.posture.detach()
@@ -824,7 +843,8 @@ class Duckd:
         with self.lock:
             p, r, a = self.posture, self.reading, self.arbiter
             if p is None:
-                return {"ok": False, "reason": "unsupported", "error": "duckd was not started with --legs"}
+                return {"ok": False, "reason": "unsupported",
+                        "error": self.body_profile.legs_unavailable_reason() or "duckd was not started with --legs"}
             if not r.legs_engaged or r.legs is None:
                 return {"ok": False, "reason": "unsupported", "error": "legs are not engaged (duckd-ctl engage-legs)"}
             if a.estop_reason:
@@ -845,7 +865,7 @@ class Duckd:
     def posture_stop(self, now: float, why: str = "stop") -> dict:
         with self.lock:
             if self.posture is None:
-                return {"ok": False, "error": "duckd was not started with --legs"}
+                return {"ok": False, "error": self.body_profile.legs_unavailable_reason() or "duckd was not started with --legs"}
             was = self.posture.state
             state = self.posture.hold()
             if was == "moving":
@@ -925,6 +945,8 @@ class Duckd:
         with self.lock:
             if self.posture is not None:
                 self.posture_stop(now, "release")
+            if self.tracks is not None:
+                self.tracks.stop(now, f"release: {why}")  # 頭回位期間履帶照減速斜坡停下（通常 0.2 s 內停穩、關扭力）
             if not self.reading.engaged and not getattr(self.body, "engaged", False):
                 return False
             if self.parked and not relax:
@@ -954,11 +976,18 @@ class Duckd:
                     self.arbiter.local_head_goal(self._release_target)
             return True
 
+    def halt_tracks(self, why: str) -> None:
+        """放開匯流排之前：履帶還沒停穩就直接寫 0、關扭力（TrackDrive.halt_now），狀態回 off，
+        之後的控制迴圈不會再去要匯流排、也不會記一筆「匯流排不在 duckd 手上」的誤導 fault。"""
+        if self.tracks is not None:
+            self.tracks.halt_now(why)
+
     def _finish_release(self, now: float) -> None:
         self._releasing_until = None
         relax, self._release_relax = self._release_relax, False
         try:
             if relax or self.arbiter.estop_reason:
+                self.halt_tracks("release bus")
                 self.body.release(relax=True)
                 lr = getattr(self.body, "last_release", None) or {}
                 self.last_relax = {"at": round(now, 2), "reached_rest": self._release_reached if relax else None,
@@ -1030,6 +1059,8 @@ class Duckd:
             self._end_tracking()
             if self.walk is not None:
                 self.walk.forward_estop(reason, now)  # 走路中匯流排在步態 host 手上：轉給它（ADR-0022 §2.5）
+            if self.tracks is not None:
+                self.tracks.estop(reason, now)  # 照減速斜坡停下、鎖住（再一次就直接關扭力）
             if hasattr(self.body, "estop"):
                 self.body.estop(reason)
 
@@ -1685,6 +1716,8 @@ class Duckd:
             self._lend_step(now)
             if self.walk is not None:
                 self.walk.step(now)
+            if self.tracks is not None:
+                self.tracks.step(now)
             self._auto_engage_step(now, r)
             r = self.reading  # 接手或放開後重讀過
 

@@ -251,6 +251,9 @@ class WalkSession:
     # ---------------------------------------------------------- 內部
     def _preconditions(self, suspended: bool) -> str | None:
         c, a, r = self.core, self.core.arbiter, self.core.reading
+        legless = c.body_profile.legs_unavailable_reason() if hasattr(c, "body_profile") else None
+        if legless:
+            return legless
         if c.posture is None:
             return "duckd 沒有用 --legs 啟動：走路要 duckd 管腿"
         if c.bus_lent is not None:
@@ -290,6 +293,8 @@ class WalkSession:
                 c.posture_stop(now, "walk handoff")
             c.bus_lent = {"holder": "步態 host", "pid": 0, "kind": "gait", "since": round(now, 2), "was_engaged": True,
                           "paused_checks": []}
+            if hasattr(c, "halt_tracks"):
+                c.halt_tracks("walk handoff")  # 拆腿版不會走到這裡（walk-start 被拒），保險
             c.body.release(relax=False)
             c.arbiter.disable_head()
             c.parked_since = None

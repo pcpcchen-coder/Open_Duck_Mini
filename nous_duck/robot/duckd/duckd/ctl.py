@@ -26,6 +26,13 @@
     python -m duckd.ctl walk-stop                     # 結束走路 → duckd 收回匯流排、重新接手
     python -m duckd.ctl walk-status
     python -m duckd.ctl walk-recover                  # 交接停在 failed 時（人處理過之後）：收回匯流排、重新接手
+
+履帶（拆腿版，duckd 要 `--body-profile legless`（或設定檔）加 `--tracks`；**只有單元測試＋模擬匯流排**，人在旁邊、手邊能切舵機電源）：
+
+    python -m duckd.ctl drive-start                       # 確認 ID 40、41 是輪模式 → 速度 0 → 開扭力（讀回）
+    python -m duckd.ctl drive-cmd --vx 0.05 --duration 2  # 一筆速度（vx m/s、yaw rad/s；vy 不支援；最多 3 s）
+    python -m duckd.ctl drive-stop                        # 照減速斜坡停下、關扭力
+    python -m duckd.ctl drive-status                      # 狀態、停車原因、里程
 """
 from __future__ import annotations
 
@@ -43,7 +50,8 @@ def main() -> int:
         "cmd",
         choices=["status", "engage", "release", "estop", "clear-estop", "reset-fallen", "engage-legs", "posture", "posture-stop",
                  "look", "eyes-reinit", "rest",
-                 "walk-start", "walk-cmd", "walk-resume", "walk-pause", "walk-stop", "walk-status", "walk-hold", "walk-release", "walk-recover"],
+                 "walk-start", "walk-cmd", "walk-resume", "walk-pause", "walk-stop", "walk-status", "walk-hold", "walk-release", "walk-recover",
+                 "drive-start", "drive-cmd", "drive-stop", "drive-status"],
     )
     p.add_argument("target", nargs="?", choices=["crouch", "stand"], help="posture 的目標")
     p.add_argument("--duration", type=float, default=None, help="posture 走完整條路徑的秒數（3～10）")
@@ -80,6 +88,8 @@ def main() -> int:
         fields.update(vx=args.vx, vy=args.vy, yaw=args.yaw)
     elif args.cmd == "walk-cmd":
         fields.update(vx=args.vx, vy=args.vy, yaw=args.yaw, duration_s=args.duration if args.duration is not None else 1.0)
+    elif args.cmd == "drive-cmd":
+        fields.update(vx=args.vx, vy=args.vy, yaw=args.yaw, duration=args.duration if args.duration is not None else 1.0)
     elif args.cmd == "eyes-reinit":
         fields["hard"] = not args.soft
     if args.cmd != "posture" and args.target is not None:

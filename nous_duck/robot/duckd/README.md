@@ -299,6 +299,37 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
   socket 請求 `{"cmd":"try_move","id":"look_up"}` 或 `{"cmd":"try_move","move":{…}}`，立刻回 `{"ok":true,"play_id",…,"clamp_detail",…}`；失敗回 `code`：`not_found`／`invalid`（`errors`）／`disabled`／`busy`／`blocked`／`engage_failed`／`unavailable`（沒有對應表）。`{"cmd":"try_move_stop"}` 停在目前位置。
   頭沒出力時短暫接手，播完或中止後放開（回到接手位置，扭力保持）。不需要 Nous 的租約。試播不送 `gesture_done` 給 Nous。
 
+## 拆腿版（履帶）機體設定（`body_profile=legless`，2026-12-11）
+
+拆腿版的硬體見 [`hardware/tracks/README.md`](../../hardware/tracks/README.md) §14：每邊拆掉髖 pitch、膝、踝（ID 12～14、22～24），留下的髖 yaw、髖 roll（ID 10、11、20、21）鎖在骨盆架上，必須關扭力。duckd、舵機控制台、步態 host 讀**同一份**設定（[`servo_console/body_profile.py`](../servo_console/servo_console/body_profile.py)）：
+
+- 設定方式：在 Pi 上寫 `~/duck/body_profile.json`，內容 `{"body": "legless"}`，再重啟 duckd 與 duck-console（重啟前頭會放到休息姿勢）。**沒有這個檔案就是雙足**（現在的行為）。改回雙足：刪掉檔案或寫 `{"body": "biped"}`。命令列 `--body-profile legless|biped` 會蓋過檔案（開發用）。檔案壞掉或值不認得：程式拒絕啟動，不猜。
+- duckd：只碰頭頸 4 顆；ID 10、11、20、21 只能讀、只能關扭力（白名單包裝 `HeadOnlyBus` 擋掉寫目標與開扭力），接手頭時檢查一次，開著就關掉並讀回，結果在 `duckd-ctl status` 的 `body_profile.hips_locked`；讀不到（例如沒接）只回報，不擋頭。ID 12～14、22～24 從頭到尾不碰。
+- `--legs`（`DUCKD_TEST_ARGS`）在拆腿版不生效，`status` 的 `body_profile.legs_flag_ignored` 會是 `true`。
+- `walk-start`、`engage-legs`、`posture` 一律拒絕並回報「拆腿版…」的原因；給 Nous 的能力 `walk` 是 `unsupported`（`legless body profile: biped gait removed; track drive not integrated yet`）。履帶驅動後端另外做。
+- 步態 host（`gait_host_main.py`）自己也讀設定檔：拆腿版或檔案壞掉就不啟動。
+- 頭部功能（對話、表情、轉頭、休息姿勢）照舊。
+- 驗證層級：**單元測試＋模擬匯流排**（`tests/test_body_profile.py`、`servo_console/tests/test_body_profile.py`），沒有在拆腿的實機上跑過。
+
+## 履帶驅動（拆腿版 `--tracks`，2026-12-11）
+
+設計與限制寫在 [`duckd/tracks.py`](duckd/tracks.py) 開頭，摘要如下。驗證層級：**單元測試＋模擬匯流排**（`tests/test_tracks.py`；模擬匯流排的輪模式是假的動態），**沒有在實機上跑過**，速度單位、方向、左右安裝正負號都還沒核對。
+
+- 啟用：拆腿版機體設定加 `--tracks`（`DUCKD_EXTRA_ARGS` 或 `DUCKD_TEST_ARGS`），只能和 `--body head` 一起用；雙足時加 `--tracks` 會拒絕啟動。
+- **duckd 自己驅動 ID 40、41，不走 ADR-0022 的匯流排交接**：匯流排一直在 duckd 的 HeadBody 手上，履帶透過 `HeadBody.drive_io()` 用同一個匯流排物件和同一把鎖。白名單包裝只讓 40、41 做輪模式讀寫（`read_mode`、`read_drive_fast`、`write_speeds`）、讀狀態、開關扭力，不能寫目標位置；頭不能收速度。
+- 重用 [`robot/tracks`](../tracks/README.md) 的 duck_tracks（直接相依，不複製）：差速、速度上限、加速 0.5 m/s²、減速 1.0 m/s²、0.5 s 指令期限、溫度／電壓／狀態位元／堵轉／讀取失敗的停車條件、里程。部署腳本會把 `duck_tracks` 一起複製到 Pi。
+- 本機指令：`duckd-ctl drive-start`（ID 40、41 要回應、已經是輪模式，duckd **不會自己改模式**；電壓、溫度正常；先寫速度 0 再開扭力並讀回）→ `drive-cmd --vx … --yaw … --duration …`（`vy` 不支援，不是 0 就回 `unsupported`；每筆最多 3 s）→ `drive-stop` → `drive-status`（狀態、停車原因、里程）。`status` 也有 `tracks` 欄位。
+- 停車一律照減速斜坡降到 0，停穩後關扭力（輪模式關扭力＝滑行）。安全條件觸發就鎖住，要再 `drive-start`。緊急停止同樣走斜坡；斜坡途中再一次就直接關扭力。停著超過 10 s 沒有指令就關扭力。duckd 要放開匯流排（rest、借給控制台、停止服務）前，先寫速度 0、關扭力。
+- 給 Nous 的 `walk` 還是 `unsupported`（`track drive: local control only …`）：台架驗證之前只能本機開。
+- **還沒有**：翻倒（傾角）保護（duckd 沒有讀 IMU）；台架參數（單位、正負號）要用 `duck_tracks calibrate` 核對後再改 `DriveConfig`。
+- **控制端消失時輪子不會停**：輪模式（模式 1）的舵機照最後寫進去的速度一直轉，直到收到新指令或斷電。三種情況：
+  1. **Pi 斷電或當機、舵機電源還在**（12-11 的斷電就是這樣，腿還硬著）：duckd、systemd 都不在了，軟體完全救不到。**最需要處理。**
+  2. duckd 行程異常結束：systemd 還在，理論上能補救（見下面 (a)），目前沒做。
+  3. duckd 卡住（行程還在、控制迴圈不動）：同上，目前沒做。
+  所以：**Pi 5 V 供電問題（K 線，P05C 供電時欠壓重開）沒解決之前，履帶不要落地跑**，只在台架（履帶離地）測；要有**能切舵機電源的實體開關**，人在旁邊、手放在開關上。軟體面的緩解評估（2026-12-11，**沒有實機驗證**）：
+  - (a) systemd `ExecStopPost=`：服務停止或異常結束後 systemd 會執行它（包括被 signal 殺掉、非 0 結束），可以另開序列埠對 40、41 寫速度 0、關扭力。**可行但只救得到情況 2**；情況 3 要再加 `WatchdogSec=`＋duckd 定期 `sd_notify("WATCHDOG=1")`，逾時由 systemd 殺掉再走 ExecStopPost。救不到情況 1。還沒做。
+  - (b) 舵機端自己停：查 Feetech 公開資料，**沒查到 STS3215 有通訊逾時（看門狗）保護**；EEPROM 的「保護時間」是堵轉過載保護（約 80% 扭力持續約 2 s），不是通訊逾時。替代方案是**模式 3（步進模式）**：目標位置寫成「從目前位置再走多少步」，走完就自己停；控制端每 50 ms 補一段約 0.1～0.2 s 份量的步數，控制端消失時最多再滑一小段就停。**這能救情況 1～3**，但沒有在實機試過：補指令時會不會頓挫、加減速暫存器怎麼配合、讀回位置的意義（模式 3 讀回的是與目標的差）都要台架驗證，duck_tracks 和 duckd 目前都只支援模式 1。建議 J 線台架時一併評估。
+
 ## 走路時的匯流排交接（ADR-0022，草案）
 
 設計：[ADR-0022](../../docs/adr/ADR-0022-walk-bus-handoff.md)；流程：[走路測試流程](../../docs/walk-test-plan.md)。驗證層級：**單元測試（假程序、假通道、MockBody）**，沒有連過真的舵機。

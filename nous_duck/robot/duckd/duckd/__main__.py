@@ -52,7 +52,23 @@ def head_range_from_settings(values_deg: dict[str, float]) -> tuple[dict[str, tu
 WALK_REASON = "gait host not integrated; feet switches not wired; needs attended bring-up"
 
 
+def load_profile(args):
+    """機體設定：命令列 → 設定檔 → 雙足。拆腿版時 --legs 不生效（腿已拆），回傳 (profile, notes)。
+    設定檔壞掉：丟 BodyProfileError，duckd 不啟動（不猜是雙足還是拆腿）。"""
+    from servo_console.body_profile import BodyProfile, load_body_profile  # noqa: PLC0415
+
+    override, path = getattr(args, "body_profile", None), getattr(args, "body_profile_file", None)
+    profile = load_body_profile(path, override) if (override or path) else BodyProfile()
+    notes = {}
+    if profile.legless and getattr(args, "legs", False):
+        logging.warning("機體設定是拆腿版（%s）：--legs 不生效，duckd 不管腿", profile.source)
+        args.legs = False
+        notes["legs_flag_ignored"] = True
+    return profile, notes
+
+
 def build(args) -> tuple[Duckd, LinkRunner]:
+    profile, profile_notes = load_profile(args)
     # 頭部限制：命令列有給就用命令列；否則用鴨子設定（ADR-0019）；都沒有就是 30°/s、不設視窗（原本的預設）
     settings = SettingsInput(args.settings_dir) if getattr(args, "settings_dir", None) else None
     if settings is not None:
@@ -86,8 +102,17 @@ def build(args) -> tuple[Duckd, LinkRunner]:
         from .head_real import HeadBody
 
         leg_values = dict(settings.watcher.view.values) if settings is not None and settings.watcher is not None else None
+        from servo_console.body_profile import LEGLESS_TORQUE_LOCKED_IDS  # noqa: PLC0415
+
+        want_tracks = bool(getattr(args, "tracks", False))
+        if want_tracks and not profile.legless:
+            raise SystemExit("--tracks 只能在拆腿版（--body-profile legless 或設定檔）用：雙足時 ID 40、41 不該在匯流排上")
+        from .tracks import DRIVE_IDS  # noqa: PLC0415
+
         body = HeadBody.real(limits, args.serial, args.duck_config, legs=getattr(args, "legs", False),
-                             restore_torque=args.release_torque == "restore", leg_settings=leg_values)
+                             restore_torque=args.release_torque == "restore", leg_settings=leg_values,
+                             torque_locked_ids=LEGLESS_TORQUE_LOCKED_IDS if profile.legless else frozenset(),
+                             drive_ids=DRIVE_IDS if want_tracks else frozenset())
     eyes = None
     if not args.no_eyes:
         try:
@@ -149,6 +174,17 @@ def build(args) -> tuple[Duckd, LinkRunner]:
         core.rest_pose = dict(zip(("neck_pitch", "head_pitch", "head_yaw", "head_roll"), vals))
     if getattr(args, "park_idle_s", None) is not None:
         core.park_idle_s = max(30.0, float(args.park_idle_s))
+    core.body_profile = profile
+    if getattr(args, "tracks", False):
+        if args.body == "mock":
+            raise SystemExit("--tracks 要 --body head（模擬身體沒有履帶）")
+        from .tracks import TrackDrive  # noqa: PLC0415
+
+        core.tracks = TrackDrive(body.drive_io)
+        logging.warning("履帶驅動啟用（ID 40、41；只有單元測試＋模擬匯流排驗證過）")
+    core.body_profile_notes = profile_notes
+    if profile.legless:
+        logging.warning("機體設定：拆腿版（%s）。不碰 ID 12～14、22～24；ID 10、11、20、21 鎖定關扭力；雙足步態停用", profile.source)
     core.settings_input = settings
     core.settings_status = settings.status() if settings is not None else None
     if settings is not None:
@@ -175,6 +211,14 @@ def main() -> int:
         help="開發用（ADR-0020 草案，沒有實機驗證）：也管腿部 10 顆，可以用 duckd-ctl engage-legs／posture 蹲低與起立。"
         "接手頭部時不碰腿；緊急停止會讓 14 顆都放鬆",
     )
+    p.add_argument("--body-profile", choices=["biped", "legless"], default=None,
+                   help="機體設定：biped＝雙足、legless＝拆腿版（履帶；不碰 ID 12～14、22～24，ID 10、11、20、21 鎖定關扭力，"
+                   "雙足步態與接手腿都拒絕）。沒給就讀 --body-profile-file；檔案也沒有就是雙足")
+    p.add_argument("--body-profile-file", type=Path, default=Path.home() / "duck" / "body_profile.json",
+                   help="機體設定檔（duckd、舵機控制台、步態 host 共用），內容 {\"body\": \"legless\"}")
+    p.add_argument("--tracks", action="store_true",
+                   help="拆腿版的履帶驅動（ID 40、41 輪模式；duckd-ctl drive-*）。只有拆腿版、--body head 才能用；"
+                   "沒有實機驗證，人要在旁邊、手邊能切舵機電源")
     p.add_argument("--engage", action="store_true", help="啟動後直接接手硬體（預設不碰硬體，等 `duckd.ctl engage`）")
     p.add_argument("--serial", default="/dev/ttyACM0")
     p.add_argument("--rest-pose", default=None,
@@ -274,6 +318,7 @@ def main() -> int:
             time.sleep(0.05)
         if getattr(core.body, "engaged", False):
             logging.error("放到休息姿勢逾時；直接關頭部扭力、放開匯流排")
+            core.halt_tracks("duckd stopping")
             core.body.release(relax=True)
     link.stop()
     if core.eyes:
