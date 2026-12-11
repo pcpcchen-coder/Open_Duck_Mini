@@ -12,7 +12,8 @@ duckd 主程式也還沒有把 duck-link 的 `walk` 接到這裡（`capabilities
 2. 腳本載入後、建立 `RLWalk` 之前，把模組裡的 `XBoxController` 名稱換成 `ArbiterCommandSource` 的工廠。
    主迴圈完全照上游執行；工作目錄設成 `scripts/`，上游才讀得到 `./polynomial_coefficients.pkl`。
 3. `ArbiterCommandSource.get_last_command()` 回傳和上游一樣的四元組（7 維指令、Buttons、左右扳機）。
-   暫停直接設 `RLWalk.paused`，不模擬按 A 鍵；IMU 只讀 `imu.last_imu_data`，不呼叫 `get_data()`。
+   暫停直接設 `RLWalk.paused`，不模擬按 A 鍵；IMU 平常只讀 `imu.last_imu_data`，不呼叫 `get_data()`（策略在用）；
+   **暫停中**策略不跑，改由這裡呼叫 `get_data()` 取新讀值，跌倒偵測才看得到暫停時倒下（2026-12-11）。
 
 風險：依賴上游模組的內部名稱（`XBoxController`、`RLWalk`、`paused`、`imu.last_imu_data`、`feet_contacts`），
 只對鎖定的 commit 成立；換 commit 要重跑載入測試。
@@ -111,7 +112,17 @@ class ArbiterCommandSource:
             self.bridge.before(now)
         if rl is not None:
             imu = getattr(rl, "imu", None)
-            data = getattr(imu, "last_imu_data", None)  # 只讀最新值，不呼叫 get_data()
+            if self.last_output is not None and self.last_output.want_pause:
+                # 上一圈已經暫停：上游主迴圈不跑 get_obs，沒人取 IMU，last_imu_data 會停在暫停前那筆。
+                # 2026-12-11 實機：停下後暫停站著，慢慢往右後倒，跌倒偵測一直看舊讀值、沒發現。
+                # 暫停時策略不吃 IMU，這裡代取不會搶走策略的讀值；走路中照舊只讀 last_imu_data。
+                get = getattr(imu, "get_data", None)
+                if get is not None:
+                    try:
+                        get()
+                    except Exception:  # noqa: BLE001 - 讀不到就沿用舊值，和上游 get_data 的作法一樣
+                        pass
+            data = getattr(imu, "last_imu_data", None)
             if isinstance(data, dict) and "accelero" in data:
                 tilt = tilt_from_accel(data["accelero"])
             contacts = getattr(rl, "feet_contacts", None)
