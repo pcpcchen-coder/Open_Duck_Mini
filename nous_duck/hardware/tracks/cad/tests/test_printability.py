@@ -68,3 +68,42 @@ def _close(a, b, path=""):
 def test_committed_summary_matches_generator(result):
     committed = json.loads((OUT_DIR / "parts.json").read_text(encoding="utf-8"))
     _close(committed, json.loads(json.dumps(result.summary, ensure_ascii=False)))
+
+
+#: 列印方向下「比 45° 還平、朝下、不在列印板上」的面積上限（mm²）。這些零件都標「不用支撐」：
+#: 剩下的懸空只能是小孔的頂（熱熔螺母孔、M4 長槽、沉頭）、鏈輪齒槽上的擋邊（每段約 2.8 mm 寬），
+#: 以及驅動鏈輪腹板的 Ø30 橋接。v0 的底盤主體離列印板 8 mm（約 12300 mm²）、支撐座內部挖空的頂與側窗
+#: （約 9600 mm²）、驅動鏈輪凸台朝下時的外圈（約 1500 mm²）都會被這個測試擋下來。
+OVERHANG_BUDGET_MM2 = {
+    "track_belt": 1.0,
+    "drive_sprocket": 1100.0,
+    "idler_sprocket": 420.0,
+    "idler_spacer": 1.0,
+    "servo_pod_left": 40.0,
+    "servo_pod_right": 40.0,
+    "servo_cap": 1.0,
+    "chassis": 320.0,
+    "saddle": 60.0,
+    "saddle_legless": 60.0,
+    "hip_bracket": 260.0,
+}
+
+
+@pytest.mark.parametrize("key", KEYS)
+def test_overhangs_need_no_support(parts, key):
+    tm = to_trimesh(parts[key].printable())
+    c, nz, a = tm.triangles_center, tm.face_normals[:, 2], tm.area_faces
+    on_bed = (np.abs(c[:, 2]) < 0.05) & (nz < -0.99)
+    over = (nz < -np.cos(np.radians(45))) & ~on_bed
+    assert a[over].sum() <= OVERHANG_BUDGET_MM2[key]
+
+
+def test_drive_sprocket_web_bridge_is_the_only_big_overhang(parts):
+    """驅動鏈輪翻過來印：最大的懸空是腹板在中空處的橋（直徑 2 × RIM_IN_R），不是外圈的懸臂。"""
+    tm = to_trimesh(parts["drive_sprocket"].printable())
+    c, nz = tm.triangles_center, tm.face_normals[:, 2]
+    big = (nz < -0.99) & (c[:, 2] > 0.05)
+    r = np.hypot(c[big, 0], c[big, 1])
+    zs = c[big, 2]
+    web = np.isclose(zs, zs.min(), atol=0.05)
+    assert r[web].max() <= P.RIM_IN_R + 0.01

@@ -26,9 +26,9 @@
         45.3,
         38.0
       ],
-      "solid_volume_cm3": 24.8,
+      "solid_volume_cm3": 24.9,
       "estimated_g_each": 23.0,
-      "orientation": "貼舵盤的那面（凸台）朝下；不用支撐",
+      "orientation": "外側（中空那面）朝下、凸台朝上；腹板是 Ø30 的橋接，不用支撐（凸台朝下的話外圈整圈懸空，要支撐）",
       "kit": "共用"
     },
     {
@@ -68,8 +68,8 @@
         56.5,
         28.3
       ],
-      "solid_volume_cm3": 22.0,
-      "estimated_g_each": 22.0,
+      "solid_volume_cm3": 21.9,
+      "estimated_g_each": 23.0,
       "orientation": "底面朝下（和裝在車上同方向）",
       "kit": "共用"
     },
@@ -82,8 +82,8 @@
         56.5,
         28.3
       ],
-      "solid_volume_cm3": 22.0,
-      "estimated_g_each": 22.0,
+      "solid_volume_cm3": 21.9,
+      "estimated_g_each": 23.0,
       "orientation": "底面朝下（和裝在車上同方向）",
       "kit": "共用"
     },
@@ -106,13 +106,13 @@
       "material": "PETG 或 PLA",
       "qty": 1,
       "print_size_mm": [
-        226.0,
+        232.0,
         234.0,
-        30.0
+        22.0
       ],
-      "solid_volume_cm3": 159.4,
-      "estimated_g_each": 90.0,
-      "orientation": "底面朝下；導輪板直立",
+      "solid_volume_cm3": 162.3,
+      "estimated_g_each": 91.0,
+      "orientation": "底面朝下（主體和導輪板一起平貼列印板）；不用支撐",
       "kit": "共用"
     },
     {
@@ -124,9 +124,9 @@
         72.0,
         124.9
       ],
-      "solid_volume_cm3": 279.4,
-      "estimated_g_each": 180.0,
-      "orientation": "底面朝下；整個頂面貼魔鬼氈",
+      "solid_volume_cm3": 1166.0,
+      "estimated_g_each": 306.0,
+      "orientation": "底面朝下；整個頂面貼魔鬼氈；外形實心，靠填充減重",
       "kit": "坐車版"
     },
     {
@@ -138,9 +138,9 @@
         164.0,
         114.9
       ],
-      "solid_volume_cm3": 364.5,
-      "estimated_g_each": 213.0,
-      "orientation": "底面朝下（翼板貼床）；頂面貼魔鬼氈或泡棉膠帶",
+      "solid_volume_cm3": 1155.0,
+      "estimated_g_each": 322.0,
+      "orientation": "底面朝下（翼板貼床）；外形實心，靠填充減重；頂面貼魔鬼氈或泡棉膠帶",
       "kit": "拆腿版"
     },
     {
@@ -199,32 +199,32 @@
   },
   "mass_estimate": {
     "duck_model_kg": 2.062,
-    "duck_real_kg": 2.56,
+    "duck_real_kg": 2.715,
     "duck_com_mm_on_cart": [
       -27.3,
       0.2,
       217.2
     ],
-    "cart_g": 740.0,
+    "cart_g": 868.0,
     "cart_com_mm": [
-      -53.2,
+      -51.3,
       0.0,
-      40.6
+      48.5
     ],
     "assumptions": "舵機 55 g × 2（規格）、五金 60 g；列印件用外殼 1.2 mm＋15 % 填充估"
   },
   "stability_estimate": {
-    "total_kg": 3.3,
+    "total_kg": 3.58,
     "com_mm": [
       -33.1,
-      0.2,
-      177.6
+      0.1,
+      176.3
     ],
-    "tip_front_deg": 31.6,
-    "tip_rear_deg": 31.0,
-    "tip_side_deg_outer_edge": 40.6,
-    "tip_side_deg_track_center": 37.7,
-    "decel_to_tip_forward_m_s2": 6.0,
+    "tip_front_deg": 31.7,
+    "tip_rear_deg": 31.2,
+    "tip_side_deg_outer_edge": 40.8,
+    "tip_side_deg_track_center": 37.9,
+    "decel_to_tip_forward_m_s2": 6.1,
     "accel_to_tip_backward_m_s2": 5.9
   },
   "seat_stability_estimate": {
@@ -242,11 +242,11 @@
     "side_tip_accel_m_s2": 4.7,
     "rear_tip_deg_com_shift_20mm": 46.6,
     "front_tip_deg_com_shift_20mm": 29.3,
-    "note": "不算魔鬼氈的拉力；質心用上游模型（實秤多的 0.5 kg 位置不明）。支撐面 x -110～35、|y| ≤ 36"
+    "note": "不算魔鬼氈的拉力；質心用上游模型（實秤比模型多的約 0.65 kg 位置不明）。支撐面 x -110～35、|y| ≤ 36"
   },
   "hardware": [
     "STS3215 × 2（ID 40 左、41 右，輪模式）",
-    "M2.5 × 10 螺絲 × 8（鏈輪鎖舵盤；舵盤孔若是 M2 就用 M2）",
+    "舵盤螺絲 × 8（鏈輪鎖舵盤）：孔照上游夾板 Ø3.2＋Ø6.5 沉頭；拆腿版沿用膝、踝夾板拆下來的那些，坐車版用舵機附的",
     "624ZZ 軸承 × 4、M4 × 45 螺栓 × 2、M4 防鬆螺帽 × 2",
     "M3 熱熔螺母 × 12、M3 × 16 螺絲 × 12（擱板 4、舵機蓋 4、支撐座 4）",
     "背膠魔鬼氈約 145 × 72 mm（貼滿支撐座頂面）一組"
@@ -280,33 +280,121 @@
     "mass_estimate": {
       "removed_model_kg": 0.694,
       "duck_model_kg": 1.367,
-      "duck_real_kg": 1.87,
+      "duck_real_kg": 2.02,
       "duck_com_mm_on_cart": [
         -22.1,
         0.1,
         262.7
       ],
-      "cart_g": 866.0,
+      "cart_g": 977.0,
       "cart_com_mm": [
-        -48.8,
+        -47.9,
         0.0,
-        49.1
+        53.7
       ],
-      "assumptions": "鴨子＝實秤 2.56 kg 減掉模型裡拆掉的重量（假設腿的實際重量和模型一樣）；質心用模型（實秤多的 0.5 kg 位置不明）"
+      "assumptions": "鴨子＝實秤 2.715 kg 減掉模型裡拆掉的重量（假設腿的實際重量和模型一樣）；質心用模型（實秤比模型多的 0.65 kg 位置不明）"
     },
     "stability_estimate": {
-      "total_kg": 2.73,
+      "total_kg": 3.0,
       "com_mm": [
-        -30.6,
+        -30.5,
         0.1,
-        195.0
+        194.6
       ],
       "tip_front_deg": 28.7,
-      "tip_rear_deg": 29.3,
+      "tip_rear_deg": 29.4,
       "tip_side_deg_outer_edge": 38.0,
-      "tip_side_deg_track_center": 35.1,
+      "tip_side_deg_track_center": 35.2,
       "decel_to_tip_forward_m_s2": 5.4,
       "accel_to_tip_backward_m_s2": 5.5
+    },
+    "mass_scenarios": {
+      "legs_as_model": {
+        "duck_kg": 2.021,
+        "duck_com_mm": [
+          -22.1,
+          0.1,
+          262.7
+        ],
+        "total_kg": 3.0,
+        "com_mm": [
+          -30.5,
+          0.1,
+          194.6
+        ],
+        "tip_front_deg": 28.7,
+        "tip_rear_deg": 29.4,
+        "tip_side_deg_outer_edge": 38.0,
+        "tip_side_deg_track_center": 35.2,
+        "decel_to_tip_forward_m_s2": 5.4,
+        "accel_to_tip_backward_m_s2": 5.5
+      },
+      "legs_scaled": {
+        "duck_kg": 1.801,
+        "duck_com_mm": [
+          -22.1,
+          0.1,
+          262.7
+        ],
+        "total_kg": 2.78,
+        "com_mm": [
+          -31.2,
+          0.1,
+          189.2
+        ],
+        "tip_front_deg": 29.5,
+        "tip_rear_deg": 29.9,
+        "tip_side_deg_outer_edge": 38.8,
+        "tip_side_deg_track_center": 35.9,
+        "decel_to_tip_forward_m_s2": 5.6,
+        "accel_to_tip_backward_m_s2": 5.6
+      },
+      "prev_scale": {
+        "duck_kg": 1.866,
+        "duck_com_mm": [
+          -22.1,
+          0.1,
+          262.7
+        ],
+        "total_kg": 2.84,
+        "com_mm": [
+          -31.0,
+          0.1,
+          190.9
+        ],
+        "tip_front_deg": 29.3,
+        "tip_rear_deg": 29.7,
+        "tip_side_deg_outer_edge": 38.6,
+        "tip_side_deg_track_center": 35.7,
+        "decel_to_tip_forward_m_s2": 5.5,
+        "accel_to_tip_backward_m_s2": 5.6
+      },
+      "extra_in_head": {
+        "duck_kg": 2.021,
+        "duck_com_mm": [
+          -19.2,
+          0.1,
+          270.8
+        ],
+        "total_kg": 3.0,
+        "com_mm": [
+          -28.6,
+          0.1,
+          200.1
+        ],
+        "tip_front_deg": 27.6,
+        "tip_rear_deg": 29.1,
+        "tip_side_deg_outer_edge": 37.2,
+        "tip_side_deg_track_center": 34.4,
+        "decel_to_tip_forward_m_s2": 5.1,
+        "accel_to_tip_backward_m_s2": 5.5
+      },
+      "head_com_mm_on_cart": [
+        15.4,
+        0.3,
+        368.3
+      ],
+      "note": "都是估計：腿的實際重量、多出來的重量在哪裡都沒量。拆腿時秤拆下來的腿與拆腿後的鴨子就能收斂"
     },
     "hardware_extra": [
       "骨盆架鎖舵盤：沿用原本鎖 left/right_roll_to_pitch 的螺絲（每邊 8 顆，主動、被動舵盤各 4 顆）",
