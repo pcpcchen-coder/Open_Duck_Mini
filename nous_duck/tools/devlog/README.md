@@ -35,6 +35,7 @@ python3 -m pytest nous_duck/tools/devlog/tests
 | 驗證紀錄的層級 | 紀錄裡的「驗證層級：」欄；沒有就用 `docs/validation/README.md` 索引表的「層級」欄；都沒有就顯示「紀錄裡沒寫」 |
 | ADR／README 的狀態 | 行首的「狀態：」欄；沒有就留空，不猜 |
 | 重建路徑、里程碑 | `docs/devlog/rebuild_path.json`（手寫） |
+| FB 發文 | 每日觀察裡 `## FB 發文對照` 表格：第一欄的日期時間、第二欄的進度、最後一欄的 facebook.com 連結 |
 | 每日觀察 | `docs/devlog/daily/*.md`，用內建的極簡 Markdown 轉換（標題、段落、清單、表格、連結、程式碼） |
 
 產生器會檢查：重建路徑、里程碑、每日觀察引用的 repo 內檔案都存在，不存在就失敗（結束碼 1）。

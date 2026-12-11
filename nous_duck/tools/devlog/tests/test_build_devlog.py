@@ -109,3 +109,21 @@ def test_build_from_repo_history():
     html = b.render(data)
     assert "@" not in json.dumps([e["branch"] for e in data["entries"]])
     assert "devlog-data" in html and "/*__DEVLOG_DATA__*/" not in html
+
+
+def test_collect_social_reads_fb_tables(tmp_path):
+    daily = tmp_path / b.DEVLOG_DIR / "daily"
+    daily.mkdir(parents=True)
+    (daily / "2026-12-10.md").write_text(
+        "# x\n\n## 卡在哪裡\n\n| 2026-01-01 10:00 | 不是 FB 表格 | x | [連結](https://facebook.com/a/) |\n\n"
+        "## FB 發文對照\n\n| FB 發文時間 | 進度 | 對應的紀錄時間 | FB |\n|---|---|---|---|\n"
+        "| 2026-11-27 9:23 | 開始連接測試 | 11-27 | [FB 發文](https://facebook.com/1/posts/abc/) |\n"
+        "| 2026-12-05 11:35 | 目標走路 | 12-05 | [FB 影片](https://facebook.com/reel/9/) |\n"
+        "| 沒有時間 | 略過 | x | [FB](https://facebook.com/x/) |\n",
+        encoding="utf-8",
+    )
+    posts = b.collect_social(tmp_path)
+    assert [(p["date"], p["time"], p["title"], p["kind"]) for p in posts] == [
+        ("2026-11-27", "09:23", "開始連接測試", "發文"),
+        ("2026-12-05", "11:35", "目標走路", "影片"),
+    ]
