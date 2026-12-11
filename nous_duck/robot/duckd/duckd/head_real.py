@@ -15,6 +15,7 @@
 """
 from __future__ import annotations
 
+import logging
 import math
 import tempfile
 from pathlib import Path
@@ -39,6 +40,8 @@ from .limits import (
 ensure_sibling_packages()
 from servo_console.bus import BusError  # noqa: E402
 from servo_console.controller import SPEED_CHOICES_DEG, CommandError, Controller, scan_port_users  # noqa: E402
+
+log = logging.getLogger("duckd.head_real")
 from servo_console.joints import JointInfo  # noqa: E402
 
 HEAD_IDS: frozenset[int] = frozenset(HEAD_SERVO_IDS.values())
@@ -59,16 +62,20 @@ class LegAccessBlocked(BusError):
 class HeadOnlyBus:
     """匯流排的白名單包裝：預設只放行 ID 30–33；`allowed` 可以加上腿（`--legs`）。"""
 
-    def __init__(self, inner, allowed: frozenset[int] = HEAD_IDS, passive: frozenset[int] = frozenset()):
+    def __init__(self, inner, allowed: frozenset[int] = HEAD_IDS, passive: frozenset[int] = frozenset(),
+                 drive: frozenset[int] = frozenset()):
         self._inner = inner
         self.allowed = frozenset(allowed)
+        #: 拆腿版的履帶驅動（ID 40、41，輪模式）：只能用輪模式的讀寫（read_mode、read_drive_fast、write_speeds）、
+        #: 讀狀態、開關扭力；不能寫目標位置
+        self.drive = frozenset(drive) - self.allowed
         #: 拆腿版鎖定關扭力的舵機（ID 10、11、20、21）：只能讀、只能關扭力；寫目標、開扭力都擋
         self.passive = frozenset(passive) - self.allowed
         self.mock = getattr(inner, "mock", False)
         self.blocked = 0
 
-    def _check(self, ids, *, passive_ok: bool = False) -> None:
-        ok = self.allowed | self.passive if passive_ok else self.allowed
+    def _check(self, ids, *, passive_ok: bool = False, drive_ok: bool = False) -> None:
+        ok = self.allowed | (self.passive if passive_ok else frozenset()) | (self.drive if drive_ok else frozenset())
         bad = sorted(set(int(i) for i in ids) - ok)
         if bad:
             self.blocked += 1
@@ -84,7 +91,7 @@ class HeadOnlyBus:
         self._inner.close()
 
     def ping(self, ids):
-        self._check(ids, passive_ok=True)
+        self._check(ids, passive_ok=True, drive_ok=True)
         return self._inner.ping(list(ids))
 
     def read_positions(self, ids):
@@ -92,7 +99,7 @@ class HeadOnlyBus:
         return self._inner.read_positions(list(ids))
 
     def read_status(self, ids):
-        self._check(ids, passive_ok=True)
+        self._check(ids, passive_ok=True, drive_ok=True)
         return self._inner.read_status(list(ids))
 
     def read_kp(self, ids):
@@ -104,8 +111,27 @@ class HeadOnlyBus:
         self._inner.write_goals(dict(goals))
 
     def set_torque(self, ids, on):
-        self._check(ids, passive_ok=not on)
+        self._check(ids, passive_ok=not on, drive_ok=True)
         self._inner.set_torque(list(ids), on)
+
+    # 輪模式：只放行履帶驅動的 ID
+    def read_mode(self, ids):
+        self._check(ids, drive_ok=True)
+        return self._inner.read_mode(list(ids))
+
+    def read_drive_fast(self, ids):
+        bad = sorted(set(int(i) for i in ids) - self.drive)
+        if bad:
+            self.blocked += 1
+            raise LegAccessBlocked(f"輪模式回讀只給履帶驅動 ID {sorted(self.drive)}，不能讀 {bad}")
+        return self._inner.read_drive_fast(list(ids))
+
+    def write_speeds(self, regs):
+        bad = sorted(set(int(i) for i in regs) - self.drive)
+        if bad:
+            self.blocked += 1
+            raise LegAccessBlocked(f"輪模式速度只能寫給履帶驅動 ID {sorted(self.drive)}，不能寫 {bad}")
+        self._inner.write_speeds(dict(regs))
 
     def set_kp(self, values):
         # duckd 不改 kp（EEPROM 區的暫存器）
@@ -154,6 +180,7 @@ class HeadBody:
         legs: bool = False,
         leg_settings: dict | None = None,
         torque_locked_ids: frozenset[int] = frozenset(),
+        drive_ids: frozenset[int] = frozenset(),
     ):
         self.limits = limits
         self.mock = mock
@@ -168,9 +195,15 @@ class HeadBody:
         #: 拆腿版：髖 yaw、髖 roll（ID 10、11、20、21）鎖定關扭力。接手時檢查一次：開著就關掉並讀回
         self.torque_locked_ids = frozenset(torque_locked_ids)
         self.locked_report: dict | None = None
+        self._next_locked_check = 0.0
+        #: 拆腿版的履帶驅動（ID 40、41）：duckd/tracks.py 透過 drive_io() 用同一條匯流排；放開匯流排前關扭力（滑行）
+        self.drive_ids = frozenset(drive_ids)
+        self.last_drive_off: dict | None = None
+        if self.drive_ids & (HEAD_IDS | LEG_SERVO_IDS):
+            raise ValueError(f"履帶驅動 ID {sorted(self.drive_ids)} 不能和頭、腿的 ID 重複")
 
         def factory():
-            self.bus = HeadOnlyBus(bus_factory(), allowed, passive=self.torque_locked_ids)
+            self.bus = HeadOnlyBus(bus_factory(), allowed, passive=self.torque_locked_ids, drive=self.drive_ids)
             return self.bus
 
         kwargs = {"clock": clock} if clock else {}
@@ -318,8 +351,29 @@ class HeadBody:
             if relax:
                 self.last_release.update(torque_off_confirmed=False, error=f"關頭部扭力失敗：{exc}")
         finally:
+            self._drive_torque_off("release")
             self.controller.release()
             self.engaged = False
+
+    # ------------------------------------------------------------ 履帶驅動（拆腿版）
+    def drive_io(self):
+        """給 duckd/tracks.py：回傳 (lock, bus)；沒接手（匯流排沒開）或沒有履帶驅動回傳 None。"""
+        if not self.drive_ids or not self.engaged or self.controller.bus is None:
+            return None
+        return self.controller.lock, self.controller.bus
+
+    def _drive_torque_off(self, why: str) -> None:
+        """放開匯流排前：履帶驅動先寫速度 0 再關扭力（輪模式關扭力＝滑行，不會急煞）。失敗只記錄，不擋釋放。"""
+        if not self.drive_ids or self.controller.bus is None:
+            return
+        ids = sorted(self.drive_ids)
+        try:
+            with self.controller.lock:
+                self.controller.bus.write_speeds({i: 0 for i in ids})
+                self.controller.bus.set_torque(ids, False)
+            self.last_drive_off = {"why": why, "ok": True, "error": ""}
+        except Exception as exc:  # noqa: BLE001
+            self.last_drive_off = {"why": why, "ok": False, "error": f"履帶驅動 ID {ids} 關扭力失敗：{exc}，請直接關舵機電源"}
 
     def _actual(self) -> dict[str, float]:
         return {n: float(self.controller.joints[n].actual) for n in HEAD_JOINTS}
@@ -352,10 +406,19 @@ class HeadBody:
         except CommandError as exc:
             raise EngageError(str(exc)) from exc
 
+    #: 拆腿版：duckd 長時間持有匯流排（開履帶），定期確認髖部還是關扭力（控制台是每次讀狀態都查）
+    LOCKED_CHECK_S = 2.0
+
     def read(self, now: float) -> BodyReading:
         c = self.controller
         if not self.engaged:
             return BodyReading(engaged=False)
+        if self.torque_locked_ids and now >= self._next_locked_check:
+            self._next_locked_check = now + self.LOCKED_CHECK_S
+            rep = self._enforce_torque_locked()
+            if rep["turned_off"] or rep["error"] != (self.locked_report or {}).get("error", ""):
+                log.warning("髖部鎖定檢查：%s", rep)
+            self.locked_report = rep
         # 舵機的電壓、溫度讀值有單拍雜訊：用 Controller 過濾後的值（電壓＝各顆中位數、溫度＝連續 3 次都高）
         hot = c.sustained_temp_max()
         bus_v = c.bus_voltage()

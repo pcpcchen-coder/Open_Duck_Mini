@@ -108,6 +108,25 @@ class FeetechBus:
     def set_kp(self, values: dict[int, int]) -> None:
         self._call(self.io.set_P_coefficient, values)
 
+    # ---- 輪模式（拆腿版的履帶驅動 ID 40、41；duckd/tracks.py 用）----------------------------
+    # pypot（f6d305e）sts3215_io 的控制表有 "mode"（33）、"goal speed"（46，原始值）、"present position raw"（56）、
+    # "present speed"（58，pypot 換成 °/s：bit 15 當方向、×360/4095）。**這幾個方法沒有在實機上跑過。**
+    def read_mode(self, ids: list[int]) -> list[int]:
+        return [int(v) for v in self._get(self.io.get_mode, ids, "模式")]
+
+    def read_drive_fast(self, ids: list[int]) -> dict[str, list]:
+        """每個控制週期讀的：原始位置（0–4095，輪模式下繞回）、目前速度（steps/s，帶正負號）、電流（mA，只取大小）。"""
+        return {
+            "position_raw": [int(v) for v in self._get(self.io.get_present_position_raw, ids, "原始位置")],
+            "speed_steps": [float(v) * 4095.0 / 360.0 for v in self._get(self.io.get_present_speed, ids, "速度")],
+            "current_ma": [decode_current_ma(int(v)) for v in self._get(self.io.get_present_current, ids, "電流")],
+        }
+
+    def write_speeds(self, regs: dict[int, int]) -> None:
+        """寫目標速度暫存器（位址 46）的原始值（sign-magnitude，bit 15 是方向；編碼見 duck_tracks.wheel.steps_to_reg）。"""
+        if regs:
+            self._call(self.io.set_goal_speed, {int(k): int(v) for k, v in regs.items()})
+
 
 class MockBus:
     """模擬匯流排（mock）：沒有硬體時測試介面與安全規則用。**不代表真實舵機的行為。**"""
@@ -186,3 +205,41 @@ class MockBus:
 
     def set_kp(self, values: dict[int, int]) -> None:
         self.kp.update(values)
+
+    # ---- 輪模式（mock）：每次 read_drive_fast 往前積分 drive_dt 秒。**不代表真實舵機。** ----
+    drive_dt = 0.05
+
+    def _wheel_init(self) -> None:
+        if not hasattr(self, "mode"):
+            self.mode = {i: 0 for i in self.ids}
+            self.speed_reg = {i: 0 for i in self.ids}
+            self.wheel_pos = {i: 0.0 for i in self.ids}
+            self.stalled: set[int] = set()  # 測試用：堵轉（不動、電流 2 A）
+            self.speed_writes: list[dict[int, int]] = []
+
+    def read_mode(self, ids: list[int]) -> list[int]:
+        self._check(ids)
+        self._wheel_init()
+        return [self.mode[i] for i in ids]
+
+    def read_drive_fast(self, ids: list[int]) -> dict[str, list]:
+        self._check(ids)
+        self._wheel_init()
+        out = {"position_raw": [], "speed_steps": [], "current_ma": []}
+        for i in ids:
+            raw = self.speed_reg[i]
+            steps = -(raw & 0x7FFF) if raw & 0x8000 else raw
+            moving = self.torque[i] and self.mode[i] == 1 and i not in self.stalled
+            v = float(steps) if moving else 0.0
+            self.wheel_pos[i] += v * self.drive_dt
+            out["position_raw"].append(int(round(self.wheel_pos[i])) % 4096)
+            out["speed_steps"].append(v)
+            out["current_ma"].append(2000.0 if i in self.stalled and steps else 50.0 + abs(v) * 0.1)
+        return out
+
+    def write_speeds(self, regs: dict[int, int]) -> None:
+        if not self.is_open:
+            raise BusError("匯流排沒有開")
+        self._wheel_init()
+        self.speed_writes.append(dict(regs))
+        self.speed_reg.update({int(k): int(v) for k, v in regs.items()})

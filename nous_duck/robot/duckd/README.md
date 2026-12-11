@@ -311,6 +311,18 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
 - 頭部功能（對話、表情、轉頭、休息姿勢）照舊。
 - 驗證層級：**單元測試＋模擬匯流排**（`tests/test_body_profile.py`、`servo_console/tests/test_body_profile.py`），沒有在拆腿的實機上跑過。
 
+## 履帶驅動（拆腿版 `--tracks`，2026-12-11）
+
+設計與限制寫在 [`duckd/tracks.py`](duckd/tracks.py) 開頭，摘要如下。驗證層級：**單元測試＋模擬匯流排**（`tests/test_tracks.py`；模擬匯流排的輪模式是假的動態），**沒有在實機上跑過**，速度單位、方向、左右安裝正負號都還沒核對。
+
+- 啟用：拆腿版機體設定加 `--tracks`（`DUCKD_EXTRA_ARGS` 或 `DUCKD_TEST_ARGS`），只能和 `--body head` 一起用；雙足時加 `--tracks` 會拒絕啟動。
+- **duckd 自己驅動 ID 40、41，不走 ADR-0022 的匯流排交接**：匯流排一直在 duckd 的 HeadBody 手上，履帶透過 `HeadBody.drive_io()` 用同一個匯流排物件和同一把鎖。白名單包裝只讓 40、41 做輪模式讀寫（`read_mode`、`read_drive_fast`、`write_speeds`）、讀狀態、開關扭力，不能寫目標位置；頭不能收速度。
+- 重用 [`robot/tracks`](../tracks/README.md) 的 duck_tracks（直接相依，不複製）：差速、速度上限、加速 0.5 m/s²、減速 1.0 m/s²、0.5 s 指令期限、溫度／電壓／狀態位元／堵轉／讀取失敗的停車條件、里程。部署腳本會把 `duck_tracks` 一起複製到 Pi。
+- 本機指令：`duckd-ctl drive-start`（ID 40、41 要回應、已經是輪模式，duckd **不會自己改模式**；電壓、溫度正常；先寫速度 0 再開扭力並讀回）→ `drive-cmd --vx … --yaw … --duration …`（`vy` 不支援，不是 0 就回 `unsupported`；每筆最多 3 s）→ `drive-stop` → `drive-status`（狀態、停車原因、里程）。`status` 也有 `tracks` 欄位。
+- 停車一律照減速斜坡降到 0，停穩後關扭力（輪模式關扭力＝滑行）。安全條件觸發就鎖住，要再 `drive-start`。緊急停止同樣走斜坡；斜坡途中再一次就直接關扭力。停著超過 10 s 沒有指令就關扭力。duckd 要放開匯流排（rest、借給控制台、停止服務）前，先寫速度 0、關扭力。
+- 給 Nous 的 `walk` 還是 `unsupported`（`track drive: local control only …`）：台架驗證之前只能本機開。
+- **還沒有**：翻倒（傾角）保護（duckd 沒有讀 IMU）；duckd 當掉時沒有軟體能讓輪子停（舵機會照最後的速度轉），所以人要在旁邊、手邊能切舵機電源；台架參數（單位、正負號）要用 `duck_tracks calibrate` 核對後再改 `DriveConfig`。
+
 ## 走路時的匯流排交接（ADR-0022，草案）
 
 設計：[ADR-0022](../../docs/adr/ADR-0022-walk-bus-handoff.md)；流程：[走路測試流程](../../docs/walk-test-plan.md)。驗證層級：**單元測試（假程序、假通道、MockBody）**，沒有連過真的舵機。
