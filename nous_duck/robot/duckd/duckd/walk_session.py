@@ -293,6 +293,8 @@ class WalkSession:
                 c.posture_stop(now, "walk handoff")
             c.bus_lent = {"holder": "步態 host", "pid": 0, "kind": "gait", "since": round(now, 2), "was_engaged": True,
                           "paused_checks": []}
+            if hasattr(c, "halt_tracks"):
+                c.halt_tracks("walk handoff")  # 拆腿版不會走到這裡（walk-start 被拒），保險
             c.body.release(relax=False)
             c.arbiter.disable_head()
             c.parked_since = None

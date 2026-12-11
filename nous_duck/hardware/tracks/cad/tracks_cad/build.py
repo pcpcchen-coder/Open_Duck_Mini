@@ -4,8 +4,9 @@
     python -m tracks_cad            # 輸出到 ../stl/
 
 摘要裡的重量、質心與翻倒角都是**估計**：零件重量用「外殼 1.2 mm＋15 % 填充」估，
-鴨子用上游模型的質心，再把整隻的重量換成實秤的 2.56 kg（假設質心位置不變）。
-拆腿版的鴨子＝實秤 2.56 kg 減掉上游模型裡拆掉那段的重量（假設腿的實際重量和模型一樣）。
+鴨子用上游模型的質心，再把整隻的重量換成實秤的 2.715 kg（2026-12-11 兩台秤；假設質心位置不變）。
+拆腿版的鴨子＝實秤減掉上游模型裡拆掉那段的重量（假設腿的實際重量和模型一樣）；
+`legless.mass_scenarios` 另外列出「腿也比模型重」「多出來的重量在頭上」兩種情況。
 """
 
 from __future__ import annotations
@@ -26,8 +27,10 @@ from .parts import KITS, Part, build_all, hip_axis_z, hip_foot_holes, idler_bear
 OUT_DIR = Path(__file__).resolve().parents[2] / "stl"
 SHELL_T = 1.2
 INFILL = 0.15
-#: 實秤的整隻鴨子（2026-11，含電池）。上游模型是 2.06 kg。
-DUCK_REAL_KG = 2.56
+#: 實秤的整隻鴨子（含電池）。2026-12-11 A 線用兩台秤各秤一隻腳：右 1370 g＋左 1345 g＝2715 g。
+#: 之前（2026-11）一台秤的 2.56 kg 少 155 g，還沒釐清是秤不同還是新頭殼較重。上游模型是 2.06 kg。
+DUCK_REAL_KG = 2.715
+DUCK_REAL_KG_PREV = 2.56
 G = 9.81
 
 
@@ -91,7 +94,7 @@ def stability(duck_kg: float, duck_com: np.ndarray, cart_g: float, cart_com: np.
     }
 
 
-#: 鴨子質心前後位置的不確定度（實秤比模型多 0.5 kg，不知道在哪；電池在後面）。
+#: 鴨子質心前後位置的不確定度（實秤比模型多約 0.65 kg，不知道在哪；電池在後面）。
 SEAT_COM_DX = 20.0
 
 
@@ -121,9 +124,37 @@ def seat_stability(duck_com: np.ndarray) -> dict:
         ("front", xn[-1] - duck_com[0] - SEAT_COM_DX, duck_com[2] - zc(-1, jc)),
     ):
         out[f"{name}_tip_deg_com_shift_{SEAT_COM_DX:.0f}mm"] = round(math.degrees(math.atan2(dx, dz)), 1)
-    out["note"] = "不算魔鬼氈的拉力；質心用上游模型（實秤多的 0.5 kg 位置不明）。支撐面 x {:.0f}～{:.0f}、|y| ≤ {:.0f}".format(
+    out["note"] = "不算魔鬼氈的拉力；質心用上游模型（實秤比模型多的約 0.65 kg 位置不明）。支撐面 x {:.0f}～{:.0f}、|y| ≤ {:.0f}".format(
         xn[0], xn[-1], yn[-1]
     )
+    return out
+
+
+def legless_mass_scenarios(duck, cart_g: float, cart_com: np.ndarray) -> dict:
+    """拆腿版鴨子重量與質心不確定時，整車翻倒角的範圍（都是估計）。
+
+    - legs_as_model：腿的實際重量和模型一樣（主估計）。
+    - legs_scaled：整隻（含腿）都比模型重同一個比例，拆掉的腿也跟著重。
+    - prev_scale：用舊的一台秤 2.56 kg。
+    - extra_in_head：兩次秤重差的 155 g 全部在頭上（例如新頭殼），質心最高的情況。
+    """
+    full_model_kg = duck.mass_kg + duck.removed_kg
+    com0 = duck.com + np.array([0, 0, P.LEGLESS_LIFT])
+    head = duck.head_com + np.array([0, 0, P.LEGLESS_LIFT])
+    extra = DUCK_REAL_KG - DUCK_REAL_KG_PREV
+    base = DUCK_REAL_KG_PREV - duck.removed_kg
+    cases = {
+        "legs_as_model": (DUCK_REAL_KG - duck.removed_kg, com0),
+        "legs_scaled": (DUCK_REAL_KG * duck.mass_kg / full_model_kg, com0),
+        "prev_scale": (DUCK_REAL_KG_PREV - duck.removed_kg, com0),
+        "extra_in_head": (DUCK_REAL_KG - duck.removed_kg, (base * com0 + extra * head) / (base + extra)),
+    }
+    out = {}
+    for name, (kg, com) in cases.items():
+        st = stability(kg, com, cart_g, cart_com)
+        out[name] = {"duck_kg": round(kg, 3), "duck_com_mm": [round(v, 1) for v in com], **st}
+    out["head_com_mm_on_cart"] = [round(v, 1) for v in head]
+    out["note"] = "都是估計：腿的實際重量、多出來的重量在哪裡都沒量。拆腿時秤拆下來的腿與拆腿後的鴨子就能收斂"
     return out
 
 
@@ -153,9 +184,11 @@ def legless_summary(parts: list[Part]) -> dict:
             "duck_com_mm_on_cart": [round(v, 1) for v in duck_com],
             "cart_g": round(cart_g, 0),
             "cart_com_mm": [round(v, 1) for v in cart_com],
-            "assumptions": "鴨子＝實秤 2.56 kg 減掉模型裡拆掉的重量（假設腿的實際重量和模型一樣）；質心用模型（實秤多的 0.5 kg 位置不明）",
+            "assumptions": f"鴨子＝實秤 {DUCK_REAL_KG} kg 減掉模型裡拆掉的重量（假設腿的實際重量和模型一樣）；"
+            f"質心用模型（實秤比模型多的 {DUCK_REAL_KG - duck.mass_kg - duck.removed_kg:.2f} kg 位置不明）",
         },
         "stability_estimate": stability(duck_kg, duck_com, cart_g, cart_com),
+        "mass_scenarios": legless_mass_scenarios(duck, cart_g, cart_com),
         "hardware_extra": [
             "骨盆架鎖舵盤：沿用原本鎖 left/right_roll_to_pitch 的螺絲（每邊 8 顆，主動、被動舵盤各 4 顆）",
             "M3 熱熔螺母 × 4、M3 × 16 螺絲 × 4（骨盆架的腳鎖翼板）",
@@ -232,7 +265,7 @@ def build() -> BuildResult:
         "seat_stability_estimate": seat_stability(duck_com_lifted),
         "hardware": [
             "STS3215 × 2（ID 40 左、41 右，輪模式）",
-            "M2.5 × 10 螺絲 × 8（鏈輪鎖舵盤；舵盤孔若是 M2 就用 M2）",
+            "舵盤螺絲 × 8（鏈輪鎖舵盤）：孔照上游夾板 Ø3.2＋Ø6.5 沉頭；拆腿版沿用膝、踝夾板拆下來的那些，坐車版用舵機附的",
             "624ZZ 軸承 × 4、M4 × 45 螺栓 × 2、M4 防鬆螺帽 × 2",
             "M3 熱熔螺母 × 12、M3 × 16 螺絲 × 12（擱板 4、舵機蓋 4、支撐座 4）",
             "背膠魔鬼氈約 145 × 72 mm（貼滿支撐座頂面）一組",

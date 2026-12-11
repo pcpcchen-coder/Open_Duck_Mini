@@ -318,6 +318,7 @@ def main() -> int:
             time.sleep(0.05)
         if getattr(core.body, "engaged", False):
             logging.error("放到休息姿勢逾時；直接關頭部扭力、放開匯流排")
+            core.halt_tracks("duckd stopping")
             core.body.release(relax=True)
     link.stop()
     if core.eyes:

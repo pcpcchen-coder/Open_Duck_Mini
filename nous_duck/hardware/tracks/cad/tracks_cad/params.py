@@ -8,8 +8,9 @@
 所有「鴨子在哪裡」的數字都由程式從上游 MJCF 算（見 `duck.py`），不手抄。
 左右對稱：下面的 Y 都寫左邊（+Y）的值，右邊鏡像。
 
-狀態：設計 v0，**未列印、未實機**。舵機與舵盤尺寸取自規格與先前的量測（見 README），
-買到實物後要再量一次。
+狀態：設計 v0，**未列印、未實機**。舵機與舵盤尺寸 2026-12-11 用上游的 STS3215 模型
+（`wj-wk00-0122/0123/0124` 外殼三件、`drive_palonier` 舵盤，Feetech 的零件編號）核對過，
+測試也會把那個模型放進舵機座檢查；但還沒拿實物量。
 """
 
 from __future__ import annotations
@@ -70,10 +71,23 @@ SERVO_SHAFT_TO_REAR = 10.1
 SERVO_SHAFT_TO_FRONT = SERVO_L - SERVO_SHAFT_TO_REAR  # 35.12
 #: 舵盤外表面比外殼頂面（出軸那面）高出多少。
 HORN_PROUD = 1.95
-#: 舵盤：Ø20 圓盤，4 個 Ø2.5 孔在節圓 Ø14（間隔 90°），中心孔 Ø3.2。
+#: 舵盤：Ø20 圓盤，4 個 Ø2.5 孔在節圓 Ø14（間隔 90°），中心孔 Ø3.2（上游 drive_palonier 切片核對）。
 HORN_D = 20.0
 HORN_HOLE_PCD = 14.0
 HORN_HOLE_D = 2.5
+#: 鏈輪鎖舵盤的螺絲孔：照上游夾板（left_roll_to_pitch、膝踝夾板都是 Ø3.2 通孔＋Ø6.5 沉頭），
+#: 螺絲沿用拆腿時從膝、踝、髖 pitch 夾板拆下來的那些。沉頭底到舵盤面留 SPROCKET_CLAMP_T：
+#: 上游髖夾板是 5 − 1.45（舵盤凹槽）− 2（沉頭）= 1.55，這裡取 2.0，同一顆螺絲吃進舵盤會少約 0.45 mm、不會頂到底。
+SPROCKET_SCREW_D = 3.2
+SPROCKET_CBORE_D = 6.5
+SPROCKET_CLAMP_T = 2.0
+#: 接頭：上游模型的兩個插座開口在外殼「底面」（被動側、和出軸相反那面），
+#: 舵機座標（出軸為原點、沿長邊往前為 +）約 +12.5～+15.5 mm、高度 ±10 mm。插頭和線從底面往內伸出。
+#: 舵機座內牆、擱板、底盤後梁在這裡開一條從上到下的槽，讓插好線的舵機從上面放得進去。
+SERVO_PLUG_X = (11.0, 17.0)  # 相對出軸，含插頭外殼的餘裕
+SERVO_PLUG_HALF_H = 11.0
+SERVO_BOTTOM_FLAT = 33.1  # 出軸那面到底面平面（插座所在）的距離；SERVO_T 35.7 含被動軸的凸點
+SERVO_PLUG_DEPTH = 15.0  # 插頭＋線彎需要的空間（從底面往內）
 #: 舵盤中心螺絲頭的避讓凹槽。
 HORN_SCREW_POCKET_D = 7.0
 HORN_SCREW_POCKET_DEPTH = 1.5
@@ -106,7 +120,7 @@ FLANGE_T = 2.0
 FLANGE_R = R_P - 0.25
 #: 驅動鏈輪：裝在舵盤上的凸台（讓鏈輪本體避開舵機座的擋板）、腹板厚度、輪圈內半徑。
 DRIVE_BOSS_T = 3.0
-DRIVE_BOSS_D = 18.0
+DRIVE_BOSS_D = 24.0  # 沉頭 Ø6.5 在節圓 Ø14 上，外緣到 r 10.25，凸台要包住
 DRIVE_WEB_T = 4.0
 RIM_IN_R = 15.0
 
@@ -163,15 +177,16 @@ INSERT_DEPTH = 6.0
 #: 底盤（chassis）主體的高度範圍。
 CHASSIS_Z0 = 18.0
 CHASSIS_Z1 = 30.0
-#: 後梁：架在左右舵機座內側的擱板上。
-REAR_BEAM_X0, REAR_BEAM_X1 = -136.0, -112.0
+#: 後梁：架在左右舵機座內側的擱板上。兩端在接頭槽（出軸前 10.5～17.5 mm）兩側各留一段、各一顆螺絲。
+REAR_BEAM_X0, REAR_BEAM_X1 = -142.0, -112.0
 #: 中脊（支撐座鎖在上面）。
 SPINE_HALF_W = 20.0
 #: 前梁與導輪板（導輪板在腳的前面：腳最前到 x ≈ 34）。
 FRONT_BEAM_X0, FRONT_BEAM_X1 = 40.0, 62.0
 IDLER_PLATE_X1 = X_IDLER + IDLER_ADJUST + 10.0
 IDLER_PLATE_T = 8.0
-IDLER_PLATE_Z0, IDLER_PLATE_Z1 = 10.0, 40.0
+#: 導輪板的下緣和底盤主體同高（v0 是 10，主體離列印板 8 mm、整片要撐支撐；2026-12-11 改成平貼列印板）。
+IDLER_PLATE_Z0, IDLER_PLATE_Z1 = CHASSIS_Z0, 40.0
 #: 導輪板外側面和導輪之間的間隔管長度。
 IDLER_PLATE_Y1 = SERVO_TOP_Y + 2.25  # 117.0
 IDLER_PLATE_Y0 = IDLER_PLATE_Y1 - IDLER_PLATE_T
