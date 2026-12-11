@@ -2,12 +2,18 @@
 import { readMeshBin } from "../data";
 import { drawChart } from "./charts";
 import { type CameraView, PoseViewer } from "./pose_viewer";
+import { TracksPanel } from "./tracks_panel";
 import type { ConsoleBundle, ConsoleState, HistorySample, JointState } from "./types";
 
 const TOKEN_KEY = "nous-duck-console:token";
 const POLL_MS = 200;
 const SEND_MS = 80;
-const GROUP_ZH: Record<JointState["group"], string> = { right_leg: "右腳（ID 10–14）", left_leg: "左腳（ID 20–24）", head: "脖子與頭（ID 30–33）" };
+const GROUP_ZH: Record<JointState["group"], string> = {
+  right_leg: "右腳（ID 10–14）",
+  left_leg: "左腳（ID 20–24）",
+  head: "脖子與頭（ID 30–33）",
+  hip_locked: "髖關節（ID 10／11／20／21，被車鎖住、保持關扭力）",
+};
 const RAD = Math.PI / 180;
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string): T => {
@@ -25,6 +31,12 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
 
 const fmt = (v: number | null | undefined, digits = 1, unit = "°") => (v === null || v === undefined ? "—" : `${v.toFixed(digits)}${unit}`);
 const sideOf = (name: string) => (name.startsWith("left_") ? "left" : name.startsWith("right_") ? "right" : "center");
+
+/** 拆腿版（機體設定 legless）：伺服器狀態有 body，或頁面是 build_console.mjs --variant tracks 建的（有履帶底盤資料）。 */
+let legless = false;
+let tracksPanel: TracksPanel | null = null;
+/** 被車鎖住、要保持關扭力的關節（伺服器的 torque_locked；雙足是空的清單） */
+const locked = (s: ConsoleState | null, name: string) => !!s?.torque_locked?.includes(name);
 
 function readBundle(): ConsoleBundle {
   const node = document.getElementById("viewer-data");
@@ -128,7 +140,7 @@ function queueTarget(name: string, deg: number): void {
 }
 
 function canMove(j: JointState): boolean {
-  return !!state?.connected && !state.estop && j.torque === true;
+  return !!state?.connected && !state.estop && j.torque === true && !locked(state, j.name);
 }
 
 // ---------------------------------------------------------------- 舵機清單
@@ -146,9 +158,10 @@ function buildRows(joints: JointState[]): void {
   list.replaceChildren();
   let group = "";
   for (const j of joints) {
-    if (j.group !== group) {
-      group = j.group;
-      list.appendChild(el("h3", undefined, GROUP_ZH[j.group]));
+    const g: JointState["group"] = locked(state, j.name) ? "hip_locked" : j.group; // 拆腿版：鎖住的髖另成一組
+    if (g !== group) {
+      group = g;
+      list.appendChild(el("h3", undefined, GROUP_ZH[g]));
     }
     const root = el("div", "jrow");
     root.dataset.name = j.name;
@@ -168,6 +181,10 @@ function buildRows(joints: JointState[]): void {
     const val = el("span", "jval");
     const temp = el("span", "jtemp");
     root.append(id, name, tqLabel, slider, val, temp);
+    if (locked(state, j.name)) {
+      root.classList.add("is-locked");
+      root.title = "被履帶底盤的骨盆架鎖住，要保持關扭力（伺服器不讓它出力）";
+    }
     list.appendChild(root);
 
     root.addEventListener("click", (e) => {
@@ -198,7 +215,7 @@ function updateRows(s: ConsoleState): void {
     if (!r) continue;
     r.root.classList.toggle("is-selected", j.name === selected);
     r.torque.checked = j.torque === true;
-    r.torque.disabled = !s.connected || (!!s.estop && j.torque !== true);
+    r.torque.disabled = !s.connected || (!!s.estop && j.torque !== true) || (locked(s, j.name) && j.torque !== true);
     r.slider.disabled = !canMove(j);
     if (!dragging.has(j.name) && document.activeElement !== r.slider) {
       const v = j.target_deg ?? j.actual_deg;
@@ -209,7 +226,7 @@ function updateRows(s: ConsoleState): void {
     r.temp.className = "jtemp" + (j.temperature !== null && j.temperature >= s.limits.temp_stop_c ? " bad" : j.temperature !== null && j.temperature >= s.limits.temp_warn_c ? " warn" : "");
   }
   const on = s.joints.filter((j) => j.torque).length;
-  $("#joint-summary").textContent = s.connected ? `${on}／14 出力` : "未連線";
+  $("#joint-summary").textContent = s.connected ? `${on}／${s.joints.length} 出力` : "未連線";
 }
 
 function select(name: string): void {
@@ -256,7 +273,8 @@ function renderSelected(s: ConsoleState): void {
     j.load === null ? "—" : `${j.load.toFixed(1)} %`,
     j.kp === null ? "—" : String(j.kp),
   ];
-  const key = [j.name, s.connected, s.estop, j.torque, s.kp_choices.join()].join("|");
+  const isLocked = locked(s, j.name);
+  const key = [j.name, s.connected, s.estop, j.torque, s.kp_choices.join(), isLocked].join("|");
   if (key === selectedKey) {
     values.forEach((v, i) => (selectedValues[i].textContent = v));
     return;
@@ -290,18 +308,19 @@ function renderSelected(s: ConsoleState): void {
   const actions = el("div", "row-actions");
   const tq = el("button", "btn", j.torque ? "放鬆這顆" : "這顆出力");
   tq.type = "button";
-  tq.disabled = !s.connected || (!!s.estop && !j.torque);
+  tq.disabled = !s.connected || (!!s.estop && !j.torque) || (isLocked && !j.torque);
   tq.addEventListener("click", () => void send("torque", { joints: [j.name], on: !current(j.name)?.torque }));
   const kpSel = el("select");
   kpSel.setAttribute("aria-label", "這顆的 kp");
   kpSel.append(new Option("kp…", ""));
   for (const k of s.kp_choices) kpSel.append(new Option(`kp ${k}`, String(k)));
-  kpSel.disabled = !s.connected;
+  kpSel.disabled = !s.connected || isLocked;
   kpSel.addEventListener("change", () => {
     if (kpSel.value) void send("kp", { joints: [j.name], kp: Number(kpSel.value) });
   });
   actions.append(tq, kpSel);
   pane.appendChild(actions);
+  if (isLocked) pane.appendChild(el("p", "note note-warn", "這顆被履帶底盤的骨盆架鎖住，要保持關扭力：伺服器不讓它出力、改 kp 或調偏移。角度只是回讀，3D 畫在 0 位。"));
   if (!s.connected) pane.appendChild(el("p", "note note-warn", "還沒連線匯流排：按上方「進入調校模式」（duckd 會先讓出匯流排）。"));
   else if (!j.torque) pane.appendChild(el("p", "muted small", "這顆沒有出力，可以用手轉，畫面會跟著動。要用網頁控制先按「這顆出力」。"));
 }
@@ -337,7 +356,7 @@ function renderPoses(s: ConsoleState): void {
 function renderOffsets(s: ConsoleState): void {
   const box = $("#offset-table");
   if (!box.childElementCount) {
-    for (const j of s.joints) {
+    for (const j of s.joints.filter((x) => !locked(s, x.name))) {
       const row = el("div", "offset-row");
       row.dataset.name = j.name;
       const label = el("span");
@@ -458,7 +477,7 @@ function renderPower(s: ConsoleState): void {
       ["舵機總電流", p.available && p.current_a != null ? `${p.current_a.toFixed(2)} A` : "—"],
       ["舵機總功率（估計）", p.available && p.power_w != null ? `${p.power_w.toFixed(1)} W` : "—"],
       ["舵機最高溫度", p.available && p.temp_max_c != null ? `${p.temp_max_c} °C` : "—"],
-      ["出力中", p.available ? `${p.torque_on}／14` : "—"],
+      ["出力中", p.available ? `${p.torque_on}／${s.joints.length}` : "—"],
       ["回報異常", p.available ? (p.flagged?.length ? p.flagged.map((i) => `ID ${i}`).join("、") : "沒有") : "—"],
     ]),
   );
@@ -623,6 +642,7 @@ function renderTop(s: ConsoleState): void {
 }
 
 function render(s: ConsoleState): void {
+  if (s.body?.key === "legless" && !legless) setupLegless(null);
   if (!rows.size) buildRows(s.joints);
   renderTop(s);
   updateRows(s);
@@ -633,14 +653,20 @@ function render(s: ConsoleState): void {
   renderPower(s);
   renderSounds(s);
   renderLog(s);
+  if (s.tracks) {
+    if (!tracksPanel) tracksPanel = new TracksPanel($("#tracks-pane"), send);
+    tracksPanel.render(s);
+  }
   if (viewer) {
     const angles: Record<string, number | null> = {};
     for (const j of s.joints) {
       const deg = show3d === "target" ? (j.target_deg ?? j.actual_deg) : j.actual_deg;
-      angles[j.name] = deg === null ? null : deg * RAD;
+      // 拆腿履帶版：被鎖住的髖關節畫在 0 位（車是照 0 位擺的）
+      angles[j.name] = locked(s, j.name) ? 0 : deg === null ? null : deg * RAD;
     }
     viewer.setAngles(angles);
-    viewer.setLimp(s.joints.filter((j) => j.torque !== true).map((j) => j.id));
+    const wheelsLimp = (s.tracks?.wheels ?? []).filter((w) => w.torque !== true).map((w) => w.id);
+    viewer.setLimp([...s.joints.filter((j) => j.torque !== true).map((j) => j.id), ...wheelsLimp]);
     viewer.setSelected(s.joints.find((j) => j.name === selected)?.id ?? null);
   }
 }
@@ -726,12 +752,14 @@ function bindControls(): void {
 async function main(): Promise<void> {
   bindControls();
   const bundle = readBundle();
-  $("#build-info").textContent = `控制台建置 ${bundle.build.built_at} · commit ${bundle.build.git_commit} · three.js ${bundle.build.three_version}`;
+  if (bundle.cart) setupLegless(bundle);
+  $("#build-info").textContent = `控制台建置 ${bundle.build.built_at} · commit ${bundle.build.git_commit} · three.js ${bundle.build.three_version}` + (bundle.cart ? " · 拆腿版頁面" : "");
   void poll();
   window.setInterval(() => void poll(), POLL_MS);
   try {
     const meshBin = await readMeshBin(bundle.scene.summary.meshes_bin_bytes);
     viewer = new PoseViewer($("#stage-canvas"), bundle.scene, meshBin);
+    if (bundle.cart) viewer.addCart(bundle.cart, await readGzB64("cart-mesh-data", bundle.cart.summary.bin_bytes), { left: 40, right: 41 });
     viewer.onPickServo = (id) => {
       const j = state?.joints.find((x) => x.id === id);
       if (j) select(j.name);
@@ -747,6 +775,33 @@ async function main(): Promise<void> {
   } finally {
     document.body.classList.remove("is-loading");
   }
+}
+
+/** 拆腿版：標題、履帶分頁、說明；拿掉只有雙足才有的東西（足底開關）。有履帶底盤資料時才加 3D 標示。 */
+function setupLegless(bundle: ConsoleBundle | null): void {
+  legless = true;
+  document.title = "Nous Duck 舵機控制台（拆腿版・履帶）";
+  $("h1").textContent = "Nous Duck 舵機控制台（拆腿版・履帶）";
+  document.body.classList.add("is-legless");
+  $<HTMLButtonElement>('[data-tab="tracks"]').hidden = false;
+  $("#feet-section").hidden = true;
+  $("#legless-notice").hidden = false;
+  if (bundle?.cart) {
+    $("#cart-badge").hidden = false;
+    $("#cart-badge").title = bundle.cart.status;
+  }
+}
+
+/** 讀頁面裡另一段 gzip＋base64 的網格（拆腿履帶版的車）。 */
+async function readGzB64(id: string, expectedBytes: number): Promise<ArrayBuffer> {
+  const node = document.getElementById(id);
+  if (!node?.textContent) throw new Error(`頁面裡找不到 ${id}`);
+  const raw = atob(node.textContent.trim());
+  const gz = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) gz[i] = raw.charCodeAt(i);
+  const buf = await new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+  if (buf.byteLength !== expectedBytes) throw new Error(`履帶底盤網格大小不符：${buf.byteLength}，預期 ${expectedBytes}`);
+  return buf;
 }
 
 void main();

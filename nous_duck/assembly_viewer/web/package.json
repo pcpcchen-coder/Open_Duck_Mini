@@ -11,7 +11,8 @@
     "check": "node check_output.mjs",
     "release": "node build.mjs && node release.mjs",
     "check:release": "node check_release.mjs",
-    "build:console": "node build_console.mjs"
+    "build:console": "node build_console.mjs",
+    "build:console:tracks": "node build_console.mjs --variant tracks"
   },
   "dependencies": {
     "three": "0.186.1"

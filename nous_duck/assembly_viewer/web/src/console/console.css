@@ -122,3 +122,11 @@ details ul { padding-left: 18px; margin: 6px 0; }
   .btn.estop { flex: 1 0 100%; padding: 10px; }
   .stage-hint { display: none; }
 }
+
+/* 拆腿履帶版（build_console.mjs --variant tracks） */
+.cart-badge { position: absolute; left: 12px; bottom: 12px; padding: 4px 10px; border-radius: 6px; background: var(--warn-bg, #fff4d6); color: var(--warn-ink, #7a5200); font-size: 13px; font-weight: 600; pointer-events: none; }
+.jrow.is-locked { opacity: 0.75; }
+.jrow.is-locked .jname::after { content: "（鎖住）"; color: var(--warn-ink, #7a5200); font-size: 12px; }
+.drive-pad { display: grid; grid-template-areas: ". fwd ." "left stop right" ". back ."; grid-template-columns: repeat(3, 1fr); gap: 6px; max-width: 300px; margin: 8px 0; touch-action: none; user-select: none; }
+.drive-pad .btn { padding: 14px 6px; font-size: 15px; }
+.drive-pad .btn.is-active { background: var(--accent); color: #fff; }

@@ -20,6 +20,12 @@
 #   「結束調校」放開後還給它。連不上 duckd、或 duckd 是還不會讓出的舊版，控制台就**不連線**。
 #   要在 duckd 停掉時用控制台：在 Pi 上手動加 --no-duckd-handoff 啟動（不是服務的預設）。
 # - 部署順序：deploy_settings.sh --start → deploy_duckd.sh（含 lend_bus）並啟動 duckd → 這支。
+#
+# 2026-12-11 拆腿版（機體設定 legless，履帶）：兩個頁面都建置、都複製，duck_tracks 也複製到 servo_console 旁邊。
+# 控制台啟動時讀 ~/duck/body_profile.json（和 duckd 同一個檔案，servo_console/body_profile.py）：
+# {"body": "legless"} 就用 duck_console_tracks.html（3D 有履帶底盤，設計 v0／示意）＋「履帶」分頁；沒有檔案就是雙足。
+# 換機體設定：改那個檔案，再 sudo systemctl restart duckd duck-console，不用重新部署。
+# 履帶底盤沒有實機；第一次用之前驅動舵機 40／41 要先用 duck_tracks 設成輪模式（控制台不寫 EEPROM）。
 set -euo pipefail
 
 UNINSTALL=0
@@ -53,19 +59,27 @@ if [ ! -f "$AV/dist/build/scene.json" ] || [ "${REBUILD:-0}" = 1 ]; then
 else
   echo "   沿用 $AV/dist/build（要重建：REBUILD=1）"
 fi
+# 拆腿版的頁面：履帶底盤擺到鴨子底下（讀 nous_duck/hardware/tracks/stl 的件；每次都重產，很快）
+if command -v uv >/dev/null; then
+  (cd "$AV/pipeline" && uv run --quiet --python 3.12 --with-requirements requirements.txt python -m viewer_pipeline.legless_cart)
+else
+  (cd "$AV/pipeline" && python3 -m viewer_pipeline.legless_cart)
+fi
 
-echo "== 2/4 打包頁面"
-(cd "$AV/web" && { [ -d node_modules ] || npm ci; } && npm run -s build:console)
+echo "== 2/4 打包頁面（雙足版與拆腿版）"
+(cd "$AV/web" && { [ -d node_modules ] || npm ci; } && npm run -s build:console && npm run -s build:console:tracks)
 
 echo "== 3/4 複製到 $HOST:~/duck/console"
 PI_HOME="$(ssh "$HOST" 'echo $HOME')"
 ssh "$HOST" 'test -x ~/duck/runtime-venv/bin/python' || { echo "Pi 上沒有 ~/duck/runtime-venv，先跑 setup_runtime.sh"; exit 1; }
-ssh "$HOST" 'mkdir -p ~/duck/console && rm -rf ~/duck/console/servo_console'
+ssh "$HOST" 'mkdir -p ~/duck/console && rm -rf ~/duck/console/servo_console ~/duck/console/duck_tracks'
 # macOS 的 tar 會帶 xattr（Linux 的 tar 會警告），關掉
 TAR_OPTS=()
 [ "$(uname)" = Darwin ] && TAR_OPTS=(--no-xattrs --no-mac-metadata)
 COPYFILE_DISABLE=1 tar "${TAR_OPTS[@]}" -C "$SC" --exclude '__pycache__' -cf - servo_console | ssh "$HOST" 'tar -C ~/duck/console -xf -'
-scp -q "$AV/dist/duck_console.html" "$AV/dist/console_joints.json" "$HOST:duck/console/"
+# servo_console/tracks.py（拆腿版才載入）會在自己旁邊找 duck_tracks（純 Python；pyserial 在 runtime-venv 裡已經有）
+COPYFILE_DISABLE=1 tar "${TAR_OPTS[@]}" -C "$REPO/nous_duck/robot/tracks" --exclude '__pycache__' -cf - duck_tracks | ssh "$HOST" 'tar -C ~/duck/console -xf -'
+scp -q "$AV/dist/duck_console.html" "$AV/dist/duck_console_tracks.html" "$AV/dist/console_joints.json" "$HOST:duck/console/"
 
 echo "== 4/4 安裝 systemd 服務 $UNIT"
 PI_USER="$(ssh "$HOST" 'id -un')"
@@ -78,7 +92,7 @@ Wants=network-online.target
 [Service]
 User=$PI_USER
 WorkingDirectory=$PI_HOME/duck/console
-ExecStart=$PI_HOME/duck/runtime-venv/bin/python -m servo_console --html duck_console.html --joints console_joints.json --port $PORT --redirect-port $SETTINGS_PORT$AUTH_ARG
+ExecStart=$PI_HOME/duck/runtime-venv/bin/python -m servo_console --html duck_console.html --html-legless duck_console_tracks.html --joints console_joints.json --port $PORT --redirect-port $SETTINGS_PORT$AUTH_ARG
 Restart=on-failure
 RestartSec=3
 # 結束時只釋放硬體，不改扭力狀態（避免懸空時摔下來）

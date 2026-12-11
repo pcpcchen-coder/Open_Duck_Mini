@@ -32,13 +32,26 @@ export interface ConsoleBuild {
 export interface ConsoleBundle {
   scene: ConsoleScene;
   build: ConsoleBuild;
+  /** 拆腿版的頁面才有（build_console.mjs --variant tracks）：履帶底盤的網格與要拿掉的 body。設計 v0／示意 */
+  cart?: CartData;
+}
+
+/** pipeline 的 legless_cart.json（schema nous-duck/console-legless-cart@1）。 */
+export interface CartData {
+  schema: string;
+  status: string;
+  cut_bodies: string[];
+  floor_y_mm: number;
+  meshes: Scene["meshes"];
+  parts: { id: string; zh: string; color: string; kind: "cart" | "belt" | "servo_box"; mesh: string }[];
+  summary: { parts: number; triangles: number; bin_bytes: number };
 }
 
 export interface JointState {
   name: string;
   id: number;
   zh: string;
-  group: "right_leg" | "left_leg" | "head";
+  group: "right_leg" | "left_leg" | "head" | "hip_locked";
   lo_deg: number;
   hi_deg: number;
   actual_deg: number | null;
@@ -152,6 +165,61 @@ export interface ConsoleState {
   pi: PiState;
   power: PowerSummary;
   sounds: string[];
+  /** 拆腿版：被車鎖住、要保持關扭力的關節（雙足是空的；舊版伺服器沒有這個欄位） */
+  torque_locked?: string[];
+  /** 拆腿履帶版：機體設定（雙足沒有這個欄位） */
+  body?: { key: string; zh: string; removed_ids: number[] };
+  /** 拆腿履帶版：驅動舵機 40／41 */
+  tracks?: TracksState;
   /** 和 duckd 交接匯流排（調校模式，2026-12-03）。舊版伺服器沒有這一塊 */
   handoff?: { enabled: boolean; required?: boolean; lent: boolean; last?: { step: string | null; ok: boolean | null; message: string } };
+}
+
+export interface WheelState {
+  id: number;
+  side: "left" | "right";
+  zh: string;
+  mode: number | null;
+  torque: boolean | null;
+  ok: boolean;
+  speed_steps: number | null;
+  speed_mps: number | null;
+  rpm: number | null;
+  load_pct: number | null;
+  current_ma: number | null;
+  temperature: number | null;
+  voltage: number | null;
+  status: string[];
+}
+
+export interface TracksState {
+  available: boolean;
+  reason: string | null;
+  wheels: WheelState[];
+  drive: {
+    cmd_vx: number;
+    cmd_yaw: number;
+    left_mps: number;
+    right_mps: number;
+    stopped: boolean;
+    deadman: boolean;
+    clamped: boolean;
+    estop: string | null;
+    pending_torque_off: boolean;
+  };
+  limits: {
+    speed_mps: number;
+    speed_choices_mps: number[];
+    yaw_max_rad_s: number;
+    accel_mps2: number;
+    decel_mps2: number;
+    deadman_s: number;
+    track_width_m: number;
+    temp_warn_c: number;
+    temp_stop_c: number;
+    volt_stop_v: number;
+    stall_current_a: number;
+  };
+  warnings: string[];
+  unverified: string;
 }

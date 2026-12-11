@@ -7,6 +7,9 @@
 匯流排交接（2026-12-03）：`connect` 先請 duckd 讓出匯流排（`handoff.py`），`release` 之後還給它。
 從區網打開 `/` 會導到整合後的設定頁（`--redirect-port`）；本機（設定頁的轉發）照舊拿到頁面。
 
+機體設定（body_profile.py）：雙足（預設）時沒有任何改變。拆腿版（legless）多了 `tracks`（tracks.py，驅動舵機
+40／41 的速度控制）與 `drive`、`drive_stop`、`drive_torque`、`drive_speed` 四個動作；狀態多了 `body`、`tracks` 欄位。
+
 預設**不需要 token**（使用者在家裡區網使用，2026-11-25 決定）：同一個網路裡任何人都能操作。
 啟動時加 --require-token 才會檢查 HTTP 標頭 X-Duck-Token；頁面網址用 #t=<token> 帶進去。
 """
@@ -39,8 +42,12 @@ class ConsoleApp:
     """把控制核心、感測器、音效、Pi 狀態包在一起，給 HTTP handler 用。"""
 
     def __init__(self, controller: Controller, sensors: Sensors, sound: SoundPlayer, token: str | None, html: bytes,
-                 handoff=None, redirect_port: int | None = None):
+                 handoff=None, redirect_port: int | None = None, profile=None, tracks=None):
         self.controller = controller
+        #: 機體設定（body_profile.BodyProfile）；None＝雙足（原本的行為）
+        self.profile = profile
+        #: 拆腿履帶版的驅動舵機（tracks.TrackDrive）；雙足是 None
+        self.tracks = tracks
         self.handoff = handoff or NoHandoff()
         self.redirect_port = redirect_port
         self.sensors = sensors
@@ -94,6 +101,15 @@ class ConsoleApp:
                 self.controller.tick()
             except Exception:  # noqa: BLE001 迴圈不能停；記下來
                 log.exception("控制迴圈錯誤")
+            if self.tracks is not None:
+                try:
+                    with self.controller.lock:  # 和連線、釋放互斥
+                        # 位置舵機緊急停止（使用者按的或過熱、低電壓自動的）時，履帶也照減速斜坡停下並鎖住
+                        if self.controller.estop_reason and not self.tracks.drive.estop_reason:
+                            self.tracks.estop(self.controller.estop_reason)
+                        self.tracks.tick()
+                except Exception:  # noqa: BLE001
+                    log.exception("履帶迴圈錯誤")
             nxt += period
             delay = nxt - time.monotonic()
             if delay < -0.5:
@@ -110,6 +126,13 @@ class ConsoleApp:
         data["version"] = __version__
         data["auth"] = self.token is not None
         data["handoff"] = self.handoff.snapshot()
+        if self.profile is not None and self.profile.legless:  # 雙足不加欄位（API 和原本一樣）
+            from .body_profile import LEGLESS_REMOVED_IDS  # noqa: PLC0415
+
+            data["body"] = {"key": self.profile.name, "zh": "拆腿版（履帶）", "source": self.profile.source,
+                            "removed_ids": sorted(LEGLESS_REMOVED_IDS)}
+        if self.tracks is not None:
+            data["tracks"] = self.tracks.snapshot()
         return data
 
     def connect(self) -> dict:
@@ -131,11 +154,21 @@ class ConsoleApp:
             if back:
                 c.log("info", "連線失敗，" + back)
             raise
+        if self.tracks is not None:
+            with c.lock:
+                try:
+                    self.tracks.attach()
+                except Exception as exc:  # noqa: BLE001 履帶不能用不影響頭部
+                    self.tracks.reason = f"驅動舵機連不上：{exc}"
+                    c.log("warn", f"履帶：{self.tracks.reason}")
         self.sensors.open()
         return {"handoff": lent}
 
     def release(self) -> dict:
-        """照原本的規則放開匯流排（不改扭力），再還給 duckd。"""
+        """照原本的規則放開匯流排（不改扭力），再還給 duckd。拆腿履帶版：履帶先照斜坡停下、關扭力。"""
+        if self.tracks is not None:
+            with self.controller.lock:
+                self.tracks.detach()
         self.controller.release()
         self.sensors.close()
         back = self.handoff.reclaim()
@@ -146,14 +179,20 @@ class ConsoleApp:
     def command(self, action: str, body: dict) -> dict:
         c = self.controller
         names = lambda: _names(c, body.get("joints"))  # noqa: E731
+        if action in ("drive", "drive_stop", "drive_torque", "drive_speed"):
+            return self._drive(action, body)
         if action == "connect":
             return self.connect()
         elif action == "release":
             return self.release()
         elif action == "estop":
             c.estop()
+            if self.tracks is not None:
+                self.tracks.estop("使用者按下緊急停止")
         elif action == "reset_estop":
             c.reset_estop()
+            if self.tracks is not None:
+                self.tracks.reset_estop()
         elif action == "torque":
             c.set_torque(names(), bool(body.get("on")))
         elif action == "targets":
@@ -187,6 +226,32 @@ class ConsoleApp:
         else:
             raise KeyError(action)
         return {}
+
+    def _drive(self, action: str, body: dict) -> dict:
+        """拆腿履帶版的履帶指令。雙足沒有這些動作（回 404，和原本一樣）。"""
+        from .tracks import TrackError  # noqa: PLC0415
+
+        if self.tracks is None:
+            raise KeyError(action)
+        t = self.tracks
+        try:
+            with self.controller.lock:
+                if action == "drive":
+                    if self.controller.estop_reason:
+                        raise TrackError(f"緊急停止中（{self.controller.estop_reason}），先按「解除緊急停止」")
+                    return t.command(_num(body.get("vx", 0.0)), _num(body.get("yaw", 0.0)))
+                if action == "drive_stop":
+                    t.stop()
+                    return {}
+                if action == "drive_torque":
+                    on = bool(body.get("on"))
+                    if on and self.controller.estop_reason:
+                        raise TrackError(f"緊急停止中（{self.controller.estop_reason}），先按「解除緊急停止」")
+                    return {"message": t.set_torque(on)}
+                t.set_speed(_num(body.get("mps")))
+                return {}
+        except TrackError as exc:
+            raise CommandError(str(exc)) from exc
 
 
 def _num(value) -> float:
