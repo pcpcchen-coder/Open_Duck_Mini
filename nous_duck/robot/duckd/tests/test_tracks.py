@@ -205,3 +205,11 @@ def test_drive_commands_refused_without_tracks():
     h = make_harness()
     res = handle(h.core, None, {"cmd": "drive-start"}, now=h.t)
     assert not res["ok"] and "拆腿版" in res["error"]
+
+
+def test_hips_rechecked_periodically_while_engaged(tmp_path):
+    t, bus, body = rig(tmp_path)
+    assert body.locked_report["torque_off_confirmed"]
+    bus.torque[10] = True  # 有人（或干擾）把髖部打開了
+    body.read(100.0)
+    assert not bus.torque[10] and body.locked_report["turned_off"] == [10]

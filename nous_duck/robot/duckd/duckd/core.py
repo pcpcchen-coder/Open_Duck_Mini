@@ -35,7 +35,13 @@ from .protocol import PROTOCOL_VERSION, Protocol
 from .track import SoundTrackConfig, SoundTracker
 
 ensure_sibling_packages()
-from servo_console.body_profile import BodyProfile  # noqa: E402  duckd、控制台、步態 host 共用的機體設定
+try:
+    from servo_console.body_profile import BodyProfile  # noqa: E402  duckd、控制台、步態 host 共用的機體設定
+except ImportError as exc:  # 模擬身體也需要：機體設定決定哪些指令可用
+    raise ImportError(
+        f"duckd 找不到 servo_console.body_profile（{exc}）。repo 裡要有 nous_duck/robot/servo_console；"
+        "Pi 上要用 deploy_duckd.sh 部署（會複製到 ~/duck/duckd/servo_console）"
+    ) from exc
 
 log = logging.getLogger("duckd.core")
 

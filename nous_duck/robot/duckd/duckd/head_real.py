@@ -15,6 +15,7 @@
 """
 from __future__ import annotations
 
+import logging
 import math
 import tempfile
 from pathlib import Path
@@ -39,6 +40,8 @@ from .limits import (
 ensure_sibling_packages()
 from servo_console.bus import BusError  # noqa: E402
 from servo_console.controller import SPEED_CHOICES_DEG, CommandError, Controller, scan_port_users  # noqa: E402
+
+log = logging.getLogger("duckd.head_real")
 from servo_console.joints import JointInfo  # noqa: E402
 
 HEAD_IDS: frozenset[int] = frozenset(HEAD_SERVO_IDS.values())
@@ -192,6 +195,7 @@ class HeadBody:
         #: 拆腿版：髖 yaw、髖 roll（ID 10、11、20、21）鎖定關扭力。接手時檢查一次：開著就關掉並讀回
         self.torque_locked_ids = frozenset(torque_locked_ids)
         self.locked_report: dict | None = None
+        self._next_locked_check = 0.0
         #: 拆腿版的履帶驅動（ID 40、41）：duckd/tracks.py 透過 drive_io() 用同一條匯流排；放開匯流排前關扭力（滑行）
         self.drive_ids = frozenset(drive_ids)
         self.last_drive_off: dict | None = None
@@ -402,10 +406,19 @@ class HeadBody:
         except CommandError as exc:
             raise EngageError(str(exc)) from exc
 
+    #: 拆腿版：duckd 長時間持有匯流排（開履帶），定期確認髖部還是關扭力（控制台是每次讀狀態都查）
+    LOCKED_CHECK_S = 2.0
+
     def read(self, now: float) -> BodyReading:
         c = self.controller
         if not self.engaged:
             return BodyReading(engaged=False)
+        if self.torque_locked_ids and now >= self._next_locked_check:
+            self._next_locked_check = now + self.LOCKED_CHECK_S
+            rep = self._enforce_torque_locked()
+            if rep["turned_off"] or rep["error"] != (self.locked_report or {}).get("error", ""):
+                log.warning("髖部鎖定檢查：%s", rep)
+            self.locked_report = rep
         # 舵機的電壓、溫度讀值有單拍雜訊：用 Controller 過濾後的值（電壓＝各顆中位數、溫度＝連續 3 次都高）
         hot = c.sustained_temp_max()
         bus_v = c.bus_voltage()
