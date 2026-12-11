@@ -74,6 +74,10 @@ jobs:
       - name: 打包舵機控制台頁面
         working-directory: nous_duck/assembly_viewer/web
         run: npm run build:console
+      - name: 打包舵機控制台拆腿履帶版（履帶底盤擺到鴨子底下，設計 v0／示意）
+        run: |
+          (cd nous_duck/assembly_viewer/pipeline && python -m viewer_pipeline.legless_cart)
+          (cd nous_duck/assembly_viewer/web && npm run build:console:tracks)
       - name: 安裝 Playwright 與 Chromium
         working-directory: nous_duck/assembly_viewer/web
         run: |

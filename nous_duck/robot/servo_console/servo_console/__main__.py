@@ -6,6 +6,9 @@
 在電腦上用模擬匯流排（不碰硬體）：
     python -m servo_console --mock --html ../../assembly_viewer/dist/duck_console.html \
         --joints ../../assembly_viewer/dist/console_joints.json
+
+拆腿版（機體設定 legless，`~/duck/body_profile.json` 或 `--body-profile legless`）：頁面改用 `--html-legless`
+（duck_console_tracks.html，3D 有履帶底盤），多一個「履帶」分頁控制驅動舵機 40／41（tracks.py）。
 """
 from __future__ import annotations
 
@@ -19,6 +22,7 @@ from pathlib import Path
 
 from .body_profile import DEFAULT_PATH as BODY_PROFILE_PATH
 from .body_profile import PROFILES, filter_joints, load_body_profile
+from .tracks_ids import DRIVE_IDS
 from .bus import FeetechBus, MockBus
 from .controller import Controller, scan_port_users
 from .joints import STANCE, load_joints
@@ -45,12 +49,15 @@ def load_token(path: Path) -> str:
 def main() -> None:
     p = argparse.ArgumentParser(description="Nous Duck 舵機控制台")
     p.add_argument("--html", type=Path, required=True, help="duck_console.html")
+    p.add_argument("--html-legless", type=Path, default=None,
+                   help="拆腿版的頁面 duck_console_tracks.html（機體設定是 legless 時用；沒給就用 --html，3D 會照舊畫腿）")
     p.add_argument("--joints", type=Path, required=True, help="console_joints.json")
     p.add_argument("--bind", default="0.0.0.0")
     p.add_argument("--port", type=int, default=8080)
     p.add_argument("--serial", default="/dev/ttyACM0")
     p.add_argument("--config", type=Path, default=HOME / "duck_config.json", help="上游 duck_config.json（讀寫偏移）")
-    p.add_argument("--poses", type=Path, default=HOME / "duck" / "console_poses.json")
+    p.add_argument("--poses", type=Path, default=None,
+                   help="自訂姿勢檔（預設 ~/duck/console_poses.json；拆腿版是 ~/duck/console_poses_legless.json，和雙足分開）")
     p.add_argument("--require-token", action="store_true", help="API 要 token（預設不用：區網內任何人都能操作）")
     p.add_argument("--token-file", type=Path, default=HOME / ".config" / "nous-duck" / "console_token")
     p.add_argument("--assets", type=Path, default=HOME / "duck" / "Open_Duck_Mini_Runtime" / "mini_bdx_runtime" / "assets")
@@ -78,9 +85,15 @@ def main() -> None:
     joints = filter_joints(joints, profile)
     if profile.legless:
         logging.warning("機體設定：拆腿版（%s）。不管 ID 12～14、22～24；ID 10、11、20、21 鎖定關扭力", profile.source)
+    if args.poses is None:
+        args.poses = HOME / "duck" / ("console_poses_legless.json" if profile.legless else "console_poses.json")
+    wheel_ids = list(DRIVE_IDS) if profile.legless else []
     if args.mock:
         start = {j.servo_id: math.degrees(STANCE[j.name]) for j in joints}
-        mock_bus = MockBus([j.servo_id for j in joints], start_deg=start)
+        mock_bus = MockBus([j.servo_id for j in joints] + wheel_ids, start_deg=start)
+        if wheel_ids:  # 模擬的驅動舵機已經設成輪模式（mock，不代表真的舵機）
+            mock_bus._wheel_init()
+            mock_bus.mode.update({i: 1 for i in wheel_ids})
         bus_factory = lambda: mock_bus  # noqa: E731
         port_users = lambda: []  # noqa: E731
     else:
@@ -96,15 +109,28 @@ def main() -> None:
     else:
         handoff = DuckdHandoff(args.duckd_socket or DEFAULT_SOCKET, required=not args.no_duckd_handoff)
     controller = Controller(joints, bus_factory, args.config, args.poses, port_users=port_users, mock=args.mock,
-                            torque_locked=profile.torque_locked)
+                            torque_locked=profile.torque_locked,
+                            builtin_poses={} if profile.legless else None)  # 拆腿版沒有站姿、零位（只有頭頸能動）
+    tracks = None
+    html = args.html
+    if profile.legless:
+        from .tracks import TrackDrive  # noqa: PLC0415  雙足不載入 duck_tracks
+
+        tracks = TrackDrive(controller)
+        if args.html_legless is not None:
+            html = args.html_legless
+        else:
+            logging.warning("拆腿版沒有給 --html-legless：頁面用 %s（3D 照舊畫腿）", args.html)
     app = ConsoleApp(
         controller,
         Sensors(mock=args.mock),
         SoundPlayer(args.assets, mock=args.mock),
         load_token(args.token_file) if args.require_token else None,
-        read_html(args.html),
+        read_html(html),
         handoff=handoff,
         redirect_port=args.redirect_port,
+        profile=profile,
+        tracks=tracks,
     )
     if args.connect:
         app.command("connect", {})  # 一樣先請 duckd 讓出

@@ -53,6 +53,13 @@ python -m pytest ../tests/pipeline      # 63 項測試
 
 `steps.json`（schema `nous-duck/viewer-steps@1`）：`steps.yaml` 的每一步，把零件選擇器展開成 `scene.json` 的零件 id（`adds`、`focus`）。建置時檢查每個零件剛好在一步裝上、`focus` 不指向還沒裝的零件、選擇器都對得到零件；不通過就不產生任何輸出（`steps.py`）。
 
+## 另一個輸出：舵機控制台拆腿履帶版的車（2026-12-11）
+
+`python -m viewer_pipeline.legless_cart`（要先跑過 `python -m viewer_pipeline`）讀 `nous_duck/hardware/tracks/stl/legless_assembly.json` 與同目錄的 STL，
+把履帶底盤擺到檢視器座標、鴨子零位底下，輸出 `dist/build/legless_cart.json`（schema `nous-duck/console-legless-cart@1`）＋`legless_cart.bin`（格式同 `meshes.bin`）。
+對位用左邊髖 roll 轉軸，再核對右邊轉軸位置（< 0.1 mm）與兩邊方向，對不上就失敗。只有 `npm run build:console:tracks` 用；組裝檢視器與 `scene.json` 不受影響。
+這是**設計 v0／示意**，車沒有印、沒有實機。測試：`tests/pipeline/test_legless_cart.py`。
+
 ## 作法
 
 1. **運動樹**（`kinematics.py`）：遞迴累加 body 的 `pos` 和 `quat`，算出每個 geom 的世界座標。只支援上游實際用到的寫法，遇到 `euler`、網格 `scale` 等其他寫法會直接報錯，不會默默算錯。

@@ -7,7 +7,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { decodeMesh } from "../data";
 import type { Vec3 } from "../types";
-import type { ConsoleScene } from "./types";
+import type { CartData, ConsoleScene } from "./types";
 
 const SHELL_MESHES = new Set([
   "body_front",
@@ -40,7 +40,9 @@ export class PoseViewer {
   private readonly groups = new Map<string, THREE.Group>();
   private readonly joints = new Map<string, JointNode>();
   private readonly meshes: { mesh: THREE.Mesh; servoId: number | null; shell: boolean; color: string }[] = [];
-  private readonly labels: { id: number; el: HTMLElement; anchor: THREE.Vector3; body: string }[] = [];
+  /** body 是 null 的標籤固定在世界座標（拆腿履帶版的驅動舵機） */
+  private readonly labels: { id: number; el: HTMLElement; anchor: THREE.Vector3; body: string | null }[] = [];
+  private grid: THREE.GridHelper | null = null;
   private readonly raycaster = new THREE.Raycaster();
   private readonly labelLayer: HTMLElement;
   private selected: number | null = null;
@@ -78,6 +80,7 @@ export class PoseViewer {
     (grid.material as THREE.Material).transparent = true;
     (grid.material as THREE.Material).opacity = 0.5;
     this.scene.add(grid);
+    this.grid = grid;
 
     this.buildTree();
     this.buildParts(meshBin);
@@ -144,6 +147,63 @@ export class PoseViewer {
       this.labelLayer.appendChild(el);
       this.labels.push({ id: s.id, el, anchor: new THREE.Vector3(...(s.horn_center_mm as Vec3)), body: s.body });
     }
+  }
+
+  /**
+   * 拆腿履帶版：拿掉髖 roll 以下的 body（上游 left/right_roll_to_pitch 那一件起），把履帶底盤畫在底下。
+   * 車是靜態的（擺在鴨子零位底下、髖 yaw／roll 都在 0），地板格線移到履帶底面。設計 v0／示意。
+   */
+  addCart(cart: CartData, bin: ArrayBuffer, wheelIds: { left: number; right: number }): void {
+    const cut = new Set(cart.cut_bodies);
+    for (const name of cut) {
+      const g = this.groups.get(name);
+      if (!g) throw new Error(`拆腿版要拿掉的 body ${name} 不存在`);
+      g.visible = false;
+    }
+    const hidden = (o: THREE.Object3D | null): boolean => {
+      for (; o; o = o.parent) if (!o.visible) return true;
+      return false;
+    };
+    // 拿掉的零件不留在清單裡（不會被點到、也不參與上色）
+    const kept = this.meshes.filter((m) => !hidden(m.mesh));
+    this.meshes.splice(0, this.meshes.length, ...kept);
+    for (const l of this.labels) if (l.body && cut.has(l.body)) l.el.remove();
+    this.labels.splice(0, this.labels.length, ...this.labels.filter((l) => !(l.body && cut.has(l.body))));
+    const cartGroup = new THREE.Group();
+    cartGroup.name = "legless_cart";
+    for (const part of cart.parts) {
+      const rec = cart.meshes[part.mesh];
+      if (!rec) throw new Error(`履帶底盤缺少網格 ${part.mesh}`);
+      const geom = decodeMesh(bin, rec);
+      const mat = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(part.color),
+        flatShading: true,
+        roughness: part.kind === "belt" ? 0.9 : 0.6,
+        metalness: 0.05,
+        side: THREE.DoubleSide,
+      });
+      const mesh = new THREE.Mesh(geom, mat);
+      mesh.name = part.id;
+      cartGroup.add(mesh);
+      let servoId: number | null = null;
+      const c = new THREE.Vector3();
+      geom.boundingBox!.getCenter(c);
+      // 驅動舵機外殼：左右用 X 判斷（檢視器 +X 是鴨子的左邊）；沒出力時一樣畫成灰色
+      if (part.kind === "servo_box") servoId = c.x > 0 ? wheelIds.left : wheelIds.right;
+      mesh.userData.servoId = servoId;
+      this.meshes.push({ mesh, servoId, shell: false, color: part.color });
+      if (servoId !== null) {
+        const id = servoId;
+        const el = document.createElement("div");
+        el.className = `servo-label side-${c.x > 0 ? "left" : "right"}`;
+        el.textContent = String(id);
+        this.labelLayer.appendChild(el);
+        this.labels.push({ id, el, anchor: c, body: null });
+      }
+    }
+    this.scene.add(cartGroup);
+    if (this.grid) this.grid.position.y = cart.floor_y_mm;
+    this.refreshMaterials();
   }
 
   /** 依關節角度（rad）擺姿勢；沒給的關節維持 0。 */
@@ -262,12 +322,12 @@ export class PoseViewer {
     const w = this.container.clientWidth;
     const h = this.container.clientHeight;
     for (const { id, el, anchor, body } of this.labels) {
-      const g = this.groups.get(body);
-      if (!this.showLabels || !g) {
+      const g = body === null ? null : this.groups.get(body);
+      if (!this.showLabels || (body !== null && !g)) {
         el.style.display = "none";
         continue;
       }
-      const v = anchor.clone().applyMatrix4(g.matrixWorld).project(this.camera);
+      const v = (g ? anchor.clone().applyMatrix4(g.matrixWorld) : anchor.clone()).project(this.camera);
       const inside = v.z < 1 && Math.abs(v.x) <= 1.05 && Math.abs(v.y) <= 1.05;
       el.style.display = inside ? "" : "none";
       if (inside) el.style.transform = `translate(${((v.x + 1) / 2) * w}px, ${((1 - v.y) / 2) * h}px) translate(-50%, -50%)`;

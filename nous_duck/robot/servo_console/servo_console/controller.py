@@ -123,10 +123,13 @@ class Controller:
         port_users: Callable[[], list[tuple[int, str]]] = lambda: [],
         mock: bool = False,
         torque_locked: frozenset[str] = frozenset(),
+        builtin_poses: dict[str, tuple[str, dict[str, float]]] | None = None,
     ):
         self.joints: dict[str, Joint] = {j.name: Joint(j) for j in joints}
         #: 拆腿版（body_profile.py）：這些關節一律關扭力——不能開扭力；連線時發現開著就關掉並讀回
         self.torque_locked: frozenset[str] = frozenset(n for n in torque_locked if n in self.joints)
+        #: 內建姿勢（站姿、零位）；拆腿版沒有腿，傳空的（server 的 --body-profile legless）
+        self.builtin_poses = BUILTIN_POSES if builtin_poses is None else builtin_poses
         self.ids = [j.servo_id for j in joints]
         self.name_of = {j.servo_id: j.name for j in joints}
         self.bus_factory = bus_factory
@@ -173,6 +176,12 @@ class Controller:
             raise CommandError(f"沒有這個關節：{name}")
         return self.joints[name]
 
+    def _refuse_locked(self, joints: list[Joint], what: str) -> None:
+        """拆腿版：鎖定關扭力的關節不能改 kp、調偏移（出力的擋法在 set_torque）。"""
+        locked = sorted(j.info.servo_id for j in joints if j.info.name in self.torque_locked)
+        if locked:
+            raise CommandError(f"拆腿版：ID {locked} 鎖定關扭力（骨盆架鎖在履帶底盤上），不能{what}")
+
     def _servo_deg(self, name: str, joint_rad: float) -> float:
         return math.degrees(joint_rad + self.offsets.get(name, 0.0))
 
@@ -204,6 +213,7 @@ class Controller:
     def adjust_offset(self, name: str, delta_deg: float) -> None:
         with self.lock:
             j = self._joint(name)
+            self._refuse_locked([j], "調偏移")
             if not math.isfinite(delta_deg) or abs(delta_deg) > OFFSET_STEP_MAX_DEG:
                 raise CommandError(f"每次最多調 ±{OFFSET_STEP_MAX_DEG}°")
             new = self.offsets[name] + math.radians(delta_deg)
@@ -445,6 +455,7 @@ class Controller:
             if kp not in KP_CHOICES:
                 raise CommandError(f"kp 只能是 {KP_CHOICES}")
             joints = [self._joint(n) for n in names]
+            self._refuse_locked(joints, "改 kp")
             try:
                 self.bus.set_kp({j.info.servo_id: kp for j in joints})
             except BusError as exc:
@@ -463,13 +474,13 @@ class Controller:
             return {}
 
     def poses(self) -> list[dict]:
-        out = [{"key": k, "label": label, "builtin": True} for k, (label, _) in BUILTIN_POSES.items()]
+        out = [{"key": k, "label": label, "builtin": True} for k, (label, _) in self.builtin_poses.items()]
         out += [{"key": f"user:{k}", "label": k, "builtin": False} for k in sorted(self._read_poses())]
         return out
 
     def apply_pose(self, key: str) -> list[str]:
-        if key in BUILTIN_POSES:
-            pose = BUILTIN_POSES[key][1]
+        if key in self.builtin_poses:
+            pose = self.builtin_poses[key][1]
         elif key.startswith("user:") and key[5:] in self._read_poses():
             pose = self._read_poses()[key[5:]]
         else:

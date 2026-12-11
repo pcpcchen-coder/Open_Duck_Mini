@@ -35,6 +35,10 @@
   角度上限來自上游 <code>robot.xml</code>（往內縮 2°），不代表實際機構或線材不會卡；溫度、電壓門檻是暫定值，沒有實機依據。
   3D 姿勢是用舵機回讀扣掉偏移畫的，偏移不準時畫面和實物會不一樣。
 </p>
+<p id="legless-notice" class="notice" role="note" hidden>
+  <strong>拆腿版（機體設定 legless）：</strong>髖 pitch、膝、踝（ID 12–14、22–24）已經拆掉，不會連線也不算故障；髖 yaw／roll（ID 10、11、20、21）被骨盆架鎖在履帶底盤上，保持關扭力。
+  履帶由驅動舵機 40／41 推動，在「履帶」分頁操作。3D 裡的履帶底盤是<strong>設計 v0／示意</strong>，還沒印、沒有實機。
+</p>
 
 <main class="console-layout">
   <aside class="panel joints-panel" aria-label="舵機">
@@ -65,6 +69,7 @@
     <div id="stage-canvas" class="stage-canvas">
       <div class="loading" aria-live="polite">載入 3D 模型中…</div>
       <div id="fatal" class="fatal" role="alert" hidden></div>
+      <div id="cart-badge" class="cart-badge" hidden>履帶底盤：設計 v0／示意</div>
     </div>
     <p class="hint stage-hint">拖曳旋轉 · 滾輪縮放 · 右鍵平移 · 點舵機選取 · 灰色＝沒出力</p>
   </section>
@@ -72,6 +77,7 @@
   <aside class="panel side-panel" aria-label="工具">
     <div class="tabbar" role="tablist" aria-label="工具">
       <button type="button" role="tab" data-tab="joint" aria-selected="true">選取</button>
+      <button type="button" role="tab" data-tab="tracks" aria-selected="false" hidden>履帶</button>
       <button type="button" role="tab" data-tab="power" aria-selected="false">電力</button>
       <button type="button" role="tab" data-tab="poses" aria-selected="false">姿勢</button>
       <button type="button" role="tab" data-tab="offsets" aria-selected="false">偏移</button>
@@ -80,6 +86,7 @@
       <button type="button" role="tab" data-tab="log" aria-selected="false">紀錄</button>
     </div>
     <section data-pane="joint" class="pane" id="pane-joint"></section>
+    <section data-pane="tracks" class="pane" id="tracks-pane" hidden></section>
     <section data-pane="power" class="pane" hidden>
       <div id="battery" class="battery"></div>
       <div id="power-totals"></div>
@@ -128,8 +135,10 @@
     <section data-pane="sensors" class="pane" hidden>
       <h3>BNO055 IMU</h3>
       <div id="imu"></div>
-      <h3>足底開關</h3>
-      <div id="feet"></div>
+      <div id="feet-section">
+        <h3>足底開關</h3>
+        <div id="feet"></div>
+      </div>
       <h3>Pi 4</h3>
       <div id="pi"></div>
     </section>

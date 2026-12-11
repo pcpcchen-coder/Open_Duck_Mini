@@ -253,6 +253,9 @@ def write_outputs(result: BuildResult, out_dir: Path = OUT_DIR) -> list[Path]:
     js = out_dir / "parts.json"
     js.write_text(json.dumps(result.summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     written.append(js)
+    from .viewer_export import export, write  # noqa: PLC0415  舵機控制台拆腿履帶版的 3D 擺放資料
+
+    written.append(write(out_dir, export(result.parts)))
     return written
 
 

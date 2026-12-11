@@ -38,7 +38,7 @@
 | 硬體衝突 | 連線前檢查 `/dev/ttyACM0`、`/dev/i2c-1`、`/dev/gpiochip*` 有沒有被其他程式開著（例如上游走路程式），有就拒絕 |
 | 存取 | **預設不需要 token**（使用者在家裡區網使用，2026-11-25 決定）：同一個網路裡任何人只要知道網址，都能讓舵機動、改偏移設定，頁面上方會標「不需 token」。要開：伺服器加 `--require-token`（部署時 `CONSOLE_REQUIRE_TOKEN=1`），API 就要標頭 `X-Duck-Token`；token 在 Pi 的 `~/.config/nous-duck/console_token`（600），網址用 `#t=<token>` 帶進頁面 |
 
-**拆腿版（`body_profile=legless`，2026-12-11）**：`~/duck/body_profile.json` 寫 `{"body": "legless"}`（或 `--body-profile legless`）時，關節表拿掉 ID 12～14、22～24（不 ping、不讀、不寫，也不算「沒有回應的舵機」）；ID 10、11、20、21 **鎖定關扭力**：「全部出力」會略過它們、只對它們按出力會被拒絕；連線時與每次讀狀態時發現它們開著扭力就關掉並讀回，關不掉發停止等級的警報「請直接關舵機電源」。站姿只會動頭（髖部沒出力就略過）。偏移存檔只改表上關節的值，拆掉關節的偏移留在 `duck_config.json` 裡，換回雙足時還在。設定檔和 duckd 共用，見 [`servo_console/body_profile.py`](servo_console/body_profile.py)。頁面沒有改：拆掉的關節不會出現在列表裡（3D 模型照舊畫腿）。驗證層級：單元測試＋模擬匯流排（`tests/test_body_profile.py`），沒有實機。
+**拆腿版（`body_profile=legless`，2026-12-11）**：`~/duck/body_profile.json` 寫 `{"body": "legless"}`（或 `--body-profile legless`）時，關節表拿掉 ID 12～14、22～24（不 ping、不讀、不寫，也不算「沒有回應的舵機」）；ID 10、11、20、21 **鎖定關扭力**：「全部出力」會略過它們、只對它們按出力會被拒絕；連線時與每次讀狀態時發現它們開著扭力就關掉並讀回，關不掉發停止等級的警報「請直接關舵機電源」。沒有內建的站姿、零位（只有頭頸能動），自訂姿勢存在另一個檔案。偏移存檔只改表上關節的值，拆掉關節的偏移留在 `duck_config.json` 裡，換回雙足時還在。設定檔和 duckd 共用，見 [`servo_console/body_profile.py`](servo_console/body_profile.py)。頁面、3D 與履帶控制見下面「拆腿版的頁面與履帶」。驗證層級：單元測試＋模擬匯流排（`tests/test_body_profile.py`），沒有實機。
 
 kp 寫的是 STS3215 的 P 係數暫存器（位址 21，在 EEPROM 區）。上游 `turn_on` 每次啟動也會寫；控制台只在按下時寫，不會在迴圈裡反覆寫。
 
@@ -77,7 +77,9 @@ ssh duck-pi4 'sudo systemctl stop duck-console'
 | `servo_console/controller.py` | 控制核心：連線、50 Hz 迴圈、限速、安全規則、偏移、姿勢 |
 | `servo_console/system.py` | Pi 狀態、BNO055、足底開關、音效 |
 | `servo_console/server.py` | HTTP 伺服器（只用標準函式庫）與 API |
-| `tests/` | 單元測試（模擬匯流排，19 項） |
+| `servo_console/body_profile.py` | 機體設定 `biped`／`legless`（A 線，和 duckd 共用 `~/duck/body_profile.json`） |
+| `servo_console/tracks.py`、`tracks_ids.py` | 拆腿版的驅動舵機 40／41（速度控制，沿用 [`robot/tracks/duck_tracks`](../tracks/README.md) 的斜坡與安全規則） |
+| `tests/` | 單元測試（模擬匯流排；`test_body_profile.py`、`test_legless_tracks.py` 是拆腿版） |
 | 頁面原始碼 | [`assembly_viewer/web/src/console/`](../../assembly_viewer/web/src/console/)（沿用檢視器的網格解碼、樣式與打包；`npm run build:console` 產生 `dist/duck_console.html` 與 `dist/console_joints.json`） |
 
 3D 擺姿勢的公式（每個 body 的矩陣 = 平移(p)·旋轉(軸, q)·平移(−p)，由根往下相乘）由 [`tests/pipeline/test_pose_fk.py`](../../assembly_viewer/tests/pipeline/test_pose_fk.py) 和 MuJoCo 比對：20 組隨機角度，位置誤差 < 0.001 mm、方向誤差 < 0.0001°。
@@ -108,6 +110,69 @@ cd nous_duck/robot/servo_console && python3 -m servo_console --mock --bind 127.0
 - IMU 姿態套到 3D 模型（要等 BNO055 裝進機身、確認方向與校準）。
 - 天線舵機、眼燈、投影燈（表情套件還沒接）。
 - 長時間出力下的溫度、電流量測與門檻校正。
+
+## 拆腿版的頁面與履帶（2026-12-11）
+
+機體設定 `legless`（上面的段落；`~/duck/body_profile.json` 或 `--body-profile legless`）時，控制台另外：
+- 頁面改用 `--html-legless`（`dist/duck_console_tracks.html`，`npm run build:console:tracks`）。雙足時頁面、API、行為和原本一樣。
+- 狀態多 `body`、`tracks` 欄位，多 `drive`、`drive_stop`、`drive_torque`、`drive_speed` 四個動作（雙足回 404）。
+
+狀態：**設計 v0，沒有實機**。履帶底盤還沒印，驅動舵機 40／41 還沒接。驗證層級：單元測試（模擬匯流排）、本機無頭瀏覽器（模擬匯流排）。
+
+| | 雙足（`biped`） | 拆腿版（`legless`） |
+|---|---|---|
+| 頁面 | `duck_console.html` | `duck_console_tracks.html`（沒給 `--html-legless` 就用 `--html`，履帶分頁照樣有，3D 照舊畫腿） |
+| 頭頸 30–33 | 照舊 | 照舊 |
+| 髖 yaw／roll 10、11、20、21 | 照舊 | 另成一組，標「被車鎖住、保持關扭力」：出力、改 kp、調偏移都被拒絕（出力的擋法是 A 線的） |
+| 髖 pitch、膝、踝 12–14、22–24 | 照舊 | 不顯示（A 線：不 ping、不算故障） |
+| 驅動舵機 40／41 | 沒有 | 「履帶」分頁：輪模式速度控制、回讀速度／負載／電流／溫度／電壓 |
+| 內建姿勢（站姿、零位） | 有 | 沒有；自訂姿勢存在 `~/duck/console_poses_legless.json`，和雙足的分開 |
+| 偏移 | 14 顆 | 只列頭頸（同一個 `duck_config.json`） |
+| 3D | 整隻鴨子 | 拿掉 `left/right_roll_to_pitch` 以下，鎖在履帶底盤上（標「設計 v0／示意」），髖畫在 0 位 |
+
+### 履帶控制（全部在伺服器，`tracks.py`）
+
+和 duckd 的履帶驅動（`duckd/tracks.py`，A 線）用同一套：
+- 匯流排：控制台自己的 FeetechBus（pypot）上 A 線加的 `read_mode`、`read_drive_fast`、`write_speeds`，拿控制台的鎖，和頭頸的讀寫不交錯。不另外送封包。
+- 斜坡與安全：`duck_tracks.drive.DifferentialDrive`、`duck_tracks.safety.SafetyMonitor`。
+
+規則：
+- 速度：前進後退（m/s）＋原地轉（rad/s）。上限讓使用者在 0.03／0.06／0.09／0.11 m/s 裡選（最高檔低於 `duck_tracks` 的 3400 steps/s）；原地轉上限＝速度上限÷（輪距/2）。
+- 加速 0.5 m/s²、減速 1 m/s²。每 0.05 s 讀一次位置、速度、電流，每 0.5 s 讀一次溫度、電壓、狀態、扭力（和 duckd 相同）。
+- **放開就停**：頁面按住方向鍵時每 0.15 秒送一次 `drive`；伺服器 0.5 秒沒收到，就照減速斜坡停下（瀏覽器斷線、關分頁也一樣）。放開按鈕、視窗失焦時，頁面會送 `drive_stop`。
+- **緊急停止**（頂端按鈕、Esc，或頭頸過熱／低電壓自動觸發）：履帶照減速斜坡停下，停下後寫速度 0、關扭力；解除前不能再走。
+- 安全門檻（`duck_tracks.safety`）：驅動舵機 60 °C 警告、65 °C 停；電壓低於 6.6 V 停；電流超過 1.5 A 持續 1 秒（堵轉）停；連續 3 次讀不到停。寫速度失敗就直接關扭力。
+- 出力：先檢查電壓溫度，再寫速度 0、開扭力，最後讀回確認。
+- 連線時只讀模式和扭力，**不改模式、不寫 EEPROM**；不是輪模式就不讓用，頭頸照常可用（輪模式用 `python -m duck_tracks setup` 設定）。萬一連線時驅動舵機開著扭力，先寫速度 0 再關掉。
+- 匯流排交接照 A 線的約定：duckd 借出前，履帶已經照斜坡停下、寫速度 0、關扭力；控制台「結束調校」前也一樣，先照斜坡停下、寫速度 0、關扭力、讀回，再還給 duckd。duckd 收回後不會自動開動。
+
+### 試用與部署
+
+```bash
+cd nous_duck/assembly_viewer/pipeline && python -m viewer_pipeline && python -m viewer_pipeline.legless_cart
+```
+
+```bash
+cd nous_duck/assembly_viewer/web && npm run build:console:tracks
+```
+
+```bash
+cd nous_duck/robot/servo_console && python3 -m servo_console --mock --body-profile legless --bind 127.0.0.1 --port 8765 --html ../../assembly_viewer/dist/duck_console.html --html-legless ../../assembly_viewer/dist/duck_console_tracks.html --joints ../../assembly_viewer/dist/console_joints.json --config /tmp/duck_config.json --no-duckd-handoff
+```
+
+部署：`deploy_console.sh` 兩個頁面都裝，`duck_tracks` 也一起複製到 `~/duck/console/`。用哪一版看 Pi 上的 `~/duck/body_profile.json`，改了之後重啟 duckd 和 duck-console 就換，不用重新部署。
+
+### 3D 模型的來源
+
+- 履帶底盤：[`hardware/tracks/stl`](../../hardware/tracks/stl/) 的列印件，擺法在 `legless_assembly.json`。這個檔案由 `tracks_cad/viewer_export.py` 產生，CI 核對它和 CAD 程式一致。履帶畫成沒有齒的跑道形，驅動舵機畫成方塊（示意）。
+- pipeline 的 [`viewer_pipeline/legless_cart.py`](../../assembly_viewer/pipeline/viewer_pipeline/legless_cart.py)：
+  - 用左邊髖 roll 轉軸把車對到鴨子上，再核對右邊轉軸的位置與兩邊的方向（差 0.000 mm）。
+  - 輸出 `dist/build/legless_cart.json`／`.bin`。組裝檢視器本身不讀這兩個檔案。
+
+### 還沒確定
+
+- 左右履帶的安裝正負號、速度單位：沿用 `duck_tracks` 的假設，要上台架用 calibrate 核對。
+- pypot 的輪模式方法（A 線）沒有在實機上跑過。
 
 ## 鴨子設定頁的腿部上下限（2026-12-01）
 
