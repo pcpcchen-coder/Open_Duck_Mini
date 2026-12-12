@@ -31,12 +31,12 @@
   "gyro_note": "duckd 還沒把 IMU 陀螺儀送給導航（使用者同意做，排在台架測試之後，A 線）。在那之前 SensorFrame.gyro_z 是 None，里程的轉角只能用編碼器推，滑移轉向下不可靠；定位要靠標籤",
   "odom_yaw_reliable": false,
   "stepping_meaning": "履帶在轉（編碼器）。空轉卡住時編碼器還在轉，卡住偵測要另外定（A 線）",
-  "icr_x_m": -0.0308,
+  "icr_x_m": -0.031,
   "icr_note": "原地轉的旋轉中心假設在質心 x（parts.json legless.stability_estimate，估計）；配重或拆腿後實際質心改變時，原地轉 180° 的位移（約 2 × |icr_x|）跟著變",
-  "total_kg_estimate": 3.04,
+  "total_kg_estimate": 3.14,
   "dock_arms_side_gap_m": 0.0103
  },
- "source": "nous_duck/sim/tracks_sim/profile.py 由 hardware/tracks/stl/parts.json 與 robot/tracks DriveConfig 產生：B = 0.2744 m、v_max = 0.1195 m/s、外形 -0.1642～0.1041 m × 半寬 0.1547 m、質心 x -0.0308 m（3.04 kg，估計）",
+ "source": "nous_duck/sim/tracks_sim/profile.py 由 hardware/tracks/stl/parts.json 與 robot/tracks DriveConfig 產生：B = 0.2744 m、v_max = 0.1195 m/s、外形 -0.1642～0.1041 m × 半寬 0.1547 m、質心 x -0.031 m（3.14 kg，估計）",
  "notes": [
   "模擬值，不是實機量測；不要手改，用 tracks_sim.profile 重新產生",
   "指令：前進 = 履帶速度上限；後退放慢；原地轉 = 運動學上限 v_max ÷ (B/2) 的 0.9 倍與 0.45 倍",

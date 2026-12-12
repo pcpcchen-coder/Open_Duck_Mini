@@ -353,34 +353,56 @@ def test_hip_under_screw_length():
     assert 20.0 - wing <= P.HIP_UNDER_RELIEF_TOP - 0.5
 
 
-def test_hip_under_screw_reachable_from_below(placed):
-    """試做：第三顆的螺絲頭頂在平台底面（z 116.7）。斜撐上有 Ø7 的孔。
-    - 車抬高、起子從下面往上：螺絲正下方到地面（半徑 3.2，穿過那個孔）沒有零件；斜撐以下半徑 5 也沒有。
-    - 不抬車：L 形六角扳手短邊插進孔、長邊往外（+y）水平伸出去，長邊經過的地方（z 95～99、到 y 175，
-      越過履帶）沒有零件。短邊要約 18 mm 長，實際能不能用要試。"""
-    import math
 
+
+def test_hip_under_screw_reachable_from_below(placed):
+    """試做：第三顆的螺絲頭頂在頂板底面（z 116.7），從支撐座底面一路有 Ø7 的孔（外面包一根管子）。
+    車抬高、起子從下面往上：螺絲正下方到地面、再一路到頂板底面（半徑 3.2）沒有零件；
+    支撐座底面以下半徑 5 也沒有。起子桿要細（Ø ≤ 6）、長 ≥ 約 90 mm。"""
     from manifold3d import Manifold
 
     from tracks_cad.parts import hip_under_screw
 
     ux, uy = hip_under_screw()
-    y0 = P.SADDLE_HALF_W - 1
-    tan = math.tan(math.radians(P.PLATFORM_SLOPE_DEG))
-    zr = P.HIP_MOUNT_Z0 - (P.PLATFORM_Y1 - y0) * tan
-
-    def slope_z(y):
-        return zr + (y - y0) * tan
-
     for s in (1, -1):
         y = s * uy
         bore = Manifold.cylinder(P.HIP_MOUNT_Z0 - 0.55, 3.2, 3.2, 32).translate([ux, y, 0.5])
-        column = _ybox(ux - 5, ux + 5, y - 5, y + 5, 0.5, slope_z(uy - 5) - 0.5)
-        arm_y = (y, y + s * 112.0)
-        arm = _ybox(ux - 2, ux + 2, min(arm_y), max(arm_y), 95.0, 99.0)
-        assert slope_z(uy) > 99.5
+        column = _ybox(ux - 5, ux + 5, y - 5, y + 5, 0.5, P.CHASSIS_Z1 - 0.05)
         for key, ms in placed.items():
             for m in ms:
                 assert (m ^ bore).volume() < 1e-6, (key, s, "bore")
                 assert (m ^ column).volume() < 1e-6, (key, s, "column")
-                assert (m ^ arm).volume() < 1e-6, (key, s, "arm")
+
+
+def test_saddle_hollow_walls_and_ribs():
+    """使用者：「我要整塊從下面實心上來，但是！！ 中間可以是整個空心的啊！！」
+    - 外形：骨盆架那一段整塊從底部（z 30）到頂面加寬到 |y| 76，沒有懸出的檐（每個高度都到外緣）。
+    - 空腔四周（前後左右、底、頂）至少 SHELL_WALL − 0.3 的壁；空腔真的有挖。
+    - 骨盆架底座底下（y 54～72）頂板至少 12 mm，前後兩隻腳的螺母孔下面還有 ≥ 6 mm 實心。"""
+    from tracks_cad.belly import heightfield_solid, saddle_top
+    from tracks_cad.parts import build_saddle, hip_under_screw, saddle_cells, saddle_legless_outer, wing_x
+
+    xn, yn, T = saddle_top(True)
+    outer = saddle_legless_outer(heightfield_solid(xn, yn, T, P.CHASSIS_Z1))
+    sd = build_saddle(legless=True)
+    x0, x1 = wing_x()
+    for z in (P.CHASSIS_Z1 + 1, 80.0, P.HIP_MOUNT_Z1 - 1):
+        assert _solid(outer, x0 + 1, x1 - 1, P.PLATFORM_Y1 - 1.0, P.PLATFORM_Y1 - 0.3, z - 0.3, z + 0.3)
+    d = P.SHELL_WALL - 0.3
+    cells = saddle_cells()
+    for c in cells:
+        for t in ((d, 0, 0), (-d, 0, 0), (0, d, 0), (0, -d, 0), (0, 0, d), (0, 0, -d)):
+            assert (c.translate(list(t)) - outer).volume() < 1e-3, (c.bounding_box(), t)
+    assert outer.volume() - sd.volume() > 0.5 * sum(c.volume() for c in cells)
+    for c in cells:
+        bx0, by0, _, bx1, by1, _ = c.bounding_box()
+        if by0 > 0:
+            xm = (bx0 + bx1) / 2
+            for yy in np.arange(P.HIP_BASE_Y0, P.HIP_POST_Y1, 2.0):
+                holes = [*hip_foot_holes(), hip_under_screw()]
+                if min(np.hypot(xm - hx, yy + 0.2 - hy) for hx, hy in holes) < P.INSERT_D / 2 + 1.0:
+                    continue  # 腳的螺母孔、第三顆的通孔
+                assert _solid(sd, xm - 0.3, xm + 0.3, yy, yy + 0.4, P.HIP_MOUNT_Z0 + 0.2, P.HIP_MOUNT_Z1 - 0.2), yy
+    for hx, hy in hip_foot_holes():
+        z_ins = P.HIP_MOUNT_Z1 - P.INSERT_DEPTH
+        assert _solid(sd, hx - 0.3, hx + 0.3, hy - 0.3, hy + 0.3, z_ins - 6.0, z_ins - 0.2)

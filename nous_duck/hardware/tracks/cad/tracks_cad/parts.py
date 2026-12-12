@@ -365,12 +365,17 @@ def build_saddle(legless: bool = False) -> Manifold:
     z0 = P.CHASSIS_Z1
     m = heightfield_solid(xn, yn, T, z0)
     if legless:
-        # 試做：頂面往兩側加寬成平台（z 116.7～128.7，到 y 76），底下 50° 斜撐接回支撐座側面
-        x0, x1 = wing_x()
-        y0, y1, zt, zb = P.SADDLE_HALF_W - 1, P.PLATFORM_Y1, P.HIP_MOUNT_Z1, P.HIP_MOUNT_Z0
-        zr = zb - (y1 - y0) * math.tan(math.radians(P.PLATFORM_SLOPE_DEG))
-        side = [(y0, zr), (y1, zb), (y1, zt), (y0, zt)]
-        m = union_all([m, *(extrude_yz([(s * y, z) for y, z in side], x0, x1) for s in (1, -1))])
+        m = saddle_legless_outer(m)
+        m = subtract_all(m, saddle_cells())
+        ux, uy = hip_under_screw()
+        r_tube = P.PLATFORM_UNDER_CBORE_D / 2 + P.SCREW_TUBE_WALL
+        m = union_all(
+            [
+                m,
+                *(cyl("z", (sx, sy, 0), P.SADDLE_BOSS_R, z0, z0 + P.SADDLE_INSERT_HOLE_DEPTH + 3.0, 32) for sx, sy in saddle_screws()),
+                *(cyl("z", (ux, s * uy, 0), r_tube, z0, P.HIP_MOUNT_Z0, 32) for s in (1, -1)),
+            ]
+        )
     cuts = [cyl("z", (sx, sy, 0), P.INSERT_D / 2, z0 - 1, z0 + P.SADDLE_INSERT_HOLE_DEPTH, 32) for sx, sy in saddle_screws()]
     if legless:
         for fx, fy in hip_foot_holes():
@@ -379,11 +384,51 @@ def build_saddle(legless: bool = False) -> Manifold:
         ux, uy = hip_under_screw()
         for s in (1, -1):
             cuts.append(cyl("z", (ux, s * uy, 0), P.M3_CLEAR / 2, P.HIP_MOUNT_Z0 - 1, P.HIP_MOUNT_Z1 + 1, 32))
-            # 從斜撐底下伸起子／L 形扳手上來的孔，螺絲頭頂在平台底面
-            cuts.append(cyl("z", (ux, s * uy, 0), P.PLATFORM_UNDER_CBORE_D / 2, z0, P.HIP_MOUNT_Z0, 32))
+            # 從底面一路伸起子上來的孔，螺絲頭頂在頂板底面
+            cuts.append(cyl("z", (ux, s * uy, 0), P.PLATFORM_UNDER_CBORE_D / 2, z0 - 1, P.HIP_MOUNT_Z0, 32))
+        for c in saddle_cells():
+            bx0, by0, _, bx1, by1, _ = c.bounding_box()
+            cuts.append(cyl("z", ((bx0 + bx1) / 2, (by0 + by1) / 2, 0), P.CELL_VENT_D / 2, z0 - 1, z0 + P.SADDLE_FLOOR_T + 1, 24))
     # v0 在中間挖空、側面開窗減重，但挖空的頂是 56 mm 寬的封閉平面、側窗頂是 105 mm 的橋，印不出來。
     # 2026-12-11 拿掉：外形實心，減重交給切片軟體的填充（重量估計本來就是「外殼＋15 % 填充」）。
     return subtract_all(m, cuts)
+
+
+def saddle_legless_outer(m: Manifold) -> Manifold:
+    """拆腿版支撐座的外形（還沒挖空）：骨盆架那一段整塊從底部到頂面往兩側加寬到 |y| PLATFORM_Y1。"""
+    x0, x1 = wing_x()
+    return union_all([m, *(box(x0, x1, s * (P.SADDLE_HALF_W - 1), s * P.PLATFORM_Y1, P.CHASSIS_Z1, P.HIP_MOUNT_Z1) for s in (1, -1))])
+
+
+def _split_x(a: float, b: float) -> list[tuple[float, float]]:
+    """把 [a, b] 用橫肋切成幾段。"""
+    cuts = [x for x in P.CELL_RIB_X if a < x < b]
+    edges = [a, *[e for x in cuts for e in (x - P.CELL_RIB_T / 2, x + P.CELL_RIB_T / 2)], b]
+    return [(edges[i], edges[i + 1]) for i in range(0, len(edges), 2)]
+
+
+def _gable(ya: float, yb: float, z_floor: float, z_ridge: float, xa: float, xb: float) -> Manifold:
+    """空腔：底是平的，頂是兩面 CELL_ROOF_DEG 的斜屋頂，屋脊沿 x 在 y 中間。"""
+    ym = (ya + yb) / 2
+    ze = z_ridge - (yb - ya) / 2 * math.tan(math.radians(P.CELL_ROOF_DEG))
+    assert ze > z_floor + 5.0, (ya, yb, ze)
+    return extrude_yz([(ya, z_floor), (yb, z_floor), (yb, ze), (ym, z_ridge), (ya, ze)], xa, xb)
+
+
+def saddle_cells() -> list[Manifold]:
+    """拆腿版支撐座裡的空腔（試做，2026-12-12）：中間一排（|y| ≤ 33）、兩側各一排（y 39～73），用橫肋分段。"""
+    zf = P.CHASSIS_Z1 + P.SADDLE_FLOOR_T
+    w = P.SHELL_WALL
+    cells = []
+    x0, x1 = wing_x()
+    for a, b in _split_x(x0 + w, x1 - w):
+        for s in (1, -1):
+            ya, yb = sorted((s * (P.SADDLE_HALF_W + w), s * (P.PLATFORM_Y1 - w)))
+            cells.append(_gable(ya, yb, zf, P.HIP_MOUNT_Z0, a, b))
+    hw = P.SADDLE_HALF_W - w
+    for a, b in _split_x(P.SADDLE_X0 + w, P.SADDLE_X1 - w):
+        cells.append(_gable(-hw, hw, zf, P.HIP_MOUNT_Z1 - P.CENTER_TOP_T, a, b))
+    return cells
 
 
 # ---------------------------------------------------------------------------
