@@ -231,3 +231,78 @@ def test_legless_stability(result):
     assert s["tip_front_deg"] >= 25 and s["tip_rear_deg"] >= 25
     assert s["tip_side_deg_track_center"] >= 30
     assert s["decel_to_tip_forward_m_s2"] >= 4.0
+
+
+# ---------------------------------------------------------------- 骨盆架第三顆螺絲（2026-12-12）
+def _ybox(x0, x1, y0, y1, z0, z1):
+    from manifold3d import Manifold
+
+    return Manifold.cube([x1 - x0, y1 - y0, z1 - z0]).translate([x0, y0, z0])
+
+
+def test_hip_bracket_three_screws_not_collinear():
+    """使用者要求「骨盆架的腳 每邊改三顆螺絲」：每邊 3 顆，而且不在同一條線上。"""
+    from tracks_cad.parts import hip_tab_box
+
+    feet = hip_foot_holes()
+    assert len(feet) == 2
+    (xa, ya), (xb, yb) = feet
+    _, _, ty0, _ = hip_tab_box()
+    # 第三顆在耳片上：離前後兩顆腳的連線（y = 66）至少 5 mm、高至少 10 mm
+    assert ya == yb
+    assert ty0 - ya >= 5.0
+    assert P.HIP_TAB_SCREW_Z - (P.WING_Z1 + P.HIP_FOOT_T / 2) >= 5.0
+
+
+def test_hip_tab_screw_lines_up(parts):
+    """耳片的通孔和立柱外側面的熱熔螺母孔對得上，兩邊（右邊是轉 180° 的同一件）都對。"""
+    from tracks_cad.parts import hip_tab_box, hip_xc
+
+    sd = parts["saddle_legless"].solid
+    hip = build_hip_bracket_left()
+    xc, z = hip_xc(), P.HIP_TAB_SCREW_Z
+    tx0, tx1, ty0, ty1 = hip_tab_box()
+    r_clear, r_ins = P.M3_CLEAR / 2 - 0.1, P.INSERT_D / 2 - 0.1
+    # 耳片：通孔是空的、孔四周有肉
+    for s in (1, -1):
+        ya, yb = sorted((s * (ty0 + 0.5), s * (ty1 - 0.5)))
+        hole = _ybox(xc - r_clear * 0.7, xc + r_clear * 0.7, ya, yb, z - r_clear * 0.7, z + r_clear * 0.7)
+        assert (sd ^ hole).volume() < 1e-6
+        for dx, dz in ((3.5, 0), (-3.5, 0), (0, 3.5), (0, -3.5)):
+            probe = _ybox(xc + dx - 0.3, xc + dx + 0.3, ya, yb, z + dz - 0.3, z + dz + 0.3)
+            assert (sd ^ probe).volume() == pytest.approx(probe.volume(), rel=1e-6)
+    # 立柱：外側面往內 INSERT_DEPTH 是熱熔螺母孔，孔四周有肉
+    y1 = P.HIP_POST_Y1
+    ins = _ybox(xc - r_ins * 0.7, xc + r_ins * 0.7, y1 - P.INSERT_DEPTH + 0.5, y1 - 0.5, z - r_ins * 0.7, z + r_ins * 0.7)
+    assert (hip ^ ins).volume() < 1e-6
+    for dx, dz in ((4.0, 0), (-4.0, 0), (0, 3.5), (0, -3.5)):
+        probe = _ybox(xc + dx - 0.3, xc + dx + 0.3, y1 - P.INSERT_DEPTH + 0.5, y1 - 0.5, z + dz - 0.3, z + dz + 0.3)
+        assert (hip ^ probe).volume() == pytest.approx(probe.volume(), rel=1e-6)
+    # 孔上面耳片至少留 2 mm 的肉
+    assert z + P.M3_CLEAR / 2 + 2.0 <= P.HIP_TAB_Z1
+
+
+def test_hip_tab_screw_length_and_key_reach(placed):
+    """耳片的 M3 吃進熱熔螺母 ≥ 3 mm、不頂到孔底；從外側沿 y 伸進來的六角扳手路徑沒有東西擋。"""
+    from tracks_cad.parts import hip_tab_box, hip_xc
+
+    _, _, ty0, ty1 = hip_tab_box()
+    engage = P.HIP_TAB_SCREW_L - (ty1 - P.HIP_POST_Y1)
+    assert 3.0 <= engage <= P.INSERT_DEPTH - 0.5, engage
+    # 螺絲頭（Ø5.5、高 3）外面再 25 mm（扳手短邊加手指）：半徑 5 mm 的通道裡沒有零件
+    xc, z = hip_xc(), P.HIP_TAB_SCREW_Z
+    for s in (1, -1):
+        ya, yb = sorted((s * (ty1 + 0.05), s * (ty1 + 3.0 + 25.0)))
+        lane = _ybox(xc - 5, xc + 5, ya, yb, z - 5, z + 5)
+        for key, ms in placed.items():
+            for m in ms:
+                assert (m ^ lane).volume() < 1e-6, (key, s)
+
+
+def test_hip_tab_hugs_post():
+    """耳片內側面離立柱外側面只有 HIP_TAB_GAP（重疊由 test_no_part_overlaps 類的檢查負責）。"""
+    from tracks_cad.parts import hip_tab_box
+
+    _, _, ty0, _ = hip_tab_box()
+    assert ty0 - P.HIP_POST_Y1 == pytest.approx(P.HIP_TAB_GAP)
+    assert P.HIP_TAB_GAP <= 0.5

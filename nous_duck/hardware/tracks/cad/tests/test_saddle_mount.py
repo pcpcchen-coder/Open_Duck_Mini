@@ -44,7 +44,7 @@ def contact(parts):
 def test_saddle_rests_on_rear_and_front_beams(contact, key):
     c = contact[key]
     rear = _clip_x(c, -400.0, P.REAR_PAD_X1).area()
-    front = _clip_x(c, P.FRONT_PAD_X0, 400.0).area()
+    front = _clip_x(c, P.FRONT_BEAM_X0, 400.0).area()
     print(key, {"rear_mm2": round(rear), "front_mm2": round(front), "total_mm2": round(c.area())})
     assert rear >= MIN_END_CONTACT_MM2, f"支撐座後端壓在後梁上的面積只有 {rear:.0f} mm²"
     assert front >= MIN_END_CONTACT_MM2, f"支撐座前端壓在前梁上的面積只有 {front:.0f} mm²"
@@ -53,18 +53,18 @@ def test_saddle_rests_on_rear_and_front_beams(contact, key):
 def test_saddle_ends_reach_the_cross_beams():
     """支撐座的前後兩端各壓在橫梁的承載墊上至少 10 mm。"""
     assert P.REAR_PAD_X1 - P.SADDLE_X0 >= 10.0
-    assert P.SADDLE_X1 - P.FRONT_PAD_X0 >= 10.0
-    # 承載墊要和全寬的橫梁連在一起（不是另外一塊）
-    assert P.REAR_PAD_X1 > P.REAR_BEAM_X1 and P.FRONT_PAD_X0 < P.FRONT_BEAM_X0
+    assert P.SADDLE_X1 - P.FRONT_BEAM_X0 >= 10.0
+    # 後梁的承載墊要和全寬的後梁連在一起（不是另外一塊）；前梁 2026-12-12 起整段全寬，沒有另外的承載墊
+    assert P.REAR_PAD_X1 > P.REAR_BEAM_X1
     # 承載墊至少和支撐座一樣寬
-    assert P.REAR_PAD_HALF_W >= P.SADDLE_HALF_W and P.FRONT_PAD_HALF_W >= P.SADDLE_HALF_W
+    assert P.REAR_PAD_HALF_W >= P.SADDLE_HALF_W
 
 
 def test_screws_spread_over_rear_spine_and_front():
     xs = [x for x, _ in saddle_screws()]
     rear = [x for x in xs if x <= P.REAR_PAD_X1]
-    front = [x for x in xs if x >= P.FRONT_PAD_X0]
-    middle = [x for x in xs if P.REAR_PAD_X1 < x < P.FRONT_PAD_X0]
+    front = [x for x in xs if x >= P.FRONT_BEAM_X0]
+    middle = [x for x in xs if P.REAR_PAD_X1 < x < P.FRONT_BEAM_X0]
     assert len(rear) >= 2 and len(front) >= 2, "前後橫梁上各要至少 2 顆螺絲"
     assert len(middle) <= len(xs) - 4
     # 螺絲都在支撐座底面範圍內，離邊至少 6 mm
@@ -189,7 +189,7 @@ def test_ribs_present_and_idler_bolt_path_clear(parts):
         assert (ch ^ _box(x - 1, x + 1, -20, 20, P.CHASSIS_Z1 + 1, P.CHASSIS_Z1 + P.RIB_H - 1)).volume() > 0
     # 導輪板兩端有三角撐（板內側 1～2 mm、z 32～34 這一小塊在兩個三角撐裡都是實心）
     for s in (1, -1):
-        for xa, xb in ((P.FRONT_BEAM_X0 + 1, P.FRONT_BEAM_X1 - 1), P.IDLER_FRONT_GUSSET_X):
+        for xa, xb in ((P.IDLER_PLATE_X0 + 1, P.FRONT_BEAM_X1 - 1), P.IDLER_FRONT_GUSSET_X):
             ya, yb = sorted((s * (P.IDLER_PLATE_Y0 - 2), s * (P.IDLER_PLATE_Y0 - 1)))
             probe = _box(xa, xb, ya, yb, 32, 34)
             assert (ch ^ probe).volume() == pytest.approx(probe.volume(), rel=1e-6)
