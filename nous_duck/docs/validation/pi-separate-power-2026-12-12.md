@@ -1,6 +1,6 @@
 # Pi 獨立電源：第二組電池對翻倒角的估計（2026-12-12）
 
-- 對應：[供電接線 v2 提案](../../hardware/wiring/pi-separate-power-v2.md) §5。
+- 對應：[供電接線 v2](../../hardware/wiring/pi-separate-power-v2.md) §5。
 - 驗證層級：**估計**。用 J 線的模型質心＋實秤估計，加一個假設的質點；不是 CAD，也沒有實測。
 - 程式：[`tools/pi_pack_tip_estimate.py`](../../tools/pi_pack_tip_estimate.py)，讀 `hardware/tracks/stl/parts.json` 的 `legless.mass_scenarios`。
 
