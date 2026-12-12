@@ -81,10 +81,13 @@ OVERHANG_BUDGET_MM2 = {
     "idler_spacer": 1.0,
     "servo_pod_left": 40.0,
     "servo_pod_right": 40.0,
-    "servo_cap": 1.0,
-    "chassis": 320.0,
-    "saddle": 60.0,
-    "saddle_legless": 60.0,
+    # 舵機蓋（2026-12-12 起翻過來印、多了夾塊）：兩個夾緊螺絲 Ø6.5 沉頭的頂各約 24
+    "servo_cap": 60.0,
+    # 底盤：M4 長槽的頂約 183＋支撐座螺絲的 Ø6.5 沉頭頂每顆約 24（2026-12-12 從 4 顆變 6 顆，約 96 → 145）
+    "chassis": 360.0,
+    # 支撐座：底面 Ø4 熱熔螺母孔的頂每個約 12.6（2026-12-12 從 4 個變 6 個，約 50 → 75）
+    "saddle": 90.0,
+    "saddle_legless": 90.0,
     "hip_bracket": 260.0,
 }
 
