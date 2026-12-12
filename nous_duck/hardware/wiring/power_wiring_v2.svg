@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" style="color:#111318;background:#ffffff" viewBox="0 0 1480 860" role="img" aria-label="v2 使用者選定接線圖（Pi 獨立電源）：上面是第二顆 2S 21700 電池（自帶保護板，放在肚子前方），保護板輸出經一段較長的 7.4 V 線直接接 P05C，P05C 放在 Pi 旁邊，再到 Pi 4，中間沒有開關。下面是原本的 P50B 舵機電池，接原本的 HW-391，經背上的舵機開關（切正極）直接到舵機板，再接頭頸、髖、履帶三組舵機。兩顆電池之間唯一的共地是 Pi 和舵機板之間的 USB 線。繼電器、Pi 開關、電壓監測、專用負極線，使用者決定不加。充電座觸片的 5 V 分給兩塊充電板，各自充一顆電池。每條電源都畫出正負兩條線。" font-family="Noto Sans TC, PingFang TC, Microsoft JhengHei, sans-serif" font-size="13">
+<svg xmlns="http://www.w3.org/2000/svg" style="color:#111318;background:#ffffff" viewBox="0 0 1480 860" role="img" aria-label="v2 使用者選定接線圖（Pi 獨立電源）：上面是第二顆 2S 21700 電池（使用者說和第一顆一樣，推論是 P50B 加 HW-391，放在肚子前方），保護板輸出經一段較長的 7.4 V 線直接接 P05C，P05C 放在 Pi 旁邊，再到 Pi 4，中間沒有開關。下面是原本的 P50B 舵機電池，接原本的 HW-391，經背上的舵機開關（切正極）直接到舵機板，再接頭頸、髖、履帶三組舵機。兩顆電池之間唯一的共地是 Pi 和舵機板之間的 USB 線。繼電器、Pi 開關、電壓監測、專用負極線，使用者決定不加。充電座觸片的 5 V 分給兩塊充電板，各自充一顆電池。每條電源都畫出正負兩條線。" font-family="Noto Sans TC, PingFang TC, Microsoft JhengHei, sans-serif" font-size="13">
 <rect x="0" y="0" width="1480" height="860" fill="#ffffff"/>
 <!-- 區域 -->
 <rect x="140" y="20" width="500" height="290" fill="none" stroke="#c9cfdf" stroke-width="1.5"/>
@@ -129,9 +129,9 @@
   <text x="425" y="58" text-anchor="middle" font-weight="700" font-size="12">充電板 #2（要買）</text>
   <text x="425" y="74" text-anchor="middle" font-size="11">2S 8.4 V · 2 A 版</text>
   <text x="425" y="89" text-anchor="middle" fill="#5a6070" font-size="11">5 V 進 · 充電 1.1 A</text>
-  <text x="182" y="132" font-weight="700" font-size="12">電芯 A1</text><text x="182" y="150" font-size="11">21700</text><text x="182" y="166" fill="#5a6070" font-size="11">規格待提供</text>
-  <text x="182" y="222" font-weight="700" font-size="12">電芯 A2</text><text x="182" y="240" font-size="11">21700</text>
-  <text x="370" y="180" text-anchor="middle" font-weight="700" font-size="12">保護板</text><text x="370" y="196" text-anchor="middle" font-size="11">電池自帶</text><text x="370" y="240" text-anchor="middle" fill="#5a6070" font-size="10">型號待提供</text>
+  <text x="182" y="132" font-weight="700" font-size="12">電芯 A1</text><text x="182" y="150" font-size="11">P50B 21700</text><text x="182" y="166" fill="#5a6070" font-size="11">推論同第一顆</text>
+  <text x="182" y="222" font-weight="700" font-size="12">電芯 A2</text><text x="182" y="240" font-size="11">P50B 21700</text>
+  <text x="370" y="180" text-anchor="middle" font-weight="700" font-size="12">保護板</text><text x="370" y="196" text-anchor="middle" font-size="11">HW-391</text><text x="370" y="212" text-anchor="middle" fill="#5a6070" font-size="10">（推論）</text>
   <text x="565" y="150" text-anchor="middle" font-size="10" fill="#5a6070">沒有開關：Pi 常開</text><text x="565" y="180" text-anchor="middle" font-size="10" fill="#5a6070">長線在 7.4 V 這段</text>
   <text x="780" y="180" text-anchor="middle" font-weight="700">P05C</text><text x="780" y="198" text-anchor="middle" font-size="11" fill="#5a6070">5 V 5 A 降壓</text><text x="780" y="246" text-anchor="middle" font-size="10" fill="#5a6070">只接 Pi 電池 · 放 Pi 旁邊</text>
   <text x="960" y="152" text-anchor="middle" font-size="11" fill="#5a6070">短、粗的線（驗收要量）</text>
