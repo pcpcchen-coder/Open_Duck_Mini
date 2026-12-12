@@ -19,7 +19,7 @@ DT = 0.05
 
 def test_geometry_constants():
     assert SPROCKET_RADIUS_M == pytest.approx(0.02292, abs=1e-5)  # 18 齒 × 8 mm / 2π
-    assert TRACK_WIDTH_M == 0.2744
+    assert TRACK_WIDTH_M == 0.2344  # 2026-12-12 中縮（外寬 269 mm）；之前 0.2744
     cfg = DriveConfig()
     # 3400 steps/s ≈ 0.83 圈/s × 144 mm ≈ 0.1195 m/s
     assert cfg.max_track_speed == pytest.approx(3400 / 4096 * 0.144, rel=1e-6)

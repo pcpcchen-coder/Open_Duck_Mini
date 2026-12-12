@@ -45,7 +45,7 @@ python -m duck_tracks run   --sim --sim-state /tmp/sim.json --vx 0.1 --seconds 5
 | 參數 | 預設 | 來源 |
 |---|---|---|
 | 驅動鏈輪等效半徑 | 22.92 mm（18 齒 × 節距 8 mm ÷ 2π；轉一圈履帶走 144 mm） | `hardware/tracks/cad`（節線＝履帶中性面），`drive.py` |
-| 兩條履帶中心距 B | 274.4 mm（履帶中心 y ±137.2） | `hardware/tracks/cad/stl/parts.json` 的 `track_gauge_B_mm`，`drive.py` |
+| 兩條履帶中心距 B | 234.4 mm（履帶中心 y ±117.2；2026-12-12 縮窄前 274.4） | `hardware/tracks/cad/stl/parts.json` 的 `track_gauge_B_mm`，`drive.py` |
 | 左／右舵機 ID | 40／41（避開鴨子關節用的 10–33；`--left`／`--right` 給 10–33 會被拒絕，除非加 `--allow-duck-ids`。鴨子坐車時履帶和腿可能接在同一條匯流排，把腿的舵機改成輪模式會讓腿整圈轉。[拆腿版](../../hardware/tracks/cad/README.md#拆腿版)可以拿拆下來的腿部舵機（原本 ID 12～14、22～24）用 `setid` 改成 40／41；髖 yaw、髖 roll（10、11、20、21）還在匯流排上） | `--left`、`--right` |
 | 左／右安裝正負號 | +1／−1（**猜的**，鏡像安裝） | `--left-sign`、`--right-sign`；用 `calibrate` 核對 |
 | 速度上限 | 3400 steps/s ≈ 49.8 rpm ≈ 0.120 m/s | `--max-steps`；STS3215 7.4 V 空載約 52 rpm（評估 §5） |

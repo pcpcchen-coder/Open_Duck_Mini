@@ -33,8 +33,9 @@ def test_tracks_profile_loads_and_is_marked_simulated_with_assumptions():
     # 任何指令都會動（沒有起步門檻）；不用側移
     assert g.response(0.05, 0.0)[0] == pytest.approx(0.05, rel=1e-3)
     assert g.response(g.FWD_CMD, 0.0)[1] == pytest.approx(0.0, abs=1e-9)
-    # 原地轉的指令不超過運動學上限（表格最大的 |cmd_yaw| 不是 1.0 的那個）
-    assert g.TURN_CMD < 0.9 and g.TURN_CMD_FINE < g.TURN_CMD
+    # 原地轉的指令不超過運動學上限：反應表在這個指令下沒有被夾限（實際轉速＝指令）
+    assert g.response(0.0, g.TURN_CMD)[2] == pytest.approx(g.TURN_CMD, rel=1e-3)
+    assert 0 < g.TURN_CMD_FINE < g.TURN_CMD
     assert g.BACK_CMD < 0 < g.FWD_CMD <= 0.12
     cfg = prof.nav_config()
     assert cfg.planner.robot_radius_m > NavConfig().planner.robot_radius_m

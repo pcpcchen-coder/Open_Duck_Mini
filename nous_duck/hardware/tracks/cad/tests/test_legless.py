@@ -357,8 +357,8 @@ def test_hip_under_screw_length():
 
 def test_hip_under_screw_reachable_from_below(placed):
     """第三顆的螺絲頭頂在頂板底面（z 116.7），從支撐座底面一路有 Ø7 的孔（外面包一根管子）。
-    車抬高、起子從下面往上：螺絲正下方到地面、再一路到頂板底面（半徑 3.2）沒有零件；
-    支撐座底面以下半徑 5 也沒有。起子桿要細（Ø ≤ 6）、長 ≥ 約 90 mm。"""
+    車墊高、工具從下面往上：螺絲正下方到地面、再一路到頂板底面（半徑 3.2）沒有零件；
+    支撐座底面以下半徑 5 也沒有。用什麼工具、墊多高見下一個測試。"""
     from manifold3d import Manifold
 
     from tracks_cad.parts import hip_under_screw
@@ -372,6 +372,50 @@ def test_hip_under_screw_reachable_from_below(placed):
             for m in ms:
                 assert (m ^ bore).volume() < 1e-6, (key, s, "bore")
                 assert (m ^ column).volume() < 1e-6, (key, s, "column")
+
+
+#: 第三顆（每邊底下那顆）怎麼鎖：2.5 mm 長臂 L 形六角扳手＋內六角圓柱頭 M3 × 16，車墊高。
+#: 這些不是 CAD 尺寸，是組裝說明（legless-assembly.md §8 第 4 步、§9 第 2 步）用的數字，算式在下面的測試。
+UNDER_KEY_LONG_MIN, UNDER_KEY_LONG_MAX = 95.0, 110.0  # 長臂（從尖端量到短臂外側）
+UNDER_KEY_SHORT_MAX = 22.0  # 短臂
+UNDER_KEY_WIRE = 2.5  # 六角扳手的對邊
+UNDER_SOCKET_ENGAGE = 1.3  # M3 內六角頭的六角孔深（ISO 4762 最小值），扳手要插到這麼深
+UNDER_SCREW_TOTAL = P.HIP_UNDER_SCREW_L + 3.0  # M3 × 16 加上 3 mm 高的頭：插進去時套在扳手尖端，一起往上
+UNDER_MARGIN = 3.0
+LIFT_BLOCK_H = 120.0  # 墊塊高度（說明寫「≥ 120 mm」）
+
+
+def test_hip_under_screw_l_key_procedure(placed):
+    """底下那顆的做法要幾何上做得到（整合線 2026-12-12 指出：墊 70 mm、用一般長起子做不到）。
+
+    管子是直的、Ø7，工具只能直直伸進去，伸進去之前整支工具（加上套在尖端的螺絲）要先在支撐座底面下方：
+      底面離桌面 C = 墊塊高 H + (支撐座底面 z 30 − 梁底面 z 18) = H + 12
+      插進去要 C ≥ 工具長 + 螺絲 19 + 餘裕 3
+    - 一般起子（桿 90＋握把 90 ≈ 180）：C ≥ 202 → H ≥ 190，墊不了那麼高。所以不用起子。
+    - 2.5 mm 長臂 L 形扳手，長臂 95～110：C ≥ 132 → H ≥ 120。
+    - 長臂要夠長，短臂才會在支撐座底面下面：長臂 − 線徑 ≥ 管長 86.7 + 六角孔深 1.3 + 3 → 長臂 ≥ 93.5。
+    - 鎖的時候短臂在支撐座底面下 4.5～19.5 mm 水平轉：以管子為中心半徑 25 mm、從地面到支撐座底面沒有零件
+      （短臂 ≤ 22 加半個線徑還在裡面；最近的是中脊邊 |y| 36，離管子中心 27 mm）。
+    """
+    from manifold3d import Manifold
+
+    from tracks_cad.parts import hip_under_screw
+
+    tube_len = P.HIP_MOUNT_Z0 - P.CHASSIS_Z1
+    assert tube_len == pytest.approx(86.7, abs=0.05)
+    clearance = LIFT_BLOCK_H + (P.CHASSIS_Z1 - P.CHASSIS_Z0)
+    assert clearance >= UNDER_KEY_LONG_MAX + UNDER_SCREW_TOTAL + UNDER_MARGIN, clearance
+    assert UNDER_KEY_LONG_MIN - UNDER_KEY_WIRE >= tube_len + UNDER_SOCKET_ENGAGE + UNDER_MARGIN
+    straight_driver = 180.0
+    assert clearance < straight_driver + UNDER_SCREW_TOTAL + UNDER_MARGIN  # 一般起子在這個墊高下確實伸不進去
+    sweep_r = 25.0
+    assert UNDER_KEY_SHORT_MAX + UNDER_KEY_WIRE / 2 <= sweep_r
+    ux, uy = hip_under_screw()
+    for s in (1, -1):
+        sweep = Manifold.cylinder(P.CHASSIS_Z1 - 0.05 - 0.5, sweep_r, sweep_r, 48).translate([ux, s * uy, 0.5])
+        for key, ms in placed.items():
+            for m in ms:
+                assert (m ^ sweep).volume() < 1e-6, (key, s)
 
 
 def test_saddle_hollow_walls_and_ribs():

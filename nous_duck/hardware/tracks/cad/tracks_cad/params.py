@@ -133,8 +133,12 @@ X_IDLER = X_DRIVE + CENTER_DIST  # 76
 #: 導輪長槽：可以前後調這麼多（±）來張緊履帶。
 IDLER_ADJUST = 4.0
 
-#: 舵機出軸那面（外殼頂面）的 Y。
-SERVO_TOP_Y = 114.75
+#: 縮窄（2026-12-12 使用者選「中縮 269 mm」，整合線轉述）：舵機座、鏈輪、履帶、導輪板每邊往內 NARROW_DY。
+#: 底盤的後梁、擱板、後梁中段跟著縮；骨盆架、支撐座、鏈輪、履帶的形狀不變。
+#: 評估與三個方案的比較見 ../narrow-options.md。
+NARROW_DY = 20.0
+#: 舵機出軸那面（外殼頂面）的 Y（縮窄前 114.75）。
+SERVO_TOP_Y = 114.75 - NARROW_DY
 HORN_FACE_Y = SERVO_TOP_Y + HORN_PROUD
 #: 鏈輪本體（擋邊＋齒＋擋邊）的 Y 範圍（驅動輪和導輪相同）。
 WHEEL_Y0 = HORN_FACE_Y + DRIVE_BOSS_T
@@ -193,9 +197,9 @@ CHASSIS_Z1 = 30.0
 #: 全寬段不動（擱板、擱板螺母的位置跟著它）。
 REAR_BEAM_X0, REAR_BEAM_X1 = -142.0, -112.0
 #: 後梁中段（|y| ≤ REAR_PAD_HALF_W）往前伸到 x −95：支撐座後端（x −110）壓在上面 15 mm。
-#: 寬度停在 ±60，讓開舵機蓋的螺絲柱（x ≈ −106.5、|y| ≈ 71.75、半徑 4.5）。坐車版的腳最後到 x ≈ −70，不受影響。
+#: 寬度停在 ±40（縮窄前 ±60），讓開舵機蓋的螺絲柱（x ≈ −106.5、|y| ≈ 51.75、半徑 4.5）。坐車版的腳最後到 x ≈ −70，不受影響。
 REAR_PAD_X1 = -95.0
-REAR_PAD_HALF_W = 60.0
+REAR_PAD_HALF_W = 60.0 - NARROW_DY
 #: 中脊：和支撐座一樣寬（±36），支撐座整個底面都坐在 H 上。坐車版的腳在 |y| ≥ 57.7，留 21 mm。
 SPINE_HALF_W = 36.0
 #: 前梁：全寬段 x 20～64（44 mm）。
@@ -216,8 +220,8 @@ IDLER_PLATE_Z0, IDLER_PLATE_Z1 = CHASSIS_Z0, 40.0
 #: 導輪板外側面和導輪之間的間隔管長度。
 IDLER_PLATE_Y1 = SERVO_TOP_Y + 2.25  # 117.0
 IDLER_PLATE_Y0 = IDLER_PLATE_Y1 - IDLER_PLATE_T
-#: 舵機座內側的擱板（後梁放在上面，M3 由上往下鎖進熱熔螺母）。
-LEDGE_Y0 = 60.0
+#: 舵機座內側的擱板（後梁放在上面，M3 由上往下鎖進熱熔螺母）。跟著舵機座往內（縮窄前 60）。
+LEDGE_Y0 = 60.0 - NARROW_DY
 LEDGE_TOP_Z = CHASSIS_Z0
 
 #: 後梁兩端上下夾（2026-12-12 使用者要求：「要讓舵機盒有上下的面可以夾住Ｈ骨架（現在只有下方面）」）。

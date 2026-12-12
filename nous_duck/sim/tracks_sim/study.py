@@ -173,7 +173,9 @@ def dock_arm_tolerance() -> dict:
     for yaw_deg in (0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0):
         e = math.radians(yaw_deg)
         best = None
-        for lat_mm in np.arange(0.0, 20.01, 0.1):
+        # 搜尋上限從側隙算、多留 10 mm，保證一定先搜到碰撞（2026-12-12 縮窄時改，寫法由 C 線提供）
+        upper_mm = p.arm_side_gap_m * 1000 + 10.0
+        for lat_mm in np.arange(0.0, upper_mm + 0.01, 0.1):
             ok_both = True
             for sgn in (1, -1):
                 # 觸點面中心在充電座座標 (0, lat)；機身原點在觸點面前 0.162 m

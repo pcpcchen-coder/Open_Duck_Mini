@@ -23,7 +23,7 @@ from .wheel import DEFAULT_MAX_STEPS, STEPS_PER_REV
 SPROCKET_TEETH = 18
 TRACK_PITCH_M = 0.008
 SPROCKET_RADIUS_M = SPROCKET_TEETH * TRACK_PITCH_M / (2 * math.pi)  # 0.02292 m
-TRACK_WIDTH_M = 0.2744  # 兩條履帶中心距 B（hardware/tracks/cad 的 track_gauge_B_mm）
+TRACK_WIDTH_M = 0.2344  # 兩條履帶中心距 B（hardware/tracks/cad 的 track_gauge_B_mm；2026-12-12 縮窄前 0.2744）
 
 # 斜坡與期限（初始值，待台架修訂）
 DEFAULT_ACCEL = 0.5  # m/s²

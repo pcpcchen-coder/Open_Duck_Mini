@@ -298,6 +298,38 @@ def draw_hip_compare(path: Path, title: str) -> None:
     plt.close(fig)
 
 
+def draw_top_outline(path: Path, title: str = "") -> None:
+    """拆腿版整車俯視（同一個視角，給縮窄前後對照）：履帶、鏈輪、舵機座、底盤、支撐座、骨盆架，
+    加上充電座扶手內側（虛線）和外寬、履帶中心距的標註。只用 assembly_solids 和 params，舊程式也能畫。"""
+    plt.rcParams["font.family"] = ["Heiti TC", "Noto Sans CJK TC", "sans-serif"]
+    solids = assembly_solids(kit="legless")
+    order = ("chassis", "saddle_legless", "hip_bracket", "servo_pod_left", "servo_pod_right", "servo_cap",
+             "track_belt", "drive_sprocket", "idler_sprocket")
+    fig, ax = plt.subplots(figsize=(8.5, 8.5))
+    for key in order:
+        for m in solids.get(key, []):
+            _fill(ax, m.project(), COLORS[key], 0.55 if key in ("saddle_legless", "chassis") else 0.85)
+    w, yc = P.WHEEL_Y1, P.TRACK_YC
+    for s in (1, -1):
+        ax.axhline(s * P.DOCK_ARM_INNER_Y, color="#555555", ls="--", lw=1.2)
+    ax.text(-195, P.DOCK_ARM_INNER_Y + 4, f"充電座扶手內側 ±{P.DOCK_ARM_INNER_Y:g}", fontsize=9, color="#555555")
+    ax.annotate("", xy=(105, w), xytext=(105, -w), arrowprops=dict(arrowstyle="<->", color="#111111", lw=1.5))
+    ax.text(109, 0, f"外寬 {2 * w:.1f}", rotation=90, va="center", fontsize=11)
+    ax.annotate("", xy=(-170, yc), xytext=(-170, -yc), arrowprops=dict(arrowstyle="<->", color="#1f4e9c", lw=1.2))
+    ax.text(-186, 0, f"履帶中心距 {2 * yc:.1f}", rotation=90, va="center", fontsize=10, color="#1f4e9c")
+    ax.text(-195, -P.DOCK_ARM_INNER_Y - 12, f"每邊離扶手 {P.DOCK_ARM_INNER_Y - w:.1f} mm", fontsize=9, color="#555555")
+    ax.set_xlim(-200, 125)
+    ax.set_ylim(-185, 185)
+    ax.set_aspect("equal")
+    ax.grid(alpha=0.3)
+    ax.set_xlabel("x (mm，朝前)")
+    ax.set_ylabel("y (mm)")
+    ax.set_title(title or "拆腿版俯視（黑＝履帶、橘＝鏈輪、藍＝舵機座、綠＝底盤、紫＝支撐座、紅＝骨盆架）", fontsize=10)
+    fig.tight_layout()
+    fig.savefig(path, dpi=110)
+    plt.close(fig)
+
+
 def main() -> None:
     IMG_DIR.mkdir(parents=True, exist_ok=True)
     draw(IMG_DIR / "cart_with_duck.png", True, ((15, -60), (5, -90)), ((-170, -160, 0), (110, 160, 420)))
@@ -308,6 +340,7 @@ def main() -> None:
     draw_frame_detail(IMG_DIR / "legless_detail.png")
     draw_hip_mount(IMG_DIR / "legless_hip_mount.png")
     draw_hip_compare(IMG_DIR / "legless_tall_saddle.png", TALL_SADDLE_TITLE)
+    draw_top_outline(IMG_DIR / "legless_top.png")
     print("\n".join(str(p) for p in sorted(IMG_DIR.glob("*.png"))))
 
 

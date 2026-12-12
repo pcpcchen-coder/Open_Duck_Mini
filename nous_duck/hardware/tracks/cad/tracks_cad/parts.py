@@ -390,8 +390,9 @@ def build_saddle(legless: bool = False) -> Manifold:
         for c in saddle_cells():
             bx0, by0, _, bx1, by1, _ = c.bounding_box()
             cuts.append(cyl("z", ((bx0 + bx1) / 2, (by0 + by1) / 2, 0), P.CELL_VENT_D / 2, z0 - 1, z0 + P.SADDLE_FLOOR_T + 1, 24))
-    # v0 在中間挖空、側面開窗減重，但挖空的頂是 56 mm 寬的封閉平面、側窗頂是 105 mm 的橋，印不出來。
-    # 2026-12-11 拿掉：外形實心，減重交給切片軟體的填充（重量估計本來就是「外殼＋15 % 填充」）。
+    # 坐車版：外形實心，減重交給切片軟體的填充（重量估計本來就是「外殼＋15 % 填充」）。
+    #   v0 在中間挖空、側面開窗，但挖空的頂是 56 mm 寬的封閉平面、側窗頂是 105 mm 的橋，印不出來，2026-12-11 拿掉。
+    # 拆腿版：2026-12-12 起加寬段裡面挖成 saddle_cells() 的 10 個空腔，頂是 50° 斜屋頂，不用支撐（上面）。
     return subtract_all(m, cuts)
 
 
@@ -484,7 +485,7 @@ def build_hip_bracket_left() -> Manifold:
     feet = [
         box(rx0 - P.HIP_FOOT_LEN, rx0 + 0.5, yb, y1, P.HIP_MOUNT_Z1, P.HIP_MOUNT_Z1 + P.HIP_FOOT_T),  # 伸進立柱 0.5，避免面貼面
         box(fx1 - 0.5, fx1 + P.HIP_FOOT_LEN, yb, y1, P.HIP_MOUNT_Z1, P.HIP_MOUNT_Z1 + P.HIP_FOOT_T),
-        # 立柱根部加厚（y 54～60，z 42～60），上面 45° 斜面接回立柱內側面
+        # 立柱根部加厚（y 54～60，z 128.7～136.7＝支撐座頂面到腳頂），上面 45° 斜面接回立柱內側面
         box(rx0, fx1, yb, y0 + 0.5, P.HIP_MOUNT_Z1, P.HIP_ROOT_Z1),
         extrude_yz([(yb, P.HIP_ROOT_Z1 - 0.5), (y0 + 0.5, P.HIP_ROOT_Z1 - 0.5), (y0 + 0.5, P.HIP_ROOT_Z1 + P.HIP_ROOT_CHAMFER + 0.5)], rx0, fx1),
     ]
