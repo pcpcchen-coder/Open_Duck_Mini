@@ -17,7 +17,9 @@ from tracks_cad.parts import assembly_solids, pod_box, saddle_top_z, servo_box, 
 
 
 #: 2026-12-12 使用者決定放掉坐車版之後，不再檢查和坐車版鴨子間隙的零件。
-SIT_DROPPED_KEYS = ("chassis",)
+#: 底盤：前梁加寬後碰到坐車版的腳。履帶：同一天縮窄（使用者選「中縮 269 mm」）後，履帶往內 20 mm，
+#: 坐車版的腳（|y| 約 102～105、z 20～45）落在履帶上。
+SIT_DROPPED_KEYS = ("chassis", "track_belt")
 
 
 @pytest.fixture(scope="module")
@@ -161,7 +163,8 @@ def test_cart_clears_duck(placed, duck_tris):
     先用外框篩出零件附近的鴨子三角形（外框外的三角形一定比 DUCK_CLEAR 遠），再算表面取樣點到它們的最近距離。
 
     2026-12-12 使用者決定放掉坐車版（整合線轉述「放掉坐車版」）：底盤前梁加寬後會碰到坐車版的腳，
-    現行底盤不再保證和坐車版相容，所以底盤不算在這裡（SIT_DROPPED_KEYS）。其他零件照舊檢查。
+    現行底盤不再保證和坐車版相容，所以底盤不算在這裡（SIT_DROPPED_KEYS）。同一天縮窄後履帶也碰到坐車版的腳，
+    一起排除。其他零件照舊檢查。
     """
     lo_t, hi_t = duck_tris.min(axis=1), duck_tris.max(axis=1)
     worst = {}

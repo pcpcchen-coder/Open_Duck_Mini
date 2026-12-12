@@ -263,7 +263,9 @@ def test_speed_choices(joints_file, config_file, tmp_path):  # noqa: F811
     app.command("drive_speed", {"mps": 0.03})
     lim = app.state()["tracks"]["limits"]
     assert lim["speed_mps"] == 0.03 and lim["decel_mps2"] == 1.0
-    assert lim["yaw_max_rad_s"] == pytest.approx(0.03 / (0.2744 / 2), abs=1e-3)
+    # 輪距跟著 duck_tracks 的 DriveConfig（2026-12-12 縮窄後 0.2344 m）
+    assert lim["yaw_max_rad_s"] == pytest.approx(0.03 / (app.tracks.drive.cfg.track_width_m / 2), abs=1e-3)
+    assert app.tracks.drive.cfg.track_width_m == pytest.approx(0.2344)
     assert math.isclose(app.tracks.drive.cfg.max_track_speed, 0.03, rel_tol=1e-6)
 
 
