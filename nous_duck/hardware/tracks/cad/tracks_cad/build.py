@@ -192,8 +192,8 @@ def legless_summary(parts: list[Part]) -> dict:
         "mass_scenarios": legless_mass_scenarios(duck, cart_g, cart_com),
         "hardware_extra": [
             "骨盆架鎖舵盤：沿用原本鎖 left/right_roll_to_pitch 的螺絲（每邊 8 顆，主動、被動舵盤各 4 顆）",
-            f"M3 熱熔螺母 × 6、M3 × {P.HIP_FOOT_SCREW_L:g} 螺絲 × 4（骨盆架的腳鎖翼板，由上往下）、"
-            f"M3 × {P.HIP_UNDER_SCREW_L:g} 螺絲 × 2（從翼板底面往上，直接鎖進骨盆架立柱底面，2026-12-12 起每邊第三顆）",
+            f"M3 熱熔螺母 × 6、M3 × {P.HIP_FOOT_SCREW_L:g} 螺絲 × 4（骨盆架的腳鎖支撐座頂面，由上往下）、"
+            f"M3 × {P.HIP_UNDER_SCREW_L:g} 螺絲 × 2（從支撐座底面的管子往上，穿過頂板鎖進骨盆架立柱底面，每邊第三顆）",
         ],
     }
 

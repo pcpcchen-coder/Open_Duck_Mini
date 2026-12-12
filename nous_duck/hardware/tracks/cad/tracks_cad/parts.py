@@ -357,7 +357,8 @@ def build_chassis() -> Manifold:
 def build_saddle(legless: bool = False) -> Manifold:
     """支撐座：頂面貼合肚子（前段平、後段跟著肚子往上翹），整個頂面貼魔鬼氈。外形實心、中間挖空減重。
 
-    legless=True：拆腿版。鴨子不抬高，所以頂面低 LIFT；兩側多出翼板，骨盆架的腳鎖在上面。
+    legless=True：拆腿版。鴨子不抬高，所以頂面低 LIFT；骨盆架那一段整塊從底部加寬到 |y| 76、裡面空心，
+    骨盆架的腳鎖在加寬的頂面上（2026-12-12 起；以前是兩側的翼板）。
     """
     from .belly import heightfield_solid, saddle_top
 
@@ -365,19 +366,70 @@ def build_saddle(legless: bool = False) -> Manifold:
     z0 = P.CHASSIS_Z1
     m = heightfield_solid(xn, yn, T, z0)
     if legless:
-        x0, x1 = wing_x()
-        m = union_all([m, *(box(x0, x1, s * (P.SADDLE_HALF_W - 1), s * P.WING_Y1, z0, P.WING_Z1) for s in (1, -1))])
+        m = saddle_legless_outer(m)
+        m = subtract_all(m, saddle_cells())
+        ux, uy = hip_under_screw()
+        r_tube = P.PLATFORM_UNDER_CBORE_D / 2 + P.SCREW_TUBE_WALL
+        m = union_all(
+            [
+                m,
+                *(cyl("z", (sx, sy, 0), P.SADDLE_BOSS_R, z0, z0 + P.SADDLE_INSERT_HOLE_DEPTH + 3.0, 32) for sx, sy in saddle_screws()),
+                *(cyl("z", (ux, s * uy, 0), r_tube, z0, P.HIP_MOUNT_Z0, 32) for s in (1, -1)),
+            ]
+        )
     cuts = [cyl("z", (sx, sy, 0), P.INSERT_D / 2, z0 - 1, z0 + P.SADDLE_INSERT_HOLE_DEPTH, 32) for sx, sy in saddle_screws()]
     if legless:
         for fx, fy in hip_foot_holes():
             for s in (1, -1):
-                cuts.append(cyl("z", (fx, s * fy, 0), P.INSERT_D / 2, P.WING_Z1 - P.INSERT_DEPTH, P.WING_Z1 + 1, 32))
+                cuts.append(cyl("z", (fx, s * fy, 0), P.INSERT_D / 2, P.HIP_MOUNT_Z1 - P.INSERT_DEPTH, P.HIP_MOUNT_Z1 + 1, 32))
         ux, uy = hip_under_screw()
         for s in (1, -1):
-            cuts.append(cyl("z", (ux, s * uy, 0), P.M3_CLEAR / 2, z0 - 1, P.WING_Z1 + 1, 32))
+            cuts.append(cyl("z", (ux, s * uy, 0), P.M3_CLEAR / 2, P.HIP_MOUNT_Z0 - 1, P.HIP_MOUNT_Z1 + 1, 32))
+            # 從底面一路伸起子上來的孔，螺絲頭頂在頂板底面
+            cuts.append(cyl("z", (ux, s * uy, 0), P.PLATFORM_UNDER_CBORE_D / 2, z0 - 1, P.HIP_MOUNT_Z0, 32))
+        for c in saddle_cells():
+            bx0, by0, _, bx1, by1, _ = c.bounding_box()
+            cuts.append(cyl("z", ((bx0 + bx1) / 2, (by0 + by1) / 2, 0), P.CELL_VENT_D / 2, z0 - 1, z0 + P.SADDLE_FLOOR_T + 1, 24))
     # v0 在中間挖空、側面開窗減重，但挖空的頂是 56 mm 寬的封閉平面、側窗頂是 105 mm 的橋，印不出來。
     # 2026-12-11 拿掉：外形實心，減重交給切片軟體的填充（重量估計本來就是「外殼＋15 % 填充」）。
     return subtract_all(m, cuts)
+
+
+def saddle_legless_outer(m: Manifold) -> Manifold:
+    """拆腿版支撐座的外形（還沒挖空）：骨盆架那一段整塊從底部到頂面往兩側加寬到 |y| PLATFORM_Y1。"""
+    x0, x1 = wing_x()
+    return union_all([m, *(box(x0, x1, s * (P.SADDLE_HALF_W - 1), s * P.PLATFORM_Y1, P.CHASSIS_Z1, P.HIP_MOUNT_Z1) for s in (1, -1))])
+
+
+def _split_x(a: float, b: float) -> list[tuple[float, float]]:
+    """把 [a, b] 用橫肋切成幾段。"""
+    cuts = [x for x in P.CELL_RIB_X if a < x < b]
+    edges = [a, *[e for x in cuts for e in (x - P.CELL_RIB_T / 2, x + P.CELL_RIB_T / 2)], b]
+    return [(edges[i], edges[i + 1]) for i in range(0, len(edges), 2)]
+
+
+def _gable(ya: float, yb: float, z_floor: float, z_ridge: float, xa: float, xb: float) -> Manifold:
+    """空腔：底是平的，頂是兩面 CELL_ROOF_DEG 的斜屋頂，屋脊沿 x 在 y 中間。"""
+    ym = (ya + yb) / 2
+    ze = z_ridge - (yb - ya) / 2 * math.tan(math.radians(P.CELL_ROOF_DEG))
+    assert ze > z_floor + 5.0, (ya, yb, ze)
+    return extrude_yz([(ya, z_floor), (yb, z_floor), (yb, ze), (ym, z_ridge), (ya, ze)], xa, xb)
+
+
+def saddle_cells() -> list[Manifold]:
+    """拆腿版支撐座裡的空腔（2026-12-12）：中間一排（|y| ≤ 33）、兩側各一排（y 39～73），用橫肋分段。"""
+    zf = P.CHASSIS_Z1 + P.SADDLE_FLOOR_T
+    w = P.SHELL_WALL
+    cells = []
+    x0, x1 = wing_x()
+    for a, b in _split_x(x0 + w, x1 - w):
+        for s in (1, -1):
+            ya, yb = sorted((s * (P.SADDLE_HALF_W + w), s * (P.PLATFORM_Y1 - w)))
+            cells.append(_gable(ya, yb, zf, P.HIP_MOUNT_Z0, a, b))
+    hw = P.SADDLE_HALF_W - w
+    for a, b in _split_x(P.SADDLE_X0 + w, P.SADDLE_X1 - w):
+        cells.append(_gable(-hw, hw, zf, P.HIP_MOUNT_Z1 - P.CENTER_TOP_T, a, b))
+    return cells
 
 
 # ---------------------------------------------------------------------------
@@ -399,7 +451,7 @@ def hip_foot_holes() -> list[tuple[float, float]]:
 
 
 def hip_under_screw() -> tuple[float, float]:
-    """第三顆螺絲（從翼板底面往上，直接鎖進骨盆架立柱底面）的 (x, y)，左邊；右邊 y 取負。"""
+    """第三顆螺絲（從支撐座底下往上，直接鎖進骨盆架立柱底面）的 (x, y)，左邊；右邊 y 取負。"""
     return hip_xc(), P.HIP_SCREW_Y
 
 
@@ -410,6 +462,7 @@ def hip_horn_holes() -> list[tuple[float, float]]:
 
 
 def wing_x() -> tuple[float, float]:
+    """支撐座加寬段的 x 範圍（名字沿用以前的翼板）。"""
     half = (P.HIP_PLATE_FRONT_X[1] - P.HIP_PLATE_REAR_X[0]) / 2 + P.HIP_FOOT_LEN + 6.0
     return hip_xc() - half, hip_xc() + half
 
@@ -426,20 +479,21 @@ def build_hip_bracket_left() -> Manifold:
         Manifold.batch_hull([cyl("x", (0, P.HIP_ROLL_Y, zc), r_end, a, b, SEG), box(a, b, P.HIP_PLATE_FULL_Y, y0 + 1, zc - h, zc + h)])
         for a, b in ((fx0, fx1), (rx0, rx1))
     ]
-    post = box(rx0, fx1, y0, y1, P.WING_Z1, zc + h)
+    post = box(rx0, fx1, y0, y1, P.HIP_MOUNT_Z1, zc + h)
     yb = P.HIP_BASE_Y0  # 底座往內加寬到這裡（立柱底部＋前後兩隻腳＋斜撐，整條連續）
     feet = [
-        box(rx0 - P.HIP_FOOT_LEN, rx0 + 0.5, yb, y1, P.WING_Z1, P.WING_Z1 + P.HIP_FOOT_T),  # 伸進立柱 0.5，避免面貼面
-        box(fx1 - 0.5, fx1 + P.HIP_FOOT_LEN, yb, y1, P.WING_Z1, P.WING_Z1 + P.HIP_FOOT_T),
+        box(rx0 - P.HIP_FOOT_LEN, rx0 + 0.5, yb, y1, P.HIP_MOUNT_Z1, P.HIP_MOUNT_Z1 + P.HIP_FOOT_T),  # 伸進立柱 0.5，避免面貼面
+        box(fx1 - 0.5, fx1 + P.HIP_FOOT_LEN, yb, y1, P.HIP_MOUNT_Z1, P.HIP_MOUNT_Z1 + P.HIP_FOOT_T),
         # 立柱根部加厚（y 54～60，z 42～60），上面 45° 斜面接回立柱內側面
-        box(rx0, fx1, yb, y0 + 0.5, P.WING_Z1, P.HIP_ROOT_Z1),
+        box(rx0, fx1, yb, y0 + 0.5, P.HIP_MOUNT_Z1, P.HIP_ROOT_Z1),
         extrude_yz([(yb, P.HIP_ROOT_Z1 - 0.5), (y0 + 0.5, P.HIP_ROOT_Z1 - 0.5), (y0 + 0.5, P.HIP_ROOT_Z1 + P.HIP_ROOT_CHAMFER + 0.5)], rx0, fx1),
     ]
     # 腳和立柱之間的斜撐（三角形，沿 y 擠出；稍微伸進腳和立柱裡，聯集才乾淨）
-    zf, zg = P.WING_Z1 + P.HIP_FOOT_T, P.WING_Z1 + 30.0
+    zf, zg = P.HIP_MOUNT_Z1 + P.HIP_FOOT_T, P.HIP_MOUNT_Z1 + 30.0
     gussets = [
-        extrude_xz([(rx0 - P.HIP_FOOT_LEN + 3, zf - 0.5), (rx0 + 0.5, zf - 0.5), (rx0 + 0.5, zg)], yb, y1),
-        extrude_xz([(fx1 + P.HIP_FOOT_LEN - 3, zf - 0.5), (fx1 - 0.5, zf - 0.5), (fx1 - 0.5, zg)], yb, y1),
+        # 斜撐不往內加寬（鴨子的肚殼在 z 140～170 到 y 55），只在立柱 y 60～72
+        extrude_xz([(rx0 - P.HIP_FOOT_LEN + 3, zf - 0.5), (rx0 + 0.5, zf - 0.5), (rx0 + 0.5, zg)], y0, y1),
+        extrude_xz([(fx1 + P.HIP_FOOT_LEN - 3, zf - 0.5), (fx1 - 0.5, zf - 0.5), (fx1 - 0.5, zg)], y0, y1),
     ]
     m = union_all([*plates, post, *feet, *gussets])
     cuts = []
@@ -456,13 +510,13 @@ def build_hip_bracket_left() -> Manifold:
             )
         )
     for hx, hy in hip_foot_holes():
-        cuts.append(cyl("z", (hx, hy, 0), P.M3_CLEAR / 2, P.WING_Z1 - 1, P.WING_Z1 + 40, 32))
+        cuts.append(cyl("z", (hx, hy, 0), P.M3_CLEAR / 2, P.HIP_MOUNT_Z1 - 1, P.HIP_MOUNT_Z1 + 40, 32))
         # 螺絲頭沉頭槽：從腳頂面往上穿過斜撐，螺絲頭才坐得到腳頂面、起子從正上方伸得進來
-        cuts.append(cyl("z", (hx, hy, 0), P.HIP_FOOT_CBORE_D / 2, P.WING_Z1 + P.HIP_FOOT_T, zg + 1, 32))
-    # 第三顆螺絲：立柱底面的熱熔螺母孔（M3 從翼板底面往上鎖進來）＋上面一段讓位孔
+        cuts.append(cyl("z", (hx, hy, 0), P.HIP_FOOT_CBORE_D / 2, P.HIP_MOUNT_Z1 + P.HIP_FOOT_T, zg + 1, 32))
+    # 第三顆螺絲：立柱底面的熱熔螺母孔（M3 從支撐座底下往上鎖進來）＋上面一段讓位孔
     ux, uy = hip_under_screw()
-    cuts.append(cyl("z", (ux, uy, 0), P.INSERT_D / 2, P.WING_Z1 - 1, P.WING_Z1 + P.INSERT_DEPTH, 32))
-    cuts.append(cyl("z", (ux, uy, 0), P.M3_CLEAR / 2, P.WING_Z1, P.WING_Z1 + P.HIP_UNDER_RELIEF_TOP, 32))
+    cuts.append(cyl("z", (ux, uy, 0), P.INSERT_D / 2, P.HIP_MOUNT_Z1 - 1, P.HIP_MOUNT_Z1 + P.INSERT_DEPTH, 32))
+    cuts.append(cyl("z", (ux, uy, 0), P.M3_CLEAR / 2, P.HIP_MOUNT_Z1, P.HIP_MOUNT_Z1 + P.HIP_UNDER_RELIEF_TOP, 32))
     return subtract_all(m, cuts)
 
 
@@ -555,7 +609,7 @@ def build_all() -> list[Part]:
             build_saddle(legless=True),
             "PETG 或 PLA",
             1,
-            "底面朝下（翼板貼床）；外形實心，靠填充減重；頂面貼魔鬼氈或泡棉膠帶",
+            "底面朝下；骨盆架那一段整塊加寬、裡面 10 個空腔（頂 50°，不用支撐，每個底板一個 Ø4 通氣孔）；頂面貼魔鬼氈或泡棉膠帶",
             place=lambda m: [m],
             kit="legless",
         ),
