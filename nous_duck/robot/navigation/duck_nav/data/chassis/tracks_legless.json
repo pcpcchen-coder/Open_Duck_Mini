@@ -36,11 +36,11 @@
   "total_kg_estimate": 3.11,
   "dock_arms_side_gap_m": 0.0303
  },
- "source": "nous_duck/sim/tracks_sim/profile.py 由 hardware/tracks/stl/parts.json 與 robot/tracks DriveConfig 產生：B = 0.2344 m、v_max = 0.1195 m/s、外形 -0.1642～0.1041 m × 半寬 0.1347 m、質心 x -0.031 m（3.11 kg，估計）",
+ "source": "nous_duck/sim/tracks_sim/profile.py 由 hardware/tracks/stl/parts.json 與 robot/tracks DriveConfig 產生：B = 0.2344 m、v_max = 0.1195 m/s、外形 -0.1642～0.1041 m × 半寬 0.1347 m、質心 x -0.0310 m（3.11 kg，估計）",
  "notes": [
   "模擬值，不是實機量測；不要手改，用 tracks_sim.profile 重新產生",
   "指令：前進 = 履帶速度上限；後退放慢；原地轉 = 運動學上限 v_max ÷ (B/2) 的 0.9 倍與 0.45 倍",
-  "回充收緊是為了充電座扶手（每邊 10.3 mm）；拆掉扶手時同一組參數也能用（見 tracks-chassis-profile-sim-2026-12-12.md）",
+  "回充收緊原本是為了充電座扶手（車寬 309 mm 時每邊 10.3 mm）；現在每邊 30.3 mm，還沒用新寬度重跑模擬，先維持。拆掉扶手時同一組參數也能用（見 tracks-chassis-profile-sim-2026-12-12.md）",
   "定位的過程雜訊（localizer）沿用雙足的值，還沒為履帶調"
  ]
 }
