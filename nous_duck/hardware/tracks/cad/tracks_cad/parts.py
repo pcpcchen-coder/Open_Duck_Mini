@@ -311,9 +311,8 @@ def build_chassis() -> Manifold:
     spine = box(P.REAR_BEAM_X0, P.FRONT_BEAM_X1, -P.SPINE_HALF_W, P.SPINE_HALF_W, z0, z1)
     front = box(P.FRONT_BEAM_X0, P.FRONT_BEAM_X1, -P.IDLER_PLATE_Y1, P.IDLER_PLATE_Y1, z0, z1)
     rear_pad = box(P.REAR_BEAM_X1 - 1, P.REAR_PAD_X1, -P.REAR_PAD_HALF_W, P.REAR_PAD_HALF_W, z0, z1)
-    front_pad = box(P.FRONT_PAD_X0, P.FRONT_BEAM_X0 + 1, -P.FRONT_PAD_HALF_W, P.FRONT_PAD_HALF_W, z0, z1)
     plates = [
-        box(P.FRONT_BEAM_X0, P.IDLER_PLATE_X1, s * P.IDLER_PLATE_Y0, s * P.IDLER_PLATE_Y1, P.IDLER_PLATE_Z0, P.IDLER_PLATE_Z1)
+        box(P.IDLER_PLATE_X0, P.IDLER_PLATE_X1, s * P.IDLER_PLATE_Y0, s * P.IDLER_PLATE_Y1, P.IDLER_PLATE_Z0, P.IDLER_PLATE_Z1)
         for s in (1, -1)
     ]
     ribs = [
@@ -324,11 +323,11 @@ def build_chassis() -> Manifold:
     for s in (1, -1):
         yi, yo = s * (P.IDLER_PLATE_Y0 - P.IDLER_GUSSET_DEPTH), s * (P.IDLER_PLATE_Y0 + 0.5)
         # 導輪板根部：前梁頂面上的斜坡（補導輪板往內外彎）
-        ribs.append(_prism_yz(P.FRONT_BEAM_X0, P.FRONT_BEAM_X1, [(yo, z1 - 0.01), (yi, z1 - 0.01), (yo, P.IDLER_PLATE_Z1)]))
+        ribs.append(_prism_yz(P.IDLER_PLATE_X0, P.FRONT_BEAM_X1, [(yo, z1 - 0.01), (yi, z1 - 0.01), (yo, P.IDLER_PLATE_Z1)]))
         # 導輪板前端：直立三角撐（從底到頂）
         fx0, fx1 = P.IDLER_FRONT_GUSSET_X
         ribs.append(_prism_yz(fx0, fx1, [(yo, P.IDLER_PLATE_Z0), (yi, P.IDLER_PLATE_Z0), (yo, P.IDLER_PLATE_Z1)]))
-    m = union_all([rear, rear_pad, spine, front, front_pad, *plates, *ribs])
+    m = union_all([rear, rear_pad, spine, front, *plates, *ribs])
     cuts = []
     for s in (1, -1):
         cuts.append(
@@ -349,7 +348,7 @@ def build_chassis() -> Manifold:
         cuts.append(cyl("z", (sx, sy, 0), P.M3_HEAD_D / 2, z0 - 1, z0 + 3, 32))
     # 中脊減重：前後梁之間、螺絲之間各開一個窗，四周留 8 mm 給支撐座底面壓著
     sx = P.SADDLE_SCREW_X
-    for xa, xb in ((P.REAR_PAD_X1 + 8, sx[1] - 8), (sx[1] + 8, P.FRONT_PAD_X0 - 8)):
+    for xa, xb in ((P.REAR_PAD_X1 + 8, sx[1] - 8), (sx[1] + 8, P.FRONT_BEAM_X0 - 8)):
         if xb - xa >= 10:
             cuts.append(box(xa, xb, -P.SPINE_HALF_W + 8, P.SPINE_HALF_W - 8, z0 - 1, z1 + 1))
     return subtract_all(m, cuts)
@@ -368,11 +367,16 @@ def build_saddle(legless: bool = False) -> Manifold:
     if legless:
         x0, x1 = wing_x()
         m = union_all([m, *(box(x0, x1, s * (P.SADDLE_HALF_W - 1), s * P.WING_Y1, z0, P.WING_Z1) for s in (1, -1))])
+        tx0, tx1, ty0, ty1 = hip_tab_box()
+        m = union_all([m, *(box(tx0, tx1, s * ty0, s * ty1, P.WING_Z1 - 0.5, P.HIP_TAB_Z1) for s in (1, -1))])
     cuts = [cyl("z", (sx, sy, 0), P.INSERT_D / 2, z0 - 1, z0 + P.SADDLE_INSERT_HOLE_DEPTH, 32) for sx, sy in saddle_screws()]
     if legless:
         for fx, fy in hip_foot_holes():
             for s in (1, -1):
                 cuts.append(cyl("z", (fx, s * fy, 0), P.INSERT_D / 2, P.WING_Z1 - P.INSERT_DEPTH, P.WING_Z1 + 1, 32))
+        for s in (1, -1):
+            a, b = sorted((s * (ty0 - 1), s * (ty1 + 1)))
+            cuts.append(cyl("y", (hip_xc(), 0, P.HIP_TAB_SCREW_Z), P.M3_CLEAR / 2, a, b, 32))
     # v0 在中間挖空、側面開窗減重，但挖空的頂是 56 mm 寬的封閉平面、側窗頂是 105 mm 的橋，印不出來。
     # 2026-12-11 拿掉：外形實心，減重交給切片軟體的填充（重量估計本來就是「外殼＋15 % 填充」）。
     return subtract_all(m, cuts)
@@ -395,6 +399,12 @@ def hip_foot_holes() -> list[tuple[float, float]]:
     half = (P.HIP_PLATE_FRONT_X[1] - P.HIP_PLATE_REAR_X[0]) / 2 + P.HIP_FOOT_LEN / 2
     y = (P.HIP_POST_Y0 + P.HIP_POST_Y1) / 2
     return [(hip_xc() - half, y), (hip_xc() + half, y)]
+
+
+def hip_tab_box() -> tuple[float, float, float, float]:
+    """翼板上的耳片（左邊；右邊 y 取負）：x0, x1, y0（貼立柱那面）, y1。"""
+    y0 = P.HIP_POST_Y1 + P.HIP_TAB_GAP
+    return hip_xc() - P.HIP_TAB_HALF_X, hip_xc() + P.HIP_TAB_HALF_X, y0, y0 + P.HIP_TAB_T
 
 
 def hip_horn_holes() -> list[tuple[float, float]]:
@@ -447,6 +457,8 @@ def build_hip_bracket_left() -> Manifold:
         )
     for hx, hy in hip_foot_holes():
         cuts.append(cyl("z", (hx, hy, 0), P.M3_CLEAR / 2, P.WING_Z1 - 1, P.WING_Z1 + 40, 32))
+    # 第三顆螺絲：立柱外側面的熱熔螺母孔（耳片那顆 M3 水平鎖進來）
+    cuts.append(cyl("y", (hip_xc(), 0, P.HIP_TAB_SCREW_Z), P.INSERT_D / 2, y1 - P.INSERT_DEPTH, y1 + 1, 32))
     return subtract_all(m, cuts)
 
 

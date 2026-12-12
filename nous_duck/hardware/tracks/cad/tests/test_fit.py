@@ -1,4 +1,7 @@
-"""裝起來對不對：履帶齒數、充電座相容、零件彼此不打架、和坐在車上的鴨子不干涉。"""
+"""裝起來對不對：履帶齒數、充電座相容、零件彼此不打架、和坐在車上的鴨子不干涉。
+
+坐車版 2026-12-12 由使用者決定放掉：這裡的「坐在車上的鴨子」檢查只剩支撐座、舵機座等，底盤不再保證相容。
+"""
 
 import itertools
 import math
@@ -11,6 +14,10 @@ from tracks_cad import params as P
 from tracks_cad.geom import to_trimesh
 from tracks_cad.belly import saddle_top, underside
 from tracks_cad.parts import assembly_solids, pod_box, saddle_top_z, servo_box, servo_boxes
+
+
+#: 2026-12-12 使用者決定放掉坐車版之後，不再檢查和坐車版鴨子間隙的零件。
+SIT_DROPPED_KEYS = ("chassis",)
 
 
 @pytest.fixture(scope="module")
@@ -152,10 +159,15 @@ def test_cart_clears_duck(placed, duck_tris):
     """車的每個零件（支撐座頂面除外）離鴨子至少 DUCK_CLEAR。
 
     先用外框篩出零件附近的鴨子三角形（外框外的三角形一定比 DUCK_CLEAR 遠），再算表面取樣點到它們的最近距離。
+
+    2026-12-12 使用者決定放掉坐車版（整合線轉述「放掉坐車版」）：底盤前梁加寬後會碰到坐車版的腳，
+    現行底盤不再保證和坐車版相容，所以底盤不算在這裡（SIT_DROPPED_KEYS）。其他零件照舊檢查。
     """
     lo_t, hi_t = duck_tris.min(axis=1), duck_tris.max(axis=1)
     worst = {}
     for key, ms in list(placed.items()) + [("servo", servo_boxes())]:
+        if key in SIT_DROPPED_KEYS:
+            continue
         for m in ms:
             x0, y0, z0, x1, y1, z1 = m.bounding_box()
             lo, hi = np.array([x0, y0, z0]) - P.DUCK_CLEAR - 1, np.array([x1, y1, z1]) + P.DUCK_CLEAR + 1
@@ -172,15 +184,17 @@ def test_cart_clears_duck(placed, duck_tris):
     print({k: round(v, 1) for k, v in worst.items()})
     bad = {k: round(v, 2) for k, v in worst.items() if v < P.DUCK_CLEAR}
     assert not bad, f"離鴨子太近（mm）：{bad}"
-    # 會靠近鴨子的零件（支撐座側面、腳旁邊的底盤）一定有算到
+    # 會靠近鴨子的零件（支撐座側面）一定有算到
     assert "saddle" in worst
 
 
 def test_duck_not_inside_cart(placed, duck):
-    """反過來：鴨子的頂點不在任何零件裡面（抓「鴨子的面穿過零件」的情況）。"""
+    """反過來：鴨子的頂點不在任何零件裡面（抓「鴨子的面穿過零件」的情況）。底盤不算，理由同上。"""
     v = duck.vertices(P.LIFT)
     v = v[v[:, 2] < 200]
     for key, ms in placed.items():
+        if key in SIT_DROPPED_KEYS:
+            continue
         for m in ms:
             tm = to_trimesh(m)
             lo, hi = tm.bounds

@@ -177,6 +177,68 @@ def draw_frame_detail(path: Path) -> None:
     plt.close(fig)
 
 
+def _slice_x(m, x):
+    """在 x 切，回傳 (y, z) 平面的 CrossSection（見 draw_frame_detail 的換軸說明）。"""
+    from manifold3d import CrossSection
+
+    polys = [np.asarray(p)[::-1, ::-1] for p in m.rotate([0, 90, 0]).slice(-x).to_polygons()]
+    return CrossSection(polys) if polys else None
+
+
+def draw_hip_mount(path: Path) -> None:
+    """骨盆架的腳怎麼鎖在翼板上（左邊）：俯視（只畫 z 64 以下）＋在骨盆架 x 中心的切面。
+
+    螺絲位置用黑圈標出；水平那顆畫成黑色箭頭（從外往內）。程式裡沒有第三顆的版本也能畫（hip_tab_box 不存在就跳過）。
+    """
+    from manifold3d import Manifold
+
+    from . import parts as PT
+
+    plt.rcParams["font.family"] = ["Heiti TC", "Noto Sans CJK TC", "sans-serif"]
+    solids = assembly_solids(kit="legless")
+    keys = ("saddle_legless", "hip_bracket")
+    xc = PT.hip_xc()
+    tab = getattr(PT, "hip_tab_box", None)
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(14, 6.5), gridspec_kw={"width_ratios": [1.4, 1]})
+    clip = Manifold.cube([600, 600, 64.0 - 1]).translate([-300, -300, 1])  # 只看翼板與腳（z 64 以下）
+    for key in keys:
+        for m in solids.get(key, []):
+            _fill(a1, (m ^ clip).project(), COLORS[key], 0.75 if key == "hip_bracket" else 0.45)
+            cs = _slice_x(m, xc)
+            if cs is not None:
+                _fill(a2, cs, COLORS[key], 0.85)
+    # 翼板頂面以上的支撐座（耳片）用深色加框疊上去，才看得出來
+    above = Manifold.cube([600, 600, 64.0 - P.WING_Z1 - 0.5]).translate([-300, -300, P.WING_Z1 + 0.5])
+    for m in solids.get("saddle_legless", []):
+        _fill(a1, (m ^ above).project(), COLORS["saddle_legless"], 0.9, edge="#4a235a")
+    for hx, hy in PT.hip_foot_holes():
+        a1.add_patch(plt.Circle((hx, hy), 3.0, fill=False, ec="#111111", lw=2.5))
+    n = len(PT.hip_foot_holes())
+    if tab is not None:
+        _, _, ty0, ty1 = tab()
+        a1.annotate("", xy=(xc, P.HIP_POST_Y1 - 2), xytext=(xc, ty1 + 12), arrowprops=dict(arrowstyle="-|>", color="#111111", lw=2.5))
+        a2.annotate("", xy=(P.HIP_POST_Y1 - 2, P.HIP_TAB_SCREW_Z), xytext=(ty1 + 12, P.HIP_TAB_SCREW_Z), arrowprops=dict(arrowstyle="-|>", color="#111111", lw=2.5))
+        n += 1
+    wx0, wx1 = PT.wing_x()
+    a1.set_xlim(wx0 - 8, wx1 + 8)
+    a1.set_ylim(30, 100)
+    a1.set_title(f"俯視（左邊，z 64 以下）：每邊 {n} 顆螺絲（黑圈＝由上往下、黑箭頭＝水平）")
+    a1.set_xlabel("x (mm，往前)")
+    a1.set_ylabel("y (mm，往外)")
+    a2.set_xlim(30, 100)
+    a2.set_ylim(25, 80)
+    a2.set_title(f"切面：x = {xc:.1f}（骨盆架中心，從後面往前看）")
+    a2.set_xlabel("y (mm，往外)")
+    a2.set_ylabel("z (mm，離地)")
+    for ax in (a1, a2):
+        ax.set_aspect("equal")
+        ax.grid(True, lw=0.3)
+    fig.suptitle("紅＝骨盆架、紫＝拆腿版支撐座（翼板）")
+    fig.tight_layout()
+    fig.savefig(path, dpi=80)
+    plt.close(fig)
+
+
 def main() -> None:
     IMG_DIR.mkdir(parents=True, exist_ok=True)
     draw(IMG_DIR / "cart_with_duck.png", True, ((15, -60), (5, -90)), ((-170, -160, 0), (110, 160, 420)))
@@ -184,6 +246,8 @@ def main() -> None:
     draw(IMG_DIR / "legless_with_duck.png", True, ((15, -60), (5, -90)), ((-170, -160, 0), (110, 160, 420)), kit="legless")
     draw(IMG_DIR / "legless_cart.png", False, ((30, -50), (10, -90)), ((-170, -160, 0), (110, 160, 200)), kit="legless")
     draw_frame(IMG_DIR / "legless_frame.png")
+    draw_frame_detail(IMG_DIR / "legless_detail.png")
+    draw_hip_mount(IMG_DIR / "legless_hip_mount.png")
     print("\n".join(str(p) for p in sorted(IMG_DIR.glob("*.png"))))
 
 
