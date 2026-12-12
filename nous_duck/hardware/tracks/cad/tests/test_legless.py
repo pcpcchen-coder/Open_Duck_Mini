@@ -84,7 +84,8 @@ def test_hip_bracket_holes_match_upstream(upstream, x):
 
 def test_hip_bracket_plates_inside_upstream_envelope(upstream):
     """夾板（立柱以內）幾乎都在上游那一件的範圍內：上游裝得進去的地方，這件也裝得進去。差的是上游邊緣的倒角。"""
-    plates = build_hip_bracket_left() ^ box(-50, 10, 20, P.HIP_POST_Y0, 140, 190)
+    # 試做：骨盆架底座在平台上（z 128.7～142.7），從根部斜面頂上面開始算
+    plates = build_hip_bracket_left() ^ box(-50, 10, 20, P.HIP_POST_Y0, P.HIP_ROOT_Z1 + P.HIP_ROOT_CHAMFER + 1.0, 190)
     outside = (plates - from_trimesh(upstream)).volume()
     assert outside < 0.05 * plates.volume()
 
@@ -119,12 +120,12 @@ def test_legless_no_part_overlaps(placed):
         assert v < 0.5, f"{ka}[{ia}] 和 {kb}[{ib}] 重疊 {v:.2f} mm³"
 
 
-def test_bracket_feet_sit_on_wings(placed):
+def test_bracket_feet_sit_on_platform(placed):
     saddle = placed["saddle_legless"][0]
     for b in placed["hip_bracket"]:
-        assert b.bounding_box()[2] == pytest.approx(P.WING_Z1, abs=1e-6)
+        assert b.bounding_box()[2] == pytest.approx(P.HIP_MOUNT_Z1, abs=1e-6)
         x0, y0, _, x1, y1, _ = b.bounding_box()
-        contact = saddle ^ box(x0, x1, y0, y1, P.WING_Z1 - 0.5, P.WING_Z1)
+        contact = saddle ^ box(x0, x1, y0, y1, P.HIP_MOUNT_Z1 - 0.5, P.HIP_MOUNT_Z1)
         assert contact.volume() > 0.4 * 0.5 * 2 * P.HIP_FOOT_LEN * (P.HIP_POST_Y1 - P.HIP_POST_Y0)
 
 
@@ -161,7 +162,7 @@ def test_legless_cart_clears_duck(placed, legless):
                 pts = pts[pts[:, 2] < saddle_top_z(legless=True) - 1.0]
             if key == "hip_bracket":
                 # 夾板（y < 60、z 140 以上）由「在上游範圍內」那個測試管；加寬的底座（y 54～60、z 66 以下）要算
-                pts = pts[(np.abs(pts[:, 1]) >= P.HIP_POST_Y0) | (pts[:, 2] < 100.0)]
+                pts = pts[(np.abs(pts[:, 1]) >= P.HIP_POST_Y0) | (pts[:, 2] < P.HIP_ROOT_Z1 + P.HIP_ROOT_CHAMFER + 1.0)]
             local = trimesh.Trimesh(vertices=near.reshape(-1, 3), faces=np.arange(len(near) * 3).reshape(-1, 3), process=False)
             _, d, _ = trimesh.proximity.closest_point(local, pts)
             worst[key] = min(worst.get(key, np.inf), d.min())
@@ -207,16 +208,19 @@ def test_saddle_legless_follows_belly():
 
 
 def test_foot_screws_reachable_from_above(legless):
-    """骨盆架腳上的 M3 從上面鎖：螺絲孔正上方（半徑 6 mm、往上 250 mm，起子加手）沒有鴨子。
+    """骨盆架腳上的 M3 從上面鎖：螺絲孔正上方（半徑 6 mm、往上 200 mm）沒有鴨子。
 
-    再上面是頭（離腳頂約 290 mm），不擋一般長度的起子。
+    試做把腳抬到平台上（腳頂 z 136.7）：再上面是頭（後腳離腳頂約 205 mm、前腳約 255 mm）。
+    半徑 10 mm 以內，腳頂往上約 31 mm 就是鴨子的肚殼（y ≤ 55），所以起子握把要細（半徑 ≤ 6 mm 的精密起子），
+    或用 L 形扳手從外側伸進來。翼板版是約 117 mm。
     """
     v = legless.vertices(P.LEGLESS_LIFT)
-    top = P.WING_Z1 + P.HIP_FOOT_T
+    top = P.HIP_MOUNT_Z1 + P.HIP_FOOT_T
     for hx, hy in hip_foot_holes():
         for s in (1, -1):
             r = np.hypot(v[:, 0] - hx, v[:, 1] - s * hy)
-            assert not ((r < 6.0) & (v[:, 2] > top) & (v[:, 2] < top + 250.0)).any()
+            assert not ((r < 6.0) & (v[:, 2] > top) & (v[:, 2] < top + 200.0)).any()
+            assert not ((r < 10.0) & (v[:, 2] > top) & (v[:, 2] < top + 25.0)).any()
 
 
 # ---------------------------------------------------------------- 充電座、穩定
@@ -268,10 +272,10 @@ def test_hip_base_widened_continuously():
     for x in np.arange(x0, x1, 2.0):
         if min(abs(x - xa), abs(x - xb)) < P.HIP_FOOT_CBORE_D / 2 + 0.5:
             continue
-        assert _solid(hip, x - 0.4, x + 0.4, yb + 0.3, P.HIP_POST_Y0 - 0.3, P.WING_Z1 + 0.3, P.WING_Z1 + P.HIP_FOOT_T - 0.3), x
+        assert _solid(hip, x - 0.4, x + 0.4, yb + 0.3, P.HIP_POST_Y0 - 0.3, P.HIP_MOUNT_Z1 + 0.3, P.HIP_MOUNT_Z1 + P.HIP_FOOT_T - 0.3), x
     # 立柱根部加厚：在立柱 x 範圍內，y 54～60 一路實心到 HIP_ROOT_Z1，斜面頂接到立柱
     rx0, fx1 = P.HIP_PLATE_REAR_X[0], P.HIP_PLATE_FRONT_X[1]
-    assert _solid(hip, rx0 + 0.5, fx1 - 0.5, yb + 0.3, P.HIP_POST_Y0 + 0.5, P.WING_Z1 + 0.3, P.HIP_ROOT_Z1 - 0.3)
+    assert _solid(hip, rx0 + 0.5, fx1 - 0.5, yb + 0.3, P.HIP_POST_Y0 + 0.5, P.HIP_MOUNT_Z1 + 0.3, P.HIP_ROOT_Z1 - 0.3)
     zc = P.HIP_ROOT_Z1 + P.HIP_ROOT_CHAMFER / 2
     assert _solid(hip, rx0 + 0.5, fx1 - 0.5, P.HIP_POST_Y0 - P.HIP_ROOT_CHAMFER / 2 + 1.0, P.HIP_POST_Y0 + 0.5, zc - 0.2, zc + 0.2)
 
@@ -282,7 +286,7 @@ def test_foot_screw_heads_seat_on_feet(placed):
     from manifold3d import Manifold
 
     hip = build_hip_bracket_left()
-    top = P.WING_Z1 + P.HIP_FOOT_T
+    top = P.HIP_MOUNT_Z1 + P.HIP_FOOT_T
     r = P.M3_HEAD_D / 2 - 0.25
     for hx, hy in hip_foot_holes():
         head = Manifold.cylinder(300.0, r, r, 32).translate([hx, hy, top + 0.05])
@@ -296,7 +300,7 @@ def test_foot_screw_heads_seat_on_feet(placed):
 
 
 def test_hip_base_clear_of_saddle_body():
-    """加寬到 y 54 的底座離支撐座本體（|y| ≤ SADDLE_HALF_W，比翼板高的那段）至少 10 mm。"""
+    """加寬到 y 54 的底座離支撐座本體（|y| ≤ SADDLE_HALF_W；試做時是比平台高的那段，例如後段往上翹的地方）至少 10 mm。"""
     assert P.HIP_BASE_Y0 - P.SADDLE_HALF_W >= 10.0
 
 
@@ -317,7 +321,7 @@ def test_hip_under_screw_lines_up(parts):
     hip = build_hip_bracket_left()
     ux, uy = hip_under_screw()
     rc, ri = (P.M3_CLEAR / 2 - 0.1) * 0.7, (P.INSERT_D / 2 - 0.1) * 0.7
-    zw0, zw1 = P.CHASSIS_Z1 + 0.5, P.WING_Z1 - 0.5
+    zw0, zw1 = P.HIP_MOUNT_Z0 + 0.5, P.HIP_MOUNT_Z1 - 0.5
     for s in (1, -1):
         y = s * uy
         # 翼板：通孔（M3 過得去），孔四周 3.5 mm 是實心
@@ -326,39 +330,57 @@ def test_hip_under_screw_lines_up(parts):
             assert _solid(sd, ux + dx - 0.3, ux + dx + 0.3, y + dy - 0.3, y + dy + 0.3, zw0, zw1)
     # 骨盆架（左邊那件）：立柱底面往上 INSERT_DEPTH 是熱熔螺母孔、再上去是讓位孔；
     # 孔四周 3.5 mm 是實心（立柱厚 12，孔兩側各 4 mm 的肉），讓位孔頂上面還有實心的立柱
-    zi0, zi1 = P.WING_Z1 + 0.5, P.WING_Z1 + P.INSERT_DEPTH - 0.5
+    zi0, zi1 = P.HIP_MOUNT_Z1 + 0.5, P.HIP_MOUNT_Z1 + P.INSERT_DEPTH - 0.5
     assert _empty(hip, ux - ri, ux + ri, uy - ri, uy + ri, zi0, zi1)
-    assert _empty(hip, ux - rc, ux + rc, uy - rc, uy + rc, zi1, P.WING_Z1 + P.HIP_UNDER_RELIEF_TOP - 0.5)
+    assert _empty(hip, ux - rc, ux + rc, uy - rc, uy + rc, zi1, P.HIP_MOUNT_Z1 + P.HIP_UNDER_RELIEF_TOP - 0.5)
     for dx, dy in ((3.5, 0), (-3.5, 0), (0, 3.5), (0, -3.5)):
-        assert _solid(hip, ux + dx - 0.3, ux + dx + 0.3, uy + dy - 0.3, uy + dy + 0.3, zi0, P.WING_Z1 + P.HIP_UNDER_RELIEF_TOP)
-    assert _solid(hip, ux - 2, ux + 2, uy - 2, uy + 2, P.WING_Z1 + P.HIP_UNDER_RELIEF_TOP + 0.2, P.WING_Z1 + 60.0)
+        assert _solid(hip, ux + dx - 0.3, ux + dx + 0.3, uy + dy - 0.3, uy + dy + 0.3, zi0, P.HIP_MOUNT_Z1 + P.HIP_UNDER_RELIEF_TOP)
+    assert _solid(hip, ux - 2, ux + 2, uy - 2, uy + 2, P.HIP_MOUNT_Z1 + P.HIP_UNDER_RELIEF_TOP + 0.2, P.HIP_ROLL_Z - 20.0)
     # 孔四周的肉（含加寬的底座與根部加厚）≥ 3.5；讓位孔頂上面再 3.5 mm 都還在根部加厚段裡
     assert P.INSERT_D / 2 + 3.5 <= min(uy - P.HIP_BASE_Y0, P.HIP_POST_Y1 - uy) + 0.01
-    assert P.WING_Z1 + P.HIP_UNDER_RELIEF_TOP + 3.5 <= P.HIP_ROOT_Z1
+    # 試做：根部加厚只到 HIP_ROOT_Z1，上面是 45° 斜面。讓位孔頂上面 3.5 mm 還在斜面以下，
+    # 而且讓位孔頂那個高度，斜面離孔邊還有 ≥ 3.5 mm
+    rt = P.HIP_MOUNT_Z1 + P.HIP_UNDER_RELIEF_TOP
+    assert rt + 3.5 <= P.HIP_ROOT_Z1 + P.HIP_ROOT_CHAMFER
+    assert P.HIP_BASE_Y0 + max(0.0, rt - P.HIP_ROOT_Z1) <= uy - P.M3_CLEAR / 2 - 3.5
 
 
 def test_hip_under_screw_length():
     """M3 頭貼在翼板底面，吃進立柱的熱熔螺母 ≥ 3 mm、不頂到孔底；手邊只有 M3 × 20 也不頂底。"""
-    wing = P.WING_Z1 - P.CHASSIS_Z1
+    wing = P.PLATFORM_T
     engage = P.HIP_UNDER_SCREW_L - wing
     assert 3.0 <= engage <= P.INSERT_DEPTH - 0.5, engage
     assert 20.0 - wing <= P.HIP_UNDER_RELIEF_TOP - 0.5
 
 
 def test_hip_under_screw_reachable_from_below(placed):
-    """從車底下鎖得到：螺絲正下方到地面（半徑 5 mm）沒有零件；L 形六角扳手的長邊在地面上方
-    （z 6～14）掃一圈（半徑 40 mm）也沒有零件擋。車抬高的話一般起子也伸得進來。"""
+    """試做：第三顆的螺絲頭頂在平台底面（z 116.7）。斜撐上有 Ø7 的孔。
+    - 車抬高、起子從下面往上：螺絲正下方到地面（半徑 3.2，穿過那個孔）沒有零件；斜撐以下半徑 5 也沒有。
+    - 不抬車：L 形六角扳手短邊插進孔、長邊往外（+y）水平伸出去，長邊經過的地方（z 95～99、到 y 175，
+      越過履帶）沒有零件。短邊要約 18 mm 長，實際能不能用要試。"""
+    import math
+
     from manifold3d import Manifold
 
     from tracks_cad.parts import hip_under_screw
 
     ux, uy = hip_under_screw()
-    z0, z1 = P.UNDER_KEY_SWEEP_Z
+    y0 = P.SADDLE_HALF_W - 1
+    tan = math.tan(math.radians(P.PLATFORM_SLOPE_DEG))
+    zr = P.HIP_MOUNT_Z0 - (P.PLATFORM_Y1 - y0) * tan
+
+    def slope_z(y):
+        return zr + (y - y0) * tan
+
     for s in (1, -1):
         y = s * uy
-        column = _ybox(ux - 5, ux + 5, y - 5, y + 5, 0.5, P.CHASSIS_Z1 - 0.05)
-        sweep = Manifold.cylinder(z1 - z0, P.UNDER_KEY_SWEEP_R, P.UNDER_KEY_SWEEP_R, 64).translate([ux, y, z0])
+        bore = Manifold.cylinder(P.HIP_MOUNT_Z0 - 0.55, 3.2, 3.2, 32).translate([ux, y, 0.5])
+        column = _ybox(ux - 5, ux + 5, y - 5, y + 5, 0.5, slope_z(uy - 5) - 0.5)
+        arm_y = (y, y + s * 112.0)
+        arm = _ybox(ux - 2, ux + 2, min(arm_y), max(arm_y), 95.0, 99.0)
+        assert slope_z(uy) > 99.5
         for key, ms in placed.items():
             for m in ms:
+                assert (m ^ bore).volume() < 1e-6, (key, s, "bore")
                 assert (m ^ column).volume() < 1e-6, (key, s, "column")
-                assert (m ^ sweep).volume() < 1e-6, (key, s, "sweep")
+                assert (m ^ arm).volume() < 1e-6, (key, s, "arm")

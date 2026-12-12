@@ -223,4 +223,4 @@ def test_screw_lengths_fit_insert_holes():
     # 舵機蓋：頭在蓋板頂，鎖進舵機座頂的螺絲柱
     _check_tip("舵機蓋", z1 + P.CAP_T, P.CAP_SCREW_L, z1, P.INSERT_DEPTH)
     # 骨盆架的腳：頭在腳頂，鎖進翼板
-    _check_tip("骨盆架腳", P.WING_Z1 + P.HIP_FOOT_T, P.HIP_FOOT_SCREW_L, P.WING_Z1, P.INSERT_DEPTH)
+    _check_tip("骨盆架腳", P.HIP_MOUNT_Z1 + P.HIP_FOOT_T, P.HIP_FOOT_SCREW_L, P.HIP_MOUNT_Z1, P.INSERT_DEPTH)

@@ -365,16 +365,22 @@ def build_saddle(legless: bool = False) -> Manifold:
     z0 = P.CHASSIS_Z1
     m = heightfield_solid(xn, yn, T, z0)
     if legless:
+        # 試做：頂面往兩側加寬成平台（z 116.7～128.7，到 y 76），底下 50° 斜撐接回支撐座側面
         x0, x1 = wing_x()
-        m = union_all([m, *(box(x0, x1, s * (P.SADDLE_HALF_W - 1), s * P.WING_Y1, z0, P.WING_Z1) for s in (1, -1))])
+        y0, y1, zt, zb = P.SADDLE_HALF_W - 1, P.PLATFORM_Y1, P.HIP_MOUNT_Z1, P.HIP_MOUNT_Z0
+        zr = zb - (y1 - y0) * math.tan(math.radians(P.PLATFORM_SLOPE_DEG))
+        side = [(y0, zr), (y1, zb), (y1, zt), (y0, zt)]
+        m = union_all([m, *(extrude_yz([(s * y, z) for y, z in side], x0, x1) for s in (1, -1))])
     cuts = [cyl("z", (sx, sy, 0), P.INSERT_D / 2, z0 - 1, z0 + P.SADDLE_INSERT_HOLE_DEPTH, 32) for sx, sy in saddle_screws()]
     if legless:
         for fx, fy in hip_foot_holes():
             for s in (1, -1):
-                cuts.append(cyl("z", (fx, s * fy, 0), P.INSERT_D / 2, P.WING_Z1 - P.INSERT_DEPTH, P.WING_Z1 + 1, 32))
+                cuts.append(cyl("z", (fx, s * fy, 0), P.INSERT_D / 2, P.HIP_MOUNT_Z1 - P.INSERT_DEPTH, P.HIP_MOUNT_Z1 + 1, 32))
         ux, uy = hip_under_screw()
         for s in (1, -1):
-            cuts.append(cyl("z", (ux, s * uy, 0), P.M3_CLEAR / 2, z0 - 1, P.WING_Z1 + 1, 32))
+            cuts.append(cyl("z", (ux, s * uy, 0), P.M3_CLEAR / 2, P.HIP_MOUNT_Z0 - 1, P.HIP_MOUNT_Z1 + 1, 32))
+            # 從斜撐底下伸起子／L 形扳手上來的孔，螺絲頭頂在平台底面
+            cuts.append(cyl("z", (ux, s * uy, 0), P.PLATFORM_UNDER_CBORE_D / 2, z0, P.HIP_MOUNT_Z0, 32))
     # v0 在中間挖空、側面開窗減重，但挖空的頂是 56 mm 寬的封閉平面、側窗頂是 105 mm 的橋，印不出來。
     # 2026-12-11 拿掉：外形實心，減重交給切片軟體的填充（重量估計本來就是「外殼＋15 % 填充」）。
     return subtract_all(m, cuts)
@@ -410,6 +416,7 @@ def hip_horn_holes() -> list[tuple[float, float]]:
 
 
 def wing_x() -> tuple[float, float]:
+    """平台（試做；以前是翼板）的 x 範圍。"""
     half = (P.HIP_PLATE_FRONT_X[1] - P.HIP_PLATE_REAR_X[0]) / 2 + P.HIP_FOOT_LEN + 6.0
     return hip_xc() - half, hip_xc() + half
 
@@ -426,20 +433,21 @@ def build_hip_bracket_left() -> Manifold:
         Manifold.batch_hull([cyl("x", (0, P.HIP_ROLL_Y, zc), r_end, a, b, SEG), box(a, b, P.HIP_PLATE_FULL_Y, y0 + 1, zc - h, zc + h)])
         for a, b in ((fx0, fx1), (rx0, rx1))
     ]
-    post = box(rx0, fx1, y0, y1, P.WING_Z1, zc + h)
+    post = box(rx0, fx1, y0, y1, P.HIP_MOUNT_Z1, zc + h)
     yb = P.HIP_BASE_Y0  # 底座往內加寬到這裡（立柱底部＋前後兩隻腳＋斜撐，整條連續）
     feet = [
-        box(rx0 - P.HIP_FOOT_LEN, rx0 + 0.5, yb, y1, P.WING_Z1, P.WING_Z1 + P.HIP_FOOT_T),  # 伸進立柱 0.5，避免面貼面
-        box(fx1 - 0.5, fx1 + P.HIP_FOOT_LEN, yb, y1, P.WING_Z1, P.WING_Z1 + P.HIP_FOOT_T),
+        box(rx0 - P.HIP_FOOT_LEN, rx0 + 0.5, yb, y1, P.HIP_MOUNT_Z1, P.HIP_MOUNT_Z1 + P.HIP_FOOT_T),  # 伸進立柱 0.5，避免面貼面
+        box(fx1 - 0.5, fx1 + P.HIP_FOOT_LEN, yb, y1, P.HIP_MOUNT_Z1, P.HIP_MOUNT_Z1 + P.HIP_FOOT_T),
         # 立柱根部加厚（y 54～60，z 42～60），上面 45° 斜面接回立柱內側面
-        box(rx0, fx1, yb, y0 + 0.5, P.WING_Z1, P.HIP_ROOT_Z1),
+        box(rx0, fx1, yb, y0 + 0.5, P.HIP_MOUNT_Z1, P.HIP_ROOT_Z1),
         extrude_yz([(yb, P.HIP_ROOT_Z1 - 0.5), (y0 + 0.5, P.HIP_ROOT_Z1 - 0.5), (y0 + 0.5, P.HIP_ROOT_Z1 + P.HIP_ROOT_CHAMFER + 0.5)], rx0, fx1),
     ]
     # 腳和立柱之間的斜撐（三角形，沿 y 擠出；稍微伸進腳和立柱裡，聯集才乾淨）
-    zf, zg = P.WING_Z1 + P.HIP_FOOT_T, P.WING_Z1 + 30.0
+    zf, zg = P.HIP_MOUNT_Z1 + P.HIP_FOOT_T, P.HIP_MOUNT_Z1 + 30.0
     gussets = [
-        extrude_xz([(rx0 - P.HIP_FOOT_LEN + 3, zf - 0.5), (rx0 + 0.5, zf - 0.5), (rx0 + 0.5, zg)], yb, y1),
-        extrude_xz([(fx1 + P.HIP_FOOT_LEN - 3, zf - 0.5), (fx1 - 0.5, zf - 0.5), (fx1 - 0.5, zg)], yb, y1),
+        # 試做：斜撐不往內加寬（鴨子的肚殼在 z 140～170 到 y 55），只在立柱 y 60～72
+        extrude_xz([(rx0 - P.HIP_FOOT_LEN + 3, zf - 0.5), (rx0 + 0.5, zf - 0.5), (rx0 + 0.5, zg)], y0, y1),
+        extrude_xz([(fx1 + P.HIP_FOOT_LEN - 3, zf - 0.5), (fx1 - 0.5, zf - 0.5), (fx1 - 0.5, zg)], y0, y1),
     ]
     m = union_all([*plates, post, *feet, *gussets])
     cuts = []
@@ -456,13 +464,13 @@ def build_hip_bracket_left() -> Manifold:
             )
         )
     for hx, hy in hip_foot_holes():
-        cuts.append(cyl("z", (hx, hy, 0), P.M3_CLEAR / 2, P.WING_Z1 - 1, P.WING_Z1 + 40, 32))
+        cuts.append(cyl("z", (hx, hy, 0), P.M3_CLEAR / 2, P.HIP_MOUNT_Z1 - 1, P.HIP_MOUNT_Z1 + 40, 32))
         # 螺絲頭沉頭槽：從腳頂面往上穿過斜撐，螺絲頭才坐得到腳頂面、起子從正上方伸得進來
-        cuts.append(cyl("z", (hx, hy, 0), P.HIP_FOOT_CBORE_D / 2, P.WING_Z1 + P.HIP_FOOT_T, zg + 1, 32))
+        cuts.append(cyl("z", (hx, hy, 0), P.HIP_FOOT_CBORE_D / 2, P.HIP_MOUNT_Z1 + P.HIP_FOOT_T, zg + 1, 32))
     # 第三顆螺絲：立柱底面的熱熔螺母孔（M3 從翼板底面往上鎖進來）＋上面一段讓位孔
     ux, uy = hip_under_screw()
-    cuts.append(cyl("z", (ux, uy, 0), P.INSERT_D / 2, P.WING_Z1 - 1, P.WING_Z1 + P.INSERT_DEPTH, 32))
-    cuts.append(cyl("z", (ux, uy, 0), P.M3_CLEAR / 2, P.WING_Z1, P.WING_Z1 + P.HIP_UNDER_RELIEF_TOP, 32))
+    cuts.append(cyl("z", (ux, uy, 0), P.INSERT_D / 2, P.HIP_MOUNT_Z1 - 1, P.HIP_MOUNT_Z1 + P.INSERT_DEPTH, 32))
+    cuts.append(cyl("z", (ux, uy, 0), P.M3_CLEAR / 2, P.HIP_MOUNT_Z1, P.HIP_MOUNT_Z1 + P.HIP_UNDER_RELIEF_TOP, 32))
     return subtract_all(m, cuts)
 
 
