@@ -240,16 +240,18 @@ def _ybox(x0, x1, y0, y1, z0, z1):
     return Manifold.cube([x1 - x0, y1 - y0, z1 - z0]).translate([x0, y0, z0])
 
 
-def test_hip_bracket_three_screws_not_collinear():
-    """使用者要求「骨盆架的腳 每邊改三顆螺絲」：每邊 3 顆，而且不在同一條線上。"""
+def test_hip_bracket_three_screws_on_post_line():
+    """使用者要求「骨盆架的腳 每邊改三顆螺絲」，又說第三顆「不能就鎖進板子嗎？？」：
+    第三顆直接鎖進立柱，三顆都在立柱中線（y 66）上，共線。第三顆在前後兩顆中間，彼此至少隔 25 mm。
+    共線的抗側翻力臂見 cad/README.md（手算）。"""
     from tracks_cad.parts import hip_under_screw
 
     (xa, ya), (xb, yb) = hip_foot_holes()
     ux, uy = hip_under_screw()
-    assert ya == yb
-    # 第三顆離前後兩顆的連線至少 10 mm，而且在兩顆之間（三角形，不是一直線）
-    assert abs(ya - uy) >= 10.0
-    assert min(xa, xb) < ux < max(xa, xb)
+    assert ya == yb == uy == pytest.approx((P.HIP_POST_Y0 + P.HIP_POST_Y1) / 2)
+    assert min(xa, xb) + 25.0 <= ux <= max(xa, xb) - 25.0
+    # 在立柱本體底下（不是另外伸出去的片）
+    assert P.HIP_PLATE_REAR_X[0] + 5.0 <= ux <= P.HIP_PLATE_FRONT_X[1] - 5.0
 
 
 def _solid(m, x0, x1, y0, y1, z0, z1):
@@ -262,7 +264,7 @@ def _empty(m, x0, x1, y0, y1, z0, z1):
 
 
 def test_hip_under_screw_lines_up(parts):
-    """第三顆從翼板底面往上鎖：翼板有通孔、骨盆架內側的腳有熱熔螺母孔，兩邊都對得上，孔四周有肉。"""
+    """第三顆從翼板底面往上鎖：翼板有通孔、骨盆架立柱底面有熱熔螺母孔，兩邊都對得上，孔四周有肉。"""
     from tracks_cad.parts import hip_under_screw
 
     sd = parts["saddle_legless"].solid
@@ -276,18 +278,23 @@ def test_hip_under_screw_lines_up(parts):
         assert _empty(sd, ux - rc, ux + rc, y - rc, y + rc, zw0, zw1)
         for dx, dy in ((3.5, 0), (-3.5, 0), (0, 3.5), (0, -3.5)):
             assert _solid(sd, ux + dx - 0.3, ux + dx + 0.3, y + dy - 0.3, y + dy + 0.3, zw0, zw1)
-    # 骨盆架（左邊那件）：腳底面往上 INSERT_DEPTH 是熱熔螺母孔，孔四周 3.5 mm 是實心、孔頂上面還有肉
+    # 骨盆架（左邊那件）：立柱底面往上 INSERT_DEPTH 是熱熔螺母孔、再上去是讓位孔；
+    # 孔四周 3.5 mm 是實心（立柱厚 12，孔兩側各 4 mm 的肉），讓位孔頂上面還有實心的立柱
     zi0, zi1 = P.WING_Z1 + 0.5, P.WING_Z1 + P.INSERT_DEPTH - 0.5
     assert _empty(hip, ux - ri, ux + ri, uy - ri, uy + ri, zi0, zi1)
+    assert _empty(hip, ux - rc, ux + rc, uy - rc, uy + rc, zi1, P.WING_Z1 + P.HIP_UNDER_RELIEF_TOP - 0.5)
     for dx, dy in ((3.5, 0), (-3.5, 0), (0, 3.5), (0, -3.5)):
-        assert _solid(hip, ux + dx - 0.3, ux + dx + 0.3, uy + dy - 0.3, uy + dy + 0.3, zi0, zi1)
-    assert _solid(hip, ux - 0.5, ux + 0.5, uy - 0.5, uy + 0.5, P.WING_Z1 + P.INSERT_DEPTH + 0.2, P.WING_Z1 + P.HIP_FOOT_T - 0.2)
+        assert _solid(hip, ux + dx - 0.3, ux + dx + 0.3, uy + dy - 0.3, uy + dy + 0.3, zi0, P.WING_Z1 + P.HIP_UNDER_RELIEF_TOP)
+    assert _solid(hip, ux - 2, ux + 2, uy - 2, uy + 2, P.WING_Z1 + P.HIP_UNDER_RELIEF_TOP + 0.2, P.WING_Z1 + 60.0)
+    assert P.INSERT_D / 2 + 3.5 <= min(uy - P.HIP_POST_Y0, P.HIP_POST_Y1 - uy) + 0.01
 
 
 def test_hip_under_screw_length():
-    """M3 頭貼在翼板底面，吃進腳的熱熔螺母 ≥ 3 mm、不頂到孔底。"""
-    engage = P.HIP_UNDER_SCREW_L - (P.WING_Z1 - P.CHASSIS_Z1)
+    """M3 頭貼在翼板底面，吃進立柱的熱熔螺母 ≥ 3 mm、不頂到孔底；手邊只有 M3 × 20 也不頂底。"""
+    wing = P.WING_Z1 - P.CHASSIS_Z1
+    engage = P.HIP_UNDER_SCREW_L - wing
     assert 3.0 <= engage <= P.INSERT_DEPTH - 0.5, engage
+    assert 20.0 - wing <= P.HIP_UNDER_RELIEF_TOP - 0.5
 
 
 def test_hip_under_screw_reachable_from_below(placed):
@@ -307,11 +314,3 @@ def test_hip_under_screw_reachable_from_below(placed):
             for m in ms:
                 assert (m ^ column).volume() < 1e-6, (key, s, "column")
                 assert (m ^ sweep).volume() < 1e-6, (key, s, "sweep")
-
-
-def test_hip_inner_foot_clear_of_saddle_body(placed):
-    """內側的腳不碰支撐座本體（支撐座只有 |y| ≤ SADDLE_HALF_W 那段比翼板高）。"""
-    from tracks_cad.parts import hip_under_screw
-
-    _, uy = hip_under_screw()
-    assert uy - P.HIP_INNER_FOOT_LEN / 2 - P.SADDLE_HALF_W >= 5.0

@@ -400,8 +400,8 @@ def hip_foot_holes() -> list[tuple[float, float]]:
 
 
 def hip_under_screw() -> tuple[float, float]:
-    """第三顆螺絲（從翼板底面往上鎖進骨盆架內側的腳）的 (x, y)，左邊；右邊 y 取負。"""
-    return hip_xc(), P.HIP_POST_Y0 - P.HIP_INNER_FOOT_LEN / 2
+    """第三顆螺絲（從翼板底面往上，直接鎖進骨盆架立柱底面）的 (x, y)，左邊；右邊 y 取負。"""
+    return hip_xc(), (P.HIP_POST_Y0 + P.HIP_POST_Y1) / 2
 
 
 def hip_horn_holes() -> list[tuple[float, float]]:
@@ -431,8 +431,6 @@ def build_hip_bracket_left() -> Manifold:
     feet = [
         box(rx0 - P.HIP_FOOT_LEN, rx0 + 0.5, y0, y1, P.WING_Z1, P.WING_Z1 + P.HIP_FOOT_T),  # 伸進立柱 0.5，避免面貼面
         box(fx1 - 0.5, fx1 + P.HIP_FOOT_LEN, y0, y1, P.WING_Z1, P.WING_Z1 + P.HIP_FOOT_T),
-        # 內側的腳（第三顆螺絲，2026-12-12）：從立柱底部往內（鴨子那側）伸出
-        box(hip_xc() - P.HIP_INNER_FOOT_HALF_X, hip_xc() + P.HIP_INNER_FOOT_HALF_X, y0 - P.HIP_INNER_FOOT_LEN, y0 + 0.5, P.WING_Z1, P.WING_Z1 + P.HIP_FOOT_T),
     ]
     # 腳和立柱之間的斜撐（三角形，沿 y 擠出；稍微伸進腳和立柱裡，聯集才乾淨）
     zf, zg = P.WING_Z1 + P.HIP_FOOT_T, P.WING_Z1 + 30.0
@@ -456,9 +454,10 @@ def build_hip_bracket_left() -> Manifold:
         )
     for hx, hy in hip_foot_holes():
         cuts.append(cyl("z", (hx, hy, 0), P.M3_CLEAR / 2, P.WING_Z1 - 1, P.WING_Z1 + 40, 32))
-    # 第三顆螺絲：內側那隻腳底面的熱熔螺母孔（M3 從翼板底面往上鎖進來）
+    # 第三顆螺絲：立柱底面的熱熔螺母孔（M3 從翼板底面往上鎖進來）＋上面一段讓位孔
     ux, uy = hip_under_screw()
     cuts.append(cyl("z", (ux, uy, 0), P.INSERT_D / 2, P.WING_Z1 - 1, P.WING_Z1 + P.INSERT_DEPTH, 32))
+    cuts.append(cyl("z", (ux, uy, 0), P.M3_CLEAR / 2, P.WING_Z1, P.WING_Z1 + P.HIP_UNDER_RELIEF_TOP, 32))
     return subtract_all(m, cuts)
 
 
