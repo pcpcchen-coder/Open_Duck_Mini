@@ -160,7 +160,8 @@ def test_legless_cart_clears_duck(placed, legless):
             if key == "saddle_legless":
                 pts = pts[pts[:, 2] < saddle_top_z(legless=True) - 1.0]
             if key == "hip_bracket":
-                pts = pts[np.abs(pts[:, 1]) >= P.HIP_POST_Y0]
+                # 夾板（y < 60、z 140 以上）由「在上游範圍內」那個測試管；加寬的底座（y 54～60、z 66 以下）要算
+                pts = pts[(np.abs(pts[:, 1]) >= P.HIP_POST_Y0) | (pts[:, 2] < 100.0)]
             local = trimesh.Trimesh(vertices=near.reshape(-1, 3), faces=np.arange(len(near) * 3).reshape(-1, 3), process=False)
             _, d, _ = trimesh.proximity.closest_point(local, pts)
             worst[key] = min(worst.get(key, np.inf), d.min())
@@ -241,17 +242,62 @@ def _ybox(x0, x1, y0, y1, z0, z1):
 
 
 def test_hip_bracket_three_screws_on_post_line():
-    """使用者要求「骨盆架的腳 每邊改三顆螺絲」，又說第三顆「不能就鎖進板子嗎？？」：
-    第三顆直接鎖進立柱，三顆都在立柱中線（y 66）上，共線。第三顆在前後兩顆中間，彼此至少隔 25 mm。
-    共線的抗側翻力臂見 cad/README.md（手算）。"""
+    """使用者要求「骨盆架的腳 每邊改三顆螺絲」，又說第三顆「不能就鎖進板子嗎？？」，後來選「加寬 6 mm」：
+    底座（立柱底部＋前後兩隻腳）往內加寬到 y 54，三顆都在底座中線 y 63 上（共線），
+    第三顆在前後兩顆中間、彼此至少隔 25 mm，而且在立柱本體正下方（孔落在立柱 y 60～72 裡）。"""
     from tracks_cad.parts import hip_under_screw
 
     (xa, ya), (xb, yb) = hip_foot_holes()
     ux, uy = hip_under_screw()
-    assert ya == yb == uy == pytest.approx((P.HIP_POST_Y0 + P.HIP_POST_Y1) / 2)
+    assert ya == yb == uy == P.HIP_SCREW_Y == pytest.approx((P.HIP_BASE_Y0 + P.HIP_POST_Y1) / 2)
+    assert P.HIP_POST_Y0 - P.HIP_BASE_Y0 == pytest.approx(6.0)
     assert min(xa, xb) + 25.0 <= ux <= max(xa, xb) - 25.0
-    # 在立柱本體底下（不是另外伸出去的片）
     assert P.HIP_PLATE_REAR_X[0] + 5.0 <= ux <= P.HIP_PLATE_FRONT_X[1] - 5.0
+    assert P.HIP_POST_Y0 <= uy - P.INSERT_D / 2 and uy + P.INSERT_D / 2 <= P.HIP_POST_Y1
+
+
+def test_hip_base_widened_continuously():
+    """加寬的 6 mm 沿 x 整條連續（後腳尾到前腳尖），和立柱一體；立柱根部加厚到 HIP_ROOT_Z1，
+    上面是 45° 斜面接回立柱內側面（不是薄懸臂）。"""
+    hip = build_hip_bracket_left()
+    (xa, _), (xb, _) = hip_foot_holes()
+    x0 = P.HIP_PLATE_REAR_X[0] - P.HIP_FOOT_LEN + 0.5
+    x1 = P.HIP_PLATE_FRONT_X[1] + P.HIP_FOOT_LEN - 0.5
+    yb = P.HIP_BASE_Y0
+    # 底座 y 54～60、z 42～50：除了螺絲孔，整條是實心
+    for x in np.arange(x0, x1, 2.0):
+        if min(abs(x - xa), abs(x - xb)) < P.HIP_FOOT_CBORE_D / 2 + 0.5:
+            continue
+        assert _solid(hip, x - 0.4, x + 0.4, yb + 0.3, P.HIP_POST_Y0 - 0.3, P.WING_Z1 + 0.3, P.WING_Z1 + P.HIP_FOOT_T - 0.3), x
+    # 立柱根部加厚：在立柱 x 範圍內，y 54～60 一路實心到 HIP_ROOT_Z1，斜面頂接到立柱
+    rx0, fx1 = P.HIP_PLATE_REAR_X[0], P.HIP_PLATE_FRONT_X[1]
+    assert _solid(hip, rx0 + 0.5, fx1 - 0.5, yb + 0.3, P.HIP_POST_Y0 + 0.5, P.WING_Z1 + 0.3, P.HIP_ROOT_Z1 - 0.3)
+    zc = P.HIP_ROOT_Z1 + P.HIP_ROOT_CHAMFER / 2
+    assert _solid(hip, rx0 + 0.5, fx1 - 0.5, P.HIP_POST_Y0 - P.HIP_ROOT_CHAMFER / 2 + 1.0, P.HIP_POST_Y0 + 0.5, zc - 0.2, zc + 0.2)
+
+
+def test_foot_screw_heads_seat_on_feet(placed):
+    """前後兩隻腳的 M3 × 12：螺絲頭坐在腳頂面（z 50），頭的範圍往上沒有骨盆架、也沒有任何零件擋起子。
+    （2026-12-12 之前斜撐蓋住螺絲頭，頭坐不到腳頂面，M3 × 12 碰不到翼板的螺母。）"""
+    from manifold3d import Manifold
+
+    hip = build_hip_bracket_left()
+    top = P.WING_Z1 + P.HIP_FOOT_T
+    r = P.M3_HEAD_D / 2 - 0.25
+    for hx, hy in hip_foot_holes():
+        head = Manifold.cylinder(300.0, r, r, 32).translate([hx, hy, top + 0.05])
+        assert (hip ^ head).volume() < 1e-6, hx
+        assert _solid(hip, hx + P.M3_CLEAR / 2 + 0.3, hx + r, hy - 0.3, hy + 0.3, top - 1.0, top - 0.1)
+        for s in (1, -1):
+            col = Manifold.cylinder(250.0, r, r, 32).translate([hx, s * hy, top + 0.05])
+            for key, ms in placed.items():
+                for m in ms:
+                    assert (m ^ col).volume() < 1e-6, (key, hx, s)
+
+
+def test_hip_base_clear_of_saddle_body():
+    """加寬到 y 54 的底座離支撐座本體（|y| ≤ SADDLE_HALF_W，比翼板高的那段）至少 10 mm。"""
+    assert P.HIP_BASE_Y0 - P.SADDLE_HALF_W >= 10.0
 
 
 def _solid(m, x0, x1, y0, y1, z0, z1):
@@ -286,7 +332,9 @@ def test_hip_under_screw_lines_up(parts):
     for dx, dy in ((3.5, 0), (-3.5, 0), (0, 3.5), (0, -3.5)):
         assert _solid(hip, ux + dx - 0.3, ux + dx + 0.3, uy + dy - 0.3, uy + dy + 0.3, zi0, P.WING_Z1 + P.HIP_UNDER_RELIEF_TOP)
     assert _solid(hip, ux - 2, ux + 2, uy - 2, uy + 2, P.WING_Z1 + P.HIP_UNDER_RELIEF_TOP + 0.2, P.WING_Z1 + 60.0)
-    assert P.INSERT_D / 2 + 3.5 <= min(uy - P.HIP_POST_Y0, P.HIP_POST_Y1 - uy) + 0.01
+    # 孔四周的肉（含加寬的底座與根部加厚）≥ 3.5；讓位孔頂上面再 3.5 mm 都還在根部加厚段裡
+    assert P.INSERT_D / 2 + 3.5 <= min(uy - P.HIP_BASE_Y0, P.HIP_POST_Y1 - uy) + 0.01
+    assert P.WING_Z1 + P.HIP_UNDER_RELIEF_TOP + 3.5 <= P.HIP_ROOT_Z1
 
 
 def test_hip_under_screw_length():

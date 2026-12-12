@@ -152,8 +152,8 @@
         140.1,
         48.0
       ],
-      "solid_volume_cm3": 90.3,
-      "estimated_g_each": 47.0,
+      "solid_volume_cm3": 98.3,
+      "estimated_g_each": 50.0,
       "orientation": "立柱外側面（離鴨子遠的那面）朝下，夾板朝上；不用支撐。左右共用（右邊轉 180°）",
       "kit": "拆腿版"
     }
@@ -267,16 +267,16 @@
     "hip_foot_screws_left_mm": [
       [
         -48.35,
-        66.0
+        63.0
       ],
       [
         11.55,
-        66.0
+        63.0
       ]
     ],
     "hip_under_screw_left_mm": [
       -18.4,
-      66.0
+      63.0
     ],
     "removed": "上游 left/right_roll_to_pitch 以下：髖 pitch、膝、踝三顆舵機與腳（每邊）",
     "freed_servos": "6 顆（ID 12、13、14、22、23、24），其中 2 顆可以改成履帶驅動（ID 40、41）",
@@ -290,24 +290,24 @@
         0.1,
         262.7
       ],
-      "cart_g": 1032.0,
+      "cart_g": 1037.0,
       "cart_com_mm": [
-        -47.1,
+        -46.9,
         0.0,
-        52.4
+        52.7
       ],
       "assumptions": "鴨子＝實秤 2.715 kg 減掉模型裡拆掉的重量（假設腿的實際重量和模型一樣）；質心用模型（實秤比模型多的 0.65 kg 位置不明）"
     },
     "stability_estimate": {
-      "total_kg": 3.05,
+      "total_kg": 3.06,
       "com_mm": [
         -30.5,
         0.1,
-        191.7
+        191.5
       ],
       "tip_front_deg": 29.1,
-      "tip_rear_deg": 29.7,
-      "tip_side_deg_outer_edge": 38.4,
+      "tip_rear_deg": 29.8,
+      "tip_side_deg_outer_edge": 38.5,
       "tip_side_deg_track_center": 35.6,
       "decel_to_tip_forward_m_s2": 5.5,
       "accel_to_tip_backward_m_s2": 5.6
@@ -320,15 +320,15 @@
           0.1,
           262.7
         ],
-        "total_kg": 3.05,
+        "total_kg": 3.06,
         "com_mm": [
           -30.5,
           0.1,
-          191.7
+          191.5
         ],
         "tip_front_deg": 29.1,
-        "tip_rear_deg": 29.7,
-        "tip_side_deg_outer_edge": 38.4,
+        "tip_rear_deg": 29.8,
+        "tip_side_deg_outer_edge": 38.5,
         "tip_side_deg_track_center": 35.6,
         "decel_to_tip_forward_m_s2": 5.5,
         "accel_to_tip_backward_m_s2": 5.6
@@ -340,17 +340,17 @@
           0.1,
           262.7
         ],
-        "total_kg": 2.83,
+        "total_kg": 2.84,
         "com_mm": [
           -31.2,
           0.1,
-          186.1
+          186.0
         ],
-        "tip_front_deg": 29.9,
+        "tip_front_deg": 30.0,
         "tip_rear_deg": 30.3,
         "tip_side_deg_outer_edge": 39.3,
         "tip_side_deg_track_center": 36.4,
-        "decel_to_tip_forward_m_s2": 5.6,
+        "decel_to_tip_forward_m_s2": 5.7,
         "accel_to_tip_backward_m_s2": 5.7
       },
       "prev_scale": {
@@ -364,12 +364,12 @@
         "com_mm": [
           -31.0,
           0.1,
-          187.9
+          187.7
         ],
         "tip_front_deg": 29.7,
-        "tip_rear_deg": 30.1,
+        "tip_rear_deg": 30.2,
         "tip_side_deg_outer_edge": 39.0,
-        "tip_side_deg_track_center": 36.1,
+        "tip_side_deg_track_center": 36.2,
         "decel_to_tip_forward_m_s2": 5.6,
         "accel_to_tip_backward_m_s2": 5.7
       },
@@ -380,18 +380,18 @@
           0.1,
           270.8
         ],
-        "total_kg": 3.05,
+        "total_kg": 3.06,
         "com_mm": [
           -28.6,
           0.1,
-          197.0
+          196.9
         ],
         "tip_front_deg": 28.0,
         "tip_rear_deg": 29.5,
         "tip_side_deg_outer_edge": 37.7,
-        "tip_side_deg_track_center": 34.8,
+        "tip_side_deg_track_center": 34.9,
         "decel_to_tip_forward_m_s2": 5.2,
-        "accel_to_tip_backward_m_s2": 5.5
+        "accel_to_tip_backward_m_s2": 5.6
       },
       "head_com_mm_on_cart": [
         15.4,

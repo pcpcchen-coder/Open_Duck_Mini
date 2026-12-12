@@ -18,7 +18,7 @@ from typing import Callable
 from manifold3d import CrossSection, Manifold
 
 from . import params as P
-from .geom import box, cyl, extrude_xz, rotate_about, subtract_all, union_all
+from .geom import box, cyl, extrude_xz, extrude_yz, rotate_about, subtract_all, union_all
 
 SEG = 96
 
@@ -395,13 +395,12 @@ def hip_axis_z() -> float:
 def hip_foot_holes() -> list[tuple[float, float]]:
     """骨盆架腳上的 M3 孔（左邊；右邊 y 取負）。"""
     half = (P.HIP_PLATE_FRONT_X[1] - P.HIP_PLATE_REAR_X[0]) / 2 + P.HIP_FOOT_LEN / 2
-    y = (P.HIP_POST_Y0 + P.HIP_POST_Y1) / 2
-    return [(hip_xc() - half, y), (hip_xc() + half, y)]
+    return [(hip_xc() - half, P.HIP_SCREW_Y), (hip_xc() + half, P.HIP_SCREW_Y)]
 
 
 def hip_under_screw() -> tuple[float, float]:
     """第三顆螺絲（從翼板底面往上，直接鎖進骨盆架立柱底面）的 (x, y)，左邊；右邊 y 取負。"""
-    return hip_xc(), (P.HIP_POST_Y0 + P.HIP_POST_Y1) / 2
+    return hip_xc(), P.HIP_SCREW_Y
 
 
 def hip_horn_holes() -> list[tuple[float, float]]:
@@ -428,15 +427,19 @@ def build_hip_bracket_left() -> Manifold:
         for a, b in ((fx0, fx1), (rx0, rx1))
     ]
     post = box(rx0, fx1, y0, y1, P.WING_Z1, zc + h)
+    yb = P.HIP_BASE_Y0  # 底座往內加寬到這裡（立柱底部＋前後兩隻腳＋斜撐，整條連續）
     feet = [
-        box(rx0 - P.HIP_FOOT_LEN, rx0 + 0.5, y0, y1, P.WING_Z1, P.WING_Z1 + P.HIP_FOOT_T),  # 伸進立柱 0.5，避免面貼面
-        box(fx1 - 0.5, fx1 + P.HIP_FOOT_LEN, y0, y1, P.WING_Z1, P.WING_Z1 + P.HIP_FOOT_T),
+        box(rx0 - P.HIP_FOOT_LEN, rx0 + 0.5, yb, y1, P.WING_Z1, P.WING_Z1 + P.HIP_FOOT_T),  # 伸進立柱 0.5，避免面貼面
+        box(fx1 - 0.5, fx1 + P.HIP_FOOT_LEN, yb, y1, P.WING_Z1, P.WING_Z1 + P.HIP_FOOT_T),
+        # 立柱根部加厚（y 54～60，z 42～60），上面 45° 斜面接回立柱內側面
+        box(rx0, fx1, yb, y0 + 0.5, P.WING_Z1, P.HIP_ROOT_Z1),
+        extrude_yz([(yb, P.HIP_ROOT_Z1 - 0.5), (y0 + 0.5, P.HIP_ROOT_Z1 - 0.5), (y0 + 0.5, P.HIP_ROOT_Z1 + P.HIP_ROOT_CHAMFER + 0.5)], rx0, fx1),
     ]
     # 腳和立柱之間的斜撐（三角形，沿 y 擠出；稍微伸進腳和立柱裡，聯集才乾淨）
     zf, zg = P.WING_Z1 + P.HIP_FOOT_T, P.WING_Z1 + 30.0
     gussets = [
-        extrude_xz([(rx0 - P.HIP_FOOT_LEN + 3, zf - 0.5), (rx0 + 0.5, zf - 0.5), (rx0 + 0.5, zg)], y0, y1),
-        extrude_xz([(fx1 + P.HIP_FOOT_LEN - 3, zf - 0.5), (fx1 - 0.5, zf - 0.5), (fx1 - 0.5, zg)], y0, y1),
+        extrude_xz([(rx0 - P.HIP_FOOT_LEN + 3, zf - 0.5), (rx0 + 0.5, zf - 0.5), (rx0 + 0.5, zg)], yb, y1),
+        extrude_xz([(fx1 + P.HIP_FOOT_LEN - 3, zf - 0.5), (fx1 - 0.5, zf - 0.5), (fx1 - 0.5, zg)], yb, y1),
     ]
     m = union_all([*plates, post, *feet, *gussets])
     cuts = []
@@ -454,6 +457,8 @@ def build_hip_bracket_left() -> Manifold:
         )
     for hx, hy in hip_foot_holes():
         cuts.append(cyl("z", (hx, hy, 0), P.M3_CLEAR / 2, P.WING_Z1 - 1, P.WING_Z1 + 40, 32))
+        # 螺絲頭沉頭槽：從腳頂面往上穿過斜撐，螺絲頭才坐得到腳頂面、起子從正上方伸得進來
+        cuts.append(cyl("z", (hx, hy, 0), P.HIP_FOOT_CBORE_D / 2, P.WING_Z1 + P.HIP_FOOT_T, zg + 1, 32))
     # 第三顆螺絲：立柱底面的熱熔螺母孔（M3 從翼板底面往上鎖進來）＋上面一段讓位孔
     ux, uy = hip_under_screw()
     cuts.append(cyl("z", (ux, uy, 0), P.INSERT_D / 2, P.WING_Z1 - 1, P.WING_Z1 + P.INSERT_DEPTH, 32))
