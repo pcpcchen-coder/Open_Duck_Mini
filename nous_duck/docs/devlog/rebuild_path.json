@@ -386,7 +386,9 @@
       "goal": "2026-12-11 起移動以拆腿版履帶為主（ADR-0026）：拆掉髖 pitch 以下的腿，骨盆架鎖住髖 roll，STS3215 改輪模式驅動履帶。鴨掌是雙足的備案。",
       "steps": [
         "讀 ADR-0026 與履帶評估，了解為什麼改成履帶、拆腿版長怎樣。",
+        "先印支撐座，貼到肚子上試配看縫；縮窄後的外寬是 269 mm（中縮）。",
         "照列印包印零件，照拆腿與組裝文件拆腿、裝車。",
+        "供電照接線 v2 改成 Pi 獨立電池；輪模式在 Pi 斷電時會照最後速度一直轉，背上的舵機電源開關要按得到。",
         "照台架測試文件核對輪模式的單位、方向、左右正負號，再用 duckd 的本機指令開履帶；人要在旁邊、手邊能切舵機電源。",
         "看拆腿版導航與回充模擬，了解和雙足比起來哪些結論變了。"
       ],
@@ -401,6 +403,14 @@
         "nous_duck/robot/duckd/README.md",
         "nous_duck/docs/validation/tracks-feasibility-2026-12-07.md",
         "nous_duck/docs/validation/tracks-nav-sim-2026-12-11.md",
+        "nous_duck/hardware/tracks/narrow-options.md",
+        "nous_duck/hardware/tracks/options-2026-12-11.md",
+        "nous_duck/docs/validation/tracks-options-2026-12-11.md",
+        "nous_duck/docs/validation/tracks-belly-strong-2026-12-12.md",
+        "nous_duck/docs/validation/console-tracks-2026-12-11.md",
+        "nous_duck/docs/validation/tracks-chassis-profile-sim-2026-12-12.md",
+        "nous_duck/hardware/wiring/pi-separate-power-v2.md",
+        "nous_duck/docs/validation/pi-separate-power-2026-12-12.md",
         "nous_duck/hardware/duck_feet/README.md",
         "nous_duck/docs/validation/foot-web-sim-2026-12-10.md"
       ],
@@ -412,7 +422,9 @@
         "nous_duck/docs/adr/ADR-0026",
         "nous_duck/hardware/duck_feet/",
         "nous_duck/docs/validation/foot-web-sim",
-        "nous_duck/docs/validation/tracks-"
+        "nous_duck/docs/validation/tracks-",
+        "nous_duck/hardware/wiring/pi-separate-power",
+        "nous_duck/docs/validation/pi-separate-power"
       ],
       "check": "以驗證紀錄為準：目前只有幾何測試、單元測試與模擬，履帶車還沒有實機紀錄。"
     }
