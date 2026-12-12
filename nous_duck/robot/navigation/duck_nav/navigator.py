@@ -9,8 +9,9 @@
 同時只有一個任務。任務的進度、完成、失敗以 duck-link v0 的 `event` 訊息形狀放在 `NavOutput.events`。
 失敗原因是固定代碼：`door_closed`、`lost`、`blocked`、`forbidden`、`timeout`、`fell`、`cancelled`、`dock_failed`。
 
-速度指令只用步態反應表裡可靠的組合（`gait.py`）：前進固定 0.15、後退固定 −0.15、原地轉 ±1.0 或 ±0.6，
-轉向連續可調；**不用側移**。走路時頭回正，停下才轉頭掃描（模擬量測：走路時轉頭會讓步態停住）。
+速度指令只用步態反應表裡可靠的組合（`gait.py`）：前進、後退各用一個固定值，原地轉用兩種大小，轉向連續可調；**不用側移**。
+數值看底盤設定檔（`chassis.py`）：雙足是前進 0.15、後退 −0.15、原地轉 ±1.0 或 ±0.6（也是不給設定檔時的預設）；
+履帶的由 `data/chassis/tracks_legless.json` 決定。走路時頭回正，停下才轉頭掃描（雙足模擬量測：走路時轉頭會讓步態停住）。
 """
 
 from __future__ import annotations
@@ -75,6 +76,8 @@ class NavConfig:
     dock_align_tol_m: float = 0.02
     dock_overrun_m: float = 0.05
     dock_back_heading: float = 0.07
+    #: 原地轉 180° 之後、開始倒退之前的偏航容許量（rad）；超過就再轉一次（最多 4 次）。雙足沿用原本寫死的 0.09。
+    dock_turn_yaw_tol: float = 0.09
     #: 放掉轉身指令後還會多轉多久（s × 目前角速度）。模擬裡步態停得很快。
     dock_turn_coast_s: float = 0.10
     #: 回充的橫向校正量（m，充電座座標的 +y）：加在轉身前的對位線上，用來補掉步態反應表沒涵蓋的系統偏差。
@@ -449,7 +452,7 @@ class Navigator:
             if self.t - self._phase_t0 > 1.0:
                 e = wrap(self.map.dock.pose.yaw - self.loc.pose.yaw)
                 self._turn_fixes = getattr(self, "_turn_fixes", 0)
-                if abs(e) > 0.09 and self._turn_fixes < 4:
+                if abs(e) > self.cfg.dock_turn_yaw_tol and self._turn_fixes < 4:
                     self._turn_fixes += 1
                     self._set_phase("dock_turn")
                 else:

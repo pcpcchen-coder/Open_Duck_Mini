@@ -227,10 +227,10 @@ EXTRA = {
 
 
 def run_trip(args) -> dict:
-    label, yaw_eff, seed, place = args
-    variant, opts = label.split("+")[0], EXTRA.get(label, {})
+    label, yaw_eff, seed, place, *rest = args
+    variant, opts = label.split("+")[0], (rest[0] if rest else EXTRA.get(label, {}))
     slip = SlipConfig(yaw_eff=yaw_eff, **({"gyro_bias": opts["gyro_bias"]} if "gyro_bias" in opts else {}))
-    loop = make_track_loop(variant, seed=seed, slip=slip, nav_yaw_eff=(yaw_eff if opts.get("nav_cal") else 1.0))
+    loop = make_track_loop(variant, seed=seed, slip=slip, nav_yaw_eff=(yaw_eff if opts.get("nav_cal") else 1.0), dock_arms=opts.get("dock_arms", True), nav_overrides=opts.get("nav_overrides"), use_gyro=opts.get("use_gyro", True))
     b = loop.body
     res = {"variant": label, "yaw_eff": yaw_eff, "seed": seed, "place": place}
     loop.nav.go_to(place)

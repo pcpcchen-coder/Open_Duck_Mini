@@ -41,7 +41,7 @@ R-001（2026-11-12）後新增：
 | [`walk_sim/straight_check.py`](walk_sim/straight_check.py) | 實機 50 Hz IMU 紀錄還原成前後傾、左右傾、偏航；模擬直走的前傾對舵機強度、停穩過程（[驗證紀錄](../docs/validation/straight-fall-2026-12-05.md)，約 30 秒） | 可用（模擬值；舵機偏弱用 kp 倍率代表） |
 | [`walk_sim/foot_compare.py`](walk_sim/foot_compare.py) | 腳掌加大（鴨掌、整片平底、放大 1.3 倍、只做外觀的蹼，以及 [`hardware/duck_feet`](../hardware/duck_feet/README.md) 的實際零件）對上游步態策略的影響：站立支撐面、走路速度、起步門檻、被推多大會倒、隨機指令跌倒率、踝力矩、擴充板碰地與踢到地（[驗證紀錄](../docs/validation/foot-web-sim-2026-12-10.md)，12 核約 4 分鐘） | 可用（模擬值；策略沒有重新訓練，擴充板重量是估計） |
 | [`nav_sim/`](nav_sim/) | 把導航核心 [`robot/navigation/duck_nav`](../robot/navigation/README.md) 接上全身走路模擬：依地圖蓋牆、家具、充電座與貼了 tag36h11 貼圖的標籤；標籤觀測、障礙點、充電訊號是 **mock** | 可用；充電座的 V 形導引與電氣行為**沒有模擬** |
-| [`tracks_sim/`](tracks_sim/) | **拆腿版履帶的導航與回充**：差速履帶的平面運動模型（參數從 [`hardware/tracks/stl/parts.json`](../hardware/tracks/stl/parts.json) 與 [`robot/tracks/duck_tracks`](../robot/tracks/README.md) 讀，斜坡與速度上限直接用 `duck_tracks.drive`），接上導航核心；滑移轉向的轉角效率當未知數掃描；回充時檢查車身外形和充電座扶手（[驗證紀錄](../docs/validation/tracks-nav-sim-2026-12-11.md)，12 核約 2 分鐘；不需要 MuJoCo） | 可用（模擬值；滑移是假設、耗電是估計；**履帶沒有上實機**） |
+| [`tracks_sim/`](tracks_sim/) | **拆腿版履帶的導航與回充**：差速履帶的平面運動模型（參數從 [`hardware/tracks/stl/parts.json`](../hardware/tracks/stl/parts.json) 與 [`robot/tracks/duck_tracks`](../robot/tracks/README.md) 讀，斜坡與速度上限直接用 `duck_tracks.drive`），接上導航核心；滑移轉向的轉角效率當未知數掃描；回充時檢查車身外形和充電座扶手（[驗證紀錄](../docs/validation/tracks-nav-sim-2026-12-11.md)，12 核約 2 分鐘；不需要 MuJoCo）。也負責產生導航的履帶底盤設定檔（`profile.py`），並用它跑有／沒有充電座扶手的來回任務（[驗證紀錄](../docs/validation/tracks-chassis-profile-sim-2026-12-12.md)） | 可用（模擬值；滑移是假設、耗電是估計；**履帶沒有上實機**） |
 | [`nav_sim/tagcheck.py`](nav_sim/tagcheck.py) | 頭上相機算圖＋OpenCV 的 tag36h11 偵測器，對照 mock 的標籤觀測 | 可用；算圖沒有畸變、模糊、雜訊 |
 
 ```bash
@@ -64,6 +64,8 @@ uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requi
 .venv/bin/python -m nav_sim.demo --trips 10 --seed 100 --out nav_demo_out --topview
 .venv/bin/python -m nav_sim.tagcheck
 .venv/bin/python -m tracks_sim.study --out ../docs/validation/data/tracks-nav-sim-2026-12-11.json   # 履帶導航，12 核約 2 分鐘
+.venv/bin/python -m tracks_sim.profile        # 重新產生導航的履帶底盤設定檔（硬體參數改了就跑）
+.venv/bin/python -m tracks_sim.chassis_study --out ../docs/validation/data/tracks-chassis-profile-sim-2026-12-12.json   # 設定檔的來回任務，有／沒有扶手
 ```
 
 無頭執行；截圖、GIF 與 `tagcheck` 需要離螢幕 OpenGL（macOS 直接可用，Linux 設 `MUJOCO_GL=egl`）。

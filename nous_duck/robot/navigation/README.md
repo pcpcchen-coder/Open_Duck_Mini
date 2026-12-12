@@ -48,7 +48,28 @@ out = nav.step(frame)                    # 每個控制週期（20 ms）呼叫�
 
 給 duckd（A 線）的接法：把導航當成仲裁器的一個指令來源。每圈組一個 `SensorFrame` → `step()` → 把 `NavOutput` 的速度與頭部目標交給仲裁器夾限 → 把事件送上 duck-link。手把接管、緊急停止、租約失效時，仲裁器不採用導航的輸出即可；導航會從 `applied_cmd` 知道指令沒有被執行。
 
+### 底盤設定檔（2026-12-12）
+
+同一套導航可以接雙足或履帶，差在「指令 → 機身速度」表、指令常數與幾個設定值，寫在 `duck_nav/data/chassis/<name>.json`（[`duck_nav/chassis.py`](duck_nav/chassis.py)）：
+
+```python
+from duck_nav.chassis import load_chassis, make_navigator
+
+nav = make_navigator(load_map(path), "tracks_legless", mock=True)
+# 等於 Navigator(map, config=prof.nav_config(), gait=prof.gait(), mock=True)，prof = load_chassis("tracks_legless")
+```
+
+| 設定檔 | 內容 | 狀態 |
+|---|---|---|
+| `biped` | 雙足。**和不給設定檔完全一樣**（`NavConfig()`＋`gait_response.sim.json`），測試會檢查 | 雙足線暫停（2026-12-11），數值不動 |
+| `tracks_legless` | 拆腿版履帶（ADR-0026）：前進 0.1195、後退 −0.06、原地轉 0.784／0.392 rad/s；規劃半徑 0.23 m、停止區半寬 0.18 m；回充校正量 0、對位容許量 6 mm、倒退時 0.25 m 內只維持航向。由 `sim/tracks_sim/profile.py` 從 parts.json 與 `duck_tracks` **產生**，不要手改 | **模擬值**；`yaw_eff` 沒量、duckd 還沒送陀螺儀，所以里程的轉角不可靠（寫在檔案的 `assumptions`） |
+
+不給設定檔時行為和以前一樣（雙足）。之後由 duckd 回報的機體類型選設定檔；duck-link 現在沒有這個欄位，現在由呼叫端指定。
+模擬結果：[`docs/validation/tracks-chassis-profile-sim-2026-12-12.md`](../../docs/validation/tracks-chassis-profile-sim-2026-12-12.md)。
+
 ### 給走路指令來源的介面（2026-12-04 整理給 A 線）
+
+以下是**雙足**設定檔的數字；履帶的指令值看上面的設定檔。
 
 A 線要把走路指令來源做成可換的（操作頁「按住才走」、duck-link `walk`、導航），全部經過同一個安全仲裁器。導航這個來源的輸出規格：
 
@@ -101,10 +122,13 @@ A 線要把走路指令來源做成可換的（操作頁「按住才走」、duc
 | [`duck_nav/gait.py`](duck_nav/gait.py) | 步態反應表（指令 → 實際機身速度）與導航可用的指令集合 |
 | [`duck_nav/data/gait_response.sim.json`](duck_nav/data/gait_response.sim.json) | **模擬量測**的步態反應表 |
 | [`duck_nav/data/dock_trim.sim.json`](duck_nav/data/dock_trim.sim.json) | **模擬量測**的回充橫向校正量 |
+| [`duck_nav/chassis.py`](duck_nav/chassis.py) | 底盤設定檔的載入（`load_chassis`、`make_navigator`） |
+| [`duck_nav/data/chassis/`](duck_nav/data/chassis/) | 底盤設定檔：`biped.json`（現況）、`tracks_legless.json`（**模擬值，產生的**） |
+| [`duck_nav/data/gait_response.tracks_legless.sim.json`](duck_nav/data/gait_response.tracks_legless.sim.json) | 履帶的「指令 → 機身速度」表（**運動學＋假設的 yaw_eff = 1.0**，產生的） |
 | [`duck_nav/mock_sensors.py`](duck_nav/mock_sensors.py) | **mock**：幾何合成的標籤觀測與障礙點、幾何判定的充電訊號 |
 | [`duck_nav/testing.py`](duck_nav/testing.py) | **mock**：運動學假鴨與共用的閉迴路（測試用，不是物理模擬） |
 | [`maps/synthetic_home.duckmap.json`](maps/synthetic_home.duckmap.json) | **合成的家**（fixture）。由 `maps/make_synthetic_home.py` 產生，不是任何真實住家 |
-| `tests/` | 66 項（其中 1 項標 `slow`） |
+| `tests/` | 73 項（其中 1 項標 `slow`） |
 
 真的家的地圖含格局資料，**不進 repo**，只存在 Nous 與鴨子本機（`CLAUDE.md` 隱私規則）。
 
