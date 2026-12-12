@@ -201,13 +201,15 @@ def dock_arm_tolerance() -> dict:
 
 
 BASE_TO_CONTACT = 0.162
+#: 「扶手每邊間隙如果是多少」的假設推算值（mm）。10.3 是車寬 309 mm 時的現況（2026-12-11、12-12 的紀錄用這組）；
+#: 2026-12-12 縮窄成 269 mm 後現況是 parts.json 的 dock.side_gap_to_arms_mm（30.3 mm），落在 20～34 之間。
 GAP_WHATIF_MM = (10.3, 15.0, 20.0, 34.0)
 
 
 def arm_clear(lat_mm: float, yaw_deg: float, side_gap_mm: float) -> bool:
     """以「車尾進扶手時」的橫向、偏航偏差直接倒到底（航向不變）時，扶手每邊間隙若是 `side_gap_mm` 會不會碰到。
 
-    用來回答「扶手加寬（或做導角）到多少才夠」；現況是 10.3 mm。只有幾何。
+    用來回答「扶手加寬（或做導角）到多少才夠」；現況看 parts.json 的 dock.side_gap_to_arms_mm（縮窄前 10.3 mm、2026-12-12 縮窄後 30.3 mm）。只有幾何。
     """
     p = load_params()
     e = math.radians(yaw_deg)

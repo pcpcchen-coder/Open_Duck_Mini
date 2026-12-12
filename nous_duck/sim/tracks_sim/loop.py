@@ -36,7 +36,7 @@ from .params import NOUS, load_params
 
 SYNTHETIC_HOME = NOUS / "robot/navigation/maps/synthetic_home.duckmap.json"
 DOCK_TRIM_SIM = NOUS / "robot/navigation/duck_nav/data/dock_trim.sim.json"
-#: `tracks_dock` 額外收緊的回充參數（扶手每邊只剩 10.3 mm，雙足的容許量太鬆）。轉身後的偏航容許量 0.09 rad 寫死在
+#: `tracks_dock` 額外收緊的回充參數（當初車寬 309 mm、扶手每邊只剩 10.3 mm，雙足的容許量太鬆；2026-12-12 縮窄後每邊約 30 mm）。轉身後的偏航容許量 0.09 rad 寫死在
 #: navigator.py 的 dock_settle2，不能從設定改，這裡沒有動它。
 TRACKS_DOCK_OVERRIDES = {"dock_align_tol_m": 0.006, "dock_max_align_retries": 8, "dock_back_hold_m": 0.25, "dock_back_heading": 0.04}
 VARIANTS = ("biped_nav", "tracks_table", "tracks_footprint", "tracks_dock")
