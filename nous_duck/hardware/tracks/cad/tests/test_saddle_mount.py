@@ -125,3 +125,101 @@ def test_front_beam_clears_idler_bolt_head():
     """導輪的 M4 螺栓頭在導輪板內側，跟著長槽前後移；前梁要讓開（M4 六角頭對角約 8.1 mm）。"""
     head_r = 8.1 / 2
     assert P.FRONT_BEAM_X1 <= P.X_IDLER - P.IDLER_ADJUST - head_r - 3.0
+
+
+# ---------------------------------------------------------------- 舵機座上下夾住後梁（2026-12-12）
+from tracks_cad.geom import box as _box  # noqa: E402
+from tracks_cad.parts import beam_end_y, clamp_x, ledge_inserts, pod_box, pod_xc  # noqa: E402
+
+
+def _contact_area(upper, lower, z):
+    return (upper.slice(z + 0.05) ^ lower.slice(z - 0.05)).area()
+
+
+def test_rear_beam_clamped_top_and_bottom(parts):
+    """後梁兩端：下面壓在舵機座擱板上、上面被舵機蓋的夾塊壓住，兩面都有接觸面積。"""
+    ch = parts["chassis"].solid
+    pod = parts["servo_pod_left"].solid
+    cap = parts["servo_cap"].solid  # 車座標（左邊）
+    # 只看左邊的後梁端
+    left = _box(-200, 0, 40, 200, -50, 100)
+    bottom = _contact_area(ch ^ left, pod, P.CHASSIS_Z0)
+    top = _contact_area(cap, ch ^ left, P.CHASSIS_Z1)
+    print({"bottom_mm2": round(bottom), "top_mm2": round(top)})
+    # 每邊約 29 × 15.5 mm，扣掉螺絲孔、接頭槽、出線缺口；目前下 330、上 260 mm²
+    assert bottom >= 200 and top >= 200
+
+
+def test_clamp_fits_beam_with_zero_gap():
+    """夾塊底面＝後梁頂面、擱板頂面＝後梁底面：上下夾住，沒有間隙也不重疊。"""
+    assert P.LEDGE_TOP_Z == P.CHASSIS_Z0
+    x0, x1 = clamp_x()
+    assert P.REAR_BEAM_X0 <= x0 < x1 <= P.REAR_BEAM_X1
+    assert beam_end_y() < pod_box()[2]  # 夾塊和後梁端都不碰舵機座內側牆
+
+
+def test_clamp_screws_line_up_and_reach_insert(parts):
+    ch, pod, cap = parts["chassis"].solid, parts["servo_pod_left"].solid, parts["servo_cap"].solid
+    head_z = P.CHASSIS_Z1 + P.CLAMP_UNDER_HEAD
+    tip_z = head_z - P.CLAMP_SCREW_L
+    for x, y in ledge_inserts():
+        # 蓋子：通孔＋沉頭（從上面放得進螺絲頭）
+        assert _is_hole(cap, x, y, P.CHASSIS_Z1 + 1.0, P.M3_CLEAR / 2 - 0.1)
+        assert _is_hole(cap, x, y, head_z + 1.0, P.M3_HEAD_D / 2 - 0.1)
+        assert _has_ring(cap, x, y, P.CHASSIS_Z1 + 1.0, P.M3_HEAD_D / 2 + 0.3, P.M3_HEAD_D / 2 + 1.0)
+        # 後梁：通孔
+        assert _is_hole(ch, x, y, (P.CHASSIS_Z0 + P.CHASSIS_Z1) / 2, P.M3_CLEAR / 2 - 0.1)
+        # 擱板：熱熔螺母孔，螺絲尖端落在孔裡（吃進 ≥ 3 mm、不頂到底）
+        assert _is_hole(pod, x, y, P.LEDGE_TOP_Z - 1.0, P.INSERT_D / 2 - 0.1)
+        assert P.LEDGE_TOP_Z - P.INSERT_DEPTH < tip_z <= P.LEDGE_TOP_Z - 3.0
+
+
+def test_cap_still_left_right_common(parts):
+    """蓋子對舵機座 x 中心對稱：右邊用同一件轉 180°（＝鏡像 y），不用另外印一件。"""
+    cap = parts["servo_cap"].solid
+    flipped = cap.mirror([1, 0, 0]).translate([2 * pod_xc(), 0, 0])
+    assert (cap ^ flipped).volume() == pytest.approx(cap.volume(), rel=1e-4)
+
+
+def test_ribs_present_and_idler_bolt_path_clear(parts):
+    ch = parts["chassis"].solid
+    # 前後梁頂面上方有肋
+    for x in (P.REAR_RIB_X, P.FRONT_RIB_X):
+        assert (ch ^ _box(x - 1, x + 1, -20, 20, P.CHASSIS_Z1 + 1, P.CHASSIS_Z1 + P.RIB_H - 1)).volume() > 0
+    # 導輪板兩端有三角撐（板內側 1～2 mm、z 32～34 這一小塊在兩個三角撐裡都是實心）
+    for s in (1, -1):
+        for xa, xb in ((P.FRONT_BEAM_X0 + 1, P.FRONT_BEAM_X1 - 1), P.IDLER_FRONT_GUSSET_X):
+            ya, yb = sorted((s * (P.IDLER_PLATE_Y0 - 2), s * (P.IDLER_PLATE_Y0 - 1)))
+            probe = _box(xa, xb, ya, yb, 32, 34)
+            assert (ch ^ probe).volume() == pytest.approx(probe.volume(), rel=1e-6)
+    # 導輪螺栓頭跟著長槽移動的範圍（M4 頭約 Ø8.1、高 4）和六角扳手從內側沿 y 伸進來的路徑都是空的
+    x_lo = P.X_IDLER - P.IDLER_ADJUST - 4.1
+    x_hi = P.X_IDLER + P.IDLER_ADJUST + 4.1
+    for s in (1, -1):
+        keep = _box(x_lo, x_hi, s * (P.IDLER_PLATE_Y0 - 4.5), s * P.IDLER_PLATE_Y0, P.WHEEL_Z - 4.1, P.WHEEL_Z + 4.1)
+        assert (ch ^ keep).volume() < 1e-6
+    reach = _box(P.X_IDLER - P.IDLER_ADJUST, P.X_IDLER + P.IDLER_ADJUST, -P.IDLER_PLATE_Y0 + 0.1, P.IDLER_PLATE_Y0 - 0.1, P.WHEEL_Z - 2, P.WHEEL_Z + 2)
+    assert (ch ^ reach).volume() < 1e-6
+
+
+# ---------------------------------------------------------------- 螺絲長度（2026-12-12 核對）
+def _check_tip(name, head_z, length, part_top_z, hole_depth, down=True):
+    """螺絲頭坐在 head_z、長 length；尖端要吃進熱熔螺母 ≥ 3 mm，而且離孔底 ≥ 0.5 mm。"""
+    tip = head_z - length if down else head_z + length
+    engage = (part_top_z - tip) if down else (tip - part_top_z)
+    assert engage >= 3.0, f"{name}：只吃進 {engage:.1f} mm"
+    assert engage <= hole_depth - 0.5, f"{name}：尖端頂到孔底（吃進 {engage:.1f}、孔深 {hole_depth}）"
+
+
+def test_screw_lengths_fit_insert_holes():
+    from tracks_cad.parts import pod_box
+
+    z1 = pod_box()[5]
+    # 支撐座：從底盤底面往上鎖，頭坐在沉頭底（z0 + 3）
+    _check_tip("支撐座", P.CHASSIS_Z0 + 3.0, P.SADDLE_SCREW_L, P.CHASSIS_Z1, P.SADDLE_INSERT_HOLE_DEPTH, down=False)
+    # 後梁夾緊：從蓋子夾塊的沉頭往下鎖進擱板
+    _check_tip("後梁夾緊", P.CHASSIS_Z1 + P.CLAMP_UNDER_HEAD, P.CLAMP_SCREW_L, P.LEDGE_TOP_Z, P.INSERT_DEPTH)
+    # 舵機蓋：頭在蓋板頂，鎖進舵機座頂的螺絲柱
+    _check_tip("舵機蓋", z1 + P.CAP_T, P.CAP_SCREW_L, z1, P.INSERT_DEPTH)
+    # 骨盆架的腳：頭在腳頂，鎖進翼板
+    _check_tip("骨盆架腳", P.WING_Z1 + P.HIP_FOOT_T, P.HIP_FOOT_SCREW_L, P.WING_Z1, P.INSERT_DEPTH)

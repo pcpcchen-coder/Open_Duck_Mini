@@ -140,6 +140,43 @@ def draw_frame(path: Path) -> None:
     plt.close(fig)
 
 
+#: 切面圖：在固定的 x 切開，看舵機座、後梁、蓋子怎麼疊（y–z 平面，從後面往前看）。
+DETAIL_CUTS = (
+    ("後梁夾口（x −137.5，螺絲所在）", -137.5, (-130, 130), (0, 50)),
+    ("後梁中間（x −127，肋和出線缺口）", -127.0, (-130, 130), (0, 50)),
+    ("前梁與導輪板根部（x 45）", 45.0, (-130, 130), (10, 50)),
+    ("導輪板前端（x 88）", 88.0, (-130, 130), (10, 50)),
+)
+DETAIL_PARTS = ("chassis", "servo_pod_left", "servo_pod_right", "servo_cap", "saddle_legless")
+
+
+def draw_frame_detail(path: Path) -> None:
+    plt.rcParams["font.family"] = ["Heiti TC", "Noto Sans CJK TC", "sans-serif"]
+    solids = assembly_solids(kit="legless")
+    fig, axes = plt.subplots(len(DETAIL_CUTS), 1, figsize=(12, 4.2 * len(DETAIL_CUTS)))
+    for ax, (title, x, ylim, zlim) in zip(axes, DETAIL_CUTS):
+        for key in DETAIL_PARTS:
+            for m in solids.get(key, []):
+                # 繞 y 轉 90°：車的 x 變成 −z，在 z = −x 的平面切；切出來的 (u, v) = (z, y)
+                from manifold3d import CrossSection
+
+                cs = m.rotate([0, 90, 0]).slice(-x)
+                # (z, y) 換成 (y, z)；換軸會讓環的方向顛倒，所以點的順序也倒過來
+                polys = [np.asarray(p)[::-1, ::-1] for p in cs.to_polygons()]
+                if polys:
+                    _fill(ax, CrossSection(polys), COLORS[key], 0.85)
+        ax.set_title(f"切面：{title}（從後面往前看，左邊是車的 +y）")
+        ax.set_xlim(ylim[1], ylim[0])
+        ax.set_ylim(*zlim)
+        ax.set_aspect("equal")
+        ax.grid(True, lw=0.3)
+        ax.set_xlabel("y (mm)")
+        ax.set_ylabel("z (mm，離地)")
+    fig.tight_layout()
+    fig.savefig(path, dpi=80)
+    plt.close(fig)
+
+
 def main() -> None:
     IMG_DIR.mkdir(parents=True, exist_ok=True)
     draw(IMG_DIR / "cart_with_duck.png", True, ((15, -60), (5, -90)), ((-170, -160, 0), (110, 160, 420)))

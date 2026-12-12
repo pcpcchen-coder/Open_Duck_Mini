@@ -192,9 +192,26 @@ def cap_bosses() -> list[tuple[float, float]]:
     return [(xc - 21.0, y0 - 4.0), (xc + 21.0, y0 - 4.0)]  # 避開後梁（x −136～−112）
 
 
+def pod_xc() -> float:
+    x0, x1, *_ = pod_box()
+    return (x0 + x1) / 2
+
+
 def ledge_inserts() -> list[tuple[float, float]]:
+    """後梁兩端的夾緊螺絲（左邊）：從蓋子的夾塊往下穿過後梁，鎖進擱板的熱熔螺母。對舵機座 x 中心對稱。"""
     y = (P.LEDGE_Y0 + pod_box()[2]) / 2
-    return [(P.REAR_BEAM_X0 + 5, y), (P.REAR_BEAM_X1 - 5, y)]
+    return [(pod_xc() - P.CLAMP_SCREW_DX, y), (pod_xc() + P.CLAMP_SCREW_DX, y)]
+
+
+def beam_end_y() -> float:
+    """後梁兩端的 |y|（架在擱板上，和舵機座內側牆留 SERVO_CLEAR）。"""
+    return pod_box()[2] - P.SERVO_CLEAR
+
+
+def clamp_x() -> tuple[float, float]:
+    """蓋子夾塊的 x 範圍：在後梁寬度內、對舵機座 x 中心對稱。"""
+    half = min(pod_xc() - P.REAR_BEAM_X0, P.REAR_BEAM_X1 - pod_xc())
+    return pod_xc() - half, pod_xc() + half
 
 
 def servo_bottom_y() -> float:
@@ -247,12 +264,26 @@ def build_pod_left() -> Manifold:
 
 
 def build_cap_left() -> Manifold:
+    """舵機蓋（車座標、左邊）：蓋板蓋住舵機座頂，往內伸出夾塊壓在後梁頂面（和擱板一上一下夾住後梁）。
+
+    夾塊中間有缺口讓舵機線出來；兩顆夾緊螺絲從上面穿過夾塊、後梁鎖進擱板。對舵機座 x 中心對稱，左右共用。
+    """
     x0, x1, y0, y1, z0, z1 = pod_box()
+    zt = z1 + P.CAP_T
     bys = [b[1] for b in cap_bosses()]
-    plate = box(x0, x1, min(bys) - 4.5, y1, z1, z1 + 3.0)
-    lugs = [cyl("z", (bx, by, 0), 4.5, z1, z1 + 3.0, 48) for bx, by in cap_bosses()]
-    m = union_all([plate, *lugs])
-    return subtract_all(m, [cyl("z", (bx, by, 0), P.M3_CLEAR / 2, z1 - 1, z1 + 4, 32) for bx, by in cap_bosses()])
+    plate = box(x0, x1, min(bys) - 4.5, y1, z1, zt)
+    lugs = [cyl("z", (bx, by, 0), 4.5, z1, zt, 48) for bx, by in cap_bosses()]
+    cx0, cx1 = clamp_x()
+    clamp = box(cx0, cx1, P.LEDGE_Y0, beam_end_y(), P.CHASSIS_Z1, zt)
+    m = union_all([plate, *lugs, clamp])
+    xc = pod_xc()
+    cuts = [cyl("z", (bx, by, 0), P.M3_CLEAR / 2, z1 - 1, zt + 1, 32) for bx, by in cap_bosses()]
+    # 出線缺口：夾塊和它上面的蓋板，從擱板內緣到舵機座內側牆
+    cuts.append(box(xc - P.CLAMP_NOTCH_HALF, xc + P.CLAMP_NOTCH_HALF, P.LEDGE_Y0 - 1, y0, P.CHASSIS_Z1 - 1, zt + 1))
+    for sx, sy in ledge_inserts():
+        cuts.append(cyl("z", (sx, sy, 0), P.M3_CLEAR / 2, P.CHASSIS_Z1 - 1, zt + 1, 32))
+        cuts.append(cyl("z", (sx, sy, 0), P.M3_HEAD_D / 2, P.CHASSIS_Z1 + P.CLAMP_UNDER_HEAD, zt + 1, 32))
+    return subtract_all(m, cuts)
 
 
 # ---------------------------------------------------------------------------
@@ -268,6 +299,11 @@ def saddle_screws() -> list[tuple[float, float]]:
     return [(x, y) for x in P.SADDLE_SCREW_X for y in (-P.SADDLE_SCREW_Y, P.SADDLE_SCREW_Y)]
 
 
+def _prism_yz(x0: float, x1: float, yz: list[tuple[float, float]]) -> Manifold:
+    """在 y–z 平面的多邊形（凸），沿 x 從 x0 擠到 x1。"""
+    return Manifold.hull_points([(x, y, z) for x in (x0, x1) for y, z in yz])
+
+
 def build_chassis() -> Manifold:
     z0, z1 = P.CHASSIS_Z0, P.CHASSIS_Z1
     yb = pod_box()[2] - P.SERVO_CLEAR  # 後梁兩端架在擱板上，和舵機座內側牆留間隙
@@ -280,7 +316,19 @@ def build_chassis() -> Manifold:
         box(P.FRONT_BEAM_X0, P.IDLER_PLATE_X1, s * P.IDLER_PLATE_Y0, s * P.IDLER_PLATE_Y1, P.IDLER_PLATE_Z0, P.IDLER_PLATE_Z1)
         for s in (1, -1)
     ]
-    m = union_all([rear, rear_pad, spine, front, front_pad, *plates])
+    ribs = [
+        # 後梁、前梁頂面中間的肋（梁變成 T 形斷面，補上下彎曲）
+        box(P.REAR_RIB_X - P.RIB_T / 2, P.REAR_RIB_X + P.RIB_T / 2, -P.REAR_RIB_HALF_LEN, P.REAR_RIB_HALF_LEN, z1 - 0.01, z1 + P.RIB_H),
+        box(P.FRONT_RIB_X - P.RIB_T / 2, P.FRONT_RIB_X + P.RIB_T / 2, -P.IDLER_PLATE_Y0 - 0.5, P.IDLER_PLATE_Y0 + 0.5, z1 - 0.01, z1 + P.RIB_H),
+    ]
+    for s in (1, -1):
+        yi, yo = s * (P.IDLER_PLATE_Y0 - P.IDLER_GUSSET_DEPTH), s * (P.IDLER_PLATE_Y0 + 0.5)
+        # 導輪板根部：前梁頂面上的斜坡（補導輪板往內外彎）
+        ribs.append(_prism_yz(P.FRONT_BEAM_X0, P.FRONT_BEAM_X1, [(yo, z1 - 0.01), (yi, z1 - 0.01), (yo, P.IDLER_PLATE_Z1)]))
+        # 導輪板前端：直立三角撐（從底到頂）
+        fx0, fx1 = P.IDLER_FRONT_GUSSET_X
+        ribs.append(_prism_yz(fx0, fx1, [(yo, P.IDLER_PLATE_Z0), (yi, P.IDLER_PLATE_Z0), (yo, P.IDLER_PLATE_Z1)]))
+    m = union_all([rear, rear_pad, spine, front, front_pad, *plates, *ribs])
     cuts = []
     for s in (1, -1):
         cuts.append(
@@ -320,7 +368,7 @@ def build_saddle(legless: bool = False) -> Manifold:
     if legless:
         x0, x1 = wing_x()
         m = union_all([m, *(box(x0, x1, s * (P.SADDLE_HALF_W - 1), s * P.WING_Y1, z0, P.WING_Z1) for s in (1, -1))])
-    cuts = [cyl("z", (sx, sy, 0), P.INSERT_D / 2, z0 - 1, z0 + P.INSERT_DEPTH, 32) for sx, sy in saddle_screws()]
+    cuts = [cyl("z", (sx, sy, 0), P.INSERT_D / 2, z0 - 1, z0 + P.SADDLE_INSERT_HOLE_DEPTH, 32) for sx, sy in saddle_screws()]
     if legless:
         for fx, fy in hip_foot_holes():
             for s in (1, -1):
@@ -475,7 +523,15 @@ def build_all() -> list[Part]:
         ),
         Part("servo_pod_left", pod, "PETG 或 PLA", 1, "底面朝下（和裝在車上同方向）", place=lambda m: [m]),
         Part("servo_pod_right", mirror_y(pod), "PETG 或 PLA", 1, "底面朝下（和裝在車上同方向）", place=lambda m: [m]),
-        Part("servo_cap", cap, "PETG 或 PLA", 2, "平放；左右共用（右邊轉 180° 使用）", place=lambda m: [m, mirror_y(m)]),
+        Part(
+            "servo_cap",
+            cap,
+            "PETG 或 PLA",
+            2,
+            "翻過來印：蓋板朝下、夾塊朝上，不用支撐；左右共用（右邊轉 180° 使用）",
+            place=lambda m: [m, mirror_y(m)],
+            print_flip=True,
+        ),
         Part("chassis", build_chassis(), "PETG 或 PLA", 1, "底面朝下（主體和導輪板一起平貼列印板）；不用支撐", place=lambda m: [m]),
         Part("saddle", build_saddle(), "PLA", 1, "底面朝下；整個頂面貼魔鬼氈；外形實心，靠填充減重", place=lambda m: [m], kit="sit"),
         Part(
