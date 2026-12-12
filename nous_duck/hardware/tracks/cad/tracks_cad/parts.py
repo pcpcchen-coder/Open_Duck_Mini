@@ -264,7 +264,8 @@ def saddle_top_z(legless: bool = False) -> float:
 
 
 def saddle_screws() -> list[tuple[float, float]]:
-    return [(x, y) for x in (P.SADDLE_X0 + 10, P.SADDLE_X1 - 10) for y in (-10.0, 10.0)]
+    """支撐座的 6 顆螺絲：後梁、中脊、前梁各 2 顆（2026-12-12 前是中脊上 4 顆）。"""
+    return [(x, y) for x in P.SADDLE_SCREW_X for y in (-P.SADDLE_SCREW_Y, P.SADDLE_SCREW_Y)]
 
 
 def build_chassis() -> Manifold:
@@ -273,11 +274,13 @@ def build_chassis() -> Manifold:
     rear = box(P.REAR_BEAM_X0, P.REAR_BEAM_X1, -yb, yb, z0, z1)
     spine = box(P.REAR_BEAM_X0, P.FRONT_BEAM_X1, -P.SPINE_HALF_W, P.SPINE_HALF_W, z0, z1)
     front = box(P.FRONT_BEAM_X0, P.FRONT_BEAM_X1, -P.IDLER_PLATE_Y1, P.IDLER_PLATE_Y1, z0, z1)
+    rear_pad = box(P.REAR_BEAM_X1 - 1, P.REAR_PAD_X1, -P.REAR_PAD_HALF_W, P.REAR_PAD_HALF_W, z0, z1)
+    front_pad = box(P.FRONT_PAD_X0, P.FRONT_BEAM_X0 + 1, -P.FRONT_PAD_HALF_W, P.FRONT_PAD_HALF_W, z0, z1)
     plates = [
         box(P.FRONT_BEAM_X0, P.IDLER_PLATE_X1, s * P.IDLER_PLATE_Y0, s * P.IDLER_PLATE_Y1, P.IDLER_PLATE_Z0, P.IDLER_PLATE_Z1)
         for s in (1, -1)
     ]
-    m = union_all([rear, spine, front, *plates])
+    m = union_all([rear, rear_pad, spine, front, front_pad, *plates])
     cuts = []
     for s in (1, -1):
         cuts.append(
@@ -296,10 +299,11 @@ def build_chassis() -> Manifold:
     for sx, sy in saddle_screws():
         cuts.append(cyl("z", (sx, sy, 0), P.M3_CLEAR / 2, z0 - 1, z1 + 1, 32))
         cuts.append(cyl("z", (sx, sy, 0), P.M3_HEAD_D / 2, z0 - 1, z0 + 3, 32))
-    # 中脊減重（避開支撐座螺絲）
-    for xa, xb in ((P.REAR_BEAM_X1 + 8, P.SADDLE_X0 + 2), (P.SADDLE_X0 + 18, P.SADDLE_X1 - 18)):
+    # 中脊減重：前後梁之間、螺絲之間各開一個窗，四周留 8 mm 給支撐座底面壓著
+    sx = P.SADDLE_SCREW_X
+    for xa, xb in ((P.REAR_PAD_X1 + 8, sx[1] - 8), (sx[1] + 8, P.FRONT_PAD_X0 - 8)):
         if xb - xa >= 10:
-            cuts.append(box(xa, xb, -P.SPINE_HALF_W + 6, P.SPINE_HALF_W - 6, z0 - 1, z1 + 1))
+            cuts.append(box(xa, xb, -P.SPINE_HALF_W + 8, P.SPINE_HALF_W - 8, z0 - 1, z1 + 1))
     return subtract_all(m, cuts)
 
 

@@ -3,6 +3,9 @@
     python -m tracks_cad.render     # 輸出到 ../images/
 
 灰色＝鴨子（上游模型、站姿；坐車版抬高 LIFT，拆腿版拿掉腿、不抬高）；其他顏色＝車的零件；舵機外殼是示意方塊。
+`legless_frame.png` 是正投影的俯視＋側視，只畫底盤、拆腿版支撐座、舵機座，看支撐座怎麼接在 H 形底板上。
+`legless_frame_before.png` 是 2026-12-12 加寬 H 梁之前用同一個函式畫的，留著對照，這個程式不會重畫它。
+注意：全部重畫約 4 分鐘、尖峰記憶體約 5.6 GB（2026-12-12 在 Mac 上量的），只要底盤圖可以單獨呼叫 `draw_frame`。
 """
 
 from __future__ import annotations
@@ -49,12 +52,14 @@ def _shade(t, base):
     return np.clip(np.array(matplotlib.colors.to_rgb(base))[None, :] * k[:, None], 0, 1)
 
 
-def _scene(with_duck: bool, kit: str = "sit"):
+def _scene(with_duck: bool, kit: str = "sit", only: tuple[str, ...] | None = None):
     items = []
     for key, solids in assembly_solids(kit=kit).items():
+        if only is not None and key not in only:
+            continue
         for s in solids:
             items.append((_tris(s), COLORS[key], 1.0))
-    for s in servo_boxes():
+    for s in servo_boxes() if only is None else []:
         items.append((_tris(s), "#20262e", 1.0))
     if with_duck:
         legless = kit == "legless"
@@ -65,8 +70,8 @@ def _scene(with_duck: bool, kit: str = "sit"):
     return items
 
 
-def draw(path: Path, with_duck: bool, views, lims, kit: str = "sit") -> None:
-    items = _scene(with_duck, kit)
+def draw(path: Path, with_duck: bool, views, lims, kit: str = "sit", only: tuple[str, ...] | None = None) -> None:
+    items = _scene(with_duck, kit, only)
     fig = plt.figure(figsize=(7 * len(views), 7))
     for i, (el, az) in enumerate(views):
         ax = fig.add_subplot(1, len(views), i + 1, projection="3d")
@@ -85,12 +90,63 @@ def draw(path: Path, with_duck: bool, views, lims, kit: str = "sit") -> None:
     plt.close(fig)
 
 
+#: 只畫底盤＋拆腿版支撐座＋舵機座（看 H 形底板和支撐座怎麼接）。正投影（俯視、側視），視角固定，改設計前後的圖可以直接比。
+FRAME_PARTS = ("chassis", "saddle_legless", "servo_pod_left", "servo_pod_right")
+
+
+def _fill(ax, cs, color, alpha, edge=None, ls="-"):
+    from matplotlib.patches import PathPatch
+    from matplotlib.path import Path as MPath
+
+    verts, codes = [], []
+    for poly in cs.to_polygons():
+        poly = np.asarray(poly)
+        verts += [*poly, poly[0]]
+        codes += [MPath.MOVETO] + [MPath.LINETO] * (len(poly) - 1) + [MPath.CLOSEPOLY]
+    if verts:
+        ax.add_patch(PathPatch(MPath(verts, codes), facecolor=color, alpha=alpha, edgecolor=edge or color, lw=1.2, ls=ls))
+
+
+def draw_frame(path: Path) -> None:
+    plt.rcParams["font.family"] = ["Heiti TC", "Noto Sans CJK TC", "sans-serif"]
+    solids = assembly_solids(kit="legless")
+    fig, axes = plt.subplots(1, 2, figsize=(14, 6.5), gridspec_kw={"width_ratios": [1.15, 1]})
+    # 俯視：底盤（綠）在下、支撐座（紫，半透明＋虛線外框）疊在上面
+    ax = axes[0]
+    for key in ("servo_pod_left", "servo_pod_right", "chassis"):
+        for m in solids[key]:
+            _fill(ax, m.project(), COLORS[key], 0.9)
+    for m in solids["saddle_legless"]:
+        _fill(ax, m.project(), COLORS["saddle_legless"], 0.35, edge="#5b2c6f", ls="--")
+    ax.set_title("俯視（綠＝底盤、紫＝支撐座、藍＝舵機座）")
+    ax.set_xlim(-175, 105)
+    ax.set_ylim(-130, 130)
+    # 側視（從左邊看，x 朝右、z 朝上）
+    ax = axes[1]
+    for key in ("servo_pod_left", "chassis", "saddle_legless"):
+        for m in solids[key][:1]:
+            _fill(ax, m.rotate([-90, 0, 0]).project(), COLORS[key], 0.9 if key != "saddle_legless" else 0.6)
+    ax.set_title("側視（從左邊看）")
+    ax.set_xlim(-175, 105)
+    ax.set_ylim(-5, 160)
+    for a in axes:
+        a.set_aspect("equal")
+        a.grid(True, lw=0.3)
+        a.set_xlabel("x (mm，朝前)")
+    axes[0].set_ylabel("y (mm)")
+    axes[1].set_ylabel("z (mm，離地)")
+    fig.tight_layout()
+    fig.savefig(path, dpi=80)
+    plt.close(fig)
+
+
 def main() -> None:
     IMG_DIR.mkdir(parents=True, exist_ok=True)
     draw(IMG_DIR / "cart_with_duck.png", True, ((15, -60), (5, -90)), ((-170, -160, 0), (110, 160, 420)))
     draw(IMG_DIR / "cart_only.png", False, ((35, -55), (60, 130)), ((-170, -160, 0), (110, 160, 140)))
     draw(IMG_DIR / "legless_with_duck.png", True, ((15, -60), (5, -90)), ((-170, -160, 0), (110, 160, 420)), kit="legless")
     draw(IMG_DIR / "legless_cart.png", False, ((30, -50), (10, -90)), ((-170, -160, 0), (110, 160, 200)), kit="legless")
+    draw_frame(IMG_DIR / "legless_frame.png")
     print("\n".join(str(p) for p in sorted(IMG_DIR.glob("*.png"))))
 
 
