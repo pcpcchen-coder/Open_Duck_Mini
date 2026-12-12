@@ -22,7 +22,7 @@ from . import params as P
 from .belly import saddle_top
 from .duck import load_duck
 from .geom import to_trimesh
-from .parts import KITS, Part, build_all, hip_axis_z, hip_foot_holes, hip_xc, idler_bearing_z, saddle_top_z, spacer_length
+from .parts import KITS, Part, build_all, hip_axis_z, hip_foot_holes, hip_under_screw, idler_bearing_z, saddle_top_z, spacer_length
 
 OUT_DIR = Path(__file__).resolve().parents[2] / "stl"
 SHELL_T = 1.2
@@ -174,7 +174,7 @@ def legless_summary(parts: list[Part]) -> dict:
         "hip_roll_axis_left_mm": [round(float(v), 2) for v in left_axis],
         "hip_bracket_axis_z_mm": round(hip_axis_z(), 2),
         "hip_foot_screws_left_mm": [[round(x, 2), round(y, 2)] for x, y in hip_foot_holes()],
-        "hip_tab_screw_left_mm": [round(hip_xc(), 2), round(P.HIP_POST_Y1, 2), round(P.HIP_TAB_SCREW_Z, 2)],
+        "hip_under_screw_left_mm": [round(v, 2) for v in hip_under_screw()],
         "removed": "上游 left/right_roll_to_pitch 以下：髖 pitch、膝、踝三顆舵機與腳（每邊）",
         "freed_servos": "6 顆（ID 12、13、14、22、23、24），其中 2 顆可以改成履帶驅動（ID 40、41）",
         "kept_servos": "髖 yaw、髖 roll（ID 10、11、20、21）留在鴨子上，拆腿版要關扭力",
@@ -193,7 +193,7 @@ def legless_summary(parts: list[Part]) -> dict:
         "hardware_extra": [
             "骨盆架鎖舵盤：沿用原本鎖 left/right_roll_to_pitch 的螺絲（每邊 8 顆，主動、被動舵盤各 4 顆）",
             f"M3 熱熔螺母 × 6、M3 × {P.HIP_FOOT_SCREW_L:g} 螺絲 × 4（骨盆架的腳鎖翼板，由上往下）、"
-            f"M3 × {P.HIP_TAB_SCREW_L:g} 螺絲 × 2（翼板耳片水平鎖進骨盆架立柱，2026-12-12 起每邊第三顆）",
+            f"M3 × {P.HIP_UNDER_SCREW_L:g} 螺絲 × 2（從翼板底面往上，直接鎖進骨盆架立柱底面，2026-12-12 起每邊第三顆）",
         ],
     }
 

@@ -240,69 +240,77 @@ def _ybox(x0, x1, y0, y1, z0, z1):
     return Manifold.cube([x1 - x0, y1 - y0, z1 - z0]).translate([x0, y0, z0])
 
 
-def test_hip_bracket_three_screws_not_collinear():
-    """使用者要求「骨盆架的腳 每邊改三顆螺絲」：每邊 3 顆，而且不在同一條線上。"""
-    from tracks_cad.parts import hip_tab_box
+def test_hip_bracket_three_screws_on_post_line():
+    """使用者要求「骨盆架的腳 每邊改三顆螺絲」，又說第三顆「不能就鎖進板子嗎？？」：
+    第三顆直接鎖進立柱，三顆都在立柱中線（y 66）上，共線。第三顆在前後兩顆中間，彼此至少隔 25 mm。
+    共線的抗側翻力臂見 cad/README.md（手算）。"""
+    from tracks_cad.parts import hip_under_screw
 
-    feet = hip_foot_holes()
-    assert len(feet) == 2
-    (xa, ya), (xb, yb) = feet
-    _, _, ty0, _ = hip_tab_box()
-    # 第三顆在耳片上：離前後兩顆腳的連線（y = 66）至少 5 mm、高至少 10 mm
-    assert ya == yb
-    assert ty0 - ya >= 5.0
-    assert P.HIP_TAB_SCREW_Z - (P.WING_Z1 + P.HIP_FOOT_T / 2) >= 5.0
+    (xa, ya), (xb, yb) = hip_foot_holes()
+    ux, uy = hip_under_screw()
+    assert ya == yb == uy == pytest.approx((P.HIP_POST_Y0 + P.HIP_POST_Y1) / 2)
+    assert min(xa, xb) + 25.0 <= ux <= max(xa, xb) - 25.0
+    # 在立柱本體底下（不是另外伸出去的片）
+    assert P.HIP_PLATE_REAR_X[0] + 5.0 <= ux <= P.HIP_PLATE_FRONT_X[1] - 5.0
 
 
-def test_hip_tab_screw_lines_up(parts):
-    """耳片的通孔和立柱外側面的熱熔螺母孔對得上，兩邊（右邊是轉 180° 的同一件）都對。"""
-    from tracks_cad.parts import hip_tab_box, hip_xc
+def _solid(m, x0, x1, y0, y1, z0, z1):
+    probe = _ybox(x0, x1, y0, y1, z0, z1)
+    return (m ^ probe).volume() == pytest.approx(probe.volume(), rel=1e-6)
+
+
+def _empty(m, x0, x1, y0, y1, z0, z1):
+    return (m ^ _ybox(x0, x1, y0, y1, z0, z1)).volume() < 1e-6
+
+
+def test_hip_under_screw_lines_up(parts):
+    """第三顆從翼板底面往上鎖：翼板有通孔、骨盆架立柱底面有熱熔螺母孔，兩邊都對得上，孔四周有肉。"""
+    from tracks_cad.parts import hip_under_screw
 
     sd = parts["saddle_legless"].solid
     hip = build_hip_bracket_left()
-    xc, z = hip_xc(), P.HIP_TAB_SCREW_Z
-    tx0, tx1, ty0, ty1 = hip_tab_box()
-    r_clear, r_ins = P.M3_CLEAR / 2 - 0.1, P.INSERT_D / 2 - 0.1
-    # 耳片：通孔是空的、孔四周有肉
+    ux, uy = hip_under_screw()
+    rc, ri = (P.M3_CLEAR / 2 - 0.1) * 0.7, (P.INSERT_D / 2 - 0.1) * 0.7
+    zw0, zw1 = P.CHASSIS_Z1 + 0.5, P.WING_Z1 - 0.5
     for s in (1, -1):
-        ya, yb = sorted((s * (ty0 + 0.5), s * (ty1 - 0.5)))
-        hole = _ybox(xc - r_clear * 0.7, xc + r_clear * 0.7, ya, yb, z - r_clear * 0.7, z + r_clear * 0.7)
-        assert (sd ^ hole).volume() < 1e-6
-        for dx, dz in ((3.5, 0), (-3.5, 0), (0, 3.5), (0, -3.5)):
-            probe = _ybox(xc + dx - 0.3, xc + dx + 0.3, ya, yb, z + dz - 0.3, z + dz + 0.3)
-            assert (sd ^ probe).volume() == pytest.approx(probe.volume(), rel=1e-6)
-    # 立柱：外側面往內 INSERT_DEPTH 是熱熔螺母孔，孔四周有肉
-    y1 = P.HIP_POST_Y1
-    ins = _ybox(xc - r_ins * 0.7, xc + r_ins * 0.7, y1 - P.INSERT_DEPTH + 0.5, y1 - 0.5, z - r_ins * 0.7, z + r_ins * 0.7)
-    assert (hip ^ ins).volume() < 1e-6
-    for dx, dz in ((4.0, 0), (-4.0, 0), (0, 3.5), (0, -3.5)):
-        probe = _ybox(xc + dx - 0.3, xc + dx + 0.3, y1 - P.INSERT_DEPTH + 0.5, y1 - 0.5, z + dz - 0.3, z + dz + 0.3)
-        assert (hip ^ probe).volume() == pytest.approx(probe.volume(), rel=1e-6)
-    # 孔上面耳片至少留 2 mm 的肉
-    assert z + P.M3_CLEAR / 2 + 2.0 <= P.HIP_TAB_Z1
+        y = s * uy
+        # 翼板：通孔（M3 過得去），孔四周 3.5 mm 是實心
+        assert _empty(sd, ux - rc, ux + rc, y - rc, y + rc, zw0, zw1)
+        for dx, dy in ((3.5, 0), (-3.5, 0), (0, 3.5), (0, -3.5)):
+            assert _solid(sd, ux + dx - 0.3, ux + dx + 0.3, y + dy - 0.3, y + dy + 0.3, zw0, zw1)
+    # 骨盆架（左邊那件）：立柱底面往上 INSERT_DEPTH 是熱熔螺母孔、再上去是讓位孔；
+    # 孔四周 3.5 mm 是實心（立柱厚 12，孔兩側各 4 mm 的肉），讓位孔頂上面還有實心的立柱
+    zi0, zi1 = P.WING_Z1 + 0.5, P.WING_Z1 + P.INSERT_DEPTH - 0.5
+    assert _empty(hip, ux - ri, ux + ri, uy - ri, uy + ri, zi0, zi1)
+    assert _empty(hip, ux - rc, ux + rc, uy - rc, uy + rc, zi1, P.WING_Z1 + P.HIP_UNDER_RELIEF_TOP - 0.5)
+    for dx, dy in ((3.5, 0), (-3.5, 0), (0, 3.5), (0, -3.5)):
+        assert _solid(hip, ux + dx - 0.3, ux + dx + 0.3, uy + dy - 0.3, uy + dy + 0.3, zi0, P.WING_Z1 + P.HIP_UNDER_RELIEF_TOP)
+    assert _solid(hip, ux - 2, ux + 2, uy - 2, uy + 2, P.WING_Z1 + P.HIP_UNDER_RELIEF_TOP + 0.2, P.WING_Z1 + 60.0)
+    assert P.INSERT_D / 2 + 3.5 <= min(uy - P.HIP_POST_Y0, P.HIP_POST_Y1 - uy) + 0.01
 
 
-def test_hip_tab_screw_length_and_key_reach(placed):
-    """耳片的 M3 吃進熱熔螺母 ≥ 3 mm、不頂到孔底；從外側沿 y 伸進來的六角扳手路徑沒有東西擋。"""
-    from tracks_cad.parts import hip_tab_box, hip_xc
-
-    _, _, ty0, ty1 = hip_tab_box()
-    engage = P.HIP_TAB_SCREW_L - (ty1 - P.HIP_POST_Y1)
+def test_hip_under_screw_length():
+    """M3 頭貼在翼板底面，吃進立柱的熱熔螺母 ≥ 3 mm、不頂到孔底；手邊只有 M3 × 20 也不頂底。"""
+    wing = P.WING_Z1 - P.CHASSIS_Z1
+    engage = P.HIP_UNDER_SCREW_L - wing
     assert 3.0 <= engage <= P.INSERT_DEPTH - 0.5, engage
-    # 螺絲頭（Ø5.5、高 3）外面再 25 mm（扳手短邊加手指）：半徑 5 mm 的通道裡沒有零件
-    xc, z = hip_xc(), P.HIP_TAB_SCREW_Z
+    assert 20.0 - wing <= P.HIP_UNDER_RELIEF_TOP - 0.5
+
+
+def test_hip_under_screw_reachable_from_below(placed):
+    """從車底下鎖得到：螺絲正下方到地面（半徑 5 mm）沒有零件；L 形六角扳手的長邊在地面上方
+    （z 6～14）掃一圈（半徑 40 mm）也沒有零件擋。車抬高的話一般起子也伸得進來。"""
+    from manifold3d import Manifold
+
+    from tracks_cad.parts import hip_under_screw
+
+    ux, uy = hip_under_screw()
+    z0, z1 = P.UNDER_KEY_SWEEP_Z
     for s in (1, -1):
-        ya, yb = sorted((s * (ty1 + 0.05), s * (ty1 + 3.0 + 25.0)))
-        lane = _ybox(xc - 5, xc + 5, ya, yb, z - 5, z + 5)
+        y = s * uy
+        column = _ybox(ux - 5, ux + 5, y - 5, y + 5, 0.5, P.CHASSIS_Z1 - 0.05)
+        sweep = Manifold.cylinder(z1 - z0, P.UNDER_KEY_SWEEP_R, P.UNDER_KEY_SWEEP_R, 64).translate([ux, y, z0])
         for key, ms in placed.items():
             for m in ms:
-                assert (m ^ lane).volume() < 1e-6, (key, s)
-
-
-def test_hip_tab_hugs_post():
-    """耳片內側面離立柱外側面只有 HIP_TAB_GAP（重疊由 test_no_part_overlaps 類的檢查負責）。"""
-    from tracks_cad.parts import hip_tab_box
-
-    _, _, ty0, _ = hip_tab_box()
-    assert ty0 - P.HIP_POST_Y1 == pytest.approx(P.HIP_TAB_GAP)
-    assert P.HIP_TAB_GAP <= 0.5
+                assert (m ^ column).volume() < 1e-6, (key, s, "column")
+                assert (m ^ sweep).volume() < 1e-6, (key, s, "sweep")

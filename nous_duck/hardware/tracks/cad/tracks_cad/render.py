@@ -188,7 +188,8 @@ def _slice_x(m, x):
 def draw_hip_mount(path: Path) -> None:
     """骨盆架的腳怎麼鎖在翼板上（左邊）：俯視（只畫 z 64 以下）＋在骨盆架 x 中心的切面。
 
-    螺絲位置用黑圈標出；水平那顆畫成黑色箭頭（從外往內）。程式裡沒有第三顆的版本也能畫（hip_tab_box 不存在就跳過）。
+    螺絲位置用黑圈標出；從翼板底面往上鎖的那顆用藍圈，切面裡畫成由下往上的箭頭。
+    程式裡沒有第三顆的版本也能畫（hip_under_screw 不存在就跳過），所以可以拿舊程式畫「改之前」。
     """
     from manifold3d import Manifold
 
@@ -198,7 +199,7 @@ def draw_hip_mount(path: Path) -> None:
     solids = assembly_solids(kit="legless")
     keys = ("saddle_legless", "hip_bracket")
     xc = PT.hip_xc()
-    tab = getattr(PT, "hip_tab_box", None)
+    under = getattr(PT, "hip_under_screw", None)
     fig, (a1, a2) = plt.subplots(1, 2, figsize=(14, 6.5), gridspec_kw={"width_ratios": [1.4, 1]})
     clip = Manifold.cube([600, 600, 64.0 - 1]).translate([-300, -300, 1])  # 只看翼板與腳（z 64 以下）
     for key in keys:
@@ -214,19 +215,19 @@ def draw_hip_mount(path: Path) -> None:
     for hx, hy in PT.hip_foot_holes():
         a1.add_patch(plt.Circle((hx, hy), 3.0, fill=False, ec="#111111", lw=2.5))
     n = len(PT.hip_foot_holes())
-    if tab is not None:
-        _, _, ty0, ty1 = tab()
-        a1.annotate("", xy=(xc, P.HIP_POST_Y1 - 2), xytext=(xc, ty1 + 12), arrowprops=dict(arrowstyle="-|>", color="#111111", lw=2.5))
-        a2.annotate("", xy=(P.HIP_POST_Y1 - 2, P.HIP_TAB_SCREW_Z), xytext=(ty1 + 12, P.HIP_TAB_SCREW_Z), arrowprops=dict(arrowstyle="-|>", color="#111111", lw=2.5))
+    if under is not None:
+        ux, uy = under()
+        a1.add_patch(plt.Circle((ux, uy), 3.0, fill=False, ec="#1f4e9c", lw=2.5))
+        a2.annotate("", xy=(uy, P.WING_Z1 + 4), xytext=(uy, P.CHASSIS_Z1 - 14), arrowprops=dict(arrowstyle="-|>", color="#1f4e9c", lw=2.5))
         n += 1
     wx0, wx1 = PT.wing_x()
     a1.set_xlim(wx0 - 8, wx1 + 8)
     a1.set_ylim(30, 100)
-    a1.set_title(f"俯視（左邊，z 64 以下）：每邊 {n} 顆螺絲（黑圈＝由上往下、黑箭頭＝水平）")
+    a1.set_title(f"俯視（左邊，z 64 以下）：每邊 {n} 顆螺絲（黑圈＝由上往下、藍圈／藍箭頭＝從翼板底面往上）")
     a1.set_xlabel("x (mm，往前)")
     a1.set_ylabel("y (mm，往外)")
     a2.set_xlim(30, 100)
-    a2.set_ylim(25, 80)
+    a2.set_ylim(10, 80)
     a2.set_title(f"切面：x = {xc:.1f}（骨盆架中心，從後面往前看）")
     a2.set_xlabel("y (mm，往外)")
     a2.set_ylabel("z (mm，離地)")
