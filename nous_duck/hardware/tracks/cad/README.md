@@ -12,9 +12,9 @@
 
 ![只有車](../images/cart_only.png)
 
-（`python -m tracks_cad.render` 產生。灰色半透明是鴨子（上游模型、站姿、抬高 10 mm），深灰方塊是 STS3215 外殼的示意。**這兩張是坐車版（已放掉）**：2026-12-13 完整重畫時一起畫的，是現行底盤加上坐車版支撐座，只當參考（底盤會碰到坐車版的腳）。現在的車看[拆腿版](#拆腿版)和[支撐座](#支撐座整塊加寬裡面空心骨盆架縮短2026-12-12)那幾張。）
+（`python -m tracks_cad.render` 產生。灰色半透明是鴨子（上游模型、站姿、抬高 10 mm），深灰方塊是 STS3215 外殼的示意。**這兩張是坐車版（已放掉）**：2026-12-14 完整重畫時一起畫的，是現行底盤（含車頭平台）加上坐車版支撐座，只當參考（底盤會碰到坐車版的腳）。現在的車看[拆腿版](#拆腿版)和[支撐座](#支撐座整塊加寬裡面空心骨盆架縮短2026-12-12)那幾張。）
 
-**有畫到底盤的圖還沒有車頭平台**：2026-12-13 支撐座底面拿掉第三顆的管子和透氣孔之後完整重畫過一次（`python -m tracks_cad.render`，在 Mac 上量到 260 秒、尖峰記憶體 5.4 GB）；同一天稍晚加車頭平台時**沒有再完整重畫**（使用者沒有要求）。所以 `cart_with_duck`、`cart_only`、`legless_with_duck`、`legless_cart`、`legless_frame`、`legless_detail`、`legless_tall_saddle`、`legless_top` 裡的底盤還是加平台之前的樣子；車頭那一段看 [`legless_front_deck.png`](#車頭平台2026-12-13)（單獨畫的，約 2 秒）。`legless_hip_mount`、`legless_saddle_bottom` 沒畫底盤，是現在的。名字有 `_before` 的是留著對照的舊圖，程式不會重畫它們。
+**所有圖都是現在的樣子（含車頭平台）**：2026-12-14 加車頭平台、導輪螺栓註記合併之後完整重畫過一次（`python -m tracks_cad.render`，使用者同意跑一次；在 Mac 上量到 260 秒、尖峰記憶體 5.5 GB）。這次有變的是 `cart_with_duck`、`cart_only`、`legless_with_duck`、`legless_cart`、`legless_frame`、`legless_detail`、`legless_top` 這 7 張；`legless_tall_saddle`、`legless_hip_mount`、`legless_saddle_bottom`、`legless_front_deck` 也重畫了，但畫面沒有變（前三張只畫車子中段、看不到車頭，最後一張本來就是加平台後畫的）。STL 和 `parts.json` 沒有變。名字有 `_before` 的是留著對照的舊圖，程式不會重畫它們。
 
 ## 怎麼產生、怎麼測
 
@@ -486,7 +486,7 @@ python -m tracks_cad.render     # README 的預覽圖（開發工具，CI 不跑
 
 ![拆腿版的車](../images/legless_cart.png)
 
-（灰色半透明是拆掉腿的鴨子（上游模型、不抬高），紅色是骨盆架，紫色是 `saddle_legless`。2026-12-13 完整重畫：支撐座整塊加寬、骨盆架縮短、縮窄後的寬度（269 mm）、每邊 2 顆螺絲。支撐座底面看[這張](#支撐座底面只留鎖-h-底板的孔骨盆架回到每邊-2-顆2026-12-13)。）
+（灰色半透明是拆掉腿的鴨子（上游模型、不抬高），紅色是骨盆架，紫色是 `saddle_legless`。2026-12-14 完整重畫：支撐座整塊加寬、骨盆架縮短、縮窄後的寬度（269 mm）、每邊 2 顆螺絲、車頭平台。支撐座底面看[這張](#支撐座底面只留鎖-h-底板的孔骨盆架回到每邊-2-顆2026-12-13)。）
 
 同一台車（履帶、鏈輪、舵機座、底盤都一樣），只換最上面的件：`saddle` 換成 `saddle_legless`，加兩個 `hip_bracket`。
 
