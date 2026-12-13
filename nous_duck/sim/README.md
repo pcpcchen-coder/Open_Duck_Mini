@@ -65,7 +65,7 @@ uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requi
 .venv/bin/python -m nav_sim.tagcheck
 .venv/bin/python -m tracks_sim.study --out ../docs/validation/data/tracks-nav-sim-2026-12-11.json   # 履帶導航，12 核約 2 分鐘
 .venv/bin/python -m tracks_sim.profile        # 重新產生導航的履帶底盤設定檔（硬體參數改了就跑）
-.venv/bin/python -m tracks_sim.chassis_study --out ../docs/validation/data/tracks-chassis-profile-sim-2026-12-12.json   # 設定檔的來回任務，有／沒有扶手
+.venv/bin/python -m tracks_sim.chassis_study --out ../docs/validation/data/tracks-narrow-dock-sim-2026-12-13.json   # 設定檔的來回任務，有／沒有扶手（1440 趟，12 核實測 3 分 22 秒）
 ```
 
 無頭執行；截圖、GIF 與 `tagcheck` 需要離螢幕 OpenGL（macOS 直接可用，Linux 設 `MUJOCO_GL=egl`）。

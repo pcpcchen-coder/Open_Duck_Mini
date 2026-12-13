@@ -26,7 +26,8 @@ TABLE_NAME = "gait_response.tracks_legless.sim.json"
 TABLE_PATH = DATA / TABLE_NAME
 
 #: 回充收緊：原本是為了車寬 309 mm 時扶手每邊只剩 10.3 mm（雙足的容許量太鬆）。2026-12-12 縮窄成 269 mm 後每邊約 30 mm，
-#: 還沒用新寬度重跑回座模擬，所以先維持。來源：docs/validation/tracks-nav-sim-2026-12-11.md §5、§7.1。
+#: 2026-12-13 用新寬度重跑回座模擬，收緊下 160／160，看不到代價，先維持（要不要放鬆等使用者決定）。
+#: 來源：docs/validation/tracks-nav-sim-2026-12-11.md §5、§7.1；tracks-narrow-dock-sim-2026-12-13.md §7。
 DOCK_NAV = {
     "dock_align_tol_m": 0.006,
     "dock_max_align_retries": 8,
@@ -101,7 +102,7 @@ def build_profile() -> dict:
         "notes": [
             "模擬值，不是實機量測；不要手改，用 tracks_sim.profile 重新產生",
             "指令：前進 = 履帶速度上限；後退放慢；原地轉 = 運動學上限 v_max ÷ (B/2) 的 0.9 倍與 0.45 倍",
-            f"回充收緊原本是為了充電座扶手（車寬 309 mm 時每邊 10.3 mm）；現在每邊 {p.arm_side_gap_m * 1000:.1f} mm，還沒用新寬度重跑模擬，先維持。拆掉扶手時同一組參數也能用（見 tracks-chassis-profile-sim-2026-12-12.md）",
+            f"回充收緊原本是為了充電座扶手（車寬 309 mm 時每邊 10.3 mm）；現在每邊 {p.arm_side_gap_m * 1000:.1f} mm。2026-12-13 用 269.4 mm 寬重跑過，收緊下有扶手與拆扶手結果相同，先維持（見 tracks-narrow-dock-sim-2026-12-13.md）。拆掉扶手時同一組參數也能用（見 tracks-chassis-profile-sim-2026-12-12.md）",
             "定位的過程雜訊（localizer）沿用雙足的值，還沒為履帶調",
         ],
     }
