@@ -304,6 +304,23 @@ def _prism_yz(x0: float, x1: float, yz: list[tuple[float, float]]) -> Manifold:
     return Manifold.hull_points([(x, y, z) for x in (x0, x1) for y, z in yz])
 
 
+def front_deck() -> list[Manifold]:
+    """車頭平台（2026-12-13 使用者要求，原話見 params.FRONT_DECK_T）：兩片導輪板之間、長槽上方的水平板，
+    加上撐住它的前牆（取代原本兩塊前端三角撐）和前梁頂面的填實。左右都吃進導輪板 0.5 mm，接成一體。"""
+    yi = P.IDLER_PLATE_Y0 + 0.5
+    fx0, fx1 = P.IDLER_FRONT_GUSSET_X
+    return [
+        box(P.FRONT_DECK_X0, P.IDLER_PLATE_X1, -yi, yi, P.FRONT_DECK_Z0, P.FRONT_DECK_Z1),  # 平台
+        box(P.FRONT_DECK_X0, P.FRONT_BEAM_X1, -yi, yi, P.CHASSIS_Z1 - 0.01, P.FRONT_DECK_Z1),  # 前梁頂面填實
+        box(fx0, fx1, -yi, yi, P.IDLER_PLATE_Z0, P.FRONT_DECK_Z1),  # 前牆
+    ]
+
+
+def front_deck_bridge() -> tuple[float, float]:
+    """平台底下懸空那段的前後範圍（列印時的橋）：前梁後端面到前牆。"""
+    return P.FRONT_BEAM_X1, P.IDLER_FRONT_GUSSET_X[0]
+
+
 def build_chassis() -> Manifold:
     z0, z1 = P.CHASSIS_Z0, P.CHASSIS_Z1
     yb = pod_box()[2] - P.SERVO_CLEAR  # 後梁兩端架在擱板上，和舵機座內側牆留間隙
@@ -324,10 +341,7 @@ def build_chassis() -> Manifold:
         yi, yo = s * (P.IDLER_PLATE_Y0 - P.IDLER_GUSSET_DEPTH), s * (P.IDLER_PLATE_Y0 + 0.5)
         # 導輪板根部：前梁頂面上的斜坡（補導輪板往內外彎）
         ribs.append(_prism_yz(P.IDLER_PLATE_X0, P.FRONT_BEAM_X1, [(yo, z1 - 0.01), (yi, z1 - 0.01), (yo, P.IDLER_PLATE_Z1)]))
-        # 導輪板前端：直立三角撐（從底到頂）
-        fx0, fx1 = P.IDLER_FRONT_GUSSET_X
-        ribs.append(_prism_yz(fx0, fx1, [(yo, P.IDLER_PLATE_Z0), (yi, P.IDLER_PLATE_Z0), (yo, P.IDLER_PLATE_Z1)]))
-    m = union_all([rear, rear_pad, spine, front, *plates, *ribs])
+    m = union_all([rear, rear_pad, spine, front, *plates, *ribs, *front_deck()])
     cuts = []
     for s in (1, -1):
         cuts.append(
@@ -580,7 +594,7 @@ def build_all() -> list[Part]:
             place=lambda m: [m, mirror_y(m)],
             print_flip=True,
         ),
-        Part("chassis", build_chassis(), "PETG 或 PLA", 1, "底面朝下（主體和導輪板一起平貼列印板）；不用支撐", place=lambda m: [m]),
+        Part("chassis", build_chassis(), "PETG 或 PLA", 1, "底面朝下（主體和導輪板一起平貼列印板）；不用支撐（車頭平台在長槽上方那段是兩端架住的 22 mm 短橋）", place=lambda m: [m]),
         Part("saddle", build_saddle(), "PLA", 1, "底面朝下；整個頂面貼魔鬼氈；外形實心，靠填充減重", place=lambda m: [m], kit="sit"),
         Part(
             "saddle_legless",
