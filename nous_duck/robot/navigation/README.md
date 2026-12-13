@@ -65,7 +65,7 @@ nav = make_navigator(load_map(path), "tracks_legless", mock=True)
 | `tracks_legless` | 拆腿版履帶（ADR-0026）：前進 0.1195、後退 −0.06、原地轉 0.784／0.392 rad/s；規劃半徑 0.23 m、停止區半寬 0.18 m；回充校正量 0、對位容許量 6 mm、倒退時 0.25 m 內只維持航向。由 `sim/tracks_sim/profile.py` 從 parts.json 與 `duck_tracks` **產生**，不要手改 | **模擬值**；`yaw_eff` 沒量、duckd 還沒送陀螺儀，所以里程的轉角不可靠（寫在檔案的 `assumptions`） |
 
 不給設定檔時行為和以前一樣（雙足）。之後由 duckd 回報的機體類型選設定檔；duck-link 現在沒有這個欄位，現在由呼叫端指定。
-模擬結果：[`docs/validation/tracks-chassis-profile-sim-2026-12-12.md`](../../docs/validation/tracks-chassis-profile-sim-2026-12-12.md)。
+模擬結果：[`docs/validation/tracks-chassis-profile-sim-2026-12-12.md`](../../docs/validation/tracks-chassis-profile-sim-2026-12-12.md)（車寬 309.4 mm）；縮窄到 269.4 mm 後重跑：[`tracks-narrow-dock-sim-2026-12-13.md`](../../docs/validation/tracks-narrow-dock-sim-2026-12-13.md)。
 
 ### 給走路指令來源的介面（2026-12-04 整理給 A 線）
 
