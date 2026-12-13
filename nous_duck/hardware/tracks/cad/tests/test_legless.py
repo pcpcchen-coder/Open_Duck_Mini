@@ -238,26 +238,25 @@ def test_legless_stability(result):
     assert s["decel_to_tip_forward_m_s2"] >= 4.0
 
 
-# ---------------------------------------------------------------- 骨盆架第三顆螺絲（2026-12-12）
+# ---------------------------------------------------------------- 骨盆架螺絲（2026-12-13 起每邊 2 顆）
 def _ybox(x0, x1, y0, y1, z0, z1):
     from manifold3d import Manifold
 
     return Manifold.cube([x1 - x0, y1 - y0, z1 - z0]).translate([x0, y0, z0])
 
 
-def test_hip_bracket_three_screws_on_post_line():
-    """使用者要求「骨盆架的腳 每邊改三顆螺絲」，又說第三顆「不能就鎖進板子嗎？？」，後來選「加寬 6 mm」：
-    底座（立柱底部＋前後兩隻腳）往內加寬到 y 54，三顆都在底座中線 y 63 上（共線），
-    第三顆在前後兩顆中間、彼此至少隔 25 mm，而且在立柱本體正下方（孔落在立柱 y 60～72 裡）。"""
-    from tracks_cad.parts import hip_under_screw
+def test_hip_bracket_two_screws_per_side():
+    """每邊 2 顆（前後兩隻腳，由上往下）。2026-12-13 使用者：「底面的螺絲孔可以全部移除了！保留跟Ｈ支架的就好．」，
+    從底下往上鎖的第三顆一起拿掉。兩顆都在加寬底座（y 54～72）的中線 y 63 上，對骨盆架中心前後對稱。"""
+    from tracks_cad import parts as PT
 
-    (xa, ya), (xb, yb) = hip_foot_holes()
-    ux, uy = hip_under_screw()
-    assert ya == yb == uy == P.HIP_SCREW_Y == pytest.approx((P.HIP_BASE_Y0 + P.HIP_POST_Y1) / 2)
+    assert not hasattr(PT, "hip_under_screw")
+    holes = hip_foot_holes()
+    assert len(holes) == 2
+    (xa, ya), (xb, yb) = holes
+    assert ya == yb == P.HIP_SCREW_Y == pytest.approx((P.HIP_BASE_Y0 + P.HIP_POST_Y1) / 2)
     assert P.HIP_POST_Y0 - P.HIP_BASE_Y0 == pytest.approx(6.0)
-    assert min(xa, xb) + 25.0 <= ux <= max(xa, xb) - 25.0
-    assert P.HIP_PLATE_REAR_X[0] + 5.0 <= ux <= P.HIP_PLATE_FRONT_X[1] - 5.0
-    assert P.HIP_POST_Y0 <= uy - P.INSERT_D / 2 and uy + P.INSERT_D / 2 <= P.HIP_POST_Y1
+    assert (xa + xb) / 2 == pytest.approx(PT.hip_xc())
 
 
 def test_hip_base_widened_continuously():
@@ -313,109 +312,50 @@ def _empty(m, x0, x1, y0, y1, z0, z1):
     return (m ^ _ybox(x0, x1, y0, y1, z0, z1)).volume() < 1e-6
 
 
-def test_hip_under_screw_lines_up(parts):
-    """第三顆從底下往上鎖：支撐座頂板有通孔、骨盆架立柱底面有熱熔螺母孔，兩邊都對得上，孔四周有肉。"""
-    from tracks_cad.parts import hip_under_screw
+def test_no_screw_from_below(parts):
+    """第三顆拿掉後：骨盆架立柱底面沒有熱熔螺母孔（立柱中間一路實心到腳頂），
+    支撐座頂板在骨盆架中心底下也沒有穿孔（頂板 12 mm 實心）。"""
+    from tracks_cad.parts import hip_xc
 
     sd = parts["saddle_legless"].solid
     hip = build_hip_bracket_left()
-    ux, uy = hip_under_screw()
-    rc, ri = (P.M3_CLEAR / 2 - 0.1) * 0.7, (P.INSERT_D / 2 - 0.1) * 0.7
-    zw0, zw1 = P.HIP_MOUNT_Z0 + 0.5, P.HIP_MOUNT_Z1 - 0.5
+    x, y = hip_xc(), P.HIP_SCREW_Y
+    assert _solid(hip, x - 3, x + 3, y - 3, y + 3, P.HIP_MOUNT_Z1 + 0.2, P.HIP_ROOT_Z1 - 0.2)
     for s in (1, -1):
-        y = s * uy
-        # 支撐座頂板：通孔（M3 過得去），孔四周 3.5 mm 是實心
-        assert _empty(sd, ux - rc, ux + rc, y - rc, y + rc, zw0, zw1)
-        for dx, dy in ((3.5, 0), (-3.5, 0), (0, 3.5), (0, -3.5)):
-            assert _solid(sd, ux + dx - 0.3, ux + dx + 0.3, y + dy - 0.3, y + dy + 0.3, zw0, zw1)
-    # 骨盆架（左邊那件）：立柱底面往上 INSERT_DEPTH 是熱熔螺母孔、再上去是讓位孔；
-    # 孔四周 3.5 mm 是實心（立柱厚 12，孔兩側各 4 mm 的肉），讓位孔頂上面還有實心的立柱
-    zi0, zi1 = P.HIP_MOUNT_Z1 + 0.5, P.HIP_MOUNT_Z1 + P.INSERT_DEPTH - 0.5
-    assert _empty(hip, ux - ri, ux + ri, uy - ri, uy + ri, zi0, zi1)
-    assert _empty(hip, ux - rc, ux + rc, uy - rc, uy + rc, zi1, P.HIP_MOUNT_Z1 + P.HIP_UNDER_RELIEF_TOP - 0.5)
-    for dx, dy in ((3.5, 0), (-3.5, 0), (0, 3.5), (0, -3.5)):
-        assert _solid(hip, ux + dx - 0.3, ux + dx + 0.3, uy + dy - 0.3, uy + dy + 0.3, zi0, P.HIP_MOUNT_Z1 + P.HIP_UNDER_RELIEF_TOP)
-    assert _solid(hip, ux - 2, ux + 2, uy - 2, uy + 2, P.HIP_MOUNT_Z1 + P.HIP_UNDER_RELIEF_TOP + 0.2, P.HIP_ROLL_Z - 20.0)
-    # 孔四周的肉（含加寬的底座與根部加厚）≥ 3.5；讓位孔頂上面再 3.5 mm 都還在根部加厚段裡
-    assert P.INSERT_D / 2 + 3.5 <= min(uy - P.HIP_BASE_Y0, P.HIP_POST_Y1 - uy) + 0.01
-    # 根部加厚只到 HIP_ROOT_Z1，上面是 45° 斜面。讓位孔頂上面 3.5 mm 還在斜面以下，
-    # 而且讓位孔頂那個高度，斜面離孔邊還有 ≥ 3.5 mm
-    rt = P.HIP_MOUNT_Z1 + P.HIP_UNDER_RELIEF_TOP
-    assert rt + 3.5 <= P.HIP_ROOT_Z1 + P.HIP_ROOT_CHAMFER
-    assert P.HIP_BASE_Y0 + max(0.0, rt - P.HIP_ROOT_Z1) <= uy - P.M3_CLEAR / 2 - 3.5
+        assert _solid(sd, x - 3, x + 3, s * y - 3, s * y + 3, P.HIP_MOUNT_Z0 + 0.2, P.HIP_MOUNT_Z1 - 0.2)
 
 
-def test_hip_under_screw_length():
-    """M3 頭貼在頂板底面，吃進立柱的熱熔螺母 ≥ 3 mm、不頂到孔底；手邊只有 M3 × 20 也不頂底。"""
-    plate = P.PLATFORM_T
-    engage = P.HIP_UNDER_SCREW_L - plate
-    assert 3.0 <= engage <= P.INSERT_DEPTH - 0.5, engage
-    assert 20.0 - plate <= P.HIP_UNDER_RELIEF_TOP - 0.5
+def _holes_in_slice(m, z):
+    """在 z 切開，回傳每個孔（順時針的輪廓）的中心和面積。"""
+    out = []
+    for poly in m.slice(z).to_polygons():
+        q = np.asarray(poly)
+        a = 0.5 * float(np.dot(q[:, 0], np.roll(q[:, 1], -1)) - np.dot(q[:, 1], np.roll(q[:, 0], -1)))
+        if a < 0:
+            out.append((q[:, 0].mean(), q[:, 1].mean(), -a))
+    return out
 
 
+def test_saddle_bottom_only_h_plate_holes(parts):
+    """支撐座（拆腿版）底面只有 6 個開孔，位置就是鎖 H 底板的 6 個熱熔螺母孔（saddle_screws）。
+    在底板那一層的幾個高度切開數孔：每個孔的中心對得上一個鎖點、大小是熱熔螺母孔；
+    往上到熱熔螺母孔頂之前不會多出別的孔（以前的第三顆螺絲管、Ø4 透氣孔都沒有了）。"""
+    from tracks_cad.parts import saddle_screws
 
-
-def test_hip_under_screw_reachable_from_below(placed):
-    """第三顆的螺絲頭頂在頂板底面（z 116.7），從支撐座底面一路有 Ø7 的孔（外面包一根管子）。
-    車墊高、工具從下面往上：螺絲正下方到地面、再一路到頂板底面（半徑 3.2）沒有零件；
-    支撐座底面以下半徑 5 也沒有。用什麼工具、墊多高見下一個測試。"""
-    from manifold3d import Manifold
-
-    from tracks_cad.parts import hip_under_screw
-
-    ux, uy = hip_under_screw()
-    for s in (1, -1):
-        y = s * uy
-        bore = Manifold.cylinder(P.HIP_MOUNT_Z0 - 0.55, 3.2, 3.2, 32).translate([ux, y, 0.5])
-        column = _ybox(ux - 5, ux + 5, y - 5, y + 5, 0.5, P.CHASSIS_Z1 - 0.05)
-        for key, ms in placed.items():
-            for m in ms:
-                assert (m ^ bore).volume() < 1e-6, (key, s, "bore")
-                assert (m ^ column).volume() < 1e-6, (key, s, "column")
-
-
-#: 第三顆（每邊底下那顆）怎麼鎖：2.5 mm 長臂 L 形六角扳手＋內六角圓柱頭 M3 × 16，車墊高。
-#: 這些不是 CAD 尺寸，是組裝說明（legless-assembly.md §8 第 4 步、§9 第 2 步）用的數字，算式在下面的測試。
-UNDER_KEY_LONG_MIN, UNDER_KEY_LONG_MAX = 95.0, 110.0  # 長臂（從尖端量到短臂外側）
-UNDER_KEY_SHORT_MAX = 22.0  # 短臂
-UNDER_KEY_WIRE = 2.5  # 六角扳手的對邊
-UNDER_SOCKET_ENGAGE = 1.3  # M3 內六角頭的六角孔深（ISO 4762 最小值），扳手要插到這麼深
-UNDER_SCREW_TOTAL = P.HIP_UNDER_SCREW_L + 3.0  # M3 × 16 加上 3 mm 高的頭：插進去時套在扳手尖端，一起往上
-UNDER_MARGIN = 3.0
-LIFT_BLOCK_H = 120.0  # 墊塊高度（說明寫「≥ 120 mm」）
-
-
-def test_hip_under_screw_l_key_procedure(placed):
-    """底下那顆的做法要幾何上做得到（整合線 2026-12-12 指出：墊 70 mm、用一般長起子做不到）。
-
-    管子是直的、Ø7，工具只能直直伸進去，伸進去之前整支工具（加上套在尖端的螺絲）要先在支撐座底面下方：
-      底面離桌面 C = 墊塊高 H + (支撐座底面 z 30 − 梁底面 z 18) = H + 12
-      插進去要 C ≥ 工具長 + 螺絲 19 + 餘裕 3
-    - 一般起子（桿 90＋握把 90 ≈ 180）：C ≥ 202 → H ≥ 190，墊不了那麼高。所以不用起子。
-    - 2.5 mm 長臂 L 形扳手，長臂 95～110：C ≥ 132 → H ≥ 120。
-    - 長臂要夠長，短臂才會在支撐座底面下面：長臂 − 線徑 ≥ 管長 86.7 + 六角孔深 1.3 + 3 → 長臂 ≥ 93.5。
-    - 鎖的時候短臂在支撐座底面下 4.5～19.5 mm 水平轉：以管子為中心半徑 25 mm、從地面到支撐座底面沒有零件
-      （短臂 ≤ 22 加半個線徑還在裡面；最近的是中脊邊 |y| 36，離管子中心 27 mm）。
-    """
-    from manifold3d import Manifold
-
-    from tracks_cad.parts import hip_under_screw
-
-    tube_len = P.HIP_MOUNT_Z0 - P.CHASSIS_Z1
-    assert tube_len == pytest.approx(86.7, abs=0.05)
-    clearance = LIFT_BLOCK_H + (P.CHASSIS_Z1 - P.CHASSIS_Z0)
-    assert clearance >= UNDER_KEY_LONG_MAX + UNDER_SCREW_TOTAL + UNDER_MARGIN, clearance
-    assert UNDER_KEY_LONG_MIN - UNDER_KEY_WIRE >= tube_len + UNDER_SOCKET_ENGAGE + UNDER_MARGIN
-    straight_driver = 180.0
-    assert clearance < straight_driver + UNDER_SCREW_TOTAL + UNDER_MARGIN  # 一般起子在這個墊高下確實伸不進去
-    sweep_r = 25.0
-    assert UNDER_KEY_SHORT_MAX + UNDER_KEY_WIRE / 2 <= sweep_r
-    ux, uy = hip_under_screw()
-    for s in (1, -1):
-        sweep = Manifold.cylinder(P.CHASSIS_Z1 - 0.05 - 0.5, sweep_r, sweep_r, 48).translate([ux, s * uy, 0.5])
-        for key, ms in placed.items():
-            for m in ms:
-                assert (m ^ sweep).volume() < 1e-6, (key, s)
+    sd = parts["saddle_legless"].solid
+    screws = saddle_screws()
+    assert len(screws) == 6
+    a_ins = np.pi * (P.INSERT_D / 2) ** 2
+    for z in (P.CHASSIS_Z1 + 0.2, P.CHASSIS_Z1 + 1.5, P.CHASSIS_Z1 + P.SADDLE_FLOOR_T - 0.2):
+        holes = _holes_in_slice(sd, z)
+        assert len(holes) == 6, (z, [(round(x, 1), round(y, 1)) for x, y, _ in holes])
+        for x, y, a in holes:
+            assert min(np.hypot(x - sx, y - sy) for sx, sy in screws) < 0.1, (z, x, y)
+            assert a == pytest.approx(a_ins, rel=0.03), (z, a)
+    # 整個零件：一個實體，加上 10 個封閉空腔（負體積的殼），沒有通到外面
+    comps = sd.decompose()
+    assert sum(1 for c in comps if c.volume() > 0) == 1
+    assert sum(1 for c in comps if c.volume() < 0) == 10
 
 
 def test_saddle_hollow_walls_and_ribs():
@@ -424,7 +364,7 @@ def test_saddle_hollow_walls_and_ribs():
     - 空腔四周（前後左右、底、頂）至少 SHELL_WALL − 0.3 的壁；空腔真的有挖。
     - 骨盆架底座底下（y 54～72）頂板至少 12 mm，前後兩隻腳的螺母孔下面還有 ≥ 6 mm 實心。"""
     from tracks_cad.belly import heightfield_solid, saddle_top
-    from tracks_cad.parts import build_saddle, hip_under_screw, saddle_cells, saddle_legless_outer, wing_x
+    from tracks_cad.parts import build_saddle, saddle_cells, saddle_legless_outer, wing_x
 
     xn, yn, T = saddle_top(True)
     outer = saddle_legless_outer(heightfield_solid(xn, yn, T, P.CHASSIS_Z1))
@@ -443,9 +383,8 @@ def test_saddle_hollow_walls_and_ribs():
         if by0 > 0:
             xm = (bx0 + bx1) / 2
             for yy in np.arange(P.HIP_BASE_Y0, P.HIP_POST_Y1, 2.0):
-                holes = [*hip_foot_holes(), hip_under_screw()]
-                if min(np.hypot(xm - hx, yy + 0.2 - hy) for hx, hy in holes) < P.INSERT_D / 2 + 1.0:
-                    continue  # 腳的螺母孔、第三顆的通孔
+                if min(np.hypot(xm - hx, yy + 0.2 - hy) for hx, hy in hip_foot_holes()) < P.INSERT_D / 2 + 1.0:
+                    continue  # 腳的螺母孔
                 assert _solid(sd, xm - 0.3, xm + 0.3, yy, yy + 0.4, P.HIP_MOUNT_Z0 + 0.2, P.HIP_MOUNT_Z1 - 0.2), yy
     for hx, hy in hip_foot_holes():
         z_ins = P.HIP_MOUNT_Z1 - P.INSERT_DEPTH
@@ -488,9 +427,9 @@ def test_saddle_insert_bosses():
         assert _solid(sd, sx - 1.5, sx + 1.5, sy - 1.5, sy + 1.5, zt + 0.2, zt + 2.8), (sx, sy)
 
 
-def test_saddle_cells_roofs_and_vents():
+def test_saddle_cells_roofs_and_closed():
     """每個空腔：頂是 CELL_ROOF_DEG 的斜屋頂（沒有朝下的平面，所以底面朝下印不用支撐）；
-    底板上有一個 Ø4 通氣孔通到空腔（空腔不封死，零件是一整塊）。"""
+    2026-12-13 起空腔是封閉的：底板在空腔正下方是實心（以前的 Ø4 透氣孔拿掉）。"""
     from tracks_cad.geom import to_trimesh
     from tracks_cad.parts import build_saddle, saddle_cells
 
@@ -505,5 +444,5 @@ def test_saddle_cells_roofs_and_vents():
         # 空腔往上的面（零件上是朝下的天花板）都不比 CELL_ROOF_DEG 平
         assert nz[up].max() <= np.cos(np.radians(P.CELL_ROOF_DEG)) + 1e-6, c.bounding_box()
         bx0, by0, _, bx1, by1, _ = c.bounding_box()
-        xm, ym, rv = (bx0 + bx1) / 2, (by0 + by1) / 2, P.CELL_VENT_D / 2 * 0.7
-        assert _empty(sd, xm - rv, xm + rv, ym - rv, ym + rv, P.CHASSIS_Z1 + 0.05, P.CHASSIS_Z1 + P.SADDLE_FLOOR_T + 1.0)
+        xm, ym = (bx0 + bx1) / 2, (by0 + by1) / 2
+        assert _solid(sd, xm - 2.0, xm + 2.0, ym - 2.0, ym + 2.0, P.CHASSIS_Z1 + 0.05, P.CHASSIS_Z1 + P.SADDLE_FLOOR_T - 0.05)

@@ -65,7 +65,7 @@ nav = make_navigator(load_map(path), "tracks_legless", mock=True)
 | `tracks_legless` | 拆腿版履帶（ADR-0026）：前進 0.1195、後退 −0.06、原地轉 0.784／0.392 rad/s；規劃半徑 0.23 m、停止區半寬 0.18 m；回充校正量 0、對位容許量 6 mm、倒退時 0.25 m 內只維持航向。由 `sim/tracks_sim/profile.py` 從 parts.json 與 `duck_tracks` **產生**，不要手改 | **模擬值**；`yaw_eff` 沒量、duckd 還沒送陀螺儀，所以里程的轉角不可靠（寫在檔案的 `assumptions`） |
 
 不給設定檔時行為和以前一樣（雙足）。之後由 duckd 回報的機體類型選設定檔；duck-link 現在沒有這個欄位，現在由呼叫端指定。
-模擬結果：[`docs/validation/tracks-chassis-profile-sim-2026-12-12.md`](../../docs/validation/tracks-chassis-profile-sim-2026-12-12.md)。
+模擬結果：[`docs/validation/tracks-chassis-profile-sim-2026-12-12.md`](../../docs/validation/tracks-chassis-profile-sim-2026-12-12.md)（車寬 309.4 mm）；縮窄到 269.4 mm 後重跑：[`tracks-narrow-dock-sim-2026-12-13.md`](../../docs/validation/tracks-narrow-dock-sim-2026-12-13.md)。
 
 ### 給走路指令來源的介面（2026-12-04 整理給 A 線）
 
@@ -164,5 +164,5 @@ python maps/make_synthetic_home.py --check     # 合成的家跟產生器一致
 ### 履帶實機測試前要注意（2026-12-12）
 
 - **陀螺儀接進 duckd 之前**：落差只靠地圖禁區（落差感測器使用者決定先不加），而模擬裡沒有陀螺儀時定位誤差曾到 1.49 m（[tracks-chassis-profile-sim §4.1](../../docs/validation/tracks-chassis-profile-sim-2026-12-12.md)）。實機測試範圍要**遠離樓梯和落差，或用實體擋板**；導航建議只做短距離回充。
-- **第一次回充測試先拆掉充電座扶手**（使用者 2026-12-12 決定，範圍只限第一次）。拆掉後只靠 V 形座導正；**車尾壓上 V 形座會不會被導正，模擬沒有涵蓋**，實機第一次要有人在旁邊看著。導航用的地圖裡，充電座結構也要是沒有扶手的版本（模擬對應 `tracks_sim` 的 `dock_arms=False`）。
+- **第一次回充測試裝著充電座扶手**（使用者 2026-12-13 決定，取代 12-12 的「先拆扶手」）。依據只有模擬：車寬縮窄成 269.4 mm 後，有扶手回座 160／160、沒有一趟碰扶手（[tracks-narrow-dock-sim-2026-12-13](../../docs/validation/tracks-narrow-dock-sim-2026-12-13.md)）；扶手最近 5.0 mm、V 形座餘裕約 5.5 mm 都是模擬值，**還沒有實機驗證**。履帶碰扶手時會不會卡住、車尾壓上 V 形座會不會被導正，模擬都沒有涵蓋。實機第一次要有人在旁邊看著，碰到扶手就按開關停、不要讓它自己重試；做法見[給使用者的選擇 §3「第一次回充（裝著扶手）」](../../hardware/tracks/options-2026-12-11.md)。導航用的地圖裡，充電座結構要是有扶手的版本（模擬對應 `tracks_sim` 的 `dock_arms=True`，預設）。
 - 規劃中、還沒做：卡住偵測、被抱起偵測、回充「判斷接上」改成「頂住了＋充電電流」兩段，都排在陀螺儀之後（[路線圖](../../docs/roadmap.md)）。

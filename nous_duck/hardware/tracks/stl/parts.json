@@ -110,9 +110,9 @@
         194.0,
         22.0
       ],
-      "solid_volume_cm3": 225.4,
-      "estimated_g_each": 119.0,
-      "orientation": "底面朝下（主體和導輪板一起平貼列印板）；不用支撐",
+      "solid_volume_cm3": 281.9,
+      "estimated_g_each": 146.0,
+      "orientation": "底面朝下（主體和導輪板一起平貼列印板）；不用支撐（車頭平台在長槽上方那段是兩端架住的 22 mm 短橋）",
       "kit": "共用"
     },
     {
@@ -138,9 +138,9 @@
         152.0,
         114.9
       ],
-      "solid_volume_cm3": 770.3,
-      "estimated_g_each": 447.0,
-      "orientation": "底面朝下；骨盆架那一段整塊加寬、裡面 10 個空腔（頂 50°，不用支撐，每個底板一個 Ø4 通氣孔）；頂面貼魔鬼氈或泡棉膠帶",
+      "solid_volume_cm3": 763.3,
+      "estimated_g_each": 434.0,
+      "orientation": "底面朝下；骨盆架那一段整塊加寬、裡面 10 個封閉空腔（頂 50°，不用支撐；切片時不要拆分零件）；頂面貼魔鬼氈或泡棉膠帶",
       "kit": "拆腿版"
     },
     {
@@ -152,8 +152,8 @@
         53.4,
         48.0
       ],
-      "solid_volume_cm3": 45.4,
-      "estimated_g_each": 27.0,
+      "solid_volume_cm3": 45.6,
+      "estimated_g_each": 26.0,
       "orientation": "立柱外側面（離鴨子遠的那面）朝下，夾板朝上；不用支撐。左右共用（右邊轉 180°）",
       "kit": "拆腿版"
     }
@@ -205,26 +205,26 @@
       0.2,
       217.2
     ],
-    "cart_g": 900.0,
+    "cart_g": 928.0,
     "cart_com_mm": [
-      -50.8,
+      -50.1,
       0.0,
-      47.8
+      47.3
     ],
     "assumptions": "舵機 55 g × 2（規格）、五金 60 g；列印件用外殼 1.2 mm＋15 % 填充估"
   },
   "stability_estimate": {
-    "total_kg": 3.61,
+    "total_kg": 3.64,
     "com_mm": [
       -33.1,
       0.1,
-      175.1
+      173.9
     ],
-    "tip_front_deg": 31.9,
-    "tip_rear_deg": 31.4,
-    "tip_side_deg_outer_edge": 37.0,
-    "tip_side_deg_track_center": 33.8,
-    "decel_to_tip_forward_m_s2": 6.1,
+    "tip_front_deg": 32.1,
+    "tip_rear_deg": 31.6,
+    "tip_side_deg_outer_edge": 37.2,
+    "tip_side_deg_track_center": 33.9,
+    "decel_to_tip_forward_m_s2": 6.2,
     "accel_to_tip_backward_m_s2": 6.0
   },
   "seat_stability_estimate": {
@@ -274,10 +274,6 @@
         63.0
       ]
     ],
-    "hip_under_screw_left_mm": [
-      -18.4,
-      63.0
-    ],
     "removed": "上游 left/right_roll_to_pitch 以下：髖 pitch、膝、踝三顆舵機與腳（每邊）",
     "freed_servos": "6 顆（ID 12、13、14、22、23、24），其中 2 顆可以改成履帶驅動（ID 40、41）",
     "kept_servos": "髖 yaw、髖 roll（ID 10、11、20、21）留在鴨子上，拆腿版要關扭力",
@@ -290,25 +286,25 @@
         0.1,
         262.7
       ],
-      "cart_g": 1093.0,
+      "cart_g": 1108.0,
       "cart_com_mm": [
-        -47.5,
+        -47.1,
         0.0,
-        56.8
+        55.7
       ],
       "assumptions": "鴨子＝實秤 2.715 kg 減掉模型裡拆掉的重量（假設腿的實際重量和模型一樣）；質心用模型（實秤比模型多的 0.65 kg 位置不明）"
     },
     "stability_estimate": {
-      "total_kg": 3.11,
+      "total_kg": 3.13,
       "com_mm": [
-        -31.0,
+        -30.9,
         0.1,
-        190.4
+        189.4
       ],
-      "tip_front_deg": 29.3,
-      "tip_rear_deg": 29.8,
-      "tip_side_deg_outer_edge": 34.8,
-      "tip_side_deg_track_center": 31.6,
+      "tip_front_deg": 29.4,
+      "tip_rear_deg": 29.9,
+      "tip_side_deg_outer_edge": 34.9,
+      "tip_side_deg_track_center": 31.7,
       "decel_to_tip_forward_m_s2": 5.5,
       "accel_to_tip_backward_m_s2": 5.6
     },
@@ -320,16 +316,16 @@
           0.1,
           262.7
         ],
-        "total_kg": 3.11,
+        "total_kg": 3.13,
         "com_mm": [
-          -31.0,
+          -30.9,
           0.1,
-          190.4
+          189.4
         ],
-        "tip_front_deg": 29.3,
-        "tip_rear_deg": 29.8,
-        "tip_side_deg_outer_edge": 34.8,
-        "tip_side_deg_track_center": 31.6,
+        "tip_front_deg": 29.4,
+        "tip_rear_deg": 29.9,
+        "tip_side_deg_outer_edge": 34.9,
+        "tip_side_deg_track_center": 31.7,
         "decel_to_tip_forward_m_s2": 5.5,
         "accel_to_tip_backward_m_s2": 5.6
       },
@@ -340,18 +336,18 @@
           0.1,
           262.7
         ],
-        "total_kg": 2.89,
+        "total_kg": 2.91,
         "com_mm": [
-          -31.7,
+          -31.6,
           0.1,
-          184.9
+          183.9
         ],
-        "tip_front_deg": 30.2,
-        "tip_rear_deg": 30.4,
-        "tip_side_deg_outer_edge": 35.5,
-        "tip_side_deg_track_center": 32.4,
+        "tip_front_deg": 30.3,
+        "tip_rear_deg": 30.5,
+        "tip_side_deg_outer_edge": 35.7,
+        "tip_side_deg_track_center": 32.5,
         "decel_to_tip_forward_m_s2": 5.7,
-        "accel_to_tip_backward_m_s2": 5.7
+        "accel_to_tip_backward_m_s2": 5.8
       },
       "prev_scale": {
         "duck_kg": 1.866,
@@ -360,17 +356,17 @@
           0.1,
           262.7
         ],
-        "total_kg": 2.96,
+        "total_kg": 2.97,
         "com_mm": [
-          -31.5,
+          -31.4,
           0.1,
-          186.6
+          185.6
         ],
-        "tip_front_deg": 29.9,
-        "tip_rear_deg": 30.2,
-        "tip_side_deg_outer_edge": 35.3,
-        "tip_side_deg_track_center": 32.1,
-        "decel_to_tip_forward_m_s2": 5.6,
+        "tip_front_deg": 30.1,
+        "tip_rear_deg": 30.3,
+        "tip_side_deg_outer_edge": 35.5,
+        "tip_side_deg_track_center": 32.3,
+        "decel_to_tip_forward_m_s2": 5.7,
         "accel_to_tip_backward_m_s2": 5.7
       },
       "extra_in_head": {
@@ -380,16 +376,16 @@
           0.1,
           270.8
         ],
-        "total_kg": 3.11,
+        "total_kg": 3.13,
         "com_mm": [
           -29.1,
           0.1,
-          195.7
+          194.6
         ],
-        "tip_front_deg": 28.2,
-        "tip_rear_deg": 29.5,
-        "tip_side_deg_outer_edge": 34.0,
-        "tip_side_deg_track_center": 30.9,
+        "tip_front_deg": 28.4,
+        "tip_rear_deg": 29.7,
+        "tip_side_deg_outer_edge": 34.2,
+        "tip_side_deg_track_center": 31.0,
         "decel_to_tip_forward_m_s2": 5.3,
         "accel_to_tip_backward_m_s2": 5.6
       },
@@ -402,7 +398,7 @@
     },
     "hardware_extra": [
       "骨盆架鎖舵盤：沿用原本鎖 left/right_roll_to_pitch 的螺絲（每邊 8 顆，主動、被動舵盤各 4 顆）",
-      "M3 熱熔螺母 × 6、M3 × 12 螺絲 × 4（骨盆架的腳鎖支撐座頂面，由上往下）、M3 × 16 螺絲 × 2（從支撐座底面的管子往上，穿過頂板鎖進骨盆架立柱底面，每邊第三顆）"
+      "M3 熱熔螺母 × 4、M3 × 12 螺絲 × 4（骨盆架的腳鎖支撐座頂面，由上往下，每邊 2 顆）"
     ]
   }
 }

@@ -5,7 +5,8 @@
 灰色＝鴨子（上游模型、站姿；坐車版抬高 LIFT，拆腿版拿掉腿、不抬高）；其他顏色＝車的零件；舵機外殼是示意方塊。
 `legless_frame.png` 是正投影的俯視＋側視，只畫底盤、拆腿版支撐座、舵機座，看支撐座怎麼接在 H 形底板上。
 `legless_frame_before.png` 是 2026-12-12 加寬 H 梁之前用同一個函式畫的，留著對照，這個程式不會重畫它。
-注意：全部重畫約 4 分鐘、尖峰記憶體約 5.6 GB（2026-12-12 在 Mac 上量的），只要底盤圖可以單獨呼叫 `draw_frame`。
+注意：全部重畫約 4 分鐘、尖峰記憶體約 5.4～5.6 GB（2026-12-12、12-13 在 Mac 上量的），只要某一張可以單獨呼叫它的函式
+（例如 `draw_frame`、`draw_saddle_bottom`、`draw_front_deck`，幾秒）。
 """
 
 from __future__ import annotations
@@ -188,8 +189,8 @@ def _slice_x(m, x):
 def draw_hip_mount(path: Path) -> None:
     """骨盆架的腳怎麼鎖在支撐座上（左邊）：俯視（只畫腳以下）＋在骨盆架 x 中心的切面。
 
-    螺絲位置用黑圈標出；從底下往上鎖的那顆用藍圈，切面裡畫成由下往上的箭頭。
-    程式裡沒有第三顆的版本也能畫（hip_under_screw 不存在就跳過），所以可以拿舊程式畫「改之前」。
+    螺絲位置用黑圈標出。#214～#217 的程式有從底下往上鎖的第三顆（`hip_under_screw`），有的話用藍圈和由下往上的箭頭畫出來；
+    2026-12-13 起拿掉了，沒有就跳過，所以新舊程式都能畫。
     """
     from manifold3d import Manifold
 
@@ -225,7 +226,8 @@ def draw_hip_mount(path: Path) -> None:
     wx0, wx1 = PT.wing_x()
     a1.set_xlim(wx0 - 8, wx1 + 8)
     a1.set_ylim(30, 100)
-    a1.set_title(f"俯視（左邊，z {mz0 + 22:.0f} 以下）：每邊 {n} 顆螺絲（黑圈＝由上往下、藍圈／藍箭頭＝從底下往上）")
+    legend = "黑圈＝由上往下、藍圈／藍箭頭＝從底下往上" if under is not None else "黑圈＝由上往下"
+    a1.set_title(f"俯視（左邊，z {mz0 + 22:.0f} 以下）：每邊 {n} 顆螺絲（{legend}）")
     a1.set_xlabel("x (mm，往前)")
     a1.set_ylabel("y (mm，往外)")
     a2.set_xlim(30, 100)
@@ -286,7 +288,7 @@ def draw_hip_compare(path: Path, title: str) -> None:
     a1.set_ylabel("z (mm，離地)")
     a2.set_xlim(-120, 45)
     a2.set_ylim(-100, 100)
-    a2.set_title("俯視（紫＝支撐座、紅＝骨盆架；黑圈＝由上往下、藍圈＝從底下往上）")
+    a2.set_title("俯視（紫＝支撐座、紅＝骨盆架；黑圈＝由上往下" + ("、藍圈＝從底下往上）" if under is not None else "）"))
     a2.set_xlabel("x (mm，往前)")
     a2.set_ylabel("y (mm)")
     for ax in (a1, a2):
@@ -330,6 +332,122 @@ def draw_top_outline(path: Path, title: str = "") -> None:
     plt.close(fig)
 
 
+def draw_saddle_bottom(path: Path) -> None:
+    """拆腿版支撐座的底面（2026-12-13 起只剩鎖 H 底板的 6 個熱熔螺母孔）。
+
+    左：在底面上方 1 mm 切開（底板那一層），看得到底面所有的開孔；右：z 60 切開，看裡面的空腔和肋。
+    兩張都是從上往下看（y 朝上）；從底下看時左右相反。黑圈是 H 底板的 6 個鎖點（`saddle_screws`）。
+    只用 assembly 以外的零件函式，輕，可以單獨呼叫。
+    """
+    from . import parts as PT
+
+    plt.rcParams["font.family"] = ["Heiti TC", "Noto Sans CJK TC", "sans-serif"]
+    sd = PT.build_saddle(legless=True)
+    z0 = P.CHASSIS_Z1
+    fig, axes = plt.subplots(1, 2, figsize=(14, 6.2))
+    for ax, z, label in ((axes[0], z0 + 1.0, f"底板那一層（z {z0 + 1:.0f}）：底面的開孔"), (axes[1], 60.0, "z 60：裡面的空腔與肋（封閉）")):
+        cs = sd.slice(z)
+        _fill(ax, cs, COLORS["saddle_legless"], 0.8, edge="#4a235a")
+        holes = sum(1 for poly in cs.to_polygons() if _signed_area(poly) < 0)
+        for sx, sy in PT.saddle_screws():
+            ax.add_patch(plt.Circle((sx, sy), P.INSERT_D / 2 + 2.0, fill=False, ec="#111111", lw=1.8))
+        ax.set_title(f"{label}（開孔／空腔 {holes} 個）", fontsize=11)
+        ax.set_xlim(P.SADDLE_X0 - 10, P.SADDLE_X1 + 10)
+        ax.set_ylim(-P.PLATFORM_Y1 - 10, P.PLATFORM_Y1 + 10)
+        ax.set_aspect("equal")
+        ax.grid(True, lw=0.3)
+        ax.set_xlabel("x (mm，往前)")
+        ax.set_ylabel("y (mm)")
+    fig.suptitle("拆腿版支撐座：底面只剩鎖 H 底板的 6 個熱熔螺母孔（黑圈），沒有其他開孔")
+    fig.tight_layout()
+    fig.savefig(path, dpi=90)
+    plt.close(fig)
+
+
+def _slice_y(m, y):
+    """在 y 切，回傳 (x, z) 平面的 CrossSection（繞 x 轉 −90°：z 變成 y'、y 變成 −z'）。"""
+    from manifold3d import CrossSection
+
+    polys = [np.asarray(p) for p in m.rotate([-90, 0, 0]).slice(-y).to_polygons()]
+    return CrossSection(polys) if polys else None
+
+
+def draw_front_deck(path: Path) -> None:
+    """車頭平台（2026-12-13 使用者要求）：只畫車頭那一段（x 10 以前），不載入鴨子，輕，可以單獨呼叫（約幾秒）。
+
+    左、中：立體圖，從前上方、前下方看（底盤綠、導輪與間隔管橘黃；履帶沒畫；M4 螺栓是示意，淺灰）。
+    右：在 y 87（導輪板內側、螺栓頭那一層）切開的側面，標出平台、前牆、前梁、螺栓頭跟著長槽移動的範圍和扳手怎麼伸進去。
+    """
+    from . import parts as PT
+    from .geom import box, cyl
+
+    plt.rcParams["font.family"] = ["Heiti TC", "Noto Sans CJK TC", "sans-serif"]
+    crop = box(16, 110, -150, 150, -1, 70)
+    chassis = PT.build_chassis() ^ crop
+    idler = PT._axis_to_y(PT.build_idler(), P.X_IDLER, P.WHEEL_Y0, P.WHEEL_Z)
+    spacer = PT._axis_to_y(PT.build_spacer(), P.X_IDLER, P.IDLER_PLATE_Y1, P.WHEEL_Z)
+    head_y0 = P.IDLER_PLATE_Y0 - 4.0  # M4 內六角頭高 4、頭徑 7（示意）
+    bolt = cyl("y", (P.X_IDLER, 0, P.WHEEL_Z), 3.5, head_y0, P.IDLER_PLATE_Y0, 24) + cyl(
+        "y", (P.X_IDLER, 0, P.WHEEL_Z), 2.0, P.IDLER_PLATE_Y0, P.IDLER_PLATE_Y0 + 45.0, 16
+    )
+    items = [(_tris(chassis), COLORS["chassis"], 1.0)]
+    for m, c in ((idler, COLORS["idler_sprocket"]), (spacer, COLORS["idler_spacer"]), (bolt, "#d0d0d0")):
+        for mm in (m, PT.mirror_y(m)):
+            items.append((_tris(mm), c, 1.0))
+
+    fig = plt.figure(figsize=(19, 6.6))
+    views = ((35, 50, "從前上方看：平台橫跨左右兩片導輪板（履帶沒畫）"), (-35, 50, "從前下方看：平台底下是空的、底部開口，螺栓頭（淺灰，示意）在這裡"))
+    for i, (el, az, title) in enumerate(views):
+        ax = fig.add_subplot(1, 3, i + 1, projection="3d")
+        for t, c, a in items:
+            ax.add_collection3d(Poly3DCollection(t, facecolors=_shade(t, c), edgecolors="none", alpha=a))
+        ax.set_xlim(15, 110)
+        ax.set_ylim(-140, 140)
+        ax.set_zlim(5, 55)
+        ax.set_box_aspect((95, 280, 50), zoom=1.05)
+        ax.view_init(elev=el, azim=az)
+        ax.set_axis_off()
+        ax.set_title(title, fontsize=11)
+
+    ax = fig.add_subplot(1, 3, 3)
+    yc = P.IDLER_PLATE_Y0 - 2.0
+    cs = _slice_y(PT.build_chassis(), yc)
+    _fill(ax, cs, COLORS["chassis"], 0.85, edge="#1e5631")
+    r = 3.5
+    xa, xb = P.X_IDLER - P.IDLER_ADJUST - r, P.X_IDLER + P.IDLER_ADJUST + r
+    ax.add_patch(plt.Rectangle((xa, P.WHEEL_Z - r), xb - xa, 2 * r, fill=False, ec="#555555", ls="--", lw=1.2))
+    ax.add_patch(plt.Circle((P.X_IDLER, P.WHEEL_Z), r, fc="#d0d0d0", ec="#333333"))
+    ax.plot([P.X_IDLER, P.X_IDLER], [P.WHEEL_Z, -8], color="#7f8c8d", lw=3, ls=":")
+    ax.axhline(0, color="#8b6f47", lw=2)
+    bx0, bx1 = PT.front_deck_bridge()
+    z0, z1 = P.FRONT_DECK_Z0, P.FRONT_DECK_Z1
+    ax.annotate(f"平台頂 z {z1:g}（和導輪板頂齊）", (62, z1), (50, 52), arrowprops=dict(arrowstyle="->"), fontsize=9)
+    ax.annotate("", (bx0, z0 - 1.5), (bx1, z0 - 1.5), arrowprops=dict(arrowstyle="<->", color="#1e5631"))
+    ax.text((bx0 + bx1) / 2, z0 - 3.2, f"平台底 z {z0:g}，橋 {bx1 - bx0:g} mm", ha="center", va="top", fontsize=8, color="#1e5631")
+    ax.annotate(f"前牆 x {P.IDLER_FRONT_GUSSET_X[0]:g}～{P.IDLER_FRONT_GUSSET_X[1]:g}", (88, 26), (92, 46), arrowprops=dict(arrowstyle="->"), fontsize=9)
+    ax.annotate("前梁（x 49～64 填實到平台頂）", (30, 30), (12, 44), arrowprops=dict(arrowstyle="->"), fontsize=9)
+    ax.text(P.X_IDLER, 14.5, f"虛線框：螺栓頭跟著長槽\n移動的範圍（x {xa:g}～{xb:g}）", ha="center", va="top", fontsize=8, color="#444444")
+    ax.text(P.X_IDLER + 1.5, -6, "六角扳手長邊從底部開口伸出（示意）", fontsize=8, color="#555555")
+    ax.text(14, 1.5, "地面", fontsize=8, color="#8b6f47")
+    ax.set_xlim(10, 110)
+    ax.set_ylim(-12, 60)
+    ax.set_aspect("equal")
+    ax.grid(True, lw=0.3)
+    ax.set_xlabel("x (mm，朝前)")
+    ax.set_ylabel("z (mm，離地)")
+    ax.set_title(f"在 y {yc:g} 切開（導輪板內側、螺栓頭那一層），從左邊看", fontsize=11)
+    fig.suptitle("車頭平台：在導輪長槽上方用一片水平板把左右兩片導輪板接起來（底盤綠；只畫車頭那一段）", fontsize=12)
+    fig.tight_layout()
+    fig.savefig(path, dpi=85)
+    plt.close(fig)
+
+
+def _signed_area(poly) -> float:
+    p = np.asarray(poly)
+    x, y = p[:, 0], p[:, 1]
+    return 0.5 * float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1)))
+
+
 def main() -> None:
     IMG_DIR.mkdir(parents=True, exist_ok=True)
     draw(IMG_DIR / "cart_with_duck.png", True, ((15, -60), (5, -90)), ((-170, -160, 0), (110, 160, 420)))
@@ -341,6 +459,8 @@ def main() -> None:
     draw_hip_mount(IMG_DIR / "legless_hip_mount.png")
     draw_hip_compare(IMG_DIR / "legless_tall_saddle.png", TALL_SADDLE_TITLE)
     draw_top_outline(IMG_DIR / "legless_top.png")
+    draw_saddle_bottom(IMG_DIR / "legless_saddle_bottom.png")
+    draw_front_deck(IMG_DIR / "legless_front_deck.png")
     print("\n".join(str(p) for p in sorted(IMG_DIR.glob("*.png"))))
 
 

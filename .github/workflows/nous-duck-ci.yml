@@ -249,6 +249,21 @@ jobs:
       - name: 執行測試（STS3215 協定與輪模式、差速與斜坡、里程、安全停車、CLI）
         run: python -m pytest nous_duck/robot/tracks/tests -v
 
+  robot-navigation:
+    # 獨立 job：導航和履帶測試的 conftest 同名，合在同一個 pytest 呼叫會 import 錯。
+    # Python 3.11＋numpy 2.4.6：和鴨子機上一致（requirements.txt 的說明）。
+    name: 導航核心單元測試（地圖、規劃、定位、回充、底盤設定檔）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: 安裝依賴
+        run: pip install -r nous_duck/robot/navigation/requirements-dev.txt
+      - name: 執行測試（不含 slow，要 --runslow 才跑）
+        run: python -m pytest nous_duck/robot/navigation/tests -v
+
   robot-eyes:
     name: 眼睛渲染程式測試
     runs-on: ubuntu-latest
