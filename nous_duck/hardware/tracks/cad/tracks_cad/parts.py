@@ -368,31 +368,17 @@ def build_saddle(legless: bool = False) -> Manifold:
     if legless:
         m = saddle_legless_outer(m)
         m = subtract_all(m, saddle_cells())
-        ux, uy = hip_under_screw()
-        r_tube = P.PLATFORM_UNDER_CBORE_D / 2 + P.SCREW_TUBE_WALL
-        m = union_all(
-            [
-                m,
-                *(cyl("z", (sx, sy, 0), P.SADDLE_BOSS_R, z0, z0 + P.SADDLE_INSERT_HOLE_DEPTH + 3.0, 32) for sx, sy in saddle_screws()),
-                *(cyl("z", (ux, s * uy, 0), r_tube, z0, P.HIP_MOUNT_Z0, 32) for s in (1, -1)),
-            ]
-        )
+        m = union_all([m, *(cyl("z", (sx, sy, 0), P.SADDLE_BOSS_R, z0, z0 + P.SADDLE_INSERT_HOLE_DEPTH + 3.0, 32) for sx, sy in saddle_screws())])
     cuts = [cyl("z", (sx, sy, 0), P.INSERT_D / 2, z0 - 1, z0 + P.SADDLE_INSERT_HOLE_DEPTH, 32) for sx, sy in saddle_screws()]
     if legless:
         for fx, fy in hip_foot_holes():
             for s in (1, -1):
                 cuts.append(cyl("z", (fx, s * fy, 0), P.INSERT_D / 2, P.HIP_MOUNT_Z1 - P.INSERT_DEPTH, P.HIP_MOUNT_Z1 + 1, 32))
-        ux, uy = hip_under_screw()
-        for s in (1, -1):
-            cuts.append(cyl("z", (ux, s * uy, 0), P.M3_CLEAR / 2, P.HIP_MOUNT_Z0 - 1, P.HIP_MOUNT_Z1 + 1, 32))
-            # 從底面一路伸起子上來的孔，螺絲頭頂在頂板底面
-            cuts.append(cyl("z", (ux, s * uy, 0), P.PLATFORM_UNDER_CBORE_D / 2, z0 - 1, P.HIP_MOUNT_Z0, 32))
-        for c in saddle_cells():
-            bx0, by0, _, bx1, by1, _ = c.bounding_box()
-            cuts.append(cyl("z", ((bx0 + bx1) / 2, (by0 + by1) / 2, 0), P.CELL_VENT_D / 2, z0 - 1, z0 + P.SADDLE_FLOOR_T + 1, 24))
+    # 拆腿版底面只有上面那 6 個鎖底盤的熱熔螺母孔（2026-12-13 使用者：「底面的螺絲孔可以全部移除了！保留跟Ｈ支架的就好．」）。
+    #   以前的第三顆螺絲管子、頂板穿孔、每個空腔的 Ø4 透氣孔都拿掉；空腔變成封閉的，FDM 印得出來（理由見 cad/README.md）。
     # 坐車版：外形實心，減重交給切片軟體的填充（重量估計本來就是「外殼＋15 % 填充」）。
     #   v0 在中間挖空、側面開窗，但挖空的頂是 56 mm 寬的封閉平面、側窗頂是 105 mm 的橋，印不出來，2026-12-11 拿掉。
-    # 拆腿版：2026-12-12 起加寬段裡面挖成 saddle_cells() 的 10 個空腔，頂是 50° 斜屋頂，不用支撐（上面）。
+    # 拆腿版：2026-12-12 起加寬段裡面挖成 saddle_cells() 的 10 個封閉空腔，頂是 50° 斜屋頂，不用支撐（上面）。
     return subtract_all(m, cuts)
 
 
@@ -449,11 +435,6 @@ def hip_foot_holes() -> list[tuple[float, float]]:
     """骨盆架腳上的 M3 孔（左邊；右邊 y 取負）。"""
     half = (P.HIP_PLATE_FRONT_X[1] - P.HIP_PLATE_REAR_X[0]) / 2 + P.HIP_FOOT_LEN / 2
     return [(hip_xc() - half, P.HIP_SCREW_Y), (hip_xc() + half, P.HIP_SCREW_Y)]
-
-
-def hip_under_screw() -> tuple[float, float]:
-    """第三顆螺絲（從支撐座底下往上，直接鎖進骨盆架立柱底面）的 (x, y)，左邊；右邊 y 取負。"""
-    return hip_xc(), P.HIP_SCREW_Y
 
 
 def hip_horn_holes() -> list[tuple[float, float]]:
@@ -514,10 +495,6 @@ def build_hip_bracket_left() -> Manifold:
         cuts.append(cyl("z", (hx, hy, 0), P.M3_CLEAR / 2, P.HIP_MOUNT_Z1 - 1, P.HIP_MOUNT_Z1 + 40, 32))
         # 螺絲頭沉頭槽：從腳頂面往上穿過斜撐，螺絲頭才坐得到腳頂面、起子從正上方伸得進來
         cuts.append(cyl("z", (hx, hy, 0), P.HIP_FOOT_CBORE_D / 2, P.HIP_MOUNT_Z1 + P.HIP_FOOT_T, zg + 1, 32))
-    # 第三顆螺絲：立柱底面的熱熔螺母孔（M3 從支撐座底下往上鎖進來）＋上面一段讓位孔
-    ux, uy = hip_under_screw()
-    cuts.append(cyl("z", (ux, uy, 0), P.INSERT_D / 2, P.HIP_MOUNT_Z1 - 1, P.HIP_MOUNT_Z1 + P.INSERT_DEPTH, 32))
-    cuts.append(cyl("z", (ux, uy, 0), P.M3_CLEAR / 2, P.HIP_MOUNT_Z1, P.HIP_MOUNT_Z1 + P.HIP_UNDER_RELIEF_TOP, 32))
     return subtract_all(m, cuts)
 
 
@@ -610,7 +587,7 @@ def build_all() -> list[Part]:
             build_saddle(legless=True),
             "PETG 或 PLA",
             1,
-            "底面朝下；骨盆架那一段整塊加寬、裡面 10 個空腔（頂 50°，不用支撐，每個底板一個 Ø4 通氣孔）；頂面貼魔鬼氈或泡棉膠帶",
+            "底面朝下；骨盆架那一段整塊加寬、裡面 10 個封閉空腔（頂 50°，不用支撐；切片時不要拆分零件）；頂面貼魔鬼氈或泡棉膠帶",
             place=lambda m: [m],
             kit="legless",
         ),

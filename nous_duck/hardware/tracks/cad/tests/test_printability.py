@@ -34,7 +34,10 @@ def test_closed_one_piece_fits_bed(parts, key):
     pm = parts[key].printable()
     tm = to_trimesh(pm)
     assert tm.is_watertight and tm.is_volume
-    assert len(pm.decompose()) == 1
+    # 一個實體；拆腿版支撐座另外有 10 個封閉空腔（負體積的殼，在實體裡面），其他零件沒有
+    comps = pm.decompose()
+    assert sum(1 for c in comps if c.volume() > 0) == 1
+    assert sum(1 for c in comps if c.volume() < 0) == (10 if key == "saddle_legless" else 0)
     x0, y0, z0, x1, y1, z1 = pm.bounding_box()
     assert z0 == pytest.approx(0.0, abs=1e-6)
     assert max(x1 - x0, y1 - y0, z1 - z0) <= P.BED - P.BED_MARGIN
@@ -89,12 +92,13 @@ OVERHANG_BUDGET_MM2 = {
     "saddle": 90.0,
     # 拆腿版：#213 為了翼板耳片的水平孔調到 120；耳片拿掉、第三顆改成垂直孔（2026-12-12）後回到 90
     # 2026-12-12 支撐座整塊加寬、裡面空心：空腔頂是 50° 斜屋頂，不算懸空；多的是第三顆螺絲管子的
-    # Ø7 孔頂（環形，每邊約 29）兩個，約 75 → 135
-    "saddle_legless": 150.0,
+    # Ø7 孔頂（環形，每邊約 29）兩個，約 75 → 135。2026-12-13 管子拿掉，量到 74.9（底面 6 個熱熔螺母孔的頂）
+    "saddle_legless": 90.0,
     # 骨盆架：舵盤孔、沉頭的頂。2026-12-12 第三顆螺絲直接鎖進立柱底面：列印時（立柱外側面朝下）
     # 螺母孔 Ø4 × 6 和上面的讓位孔 Ø3.4 × 8 是橫孔，孔頂合計約 12（約 260 → 272），小孔不用支撐。
     # 同一天底座加寬、前後兩隻腳的螺絲頭沉頭槽 Ø7 穿過斜撐（列印時也是橫孔），孔頂再約 39（約 272 → 311）
-    "hip_bracket": 325.0,
+    # 2026-12-13 第三顆拿掉（立柱底面的螺母孔和讓位孔沒了），量到 218.9（改之前實際是 248.4，上面的累計估得偏高）
+    "hip_bracket": 240.0,
 }
 
 

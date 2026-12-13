@@ -5,7 +5,8 @@
 灰色＝鴨子（上游模型、站姿；坐車版抬高 LIFT，拆腿版拿掉腿、不抬高）；其他顏色＝車的零件；舵機外殼是示意方塊。
 `legless_frame.png` 是正投影的俯視＋側視，只畫底盤、拆腿版支撐座、舵機座，看支撐座怎麼接在 H 形底板上。
 `legless_frame_before.png` 是 2026-12-12 加寬 H 梁之前用同一個函式畫的，留著對照，這個程式不會重畫它。
-注意：全部重畫約 4 分鐘、尖峰記憶體約 5.6 GB（2026-12-12 在 Mac 上量的），只要底盤圖可以單獨呼叫 `draw_frame`。
+注意：全部重畫約 4 分鐘、尖峰記憶體約 5.4～5.6 GB（2026-12-12、12-13 在 Mac 上量的），只要某一張可以單獨呼叫它的函式
+（例如 `draw_frame`、`draw_saddle_bottom`，幾秒）。
 """
 
 from __future__ import annotations
@@ -188,8 +189,8 @@ def _slice_x(m, x):
 def draw_hip_mount(path: Path) -> None:
     """骨盆架的腳怎麼鎖在支撐座上（左邊）：俯視（只畫腳以下）＋在骨盆架 x 中心的切面。
 
-    螺絲位置用黑圈標出；從底下往上鎖的那顆用藍圈，切面裡畫成由下往上的箭頭。
-    程式裡沒有第三顆的版本也能畫（hip_under_screw 不存在就跳過），所以可以拿舊程式畫「改之前」。
+    螺絲位置用黑圈標出。#214～#217 的程式有從底下往上鎖的第三顆（`hip_under_screw`），有的話用藍圈和由下往上的箭頭畫出來；
+    2026-12-13 起拿掉了，沒有就跳過，所以新舊程式都能畫。
     """
     from manifold3d import Manifold
 
@@ -225,7 +226,8 @@ def draw_hip_mount(path: Path) -> None:
     wx0, wx1 = PT.wing_x()
     a1.set_xlim(wx0 - 8, wx1 + 8)
     a1.set_ylim(30, 100)
-    a1.set_title(f"俯視（左邊，z {mz0 + 22:.0f} 以下）：每邊 {n} 顆螺絲（黑圈＝由上往下、藍圈／藍箭頭＝從底下往上）")
+    legend = "黑圈＝由上往下、藍圈／藍箭頭＝從底下往上" if under is not None else "黑圈＝由上往下"
+    a1.set_title(f"俯視（左邊，z {mz0 + 22:.0f} 以下）：每邊 {n} 顆螺絲（{legend}）")
     a1.set_xlabel("x (mm，往前)")
     a1.set_ylabel("y (mm，往外)")
     a2.set_xlim(30, 100)
@@ -286,7 +288,7 @@ def draw_hip_compare(path: Path, title: str) -> None:
     a1.set_ylabel("z (mm，離地)")
     a2.set_xlim(-120, 45)
     a2.set_ylim(-100, 100)
-    a2.set_title("俯視（紫＝支撐座、紅＝骨盆架；黑圈＝由上往下、藍圈＝從底下往上）")
+    a2.set_title("俯視（紫＝支撐座、紅＝骨盆架；黑圈＝由上往下" + ("、藍圈＝從底下往上）" if under is not None else "）"))
     a2.set_xlabel("x (mm，往前)")
     a2.set_ylabel("y (mm)")
     for ax in (a1, a2):
@@ -330,6 +332,44 @@ def draw_top_outline(path: Path, title: str = "") -> None:
     plt.close(fig)
 
 
+def draw_saddle_bottom(path: Path) -> None:
+    """拆腿版支撐座的底面（2026-12-13 起只剩鎖 H 底板的 6 個熱熔螺母孔）。
+
+    左：在底面上方 1 mm 切開（底板那一層），看得到底面所有的開孔；右：z 60 切開，看裡面的空腔和肋。
+    兩張都是從上往下看（y 朝上）；從底下看時左右相反。黑圈是 H 底板的 6 個鎖點（`saddle_screws`）。
+    只用 assembly 以外的零件函式，輕，可以單獨呼叫。
+    """
+    from . import parts as PT
+
+    plt.rcParams["font.family"] = ["Heiti TC", "Noto Sans CJK TC", "sans-serif"]
+    sd = PT.build_saddle(legless=True)
+    z0 = P.CHASSIS_Z1
+    fig, axes = plt.subplots(1, 2, figsize=(14, 6.2))
+    for ax, z, label in ((axes[0], z0 + 1.0, f"底板那一層（z {z0 + 1:.0f}）：底面的開孔"), (axes[1], 60.0, "z 60：裡面的空腔與肋（封閉）")):
+        cs = sd.slice(z)
+        _fill(ax, cs, COLORS["saddle_legless"], 0.8, edge="#4a235a")
+        holes = sum(1 for poly in cs.to_polygons() if _signed_area(poly) < 0)
+        for sx, sy in PT.saddle_screws():
+            ax.add_patch(plt.Circle((sx, sy), P.INSERT_D / 2 + 2.0, fill=False, ec="#111111", lw=1.8))
+        ax.set_title(f"{label}（開孔／空腔 {holes} 個）", fontsize=11)
+        ax.set_xlim(P.SADDLE_X0 - 10, P.SADDLE_X1 + 10)
+        ax.set_ylim(-P.PLATFORM_Y1 - 10, P.PLATFORM_Y1 + 10)
+        ax.set_aspect("equal")
+        ax.grid(True, lw=0.3)
+        ax.set_xlabel("x (mm，往前)")
+        ax.set_ylabel("y (mm)")
+    fig.suptitle("拆腿版支撐座：底面只剩鎖 H 底板的 6 個熱熔螺母孔（黑圈），沒有其他開孔")
+    fig.tight_layout()
+    fig.savefig(path, dpi=90)
+    plt.close(fig)
+
+
+def _signed_area(poly) -> float:
+    p = np.asarray(poly)
+    x, y = p[:, 0], p[:, 1]
+    return 0.5 * float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1)))
+
+
 def main() -> None:
     IMG_DIR.mkdir(parents=True, exist_ok=True)
     draw(IMG_DIR / "cart_with_duck.png", True, ((15, -60), (5, -90)), ((-170, -160, 0), (110, 160, 420)))
@@ -341,6 +381,7 @@ def main() -> None:
     draw_hip_mount(IMG_DIR / "legless_hip_mount.png")
     draw_hip_compare(IMG_DIR / "legless_tall_saddle.png", TALL_SADDLE_TITLE)
     draw_top_outline(IMG_DIR / "legless_top.png")
+    draw_saddle_bottom(IMG_DIR / "legless_saddle_bottom.png")
     print("\n".join(str(p) for p in sorted(IMG_DIR.glob("*.png"))))
 
 

@@ -1,6 +1,6 @@
 """縮窄（2026-12-12 使用者選「中縮 269 mm」，整合線轉述）：舵機座、鏈輪、履帶、導輪板每邊往內 20 mm。
 
-這裡檢查縮窄後的寬度、間隙和翻倒角；骨盆架三顆螺絲、充電座、X1C、夾塊與後梁的檢查在原本的測試檔裡（照舊要過）。
+這裡檢查縮窄後的寬度、間隙和翻倒角；骨盆架螺絲、充電座、X1C、夾塊與後梁的檢查在原本的測試檔裡（照舊要過）。
 評估與三個方案見 ../narrow-options.md。數字都是 CAD 幾何與估計，沒有實機。
 """
 
@@ -79,26 +79,3 @@ def test_side_tip_still_above_threshold(parts_json_legless):
 @pytest.fixture(scope="module")
 def parts_json_legless(result):
     return result.summary["legless"]
-
-
-#: 從車底下鎖骨盆架第三顆螺絲時，把車抬高用的兩疊墊塊（車座標，x0, x1, 半寬）。
-#: 前面那疊墊在前梁底下（要放進兩個導輪中間）；後面那疊墊在後梁中間，要放進兩邊舵機座的擱板中間
-#: （擱板從 |y| = LEDGE_Y0 起、底面比梁低）。
-LIFT_BLOCKS = {"front": (25.0, 60.0, 90.0), "rear": (-138.0, -97.0, 35.0)}  # 前：寬 ≤ 180、前後 ≤ 35；後：寬 ≤ 70、前後 ≤ 40
-#: 墊塊高度：底下那顆用長臂 L 形扳手時要 ≥ 120 mm（算式在 test_legless.test_hip_under_screw_l_key_procedure）。
-LIFT_BLOCK_H = 120.0
-
-
-@pytest.mark.parametrize("name", list(LIFT_BLOCKS))
-def test_lift_blocks_fit_and_touch_chassis(placed, name):
-    """組裝說明寫的墊塊（前：寬 ≤ 180、前後 ≤ 35；後：寬 ≤ 70、前後 ≤ 40；高 120 mm）放得進去：墊塊範圍（梁底面以下）沒有零件，頂面有底盤可以頂。"""
-    from manifold3d import Manifold
-
-    x0, x1, hw = LIFT_BLOCKS[name]
-    block = Manifold.cube([x1 - x0, 2 * hw, LIFT_BLOCK_H]).translate([x0, -hw, P.CHASSIS_Z0 - LIFT_BLOCK_H - 0.05])
-    for key, ms in placed.items():
-        for m in ms:
-            assert (m ^ block).volume() < 1e-6, (name, key)
-    top = Manifold.cube([x1 - x0, 2 * hw, 1.0]).translate([x0, -hw, P.CHASSIS_Z0])
-    touch = sum((m ^ top).volume() for m in placed["chassis"])
-    assert touch >= 0.5 * (x1 - x0) * 2 * hw * 1.0 * 0.5, (name, touch)
