@@ -11,7 +11,7 @@ from tracks_cad import params as P
 from tracks_cad.build import DUCK_REAL_KG, DUCK_REAL_KG_PREV
 from tracks_cad.duck import default_repo_root
 from tracks_cad.geom import box, from_trimesh
-from tracks_cad.parts import assembly_solids, plug_keepout, sprocket_screw_xy
+from tracks_cad.parts import assembly_solids, cap_rib_press, plug_keepout, sprocket_screw_xy
 
 SERVO_MESHES = ("wj-wk00-0122topcabinetcase_95", "wj-wk00-0123middlecase_56", "wj-wk00-0124bottomcase_45")
 #: 上游模型的舵機座標：出軸在 x −25.505、z 0，出軸那面（外殼頂面）在 y 7.5，沿長邊往前是 +x。
@@ -47,6 +47,9 @@ def test_upstream_servo_model_fits(parts, servo_model, kit):
         servo = [from_trimesh(_to_cart(m, side)) for m in servo_model.values()]
         for key, ms in placed.items():
             for i, part in enumerate(ms):
+                if key == "servo_cap":
+                    # 蓋子底面的壓條故意比舵機頂面多壓 0.2 mm（2026-12-15 試做），量的時候先拿掉壓條
+                    part = part - cap_rib_press(i)
                 for s in servo:
                     v = (part ^ s).volume()
                     assert v < 0.05, f"{key}[{i}] 和上游舵機模型重疊 {v:.2f} mm³（side {side}）"

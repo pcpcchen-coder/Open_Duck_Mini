@@ -13,7 +13,7 @@ import trimesh
 from tracks_cad import params as P
 from tracks_cad.geom import to_trimesh
 from tracks_cad.belly import saddle_top, underside
-from tracks_cad.parts import assembly_solids, pod_box, saddle_top_z, servo_box, servo_boxes
+from tracks_cad.parts import assembly_solids, cap_rib_press, cap_rib_press_volume, pod_box, saddle_top_z, servo_box, servo_boxes
 
 
 #: 2026-12-12 使用者決定放掉坐車版之後，不再檢查和坐車版鴨子間隙的零件。
@@ -94,6 +94,11 @@ def test_no_part_overlaps(placed):
     solids += [("servo", i, m) for i, m in enumerate(servo_boxes())]
     for (ka, ia, a), (kb, ib, b) in itertools.combinations(solids, 2):
         v = (a ^ b).volume()
+        if {ka, kb} == {"servo_cap", "servo"} and ia == ib:
+            # 蓋子壓條故意壓進舵機頂面 0.2 mm：重疊只能是壓條那一塊（兩條 3 × 26 × 0.2）
+            assert cap_rib_press(ia).volume() == pytest.approx(cap_rib_press_volume(), rel=1e-6)
+            assert ((a ^ b) - cap_rib_press(ia)).volume() < 0.5, f"{ka}[{ia}] 和 {kb}[{ib}] 除了壓條還有重疊"
+            continue
         assert v < 0.5, f"{ka}[{ia}] 和 {kb}[{ib}] 重疊 {v:.2f} mm³"
 
 
