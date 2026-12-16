@@ -119,7 +119,7 @@ def test_legless_no_part_overlaps(placed):
     for (ka, ia, a), (kb, ib, b) in itertools.combinations(solids, 2):
         v = (a ^ b).volume()
         if {ka, kb} == {"servo_cap", "servo"} and ia == ib:
-            # 蓋子壓條故意壓進舵機頂面 0.2 mm（2026-12-16 試做：一條沿 x 的壓條）：重疊只能是壓條那一塊
+            # 蓋子壓條故意壓進舵機頂面 CAP_RIB_PRELOAD（0.1 mm；2026-12-16 斜插版：一條沿 x 的壓條）：重疊只能是壓條那一塊
             assert ((a ^ b) - cap_rib_press(ia)).volume() < 0.5, f"{ka}[{ia}] 和 {kb}[{ib}] 除了壓條還有重疊"
             continue
         assert v < 0.5, f"{ka}[{ia}] 和 {kb}[{ib}] 重疊 {v:.2f} mm³"

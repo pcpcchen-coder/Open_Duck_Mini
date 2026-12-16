@@ -8,7 +8,7 @@
 注意：全部重畫約 4 分鐘、尖峰記憶體約 5.4～5.6 GB（2026-12-12、12-13 在 Mac 上量的），只要某一張可以單獨呼叫它的函式
 （例如 `draw_frame`、`draw_saddle_bottom`、`draw_front_deck`、`draw_servo_face_groove`，幾秒到十幾秒）。
 `legless_servo_cap_before.png` 是 #227（舵機蓋外側加螺絲）用當時的 `draw_servo_cap` 畫的；`legless_servo_lid_lips_before.png`、
-`legless_servo_lip_section_before.png` 是 2026-12-16 前兩版試做（端牆擋唇，`c23a3a0`）用當時的 `draw_servo_lid`、
+`legless_servo_lip_section_before.png` 是 2026-12-16 中間試做的擋唇兩版（端牆擋唇，`c23a3a0`，沿革）用當時的 `draw_servo_lid`、
 `draw_servo_lip_section` 畫的。2026-12-16 採用出軸那面開溝、蓋子斜插（`draw_servo_face_groove`），舊圖是沿革、留著對照，
 這個程式不會重畫它們。
 """
@@ -485,7 +485,7 @@ def servo_lever_loads() -> dict[str, float]:
 
 
 def draw_servo_face_groove(path: Path) -> None:
-    """出軸那面擋板加高開溝、蓋子斜插（2026-12-16 試做）：只畫左邊舵機座一帶，不載入鴨子，可以單獨呼叫（十幾秒）。
+    """出軸那面擋板加厚加高開溝、蓋子斜插（2026-12-16 採用，現行版）：只畫左邊舵機座一帶，不載入鴨子，可以單獨呼叫（十幾秒）。
 
     左：在驅動鏈輪中心的 x 切開、從後面看：擋板、45° 斜面、溝、蓋子的舌片；驅動鏈輪、履帶和它們外面 3 mm 的範圍（虛線）。
     右：在後梁夾緊螺絲那個 x 切開（舵機座中心是出線缺口，切不到夾塊），斜插三步：① 斜著放下 ② 斜著往外推、舌片插進溝 ③ 以舌片為支點放平、鎖螺絲。
@@ -597,7 +597,7 @@ def draw_servo_face_groove(path: Path) -> None:
         ax.set_title(title, fontsize=11, loc="left")
         if row == 2:
             ax.set_xlabel(f"y (mm，往外)；在後梁夾緊螺絲的 x {xc:.1f} 切開，從後面看。虛線＝上一步的位置；綠＝底盤後梁")
-    fig.suptitle("出軸那面擋板加厚、加高開溝，蓋子斜插再鎖螺絲（2026-12-16 試做，還沒定案；v2 現行版是 #227）：數字是手算估計，不是應力分析", fontsize=12)
+    fig.suptitle("出軸那面擋板加厚、加高開溝，蓋子斜插再鎖螺絲（2026-12-16 採用，現行版；沒有實物試配）：間隙是測試量的，受力數字是手算估計，不是應力分析", fontsize=12)
     fig.tight_layout()
     fig.savefig(path, dpi=80)
     plt.close(fig)

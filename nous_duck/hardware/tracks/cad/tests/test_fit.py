@@ -52,7 +52,7 @@ def test_body_ground_clearance(placed):
 def test_frame_stays_inside_track_loop_width(placed):
     """車架都在履帶內側，不會被履帶刮到。
 
-    例外（2026-12-16 舵機座斜插試做）：出軸那面擋板在 z 48 以上往外加厚到 y 100.05，伸到鏈輪擋邊（y 99.7 起）上方。
+    例外（2026-12-16 採用的舵機座斜插版）：出軸那面擋板在 z 48 以上往外加厚到 y 100.05，伸到鏈輪擋邊（y 99.7 起）上方。
     那部分要整段高過擋邊頂（z 46.84）＋1、不到履帶內緣（BELT_Y0）；離鏈輪、履帶的 3 mm 間隙在 test_servo_lid.py 量。"""
     from tracks_cad.geom import box
 
@@ -107,7 +107,7 @@ def test_no_part_overlaps(placed):
     for (ka, ia, a), (kb, ib, b) in itertools.combinations(solids, 2):
         v = (a ^ b).volume()
         if {ka, kb} == {"servo_cap", "servo"} and ia == ib:
-            # 蓋子壓條故意壓進舵機頂面 0.2 mm：重疊只能是壓條那一塊（2026-12-16 試做：一條 37 × 3 × 0.2）
+            # 蓋子壓條故意壓進舵機頂面 CAP_RIB_PRELOAD（0.1 mm）：重疊只能是壓條那一塊（2026-12-16 斜插版：一條沿 x 的壓條）
             assert cap_rib_press(ia).volume() == pytest.approx(cap_rib_press_volume(), rel=1e-6)
             assert ((a ^ b) - cap_rib_press(ia)).volume() < 0.5, f"{ka}[{ia}] 和 {kb}[{ib}] 除了壓條還有重疊"
             continue

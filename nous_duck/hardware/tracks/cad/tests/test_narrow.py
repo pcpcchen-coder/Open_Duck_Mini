@@ -64,7 +64,7 @@ def test_bracket_far_from_moving_parts(placed):
 
 def test_rear_pad_clears_cap_bosses():
     """後梁中段（|y| ≤ REAR_PAD_HALF_W）讓開舵機座，留至少 5 mm。
-    2026-12-16 試做把舵機座頂的螺絲柱都拿掉了（溝改在出軸那面擋板），舵機座最內側是內側牆（y 55.75）。"""
+    2026-12-16 採用斜插版時把舵機座頂的螺絲柱都拿掉了（溝改在出軸那面擋板），舵機座最內側是內側牆（y 55.75）。"""
     assert pod_box()[2] - P.REAR_PAD_HALF_W >= 5.0
     assert P.REAR_PAD_HALF_W >= P.SADDLE_HALF_W
 

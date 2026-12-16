@@ -78,7 +78,7 @@ def test_servo_cap_features_in_place(committed, parts):
     assert len(low) and low[:, 2].min() == pytest.approx(P.CHASSIS_Z1, abs=1e-2)
     assert low[:, 1].max() < pod_box()[2]  # 在舵機座內牆以內（靠車子中心）
     assert pts[:, 2].max() > z1 + 1.0
-    # 2026-12-16 斜插試做：蓋子立起來印（繞 x 轉 90°）。舌片在外側最高、伸進擋板的溝
+    # 2026-12-16 斜插版（採用）：蓋子立起來印（繞 x 轉 90°）。舌片在外側最高、伸進擋板的溝
     from tracks_cad.parts import cap_tongue_box
 
     t = cap_tongue_box()

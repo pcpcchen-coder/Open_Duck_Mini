@@ -364,7 +364,7 @@ def plug_slot(y_lo: float, y_hi: float) -> Manifold:
 
 def build_pod_left() -> Manifold:
     """舵機座（左邊、車座標）。2026-12-16 採用：出軸那面擋板往上加高、往外加厚，內面開一條沿 x 的溝，
-    蓋子外緣的舌片斜插進來。前後端牆是平的（擋唇兩版試做、#227 的外側柱子都拿掉）。"""
+    蓋子外緣的舌片斜插進來。前後端牆是平的（沒有 #227 的外側柱子，也沒有擋唇兩版試做的端牆擋唇；都是沿革）。"""
     x0, x1, y0, y1, z0, z1 = pod_box()
     sx0, sx1, sy0, sy1, sz0, sz1 = servo_box()
     c, w = P.SERVO_CLEAR, P.POD_WALL
