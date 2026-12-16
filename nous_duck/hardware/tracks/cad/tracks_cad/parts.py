@@ -185,11 +185,14 @@ def pod_box() -> tuple[float, float, float, float, float, float]:
     return (x0 - c - w, x1 + c + w, y0 - c - w, y1 + c + P.POD_FACE_T, z0 - c - w, z1 + c)
 
 
-def lip_posts() -> list[tuple[float, float]]:
-    """擋唇後面的兩根柱子（2026-12-16 試做；位置沿用 #227 的外側螺絲柱，但不再有熱熔螺母）：前後端牆外側，對舵機座 x 中心對稱。"""
-    x0, x1, *_ = pod_box()
-    y = P.LIP_POST_Y
-    return [(x0 - P.LIP_POST_OUT, y), (x1 + P.LIP_POST_OUT, y)]
+def lip_blocks() -> list[tuple[float, float, float, float, float, float]]:
+    """擋唇後面的實心塊（2026-12-16 試做「擋唇加厚」）：前後端牆外側在 LIP_Y 那段往外長 LIP_BLOCK_OUT，
+    從舵機座底到擋唇頂，和端牆、擋唇併成一整塊。對舵機座 x 中心對稱。"""
+    x0, x1, _, _, z0, _ = pod_box()
+    ya, yb = P.LIP_Y
+    zl = lip_top_z()
+    o = P.LIP_BLOCK_OUT
+    return [(x0 - o, x0 + 0.5, ya, yb, z0, zl), (x1 - 0.5, x1 + o, ya, yb, z0, zl)]
 
 
 def lip_top_z() -> float:
@@ -197,20 +200,54 @@ def lip_top_z() -> float:
     return pod_box()[5] + P.CAP_T + P.LIP_CLEAR + P.LIP_T
 
 
-def lip_grooves() -> list[tuple[float, float, float, float, float, float]]:
-    """前後端牆內面的溝（左邊、車座標）：往內那端開口（舌片從這裡滑進來），往外那端封住（擋住蓋子）。"""
-    x0, x1, _, _, _, z1 = pod_box()
-    w, d = P.POD_WALL, P.LIP_GROOVE_D
-    ya, yb = P.LIP_Y
+def lip_wall_faces() -> tuple[float, float]:
+    """前後端牆朝舵機槽那一面的 x（溝口）。"""
+    x0, x1, *_ = pod_box()
+    return x0 + P.POD_WALL, x1 - P.POD_WALL
+
+
+def _end_prism(xi: float, sgn: float, prof: list[tuple[float, float]], y0: float, y1: float) -> Manifold:
+    """在端牆面 xi 的剖面（u 往牆裡、z）沿 y 擠出。sgn = −1 後端牆（往 −x 是牆裡）、+1 前端牆。"""
+    # 剖面都是凸多邊形，用凸包做（extrude_xz 的結果和方塊聯集後，匯出 STL 時有一條邊會不封閉）
+    return Manifold.hull_points([(xi + sgn * u, y, z) for u, z in prof for y in (y0, y1)])
+
+
+def lip_groove_profile() -> list[tuple[float, float]]:
+    """溝的剖面（u = 往端牆裡的深度、z）：底是舵機座頂，頂從溝口往裡 45° 往下斜。"""
+    z1 = pod_box()[5]
     zt = z1 + P.CAP_T + P.LIP_CLEAR
-    return [(x0 + w - d, x0 + w + 0.01, ya - 1.0, yb, z1, zt), (x1 - w - 0.01, x1 - w + d, ya - 1.0, yb, z1, zt)]
+    d = P.LIP_GROOVE_D
+    return [(-0.01, z1), (d, z1), (d, zt - d), (-0.01, zt + 0.01)]
+
+
+def lip_tongue_profile() -> list[tuple[float, float]]:
+    """舌片的剖面（u、z）：頂面比溝頂低 LIP_CLEAR，一樣 45° 往下斜，尖端在 u = LIP_TONGUE_D。"""
+    z1 = pod_box()[5]
+    zt = z1 + P.CAP_T
+    d = P.LIP_TONGUE_D
+    return [(-1.0, z1), (d, z1), (d, zt - d), (0.0, zt), (-1.0, zt)]
+
+
+def lip_grooves() -> list[Manifold]:
+    """前後端牆內面的溝（左邊、車座標）：往內那端開口（舌片從這裡滑進來），往外那端封住（擋住蓋子）。"""
+    xa, xb = lip_wall_faces()
+    ya, yb = P.LIP_Y
+    prof = lip_groove_profile()
+    up = [(u, z + P.LIP_RAMP_H) for u, z in prof]
+    out = []
+    for xi, sgn in ((xa, -1.0), (xb, 1.0)):
+        out.append(_end_prism(xi, sgn, prof, ya - 1.0, yb))
+        # 導入斜坡：往內那端溝頂高 LIP_RAMP_H，往外 LIP_RAMP_L 內斜回來
+        pts = [(xi + sgn * u, y, z) for u, z in up for y in (ya - 1.0, ya)]
+        pts += [(xi + sgn * u, ya + P.LIP_RAMP_L, z) for u, z in prof]
+        out.append(Manifold.hull_points(pts))
+    return out
 
 
 def lid_tongue_x() -> tuple[float, float]:
-    """蓋子在擋唇那段的寬度（兩側舌片伸進溝裡 LIP_GROOVE_D − LIP_CLEAR）。"""
-    x0, x1, *_ = pod_box()
-    e = P.POD_WALL - P.LIP_GROOVE_D + P.LIP_CLEAR
-    return x0 + e, x1 - e
+    """舌片尖端的 x（蓋子在擋唇那段最寬的地方）。"""
+    xa, xb = lip_wall_faces()
+    return xa - P.LIP_TONGUE_D, xb + P.LIP_TONGUE_D
 
 
 def cap_ribs() -> list[tuple[float, float, float, float, float, float]]:
@@ -280,13 +317,6 @@ def plug_slot(y_lo: float, y_hi: float) -> Manifold:
     return box(x0 - 0.5, x1 + 0.5, y_lo, y_hi, z0 - 0.5, 200.0)
 
 
-def _post_web(bx: float, by: float, x0: float, x1: float, z0: float, z1: float) -> Manifold:
-    """柱子中心到端牆之間的實心塊（寬 = 柱子直徑），讓柱子整面接在端牆上。"""
-    r = P.LIP_POST_R
-    xa, xb = (bx, x0 + 0.5) if bx < x0 else (x1 - 0.5, bx)
-    return box(xa, xb, by - r, by + r, z0, z1)
-
-
 def build_pod_left() -> Manifold:
     """舵機座（左邊、車座標）。2026-12-16 試做：前後端牆在外側那段長高成擋唇，內面開溝讓蓋子的舌片滑進去。"""
     x0, x1, y0, y1, z0, z1 = pod_box()
@@ -294,11 +324,10 @@ def build_pod_left() -> Manifold:
     c, w = P.SERVO_CLEAR, P.POD_WALL
     zl = lip_top_z()
     shell = box(x0, x1, y0, y1, z0, z1)
-    # 擋唇：前後端牆在 LIP_Y 到舵機槽外緣那段長高，後面有柱子（從底到頂、整面接在端牆上）
+    # 擋唇：前後端牆在 LIP_Y 到舵機槽外緣那段長高，後面是實心塊（從底到頂、和端牆併成一整塊）
     ya = P.LIP_Y[0]
     lips = [box(x0, x0 + w, ya, sy1 + c, z1 - 0.01, zl), box(x1 - w, x1, ya, sy1 + c, z1 - 0.01, zl)]
-    posts = [cyl("z", (bx, by, 0), P.LIP_POST_R, z0, zl, 48) for bx, by in lip_posts()]
-    posts += [_post_web(bx, by, x0, x1, z0, zl) for bx, by in lip_posts()]
+    posts = [box(*b) for b in lip_blocks()]
     ledge = box(P.REAR_BEAM_X0, P.REAR_BEAM_X1, P.LEDGE_Y0, y0 + 0.5, z0, P.LEDGE_TOP_Z)
     m = union_all([shell, ledge, *lips, *posts])
     cuts = [
@@ -311,7 +340,7 @@ def build_pod_left() -> Manifold:
         # 接頭槽：內牆與擱板（插座在舵機底面，插頭往內伸）
         plug_slot(P.LEDGE_Y0 - 1, sy0),
         # 擋唇下面的溝
-        *(box(*g) for g in lip_grooves()),
+        *lip_grooves(),
     ]
     for ix, iy in ledge_inserts():
         cuts.append(cyl("z", (ix, iy, 0), P.INSERT_D / 2, P.LEDGE_TOP_Z - P.INSERT_DEPTH, P.LEDGE_TOP_Z + 1, 32))
@@ -332,14 +361,20 @@ def build_cap_left() -> Manifold:
     c, w = P.SERVO_CLEAR, P.POD_WALL
     zt = z1 + P.CAP_T
     ya, yb = P.LIP_Y
-    tx0, tx1 = lid_tongue_x()
+    xa, xb = lip_wall_faces()
+    tongue = lip_tongue_profile()
+    cx0, cx1 = clamp_x()
+    yk = y0 - 1.0
     plate = [
-        box(x0, x1, P.CAP_Y0, ya - 0.5, z1, zt),  # 整片寬：蓋住內側牆頂、前後端牆頂
-        box(tx0, tx1, ya - 0.6, yb - P.LIP_CLEAR, z1, zt),  # 擋唇那段：兩側舌片伸進溝裡
+        box(x0, x1, yk, ya - 0.5, z1, zt),  # 整片寬：蓋住內側牆頂、前後端牆頂
+        # 內側牆以內只留夾塊那麼寬：蓋子往內偏 LID_SLIDE 時，前面那角才不會撞到支撐座（擋唇加厚、推 15 mm 時加的）
+        box(cx0, cx1, P.CAP_Y0, yk + 0.01, z1, zt),
+        box(xa, xb, ya - 0.6, yb - P.LIP_CLEAR, z1, zt),  # 擋唇那段：兩道端牆之間
+        _end_prism(xa, -1.0, tongue, ya - 0.6, yb - P.LIP_CLEAR),  # 兩側舌片伸進溝裡（頂面 45° 斜）
+        _end_prism(xb, 1.0, tongue, ya - 0.6, yb - P.LIP_CLEAR),
         box(x0 + w + P.LIP_CLEAR, x1 - w - P.LIP_CLEAR, yb - P.LIP_CLEAR - 0.1, sy1 + c, z1, zt),  # 溝的封閉端以外：只蓋舵機槽
     ]
     ribs = [box(*r) for r in cap_ribs()]
-    cx0, cx1 = clamp_x()
     clamp = box(cx0, cx1, P.LEDGE_Y0, beam_end_y(), P.CHASSIS_Z1, zt)
     m = union_all([*plate, *ribs, clamp])
     xc = pod_xc()
