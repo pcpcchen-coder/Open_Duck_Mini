@@ -48,7 +48,7 @@ def test_upstream_servo_model_fits(parts, servo_model, kit):
         for key, ms in placed.items():
             for i, part in enumerate(ms):
                 if key == "servo_cap":
-                    # 蓋子底面的壓條故意比舵機頂面多壓 0.2 mm（2026-12-15 試做，12-16 採用），量的時候先拿掉壓條
+                    # 蓋子底面的壓條故意比舵機頂面多壓 0.2 mm（2026-12-16 試做：一條沿 x 的壓條），量的時候先拿掉壓條
                     part = part - cap_rib_press(i)
                 for s in servo:
                     v = (part ^ s).volume()
