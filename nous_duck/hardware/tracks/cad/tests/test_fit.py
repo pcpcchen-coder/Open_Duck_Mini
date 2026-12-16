@@ -50,11 +50,23 @@ def test_body_ground_clearance(placed):
 
 
 def test_frame_stays_inside_track_loop_width(placed):
-    """車架都在履帶內側，不會被履帶刮到。"""
+    """車架都在履帶內側，不會被履帶刮到。
+
+    例外（2026-12-16 舵機座斜插試做）：出軸那面擋板在 z 48 以上往外加厚到 y 100.05，伸到鏈輪擋邊（y 99.7 起）上方。
+    那部分要整段高過擋邊頂（z 46.84）＋1、不到履帶內緣（BELT_Y0）；離鏈輪、履帶的 3 mm 間隙在 test_servo_lid.py 量。"""
+    from tracks_cad.geom import box
+
+    flange_top = P.WHEEL_Z + P.FLANGE_R
     for key in ("servo_pod_left", "servo_pod_right", "servo_cap", "chassis", "saddle"):
         for m in placed[key]:
-            x0, y0, z0, x1, y1, z1 = m.bounding_box()
-            assert max(abs(y0), abs(y1)) < P.WHEEL_Y0 - 1.0, key
+            inner = m ^ box(-1000, 1000, -(P.WHEEL_Y0 - 1.0), P.WHEEL_Y0 - 1.0, -100, 1000)
+            out = m - inner
+            if out.is_empty():
+                continue
+            assert key.startswith("servo_pod"), key
+            x0, y0, z0, x1, y1, z1 = out.bounding_box()
+            assert z0 > flange_top + 1.0, key
+            assert max(abs(y0), abs(y1)) < P.BELT_Y0, key
 
 
 # ---------------------------------------------------------------- 充電座

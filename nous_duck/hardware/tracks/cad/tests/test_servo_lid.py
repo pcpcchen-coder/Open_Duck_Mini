@@ -3,15 +3,14 @@
 使用者在整合線問（整合線轉述）：「你評估一下，這樣鴨子的重量分攤，是不是都靠這兩顆螺絲？」
 整合線問要維持採用的版本、還是試做重量壓在實心塑膠上的版本，使用者回答：「試做不靠螺絲版」。
 
-做法：前後端牆在外側那段長高成擋唇，蓋子往內偏 LID_SLIDE 放下、再往外推，兩側舌片滑進擋唇下面的溝。
-這裡檢查：溝往內開口、往外封住；推的整段路上蓋子不撞到任何零件；推到底舌片整段在擋唇下面；
-壓條在擋唇那段、壓在舵機頂面平的那段；舵機座頂沒有熱熔螺母、蓋子只有後梁夾緊那 2 個孔；
-新長出來的擋唇和柱子離鏈輪、履帶、底盤、支撐座都至少 3 mm；受力是手算估計（槓桿＋梁公式，不是應力分析），
-數字寫在 cad/README.md，這裡核對同一套算法。#227 的數字照 v2 上 test_servo_cap.py 的算法抄下來對照。
+前兩版試做是前後端牆長擋唇、蓋子推進去卡住（`9137510`；「擋唇加厚再看」後的 `c23a3a0`，在
+`claude/duck-j-tracks-servo-pod-solid-top` 分支）。這個分支換成使用者後來提的做法（整合線轉述）：
+「你試試看，加高最接近舵機輪軸這側的這面牆，做出溝槽．讓上蓋斜插進去後，再鎖上螺絲．這種做法怎樣？」
 
-同一天稍晚「擋唇加厚再看」（整合線問「舵機座要用哪一版？」，使用者回答：「擋唇加厚再看」，整合線轉述）：
-擋唇在溝口厚 6 mm（加厚前 2）、溝深 4 mm、舌片吃進 3.5（加厚前 1.8）、長 14 mm（加厚前 9）；溝頂和舌片頂面都是 45° 斜面；
-擋唇後面是實心塊（取代圓柱）。加厚前的數字在 BEFORE，用來對照。
+這裡檢查：出軸那面擋板加高、往外加厚的部分離驅動鏈輪和履帶至少 3 mm；溝的形狀（平頂＋45° 導角、兩端封住）；
+蓋子斜插的整段路（放下、推進、放平）除了壓條壓在舵機上，不撞到任何零件；舵機照樣從上面放；
+受力是手算估計（槓桿＋梁公式，**不是應力分析**），數字寫在 cad/README.md，這裡核對同一套算法。
+前兩版和 #227 的數字照它們當時的測試抄下來對照（`PREV`）。
 """
 
 import json
@@ -23,27 +22,36 @@ from manifold3d import CrossSection
 
 from tracks_cad import params as P
 from tracks_cad.build import OUT_DIR
-from tracks_cad.geom import box, cyl, to_trimesh
+from tracks_cad.geom import box, cyl, to_trimesh, union_all
 from tracks_cad.parts import (
     assembly_solids,
+    beam_end_y,
+    cap_rib_depth,
     cap_ribs,
+    cap_tilt_pivot,
+    cap_tilted,
+    cap_tongue_box,
+    face_groove_x,
+    face_roof_z,
+    face_top_z,
+    face_y,
     ledge_inserts,
-    lid_tongue_x,
-    lip_blocks,
-    lip_groove_profile,
-    lip_top_z,
-    lip_tongue_profile,
-    lip_wall_faces,
     plug_slot,
     pod_box,
     pod_xc,
+    roof_contact_y,
     servo_box,
+    servo_boxes,
 )
 
 #: 新長出來的部分和其他零件至少要留的距離（和 #227 一樣）。
 MIN_CLEAR = 3.0
-#: 加厚前（`9137510`）的擋唇尺寸，手算對照用。
-BEFORE = {"groove_d": 2.0, "engage": 1.8, "lip_t": 2.0, "lip_len": 9.0, "slide": 10.0}
+#: 前兩版試做和 #227 的手算數字（照它們當時的測試抄的），對照用。
+PREV = {
+    "lip_9137510": {"contact_mpa": 0.44, "lip_root_mpa": 1.3},
+    "lip_c23a3a0": {"contact_mpa": 0.14, "lip_root_mpa": 0.07, "wall_tension_mpa": 0.09},
+    "pr227": {"screw_each_n": 7.0, "screw_preload_each_n": (9.0, 16.0)},
+}
 
 
 @pytest.fixture(scope="module")
@@ -53,168 +61,23 @@ def placed(parts):
 
 def _min_dist(a, b, margin=25.0) -> float:
     """a 的表面取樣點到 b 的最近距離（只看 b 外框加 margin 以內的點；都在外面就回 inf）。"""
-    best = np.inf
     ta = to_trimesh(a)
-    pts = np.vstack([ta.vertices, ta.sample(20000, seed=0)])
+    pts = np.vstack([ta.vertices, ta.sample(30000, seed=0)])
     tb = to_trimesh(b)
     lo, hi = tb.bounds
     sel = pts[np.all((pts >= lo - margin) & (pts <= hi + margin), axis=1)]
-    if len(sel):
-        _, d, _ = trimesh.proximity.closest_point(tb, sel)
-        best = float(d.min())
-    return best
-
-
-def _is_hole(m, x, y, z, r):
-    return (m.slice(z) ^ CrossSection.circle(r, 32).translate([x, y])).area() < 1e-3
-
-
-def _new_pod_parts(pod):
-    """舵機座新長出來的部分：舵機座頂以上（擋唇）＋舵機座 x 範圍以外（實心塊）。"""
-    x0, x1, _, _, _, z1 = pod_box()
-    return (pod ^ box(-400, 400, -400, 400, z1 + 0.01, 200)) + (pod ^ box(-400, x0, -400, 400, -50, 200)) + (pod ^ box(x1, 400, -400, 400, -50, 200))
+    if not len(sel):
+        return np.inf
+    _, d, _ = trimesh.proximity.closest_point(tb, sel)
+    return float(d.min())
 
 
 def _inside(m, x, y, z, h=0.01) -> bool:
     return (m ^ box(x - h, x + h, y - h, y + h, z - h, z + h)).volume() > 1e-7
 
 
-# ---------------------------------------------------------------- 幾何
-def test_lips_symmetric_and_outboard():
-    """擋唇、溝、實心塊對舵機座 x 中心對稱（蓋子才能左右共用），在受力那一側：溝的範圍包住壓條。"""
-    (a0, a1, ay0, ay1, *_), (b0, b1, by0, by1, *_) = lip_blocks()
-    assert (a0 + b1) / 2 == pytest.approx(pod_xc()) and (a1 + b0) / 2 == pytest.approx(pod_xc())
-    assert (ay0, ay1) == (by0, by1) == P.LIP_Y
-    xa, xb = lip_wall_faces()
-    assert (xa + xb) / 2 == pytest.approx(pod_xc())
-    tx0, tx1 = lid_tongue_x()
-    assert (tx0 + tx1) / 2 == pytest.approx(pod_xc())
-    for r in cap_ribs():
-        assert P.LIP_Y[0] <= r[2] and r[3] <= P.LIP_Y[1]
-
-
-def test_lip_dimensions():
-    """擋唇加厚後的尺寸：溝口那裡擋唇厚 6、溝深 4（舌片吃進 3.5）、長 14；推 15 mm（擋唇長＋1）。"""
-    z1 = pod_box()[5]
-    assert lip_top_z() - (z1 + P.CAP_T + P.LIP_CLEAR) == pytest.approx(6.0)
-    assert P.LIP_GROOVE_D == 4.0 and P.LIP_TONGUE_D == 3.5
-    assert P.LIP_Y[1] - P.LIP_Y[0] == pytest.approx(14.0)
-    assert P.LID_SLIDE == pytest.approx(P.LIP_Y[1] - P.LIP_Y[0] + 1.0)
-    # 擋唇頂不高過履帶頂（上限的理由，見 README）
-    assert lip_top_z() <= P.WHEEL_Z + P.R_P + P.BELT_T / 2
-    # 舌片尖端還有 1 mm 厚
-    assert P.CAP_T - P.LIP_TONGUE_D == pytest.approx(1.0)
-
-
-@pytest.mark.parametrize("u", [0.3, 1.0, 2.0, 3.0, 3.4])
-def test_groove_and_tongue_45deg(parts, u):
-    """溝頂、舌片頂面都是 45°：在溝口往裡 u 的地方，溝頂高 CAP_T＋LIP_CLEAR−u、舌片頂高 CAP_T−u（舵機座頂起算）。前後兩道都查。"""
-    pod, cap = parts["servo_pod_left"].solid, parts["servo_cap"].solid
-    z1 = pod_box()[5]
-    y = sum(P.LIP_Y) / 2
-    for xi, sgn in zip(lip_wall_faces(), (-1.0, 1.0)):
-        x = xi + sgn * u
-        roof, top = z1 + P.CAP_T + P.LIP_CLEAR - u, z1 + P.CAP_T - u
-        assert _inside(pod, x, y, roof + 0.1) and not _inside(pod, x, y, roof - 0.1)
-        assert _inside(cap, x, y, top - 0.1) and not _inside(cap, x, y, top + 0.1)
-
-
-def test_groove_open_inward_closed_outward(parts):
-    """溝：往內那端開口（有 LIP_RAMP_H 的導入斜坡），往外那端封住（蓋子推到底就停）；溝上面是擋唇（實心）。"""
-    pod = parts["servo_pod_left"].solid
-    z1 = pod_box()[5]
-    u = 1.0
-    zg = z1 + P.CAP_T - u - 0.5  # 溝裡（舌片頂面以下）
-    zl = lip_top_z() - 1.0  # 擋唇裡
-    for xi, sgn in zip(lip_wall_faces(), (-1.0, 1.0)):
-        x = xi + sgn * u
-        for y in np.linspace(P.LIP_Y[0] + 0.5, P.LIP_Y[1] - 0.5, 6):
-            assert not _inside(pod, x, y, zg), ("溝裡要是空的", y)
-            assert _inside(pod, x, y, zl), ("擋唇要是實心", y)
-        assert _inside(pod, x, P.LIP_Y[1] + 0.5, zg)  # 往外那端封住
-        assert not _inside(pod, x, P.LIP_Y[0] - 0.5, zg) and not _inside(pod, x, P.LIP_Y[0] - 0.5, zl)
-        # 導入斜坡：擋唇往內那端，溝頂比正常高 LIP_RAMP_H；往外 LIP_RAMP_L 以後回到正常
-        roof = z1 + P.CAP_T + P.LIP_CLEAR - u
-        assert not _inside(pod, x, P.LIP_Y[0] + 0.2, roof + P.LIP_RAMP_H * 0.8)
-        assert _inside(pod, x, P.LIP_Y[0] + P.LIP_RAMP_L + 0.5, roof + 0.1)
-
-
-def test_tongues_engaged_under_lips(parts):
-    """推到底：俯視時舌片在擋唇下面的面積，每邊約 3.5 × 13.8 mm（加厚前 1.8 × 8.8）。"""
-    pod, cap = parts["servo_pod_left"].solid, parts["servo_cap"].solid
-    lip_plan = pod.slice(lip_top_z() - 0.5)
-    tongue_plan = cap.slice(pod_box()[5] + 0.5)
-    engaged = (lip_plan ^ tongue_plan).area()
-    each = P.LIP_TONGUE_D * (P.LIP_Y[1] - P.LIP_CLEAR - P.LIP_Y[0])
-    assert engaged == pytest.approx(2 * each, rel=0.02)
-    assert each / (BEFORE["engage"] * (BEFORE["lip_len"] - 0.2)) > 3.0
-
-
-@pytest.mark.parametrize("s", list(np.linspace(0.0, P.LID_SLIDE, 6)))
-def test_lid_slides_in_without_collision(placed, s):
-    """蓋子從往內偏 LID_SLIDE 的位置一路推到底：除了壓條壓在舵機上，不撞到任何零件（左邊算，右邊鏡像）。"""
-    cap = placed["servo_cap"][0].translate([0, -s, 0])
-    rib = union_ribs().translate([0, -s, 0])
-    for key, ms in placed.items():
-        if key == "servo_cap":
-            continue
-        for m in ms:
-            assert (cap ^ m).volume() < 1e-3, (key, s)
-    from tracks_cad.parts import servo_boxes
-
-    assert ((cap - rib) ^ servo_boxes()[0]).volume() < 1e-3
-
-
-def union_ribs():
-    from tracks_cad.geom import union_all
-
-    return union_all([box(*r) for r in cap_ribs()])
-
-
-def test_lid_drops_in_at_start_position(placed):
-    """往內偏 LID_SLIDE 的位置，蓋子可以從上面直直放下來、拿起來（舌片不在擋唇下面），
-    路上不撞到任何零件（支撐座、底盤都裝著）：換舵機不用拆支撐座。"""
-    cap = placed["servo_cap"][0].translate([0, -P.LID_SLIDE, 0])
-    for h in (0.5, 2.0, 5.0, 10.0, 20.0, 40.0, 60.0):
-        lifted = cap.translate([0, 0, h])
-        for key, ms in placed.items():
-            if key == "servo_cap":
-                continue
-            for m in ms:
-                assert (lifted ^ m).volume() < 1e-3, (key, h)
-
-
-def test_ribs_press_servo_on_flat_face():
-    """壓條底面比舵機頂面低 0.2 mm，在舵機槽裡面、只壓在舵機頂面平的那段（上游模型：x 出軸前 −7～+33、y 到出軸面往內 2.75）。"""
-    sx0, sx1, sy0, sy1, sz0, sz1 = servo_box()
-    c = P.SERVO_CLEAR
-    for x0, x1, y0, y1, z0, z1 in cap_ribs():
-        assert z0 == pytest.approx(sz1 - P.CAP_RIB_PRELOAD)
-        assert z1 - z0 == pytest.approx(c + P.CAP_RIB_PRELOAD)  # 壓條高 0.5 mm
-        assert -7.0 <= x0 - P.X_DRIVE and x1 - P.X_DRIVE <= 33.0
-        assert P.SERVO_TOP_Y - y1 >= 2.75 - 1e-9
-        assert (x0 + x1) / 2 == pytest.approx(pod_xc())
-
-
-def test_ribs_do_not_block_plug_slot():
-    for r in cap_ribs():
-        assert (box(*r) ^ plug_slot(P.LEDGE_Y0 - 1, servo_box()[2])).volume() < 1e-9
-
-
-def test_no_inserts_on_pod_top_only_clamp_holes_in_cap(parts):
-    """舵機座頂沒有熱熔螺母（#227 的 4 個拿掉；擋唇後面的實心塊沒有孔、內側柱子拿掉）；蓋子只有後梁夾緊那 2 個孔。"""
-    pod, cap = parts["servo_pod_left"].solid, parts["servo_cap"].solid
-    x0, x1, y0, _, _, z1 = pod_box()
-    for b in lip_blocks():
-        assert not _is_hole(pod, (b[0] + b[1]) / 2, (b[2] + b[3]) / 2, z1 - 1.0, 0.5)
-    xc = pod_xc()
-    for x in (xc - 21.0, xc + 21.0):  # #227 的內側螺絲柱
-        assert (pod.slice(z1 - 1.0) ^ CrossSection.circle(4.0, 32).translate([x, y0 - 4.0])).area() < 1e-3
-    holes = [p for p in cap.slice(P.CHASSIS_Z1 + 1.0).to_polygons() if _signed_area(p) < 0]
-    small = [p for p in holes if abs(_signed_area(p)) < 20.0]
-    assert len(small) == 2
-    for x, y in ledge_inserts():
-        assert _is_hole(cap, x, y, P.CHASSIS_Z1 + 1.0, P.M3_CLEAR / 2 - 0.1)
+def _is_hole(m, x, y, z, r):
+    return (m.slice(z) ^ CrossSection.circle(r, 32).translate([x, y])).area() < 1e-3
 
 
 def _signed_area(poly) -> float:
@@ -222,24 +85,128 @@ def _signed_area(poly) -> float:
     return 0.5 * float(np.dot(p[:, 0], np.roll(p[:, 1], -1)) - np.dot(p[:, 1], np.roll(p[:, 0], -1)))
 
 
-def test_pod_and_cap_still_left_right_common(parts):
-    """舵機座左右鏡像、蓋子對 x 中心對稱（右邊用同一件轉 180°）。"""
-    cap = parts["servo_cap"].solid
-    flipped = cap.mirror([1, 0, 0]).translate([2 * pod_xc(), 0, 0])
-    assert (cap ^ flipped).volume() == pytest.approx(cap.volume(), rel=1e-4)
+# ---------------------------------------------------------------- 擋板和溝的幾何
+def test_face_wall_dimensions():
+    """擋板加高到 z 58.1：45° 斜面從 z 48 長到 51.5（往外加厚到 y 100.05），溝在 z 51.5～55.1、深 2.5，
+    溝後面留 2.5、溝上面的擋唇 3。"""
+    yi, yo = face_y()
+    assert (yi, yo) == pytest.approx((95.05, 96.55))
+    assert P.FACE_BACK_Y == pytest.approx(100.05)
+    assert face_roof_z() == pytest.approx(55.1) and face_top_z() == pytest.approx(58.1)
+    assert P.FACE_BACK_Y - (yi + P.FACE_GROOVE_D) == pytest.approx(2.5)
+    # 加高前（#227、c23a3a0 的擋板）只到舵機座頂 z 36.83；c23a3a0 的擋唇頂 47.53
+    assert face_top_z() - pod_box()[5] == pytest.approx(21.27, abs=0.01)
 
 
-@pytest.mark.parametrize("key", ["drive_sprocket", "track_belt", "chassis", "saddle_legless", "hip_bracket", "idler_sprocket"])
-def test_new_parts_clear_of_others(placed, key):
-    """新長出來的部分（擋唇、實心塊）離其他零件至少 3 mm。左邊算（右邊是鏡像）。"""
-    new = _new_pod_parts(placed["servo_pod_left"][0])
+def test_face_wall_too_thin_below_flare():
+    """為什麼溝不能做低一點：舵機頂以上、z 48 以下，擋板只能在 y 95.05～96.55（1.5 mm 厚，比舵盤凸出的 1.95 還薄）。
+    往外是驅動鏈輪凸台（y 96.7 起、頂到 z 36.2）和擋邊（y 99.7 起、頂到 z 46.8）；往內是舵機槽（舵機要從上面放）。"""
+    yi, yo = face_y()
+    assert yo - yi == pytest.approx(P.POD_FACE_T) and P.POD_FACE_T < P.HORN_PROUD
+    flange_top = P.WHEEL_Z + P.FLANGE_R
+    assert flange_top == pytest.approx(46.84, abs=0.01)
+    # 斜面起點（y 96.55、z 48）離擋邊頂角（y 99.7、z 46.84）：45° 斜面的垂直距離 ≥ 3
+    d = abs((P.WHEEL_Y0 - yo) - (flange_top - P.FACE_FLARE_Z)) / np.sqrt(2)
+    assert d >= MIN_CLEAR
+
+
+@pytest.mark.parametrize("x", [None, -145.0, -110.0])
+def test_groove_section(parts, x):
+    """溝的剖面（在幾個 x 探）：溝裡是空的、溝頂靠溝底那 1.5 mm 是平的、溝口 45° 導角、上面擋唇和後面背牆是實心。"""
+    pod = parts["servo_pod_left"].solid
+    x = pod_xc() if x is None else x
+    yi = face_y()[0]
+    yb = yi + P.FACE_GROOVE_D
+    z0, zr = P.FACE_GROOVE_Z0, face_roof_z()
+    assert not _inside(pod, x, yi + 1.0, (z0 + zr) / 2)  # 溝裡
+    assert not _inside(pod, x, yb - 0.1, z0 + 0.1)
+    assert _inside(pod, x, yb + 0.2, (z0 + zr) / 2)  # 背牆
+    assert _inside(pod, x, yb - 0.5, zr + 0.05) and not _inside(pod, x, yb - 0.5, zr - 0.05)  # 平頂
+    assert _inside(pod, x, yb - P.FACE_ROOF_FLAT + 0.1, zr + 0.05)
+    # 導角：溝口往裡 0.5 的地方，溝頂在 zr + 0.5 左右
+    assert not _inside(pod, x, yi + 0.5, zr + 0.4) and _inside(pod, x, yi + 0.5, zr + 0.65)
+    assert _inside(pod, x, yi + 0.5, face_top_z() - 0.5)  # 擋唇
+    assert not _inside(pod, x, yi - 0.5, z0 - 0.5)  # 擋板內面以內（舵機槽上方）是空的
+
+
+def test_groove_closed_at_both_ends(parts):
+    """溝兩端各留 1.5 mm 的牆，不通到前後端：蓋子前後也被擋住。"""
+    pod = parts["servo_pod_left"].solid
+    x0, x1, *_ = pod_box()
+    xa, xb = face_groove_x()
+    assert (xa - x0, x1 - xb) == pytest.approx((P.FACE_GROOVE_END, P.FACE_GROOVE_END))
+    z = (P.FACE_GROOVE_Z0 + face_roof_z()) / 2
+    y = face_y()[0] + 1.0
+    assert _inside(pod, x0 + 0.75, y, z) and _inside(pod, x1 - 0.75, y, z)
+    assert not _inside(pod, xa + 0.5, y, z) and not _inside(pod, xb - 0.5, y, z)
+
+
+def test_tongue_in_groove(parts):
+    """放平鎖好時：舌片吃進溝 2.2 mm（尖端離溝底 0.3），頂離溝頂 0.1、底離溝底 0.5，兩端離溝端 0.3；
+    舌片頂和溝頂平的那段重疊 1.2 mm（受力面）。"""
+    t = cap_tongue_box()
+    yi = face_y()[0]
+    yb = yi + P.FACE_GROOVE_D
+    assert t[3] - yi == pytest.approx(2.2) and yb - t[3] == pytest.approx(0.3)
+    assert face_roof_z() - t[5] == pytest.approx(0.1) and t[4] - P.FACE_GROOVE_Z0 == pytest.approx(0.5)
+    xa, xb = face_groove_x()
+    assert (t[0] - xa, xb - t[1]) == pytest.approx((0.3, 0.3))
+    assert t[3] - (yb - P.FACE_ROOF_FLAT) == pytest.approx(1.2)
+    cap, pod = parts["servo_cap"].solid, parts["servo_pod_left"].solid
+    assert (cap ^ pod).volume() < 1e-6
+    assert _inside(cap, pod_xc(), t[3] - 0.1, t[5] - 0.1)
+
+
+# ---------------------------------------------------------------- 間隙
+def _outward(pod):
+    """擋板往外加厚、超出原本舵機座外框（y 96.55）的部分。"""
+    return pod ^ box(-400, 400, pod_box()[3] + 0.01, 400, -50, 200)
+
+
+def _raised(pod):
+    """舵機座頂以上新長出來的部分。"""
+    return pod ^ box(-400, 400, -400, 400, pod_box()[5] + 0.01, 200)
+
+
+@pytest.mark.parametrize("key", ["drive_sprocket", "track_belt"])
+def test_outward_part_clears_sprocket_and_belt(placed, key):
+    """往外加厚的部分（45° 斜面、背牆）離驅動鏈輪（擋邊）和履帶都至少 3 mm（量到 3.03、3.75）。"""
+    d = min(_min_dist(_outward(placed["servo_pod_left"][0]), m) for m in placed[key])
+    assert d >= MIN_CLEAR, (key, d)
+
+
+def test_raised_wall_not_closer_to_sprocket_than_before(placed):
+    """擋板原厚度往上長的那段，在驅動鏈輪凸台正上方（凸台頂 z 36.2）：舵機座頂以上 1 mm 起離凸台 1.68 mm。
+    舵機座原本的擋板（加高前就有）離凸台 0.5 mm、蓋子離凸台 2.0 mm，這段沒有比它們近。"""
+    pod = placed["servo_pod_left"][0]
+    above = pod ^ box(-400, 400, -400, 400, pod_box()[5] + 1.0, 200)
+    d_above = min(_min_dist(above, m) for m in placed["drive_sprocket"])
+    d_pod = min(_min_dist(pod, m) for m in placed["drive_sprocket"])
+    assert d_above == pytest.approx(1.68, abs=0.05)
+    assert d_pod == pytest.approx(0.52, abs=0.05)
+
+
+@pytest.mark.parametrize("key", ["chassis", "saddle_legless", "hip_bracket", "idler_sprocket"])
+def test_raised_part_clears_others(placed, key):
+    """舵機座頂以上新長出來的部分，離底盤、支撐座、骨盆架、導輪至少 3 mm（離支撐座約 45 mm）。"""
+    new = _raised(placed["servo_pod_left"][0])
     for other in placed[key]:
         assert _min_dist(new, other) >= MIN_CLEAR, key
 
 
-def test_block_gap_to_sprocket_boss():
-    """實心塊（從舵機座底長上來）外緣到驅動鏈輪凸台（y = HORN_FACE_Y 起）3.2 mm（和 #227 的柱子一樣）。"""
-    assert P.HORN_FACE_Y - lip_blocks()[0][3] == pytest.approx(3.2, abs=0.01)
+def test_servo_case_drops_in_past_raised_wall(placed):
+    """舵機外殼照樣從上面直直放進去（插好線）：加高的擋板在舵機槽外面，抬高 0～60 mm 都不碰舵機座。
+    舵盤不在這個檢查裡：上游模型裝著舵盤的舵機直直放，#227 的擋板（加高前）就會在抬高 3～20 mm 時撞到舵盤，
+    要先放舵機、再從 Ø25 孔裝舵盤（見 README）。加高不改變這件事。"""
+    pod = placed["servo_pod_left"][0]
+    s = servo_boxes()[0]
+    for dz in (0.0, 2.0, 5.0, 10.0, 20.0, 30.0, 45.0, 60.0):
+        assert (s.translate([0, 0, dz]) ^ pod).volume() < 1e-6, dz
+
+
+def test_ribs_do_not_block_plug_slot():
+    for r in cap_ribs():
+        assert (box(*r) ^ plug_slot(P.LEDGE_Y0 - 1, servo_box()[2])).volume() < 1e-9
 
 
 def test_ground_clearance_unchanged(placed):
@@ -261,6 +228,112 @@ def test_clamp_screws_reachable_from_above(placed):
                     assert (m ^ reach).volume() < 1e-6, key
 
 
+# ---------------------------------------------------------------- 斜插
+def _rib():
+    return union_all([box(*r) for r in cap_ribs()])
+
+
+def _collisions(placed, th, dy=0.0, dz=0.0):
+    """蓋子斜 th 度、沿 y 移 dy、往上 dz 時撞到的零件（壓條壓進舵機那塊是故意的，不算）。"""
+    cap = cap_tilted(placed["servo_cap"][0], th, dy).translate([0, 0, dz])
+    rib = cap_tilted(_rib(), th, dy).translate([0, 0, dz])
+    out = []
+    for key, ms in placed.items():
+        if key == "servo_cap":
+            continue
+        for m in ms:
+            if (cap ^ m).volume() > 1e-3:
+                out.append(key)
+    if ((cap - rib) ^ servo_boxes()[0]).volume() > 1e-3:
+        out.append("servo")
+    return out
+
+
+@pytest.mark.parametrize("dz", [40.0, 10.0, 3.0, 0.0])
+def test_tilt_step1_lower_tilted(placed, dz):
+    """① 蓋子斜 8°（內側抬高）、往內偏 3 mm，從上面放下來：舌片尖端在擋板內面以內，不碰任何零件。"""
+    assert _collisions(placed, P.CAP_TILT_DEG, -3.0, dz) == []
+
+
+@pytest.mark.parametrize("dy", [-3.0, -2.0, -1.0, -0.5, 0.0])
+def test_tilt_step2_push_tongue_in(placed, dy):
+    """② 斜著往外推 3 mm，舌片插進溝。"""
+    assert _collisions(placed, P.CAP_TILT_DEG, dy) == []
+
+
+@pytest.mark.parametrize("th", [8.0, 6.0, 4.0, 2.0, 1.0, 0.5, 0.0])
+def test_tilt_step3_lay_down(placed, th):
+    """③ 以支點（舌片頂面、溝頂平段往內那條邊）把內側放平：夾塊從上面落到後梁頂面，只有壓條壓到舵機。"""
+    assert _collisions(placed, th) == []
+
+
+@pytest.mark.parametrize("th", [10.0, 12.0])
+def test_tilt_has_margin(placed, th):
+    """斜到 12° 推進去也不撞（量到 14° 也可以），手抖一點沒關係。"""
+    assert _collisions(placed, th) == []
+    assert _collisions(placed, th, -3.0) == []
+
+
+def test_tilt_pivot_and_inner_rise():
+    """支點在 y 96.05（溝頂平段往內的邊）、z 55.0；斜 8° 時夾塊底離後梁頂約 7 mm。"""
+    py, pz = cap_tilt_pivot()
+    assert (py, pz) == pytest.approx((96.05, 55.0))
+    clamp_bottom = box(-142.0, -113.0, P.LEDGE_Y0, P.LEDGE_Y0 + 1.0, P.CHASSIS_Z1, P.CHASSIS_Z1 + 0.5)
+    rise = cap_tilted(clamp_bottom, P.CAP_TILT_DEG).bounding_box()[2] - P.CHASSIS_Z1
+    assert 6.0 < rise < 9.0
+
+
+def test_rib_touches_servo_only_at_the_end():
+    """壓條在放到剩約 1.1° 時才碰到舵機頂面：前面都懸空，放平前最後一段才壓，刮擦很少。"""
+    s = servo_boxes()[0]
+    assert (cap_tilted(_rib(), 1.5) ^ s).volume() < 1e-7
+    assert (cap_tilted(_rib(), 0.5) ^ s).volume() > 1e-3
+    z_contact = cap_tilted(_rib(), 1.1).bounding_box()[2]
+    assert z_contact == pytest.approx(servo_box()[5], abs=0.02)
+
+
+def test_ribs_press_servo_on_flat_face():
+    """壓條底面比舵機頂面低 CAP_RIB_PRELOAD（0.1），只壓在舵機頂面平的那段（上游模型：x 出軸前 −7～+33、y 到出軸面往內 2.75）。"""
+    sx0, sx1, sy0, sy1, sz0, sz1 = servo_box()
+    assert cap_rib_depth() == pytest.approx(0.1)
+    for x0, x1, y0, y1, z0, z1 in cap_ribs():
+        assert z0 == pytest.approx(sz1 - P.CAP_RIB_PRELOAD)
+        assert -7.0 <= x0 - P.X_DRIVE and x1 - P.X_DRIVE <= 33.0
+        assert P.SERVO_TOP_Y - y1 >= 2.75 - 1e-9
+        assert (x0 + x1) / 2 == pytest.approx(pod_xc())
+
+
+def test_no_inserts_on_pod_top_only_clamp_holes_in_cap(parts):
+    """舵機座頂沒有熱熔螺母、沒有螺絲柱；蓋子只有後梁夾緊那 2 個孔。"""
+    pod, cap = parts["servo_pod_left"].solid, parts["servo_cap"].solid
+    x0, x1, y0, _, _, z1 = pod_box()
+    xc = pod_xc()
+    for x in (xc - 21.0, xc + 21.0):  # #227 的內側螺絲柱
+        assert (pod.slice(z1 - 1.0) ^ CrossSection.circle(4.0, 32).translate([x, y0 - 4.0])).area() < 1e-3
+    holes = [p for p in cap.slice(P.CHASSIS_Z1 + 1.0).to_polygons() if _signed_area(p) < 0]
+    assert len([p for p in holes if abs(_signed_area(p)) < 20.0]) == 2
+    for x, y in ledge_inserts():
+        assert _is_hole(cap, x, y, P.CHASSIS_Z1 + 1.0, P.M3_CLEAR / 2 - 0.1)
+
+
+def test_cap_still_left_right_common(parts):
+    """蓋子對舵機座 x 中心對稱（右邊用同一件轉 180°）。"""
+    cap = parts["servo_cap"].solid
+    flipped = cap.mirror([1, 0, 0]).translate([2 * pod_xc(), 0, 0])
+    assert (cap ^ flipped).volume() == pytest.approx(cap.volume(), rel=1e-4)
+
+
+def test_cap_prints_standing_on_clamp(parts):
+    """蓋子立起來印（繞 x 轉 90°）：夾塊往內那端（y 40 的兩塊，約 2 × 9 × 11.3）貼床，舌片朝上，高 57.25 mm。"""
+    p = parts["servo_cap"]
+    assert p.print_angle_x() == 90.0
+    m = p.printable()
+    assert m.bounding_box()[5] == pytest.approx(57.25, abs=0.01)
+    tm = to_trimesh(m)
+    bed = (np.abs(tm.triangles_center[:, 2]) < 0.05) & (tm.face_normals[:, 2] < -0.99)
+    assert tm.area_faces[bed].sum() == pytest.approx(204.1, abs=1.0)
+
+
 # ---------------------------------------------------------------- 受力手算（估計，不是應力分析）
 E_RANGE = (2000.0, 3500.0)  # 列印 PLA 的彈性模數（MPa）大概範圍，實際看填充、層向
 
@@ -270,181 +343,162 @@ def _f():
     return st["total_kg"] * 9.81 * (P.X_IDLER - st["com_mm"][0]) / P.CENTER_DIST / 2
 
 
-def _lever(y_top):
-    """舵機當槓桿：力 f 在履帶中心往上推；蓋子在 y_top 往下壓（R_cap）、舵機座底板在舵機內側下緣往上頂（R_floor）。"""
+def _r_cap():
+    """舵機當槓桿：力 f 在履帶中心往上推；蓋子在壓條外緣（y 91）往下壓（R_cap）、舵機座底板在舵機內側下緣往上頂。"""
     f = _f()
+    y_top = P.CAP_RIB_Y[1]
     sy0 = servo_box()[2]
-    r_floor = f * (P.TRACK_YC - y_top) / (y_top - sy0)
-    return f, f + r_floor, r_floor
+    return f + f * (P.TRACK_YC - y_top) / (y_top - sy0)
+
+
+def _share():
+    """蓋子當槓桿：壓條往上頂（y 89.5），溝頂（接觸帶中點 y 96.65）和後梁夾緊螺絲（y 47.875）往下拉住。
+    螺絲分到 (溝頂 − 壓條) / (溝頂 − 螺絲)。"""
+    yc, ys, yr = roof_contact_y(), ledge_inserts()[0][1], sum(P.CAP_RIB_Y) / 2
+    return (yc - yr) / (yc - ys)
 
 
 def test_lever_loads():
-    """#227 的算法（蓋子壓在舵機外側上緣 y 94.75）R_cap 12.4 N；壓條實際停在 y 91（兩個版本都是），用 91 算是 13.8 N。
-    R_floor：舵機內側下緣壓在舵機座底板。底板和舵機座一體，所以這一點兩個版本都不經過螺絲；
-    整合線提的「舵機從下面放、底蓋只管抬車」的版本，這個力會落在底蓋和它的螺絲上（見 README）。"""
-    f, r_cap_227, _ = _lever(servo_box()[3])
-    assert f == pytest.approx(7.6, abs=0.1)
-    assert r_cap_227 == pytest.approx(12.4, abs=0.1)
-    _, r_cap, r_floor = _lever(P.CAP_RIB_Y[1])
-    assert r_cap == pytest.approx(13.8, abs=0.1)
-    assert r_floor == pytest.approx(6.2, abs=0.1)
+    """每個後輪約 7.6 N；蓋子要擋住約 13.9 N（壓條 y 88～91 和前兩版一樣）。"""
+    assert _f() == pytest.approx(7.6, abs=0.1)
+    assert _r_cap() == pytest.approx(13.9, abs=0.1)
 
 
-def _w():
-    return _lever(P.CAP_RIB_Y[1])[1] / 2  # 每邊擋唇的垂直力
+def test_screw_share_static():
+    """螺絲分到約 15%：靜態 13.9 N 裡，溝頂擋 11.9 N、2 顆 M3 × 20 合計約 2.0 N（每顆約 1 N）。
+    #227 的外側 2 顆 M3 × 8 每顆約 7 N（加上預壓每顆多 9～16 N）；前兩版擋唇試做螺絲不受力。"""
+    k = _share()
+    r = _r_cap()
+    assert roof_contact_y() == pytest.approx(96.65)
+    assert k == pytest.approx(0.147, abs=0.002)
+    assert k * r == pytest.approx(2.04, abs=0.05)
+    assert (1 - k) * r == pytest.approx(11.87, abs=0.05)
+    assert k * r / 2 < PREV["pr227"]["screw_each_n"] / 5
 
 
-def _contact_len():
-    """舌片和擋唇沿 y 重疊的長度。"""
-    return P.LIP_Y[1] - P.LIP_CLEAR - P.LIP_Y[0]
+def _groove_len():
+    xa, xb = face_groove_x()
+    return xb - xa
 
 
-def test_contact_pressures():
-    """每個接觸面的平均面壓（MPa，靜態）。
-
-    - 舵機頂面 → 壓條：0.12（沒變）。
-    - 舌片 → 擋唇：45° 斜面，法向力 = 垂直力 × √2，斜面寬 3.5 × √2：約 0.14（加厚前平面 1.8 × 8.8：0.44）。
-    """
-    w = _w()
-    rib = cap_ribs()[0]
-    p_rib = 2 * w / ((rib[1] - rib[0]) * (rib[3] - rib[2]))
-    p_lip = w * np.sqrt(2) / (P.LIP_TONGUE_D * np.sqrt(2) * _contact_len())
-    p_before = w / (BEFORE["engage"] * (BEFORE["lip_len"] - 0.2))
-    assert p_rib == pytest.approx(0.125, abs=0.005)
-    assert p_lip == pytest.approx(0.14, abs=0.01)
-    assert p_before == pytest.approx(0.44, abs=0.01)
+def _roof_force():
+    return (1 - _share()) * _r_cap()
 
 
-def test_lip_root_estimate():
-    """擋唇根部（溝最裡面那個垂直面：高 = 擋唇頂到溝底最低的溝頂、長 14）：垂直力在舌片接觸面的中點，
-    力臂 = 溝深 − 舌片吃進的一半。彎曲約 0.07 MPa、剪切約 0.05 MPa（加厚前 2 mm 平板：1.3、0.38）。"""
-    w = _w()
-    z1 = pod_box()[5]
-    h = lip_top_z() - (z1 + P.CAP_T + P.LIP_CLEAR - P.LIP_GROOVE_D)
-    length = P.LIP_Y[1] - P.LIP_Y[0]
-    arm = P.LIP_GROOVE_D - P.LIP_TONGUE_D / 2
-    sigma = w * arm / (length * h**2 / 6)
-    tau = w / (length * h)
-    assert h == pytest.approx(10.0)
-    assert sigma == pytest.approx(0.067, abs=0.005)
-    assert tau == pytest.approx(0.05, abs=0.005)
-    # 加厚前
-    arm0 = 0.2 + BEFORE["engage"] / 2
-    s0 = w * arm0 / (BEFORE["lip_len"] * BEFORE["lip_t"] ** 2 / 6)
-    assert s0 == pytest.approx(1.3, abs=0.1)
-    assert w / (BEFORE["lip_len"] * BEFORE["lip_t"]) == pytest.approx(0.38, abs=0.02)
+def test_roof_contact_pressure():
+    """舌片 → 溝頂：重疊 1.2 × 48.2 mm，靜態約 0.21 MPa（`9137510` 0.44、`c23a3a0` 0.14）。"""
+    t = cap_tongue_box()
+    area = 1.2 * (t[1] - t[0])
+    p = _roof_force() / area
+    assert area == pytest.approx(57.9, abs=0.1)
+    assert p == pytest.approx(0.205, abs=0.005)
+    assert PREV["lip_c23a3a0"]["contact_mpa"] < p < PREV["lip_9137510"]["contact_mpa"]
 
 
-def test_tongue_root_estimate():
-    """現在最薄的受力斷面是舌片（蓋子那側）：在溝口厚 4.5、往裡越來越薄。
-    溝口那個斷面：力在接觸面中點（往裡 1.75），約 0.25 MPa；往裡 2 mm（厚 2.5）只剩外面那段的力，約 0.15 MPa。"""
-    w = _w()
-    length = _contact_len()
-    d = P.LIP_TONGUE_D
-    s_mouth = w * d / 2 / (length * P.CAP_T**2 / 6)
-    frac = (d - 2.0) / d
-    s_2 = w * frac * (d - 2.0) / 2 / (length * (P.CAP_T - 2.0) ** 2 / 6)
-    assert s_mouth == pytest.approx(0.26, abs=0.02)
-    assert s_2 == pytest.approx(0.15, abs=0.02)
+def test_lip_root():
+    """溝上面的擋唇（水平 3 mm 板，從背牆懸出，力在 0.9 mm 外）：彎曲約 0.15 MPa、剪切約 0.08 MPa。
+    擋唇是水平的，彎曲應力在層內（列印的強方向）。`9137510` 1.3、`c23a3a0` 0.07。"""
+    w, length = _roof_force(), _groove_len()
+    arm = face_y()[0] + P.FACE_GROOVE_D - roof_contact_y()
+    assert arm == pytest.approx(0.9)
+    assert 6 * w * arm / (length * P.FACE_LIP_T**2) == pytest.approx(0.146, abs=0.005)
+    assert w / (length * P.FACE_LIP_T) == pytest.approx(0.081, abs=0.005)
 
 
-def test_wedge_pushes_walls_out():
-    """45° 斜面：每邊擋唇除了往上被頂，也被往外推（和垂直力一樣大，約 6.9 N）。實心塊在舵機座頂那層（9.5 × 14）
-    當懸臂，力臂到接觸面中點約 2.95 mm：彎曲約 0.1 MPa。蓋子沿 x 被兩邊擠壓，約 6.9 N。"""
-    w = _w()
-    arm = P.CAP_T + P.LIP_CLEAR - P.LIP_TONGUE_D / 2
-    t = P.POD_WALL + P.LIP_BLOCK_OUT
-    sigma = w * arm / ((P.LIP_Y[1] - P.LIP_Y[0]) * t**2 / 6)
-    assert sigma == pytest.approx(0.1, abs=0.01)
+def _backing_per_n():
+    """溝後面的背牆（2.5 mm 厚、溝高 3.6）：擋唇被往上頂，背牆受拉＋彎（偏心 2.15），**跨層**。回傳每 N 溝頂力的應力、厚、偏心。"""
+    yb = face_y()[0] + P.FACE_GROOVE_D
+    t = P.FACE_BACK_Y - yb
+    e = (yb + P.FACE_BACK_Y) / 2 - roof_contact_y()
+    length = _groove_len()
+    return 1 / (length * t) + 6 * e / (length * t**2), t, e
 
 
-def test_wall_tension_across_layers(parts):
-    """擋唇把蓋子往上頂的力拉回舵機座：溝那幾層（最細）的斷面是溝後面的實心塊，每邊約 77 mm² 以上，
-    R_cap / 2 拉著，跨層的拉應力約 0.09 MPa（加厚前 63 mm²、0.11）。列印 PLA 層間拉伸強度一般估 10 MPa 以上（沒有查實測值）。"""
+def test_backing_across_layers():
+    """背牆跨層：靜態約 0.60 MPa。溝底一開始放在 z 50.5（背牆 1.5 mm、偏心 1.65）算到 1.23 MPa，所以抬高 1 mm。
+    `c23a3a0` 的端牆跨層拉約 0.09 MPa。這是這一版最弱的地方（跨層、而且彎曲為主）。"""
+    per_n, t, e = _backing_per_n()
+    assert (t, e) == pytest.approx((2.5, 2.15))
+    assert per_n * _roof_force() == pytest.approx(0.60, abs=0.02)
+    length, w = _groove_len(), _roof_force()
+    thin = w / (length * 1.5) + 6 * w * 1.65 / (length * 1.5**2)
+    assert thin == pytest.approx(1.23, abs=0.02)
+
+
+def test_face_wall_carries_load_across_layers(parts):
+    """這一版新多出來的受力：溝頂的力要經出軸那面擋板（1.5 mm）往下拉回舵機座本體，**跨層**。
+    最窄在舵盤孔那一層（扣掉 Ø25 孔剩約 27 mm）：只算拉約 0.29 MPa；把力線偏出擋板中心 0.85 mm 的彎也算進去
+    （窄條、沒算擋板兩端和端牆、底板相連，偏保守）約 1.3 MPa。舵機座頂以上（全長 51.8）約 0.15／0.67 MPa。
+    前兩版擋唇的力走端牆和實心塊，不經過這面擋板。"""
     pod = parts["servo_pod_left"].solid
-    x0, x1, _, _, _, z1 = pod_box()
-    w = _w()
-    worst = np.inf
-    for dz in (0.3, 1.0, 2.0, 3.0, 4.0):
-        cs = pod.slice(z1 + dz)
-        for xa in (x0 - 10.0, x1 - P.POD_WALL):
-            area = (cs ^ CrossSection.square([13.0, P.LIP_Y[1] - P.LIP_Y[0] + 3.0]).translate([xa, P.LIP_Y[0] - 1.5])).area()
-            worst = min(worst, area)
-    assert worst > 75.0
-    assert w / worst < 0.1
+    yi, yo = face_y()
+    t = yo - yi
+    e = roof_contact_y() - (yi + yo) / 2
+    w = _roof_force()
+    assert e == pytest.approx(0.85)
+    out = []
+    for z in (P.WHEEL_Z, pod_box()[5] + 3.0):
+        area = (pod.slice(z) ^ CrossSection.square([200.0, t + 0.1]).translate([-250.0, yi - 0.05])).area()
+        length = area / t
+        out.append((length, w / area, w / area + 6 * w * e / (length * t**2)))
+    assert out[0] == pytest.approx((26.95, 0.29, 1.29), abs=0.02)
+    assert out[1] == pytest.approx((51.82, 0.15, 0.67), abs=0.02)
 
 
-def _strip(t, b):
-    return b * t**3 / 12
-
-
-#: 蓋子窄條模型的寬度：三個版本都取 9 mm（加厚前擋唇的長度），只為了互相比較；忽略整片蓋板一起受力，偏保守。
-STRIP_B = 9.0
-
-
-def _span():
-    """蓋子兩端支點的距離：擋唇接觸面中點（溝口往裡 LIP_TONGUE_D / 2）。"""
-    xa, xb = lip_wall_faces()
-    return (xb - xa) + P.LIP_TONGUE_D
-
-
-def test_cap_bending_same_strip_model_all_versions():
-    """蓋子沿 x 彎（窄條梁，寬 9 mm）：
-
-    - 加厚後：跨 49.3 mm、4.5 mm 厚：0.09～0.15 mm。
-    - 加厚前：跨 47.8 mm：0.08～0.14 mm（擋唇加厚不是為了這個，蓋子幾乎一樣）。
-    - #227：跨 55.8 mm、3 mm 厚、力在 ±12 mm 兩點：0.54～0.94 mm。
-      #227 自己的手算（README）只算了沿 y 的彎（0.015～0.026 mm），沒算這個方向；都要等試配才知道真的多少。
-    """
-    r_cap = 2 * _w()
+def test_tongue_and_cap_plate_across_layers():
+    """蓋子立起來印，所以舌片根部和蓋板沿 y 的彎都是跨層：
+    舌片（3 mm，從外緣懸出 1.8 到接觸帶中點）約 0.30 MPa；蓋板在斜撐開始的地方（y 78.1，全寬 51.8、4.5 厚，
+    彎矩 = 螺絲力 × 到螺絲的距離）約 0.35 MPa。"""
+    t = cap_tongue_box()
+    w = _roof_force()
+    arm = roof_contact_y() - t[2]
+    assert arm == pytest.approx(1.8)
+    assert 6 * w * arm / ((t[1] - t[0]) * P.CAP_TONGUE_T**2) == pytest.approx(0.295, abs=0.01)
+    zt = pod_box()[5] + P.CAP_T
+    y_gusset = t[2] - P.CAP_FLANGE_T - (t[5] - zt) - 0.1
+    assert y_gusset == pytest.approx(78.08, abs=0.01)
+    m = _share() * _r_cap() * (y_gusset - ledge_inserts()[0][1])
     x0, x1, *_ = pod_box()
-    i_new = _strip(P.CAP_T, STRIP_B)
-    span = _span()
-    new = [5 * r_cap * span**3 / (384 * e * i_new) for e in E_RANGE]
-    assert span == pytest.approx(49.3, abs=0.05)
-    assert new[0] == pytest.approx(0.15, abs=0.01) and new[1] == pytest.approx(0.09, abs=0.01)
-    span0 = (x1 - x0) - 2 * (P.POD_WALL - BEFORE["groove_d"] / 2)
-    before = [5 * r_cap * span0**3 / (384 * e * i_new) for e in E_RANGE]
-    assert span0 == pytest.approx(47.8, abs=0.05)
-    assert before[0] == pytest.approx(0.14, abs=0.01) and before[1] == pytest.approx(0.08, abs=0.01)
-    m = r_cap / 4 * (span - P.CAP_RIB_HALF_L)
-    assert m / (STRIP_B * P.CAP_T**2 / 6) == pytest.approx(3.5, abs=0.1)
-    # #227（數字照 v2 上的幾何：外側柱子在端牆外 2 mm、蓋板 3 mm、壓條在 x 中心 ±12）
-    span_227 = (x1 - x0) + 2 * 2.0
-    a = span_227 / 2 - 12.0
-    i_227 = _strip(3.0, 9.0)
-    old = [(r_cap / 2) * a * (3 * span_227**2 - 4 * a**2) / (24 * e * i_227) for e in E_RANGE]
-    assert old[0] == pytest.approx(0.94, abs=0.02) and old[1] == pytest.approx(0.54, abs=0.02)
+    assert 6 * m / ((x1 - x0) * P.CAP_T**2) == pytest.approx(0.35, abs=0.02)
 
 
-def _preload(span):
-    return [384 * e * _strip(P.CAP_T, STRIP_B) * P.CAP_RIB_PRELOAD / (5 * span**3) for e in E_RANGE]
+def _compliance(e_mod):
+    """壓條那點每 N 往上移多少（mm/N）：蓋板沿 y 當簡支梁（螺絲～溝頂，取夾塊那麼寬 29 mm、4.5 厚，忽略外緣斜撐，偏軟）
+    ＋溝張開（背牆彎＋拉、擋唇懸臂），換算到壓條。"""
+    yc, ys, yr = roof_contact_y(), ledge_inserts()[0][1], sum(P.CAP_RIB_Y) / 2
+    a, span = yc - yr, yc - ys
+    b = span - a
+    plate = a**2 * b**2 / (3 * e_mod * (29.0 * P.CAP_T**3 / 12) * span)
+    _, t, e = _backing_per_n()
+    h = P.FACE_GROOVE_H
+    arm = face_y()[0] + P.FACE_GROOVE_D - yc
+    unit = e**2 * h * 12 / (e_mod * t**3) + h / (e_mod * t) + arm**3 * 12 / (3 * e_mod * P.FACE_LIP_T**3)
+    groove = unit / _groove_len() * (b / span) ** 2
+    return plate + groove
 
 
 def test_rib_preload_estimate():
-    """壓條多壓 0.2 mm 的夾緊力（同一個窄條模型）：約 18～31 N（加厚前 19～34），比靜態把舵機往上頂的 13.8 N 大，
-    所以車放在地上時舵機不會把蓋子再頂起來；夾緊力的反作用也落在擋唇（壓條在擋唇那段），不經過後梁夾緊螺絲。"""
-    pre = _preload(_span())
-    assert pre[0] == pytest.approx(17.5, abs=0.5) and pre[1] == pytest.approx(30.6, abs=0.5)
-    assert pre[0] > 2 * _w()
+    """壓條名目多壓 0.1；舌片頂和溝頂還有 0.1 間隙，蓋子外緣被頂上去收掉間隙時，壓條那裡跟著抬約 0.083～0.085
+    （以螺絲或夾塊外緣為支點），名目只剩約 0.015～0.017 mm → 夾緊力約 10～21 N。
+    列印誤差只要多 0.1 mm，就變成約 78～139 N：背牆跨層 3.3～6.0 MPa、螺絲合計 11～20 N。
+    所以這一版的夾緊力不能靠圖面決定，要試配（見 README）。"""
+    yc, ys, yr = roof_contact_y(), ledge_inserts()[0][1], sum(P.CAP_RIB_Y) / 2
+    left = [P.CAP_RIB_PRELOAD - P.CAP_TONGUE_TOP_CLEAR * (yr - y0) / (yc - y0) for y0 in (ys, beam_end_y())]
+    assert left == pytest.approx([0.0147, 0.0174], abs=0.001)
+    c = [_compliance(e) for e in E_RANGE]
+    assert c == pytest.approx([1.48e-3, 8.47e-4], rel=0.02)
+    nominal = (left[0] / c[0], left[1] / c[1])
+    assert nominal == pytest.approx((9.9, 20.6), abs=0.5)
+    worst = ((left[0] + 0.1) / c[0], (left[1] + 0.1) / c[1])
+    assert worst == pytest.approx((77.5, 138.7), abs=1.5)
+    per_n, *_ = _backing_per_n()
+    k = _share()
+    assert [per_n * (1 - k) * f for f in worst] == pytest.approx([3.34, 5.98], abs=0.1)
+    assert [k * f for f in worst] == pytest.approx([11.4, 20.3], abs=0.3)
 
 
-def test_slide_force_estimate():
-    """推進去的力（摩擦係數取 0.3）：蓋子在兩個面上滑——壓條在舵機頂面（法向力＝夾緊力），
-    舌片在擋唇下面（45° 斜面，法向力合計＝夾緊力 × √2）。約 13～22 N。
-
-    加厚前（平面）是 0.3 × 2 × 夾緊力，約 12～20 N。之前報的 6～10 N 只算了一個面，少算了一半。
-    """
-    pre = _preload(_span())
-    push = [0.3 * (1 + np.sqrt(2)) * p for p in pre]
-    assert push[0] == pytest.approx(12.7, abs=0.3) and push[1] == pytest.approx(22.2, abs=0.4)
-    x0, x1, *_ = pod_box()
-    pre0 = _preload((x1 - x0) - 2 * (P.POD_WALL - BEFORE["groove_d"] / 2))
-    push0 = [0.3 * 2 * p for p in pre0]
-    assert push0[0] == pytest.approx(11.5, abs=0.3) and push0[1] == pytest.approx(20.2, abs=0.4)
-
-
-def test_lip_top_height():
-    """擋唇頂 z 47.5：比履帶頂（z 48.3）低。"""
-    assert lip_top_z() == pytest.approx(pod_box()[5] + P.CAP_T + P.LIP_CLEAR + P.LIP_T)
-    assert lip_top_z() == pytest.approx(47.53, abs=0.01)
+def test_wall_top_height():
+    """擋板頂 z 58.1：比履帶頂（z 48.3）高 9.8；舵機座列印高度 49.6（#227、c23a3a0 是 28.3、39.0）。"""
+    belt_top = P.WHEEL_Z + P.R_P + P.BELT_T / 2
+    assert face_top_z() - belt_top == pytest.approx(9.76, abs=0.01)
+    assert face_top_z() - pod_box()[4] == pytest.approx(49.59, abs=0.01)

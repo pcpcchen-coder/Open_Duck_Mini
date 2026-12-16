@@ -37,9 +37,15 @@ class Part:
 
     #: 列印時上下翻過來（繞 x 轉 180°）。`solid` 仍是設計用的方向（`place` 用它）。
     print_flip: bool = False
+    #: 列印時繞 x 轉的角度（度；print_flip 等於 180）。2026-12-16 斜插蓋子用 90：蓋子立起來、夾塊那端貼床。
+    print_rot_x: float = 0.0
+
+    def print_angle_x(self) -> float:
+        return 180.0 if self.print_flip else self.print_rot_x
 
     def printable(self) -> Manifold:
-        m = self.solid.rotate([180, 0, 0]) if self.print_flip else self.solid
+        a = self.print_angle_x()
+        m = self.solid.rotate([a, 0, 0]) if a else self.solid
         x0, y0, z0, x1, y1, z1 = m.bounding_box()
         return m.translate([-(x0 + x1) / 2, -(y0 + y1) / 2, -z0])
 
@@ -185,82 +191,105 @@ def pod_box() -> tuple[float, float, float, float, float, float]:
     return (x0 - c - w, x1 + c + w, y0 - c - w, y1 + c + P.POD_FACE_T, z0 - c - w, z1 + c)
 
 
-def lip_blocks() -> list[tuple[float, float, float, float, float, float]]:
-    """擋唇後面的實心塊（2026-12-16 試做「擋唇加厚」）：前後端牆外側在 LIP_Y 那段往外長 LIP_BLOCK_OUT，
-    從舵機座底到擋唇頂，和端牆、擋唇併成一整塊。對舵機座 x 中心對稱。"""
-    x0, x1, _, _, z0, _ = pod_box()
-    ya, yb = P.LIP_Y
-    zl = lip_top_z()
-    o = P.LIP_BLOCK_OUT
-    return [(x0 - o, x0 + 0.5, ya, yb, z0, zl), (x1 - 0.5, x1 + o, ya, yb, z0, zl)]
+def face_y() -> tuple[float, float]:
+    """出軸那面擋板（左邊）的內面、外面 y：內面是舵機槽外緣，外面是舵機座外框。"""
+    return servo_box()[3] + P.SERVO_CLEAR, pod_box()[3]
 
 
-def lip_top_z() -> float:
-    """擋唇頂（端牆外側那段長高到這裡）。"""
-    return pod_box()[5] + P.CAP_T + P.LIP_CLEAR + P.LIP_T
+def face_roof_z() -> float:
+    """溝頂（平的那段）的高度。"""
+    return P.FACE_GROOVE_Z0 + P.FACE_GROOVE_H
 
 
-def lip_wall_faces() -> tuple[float, float]:
-    """前後端牆朝舵機槽那一面的 x（溝口）。"""
+def face_top_z() -> float:
+    """加高後擋板的頂。"""
+    return face_roof_z() + P.FACE_LIP_T
+
+
+def face_raise() -> list[Manifold]:
+    """出軸那面擋板加高的部分（左邊、車座標，沿 x 整段）：舵機頂以上照原厚度往上，
+    從 FACE_FLARE_Z 起 45° 往外加厚到 FACE_BACK_Y（列印時是 45° 斜面，不用支撐）。"""
     x0, x1, *_ = pod_box()
-    return x0 + P.POD_WALL, x1 - P.POD_WALL
-
-
-def _end_prism(xi: float, sgn: float, prof: list[tuple[float, float]], y0: float, y1: float) -> Manifold:
-    """在端牆面 xi 的剖面（u 往牆裡、z）沿 y 擠出。sgn = −1 後端牆（往 −x 是牆裡）、+1 前端牆。"""
-    # 剖面都是凸多邊形，用凸包做（extrude_xz 的結果和方塊聯集後，匯出 STL 時有一條邊會不封閉）
-    return Manifold.hull_points([(xi + sgn * u, y, z) for u, z in prof for y in (y0, y1)])
-
-
-def lip_groove_profile() -> list[tuple[float, float]]:
-    """溝的剖面（u = 往端牆裡的深度、z）：底是舵機座頂，頂從溝口往裡 45° 往下斜。"""
+    yi, yo = face_y()
     z1 = pod_box()[5]
-    zt = z1 + P.CAP_T + P.LIP_CLEAR
-    d = P.LIP_GROOVE_D
-    return [(-0.01, z1), (d, z1), (d, zt - d), (-0.01, zt + 0.01)]
+    zt = face_top_z()
+    fz = P.FACE_FLARE_Z
+    return [
+        box(x0, x1, yi, yo, z1 - 0.01, zt),
+        # 起點往下 0.05，斜面比 45° 陡一點點（列印檢查用嚴格的 45°）
+        _prism_yz(x0, x1, [(yo - 0.01, fz - 0.05), (P.FACE_BACK_Y, fz + (P.FACE_BACK_Y - yo)), (P.FACE_BACK_Y, zt), (yo - 0.01, zt)]),
+    ]
 
 
-def lip_tongue_profile() -> list[tuple[float, float]]:
-    """舌片的剖面（u、z）：頂面比溝頂低 LIP_CLEAR，一樣 45° 往下斜，尖端在 u = LIP_TONGUE_D。"""
-    z1 = pod_box()[5]
-    zt = z1 + P.CAP_T
-    d = P.LIP_TONGUE_D
-    return [(-1.0, z1), (d, z1), (d, zt - d), (0.0, zt), (-1.0, zt)]
+def face_groove_x() -> tuple[float, float]:
+    """溝的 x 範圍：兩端各留 FACE_GROOVE_END 的牆（溝不通到前後端）。"""
+    x0, x1, *_ = pod_box()
+    return x0 + P.FACE_GROOVE_END, x1 - P.FACE_GROOVE_END
 
 
-def lip_grooves() -> list[Manifold]:
-    """前後端牆內面的溝（左邊、車座標）：往內那端開口（舌片從這裡滑進來），往外那端封住（擋住蓋子）。"""
-    xa, xb = lip_wall_faces()
-    ya, yb = P.LIP_Y
-    prof = lip_groove_profile()
-    up = [(u, z + P.LIP_RAMP_H) for u, z in prof]
-    out = []
-    for xi, sgn in ((xa, -1.0), (xb, 1.0)):
-        out.append(_end_prism(xi, sgn, prof, ya - 1.0, yb))
-        # 導入斜坡：往內那端溝頂高 LIP_RAMP_H，往外 LIP_RAMP_L 內斜回來
-        pts = [(xi + sgn * u, y, z) for u, z in up for y in (ya - 1.0, ya)]
-        pts += [(xi + sgn * u, ya + P.LIP_RAMP_L, z) for u, z in prof]
-        out.append(Manifold.hull_points(pts))
-    return out
+def face_groove_profiles() -> list[list[tuple[float, float]]]:
+    """溝的剖面（y、z），兩塊凸多邊形：從擋板內面往外挖 FACE_GROOVE_D 的長方形，加上溝口的 45° 導角三角形
+    （溝頂靠溝底那 FACE_ROOF_FLAT 是平的）。列印時平頂懸空 FACE_ROOF_FLAT，導角是 45° 斜面。"""
+    yi = face_y()[0]
+    yb = yi + P.FACE_GROOVE_D
+    zr = face_roof_z()
+    ch = P.FACE_GROOVE_D - P.FACE_ROOF_FLAT
+    rect = [(yi - 0.01, P.FACE_GROOVE_Z0), (yb, P.FACE_GROOVE_Z0), (yb, zr), (yi - 0.01, zr)]
+    # 導角頂點往上 0.05：斜面比 45° 陡一點點
+    tri = [(yi - 0.01, zr - 0.01), (yb - P.FACE_ROOF_FLAT, zr - 0.01), (yb - P.FACE_ROOF_FLAT, zr), (yi - 0.01, zr + ch + 0.06)]
+    return [rect, tri]
 
 
-def lid_tongue_x() -> tuple[float, float]:
-    """舌片尖端的 x（蓋子在擋唇那段最寬的地方）。"""
-    xa, xb = lip_wall_faces()
-    return xa - P.LIP_TONGUE_D, xb + P.LIP_TONGUE_D
+def face_groove() -> Manifold:
+    xa, xb = face_groove_x()
+    return union_all([_prism_yz(xa, xb, pr) for pr in face_groove_profiles()])
+
+
+def cap_tongue_box() -> tuple[float, float, float, float, float, float]:
+    """蓋子舌片（推到位、放平時）：從蓋子外緣伸進溝，尖端離溝底 CAP_TONGUE_TIP_CLEAR，
+    頂離溝頂 CAP_TONGUE_TOP_CLEAR；兩端各離溝端 0.3。"""
+    xa, xb = face_groove_x()
+    yi = face_y()[0]
+    zt = face_roof_z() - P.CAP_TONGUE_TOP_CLEAR
+    return (xa + 0.3, xb - 0.3, yi - P.CAP_FLANGE_CLEAR, yi + P.FACE_GROOVE_D - P.CAP_TONGUE_TIP_CLEAR, zt - P.CAP_TONGUE_T, zt)
+
+
+def cap_tilt_pivot() -> tuple[float, float]:
+    """斜插時的支點（y、z）：舌片頂面、溝頂平的那段往內的邊（y 96.05）正下方。蓋子以這條沿 x 的線為軸，
+    內側抬高 CAP_TILT_DEG 插進去、再放平：舌片在支點外面那段往下轉（底下留 0.5），往內那段往上轉但在 45° 導角下面。"""
+    t = cap_tongue_box()
+    return face_y()[0] + P.FACE_GROOVE_D - P.FACE_ROOF_FLAT, t[5]
+
+
+def cap_tilted(cap: Manifold, deg: float, dy: float = 0.0) -> Manifold:
+    """把放平的蓋子（車座標、左邊）以 cap_tilt_pivot() 為軸、內側抬高 deg 度，再沿 y 平移 dy（負的＝往內）。"""
+    py, pz = cap_tilt_pivot()
+    return rotate_about(cap, "x", -deg, (0.0, py, pz)).translate([0, dy, 0])
+
+
+def roof_contact_y() -> float:
+    """舌片頂到溝頂的接觸帶中點（溝頂平的那段和舌片重疊的地方）。"""
+    yi = face_y()[0]
+    yb = yi + P.FACE_GROOVE_D
+    return (yb - P.FACE_ROOF_FLAT + cap_tongue_box()[3]) / 2
+
+
+def cap_rib_depth() -> float:
+    """壓條名目上壓進舵機頂面的深度。"""
+    return P.CAP_RIB_PRELOAD
 
 
 def cap_ribs() -> list[tuple[float, float, float, float, float, float]]:
-    """蓋子底面的壓條（左邊、車座標）：一條沿 x，底面比舵機頂面低 CAP_RIB_PRELOAD。"""
+    """蓋子底面的壓條（左邊、車座標）：一條沿 x，底面比舵機頂面低 cap_rib_depth()。"""
     sz1 = servo_box()[5]
     z1 = pod_box()[5]
     xc = pod_xc()
     y0, y1 = P.CAP_RIB_Y
-    return [(xc - P.CAP_RIB_HALF_L, xc + P.CAP_RIB_HALF_L, y0, y1, sz1 - P.CAP_RIB_PRELOAD, z1)]
+    return [(xc - P.CAP_RIB_HALF_L, xc + P.CAP_RIB_HALF_L, y0, y1, sz1 - cap_rib_depth(), z1)]
 
 
 def cap_rib_press(side: int) -> Manifold:
-    """壓條伸進舵機外殼的部分（side 0 左、1 右）：故意多壓 CAP_RIB_PRELOAD，裝配檢查要把它算成預期的重疊。"""
+    """壓條伸進舵機外殼的部分（side 0 左、1 右）：故意多壓 cap_rib_depth()，裝配檢查要把它算成預期的重疊。"""
     ribs = union_all([box(*r) for r in cap_ribs()])
     ribs = ribs if side == 0 else mirror_y(ribs)
     return ribs ^ servo_boxes()[side]
@@ -268,7 +297,7 @@ def cap_rib_press(side: int) -> Manifold:
 
 def cap_rib_press_volume() -> float:
     """壓條壓進舵機的名目體積（mm³）。"""
-    return sum((r[1] - r[0]) * (r[3] - r[2]) for r in cap_ribs()) * P.CAP_RIB_PRELOAD
+    return sum((r[1] - r[0]) * (r[3] - r[2]) for r in cap_ribs()) * cap_rib_depth()
 
 
 def pod_xc() -> float:
@@ -318,29 +347,25 @@ def plug_slot(y_lo: float, y_hi: float) -> Manifold:
 
 
 def build_pod_left() -> Manifold:
-    """舵機座（左邊、車座標）。2026-12-16 試做：前後端牆在外側那段長高成擋唇，內面開溝讓蓋子的舌片滑進去。"""
+    """舵機座（左邊、車座標）。2026-12-16 試做：出軸那面擋板往上加高、往外加厚，內面開一條沿 x 的溝，
+    蓋子外緣的舌片斜插進來。前後端牆是平的（前兩版試做的擋唇拿掉）。"""
     x0, x1, y0, y1, z0, z1 = pod_box()
     sx0, sx1, sy0, sy1, sz0, sz1 = servo_box()
     c, w = P.SERVO_CLEAR, P.POD_WALL
-    zl = lip_top_z()
     shell = box(x0, x1, y0, y1, z0, z1)
-    # 擋唇：前後端牆在 LIP_Y 到舵機槽外緣那段長高，後面是實心塊（從底到頂、和端牆併成一整塊）
-    ya = P.LIP_Y[0]
-    lips = [box(x0, x0 + w, ya, sy1 + c, z1 - 0.01, zl), box(x1 - w, x1, ya, sy1 + c, z1 - 0.01, zl)]
-    posts = [box(*b) for b in lip_blocks()]
     ledge = box(P.REAR_BEAM_X0, P.REAR_BEAM_X1, P.LEDGE_Y0, y0 + 0.5, z0, P.LEDGE_TOP_Z)
-    m = union_all([shell, ledge, *lips, *posts])
+    m = union_all([shell, ledge, *face_raise()])
     cuts = [
-        # 舵機槽（上方開口，舵機從上面放進去；擋唇在槽的 x 範圍外，不擋路）
-        box(sx0 - c, sx1 + c, sy0 - c, sy1 + c, sz0 - c, zl + 1),
+        # 舵機槽（上方開口，舵機從上面放進去；加高的擋板在槽外，不擋路）
+        box(sx0 - c, sx1 + c, sy0 - c, sy1 + c, sz0 - c, face_top_z() + 1),
         # 出軸那面的圓孔（舵盤在裡面轉）
         cyl("y", (P.X_DRIVE, 0, P.WHEEL_Z), P.POD_FACE_HOLE_D / 2, sy1, y1 + 1, SEG),
-        # 前端牆開口（舊的出線口；線現在從內側的接頭槽、蓋子夾塊的缺口出來）。外側停在擋唇前 1 mm。
-        box(x1 - w - 1, x1 + 1, sy0 + 5, min(sy1 - 5, P.LIP_Y[0] - 1), sz0 + 2, z1 + 1),
+        # 前端牆開口（舊的出線口；線現在從內側的接頭槽、蓋子夾塊的缺口出來）
+        box(x1 - w - 1, x1 + 1, sy0 + 5, sy1 - 5, sz0 + 2, z1 + 1),
         # 接頭槽：內牆與擱板（插座在舵機底面，插頭往內伸）
         plug_slot(P.LEDGE_Y0 - 1, sy0),
-        # 擋唇下面的溝
-        *lip_grooves(),
+        # 擋板內面的溝
+        face_groove(),
     ]
     for ix, iy in ledge_inserts():
         cuts.append(cyl("z", (ix, iy, 0), P.INSERT_D / 2, P.LEDGE_TOP_Z - P.INSERT_DEPTH, P.LEDGE_TOP_Z + 1, 32))
@@ -348,38 +373,37 @@ def build_pod_left() -> Manifold:
 
 
 def build_cap_left() -> Manifold:
-    """舵機蓋（車座標、左邊、推到底的位置）。2026-12-16 試做：
+    """舵機蓋（車座標、左邊、放平鎖好的位置）。2026-12-16 試做：
 
-    - 蓋板蓋住舵機座頂；外側那段（LIP_Y）兩側的舌片伸進前後端牆的溝裡，被擋唇壓住；
+    - 蓋板蓋住舵機座頂，外緣往上長一塊（內面 45° 斜），頂上伸出舌片插進擋板的溝；
     - 往內伸出夾塊壓在後梁頂面（和擱板一上一下夾住後梁），兩顆夾緊螺絲從上面穿過夾塊、後梁鎖進擱板；
     - 底面一條壓條把舵機往下壓住。
-    裝的時候先往內偏 LID_SLIDE 放下、再往外推到底，所以夾塊中間讓舵機線出來的缺口往外多開 LID_SLIDE。
+    裝法：內側抬高 CAP_TILT_DEG 把舌片插進溝，再以舌片為支點放平，鎖 2 顆 M3 × 20。
+    列印時立起來（夾塊那端貼床、舌片朝上），蓋板內側兩角切 45°，整件不用支撐。
     對舵機座 x 中心對稱，左右共用（右邊轉 180°）。
     """
-    x0, x1, y0, y1, z0, z1 = pod_box()
-    sy1 = servo_box()[3]
-    c, w = P.SERVO_CLEAR, P.POD_WALL
+    x0, x1, y0, y1, z1 = *pod_box()[:4], pod_box()[5]
     zt = z1 + P.CAP_T
-    ya, yb = P.LIP_Y
-    xa, xb = lip_wall_faces()
-    tongue = lip_tongue_profile()
+    yo = face_y()[0] - P.CAP_FLANGE_CLEAR  # 蓋子外緣
     cx0, cx1 = clamp_x()
     yk = y0 - 1.0
-    plate = [
-        box(x0, x1, yk, ya - 0.5, z1, zt),  # 整片寬：蓋住內側牆頂、前後端牆頂
-        # 內側牆以內只留夾塊那麼寬：蓋子往內偏 LID_SLIDE 時，前面那角才不會撞到支撐座（擋唇加厚、推 15 mm 時加的）
-        box(cx0, cx1, P.CAP_Y0, yk + 0.01, z1, zt),
-        box(xa, xb, ya - 0.6, yb - P.LIP_CLEAR, z1, zt),  # 擋唇那段：兩道端牆之間
-        _end_prism(xa, -1.0, tongue, ya - 0.6, yb - P.LIP_CLEAR),  # 兩側舌片伸進溝裡（頂面 45° 斜）
-        _end_prism(xb, 1.0, tongue, ya - 0.6, yb - P.LIP_CLEAR),
-        box(x0 + w + P.LIP_CLEAR, x1 - w - P.LIP_CLEAR, yb - P.LIP_CLEAR - 0.1, sy1 + c, z1, zt),  # 溝的封閉端以外：只蓋舵機槽
-    ]
+    # 蓋板（俯視）：夾塊那麼寬開始，兩角 45° 加寬到舵機座全寬（列印時這兩個斜邊是 45°）
+    dw = max(cx0 - x0, x1 - cx1)
+    dy = dw + 0.1  # 比 45° 陡一點點（列印時這兩個斜邊朝下）
+    pts = [(cx0, yk), (cx1, yk), (x1, yk + dy), (x1, yo), (x0, yo), (x0, yk + dy)]
+    plate = Manifold.hull_points([(x, y, z) for x, y in pts for z in (z1, zt)])
+    t = cap_tongue_box()
+    h = t[5] - zt  # 外緣那塊在蓋板頂以上的高度
+    fy = yo - P.CAP_FLANGE_T
+    # 內面斜面起點再往內 0.1：列印時（立起來，y 朝上）這面朝下，比 45° 陡一點點
+    flange = _prism_yz(x0, x1, [(fy - h - 0.1, zt - 0.01), (yo, zt - 0.01), (yo, t[5]), (fy, t[5])])
+    tongue = box(t[0], t[1], t[2] - 0.01, t[3], t[4], t[5])
     ribs = [box(*r) for r in cap_ribs()]
     clamp = box(cx0, cx1, P.LEDGE_Y0, beam_end_y(), P.CHASSIS_Z1, zt)
-    m = union_all([*plate, *ribs, clamp])
+    m = union_all([plate, flange, tongue, *ribs, clamp])
     xc = pod_xc()
-    # 出線缺口：夾塊和它上面的蓋板，從擱板內緣到內側牆再往外 LID_SLIDE（蓋子往內偏著放下時，線還在缺口裡）
-    cuts = [box(xc - P.CLAMP_NOTCH_HALF, xc + P.CLAMP_NOTCH_HALF, P.LEDGE_Y0 - 1, y0 + P.LID_SLIDE, P.CHASSIS_Z1 - 1, zt + 1)]
+    # 出線缺口：夾塊和它上面的蓋板，從擱板內緣到舵機座內側牆（和 #227 一樣）
+    cuts = [box(xc - P.CLAMP_NOTCH_HALF, xc + P.CLAMP_NOTCH_HALF, P.LEDGE_Y0 - 1, y0, P.CHASSIS_Z1 - 1, zt + 1)]
     for sx, sy in ledge_inserts():
         cuts.append(cyl("z", (sx, sy, 0), P.M3_CLEAR / 2, P.CHASSIS_Z1 - 1, zt + 1, 32))
         cuts.append(cyl("z", (sx, sy, 0), P.M3_HEAD_D / 2, P.CHASSIS_Z1 + P.CLAMP_UNDER_HEAD, zt + 1, 32))
@@ -690,9 +714,10 @@ def build_all() -> list[Part]:
             cap,
             "PETG 或 PLA",
             2,
-            "翻過來印：蓋板朝下、夾塊和壓條朝上，不用支撐；左右共用（右邊轉 180° 使用）。裝的時候先往內偏 10 mm 放下、再往外推到底（2026-12-16 試做）",
+            "立起來印：夾塊那端（往內那端）貼床、舌片朝上，不用支撐；左右共用（右邊轉 180° 使用）。"
+            "裝的時候內側抬高約 8° 把外緣的舌片插進擋板的溝，再放平鎖 2 顆 M3 × 20（2026-12-16 試做）",
             place=lambda m: [m, mirror_y(m)],
-            print_flip=True,
+            print_rot_x=90.0,
         ),
         Part("chassis", build_chassis(), "PETG 或 PLA", 1, "底面朝下（主體和導輪板一起平貼列印板）；不用支撐（車頭平台在長槽上方那段是兩端架住的 22 mm 短橋）", place=lambda m: [m]),
         Part("saddle", build_saddle(), "PLA", 1, "底面朝下；整個頂面貼魔鬼氈；外形實心，靠填充減重", place=lambda m: [m], kit="sit"),

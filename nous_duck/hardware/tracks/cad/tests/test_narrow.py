@@ -10,7 +10,7 @@ import trimesh
 
 from tracks_cad import params as P
 from tracks_cad.geom import to_trimesh
-from tracks_cad.parts import assembly_solids, lip_blocks
+from tracks_cad.parts import assembly_solids, pod_box
 
 
 @pytest.fixture(scope="module")
@@ -63,10 +63,9 @@ def test_bracket_far_from_moving_parts(placed):
 
 
 def test_rear_pad_clears_cap_bosses():
-    """後梁中段（|y| ≤ REAR_PAD_HALF_W）讓開舵機座外側長出來的東西，留至少 5 mm。
-    2026-12-16 試做把內側的螺絲柱拿掉了，剩擋唇後面的實心塊（y 79.5 起）。"""
-    for b in lip_blocks():
-        assert b[2] - P.REAR_PAD_HALF_W >= 5.0
+    """後梁中段（|y| ≤ REAR_PAD_HALF_W）讓開舵機座，留至少 5 mm。
+    2026-12-16 試做把舵機座頂的螺絲柱都拿掉了（溝改在出軸那面擋板），舵機座最內側是內側牆（y 55.75）。"""
+    assert pod_box()[2] - P.REAR_PAD_HALF_W >= 5.0
     assert P.REAR_PAD_HALF_W >= P.SADDLE_HALF_W
 
 
