@@ -521,6 +521,7 @@ def draw_servo_face_groove(path: Path) -> None:
                 others.append(cs)
     for cs in others:
         _fill(ax, cs.offset(3.0, JoinType.Round, circular_segments=48), "none", 1.0, edge="#d62728", ls=":")
+    _fill(ax, others[0].offset(P.FACE_ROT_CLEAR, JoinType.Round, circular_segments=48), "none", 1.0, edge="#e67e22", ls="--")
     for m, c, a, e in ((pod, COLORS["servo_pod_left"], 0.85, "#1f4e79"), (cap, COLORS["servo_cap"], 0.85, "#1f4e79"), (servo, "#20262e", 0.25, "#20262e")):
         cs = _slice_x(m, xs)
         if cs is not None:
@@ -530,16 +531,16 @@ def draw_servo_face_groove(path: Path) -> None:
     belt_top = P.WHEEL_Z + P.R_P + P.BELT_T / 2
     ax.axhline(belt_top, color="#3b3b3b", ls=":", lw=1.0)
     ax.text(84.3, belt_top + 0.3, f"履帶頂 z {belt_top:.1f}", fontsize=8, color="#3b3b3b")
-    ax.annotate(f"擋板原厚 {P.POD_FACE_T:g}（y {yi:g}～{yo:g}）\nz {P.FACE_FLARE_Z:g} 以下做不出溝：\n外面是鏈輪凸台、擋邊，裡面是舵機槽",
-                (yi + 0.75, 42.0), (84.3, 40.0), arrowprops=note, fontsize=9)
-    ax.annotate(f"45° 往外加厚到 y {P.FACE_BACK_Y:g}\n（列印不用支撐）", (98.3, 50.0), (100.3, 55.5), arrowprops=note, fontsize=9)
+    ax.annotate(f"擋板原厚 {P.POD_FACE_T:g}（y {yi:g}～{yo:g}），\n整面往外加厚到 y {P.FACE_THICK_Y:g}（共 {P.FACE_THICK_Y - yi:.2f}）\n離輪體側面、凸台各 {P.FACE_ROT_CLEAR:g}\n（凸台周圍讓位 R {P.FACE_BOSS_RELIEF_R:g}）",
+                (97.4, 42.0), (84.3, 38.5), arrowprops=note, fontsize=9)
+    ax.annotate(f"z {PT.face_flare_z0():g} 起 45° 再往外\n加厚到 y {P.FACE_BACK_Y:g}（列印不用支撐）", (99.2, 50.8), (100.3, 55.5), arrowprops=note, fontsize=9)
     ax.annotate(f"溝：深 {P.FACE_GROOVE_D:g}、高 {P.FACE_GROOVE_H:g}（z {P.FACE_GROOVE_Z0:g}～{zr:g}）\n溝頂靠裡 {P.FACE_ROOF_FLAT:g} 平、溝口 45° 導角",
                 (yi + 1.2, P.FACE_GROOVE_Z0 + 0.4), (84.3, 51.0), arrowprops=note, fontsize=9)
     ax.annotate(f"背牆 {P.FACE_BACK_Y - yb:g} mm（跨層受拉＋彎，\n這版最弱：靜態約 0.6 MPa）", (yb + 1.2, P.FACE_GROOVE_Z0 + 1.8), (100.3, 44.0), arrowprops=note, fontsize=9)
     ax.annotate(f"擋唇 {P.FACE_LIP_T:g}；擋板頂 z {ztop:g}", (yi + 1.0, ztop - 1.0), (84.3, 60.0), arrowprops=note, fontsize=9)
     ax.annotate("", (PT.roof_contact_y(), zr - P.CAP_TONGUE_TOP_CLEAR), (PT.roof_contact_y(), zr - 5.0), arrowprops=red)
     ax.text(84.3, 46.0, f"舌片往上頂溝頂 ≈ {(1 - k) * r_cap:.1f} N（靜態估計）", fontsize=9, color="#d62728")
-    ax.text(100.3, 35.5, "紅虛線：鏈輪、履帶外 3 mm\n往外加厚的部分量到\n離擋邊 3.03、離履帶 3.75", fontsize=8.5, color="#d62728")
+    ax.text(84.3, 29.0, "紅虛線：鏈輪、履帶外 3 mm\n橘虛線：鏈輪外 1.5 mm\n量到：加厚那層離凸台、輪體 1.5、\n離履帶 4.0；斜面離輪體 3.17、\n離履帶 3.75", fontsize=8.5, color="#d62728")
     ax.set_xlim(84, 107)
     ax.set_ylim(20, 62)
     ax.set_aspect("equal")
@@ -595,7 +596,7 @@ def draw_servo_face_groove(path: Path) -> None:
         ax.set_title(title, fontsize=11, loc="left")
         if row == 2:
             ax.set_xlabel(f"y (mm，往外)；在後梁夾緊螺絲的 x {xc:.1f} 切開，從後面看。虛線＝上一步的位置；綠＝底盤後梁")
-    fig.suptitle("出軸那面擋板加高開溝、蓋子斜插再鎖螺絲（2026-12-16 試做，還沒定案；v2 現行版是 #227）：數字是手算估計，不是應力分析", fontsize=12)
+    fig.suptitle("出軸那面擋板加厚、加高開溝，蓋子斜插再鎖螺絲（2026-12-16 試做，還沒定案；v2 現行版是 #227）：數字是手算估計，不是應力分析", fontsize=12)
     fig.tight_layout()
     fig.savefig(path, dpi=80)
     plt.close(fig)

@@ -206,19 +206,35 @@ def face_top_z() -> float:
     return face_roof_z() + P.FACE_LIP_T
 
 
+def face_flare_z0() -> float:
+    """45° 斜面從加厚的擋板外面（FACE_THICK_Y）開始的高度（49.65）。"""
+    return P.FACE_FLARE_Z + (P.FACE_THICK_Y - face_y()[1])
+
+
 def face_raise() -> list[Manifold]:
-    """出軸那面擋板加高的部分（左邊、車座標，沿 x 整段）：舵機頂以上照原厚度往上，
-    從 FACE_FLARE_Z 起 45° 往外加厚到 FACE_BACK_Y（列印時是 45° 斜面，不用支撐）。"""
+    """出軸那面擋板加高、加厚的部分（左邊、車座標，沿 x 整段）：
+    - 舵機頂以上照原厚度往上（y 95.05～96.55）；
+    - 整面（舵機座底到頂）往外加厚到 FACE_THICK_Y（2026-12-16 使用者：「把那面牆加厚啊！！」）；
+    - 從 face_flare_z0() 起 45° 往外加厚到 FACE_BACK_Y（列印時是 45° 斜面，不用支撐）。
+    凸台周圍的讓位在 face_boss_relief()，build_pod_left 挖掉。"""
     x0, x1, *_ = pod_box()
     yi, yo = face_y()
-    z1 = pod_box()[5]
+    z0, z1 = pod_box()[4], pod_box()[5]
     zt = face_top_z()
-    fz = P.FACE_FLARE_Z
+    fz = face_flare_z0()
     return [
         box(x0, x1, yi, yo, z1 - 0.01, zt),
+        box(x0, x1, yo - 0.01, P.FACE_THICK_Y, z0, zt),
         # 起點往下 0.05，斜面比 45° 陡一點點（列印檢查用嚴格的 45°）
-        _prism_yz(x0, x1, [(yo - 0.01, fz - 0.05), (P.FACE_BACK_Y, fz + (P.FACE_BACK_Y - yo)), (P.FACE_BACK_Y, zt), (yo - 0.01, zt)]),
+        _prism_yz(x0, x1, [(P.FACE_THICK_Y - 0.01, fz - 0.05), (P.FACE_BACK_Y, fz + (P.FACE_BACK_Y - P.FACE_THICK_Y)), (P.FACE_BACK_Y, zt), (P.FACE_THICK_Y - 0.01, zt)]),
     ]
+
+
+def face_boss_relief() -> Manifold:
+    """加厚的擋板在驅動鏈輪凸台周圍挖的讓位：原本擋板外面（y 96.55）以外、半徑 FACE_BOSS_RELIEF_R。
+    列印時讓位頂是從原本擋板懸出 1.65 mm 的圓弧（短懸空）。"""
+    yo = face_y()[1]
+    return cyl("y", (P.X_DRIVE, 0, P.WHEEL_Z), P.FACE_BOSS_RELIEF_R, yo, P.FACE_THICK_Y + 1, SEG)
 
 
 def face_groove_x() -> tuple[float, float]:
@@ -364,8 +380,9 @@ def build_pod_left() -> Manifold:
         box(x1 - w - 1, x1 + 1, sy0 + 5, sy1 - 5, sz0 + 2, z1 + 1),
         # 接頭槽：內牆與擱板（插座在舵機底面，插頭往內伸）
         plug_slot(P.LEDGE_Y0 - 1, sy0),
-        # 擋板內面的溝
+        # 擋板內面的溝、加厚的擋板在凸台周圍的讓位
         face_groove(),
+        face_boss_relief(),
     ]
     for ix, iy in ledge_inserts():
         cuts.append(cyl("z", (ix, iy, 0), P.INSERT_D / 2, P.LEDGE_TOP_Z - P.INSERT_DEPTH, P.LEDGE_TOP_Z + 1, 32))

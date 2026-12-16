@@ -98,14 +98,20 @@ def test_face_wall_dimensions():
     assert face_top_z() - pod_box()[5] == pytest.approx(21.27, abs=0.01)
 
 
-def test_face_wall_too_thin_below_flare():
-    """為什麼溝不能做低一點：舵機頂以上、z 48 以下，擋板只能在 y 95.05～96.55（1.5 mm 厚，比舵盤凸出的 1.95 還薄）。
-    往外是驅動鏈輪凸台（y 96.7 起、頂到 z 36.2）和擋邊（y 99.7 起、頂到 z 46.8）；往內是舵機槽（舵機要從上面放）。"""
+def test_face_wall_thickened():
+    """使用者（整合線轉述）：「把那面牆加厚啊！！」擋板原本 y 95.05～96.55（1.5 mm，比舵盤凸出的 1.95 還薄），
+    整面（舵機座底到頂）往外加厚到 y 98.2（3.15 mm），離驅動鏈輪輪體側面（y 99.7）1.5；凸台（Ø24）周圍挖半徑 13.5 的讓位。
+    為什麼溝還是在 z 51.5 以上：溝深 2.5＋背牆 2.5 要 5 mm，加厚後擋板在輪體側面那一帶也只有 3.15；
+    要到擋邊頂（z 46.8）以上，用 45° 斜面再往外加厚到 y 100.05 才夠。"""
     yi, yo = face_y()
     assert yo - yi == pytest.approx(P.POD_FACE_T) and P.POD_FACE_T < P.HORN_PROUD
+    assert P.FACE_THICK_Y == pytest.approx(98.2) and P.FACE_THICK_Y - yi == pytest.approx(3.15)
+    assert P.WHEEL_Y0 - P.FACE_THICK_Y == pytest.approx(P.FACE_ROT_CLEAR)
+    assert P.FACE_BOSS_RELIEF_R == pytest.approx(13.5)
+    assert P.FACE_THICK_Y - yi < P.FACE_GROOVE_D + 2.5
     flange_top = P.WHEEL_Z + P.FLANGE_R
     assert flange_top == pytest.approx(46.84, abs=0.01)
-    # 斜面起點（y 96.55、z 48）離擋邊頂角（y 99.7、z 46.84）：45° 斜面的垂直距離 ≥ 3
+    # 45° 斜面那條線（通過 y 96.55、z 48）離擋邊頂角（y 99.7、z 46.84）≥ 3
     d = abs((P.WHEEL_Y0 - yo) - (flange_top - P.FACE_FLARE_Z)) / np.sqrt(2)
     assert d >= MIN_CLEAR
 
@@ -158,9 +164,20 @@ def test_tongue_in_groove(parts):
 
 
 # ---------------------------------------------------------------- 間隙
-def _outward(pod):
-    """擋板往外加厚、超出原本舵機座外框（y 96.55）的部分。"""
-    return pod ^ box(-400, 400, pod_box()[3] + 0.01, 400, -50, 200)
+def _thick(pod):
+    """擋板整面加厚的那層（y 96.55～98.2）。"""
+    return pod ^ box(-400, 400, pod_box()[3] + 0.01, P.FACE_THICK_Y + 0.001, -50, 200)
+
+
+def _flare(pod):
+    """45° 斜面、背牆（y 98.2 以外）。"""
+    return pod ^ box(-400, 400, P.FACE_THICK_Y + 0.01, 400, -50, 200)
+
+
+def _sprocket_parts(placed):
+    """驅動鏈輪分成凸台（y 99.7 以內）和輪體（y 99.7 以外：側面、擋邊、齒）。"""
+    sp = placed["drive_sprocket"][0]
+    return sp ^ box(-400, 400, 0, P.WHEEL_Y0 - 0.01, -50, 200), sp ^ box(-400, 400, P.WHEEL_Y0 - 0.01, 400, -50, 200)
 
 
 def _raised(pod):
@@ -168,22 +185,25 @@ def _raised(pod):
     return pod ^ box(-400, 400, -400, 400, pod_box()[5] + 0.01, 200)
 
 
-@pytest.mark.parametrize("key", ["drive_sprocket", "track_belt"])
-def test_outward_part_clears_sprocket_and_belt(placed, key):
-    """往外加厚的部分（45° 斜面、背牆）離驅動鏈輪（擋邊）和履帶都至少 3 mm（量到 3.03、3.75）。"""
-    d = min(_min_dist(_outward(placed["servo_pod_left"][0]), m) for m in placed[key])
-    assert d >= MIN_CLEAR, (key, d)
-
-
-def test_raised_wall_not_closer_to_sprocket_than_before(placed):
-    """擋板原厚度往上長的那段，在驅動鏈輪凸台正上方（凸台頂 z 36.2）：舵機座頂以上 1 mm 起離凸台 1.68 mm。
-    舵機座原本的擋板（加高前就有）離凸台 0.5 mm、蓋子離凸台 2.0 mm，這段沒有比它們近。"""
+def test_thickened_wall_clears_sprocket_and_belt(placed):
+    """加厚那層（y 96.55～98.2）：離轉動的凸台 1.50（讓位半徑 13.5、凸台 12）、離輪體側面 1.50、離履帶 4.0。
+    舵機座原本的擋板（#227 就有）離凸台 0.52（Ø25 孔、凸台 Ø24），沒變。"""
     pod = placed["servo_pod_left"][0]
-    above = pod ^ box(-400, 400, -400, 400, pod_box()[5] + 1.0, 200)
-    d_above = min(_min_dist(above, m) for m in placed["drive_sprocket"])
-    d_pod = min(_min_dist(pod, m) for m in placed["drive_sprocket"])
-    assert d_above == pytest.approx(1.68, abs=0.05)
-    assert d_pod == pytest.approx(0.52, abs=0.05)
+    boss, wheel = _sprocket_parts(placed)
+    thick = _thick(pod)
+    assert _min_dist(thick, boss) == pytest.approx(P.FACE_ROT_CLEAR, abs=0.03)
+    assert _min_dist(thick, wheel) == pytest.approx(P.FACE_ROT_CLEAR, abs=0.03)
+    assert _min_dist(thick, placed["track_belt"][0]) == pytest.approx(4.0, abs=0.05)
+    assert _min_dist(pod, boss) == pytest.approx(0.52, abs=0.05)
+
+
+def test_flare_clears_sprocket_and_belt(placed):
+    """45° 斜面、背牆（y 98.2 以外，在擋邊頂上方）：離驅動鏈輪輪體 3.17、離履帶 3.75，都 ≥ 3。"""
+    pod = placed["servo_pod_left"][0]
+    _, wheel = _sprocket_parts(placed)
+    flare = _flare(pod)
+    assert _min_dist(flare, wheel) == pytest.approx(3.17, abs=0.05)
+    assert _min_dist(flare, placed["track_belt"][0]) == pytest.approx(3.75, abs=0.05)
 
 
 @pytest.mark.parametrize("key", ["chassis", "saddle_legless", "hip_bracket", "idler_sprocket"])
@@ -425,24 +445,43 @@ def test_backing_across_layers():
     assert thin == pytest.approx(1.23, abs=0.02)
 
 
+def _section_props(cs):
+    """CrossSection（x、y 平面）的面積、y 形心、對形心沿 x 軸的慣性矩（多邊形公式）。"""
+    a = cy = iyy = 0.0
+    for poly in cs.to_polygons():
+        p = np.asarray(poly)
+        x, y = p[:, 0], p[:, 1]
+        xn, yn = np.roll(x, -1), np.roll(y, -1)
+        c = x * yn - xn * y
+        a += c.sum() / 2
+        cy += ((y + yn) * c).sum() / 6
+        iyy += ((y**2 + y * yn + yn**2) * c).sum() / 12
+    cy /= a
+    return a, cy, iyy - a * cy**2
+
+
 def test_face_wall_carries_load_across_layers(parts):
-    """這一版新多出來的受力：溝頂的力要經出軸那面擋板（1.5 mm）往下拉回舵機座本體，**跨層**。
-    最窄在舵盤孔那一層（扣掉 Ø25 孔剩約 27 mm）：只算拉約 0.29 MPa；把力線偏出擋板中心 0.85 mm 的彎也算進去
-    （窄條、沒算擋板兩端和端牆、底板相連，偏保守）約 1.3 MPa。舵機座頂以上（全長 51.8）約 0.15／0.67 MPa。
+    """這一版新多出來的受力：溝頂的力要經出軸那面擋板往下拉回舵機座本體，**跨層**。
+    加厚前（1.5 mm）：舵盤孔那一層剩約 27 mm 長、40 mm²，力線偏出擋板中心 0.85，拉＋彎約 1.3 MPa（窄條、偏保守）。
+    加厚後（3.15 mm，凸台周圍讓位）：那一層 81 mm²，形心幾乎就在力線上，約 0.15 MPa；舵機座頂以上 163 mm²、約 0.07 MPa。
     前兩版擋唇的力走端牆和實心塊，不經過這面擋板。"""
     pod = parts["servo_pod_left"].solid
     yi, yo = face_y()
-    t = yo - yi
-    e = roof_contact_y() - (yi + yo) / 2
     w = _roof_force()
-    assert e == pytest.approx(0.85)
+    yc = roof_contact_y()
     out = []
     for z in (P.WHEEL_Z, pod_box()[5] + 3.0):
-        area = (pod.slice(z) ^ CrossSection.square([200.0, t + 0.1]).translate([-250.0, yi - 0.05])).area()
-        length = area / t
-        out.append((length, w / area, w / area + 6 * w * e / (length * t**2)))
-    assert out[0] == pytest.approx((26.95, 0.29, 1.29), abs=0.02)
-    assert out[1] == pytest.approx((51.82, 0.15, 0.67), abs=0.02)
+        cs = pod.slice(z) ^ CrossSection.square([200.0, P.FACE_THICK_Y - yi + 0.02]).translate([-250.0, yi - 0.01])
+        a, cy, i = _section_props(cs)
+        c = max(cy - yi, P.FACE_THICK_Y - cy)
+        out.append((a, w / a + w * abs(yc - cy) * c / i))
+    assert out[0] == pytest.approx((81.4, 0.15), abs=(0.1))
+    assert out[1] == pytest.approx((163.2, 0.07), abs=0.1)
+    # 加厚前（1.5 mm）照當時的算法
+    thin = pod.slice(P.WHEEL_Z) ^ CrossSection.square([200.0, yo - yi]).translate([-250.0, yi])
+    length = thin.area() / (yo - yi)
+    e = yc - (yi + yo) / 2
+    assert w / thin.area() + 6 * w * e / (length * (yo - yi) ** 2) == pytest.approx(1.29, abs=0.02)
 
 
 def test_tongue_and_cap_plate_across_layers():
