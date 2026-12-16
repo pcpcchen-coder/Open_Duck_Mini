@@ -50,11 +50,23 @@ def test_body_ground_clearance(placed):
 
 
 def test_frame_stays_inside_track_loop_width(placed):
-    """車架都在履帶內側，不會被履帶刮到。"""
+    """車架都在履帶內側，不會被履帶刮到。
+
+    例外（2026-12-16 採用的舵機座斜插版）：出軸那面擋板在 z 48 以上往外加厚到 y 100.05，伸到鏈輪擋邊（y 99.7 起）上方。
+    那部分要整段高過擋邊頂（z 46.84）＋1、不到履帶內緣（BELT_Y0）；離鏈輪、履帶的 3 mm 間隙在 test_servo_lid.py 量。"""
+    from tracks_cad.geom import box
+
+    flange_top = P.WHEEL_Z + P.FLANGE_R
     for key in ("servo_pod_left", "servo_pod_right", "servo_cap", "chassis", "saddle"):
         for m in placed[key]:
-            x0, y0, z0, x1, y1, z1 = m.bounding_box()
-            assert max(abs(y0), abs(y1)) < P.WHEEL_Y0 - 1.0, key
+            inner = m ^ box(-1000, 1000, -(P.WHEEL_Y0 - 1.0), P.WHEEL_Y0 - 1.0, -100, 1000)
+            out = m - inner
+            if out.is_empty():
+                continue
+            assert key.startswith("servo_pod"), key
+            x0, y0, z0, x1, y1, z1 = out.bounding_box()
+            assert z0 > flange_top + 1.0, key
+            assert max(abs(y0), abs(y1)) < P.BELT_Y0, key
 
 
 # ---------------------------------------------------------------- 充電座
@@ -95,7 +107,7 @@ def test_no_part_overlaps(placed):
     for (ka, ia, a), (kb, ib, b) in itertools.combinations(solids, 2):
         v = (a ^ b).volume()
         if {ka, kb} == {"servo_cap", "servo"} and ia == ib:
-            # 蓋子壓條故意壓進舵機頂面 0.2 mm：重疊只能是壓條那一塊（兩條 3 × 26 × 0.2）
+            # 蓋子壓條故意壓進舵機頂面 CAP_RIB_PRELOAD（0.1 mm）：重疊只能是壓條那一塊（2026-12-16 斜插版：一條沿 x 的壓條）
             assert cap_rib_press(ia).volume() == pytest.approx(cap_rib_press_volume(), rel=1e-6)
             assert ((a ^ b) - cap_rib_press(ia)).volume() < 0.5, f"{ka}[{ia}] 和 {kb}[{ib}] 除了壓條還有重疊"
             continue
