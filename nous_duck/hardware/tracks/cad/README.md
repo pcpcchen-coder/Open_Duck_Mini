@@ -22,7 +22,7 @@
 cd nous_duck/hardware/tracks/cad
 pip install -r requirements-dev.txt
 python -m tracks_cad            # 產生 ../stl/*.stl 與 ../stl/parts.json
-                                # 也產生 ../stl/legless_assembly.json（舵機控制台拆腿履帶版 3D 用的擺放矩陣，tracks_cad/viewer_export.py）
+                                # 也產生 ../stl/legless_assembly.json（舵機控制台拆腿履帶版 3D 用的擺放矩陣，tracks_cad/viewer_export.py；2026-12-16 修正列印翻面的件（舵機蓋、驅動鏈輪）矩陣漏了翻面，見 robot/servo_console/README.md）
 python -m pytest tests -v       # 列印性、STL 與程式一致、充電座相容、零件不打架、和鴨子不干涉
 python -m tracks_cad.render     # README 的預覽圖（開發工具，CI 不跑）
 ```

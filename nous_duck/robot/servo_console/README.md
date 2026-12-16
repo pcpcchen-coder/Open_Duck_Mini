@@ -186,7 +186,8 @@ cd nous_duck/robot/servo_console && python3 -m servo_console --mock --body-profi
 
 ### 3D 模型的來源
 
-- 履帶底盤：[`hardware/tracks/stl`](../../hardware/tracks/stl/) 的列印件，擺法在 `legless_assembly.json`。這個檔案由 `tracks_cad/viewer_export.py` 產生，CI 核對它和 CAD 程式一致。履帶畫成沒有齒的跑道形，驅動舵機畫成方塊（示意）。
+- 履帶底盤：[`hardware/tracks/stl`](../../hardware/tracks/stl/) 的列印件，擺法在 `legless_assembly.json`。這個檔案由 `tracks_cad/viewer_export.py` 產生，CI 核對它和 CAD 程式一致，也核對 STL 套上矩陣後和 CAD 擺到車上的實體重合（每個頂點 < 0.01 mm）。
+  - **2026-12-16 修正**：之前的矩陣漏了列印時翻面（`print_flip`）的那一下，**舵機蓋和驅動鏈輪在拆腿版頁面裡上下顛倒、內外對調**（使用者：「預覽頁 怪怪的 你仔細檢查」「兩個上蓋螺絲 怎會在外側 舵機上方？」整合線轉述）。從 12-11／12-12 開始就錯，舊測試只比外框，翻面後外框一樣，所以沒抓到。STL 本身、CAD 的圖和幾何測試都沒受影響。Pi 上已經部署的 `duck_console_tracks.html` 要重新建置、部署才會修好。履帶畫成沒有齒的跑道形，驅動舵機畫成方塊（示意）。
 - pipeline 的 [`viewer_pipeline/legless_cart.py`](../../assembly_viewer/pipeline/viewer_pipeline/legless_cart.py)：
   - 用左邊髖 roll 轉軸把車對到鴨子上，再核對右邊轉軸的位置與兩邊的方向（差 0.000 mm）。
   - 輸出 `dist/build/legless_cart.json`／`.bin`。組裝檢視器本身不讀這兩個檔案。
