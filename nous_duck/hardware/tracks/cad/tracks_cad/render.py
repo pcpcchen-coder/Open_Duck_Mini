@@ -6,7 +6,9 @@
 `legless_frame.png` 是正投影的俯視＋側視，只畫底盤、拆腿版支撐座、舵機座，看支撐座怎麼接在 H 形底板上。
 `legless_frame_before.png` 是 2026-12-12 加寬 H 梁之前用同一個函式畫的，留著對照，這個程式不會重畫它。
 注意：全部重畫約 4 分鐘、尖峰記憶體約 5.4～5.6 GB（2026-12-12、12-13 在 Mac 上量的），只要某一張可以單獨呼叫它的函式
-（例如 `draw_frame`、`draw_saddle_bottom`、`draw_front_deck`、`draw_servo_cap`，幾秒）。
+（例如 `draw_frame`、`draw_saddle_bottom`、`draw_front_deck`、`draw_servo_lid`，幾秒）。
+`legless_servo_cap.png` 是 #227（舵機蓋外側加螺絲）用當時的 `draw_servo_cap` 畫的，2026-12-16 試做把那個函式換成
+`draw_servo_lid`（`legless_servo_lid.png`），舊圖留著對照，這個程式不會重畫它。
 """
 
 from __future__ import annotations
@@ -453,99 +455,161 @@ def _slice_x(m, x):
     return CrossSection(polys) if polys else None
 
 
-def draw_servo_cap(path: Path) -> None:
-    """舵機蓋外側加螺絲、蓋板壓條（2026-12-15 試做，12-16 採用）：只畫左邊舵機座一帶，不載入鴨子，輕，可以單獨呼叫（約幾秒）。
+def _slice_y(m, y):
+    """在 y 切，回傳 (x, z) 平面的 CrossSection。"""
+    from manifold3d import CrossSection
 
-    左：立體圖，從外側上方看（舵機座深藍、蓋子淺藍半透明、舵機外殼黑色示意、驅動鏈輪橘色；螺絲是示意，紅＝外側新加、灰＝原本）。
-    中：俯視，蓋子外形、6 顆螺絲的位置、壓條、履帶中心（地面反力的作用線）。
-    右：在出軸那個 x 切開，從後面看：壓條壓在舵機頂面、外側柱子、鏈輪。
+    polys = []
+    for p in m.rotate([90, 0, 0]).slice(y).to_polygons():
+        p = np.asarray(p)
+        polys.append(np.c_[p[:, 0], -p[:, 1]][::-1])  # 轉回 (x, z)；翻了一個軸，頂點順序要倒過來才不會變成洞
+    return CrossSection(polys) if polys else None
+
+
+def servo_lever_loads() -> dict[str, float]:
+    """舵機當槓桿的靜態受力（手算估計，和 tests/test_servo_lid.py 同一套）：
+    地面反力 f 在履帶中心往上推；蓋子在壓條外緣往下壓（R_cap）；舵機座底板在舵機內側下緣往上頂（R_floor）。"""
+    import json
+
+    from . import parts as PT
+    from .build import OUT_DIR
+
+    st = json.loads((OUT_DIR / "parts.json").read_text(encoding="utf-8"))["legless"]["stability_estimate"]
+    f = st["total_kg"] * 9.81 * (P.X_IDLER - st["com_mm"][0]) / P.CENTER_DIST / 2
+    sy0 = PT.servo_box()[2]
+    y_top = P.CAP_RIB_Y[1]
+    r_floor = f * (P.TRACK_YC - y_top) / (y_top - sy0)
+    return {"f": f, "r_cap": f + r_floor, "r_floor": r_floor, "y_top": y_top, "y_floor": sy0}
+
+
+def draw_servo_lid(path: Path) -> None:
+    """舵機座「重量不靠螺絲」（2026-12-16 試做）：只畫左邊舵機座一帶，不載入鴨子，輕，可以單獨呼叫（約幾秒）。
+
+    左上：立體圖（舵機座深藍、蓋子淺藍半透明、舵機外殼黑色示意、驅動鏈輪橘色、後梁綠色；螺絲灰色示意）。
+    右上：俯視，蓋子先往內偏 LID_SLIDE 放下（虛線）、再往外推到底（實線）；擋唇、溝、壓條的位置。
+    左下：在後梁夾緊螺絲那個 x 切開、從後面看：傳力路徑（地面反力 → 舵機 → 壓條 → 蓋子 → 擋唇；後梁 → 擱板）。
+    右下：在擋唇那段的 y 切開、從外側看：蓋子兩側的舌片在溝裡、被擋唇壓住。
     """
     from . import parts as PT
-    from .geom import box, cyl
+    from .geom import cyl
 
     plt.rcParams["font.family"] = ["Heiti TC", "Noto Sans CJK TC", "sans-serif"]
     pod = PT.build_pod_left()
     cap = PT.build_cap_left()
+    chassis = PT.build_chassis() ^ PT.box(-170, -90, 30, 60, 0, 60)
     sprocket = PT._axis_to_y(PT.build_drive_sprocket(), P.X_DRIVE, P.HORN_FACE_Y, P.WHEEL_Z)
     servo = servo_boxes()[0]
     x0, x1, y0, y1, z0, z1 = PT.pod_box()
+    sx0, sx1, sy0, sy1, sz0, sz1 = PT.servo_box()
     zt = z1 + P.CAP_T
-    inner = PT.cap_inner_bosses()
-    outer = PT.cap_outer_bosses()
     clamp = PT.ledge_inserts()
+    loads = servo_lever_loads()
+    screws = [cyl("z", (x, y, 0), P.M3_HEAD_D / 2, P.CHASSIS_Z1 + P.CLAMP_UNDER_HEAD, P.CHASSIS_Z1 + P.CLAMP_UNDER_HEAD + 3.0, 24) for x, y in clamp]
 
-    def screw(x, y, z_head):
-        return cyl("z", (x, y, 0), P.M3_HEAD_D / 2, z_head, z_head + 3.0, 24)
-
-    screws_old = [screw(x, y, zt) for x, y in inner] + [screw(x, y, P.CHASSIS_Z1 + P.CLAMP_UNDER_HEAD) for x, y in clamp]
-    screws_new = [screw(x, y, zt) for x, y in outer]
-
-    fig = plt.figure(figsize=(20, 6.8))
-    ax = fig.add_subplot(1, 3, 1, projection="3d")
-    items = [(pod, COLORS["servo_pod_left"], 1.0), (servo, "#20262e", 1.0), (cap, COLORS["servo_cap"], 0.55), (sprocket, COLORS["drive_sprocket"], 0.9)]
-    items += [(m, "#9a9a9a", 1.0) for m in screws_old] + [(m, "#d62728", 1.0) for m in screws_new]
+    fig = plt.figure(figsize=(18, 13))
+    ax = fig.add_subplot(2, 2, 1, projection="3d")
+    items = [(chassis, COLORS["chassis"], 1.0), (pod, COLORS["servo_pod_left"], 1.0), (servo, "#20262e", 1.0), (cap, COLORS["servo_cap"], 0.55), (sprocket, COLORS["drive_sprocket"], 0.9)]
+    items += [(m, "#9a9a9a", 1.0) for m in screws]
     for m, c, a in items:
         t = _tris(m)
         ax.add_collection3d(Poly3DCollection(t, facecolors=_shade(t, c), edgecolors="none", alpha=a))
     ax.set_xlim(-170, -85)
-    ax.set_ylim(35, 140)
+    ax.set_ylim(30, 140)
     ax.set_zlim(0, 55)
-    ax.set_box_aspect((85, 105, 55), zoom=1.1)
-    ax.view_init(elev=62, azim=35)
+    ax.set_box_aspect((85, 110, 55), zoom=1.1)
+    ax.view_init(elev=55, azim=35)
     ax.set_axis_off()
-    ax.set_title("從外側上方看（左邊）：紅＝外側新加的 2 顆，灰＝原本的 4 顆（示意）", fontsize=11)
+    ax.set_title("從外側上方看（左邊）：前後端牆在外側那段長高成擋唇；灰＝後梁夾緊螺絲（示意，蓋子只剩這 2 顆）", fontsize=11)
 
-    ax = fig.add_subplot(1, 3, 2)
-    _fill(ax, cap.slice(zt - 0.5), COLORS["servo_cap"], 0.55, edge="#1f4e79")
-    sx0, sx1, sy0, sy1, sz0, sz1 = PT.servo_box()
-    ax.add_patch(plt.Rectangle((sx0, sy0), sx1 - sx0, sy1 - sy0, fill=False, ec="#20262e", lw=1.2, ls="--"))
+    ax = fig.add_subplot(2, 2, 2)
+    _fill(ax, pod.slice(z1 + 1.0), COLORS["servo_pod_left"], 0.85, edge="#1f4e79")
+    _fill(ax, cap.slice(zt - 0.5), COLORS["servo_cap"], 0.45, edge="#1f4e79")
+    _fill(ax, cap.translate([0, -P.LID_SLIDE, 0]).slice(zt - 0.5), "none", 1.0, edge="#5f6b7a", ls="--")
+    ax.add_patch(plt.Rectangle((sx0, sy0), sx1 - sx0, sy1 - sy0, fill=False, ec="#20262e", lw=1.2, ls=":"))
     for r in PT.cap_ribs():
-        ax.add_patch(plt.Rectangle((r[0], r[2]), r[1] - r[0], r[3] - r[2], fc="#1f4e79", alpha=0.6, ec="none"))
-    _fill(ax, _slice_y_band(sprocket), COLORS["drive_sprocket"], 0.35)
-    for x, y in inner + clamp:
+        ax.add_patch(plt.Rectangle((r[0], r[2]), r[1] - r[0], r[3] - r[2], fc="#1f4e79", alpha=0.7, ec="none"))
+    for g in PT.lip_grooves():
+        ax.add_patch(plt.Rectangle((g[0], P.LIP_Y[0]), g[1] - g[0], P.LIP_Y[1] - P.LIP_Y[0], fc="#d62728", alpha=0.5, ec="#d62728"))
+    for x, y in clamp:
         ax.add_patch(plt.Circle((x, y), P.M3_HEAD_D / 2, fc="#9a9a9a", ec="#333333"))
-    for x, y in outer:
-        ax.add_patch(plt.Circle((x, y), P.M3_HEAD_D / 2, fc="#d62728", ec="#333333"))
+    _fill(ax, _slice_y_band(sprocket), COLORS["drive_sprocket"], 0.35)
     ax.axhline(P.TRACK_YC, color="#e07b28", ls=":", lw=1.5)
     ax.text(-168, P.TRACK_YC + 1.5, f"履帶中心 y {P.TRACK_YC:.1f}：地面反力從這裡把舵機往上推", fontsize=8, color="#a0521b")
-    ax.annotate(f"外側新加 M3 × {P.CAP_SCREW_L:g}（y {P.CAP_OUTER_BOSS_Y:g}）", outer[1], (-112, 108), arrowprops=dict(arrowstyle="->"), fontsize=9, color="#d62728")
-    ax.annotate(f"原本：蓋子 2 顆（y {inner[0][1]:.2f}）", inner[1], (-112, 30), arrowprops=dict(arrowstyle="->"), fontsize=9)
-    ax.annotate(f"原本：後梁夾緊 2 顆 M3 × {P.CLAMP_SCREW_L:g}", clamp[0], (-168, 30), arrowprops=dict(arrowstyle="->"), fontsize=9)
-    ax.text(PT.pod_xc(), (P.CAP_RIB_Y[0] + P.CAP_RIB_Y[1]) / 2, "壓條", ha="center", fontsize=9, color="#1f4e79")
-    ax.text(PT.pod_xc(), sy0 + 1.5, "舵機（虛線）", ha="center", fontsize=8, color="#20262e")
+    ax.annotate("", (PT.pod_xc(), 66), (PT.pod_xc(), 56), arrowprops=dict(arrowstyle="-|>", color="#1f4e79", lw=2.5))
+    ax.text(PT.pod_xc() + 1.5, 59, f"往外推 {P.LID_SLIDE:g} mm", fontsize=9, color="#1f4e79")
+    ax.annotate(f"溝＋擋唇（紅，y {P.LIP_Y[0]:g}～{P.LIP_Y[1]:g}）\n舌片從往內那端滑進去，往外那端封住", (x1 - 2.0, P.LIP_Y[1] - 2), (-112, 112),
+                arrowprops=dict(arrowstyle="->", color="#d62728"), fontsize=9, color="#d62728")
+    ax.annotate("壓條（沿 x，在擋唇那段正下方）", (PT.pod_xc() + 10, sum(P.CAP_RIB_Y) / 2), (-120, 76), arrowprops=dict(arrowstyle="->"), fontsize=9, color="#1f4e79")
+    ax.annotate(f"後梁夾緊 2 顆 M3 × {P.CLAMP_SCREW_L:g}（也擋住蓋子往內滑）", clamp[0], (-170, 31), arrowprops=dict(arrowstyle="->"), fontsize=9)
+    ax.text(-171, 44, "虛線：蓋子往內偏著放下的位置", fontsize=8, color="#5f6b7a")
     ax.set_xlim(-172, -82)
     ax.set_ylim(25, 125)
     ax.set_aspect("equal")
     ax.grid(True, lw=0.3)
     ax.set_xlabel("x (mm，朝前)")
     ax.set_ylabel("y (mm，往外)")
-    ax.set_title("俯視（左邊的蓋子）：6 顆螺絲和壓條的位置", fontsize=11)
+    ax.set_title("俯視（左邊）：蓋子先往內偏著放下，再往外推，兩側舌片滑進擋唇下面", fontsize=11)
 
-    ax = fig.add_subplot(1, 3, 3)
-    xr = PT.cap_ribs()[0]
-    xs = (xr[0] + xr[1]) / 2
-    for m, c, a, e in ((pod, COLORS["servo_pod_left"], 0.85, "#1f4e79"), (cap, COLORS["servo_cap"], 0.85, "#1f4e79"), (servo, "#20262e", 0.35, "#20262e"), (sprocket, COLORS["drive_sprocket"], 0.6, "#a0521b")):
+    ax = fig.add_subplot(2, 2, 3)
+    xs = clamp[0][0]
+    for m, c, a, e in (
+        (chassis, COLORS["chassis"], 0.75, "#1e5631"),
+        (pod, COLORS["servo_pod_left"], 0.85, "#1f4e79"),
+        (cap, COLORS["servo_cap"], 0.85, "#1f4e79"),
+        (servo, "#20262e", 0.3, "#20262e"),
+        (sprocket, COLORS["drive_sprocket"], 0.6, "#a0521b"),
+    ):
         cs = _slice_x(m, xs)
         if cs is not None:
             _fill(ax, cs, c, a, edge=e)
-    # 外側柱子不在這個切面上：用虛線標出它的 y 範圍
-    yb = P.CAP_OUTER_BOSS_Y
-    ax.add_patch(plt.Rectangle((yb - P.CAP_BOSS_R, z0), 2 * P.CAP_BOSS_R, z1 - z0, fill=False, ec="#d62728", ls="--", lw=1.2))
-    ax.annotate(f"外側柱子（在端牆外，x {outer[0][0]:.1f}／{outer[1][0]:.1f}；虛線）\n外緣離鏈輪凸台 {P.HORN_FACE_Y - yb - P.CAP_BOSS_R:.1f} mm",
-                (yb, z0 + 4), (60, 2), arrowprops=dict(arrowstyle="->", color="#d62728"), fontsize=8, color="#d62728")
-    ax.annotate(f"壓條：比舵機頂面多壓 {P.CAP_RIB_PRELOAD:g} mm（高 {P.SERVO_CLEAR + P.CAP_RIB_PRELOAD:g} mm）", (78, sz1), (48, 50), arrowprops=dict(arrowstyle="->"), fontsize=8)
-    ax.annotate("", (P.TRACK_YC, P.WHEEL_Z - 14), (P.TRACK_YC, P.WHEEL_Z - 26), arrowprops=dict(arrowstyle="->", color="#a0521b", lw=2))
-    ax.text(P.TRACK_YC + 2, P.WHEEL_Z - 24, "地面反力", fontsize=8, color="#a0521b")
-    ax.set_xlim(40, 140)
-    ax.set_ylim(-2, 56)
+    # 擋唇不在這個切面上（在前後端牆）：虛線標出它的 y、z 範圍
+    gz0, gz1 = z1, z1 + P.CAP_T + P.LIP_CLEAR
+    ax.add_patch(plt.Rectangle((P.LIP_Y[0], gz1), P.LIP_Y[1] - P.LIP_Y[0], P.LIP_T, fill=False, ec="#d62728", ls="--", lw=1.4))
+    ax.text(P.LIP_Y[0], gz1 + P.LIP_T + 1.0, "擋唇（在前後端牆，虛線）", fontsize=8, color="#d62728")
+    red = dict(arrowstyle="-|>", color="#d62728", lw=2.2)
+    ax.annotate("", (P.TRACK_YC, -1), (P.TRACK_YC, -9), arrowprops=dict(arrowstyle="-|>", color="#a0521b", lw=2.5))
+    ax.text(P.TRACK_YC + 1.5, -8.5, f"① 地面反力 f ≈ {loads['f']:.1f} N", fontsize=9, color="#a0521b")
+    ax.annotate("", (loads["y_top"] - 1.5, sz1 + 0.3), (loads["y_top"] - 1.5, sz1 - 8), arrowprops=red)
+    ax.text(loads["y_top"] - 31, sz1 - 9.5, f"② 舵機頂住壓條、蓋子\n    R_cap ≈ {loads['r_cap']:.1f} N", fontsize=9, color="#d62728")
+    ax.annotate("", (sum(P.LIP_Y) / 2, gz1 - 0.2), (sum(P.LIP_Y) / 2, gz1 + 7), arrowprops=red)
+    ax.text(sum(P.LIP_Y) / 2 + 2, gz1 + 4.5, "③ 擋唇往下壓住蓋子\n（塑膠對塑膠，沒有螺絲）", fontsize=9, color="#d62728")
+    ax.annotate("", (sy0 + 2, sz0 - 0.3), (sy0 + 2, sz0 + 7), arrowprops=dict(arrowstyle="-|>", color="#7b3f00", lw=2.0))
+    ax.text(sy0 + 4, sz0 + 3.5, f"④ 舵機內側下緣壓底板 R_floor ≈ {loads['r_floor']:.1f} N（底板和舵機座一體）", fontsize=8, color="#7b3f00")
+    ax.annotate("", (P.LEDGE_Y0 + 5, P.LEDGE_TOP_Z + 0.3), (P.LEDGE_Y0 + 5, P.CHASSIS_Z1 + 14), arrowprops=dict(arrowstyle="-|>", color="#1e5631", lw=2.2))
+    ax.text(P.LEDGE_Y0 - 9, P.CHASSIS_Z1 + 15, f"⑤ 後梁往下壓擱板 ≈ {loads['f']:.1f} N（受壓）", fontsize=9, color="#1e5631")
+    ax.set_xlim(30, 140)
+    ax.set_ylim(-12, 58)
     ax.set_aspect("equal")
     ax.grid(True, lw=0.3)
     ax.set_xlabel("y (mm，往外)")
     ax.set_ylabel("z (mm，離地)")
-    ax.set_title(f"在 x {xs:.1f}（出軸上方那條壓條）切開，從後面看", fontsize=11)
-    fig.suptitle("舵機蓋外側加 2 顆螺絲＋蓋板壓條（使用者 2026-12-16 採用）：受力那一側也被螺絲拉住，舵機上下被壓住", fontsize=12)
+    ax.set_title(f"在 x {xs:.1f}（後梁夾緊螺絲）切開、從後面看：傳力路徑（數字是手算估計）", fontsize=11)
+
+    ax = fig.add_subplot(2, 2, 4)
+    yc = sum(P.CAP_RIB_Y) / 2
+    for m, c, a, e in ((pod, COLORS["servo_pod_left"], 0.85, "#1f4e79"), (cap, COLORS["servo_cap"], 0.85, "#1f4e79"), (servo, "#20262e", 0.3, "#20262e")):
+        cs = _slice_y(m, yc)
+        if cs is not None:
+            _fill(ax, cs, c, a, edge=e)
+    for g in PT.lip_grooves():
+        xm = (g[0] + g[1]) / 2
+        ax.annotate("", (xm, gz1 - 0.3), (xm, gz1 + 6), arrowprops=red)
+    ax.annotate("舌片在溝裡、被擋唇壓住", ((PT.lip_grooves()[0][0] + PT.lip_grooves()[0][1]) / 2, gz1 - 1), (-168, 52), arrowprops=dict(arrowstyle="->"), fontsize=9)
+    for r in PT.cap_ribs():
+        ax.annotate("", ((r[0] + r[1]) / 2, sz1 + 0.2), ((r[0] + r[1]) / 2, sz1 - 8), arrowprops=red)
+    ax.text(PT.pod_xc(), sz1 - 11, f"舵機往上頂（沿壓條分布，合計 ≈ {loads['r_cap']:.1f} N）", ha="center", fontsize=9, color="#d62728")
+    ax.annotate(f"壓條：比舵機頂面多壓 {P.CAP_RIB_PRELOAD:g} mm", (PT.pod_xc() + 10, sz1), (-120, 50), arrowprops=dict(arrowstyle="->"), fontsize=9)
+    ax.annotate(f"擋唇後面的柱子（沿用 #227 外側柱子的位置，\n不再有熱熔螺母），從底長到 z {PT.lip_top_z():.1f}", (x1 + 2, 20), (-112, 4), arrowprops=dict(arrowstyle="->"), fontsize=8)
+    ax.set_xlim(-172, -82)
+    ax.set_ylim(-2, 58)
+    ax.set_aspect("equal")
+    ax.grid(True, lw=0.3)
+    ax.set_xlabel("x (mm，朝前)")
+    ax.set_ylabel("z (mm，離地)")
+    ax.set_title(f"在 y {yc:g}（擋唇、壓條那一段）切開、從外側看", fontsize=11)
+    fig.suptitle("舵機座「重量不靠螺絲」（2026-12-16 試做，還沒定案；v2 現行版是 #227）：舵機往上頂的力經蓋子、擋唇回到舵機座本體，後梁壓在擱板上", fontsize=12)
     fig.tight_layout()
-    fig.savefig(path, dpi=85)
+    fig.savefig(path, dpi=80)
     plt.close(fig)
 
 
@@ -573,7 +637,7 @@ def main() -> None:
     draw_top_outline(IMG_DIR / "legless_top.png")
     draw_saddle_bottom(IMG_DIR / "legless_saddle_bottom.png")
     draw_front_deck(IMG_DIR / "legless_front_deck.png")
-    draw_servo_cap(IMG_DIR / "legless_servo_cap.png")
+    draw_servo_lid(IMG_DIR / "legless_servo_lid.png")
     print("\n".join(str(p) for p in sorted(IMG_DIR.glob("*.png"))))
 
 

@@ -10,7 +10,7 @@ import trimesh
 
 from tracks_cad import params as P
 from tracks_cad.geom import to_trimesh
-from tracks_cad.parts import assembly_solids, cap_bosses
+from tracks_cad.parts import assembly_solids, lip_posts
 
 
 @pytest.fixture(scope="module")
@@ -63,8 +63,9 @@ def test_bracket_far_from_moving_parts(placed):
 
 
 def test_rear_pad_clears_cap_bosses():
-    """後梁中段（|y| ≤ REAR_PAD_HALF_W）讓開舵機蓋的螺絲柱（半徑 4.5），留至少 5 mm。"""
-    for _, y in cap_bosses():
+    """後梁中段（|y| ≤ REAR_PAD_HALF_W）讓開舵機座的柱子（半徑 4.5），留至少 5 mm。
+    2026-12-16 試做把內側的螺絲柱拿掉了，剩擋唇後面那兩根（y 89）。"""
+    for _, y in lip_posts():
         assert abs(y) - 4.5 - P.REAR_PAD_HALF_W >= 5.0
     assert P.REAR_PAD_HALF_W >= P.SADDLE_HALF_W
 

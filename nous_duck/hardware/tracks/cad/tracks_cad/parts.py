@@ -185,33 +185,41 @@ def pod_box() -> tuple[float, float, float, float, float, float]:
     return (x0 - c - w, x1 + c + w, y0 - c - w, y1 + c + P.POD_FACE_T, z0 - c - w, z1 + c)
 
 
-def cap_inner_bosses() -> list[tuple[float, float]]:
-    """舵機蓋內側的兩個螺絲柱（在內側牆外；對舵機座 x 中心對稱）。"""
-    x0, x1, y0, *_ = pod_box()
-    xc = (x0 + x1) / 2
-    return [(xc - 21.0, y0 - 4.0), (xc + 21.0, y0 - 4.0)]  # 避開後梁（x −136～−112）
-
-
-def cap_outer_bosses() -> list[tuple[float, float]]:
-    """舵機蓋外側（靠鏈輪）的兩個螺絲柱（2026-12-15 試做，12-16 採用）：前後端牆外側，對舵機座 x 中心對稱。"""
+def lip_posts() -> list[tuple[float, float]]:
+    """擋唇後面的兩根柱子（2026-12-16 試做；位置沿用 #227 的外側螺絲柱，但不再有熱熔螺母）：前後端牆外側，對舵機座 x 中心對稱。"""
     x0, x1, *_ = pod_box()
-    y = P.CAP_OUTER_BOSS_Y
-    return [(x0 - P.CAP_OUTER_BOSS_OUT, y), (x1 + P.CAP_OUTER_BOSS_OUT, y)]
+    y = P.LIP_POST_Y
+    return [(x0 - P.LIP_POST_OUT, y), (x1 + P.LIP_POST_OUT, y)]
 
 
-def cap_bosses() -> list[tuple[float, float]]:
-    """舵機蓋的 4 個螺絲柱（內側 2、外側 2；都對舵機座 x 中心對稱，蓋子左右共用）。"""
-    return cap_inner_bosses() + cap_outer_bosses()
+def lip_top_z() -> float:
+    """擋唇頂（端牆外側那段長高到這裡）。"""
+    return pod_box()[5] + P.CAP_T + P.LIP_CLEAR + P.LIP_T
+
+
+def lip_grooves() -> list[tuple[float, float, float, float, float, float]]:
+    """前後端牆內面的溝（左邊、車座標）：往內那端開口（舌片從這裡滑進來），往外那端封住（擋住蓋子）。"""
+    x0, x1, _, _, _, z1 = pod_box()
+    w, d = P.POD_WALL, P.LIP_GROOVE_D
+    ya, yb = P.LIP_Y
+    zt = z1 + P.CAP_T + P.LIP_CLEAR
+    return [(x0 + w - d, x0 + w + 0.01, ya - 1.0, yb, z1, zt), (x1 - w - 0.01, x1 - w + d, ya - 1.0, yb, z1, zt)]
+
+
+def lid_tongue_x() -> tuple[float, float]:
+    """蓋子在擋唇那段的寬度（兩側舌片伸進溝裡 LIP_GROOVE_D − LIP_CLEAR）。"""
+    x0, x1, *_ = pod_box()
+    e = P.POD_WALL - P.LIP_GROOVE_D + P.LIP_CLEAR
+    return x0 + e, x1 - e
 
 
 def cap_ribs() -> list[tuple[float, float, float, float, float, float]]:
-    """蓋板底面的兩條壓條（左邊、車座標）：底面比舵機頂面低 CAP_RIB_PRELOAD。"""
+    """蓋子底面的壓條（左邊、車座標）：一條沿 x，底面比舵機頂面低 CAP_RIB_PRELOAD。"""
     sz1 = servo_box()[5]
     z1 = pod_box()[5]
     xc = pod_xc()
-    w = P.CAP_RIB_W / 2
     y0, y1 = P.CAP_RIB_Y
-    return [(xc + s * P.CAP_RIB_DX - w, xc + s * P.CAP_RIB_DX + w, y0, y1, sz1 - P.CAP_RIB_PRELOAD, z1) for s in (-1, 1)]
+    return [(xc - P.CAP_RIB_HALF_L, xc + P.CAP_RIB_HALF_L, y0, y1, sz1 - P.CAP_RIB_PRELOAD, z1)]
 
 
 def cap_rib_press(side: int) -> Manifold:
@@ -222,8 +230,8 @@ def cap_rib_press(side: int) -> Manifold:
 
 
 def cap_rib_press_volume() -> float:
-    """兩條壓條壓進舵機的名目體積（mm³）。"""
-    return 2 * P.CAP_RIB_W * (P.CAP_RIB_Y[1] - P.CAP_RIB_Y[0]) * P.CAP_RIB_PRELOAD
+    """壓條壓進舵機的名目體積（mm³）。"""
+    return sum((r[1] - r[0]) * (r[3] - r[2]) for r in cap_ribs()) * P.CAP_RIB_PRELOAD
 
 
 def pod_xc() -> float:
@@ -272,61 +280,71 @@ def plug_slot(y_lo: float, y_hi: float) -> Manifold:
     return box(x0 - 0.5, x1 + 0.5, y_lo, y_hi, z0 - 0.5, 200.0)
 
 
-def _outer_boss_web(bx: float, by: float, x0: float, x1: float, z0: float, z1: float) -> Manifold:
-    """外側柱子中心到端牆之間的實心塊（寬 = 柱子直徑），讓柱子整面接在端牆上。"""
-    r = P.CAP_BOSS_R
+def _post_web(bx: float, by: float, x0: float, x1: float, z0: float, z1: float) -> Manifold:
+    """柱子中心到端牆之間的實心塊（寬 = 柱子直徑），讓柱子整面接在端牆上。"""
+    r = P.LIP_POST_R
     xa, xb = (bx, x0 + 0.5) if bx < x0 else (x1 - 0.5, bx)
     return box(xa, xb, by - r, by + r, z0, z1)
 
 
 def build_pod_left() -> Manifold:
+    """舵機座（左邊、車座標）。2026-12-16 試做：前後端牆在外側那段長高成擋唇，內面開溝讓蓋子的舌片滑進去。"""
     x0, x1, y0, y1, z0, z1 = pod_box()
     sx0, sx1, sy0, sy1, sz0, sz1 = servo_box()
-    c = P.SERVO_CLEAR
+    c, w = P.SERVO_CLEAR, P.POD_WALL
+    zl = lip_top_z()
     shell = box(x0, x1, y0, y1, z0, z1)
-    bosses = [cyl("z", (bx, by, 0), P.CAP_BOSS_R, z0, z1, 48) for bx, by in cap_bosses()]
-    # 外側柱子和端牆之間用實心塊接滿（柱子中心在端牆外 2 mm，不是只靠一條線黏著）
-    bosses += [_outer_boss_web(bx, by, x0, x1, z0, z1) for bx, by in cap_outer_bosses()]
+    # 擋唇：前後端牆在 LIP_Y 到舵機槽外緣那段長高，後面有柱子（從底到頂、整面接在端牆上）
+    ya = P.LIP_Y[0]
+    lips = [box(x0, x0 + w, ya, sy1 + c, z1 - 0.01, zl), box(x1 - w, x1, ya, sy1 + c, z1 - 0.01, zl)]
+    posts = [cyl("z", (bx, by, 0), P.LIP_POST_R, z0, zl, 48) for bx, by in lip_posts()]
+    posts += [_post_web(bx, by, x0, x1, z0, zl) for bx, by in lip_posts()]
     ledge = box(P.REAR_BEAM_X0, P.REAR_BEAM_X1, P.LEDGE_Y0, y0 + 0.5, z0, P.LEDGE_TOP_Z)
-    m = union_all([shell, ledge, *bosses])
+    m = union_all([shell, ledge, *lips, *posts])
     cuts = [
-        # 舵機槽（上方開口，舵機從上面放進去）
-        box(sx0 - c, sx1 + c, sy0 - c, sy1 + c, sz0 - c, z1 + 1),
+        # 舵機槽（上方開口，舵機從上面放進去；擋唇在槽的 x 範圍外，不擋路）
+        box(sx0 - c, sx1 + c, sy0 - c, sy1 + c, sz0 - c, zl + 1),
         # 出軸那面的圓孔（舵盤在裡面轉）
         cyl("y", (P.X_DRIVE, 0, P.WHEEL_Z), P.POD_FACE_HOLE_D / 2, sy1, y1 + 1, SEG),
-        # 前端牆開口（舊的出線口；線現在從內側的接頭槽、蓋子夾塊的缺口出來）。
-        # 2026-12-15 起外側停在外側螺絲柱前 1 mm，不切到柱子。
-        box(x1 - P.POD_WALL - 1, x1 + 1, sy0 + 5, min(sy1 - 5, P.CAP_OUTER_BOSS_Y - P.CAP_BOSS_R - 1), sz0 + 2, z1 + 1),
+        # 前端牆開口（舊的出線口；線現在從內側的接頭槽、蓋子夾塊的缺口出來）。外側停在擋唇前 1 mm。
+        box(x1 - w - 1, x1 + 1, sy0 + 5, min(sy1 - 5, P.LIP_Y[0] - 1), sz0 + 2, z1 + 1),
         # 接頭槽：內牆與擱板（插座在舵機底面，插頭往內伸）
         plug_slot(P.LEDGE_Y0 - 1, sy0),
+        # 擋唇下面的溝
+        *(box(*g) for g in lip_grooves()),
     ]
-    for bx, by in cap_bosses():
-        cuts.append(cyl("z", (bx, by, 0), P.INSERT_D / 2, z1 - P.INSERT_DEPTH, z1 + 1, 32))
     for ix, iy in ledge_inserts():
         cuts.append(cyl("z", (ix, iy, 0), P.INSERT_D / 2, P.LEDGE_TOP_Z - P.INSERT_DEPTH, P.LEDGE_TOP_Z + 1, 32))
     return subtract_all(m, cuts)
 
 
 def build_cap_left() -> Manifold:
-    """舵機蓋（車座標、左邊）：蓋板蓋住舵機座頂，往內伸出夾塊壓在後梁頂面（和擱板一上一下夾住後梁）。
+    """舵機蓋（車座標、左邊、推到底的位置）。2026-12-16 試做：
 
-    夾塊中間有缺口讓舵機線出來；兩顆夾緊螺絲從上面穿過夾塊、後梁鎖進擱板。對舵機座 x 中心對稱，左右共用。
+    - 蓋板蓋住舵機座頂；外側那段（LIP_Y）兩側的舌片伸進前後端牆的溝裡，被擋唇壓住；
+    - 往內伸出夾塊壓在後梁頂面（和擱板一上一下夾住後梁），兩顆夾緊螺絲從上面穿過夾塊、後梁鎖進擱板；
+    - 底面一條壓條把舵機往下壓住。
+    裝的時候先往內偏 LID_SLIDE 放下、再往外推到底，所以夾塊中間讓舵機線出來的缺口往外多開 LID_SLIDE。
+    對舵機座 x 中心對稱，左右共用（右邊轉 180°）。
     """
     x0, x1, y0, y1, z0, z1 = pod_box()
+    sy1 = servo_box()[3]
+    c, w = P.SERVO_CLEAR, P.POD_WALL
     zt = z1 + P.CAP_T
-    bys = [b[1] for b in cap_bosses()]
-    plate = box(x0, x1, min(bys) - P.CAP_BOSS_R, y1, z1, zt)
-    lugs = [cyl("z", (bx, by, 0), P.CAP_BOSS_R, z1, zt, 48) for bx, by in cap_bosses()]
-    # 外側：蓋板蓋到外側柱子上（下面整根柱子撐著，不是懸臂）
-    lugs += [_outer_boss_web(bx, by, x0, x1, z1, zt) for bx, by in cap_outer_bosses()]
+    ya, yb = P.LIP_Y
+    tx0, tx1 = lid_tongue_x()
+    plate = [
+        box(x0, x1, P.CAP_Y0, ya - 0.5, z1, zt),  # 整片寬：蓋住內側牆頂、前後端牆頂
+        box(tx0, tx1, ya - 0.6, yb - P.LIP_CLEAR, z1, zt),  # 擋唇那段：兩側舌片伸進溝裡
+        box(x0 + w + P.LIP_CLEAR, x1 - w - P.LIP_CLEAR, yb - P.LIP_CLEAR - 0.1, sy1 + c, z1, zt),  # 溝的封閉端以外：只蓋舵機槽
+    ]
     ribs = [box(*r) for r in cap_ribs()]
     cx0, cx1 = clamp_x()
     clamp = box(cx0, cx1, P.LEDGE_Y0, beam_end_y(), P.CHASSIS_Z1, zt)
-    m = union_all([plate, *lugs, *ribs, clamp])
+    m = union_all([*plate, *ribs, clamp])
     xc = pod_xc()
-    cuts = [cyl("z", (bx, by, 0), P.M3_CLEAR / 2, z1 - 1, zt + 1, 32) for bx, by in cap_bosses()]
-    # 出線缺口：夾塊和它上面的蓋板，從擱板內緣到舵機座內側牆
-    cuts.append(box(xc - P.CLAMP_NOTCH_HALF, xc + P.CLAMP_NOTCH_HALF, P.LEDGE_Y0 - 1, y0, P.CHASSIS_Z1 - 1, zt + 1))
+    # 出線缺口：夾塊和它上面的蓋板，從擱板內緣到內側牆再往外 LID_SLIDE（蓋子往內偏著放下時，線還在缺口裡）
+    cuts = [box(xc - P.CLAMP_NOTCH_HALF, xc + P.CLAMP_NOTCH_HALF, P.LEDGE_Y0 - 1, y0 + P.LID_SLIDE, P.CHASSIS_Z1 - 1, zt + 1)]
     for sx, sy in ledge_inserts():
         cuts.append(cyl("z", (sx, sy, 0), P.M3_CLEAR / 2, P.CHASSIS_Z1 - 1, zt + 1, 32))
         cuts.append(cyl("z", (sx, sy, 0), P.M3_HEAD_D / 2, P.CHASSIS_Z1 + P.CLAMP_UNDER_HEAD, zt + 1, 32))
@@ -637,7 +655,7 @@ def build_all() -> list[Part]:
             cap,
             "PETG 或 PLA",
             2,
-            "翻過來印：蓋板朝下、夾塊朝上，不用支撐；左右共用（右邊轉 180° 使用）",
+            "翻過來印：蓋板朝下、夾塊和壓條朝上，不用支撐；左右共用（右邊轉 180° 使用）。裝的時候先往內偏 10 mm 放下、再往外推到底（2026-12-16 試做）",
             place=lambda m: [m, mirror_y(m)],
             print_flip=True,
         ),
