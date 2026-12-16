@@ -7,6 +7,7 @@ import pytest
 import trimesh
 
 from tracks_cad.build import OUT_DIR
+from tracks_cad.geom import to_trimesh
 from tracks_cad.viewer_export import OUT_NAME, export
 
 
@@ -42,7 +43,11 @@ def test_committed_matches_generator(committed, fresh):
 
 
 def test_matrices_reproduce_placed_parts(committed, parts):
-    """repo 裡的列印方向 STL 套上矩陣，外框要和 parts.py 擺到車上的一樣（左右各一個的零件兩個都比）。"""
+    """repo 裡的列印方向 STL 套上矩陣，要和 parts.py 擺到車上的實體重合（左右各一個的零件兩個都比）。
+
+    比的是幾何，不只外框：STL 每個頂點到 `placed()` 表面的距離都要 < 0.01 mm。2026-12-16 以前只比外框，
+    繞 x 轉 180° 的件外框剛好不變，所以沒抓到舵機蓋、驅動鏈輪上下顛倒、內外對調（差到 10～12 mm）。
+    """
     for entry in committed["parts"]:
         mesh = trimesh.load(OUT_DIR / entry["stl"], force="mesh")
         placed = parts[entry["key"]].placed()
@@ -54,6 +59,25 @@ def test_matrices_reproduce_placed_parts(committed, parts):
             pts = mesh.vertices @ r.T + m[:3, 3]
             want = np.array(solid.bounding_box()).reshape(2, 3)
             assert np.allclose([pts.min(0), pts.max(0)], want, atol=1e-2), entry["key"]
+            sample = pts[:: max(1, len(pts) // 3000)]
+            _, d, _ = trimesh.proximity.closest_point(to_trimesh(solid), sample)
+            assert d.max() < 1e-2, f"{entry['key']}：STL 套矩陣後離 placed() 最遠 {d.max():.2f} mm"
+
+
+def test_servo_cap_features_in_place(committed, parts):
+    """不對稱的特徵核對：舵機蓋的夾塊在內側、往下到後梁頂面 z 30；蓋板在舵機座頂上面。"""
+    from tracks_cad import params as P
+    from tracks_cad.parts import pod_box
+
+    mesh = trimesh.load(OUT_DIR / "servo_cap.stl", force="mesh")
+    entry = next(e for e in committed["parts"] if e["key"] == "servo_cap")
+    m = np.array(entry["matrices"][0]).reshape(4, 4)  # 左邊
+    pts = mesh.vertices @ m[:3, :3].T + m[:3, 3]
+    z1 = pod_box()[5]
+    low = pts[pts[:, 2] < z1 - 1.0]  # 夾塊（只有它伸到舵機座頂以下）
+    assert len(low) and low[:, 2].min() == pytest.approx(P.CHASSIS_Z1, abs=1e-2)
+    assert low[:, 1].max() < pod_box()[2]  # 在舵機座內牆以內（靠車子中心）
+    assert pts[:, 2].max() > z1 + 1.0
 
 
 def test_hip_roll_anchors_symmetric(committed):

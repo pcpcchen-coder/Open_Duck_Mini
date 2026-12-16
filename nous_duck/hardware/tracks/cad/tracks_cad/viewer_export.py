@@ -85,9 +85,13 @@ def _affine_from(src: np.ndarray, dst: np.ndarray) -> np.ndarray:
 
 def placement_matrices(part: Part) -> list[np.ndarray]:
     """列印方向（`printable()`，也就是 repo 裡 STL 的座標）→ 車座標，每個位置一個 4×4 矩陣。"""
-    x0, y0, z0, x1, y1, z1 = part.solid.bounding_box()
-    shift = np.array([-(x0 + x1) / 2, -(y0 + y1) / 2, -z0])  # printable = solid + shift
-    probe = _probe_manifold(_PROBE - shift)  # 探針在 solid 座標裡
+    # 照 `Part.printable()` 反推：printable = flip(solid) + shift，flip 是 print_flip 時繞 x 轉 180°（y、z 變號）。
+    # 2026-12-16 以前這裡只算平移、漏了 flip，print_flip 的件（舵機蓋、驅動鏈輪）在控制台 3D 裡上下顛倒、內外對調。
+    flip = np.diag([1.0, -1.0, -1.0]) if part.print_flip else np.eye(3)
+    m = part.solid.rotate([180, 0, 0]) if part.print_flip else part.solid
+    x0, y0, z0, x1, y1, z1 = m.bounding_box()
+    shift = np.array([-(x0 + x1) / 2, -(y0 + y1) / 2, -z0])
+    probe = _probe_manifold((_PROBE - shift) @ flip.T)  # 探針在 solid 座標裡（flip 是自己的反矩陣）
     out = []
     for placed in part.place(probe):
         verts = np.asarray(placed.to_mesh().vert_properties)[:, :3].astype(float)
