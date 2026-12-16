@@ -185,11 +185,45 @@ def pod_box() -> tuple[float, float, float, float, float, float]:
     return (x0 - c - w, x1 + c + w, y0 - c - w, y1 + c + P.POD_FACE_T, z0 - c - w, z1 + c)
 
 
-def cap_bosses() -> list[tuple[float, float]]:
-    """舵機蓋的兩個螺絲柱（在內側牆外；對舵機座 x 中心對稱，蓋子左右共用）。"""
+def cap_inner_bosses() -> list[tuple[float, float]]:
+    """舵機蓋內側的兩個螺絲柱（在內側牆外；對舵機座 x 中心對稱）。"""
     x0, x1, y0, *_ = pod_box()
     xc = (x0 + x1) / 2
     return [(xc - 21.0, y0 - 4.0), (xc + 21.0, y0 - 4.0)]  # 避開後梁（x −136～−112）
+
+
+def cap_outer_bosses() -> list[tuple[float, float]]:
+    """舵機蓋外側（靠鏈輪）的兩個螺絲柱（2026-12-15 試做，12-16 採用）：前後端牆外側，對舵機座 x 中心對稱。"""
+    x0, x1, *_ = pod_box()
+    y = P.CAP_OUTER_BOSS_Y
+    return [(x0 - P.CAP_OUTER_BOSS_OUT, y), (x1 + P.CAP_OUTER_BOSS_OUT, y)]
+
+
+def cap_bosses() -> list[tuple[float, float]]:
+    """舵機蓋的 4 個螺絲柱（內側 2、外側 2；都對舵機座 x 中心對稱，蓋子左右共用）。"""
+    return cap_inner_bosses() + cap_outer_bosses()
+
+
+def cap_ribs() -> list[tuple[float, float, float, float, float, float]]:
+    """蓋板底面的兩條壓條（左邊、車座標）：底面比舵機頂面低 CAP_RIB_PRELOAD。"""
+    sz1 = servo_box()[5]
+    z1 = pod_box()[5]
+    xc = pod_xc()
+    w = P.CAP_RIB_W / 2
+    y0, y1 = P.CAP_RIB_Y
+    return [(xc + s * P.CAP_RIB_DX - w, xc + s * P.CAP_RIB_DX + w, y0, y1, sz1 - P.CAP_RIB_PRELOAD, z1) for s in (-1, 1)]
+
+
+def cap_rib_press(side: int) -> Manifold:
+    """壓條伸進舵機外殼的部分（side 0 左、1 右）：故意多壓 CAP_RIB_PRELOAD，裝配檢查要把它算成預期的重疊。"""
+    ribs = union_all([box(*r) for r in cap_ribs()])
+    ribs = ribs if side == 0 else mirror_y(ribs)
+    return ribs ^ servo_boxes()[side]
+
+
+def cap_rib_press_volume() -> float:
+    """兩條壓條壓進舵機的名目體積（mm³）。"""
+    return 2 * P.CAP_RIB_W * (P.CAP_RIB_Y[1] - P.CAP_RIB_Y[0]) * P.CAP_RIB_PRELOAD
 
 
 def pod_xc() -> float:
@@ -238,12 +272,21 @@ def plug_slot(y_lo: float, y_hi: float) -> Manifold:
     return box(x0 - 0.5, x1 + 0.5, y_lo, y_hi, z0 - 0.5, 200.0)
 
 
+def _outer_boss_web(bx: float, by: float, x0: float, x1: float, z0: float, z1: float) -> Manifold:
+    """外側柱子中心到端牆之間的實心塊（寬 = 柱子直徑），讓柱子整面接在端牆上。"""
+    r = P.CAP_BOSS_R
+    xa, xb = (bx, x0 + 0.5) if bx < x0 else (x1 - 0.5, bx)
+    return box(xa, xb, by - r, by + r, z0, z1)
+
+
 def build_pod_left() -> Manifold:
     x0, x1, y0, y1, z0, z1 = pod_box()
     sx0, sx1, sy0, sy1, sz0, sz1 = servo_box()
     c = P.SERVO_CLEAR
     shell = box(x0, x1, y0, y1, z0, z1)
-    bosses = [cyl("z", (bx, by, 0), 4.5, z0, z1, 48) for bx, by in cap_bosses()]
+    bosses = [cyl("z", (bx, by, 0), P.CAP_BOSS_R, z0, z1, 48) for bx, by in cap_bosses()]
+    # 外側柱子和端牆之間用實心塊接滿（柱子中心在端牆外 2 mm，不是只靠一條線黏著）
+    bosses += [_outer_boss_web(bx, by, x0, x1, z0, z1) for bx, by in cap_outer_bosses()]
     ledge = box(P.REAR_BEAM_X0, P.REAR_BEAM_X1, P.LEDGE_Y0, y0 + 0.5, z0, P.LEDGE_TOP_Z)
     m = union_all([shell, ledge, *bosses])
     cuts = [
@@ -251,8 +294,9 @@ def build_pod_left() -> Manifold:
         box(sx0 - c, sx1 + c, sy0 - c, sy1 + c, sz0 - c, z1 + 1),
         # 出軸那面的圓孔（舵盤在裡面轉）
         cyl("y", (P.X_DRIVE, 0, P.WHEEL_Z), P.POD_FACE_HOLE_D / 2, sy1, y1 + 1, SEG),
-        # 前端牆開口（線從這裡出來）
-        box(x1 - P.POD_WALL - 1, x1 + 1, sy0 + 5, sy1 - 5, sz0 + 2, z1 + 1),
+        # 前端牆開口（舊的出線口；線現在從內側的接頭槽、蓋子夾塊的缺口出來）。
+        # 2026-12-15 起外側停在外側螺絲柱前 1 mm，不切到柱子。
+        box(x1 - P.POD_WALL - 1, x1 + 1, sy0 + 5, min(sy1 - 5, P.CAP_OUTER_BOSS_Y - P.CAP_BOSS_R - 1), sz0 + 2, z1 + 1),
         # 接頭槽：內牆與擱板（插座在舵機底面，插頭往內伸）
         plug_slot(P.LEDGE_Y0 - 1, sy0),
     ]
@@ -271,11 +315,14 @@ def build_cap_left() -> Manifold:
     x0, x1, y0, y1, z0, z1 = pod_box()
     zt = z1 + P.CAP_T
     bys = [b[1] for b in cap_bosses()]
-    plate = box(x0, x1, min(bys) - 4.5, y1, z1, zt)
-    lugs = [cyl("z", (bx, by, 0), 4.5, z1, zt, 48) for bx, by in cap_bosses()]
+    plate = box(x0, x1, min(bys) - P.CAP_BOSS_R, y1, z1, zt)
+    lugs = [cyl("z", (bx, by, 0), P.CAP_BOSS_R, z1, zt, 48) for bx, by in cap_bosses()]
+    # 外側：蓋板蓋到外側柱子上（下面整根柱子撐著，不是懸臂）
+    lugs += [_outer_boss_web(bx, by, x0, x1, z1, zt) for bx, by in cap_outer_bosses()]
+    ribs = [box(*r) for r in cap_ribs()]
     cx0, cx1 = clamp_x()
     clamp = box(cx0, cx1, P.LEDGE_Y0, beam_end_y(), P.CHASSIS_Z1, zt)
-    m = union_all([plate, *lugs, clamp])
+    m = union_all([plate, *lugs, *ribs, clamp])
     xc = pod_xc()
     cuts = [cyl("z", (bx, by, 0), P.M3_CLEAR / 2, z1 - 1, zt + 1, 32) for bx, by in cap_bosses()]
     # 出線缺口：夾塊和它上面的蓋板，從擱板內緣到舵機座內側牆

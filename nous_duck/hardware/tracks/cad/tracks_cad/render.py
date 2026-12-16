@@ -6,7 +6,7 @@
 `legless_frame.png` 是正投影的俯視＋側視，只畫底盤、拆腿版支撐座、舵機座，看支撐座怎麼接在 H 形底板上。
 `legless_frame_before.png` 是 2026-12-12 加寬 H 梁之前用同一個函式畫的，留著對照，這個程式不會重畫它。
 注意：全部重畫約 4 分鐘、尖峰記憶體約 5.4～5.6 GB（2026-12-12、12-13 在 Mac 上量的），只要某一張可以單獨呼叫它的函式
-（例如 `draw_frame`、`draw_saddle_bottom`、`draw_front_deck`，幾秒）。
+（例如 `draw_frame`、`draw_saddle_bottom`、`draw_front_deck`、`draw_servo_cap`，幾秒）。
 """
 
 from __future__ import annotations
@@ -442,6 +442,118 @@ def draw_front_deck(path: Path) -> None:
     plt.close(fig)
 
 
+def _slice_x(m, x):
+    """在 x 切，回傳 (y, z) 平面的 CrossSection。"""
+    from manifold3d import CrossSection
+
+    polys = []
+    for p in m.rotate([0, -90, 0]).slice(x).to_polygons():
+        p = np.asarray(p)
+        polys.append(np.c_[p[:, 1], -p[:, 0]])  # 轉回 (y, z)
+    return CrossSection(polys) if polys else None
+
+
+def draw_servo_cap(path: Path) -> None:
+    """舵機蓋外側加螺絲、蓋板壓條（2026-12-15 試做，12-16 採用）：只畫左邊舵機座一帶，不載入鴨子，輕，可以單獨呼叫（約幾秒）。
+
+    左：立體圖，從外側上方看（舵機座深藍、蓋子淺藍半透明、舵機外殼黑色示意、驅動鏈輪橘色；螺絲是示意，紅＝外側新加、灰＝原本）。
+    中：俯視，蓋子外形、6 顆螺絲的位置、壓條、履帶中心（地面反力的作用線）。
+    右：在出軸那個 x 切開，從後面看：壓條壓在舵機頂面、外側柱子、鏈輪。
+    """
+    from . import parts as PT
+    from .geom import box, cyl
+
+    plt.rcParams["font.family"] = ["Heiti TC", "Noto Sans CJK TC", "sans-serif"]
+    pod = PT.build_pod_left()
+    cap = PT.build_cap_left()
+    sprocket = PT._axis_to_y(PT.build_drive_sprocket(), P.X_DRIVE, P.HORN_FACE_Y, P.WHEEL_Z)
+    servo = servo_boxes()[0]
+    x0, x1, y0, y1, z0, z1 = PT.pod_box()
+    zt = z1 + P.CAP_T
+    inner = PT.cap_inner_bosses()
+    outer = PT.cap_outer_bosses()
+    clamp = PT.ledge_inserts()
+
+    def screw(x, y, z_head):
+        return cyl("z", (x, y, 0), P.M3_HEAD_D / 2, z_head, z_head + 3.0, 24)
+
+    screws_old = [screw(x, y, zt) for x, y in inner] + [screw(x, y, P.CHASSIS_Z1 + P.CLAMP_UNDER_HEAD) for x, y in clamp]
+    screws_new = [screw(x, y, zt) for x, y in outer]
+
+    fig = plt.figure(figsize=(20, 6.8))
+    ax = fig.add_subplot(1, 3, 1, projection="3d")
+    items = [(pod, COLORS["servo_pod_left"], 1.0), (servo, "#20262e", 1.0), (cap, COLORS["servo_cap"], 0.55), (sprocket, COLORS["drive_sprocket"], 0.9)]
+    items += [(m, "#9a9a9a", 1.0) for m in screws_old] + [(m, "#d62728", 1.0) for m in screws_new]
+    for m, c, a in items:
+        t = _tris(m)
+        ax.add_collection3d(Poly3DCollection(t, facecolors=_shade(t, c), edgecolors="none", alpha=a))
+    ax.set_xlim(-170, -85)
+    ax.set_ylim(35, 140)
+    ax.set_zlim(0, 55)
+    ax.set_box_aspect((85, 105, 55), zoom=1.1)
+    ax.view_init(elev=62, azim=35)
+    ax.set_axis_off()
+    ax.set_title("從外側上方看（左邊）：紅＝外側新加的 2 顆，灰＝原本的 4 顆（示意）", fontsize=11)
+
+    ax = fig.add_subplot(1, 3, 2)
+    _fill(ax, cap.slice(zt - 0.5), COLORS["servo_cap"], 0.55, edge="#1f4e79")
+    sx0, sx1, sy0, sy1, sz0, sz1 = PT.servo_box()
+    ax.add_patch(plt.Rectangle((sx0, sy0), sx1 - sx0, sy1 - sy0, fill=False, ec="#20262e", lw=1.2, ls="--"))
+    for r in PT.cap_ribs():
+        ax.add_patch(plt.Rectangle((r[0], r[2]), r[1] - r[0], r[3] - r[2], fc="#1f4e79", alpha=0.6, ec="none"))
+    _fill(ax, _slice_y_band(sprocket), COLORS["drive_sprocket"], 0.35)
+    for x, y in inner + clamp:
+        ax.add_patch(plt.Circle((x, y), P.M3_HEAD_D / 2, fc="#9a9a9a", ec="#333333"))
+    for x, y in outer:
+        ax.add_patch(plt.Circle((x, y), P.M3_HEAD_D / 2, fc="#d62728", ec="#333333"))
+    ax.axhline(P.TRACK_YC, color="#e07b28", ls=":", lw=1.5)
+    ax.text(-168, P.TRACK_YC + 1.5, f"履帶中心 y {P.TRACK_YC:.1f}：地面反力從這裡把舵機往上推", fontsize=8, color="#a0521b")
+    ax.annotate(f"外側新加 M3 × {P.CAP_SCREW_L:g}（y {P.CAP_OUTER_BOSS_Y:g}）", outer[1], (-112, 108), arrowprops=dict(arrowstyle="->"), fontsize=9, color="#d62728")
+    ax.annotate(f"原本：蓋子 2 顆（y {inner[0][1]:.2f}）", inner[1], (-112, 30), arrowprops=dict(arrowstyle="->"), fontsize=9)
+    ax.annotate(f"原本：後梁夾緊 2 顆 M3 × {P.CLAMP_SCREW_L:g}", clamp[0], (-168, 30), arrowprops=dict(arrowstyle="->"), fontsize=9)
+    ax.text(PT.pod_xc(), (P.CAP_RIB_Y[0] + P.CAP_RIB_Y[1]) / 2, "壓條", ha="center", fontsize=9, color="#1f4e79")
+    ax.text(PT.pod_xc(), sy0 + 1.5, "舵機（虛線）", ha="center", fontsize=8, color="#20262e")
+    ax.set_xlim(-172, -82)
+    ax.set_ylim(25, 125)
+    ax.set_aspect("equal")
+    ax.grid(True, lw=0.3)
+    ax.set_xlabel("x (mm，朝前)")
+    ax.set_ylabel("y (mm，往外)")
+    ax.set_title("俯視（左邊的蓋子）：6 顆螺絲和壓條的位置", fontsize=11)
+
+    ax = fig.add_subplot(1, 3, 3)
+    xr = PT.cap_ribs()[0]
+    xs = (xr[0] + xr[1]) / 2
+    for m, c, a, e in ((pod, COLORS["servo_pod_left"], 0.85, "#1f4e79"), (cap, COLORS["servo_cap"], 0.85, "#1f4e79"), (servo, "#20262e", 0.35, "#20262e"), (sprocket, COLORS["drive_sprocket"], 0.6, "#a0521b")):
+        cs = _slice_x(m, xs)
+        if cs is not None:
+            _fill(ax, cs, c, a, edge=e)
+    # 外側柱子不在這個切面上：用虛線標出它的 y 範圍
+    yb = P.CAP_OUTER_BOSS_Y
+    ax.add_patch(plt.Rectangle((yb - P.CAP_BOSS_R, z0), 2 * P.CAP_BOSS_R, z1 - z0, fill=False, ec="#d62728", ls="--", lw=1.2))
+    ax.annotate(f"外側柱子（在端牆外，x {outer[0][0]:.1f}／{outer[1][0]:.1f}；虛線）\n外緣離鏈輪凸台 {P.HORN_FACE_Y - yb - P.CAP_BOSS_R:.1f} mm",
+                (yb, z0 + 4), (60, 2), arrowprops=dict(arrowstyle="->", color="#d62728"), fontsize=8, color="#d62728")
+    ax.annotate(f"壓條：比舵機頂面多壓 {P.CAP_RIB_PRELOAD:g} mm（高 {P.SERVO_CLEAR + P.CAP_RIB_PRELOAD:g} mm）", (78, sz1), (48, 50), arrowprops=dict(arrowstyle="->"), fontsize=8)
+    ax.annotate("", (P.TRACK_YC, P.WHEEL_Z - 14), (P.TRACK_YC, P.WHEEL_Z - 26), arrowprops=dict(arrowstyle="->", color="#a0521b", lw=2))
+    ax.text(P.TRACK_YC + 2, P.WHEEL_Z - 24, "地面反力", fontsize=8, color="#a0521b")
+    ax.set_xlim(40, 140)
+    ax.set_ylim(-2, 56)
+    ax.set_aspect("equal")
+    ax.grid(True, lw=0.3)
+    ax.set_xlabel("y (mm，往外)")
+    ax.set_ylabel("z (mm，離地)")
+    ax.set_title(f"在 x {xs:.1f}（出軸上方那條壓條）切開，從後面看", fontsize=11)
+    fig.suptitle("舵機蓋外側加 2 顆螺絲＋蓋板壓條（使用者 2026-12-16 採用）：受力那一側也被螺絲拉住，舵機上下被壓住", fontsize=12)
+    fig.tight_layout()
+    fig.savefig(path, dpi=85)
+    plt.close(fig)
+
+
+def _slice_y_band(m):
+    """m 投影到 x-y 平面的大概輪廓（在輪心高度切）。"""
+    return m.slice(P.WHEEL_Z)
+
+
 def _signed_area(poly) -> float:
     p = np.asarray(poly)
     x, y = p[:, 0], p[:, 1]
@@ -461,6 +573,7 @@ def main() -> None:
     draw_top_outline(IMG_DIR / "legless_top.png")
     draw_saddle_bottom(IMG_DIR / "legless_saddle_bottom.png")
     draw_front_deck(IMG_DIR / "legless_front_deck.png")
+    draw_servo_cap(IMG_DIR / "legless_servo_cap.png")
     print("\n".join(str(p) for p in sorted(IMG_DIR.glob("*.png"))))
 
 
