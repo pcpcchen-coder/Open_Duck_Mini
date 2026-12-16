@@ -193,7 +193,7 @@ def cap_inner_bosses() -> list[tuple[float, float]]:
 
 
 def cap_outer_bosses() -> list[tuple[float, float]]:
-    """舵機蓋外側（靠鏈輪）的兩個螺絲柱（2026-12-15 試做）：前後端牆外側，對舵機座 x 中心對稱。"""
+    """舵機蓋外側（靠鏈輪）的兩個螺絲柱（2026-12-15 試做，12-16 採用）：前後端牆外側，對舵機座 x 中心對稱。"""
     x0, x1, *_ = pod_box()
     y = P.CAP_OUTER_BOSS_Y
     return [(x0 - P.CAP_OUTER_BOSS_OUT, y), (x1 + P.CAP_OUTER_BOSS_OUT, y)]
