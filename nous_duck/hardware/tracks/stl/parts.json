@@ -74,6 +74,20 @@
       "kit": "共用"
     },
     {
+      "file": "idler_slot_filler.stl",
+      "material": "PETG 或 PLA",
+      "qty": 4,
+      "print_size_mm": [
+        4.6,
+        4.2,
+        8.0
+      ],
+      "solid_volume_cm3": 0.1,
+      "estimated_g_each": 0.0,
+      "orientation": "站著印（深 8 朝上），零件很小，加 brim。2026-12-17 第二輪試做（底盤不改）：M4 在 x 76（中間）時用的長槽填塊，前後兩塊一樣、每邊 2 塊；其他位置看 idler_slot_fillers_set.stl（x 73～79 各一對）",
+      "kit": "共用"
+    },
+    {
       "file": "servo_pod_left.stl",
       "material": "PETG 或 PLA",
       "qty": 1,
@@ -227,7 +241,7 @@
       0.2,
       217.2
     ],
-    "cart_g": 940.0,
+    "cart_g": 941.0,
     "cart_com_mm": [
       -50.7,
       0.0,
@@ -309,9 +323,9 @@
         0.1,
         262.7
       ],
-      "cart_g": 1121.0,
+      "cart_g": 1122.0,
       "cart_com_mm": [
-        -47.7,
+        -47.6,
         0.0,
         56.0
       ],
@@ -383,7 +397,7 @@
         "com_mm": [
           -31.7,
           0.1,
-          185.2
+          185.1
         ],
         "tip_front_deg": 30.2,
         "tip_rear_deg": 30.3,

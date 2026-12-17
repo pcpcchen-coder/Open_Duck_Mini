@@ -1,7 +1,7 @@
 """導輪的手算（2026-12-17）：兩顆軸承各分多少力、管子夾緊時的壓應力和潛變、M4 螺栓當懸臂的彎曲應力和撓度。
 
 **全部是手算估計，不是應力分析（沒有有限元素、沒有實物量測）**。
-M4 螺栓懸臂是已知弱點：使用者 2026-12-17 決定維持 M4（「採用，維持 M4」，整合線轉述）；使用者買的是不鏽鋼、全牙（等級沒說）。假設寫在常數旁邊；數字由 tests/test_idler_loads.py 核對，
+已知弱點是導輪的固定方式（2026-12-17 第二輪，檔案後半）：PLA 先讓，M4 螺栓懸臂是夾緊力撐不住之後的上限。使用者 2026-12-17 決定維持 M4（「採用，維持 M4」，整合線轉述）；使用者買的是不鏽鋼、全牙（等級沒說）。假設寫在常數旁邊；數字由 tests/test_idler_loads.py 核對，
 cad/README.md 的「導輪軸承」那一節引用這裡算出來的值。
 
 座標：導輪區域 z，z = 0 是導輪靠車身那面；履帶中心在 z 17.5（履帶 y 102.2～132.2）。
@@ -127,3 +127,109 @@ def half_thread_bolt_stress(F: float) -> dict[str, float]:
     root = F * bolt_lever_mm() / W4
     thread = F * f2 * (c2 - z_thread) / W3 if z_thread < c2 else 0.0
     return {"root_shank": root, "thread_start": thread, "max": max(root, thread)}
+
+
+# ---------------------------------------------------------------------------
+# 2026-12-17 第二輪：PLA 會不會先讓？
+# 使用者（整合線轉述）：「我不覺得螺絲會彎誒...那個螺絲孔...PLA應該會先凹陷吧？」
+# 上面的螺栓懸臂假設導輪板是剛體、只有螺栓扛，是上限。這裡算夾緊的接觸面、沿長槽的摩擦、翹邊。
+# 全部是手算估計（線性、剛體堆疊、沒有有限元素、沒有實物）。
+# ---------------------------------------------------------------------------
+#: PLA 的承壓範圍（假設，文獻和廠商值差很多，沒量）：短時間壓降伏 50～60 MPa；
+#: 長時間（幾週以上、室溫）10 MPa 以下潛變小，20 MPa 以上會明顯潛變。天熱或曬太陽更差。
+PLA_YIELD_SHORT_MPA = (50.0, 60.0)
+PLA_LONG_OK_MPA = 10.0
+PLA_SHORT_E_MPA = 3500.0
+#: 摩擦係數（假設）：鋼對 PLA、PLA 對 PLA，乾的，0.2～0.4。
+FRICTION_MU = (0.2, 0.3, 0.4)
+#: ISO 4762 M4 頭徑 7（承壓面實際略小，dw 約 6.5）。DIN 125-A M4 平墊圈 Ø9 × 0.8。
+HEAD_D = 7.0
+WASHER_D = 9.0
+WASHER_T = 0.8
+#: 履帶往後拉導輪的力 F 作用在履帶中心；對導輪板中間面的力臂 = 外側面到履帶中心 + 板厚一半。
+#: 垂直方向的力（重量、撞到東西）假設：一般 8 N、最壞 40 N（車頭壓在導輪上又撞一下）。
+VERTICAL_CASES_N = {"一般": 8.0, "最壞": 40.0}
+
+
+def contact(D: float, slot: bool, hole: float = P.M4_CLEAR, n: int = 20000) -> tuple[float, float, float]:
+    """圓環（外徑 D、內徑 hole）壓在導輪板上的接觸面：(面積 mm², 對 z 軸的慣性矩 ∫x² dA, 最遠邊 x)。
+    slot=True：底下是寬 M4_CLEAR、沿 x 的長槽，|z| < 槽寬一半那條整個沒有接觸（螺栓在槽中間、槽比圓長）。"""
+    R, r, s = D / 2, hole / 2, P.M4_CLEAR / 2
+    A = I = 0.0
+    dx = D / n
+    for k in range(n):
+        x = -R + (k + 0.5) * dx
+        top = math.sqrt(max(R * R - x * x, 0.0))
+        bottom = s if slot else math.sqrt(max(r * r - x * x, 0.0))
+        L = 2 * max(top - bottom, 0.0)
+        A += L * dx
+        I += x * x * L * dx
+    return A, I, R
+
+
+def plate_moment_arm() -> float:
+    """F（履帶中心）對導輪板中間面的力臂。"""
+    return bolt_lever_mm() + P.IDLER_PLATE_T / 2
+
+
+def clamp_retained_fraction(head_area: float) -> float:
+    """PLA 長時間受壓後夾緊力剩多少（比例）。螺帽不動、總長固定，塑膠的模數從短時間 3.5 GPa 掉到潛變模數 1 GPa：
+    剩下 = (螺栓柔度 + 塑膠短時間柔度) / (螺栓柔度 + 塑膠長時間柔度)。塑膠 = 兩根管子 + 導輪板（螺栓頭底下到外側法蘭，
+    面積照截頭錐從頭的接觸面線性變到法蘭的接觸面）。壓凹（塑性）沒算，實際可能掉更多。"""
+    segs = stack_segments()["現在（第二版）"]
+    a1, a2 = head_area, contact(P.SPACER_BODY_D, slot=True)[0]
+    plate = P.IDLER_PLATE_T * math.log(a2 / a1) / (a2 - a1)  # ∫dy/A(y)
+    lin = sum(L / A for L, A in segs) + plate
+    cb = P.IDLER_BOLT_L / (math.pi / 4 * M4_D3**2 * STEEL_E_MPA)
+    return (cb + lin / PLA_SHORT_E_MPA) / (cb + lin / PLA_CREEP_E_MPA)
+
+
+def friction_capacity(clamp_n: float, mu: float) -> float:
+    """沿長槽（x）靠摩擦能擋多少力：螺栓頭和外側法蘭兩個面各 μN。"""
+    return 2 * mu * clamp_n
+
+
+def tilt(F: float, clamp_n: float, head: tuple[float, float, float]) -> dict[str, float]:
+    """F 往後拉、導輪堆疊想翹（繞 z 軸）。兩個接觸面（頭、外側法蘭）當剛體轉動下的線性彈性底座、同樣的 PLA：
+    彎矩照慣性矩分。回傳：
+    - lift_F：外側法蘭邊緣開始翹離的 F（N）；
+    - couple_F：夾緊力最多能擋的 F（兩邊都壓到邊緣：力臂 = 法蘭半徑 + 頭的接觸半徑），超過就輪到螺栓自己扛；
+    - head_edge：照線性算的頭那面邊緣面壓（MPa，還沒翹的時候才準）；
+    - head_edge_at_couple：壓到邊緣時，頭那面一半的接觸面扛全部夾緊力（MPa）。"""
+    Ah, Ih, xh = head
+    Af, If, xf = contact(P.SPACER_BODY_D, slot=True)
+    M = F * plate_moment_arm()
+    kth = M / (Ih + If)
+    lift_M = clamp_n / Af / xf * (Ih + If)
+    return {
+        "lift_F": lift_M / plate_moment_arm(),
+        "couple_F": clamp_n * (xf + xh) / plate_moment_arm(),
+        "head_edge": clamp_n / Ah + kth * xh,
+        "head_edge_at_couple": clamp_n / (Ah / 2),
+    }
+
+
+def slot_wall_pressure(Fz: float) -> float:
+    """垂直方向的力壓在長槽上下壁（MPa）：投影面積 = 螺栓直徑 4 × 板厚。螺栓歪的時候壓在槽口邊緣，實際約 2～3 倍。"""
+    return Fz / (4.0 * P.IDLER_PLATE_T)
+
+
+
+def filler_capture(F: float, clamp_n: float) -> dict[str, float]:
+    """長槽填塊（2026-12-17 第二輪試做，底盤不改）：前後兩塊把螺栓前後的長槽填滿（深 8，和導輪板一樣厚）。
+    - slot_end：履帶拉力經後面那塊壓在長槽後端（投影 4.2 × 8，MPa）；
+    - shank：螺栓壓填塊（投影 4 × 8）；
+    - head：M4 頭壓在導輪板＋填塊上，長槽那條被填起來，接觸面回到整圈 Ø7／Ø4.4；
+    - tilt_p：彎矩先由夾緊的兩個面擋（力臂 = 法蘭半徑 + 頭半徑，同 tilt 的 couple），擋不住的由螺栓在填塊裡、
+      沿 8 mm 深的線性分布擋（M = p·d·t²/6），加上平均的 F/(d·t)：填塊和長槽端最大的面壓（MPa）。"""
+    d, t = 4.0, P.IDLER_PLATE_T
+    head = contact(HEAD_D, slot=False)[0]
+    xf = P.SPACER_BODY_D / 2
+    M = F * plate_moment_arm()
+    rest = max(0.0, M - clamp_n * (xf + HEAD_D / 2))
+    return {
+        "slot_end": F / (2 * P.FILLER_R * t),
+        "shank": F / (d * t),
+        "head": clamp_n / head,
+        "tilt_p": rest / (d * t * t / 6) + F / (d * t),
+    }
