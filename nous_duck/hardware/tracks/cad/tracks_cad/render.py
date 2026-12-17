@@ -686,7 +686,7 @@ def draw_idler_section(path: Path) -> None:
         ax.text(P.IDLER_PLATE_Y0 + 1, zc - 25.5, "導輪板", fontsize=9, color="#2b6e40")
         ax.set_title(title, fontsize=10.5)
 
-    # 左：v2 舊版
+    # 左：989b9d4 以前的舊版
     ax = axes[0]
     frame(ax, PT._axis_to_y(v2, xs, y0, zc), "v2 989b9d4 以前（設計錯誤）：兩顆夾在 Ø9.5 和 Ø10.5 中間，放不進去")
     for k in range(2):
@@ -711,7 +711,7 @@ def draw_idler_section(path: Path) -> None:
 
     # 右：現在
     ax = axes[2]
-    frame(ax, placed["idler_sprocket"][0], "現在（第二版試做）：內側軸承移到靠車身那面，管子短而粗")
+    frame(ax, placed["idler_sprocket"][0], "現行版（第二版，2026-12-17 採用）：內側軸承移到靠車身那面，管子短而粗")
     for key in ("idler_spacer", "idler_mid_spacer"):
         _fill(ax, _slice_x(placed[key][0], xs), "#f4c542" if key == "idler_mid_spacer" else "#e0a628", 1.0, edge="#7a5a10")
     bearing(ax, y0 + i0, "內側 624ZZ")
