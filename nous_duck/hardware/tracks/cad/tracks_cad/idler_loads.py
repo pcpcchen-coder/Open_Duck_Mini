@@ -1,7 +1,7 @@
 """導輪的手算（2026-12-17）：兩顆軸承各分多少力、管子夾緊時的壓應力和潛變、M4 螺栓當懸臂的彎曲應力和撓度。
 
 **全部是手算估計，不是應力分析（沒有有限元素、沒有實物量測）**。
-M4 螺栓懸臂是已知弱點：使用者 2026-12-17 決定維持 M4（「採用，維持 M4」，整合線轉述）；螺栓材質、全牙或半牙待使用者確認。假設寫在常數旁邊；數字由 tests/test_idler_loads.py 核對，
+M4 螺栓懸臂是已知弱點：使用者 2026-12-17 決定維持 M4（「採用，維持 M4」，整合線轉述）；使用者買的是不鏽鋼、全牙（等級沒說）。假設寫在常數旁邊；數字由 tests/test_idler_loads.py 核對，
 cad/README.md 的「導輪軸承」那一節引用這裡算出來的值。
 
 座標：導輪區域 z，z = 0 是導輪靠車身那面；履帶中心在 z 17.5（履帶 y 102.2～132.2）。
@@ -95,3 +95,35 @@ def bolt_bending(F: float, d: float = M4_D3) -> tuple[float, float, float]:
     I = math.pi * d**4 / 64
     W = math.pi * d**3 / 32
     return F * L / W, F * L**3 / (3 * STEEL_E_MPA * I), math.degrees(F * L**2 / (2 * STEEL_E_MPA * I))
+
+
+# ---------------------------------------------------------------------------
+# 2026-12-17：使用者買的 M4 × 45 是「不鏽鋼 螺紋是整根都有」（整合線轉述；等級、頭型沒說）。
+# 對照建議（不是必要、不改 CAD）：碳鋼 12.9 或 8.8 級、半牙的內六角圓柱頭 M4 × 45（DIN 912／ISO 4762）。
+# ---------------------------------------------------------------------------
+#: 最小降伏強度 Rp0.2（MPa）：不鏽鋼 ISO 3506-1，碳鋼 ISO 898-1（規格值，不是量的）。
+YIELD_MPA = {"A2-50": 210.0, "A2-70": 450.0, "8.8": 640.0, "12.9": 1080.0}
+#: ISO 4762 M4：螺紋長度 b 20、頭徑 7、頭高 4（DIN EN ISO 4762 表）。
+ISO4762_M4_B = 20.0
+#: l = 45 的光桿：l_g = l − b = 25，l_s = l_g − 5P = 21.5（照標準的算法推的，沒查到這一列；以實物為準）。
+#: 光桿到 l_s 為止，l_s～l_g 是螺紋收尾，l_g 以後是完整螺紋。
+HALF_THREAD_LS = P.IDLER_BOLT_L - ISO4762_M4_B - 5 * 0.7
+HALF_THREAD_LG = P.IDLER_BOLT_L - ISO4762_M4_B
+
+
+def from_head_to_local_z(d: float) -> float:
+    """離螺栓頭（導輪板內側面 y 89）d mm 的地方，換成導輪區域 z。"""
+    return P.IDLER_PLATE_Y0 + d - P.WHEEL_Y0
+
+
+def half_thread_bolt_stress(F: float) -> dict[str, float]:
+    """半牙 M4 × 45：根部（導輪板外側面，離頭 8 mm）是 Ø4 光桿；螺紋從離頭 21.5 開始（保守取收尾的起點），
+    那裡的彎矩小（只剩外側軸承那一份），但截面是牙底。回傳兩處的應力（MPa），取大的那個。
+    兩顆軸承當集中力（內側 z 4.5、外側夾緊後 z 24.6），和 bolt_bending 的根部彎矩一樣。"""
+    c1, c2 = bearing_centers()["現在（第二版）"]
+    _, f2 = bearing_shares(c1, c2)
+    W4, W3 = math.pi * 4.0**3 / 32, math.pi * M4_D3**3 / 32
+    z_thread = from_head_to_local_z(HALF_THREAD_LS)
+    root = F * bolt_lever_mm() / W4
+    thread = F * f2 * (c2 - z_thread) / W3 if z_thread < c2 else 0.0
+    return {"root_shank": root, "thread_start": thread, "max": max(root, thread)}
