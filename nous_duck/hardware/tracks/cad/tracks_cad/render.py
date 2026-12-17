@@ -6,7 +6,7 @@
 `legless_frame.png` 是正投影的俯視＋側視，只畫底盤、拆腿版支撐座、舵機座，看支撐座怎麼接在 H 形底板上。
 `legless_frame_before.png` 是 2026-12-12 加寬 H 梁之前用同一個函式畫的，留著對照，這個程式不會重畫它。
 注意：全部重畫約 4 分鐘、尖峰記憶體約 5.4～5.6 GB（2026-12-12、12-13 在 Mac 上量的），只要某一張可以單獨呼叫它的函式
-（例如 `draw_frame`、`draw_saddle_bottom`、`draw_front_deck`、`draw_servo_face_groove`，幾秒到十幾秒）。
+（例如 `draw_frame`、`draw_saddle_bottom`、`draw_front_deck`、`draw_servo_face_groove`、`draw_idler_section`，幾秒到十幾秒）。
 `legless_servo_cap_before.png` 是 #227（舵機蓋外側加螺絲）用當時的 `draw_servo_cap` 畫的；`legless_servo_lid_lips_before.png`、
 `legless_servo_lip_section_before.png` 是 2026-12-16 中間試做的擋唇兩版（端牆擋唇，`c23a3a0`，沿革）用當時的 `draw_servo_lid`、
 `draw_servo_lip_section` 畫的。2026-12-16 採用出軸那面開溝、蓋子斜插（`draw_servo_face_groove`），舊圖是沿革、留著對照，
@@ -34,6 +34,7 @@ COLORS = {
     "drive_sprocket": "#e07b28",
     "idler_sprocket": "#e0a628",
     "idler_spacer": "#e0a628",
+    "idler_mid_spacer": "#e0a628",
     "servo_pod_left": "#2f7fc1",
     "servo_pod_right": "#2f7fc1",
     "servo_cap": "#5fa3dc",
@@ -603,6 +604,108 @@ def draw_servo_face_groove(path: Path) -> None:
     plt.close(fig)
 
 
+def _old_idler():
+    """v2 989b9d4 以前的導輪（設計錯誤，只為了畫對照）：Ø9.5（z 0～19）→ Ø13.1 軸承座（z 19～29）→ Ø10.5 螺帽沉孔。"""
+    from . import parts as PT
+    from .geom import cyl, subtract_all
+
+    return subtract_all(
+        PT._wheel_body(0.0),
+        [
+            cyl("z", (0, 0, 0), 9.5 / 2, -1, 19.01, 96),
+            cyl("z", (0, 0, 0), 13.1 / 2, 19, 29, 96),
+            cyl("z", (0, 0, 0), 10.5 / 2, 28.99, 36, 96),
+        ],
+    )
+
+
+def draw_idler_section(path: Path) -> None:
+    """導輪剖面（2026-12-17 修正軸承放不進去）：在導輪軸心 x 切開、從後面看左邊導輪（y 往外、z 往上）。
+    左：v2 989b9d4 以前（兩顆軸承被夾在 Ø9.5 和 Ø10.5 中間，放不進去）。右：修正後，標出每顆軸承從哪一面壓進去。
+    只畫導輪一帶，不載入鴨子，幾秒。"""
+    from matplotlib.patches import FancyArrowPatch, Rectangle
+
+    from . import parts as PT
+
+    plt.rcParams["font.family"] = ["Heiti TC", "Noto Sans CJK TC", "sans-serif"]
+    placed = assembly_solids(kit="legless")
+    xs, zc, y0 = P.X_IDLER, P.WHEEL_Z, P.WHEEL_Y0
+    (i0, i1), (o0, o1) = PT.idler_bearings_z()
+    n0, n1 = PT.idler_nut_z()
+    bolt_tail = P.IDLER_PLATE_Y0 + P.IDLER_BOLT_L
+    fig, axes = plt.subplots(1, 2, figsize=(16, 8.2))
+
+    def rect(ax, ya, yb, r0, r1, color, alpha=1.0, edge="k", hatch=None):
+        for sgn in (1, -1):
+            lo, hi = sorted((zc + sgn * r0, zc + sgn * r1))
+            ax.add_patch(Rectangle((ya, lo), yb - ya, hi - lo, facecolor=color, alpha=alpha, edgecolor=edge, lw=0.8, hatch=hatch))
+
+    def bearing(ax, ya, label):
+        yb = ya + P.BEARING_W
+        rect(ax, ya, yb, 5.3, P.BEARING_D / 2, "#9aa5b1")  # 外圈
+        rect(ax, ya, yb, P.SPACER_ID / 2 - 0.2, 3.3, "#9aa5b1")  # 內圈
+        rect(ax, ya + 0.3, yb - 0.3, 3.3, 5.3, "#d5dbe1", edge="#9aa5b1")  # 鋼珠、防塵蓋
+        ax.text((ya + yb) / 2, zc + P.BEARING_D / 2 + 0.6, label, ha="center", va="bottom", fontsize=9)
+
+    for ax, new in ((axes[0], False), (axes[1], True)):
+        idler = placed["idler_sprocket"][0] if new else PT._axis_to_y(_old_idler(), xs, y0, zc)
+        for key, color in (("chassis", COLORS["chassis"]), ("track_belt", COLORS["track_belt"])):
+            for m in placed[key]:
+                cs = _slice_x(m, xs)
+                if cs is not None:
+                    _fill(ax, cs, color, 0.35 if key == "chassis" else 0.6)
+        _fill(ax, _slice_x(idler, xs), COLORS["idler_sprocket"], 0.85, edge="#7a5a10")
+        # 螺栓、頭
+        rect(ax, P.IDLER_PLATE_Y0 - P.IDLER_BOLT_HEAD_H, P.IDLER_PLATE_Y0, 0, 3.5, "#555555")
+        rect(ax, P.IDLER_PLATE_Y0, bolt_tail, 0, 2.0, "#888888", alpha=0.9)
+        ax.set_xlim(P.IDLER_PLATE_Y0 - 6, y0 + PT.wheel_width() + 8)
+        ax.set_ylim(zc - 25, zc + 25)
+        ax.set_aspect("equal")
+        ax.grid(alpha=0.3)
+        ax.set_xlabel("y（mm，往外）")
+        ax.set_ylabel("z（mm，離地）")
+        ax.text(P.IDLER_PLATE_Y0 + 1, zc - 23.5, "導輪板", fontsize=9, color="#2b6e40")
+        ax.text(y0 + PT.wheel_width() + 0.5, zc - 23.5, "履帶", fontsize=9, color="#222")
+        if not new:
+            ob0 = 19.0
+            for k in range(2):
+                bearing(ax, y0 + ob0 + k * P.BEARING_W, f"624ZZ #{k + 1}")
+            rect(ax, P.IDLER_PLATE_Y1, y0 + ob0, 2.2, 3.0, "#e0a628", edge="#7a5a10")
+            rect(ax, y0 + 29, y0 + 34, 2.0, 4.04, "#6d6d6d")
+            for yy, txt in ((y0 + 9, "這一面開口 Ø9.5"), (y0 + 32, "這一面開口 Ø10.5")):
+                ax.annotate(txt + "\n＜ 軸承外徑 13：放不進去", (yy, zc + 5.2), (yy - 6, zc + 15), fontsize=10, color="#d62728",
+                            arrowprops=dict(arrowstyle="->", color="#d62728"))
+            ax.set_title("修正前（v2 989b9d4 以前，設計錯誤）：兩顆軸承夾在 Ø9.5 和 Ø10.5 中間", fontsize=11)
+            ax.text(P.IDLER_PLATE_Y0 - 5, zc + 22, f"M4 × 45 尾端露出螺帽 0.3 mm", fontsize=9)
+        else:
+            bearing(ax, y0 + i0, "內側 624ZZ")
+            # 外側那顆夾緊時被中間管頂住：比外圈碰到肩的位置再往外 IDLER_MID_PLAY
+            ob = y0 + i1 + PT.mid_spacer_length()
+            bearing(ax, ob, "外側 624ZZ")
+            rect(ax, P.IDLER_PLATE_Y1, y0 + i0, 2.2, 3.0, "#e0a628", edge="#7a5a10")
+            rect(ax, y0 + i1, ob, 2.2, 3.0, "#f4c542", edge="#7a5a10")
+            rect(ax, y0 + n0, y0 + n1, 2.0, 4.04, "#6d6d6d")
+            arrow = dict(arrowstyle="-|>", color="#1f5fbf", lw=2.2, mutation_scale=18)
+            ax.add_patch(FancyArrowPatch((y0 - 7, zc - 14.5), (y0 + i0 + 2.5, zc - 14.5), **arrow))
+            ax.text(y0 - 7, zc - 13.5, f"① 內側那顆：從靠車身那面\n壓進 Ø13.1，壓到肩為止", fontsize=9.5, color="#1f5fbf", va="bottom")
+            ax.add_patch(FancyArrowPatch((y0 + PT.wheel_width() + 7, zc - 14.5), (ob + 2.5, zc - 14.5), **arrow))
+            ax.text(y0 + PT.wheel_width() + 7, zc - 13.5, "② 外側那顆：從外側面\n壓進 Ø13.1，壓到肩為止", fontsize=9.5, color="#1f5fbf", va="bottom", ha="right")
+            ax.annotate(f"肩 Ø{P.BEARING_SHOULDER_D:g}，厚 {P.IDLER_SHOULDER_T:g}\n往內被推：肩頂內側軸承\n往外被推：肩頂外側軸承", (y0 + (i1 + o0) / 2, zc + 5.6),
+                        (y0 + 1, zc + 15.5), fontsize=9, arrowprops=dict(arrowstyle="->"))
+            ax.annotate(f"間隔管 {PT.spacer_length():.1f}（原本 21.7）", (P.IDLER_PLATE_Y1 + 4, zc + 2.6), (P.IDLER_PLATE_Y0 - 5, zc + 9.5), fontsize=9,
+                        arrowprops=dict(arrowstyle="->"))
+            ax.annotate(f"中間管 {PT.mid_spacer_length():.1f}（新的）", (y0 + i1 + 1.3, zc - 2.6), (y0 - 3, zc - 7.5), fontsize=9,
+                        arrowprops=dict(arrowstyle="->"))
+            ax.annotate(f"M4 防鬆螺帽：在 Ø13.1 孔裡，\n7 mm 套筒伸得進去", (y0 + n1 - 1, zc + 4.0), (y0 + PT.wheel_width() - 3, zc + 13), fontsize=9,
+                        arrowprops=dict(arrowstyle="->"))
+            ax.set_title("修正後（2026-12-17 試做）：兩顆分開、各從一面壓進去，中間的肩兩面各擋一顆", fontsize=11)
+            ax.text(P.IDLER_PLATE_Y0 - 5, zc + 22, f"夾緊：導輪板 → 間隔管 → 內圈 → 中間管 → 內圈 → 螺帽；M4 × 45 尾端露出螺帽 {PT.idler_bolt_protrusion():.1f} mm", fontsize=9)
+    fig.suptitle("導輪的 624ZZ 怎麼放進去（在導輪軸心 x 切開、從後面看左邊；軸承、螺栓、螺帽是示意，沒有實物試配）", fontsize=12)
+    fig.tight_layout()
+    fig.savefig(path, dpi=80)
+    plt.close(fig)
+
+
 def main() -> None:
     IMG_DIR.mkdir(parents=True, exist_ok=True)
     draw(IMG_DIR / "cart_with_duck.png", True, ((15, -60), (5, -90)), ((-170, -160, 0), (110, 160, 420)))
@@ -617,6 +720,7 @@ def main() -> None:
     draw_saddle_bottom(IMG_DIR / "legless_saddle_bottom.png")
     draw_front_deck(IMG_DIR / "legless_front_deck.png")
     draw_servo_face_groove(IMG_DIR / "legless_servo_face_groove.png")
+    draw_idler_section(IMG_DIR / "legless_idler_section.png")
     print("\n".join(str(p) for p in sorted(IMG_DIR.glob("*.png"))))
 
 

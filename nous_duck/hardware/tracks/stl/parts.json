@@ -40,9 +40,9 @@
         45.3,
         35.0
       ],
-      "solid_volume_cm3": 37.0,
+      "solid_volume_cm3": 35.7,
       "estimated_g_each": 27.0,
-      "orientation": "靠車身那面朝下；軸承孔在上半段，不用支撐",
+      "orientation": "靠車身那面朝下，不用支撐（肩的底面是 1.8 mm 寬的一圈短懸空）。2026-12-17 修正：內側軸承從靠車身那面壓進去、外側軸承從外側面壓進去，各壓到碰到中間的肩為止",
       "kit": "共用"
     },
     {
@@ -52,11 +52,25 @@
       "print_size_mm": [
         6.0,
         6.0,
-        21.7
+        17.2
       ],
-      "solid_volume_cm3": 0.3,
+      "solid_volume_cm3": 0.2,
       "estimated_g_each": 0.0,
-      "orientation": "直立；套在 M4 螺栓上，頂住內側軸承的內圈",
+      "orientation": "直立；套在 M4 螺栓上，從導輪板頂到內側軸承的內圈",
+      "kit": "共用"
+    },
+    {
+      "file": "idler_mid_spacer.stl",
+      "material": "PETG 或 PLA",
+      "qty": 2,
+      "print_size_mm": [
+        6.0,
+        6.0,
+        2.6
+      ],
+      "solid_volume_cm3": 0.0,
+      "estimated_g_each": 0.0,
+      "orientation": "直立；套在 M4 螺栓上，夾在兩顆軸承的內圈之間（穿過導輪中間的肩）。2026-12-17 新增",
       "kit": "共用"
     },
     {
@@ -184,11 +198,19 @@
     "overall_width_mm": 269.4,
     "overall_length_mm": 268.3,
     "rear_x_mm": -164.2,
-    "idler_spacer_mm": 21.7,
-    "idler_bearing_z_local_mm": [
-      19.0,
-      29.0
-    ]
+    "idler_spacer_mm": 17.2,
+    "idler_mid_spacer_mm": 2.6,
+    "idler_bearings_z_local_mm": [
+      [
+        14.5,
+        19.5
+      ],
+      [
+        22.0,
+        27.0
+      ]
+    ],
+    "idler_bolt_protrusion_mm": 2.2
   },
   "dock": {
     "contact_face_x_mm": -162.0,
@@ -247,7 +269,7 @@
   "hardware": [
     "STS3215 × 2（ID 40 左、41 右，輪模式）",
     "舵盤螺絲 × 8（鏈輪鎖舵盤）：孔照上游夾板 Ø3.2＋Ø6.5 沉頭；拆腿版沿用膝、踝夾板拆下來的那些，坐車版用舵機附的",
-    "624ZZ 軸承 × 4、M4 × 45 螺栓 × 2、M4 防鬆螺帽 × 2",
+    "624ZZ 軸承 × 4（每個導輪 2 顆：內側那顆從靠車身那面、外側那顆從外側面壓到中間的肩）、M4 × 45 螺栓 × 2、M4 防鬆螺帽 × 2",
     "M3 熱熔螺母 × 10（擱板 4、支撐座底 6；2026-12-16 斜插版起舵機座頂不用熱熔螺母，#227 要 8 個）",
     "M3 × 20 × 4（後梁夾緊，每邊 2 顆；也是舵機蓋唯一的螺絲）、M3 × 16 × 6（支撐座）；舵機蓋外緣的舌片斜插進舵機座出軸那面擋板的溝，不用 M3 × 8（2026-12-16 採用斜插版；#227 要 8 顆）",
     "背膠魔鬼氈約 145 × 72 mm（貼滿支撐座頂面）一組"
@@ -304,7 +326,7 @@
       ],
       "tip_front_deg": 29.6,
       "tip_rear_deg": 29.9,
-      "tip_side_deg_outer_edge": 35.0,
+      "tip_side_deg_outer_edge": 34.9,
       "tip_side_deg_track_center": 31.8,
       "decel_to_tip_forward_m_s2": 5.6,
       "accel_to_tip_backward_m_s2": 5.6
@@ -325,7 +347,7 @@
         ],
         "tip_front_deg": 29.6,
         "tip_rear_deg": 29.9,
-        "tip_side_deg_outer_edge": 35.0,
+        "tip_side_deg_outer_edge": 34.9,
         "tip_side_deg_track_center": 31.8,
         "decel_to_tip_forward_m_s2": 5.6,
         "accel_to_tip_backward_m_s2": 5.6
@@ -346,7 +368,7 @@
         "tip_front_deg": 30.5,
         "tip_rear_deg": 30.5,
         "tip_side_deg_outer_edge": 35.8,
-        "tip_side_deg_track_center": 32.6,
+        "tip_side_deg_track_center": 32.5,
         "decel_to_tip_forward_m_s2": 5.8,
         "accel_to_tip_backward_m_s2": 5.8
       },
@@ -361,7 +383,7 @@
         "com_mm": [
           -31.8,
           0.1,
-          185.2
+          185.3
         ],
         "tip_front_deg": 30.2,
         "tip_rear_deg": 30.3,
