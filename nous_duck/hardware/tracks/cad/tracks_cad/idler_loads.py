@@ -1,0 +1,96 @@
+"""導輪的手算（2026-12-17）：兩顆軸承各分多少力、管子夾緊時的壓應力和潛變、M4 螺栓當懸臂的彎曲應力和撓度。
+
+**全部是手算估計，不是應力分析（沒有有限元素、沒有實物量測）**。假設寫在常數旁邊；數字由 tests/test_idler_loads.py 核對，
+cad/README.md 的「導輪軸承」那一節引用這裡算出來的值。
+
+座標：導輪區域 z，z = 0 是導輪靠車身那面；履帶中心在 z 17.5（履帶 y 102.2～132.2）。
+"""
+
+from __future__ import annotations
+
+import math
+
+from . import params as P
+from .parts import idler_bearings_z, mid_spacer_cone, mid_spacer_length, spacer_length
+
+#: 履帶中心（區域 z）：履帶寬的中點。
+BELT_CENTER_Z = P.BELT_Y0 + P.BELT_W / 2 - P.WHEEL_Y0
+
+#: 導輪受的徑向力 F（N）：履帶上下兩段的張力合起來往後拉導輪，加上分到的重量（垂直，量級小，併進去）。
+#: - 輕：每段預拉 10 N ×2＋原地轉的驅動張力約 10 N（README：每側 0.24 N·m ÷ 節圓半徑 22.9 mm）。
+#: - 一般：每段預拉 25 N ×2＋抓地極限的驅動張力約 15 N（0.33 N·m）＋重量約 8 N。
+#: - 最壞：每段預拉 30 N ×2＋頂到障礙物、舵機失速 1.91 N·m ÷ 22.9 mm ≈ 83 N。
+#: 履帶的預拉力沒有量過（A4 試配時才知道），所以三種都列。
+LOAD_CASES_N = {"輕": 30.0, "一般": 70.0, "最壞": 150.0}
+
+#: 夾緊力（N）：防鬆螺帽鎖到「貼緊再轉一點」約 300 N，用力鎖約 1000 N。
+#: 用 T = K·F·d 換算（K 0.2、d 4 mm）：0.25 N·m ≈ 310 N、0.8 N·m ≈ 1000 N。防鬆螺帽的尼龍圈本身就要一點扭力，扭力扳手讀數不準。
+CLAMP_CASES_N = (300.0, 1000.0)
+
+#: PLA 長時間受壓的「潛變模數」假設 1 GPa（短時間的彈性模數約 3.5 GPa；受壓一段時間後應變大約是 2～3 倍）。只用來比較新舊設計。
+PLA_CREEP_E_MPA = 1000.0
+STEEL_E_MPA = 200_000.0
+#: M4 粗牙的牙底直徑 d3（ISO 724）。螺栓在導輪板外側面那裡是螺紋還是光桿，看買到的是全牙還是半牙（沒量）。
+M4_D3 = 3.141
+
+
+def bearing_shares(c1: float, c2: float, z_load: float = BELT_CENTER_Z) -> tuple[float, float]:
+    """導輪當剛體、兩顆軸承當兩個支點：力 F 作用在 z_load，兩顆各分多少（F 的倍數；負的是反方向）。"""
+    span = c2 - c1
+    return (c2 - z_load) / span, (z_load - c1) / span
+
+
+def bearing_centers() -> dict[str, tuple[float, float]]:
+    """三個版本兩顆軸承的中心（區域 z）。外側那顆夾緊後比碰肩的位置往外 IDLER_MID_PLAY。"""
+    (i0, i1), (o0, o1) = idler_bearings_z()
+    w = P.BEARING_W
+    return {
+        "v2 989b9d4（放不進去的舊版）": (19.0 + w / 2, 24.0 + w / 2),
+        "d93547e（第一版修正）": (14.5 + w / 2, 22.0 + P.IDLER_MID_PLAY + w / 2),
+        "現在（第二版）": ((i0 + i1) / 2, o0 + P.IDLER_MID_PLAY + w / 2),
+    }
+
+
+def ring_area(D: float, d: float = P.SPACER_ID) -> float:
+    return math.pi / 4 * (D * D - d * d)
+
+
+def stack_segments() -> dict[str, list[tuple[float, float]]]:
+    """夾緊路徑裡塑膠管的每一段：(長度 mm, 截面積 mm²)。中間管的 45° 斜面切成 20 小段近似。"""
+    b = P.RING_BOSS_L
+    a_boss = ring_area(P.RING_BOSS_D)
+    new = [(spacer_length() - b, ring_area(P.SPACER_BODY_D)), (b, a_boss)]
+    c, n = mid_spacer_cone(), 20
+    cone = [(c / n, ring_area(P.RING_BOSS_D + (P.MID_BODY_D - P.RING_BOSS_D) * (k + 0.5) / n)) for k in range(n)]
+    body = mid_spacer_length() - 2 * (b + c)
+    new += [(b, a_boss), *cone, (body, ring_area(P.MID_BODY_D)), *cone, (b, a_boss)]
+    a6 = ring_area(6.0)
+    return {
+        "v2 989b9d4": [(21.7, a6)],
+        "d93547e": [(17.2, a6), (2.6, a6)],
+        "現在（第二版）": new,
+    }
+
+
+def stack_creep_mm(segments: list[tuple[float, float]], clamp_n: float) -> float:
+    """塑膠管被夾緊力壓、潛變後總共縮短多少（mm）：Σ F·L / (A·E潛變)。"""
+    return sum(clamp_n * L / (A * PLA_CREEP_E_MPA) for L, A in segments)
+
+
+def bolt_stretch_mm(clamp_n: float) -> float:
+    """M4 × 45 被夾緊力拉長多少（mm）：用牙底截面、全長，偏保守地算長一點。"""
+    return clamp_n * P.IDLER_BOLT_L / (math.pi / 4 * M4_D3**2 * STEEL_E_MPA)
+
+
+def bolt_lever_mm() -> float:
+    """螺栓根部（導輪板外側面）到履帶中心的距離。和軸承放哪裡無關。"""
+    return (P.WHEEL_Y0 - P.IDLER_PLATE_Y1) + BELT_CENTER_Z
+
+
+def bolt_bending(F: float, d: float = M4_D3) -> tuple[float, float, float]:
+    """螺栓當懸臂（根部在導輪板外側面固定、只靠螺栓自己）：(根部彎曲應力 MPa, 履帶中心處撓度 mm, 傾角 °)。
+    偏保守：夾緊的管子、導輪板的夾持都沒算進去，實際會小一些。"""
+    L = bolt_lever_mm()
+    I = math.pi * d**4 / 64
+    W = math.pi * d**3 / 32
+    return F * L / W, F * L**3 / (3 * STEEL_E_MPA * I), math.degrees(F * L**2 / (2 * STEEL_E_MPA * I))

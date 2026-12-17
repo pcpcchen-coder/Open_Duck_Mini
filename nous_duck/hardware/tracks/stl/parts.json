@@ -40,7 +40,7 @@
         45.3,
         35.0
       ],
-      "solid_volume_cm3": 35.7,
+      "solid_volume_cm3": 36.3,
       "estimated_g_each": 27.0,
       "orientation": "靠車身那面朝下，不用支撐（肩的底面是 1.8 mm 寬的一圈短懸空）。2026-12-17 修正：內側軸承從靠車身那面壓進去、外側軸承從外側面壓進去，各壓到碰到中間的肩為止",
       "kit": "共用"
@@ -50,13 +50,13 @@
       "material": "PETG 或 PLA",
       "qty": 2,
       "print_size_mm": [
-        6.0,
-        6.0,
-        17.2
+        11.5,
+        11.5,
+        4.7
       ],
-      "solid_volume_cm3": 0.2,
+      "solid_volume_cm3": 0.4,
       "estimated_g_each": 0.0,
-      "orientation": "直立；套在 M4 螺栓上，從導輪板頂到內側軸承的內圈",
+      "orientation": "粗段朝下（Ø11.5 貼床）；套在 M4 螺栓上，粗段貼導輪板，Ø5.8 凸台頂內側軸承的內圈。2026-12-17 改成短而粗的帽形",
       "kit": "共用"
     },
     {
@@ -64,13 +64,13 @@
       "material": "PETG 或 PLA",
       "qty": 2,
       "print_size_mm": [
-        6.0,
-        6.0,
-        2.6
+        9.5,
+        9.5,
+        15.1
       ],
-      "solid_volume_cm3": 0.0,
-      "estimated_g_each": 0.0,
-      "orientation": "直立；套在 M4 螺栓上，夾在兩顆軸承的內圈之間（穿過導輪中間的肩）。2026-12-17 新增",
+      "solid_volume_cm3": 0.7,
+      "estimated_g_each": 1.0,
+      "orientation": "站著印（兩端一樣），加 brim；套在 M4 螺栓上，夾在兩顆軸承的內圈之間（穿過導輪中間 Ø10.5 的肩），兩端 Ø5.8 凸台只碰內圈。2026-12-17 新增",
       "kit": "共用"
     },
     {
@@ -198,12 +198,12 @@
     "overall_width_mm": 269.4,
     "overall_length_mm": 268.3,
     "rear_x_mm": -164.2,
-    "idler_spacer_mm": 17.2,
-    "idler_mid_spacer_mm": 2.6,
+    "idler_spacer_mm": 4.7,
+    "idler_mid_spacer_mm": 15.1,
     "idler_bearings_z_local_mm": [
       [
-        14.5,
-        19.5
+        2.0,
+        7.0
       ],
       [
         22.0,
@@ -227,24 +227,24 @@
       0.2,
       217.2
     ],
-    "cart_g": 939.0,
+    "cart_g": 940.0,
     "cart_com_mm": [
-      -51.0,
+      -50.7,
       0.0,
       47.8
     ],
     "assumptions": "舵機 55 g × 2（規格）、五金 60 g；列印件用外殼 1.2 mm＋15 % 填充估"
   },
   "stability_estimate": {
-    "total_kg": 3.65,
+    "total_kg": 3.66,
     "com_mm": [
-      -33.4,
+      -33.3,
       0.1,
-      173.7
+      173.6
     ],
     "tip_front_deg": 32.2,
-    "tip_rear_deg": 31.5,
-    "tip_side_deg_outer_edge": 37.2,
+    "tip_rear_deg": 31.6,
+    "tip_side_deg_outer_edge": 37.3,
     "tip_side_deg_track_center": 34.0,
     "decel_to_tip_forward_m_s2": 6.2,
     "accel_to_tip_backward_m_s2": 6.0
@@ -309,24 +309,24 @@
         0.1,
         262.7
       ],
-      "cart_g": 1119.0,
+      "cart_g": 1121.0,
       "cart_com_mm": [
-        -47.9,
+        -47.7,
         0.0,
-        56.1
+        56.0
       ],
       "assumptions": "鴨子＝實秤 2.715 kg 減掉模型裡拆掉的重量（假設腿的實際重量和模型一樣）；質心用模型（實秤比模型多的 0.65 kg 位置不明）"
     },
     "stability_estimate": {
       "total_kg": 3.14,
       "com_mm": [
-        -31.3,
+        -31.2,
         0.1,
-        189.1
+        189.0
       ],
       "tip_front_deg": 29.6,
       "tip_rear_deg": 29.9,
-      "tip_side_deg_outer_edge": 34.9,
+      "tip_side_deg_outer_edge": 35.0,
       "tip_side_deg_track_center": 31.8,
       "decel_to_tip_forward_m_s2": 5.6,
       "accel_to_tip_backward_m_s2": 5.6
@@ -341,13 +341,13 @@
         ],
         "total_kg": 3.14,
         "com_mm": [
-          -31.3,
+          -31.2,
           0.1,
-          189.1
+          189.0
         ],
         "tip_front_deg": 29.6,
         "tip_rear_deg": 29.9,
-        "tip_side_deg_outer_edge": 34.9,
+        "tip_side_deg_outer_edge": 35.0,
         "tip_side_deg_track_center": 31.8,
         "decel_to_tip_forward_m_s2": 5.6,
         "accel_to_tip_backward_m_s2": 5.6
@@ -361,14 +361,14 @@
         ],
         "total_kg": 2.92,
         "com_mm": [
-          -32.0,
+          -31.9,
           0.1,
-          183.5
+          183.4
         ],
         "tip_front_deg": 30.5,
         "tip_rear_deg": 30.5,
         "tip_side_deg_outer_edge": 35.8,
-        "tip_side_deg_track_center": 32.5,
+        "tip_side_deg_track_center": 32.6,
         "decel_to_tip_forward_m_s2": 5.8,
         "accel_to_tip_backward_m_s2": 5.8
       },
@@ -381,9 +381,9 @@
         ],
         "total_kg": 2.99,
         "com_mm": [
-          -31.8,
+          -31.7,
           0.1,
-          185.3
+          185.2
         ],
         "tip_front_deg": 30.2,
         "tip_rear_deg": 30.3,
@@ -403,10 +403,10 @@
         "com_mm": [
           -29.4,
           0.1,
-          194.3
+          194.2
         ],
         "tip_front_deg": 28.5,
-        "tip_rear_deg": 29.6,
+        "tip_rear_deg": 29.7,
         "tip_side_deg_outer_edge": 34.2,
         "tip_side_deg_track_center": 31.1,
         "decel_to_tip_forward_m_s2": 5.3,

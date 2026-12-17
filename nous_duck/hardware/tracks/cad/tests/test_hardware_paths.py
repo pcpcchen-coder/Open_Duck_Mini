@@ -2,8 +2,9 @@
 
 2026-12-17 起加的：導輪的兩顆 624ZZ 之前被夾在 Ø9.5 和 Ø10.5 兩個開口之間，從哪一面都放不進去
 （設計錯誤，使用者問「非傳動輪那邊 承軸 要怎放進去啊？」才發現，整合線轉述）。這裡把「放得進去」寫成測試：
-- 導輪：內側軸承從靠車身那面、外側軸承從外側面，各有 Ø13 的直路到定位；中間的肩兩面各擋一顆軸承的外圈
-  （導輪往內、往外被推時都有肩，不是只靠緊配）；螺帽從外側面放得進去；內圈夾緊路徑完整；M4 × 45 露出螺帽夠長。
+- 導輪：內側軸承從靠車身那面、外側軸承從外側面，各有 Ø13 的直路到定位；中間的肩兩端各擋一顆軸承的外圈
+  （導輪被往車身、往外推時都有肩，不是只靠緊配）；螺帽從外側面放得進去；內圈夾緊路徑完整；M4 × 45 露出螺帽夠長；
+  間隔管、中間管只用凸台碰內圈，粗的部分不碰轉動的導輪和防塵蓋（同一天第二版：內側軸承移到靠車身那面、管子加粗）。
 - 舵盤：舵機放進舵機座後，Ø20 的舵盤從擋板外面經 Ø25 孔裝得上去。
 - 驅動鏈輪：鎖舵盤的螺絲頭從外側的中空處伸得到沉頭。
 其他五金（熱熔螺母、後梁夾緊、支撐座、骨盆架腳的螺絲、舵機本身）由 test_saddle_mount.py、test_servo_lid.py、
@@ -22,6 +23,8 @@ from tracks_cad.parts import (
     idler_bearings_z,
     idler_bolt_protrusion,
     idler_nut_z,
+    build_mid_spacer,
+    build_spacer,
     mid_spacer_length,
     pod_box,
     spacer_length,
@@ -63,12 +66,20 @@ def test_idler_outer_bearing_goes_in_from_outer_side(idler):
     assert not _empty(idler, cyl("z", (0, 0, 0), P.BEARING_D / 2 - TOL, o0 - 0.2, o0, 96))
 
 
+#: 624ZZ 外圈端面內緣（防塵蓋凹槽）的直徑：SKF 型錄同尺寸的 W 624-2RS1 約 11.35；624ZZ 沒查到、待實物量。
+OUTER_RING_RECESS_D = 11.35
+#: 內圈端面外緣：W 624-2RS1 軸肩直徑 da 最大 5.9。
+INNER_RING_DA_MAX = 5.9
+
+
 def test_idler_shoulder_stops_both_bearings_both_directions(idler):
-    """中間那圈肩（Ø9.5～Ø13.1）兩面各頂一顆軸承的外圈：
-    導輪往內（往車身）被推 → 肩的內面頂內側軸承；往外被推 → 肩的外面頂外側軸承。兩個方向都有肩，不是只靠緊配。"""
+    """兩顆軸承之間那一長段肩（Ø10.5～Ø13.1）兩端各頂一顆軸承的外圈：
+    導輪被往車身推 → 肩的內端頂內側軸承；被往外推 → 肩的外端頂外側軸承。兩個方向都有肩，不是只靠緊配。
+    肩的孔比外圈端面的內緣小，才頂得到外圈。"""
     (i0, i1), (o0, o1) = idler_bearings_z()
-    assert o0 - i1 == pytest.approx(P.IDLER_SHOULDER_T)
-    assert _full_ring(idler, i1 + 0.05, o0 - 0.05, P.BEARING_SHOULDER_D / 2 + 0.05, P.BEARING_D / 2 - 0.05)
+    assert o0 - i1 == pytest.approx(15.0)
+    assert P.IDLER_SHOULDER_D <= OUTER_RING_RECESS_D - 0.8
+    assert _full_ring(idler, i1 + 0.05, o0 - 0.05, P.IDLER_SHOULDER_D / 2 + 0.05, P.BEARING_D / 2 - 0.05)
     # 軸承座本身：外圈那段孔是 Ø13.1（比外徑大 BEARING_FIT）
     for z0, z1 in ((i0, i1), (o0, o1)):
         assert _empty(idler, cyl("z", (0, 0, 0), (P.BEARING_D + P.BEARING_FIT) / 2 - 0.01, z0 + 0.05, z1 - 0.05, 96))
@@ -87,18 +98,52 @@ def test_idler_nut_goes_in_from_outer_side_and_socket_fits(idler):
 
 def test_idler_clamp_path_complete():
     """內圈夾緊路徑：導輪板外側面 → 間隔管 → 內側軸承內圈 → 中間管 → 外側軸承內圈 → 螺帽，中間沒有缺口。
-    中間管比肩長 0.1：外側軸承的外圈離肩 0.1（導輪的軸向間隙），肩底面列印下垂 0.1 以內不會把兩顆軸承撐開。"""
+    中間管比肩長 0.1：外側軸承的外圈離肩 0.1（導輪的軸向間隙），肩底面列印下垂 0.1 以內不會把兩顆軸承撐開。
+    兩根管子的長度用 STL 的實際高度核對。"""
     (i0, i1), (o0, o1) = idler_bearings_z()
     y = P.IDLER_PLATE_Y1 + spacer_length()
     assert y == pytest.approx(P.WHEEL_Y0 + i0)
     y += P.BEARING_W
     y += mid_spacer_length()
-    assert mid_spacer_length() == pytest.approx(P.IDLER_SHOULDER_T + P.IDLER_MID_PLAY)
+    assert mid_spacer_length() == pytest.approx(o0 - i1 + P.IDLER_MID_PLAY)
     y += P.BEARING_W
     assert y == pytest.approx(P.WHEEL_Y0 + idler_nut_z()[0])
-    # 管子外徑只碰內圈：比肩的孔小（中間管穿過肩）、比螺栓孔大
-    assert P.SPACER_ID < P.SPACER_OD < P.BEARING_SHOULDER_D
-    assert spacer_length() == pytest.approx(17.2)
+    assert spacer_length() == pytest.approx(4.7)
+    assert mid_spacer_length() == pytest.approx(15.1)
+    for m, L in ((build_spacer(), spacer_length()), (build_mid_spacer(), mid_spacer_length())):
+        bb = m.bounding_box()
+        assert bb[5] - bb[2] == pytest.approx(L, abs=1e-6)
+
+
+def _outside(m, r, z0, z1) -> bool:
+    """m 在 z0～z1 之間半徑 r 以外沒有東西。"""
+    shell = cyl("z", (0, 0, 0), 30, z0, z1, 96) - cyl("z", (0, 0, 0), r, z0 - 1, z1 + 1, 96)
+    return _empty(m, shell)
+
+
+def test_tubes_touch_only_inner_rings():
+    """兩根管子碰軸承的那一端是 Ø5.8 的凸台、長 0.6：只碰內圈端面（W 624-2RS1 的 da 最大 5.9），
+    粗的部分離軸承端面至少 0.6，碰不到防塵蓋和轉動的外圈。凸台外徑 > 螺栓孔，凸台是一圈實心。"""
+    b = P.RING_BOSS_L
+    assert P.SPACER_ID < P.RING_BOSS_D <= INNER_RING_DA_MAX
+    sp, L = build_spacer(), spacer_length()
+    assert _outside(sp, P.RING_BOSS_D / 2 + 0.01, L - b + 0.01, L + 1)
+    mid, Lm = build_mid_spacer(), mid_spacer_length()
+    for z0, z1 in ((-1, b - 0.01), (Lm - b + 0.01, Lm + 1)):
+        assert _outside(mid, P.RING_BOSS_D / 2 + 0.01, z0, z1)
+
+
+def test_tubes_clear_rotating_idler(idler):
+    """管子不碰轉動的導輪：把管子放到裝好的位置、徑向放大 0.4 mm，和導輪沒有重疊。
+    間隔管的粗段在導輪靠車身那面的 Ø13.1 孔口（z −2.7～1.4），中間管的粗段在 Ø10.5 的肩裡。"""
+    (i0, i1), _ = idler_bearings_z()
+    zs = i0 - spacer_length()  # 導輪板外側面（區域 z）
+    assert zs == pytest.approx(P.IDLER_PLATE_Y1 - P.WHEEL_Y0)
+    for m, z, d in ((build_spacer(), zs, P.SPACER_BODY_D), (build_mid_spacer(), i1, P.MID_BODY_D)):
+        k = (d / 2 + 0.4) / (d / 2)
+        assert _empty(idler, m.scale([k, k, 1]).translate([0, 0, z]))
+    assert P.SPACER_BODY_D / 2 + 0.4 <= (P.BEARING_D + P.BEARING_FIT) / 2
+    assert P.MID_BODY_D / 2 + 0.4 <= P.IDLER_SHOULDER_D / 2
 
 
 def test_idler_bolt_long_enough():
