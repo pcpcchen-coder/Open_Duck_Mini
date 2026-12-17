@@ -212,6 +212,58 @@
    ]
   },
   {
+   "key": "idler_tensioner_left",
+   "zh": "導輪張緊滑塊（左，試做）",
+   "stl": "idler_tensioner_left.stl",
+   "color": "#c0392b",
+   "matrices": [
+    [
+     1.0,
+     0.0,
+     0.0,
+     75.0,
+     0.0,
+     0.0,
+     -1.0,
+     91.5,
+     0.0,
+     1.0,
+     0.0,
+     25.950001,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   ]
+  },
+  {
+   "key": "idler_tensioner_right",
+   "zh": "導輪張緊滑塊（右，試做）",
+   "stl": "idler_tensioner_right.stl",
+   "color": "#c0392b",
+   "matrices": [
+    [
+     -1.0,
+     0.0,
+     0.0,
+     75.0,
+     0.0,
+     0.0,
+     1.0,
+     -91.5,
+     0.0,
+     1.0,
+     0.0,
+     25.950001,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   ]
+  },
+  {
    "key": "servo_pod_left",
    "zh": "左舵機座",
    "stl": "servo_pod_left.stl",

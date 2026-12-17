@@ -382,6 +382,7 @@ def draw_front_deck(path: Path) -> None:
 
     左、中：立體圖，從前上方、前下方看（底盤綠、導輪與間隔管橘黃；履帶沒畫；M4 螺栓是示意，淺灰）。
     右：在 y 87（導輪板內側、螺栓頭那一層）切開的側面，標出平台、前牆、前梁、螺栓頭跟著長槽移動的範圍和扳手怎麼伸進去。
+    2026-12-17 第二輪試做：加畫導輪張緊滑塊（紅）和 M3 張緊螺絲（淺灰，示意）。
     """
     from . import parts as PT
     from .geom import box, cyl
@@ -395,15 +396,19 @@ def draw_front_deck(path: Path) -> None:
     bolt = cyl("y", (P.X_IDLER, 0, P.WHEEL_Z), 3.5, head_y0, P.IDLER_PLATE_Y0, 24) + cyl(
         "y", (P.X_IDLER, 0, P.WHEEL_Z), 2.0, P.IDLER_PLATE_Y0, P.IDLER_PLATE_Y0 + 45.0, 16
     )
+    tens = PT.tensioner_place(PT.build_tensioner())
+    ys = PT.tensioner_screw_y()
+    fx1 = P.IDLER_FRONT_GUSSET_X[1]
+    m3 = cyl("x", (0, ys, P.TENS_SCREW_Z), 1.5, fx1 - P.TENS_SCREW_L, fx1, 12) + cyl("x", (0, ys, P.TENS_SCREW_Z), 2.75, fx1, fx1 + 3, 16)
     items = [(_tris(chassis), COLORS["chassis"], 1.0)]
-    for m, c in ((idler, COLORS["idler_sprocket"]), (spacer, COLORS["idler_spacer"]), (bolt, "#d0d0d0")):
+    for m, c in ((idler, COLORS["idler_sprocket"]), (spacer, COLORS["idler_spacer"]), (bolt, "#d0d0d0"), (tens, "#c0392b"), (m3, "#d0d0d0")):
         for mm in (m, PT.mirror_y(m)):
             items.append((_tris(mm), c, 1.0))
 
-    fig = plt.figure(figsize=(19, 6.6))
-    views = ((35, 50, "從前上方看：平台橫跨左右兩片導輪板（履帶沒畫）"), (-35, 50, "從前下方看：平台底下是空的、底部開口，螺栓頭（淺灰，示意）在這裡"))
+    fig = plt.figure(figsize=(25, 6.6))
+    views = ((35, 50, "從前上方看：平台橫跨左右兩片導輪板（履帶沒畫）"), (-35, 50, "從前下方看：張緊滑塊（紅，試做）和 M4、M3（淺灰，示意）"))
     for i, (el, az, title) in enumerate(views):
-        ax = fig.add_subplot(1, 3, i + 1, projection="3d")
+        ax = fig.add_subplot(1, 4, i + 1, projection="3d")
         for t, c, a in items:
             ax.add_collection3d(Poly3DCollection(t, facecolors=_shade(t, c), edgecolors="none", alpha=a))
         ax.set_xlim(15, 110)
@@ -414,10 +419,14 @@ def draw_front_deck(path: Path) -> None:
         ax.set_axis_off()
         ax.set_title(title, fontsize=11)
 
-    ax = fig.add_subplot(1, 3, 3)
+    ax = fig.add_subplot(1, 4, 3)
     yc = P.IDLER_PLATE_Y0 - 2.0
     cs = _slice_y(PT.build_chassis(), yc)
     _fill(ax, cs, COLORS["chassis"], 0.85, edge="#1e5631")
+    _fill(ax, _slice_y(tens, yc), "#c0392b", 0.75, edge="#7b241c")
+    ax.plot([fx1 - P.TENS_SCREW_L, fx1 + 3], [P.TENS_SCREW_Z] * 2, color="#7f8c8d", lw=2.5, ls="--")
+    ax.annotate(f"M3 × {P.TENS_SCREW_L:g}（y {ys:g}，示意）：\n從前牆前面轉，把滑塊往前拉", (fx1 + 2, P.TENS_SCREW_Z), (93, 37), arrowprops=dict(arrowstyle="->"), fontsize=8)
+    ax.annotate("張緊滑塊（紅，試做）", (P.X_IDLER - 6, 20), (40, 8), arrowprops=dict(arrowstyle="->"), fontsize=8, color="#7b241c")
     r = 3.5
     xa, xb = P.X_IDLER - P.IDLER_ADJUST - r, P.X_IDLER + P.IDLER_ADJUST + r
     ax.add_patch(plt.Rectangle((xa, P.WHEEL_Z - r), xb - xa, 2 * r, fill=False, ec="#555555", ls="--", lw=1.2))
@@ -441,7 +450,28 @@ def draw_front_deck(path: Path) -> None:
     ax.set_xlabel("x (mm，朝前)")
     ax.set_ylabel("z (mm，離地)")
     ax.set_title(f"在 y {yc:g} 切開（導輪板內側、螺栓頭那一層），從左邊看", fontsize=11)
-    fig.suptitle("車頭平台：在導輪長槽上方用一片水平板把左右兩片導輪板接起來（底盤綠；只畫車頭那一段）", fontsize=12)
+
+    # 第四格：在 M4 中心（x 76）切開，從前面看左邊：淺槽、滑塊、M4、M3
+    ax = fig.add_subplot(1, 4, 4)
+    xc = P.X_IDLER
+    for m, c, a in ((PT.build_chassis(), COLORS["chassis"], 0.85), (tens, "#c0392b", 0.8), (idler, COLORS["idler_sprocket"], 0.8),
+                    (spacer, COLORS["idler_spacer"], 0.9), (bolt, "#b0b0b0", 0.9), (m3, "#b0b0b0", 0.9)):
+        cs = _slice_x(m, xc)
+        if cs is not None:
+            _fill(ax, cs, c, a, edge="#333333")
+    fl = PT.tensioner_channel_floor_y()
+    ax.annotate(f"導輪板挖淺槽 {P.TENS_CHANNEL_DEPTH:g} mm，剩 {P.IDLER_PLATE_T - P.TENS_CHANNEL_DEPTH:g}", (fl + 1, 19), (96, 6), arrowprops=dict(arrowstyle="->"), fontsize=8)
+    ax.annotate("M4 頭壓在滑塊上（整圈，不壓長槽）", (P.IDLER_PLATE_Y0 - 2, P.WHEEL_Z + 3.5), (52, 44), arrowprops=dict(arrowstyle="->"), fontsize=8)
+    ax.annotate("M3（從前牆往後穿，示意）", (ys, P.TENS_SCREW_Z), (52, 37), arrowprops=dict(arrowstyle="->"), fontsize=8)
+    ax.annotate("間隔管、導輪", (P.IDLER_PLATE_Y1 + 4, P.WHEEL_Z), (112, 50), arrowprops=dict(arrowstyle="->"), fontsize=8)
+    ax.set_xlim(50, 140)
+    ax.set_ylim(0, 55)
+    ax.set_aspect("equal")
+    ax.grid(True, lw=0.3)
+    ax.set_xlabel("y (mm，往外)")
+    ax.set_ylabel("z (mm，離地)")
+    ax.set_title(f"在 x {xc:g}（M4 中心）切開，從前面看左邊（紅：張緊滑塊，試做）", fontsize=11)
+    fig.suptitle("車頭平台：在導輪長槽上方用一片水平板把左右兩片導輪板接起來（底盤綠；只畫車頭那一段）＋導輪張緊滑塊（紅，2026-12-17 第二輪試做）", fontsize=12)
     fig.tight_layout()
     fig.savefig(path, dpi=85)
     plt.close(fig)

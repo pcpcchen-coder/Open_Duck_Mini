@@ -74,6 +74,34 @@
       "kit": "共用"
     },
     {
+      "file": "idler_tensioner_left.stl",
+      "material": "PETG 或 PLA",
+      "qty": 1,
+      "print_size_mm": [
+        13.0,
+        15.5,
+        14.5
+      ],
+      "solid_volume_cm3": 1.6,
+      "estimated_g_each": 2.0,
+      "orientation": "底板朝下，不用支撐（螺帽槽、M3 孔是橫的小孔）；左邊導輪。2026-12-17 第二輪試做：底板坐在導輪板內側的淺槽裡，M4 頭壓在上面（不壓長槽），M3 × 25 從前牆穿過來鎖進後端的 M3 螺帽，履帶拉力壓在螺絲上",
+      "kit": "共用"
+    },
+    {
+      "file": "idler_tensioner_right.stl",
+      "material": "PETG 或 PLA",
+      "qty": 1,
+      "print_size_mm": [
+        13.0,
+        15.5,
+        14.5
+      ],
+      "solid_volume_cm3": 1.6,
+      "estimated_g_each": 2.0,
+      "orientation": "底板朝下，不用支撐；右邊導輪（左邊的鏡像）。2026-12-17 第二輪試做",
+      "kit": "共用"
+    },
+    {
       "file": "servo_pod_left.stl",
       "material": "PETG 或 PLA",
       "qty": 1,
@@ -124,7 +152,7 @@
         194.0,
         22.0
       ],
-      "solid_volume_cm3": 281.9,
+      "solid_volume_cm3": 280.2,
       "estimated_g_each": 146.0,
       "orientation": "底面朝下（主體和導輪板一起平貼列印板）；不用支撐（車頭平台在長槽上方那段是兩端架住的 22 mm 短橋）",
       "kit": "共用"
@@ -227,20 +255,20 @@
       0.2,
       217.2
     ],
-    "cart_g": 940.0,
+    "cart_g": 944.0,
     "cart_com_mm": [
-      -50.7,
+      -50.2,
       0.0,
-      47.8
+      47.7
     ],
     "assumptions": "舵機 55 g × 2（規格）、五金 60 g；列印件用外殼 1.2 mm＋15 % 填充估"
   },
   "stability_estimate": {
     "total_kg": 3.66,
     "com_mm": [
-      -33.3,
+      -33.2,
       0.1,
-      173.6
+      173.5
     ],
     "tip_front_deg": 32.2,
     "tip_rear_deg": 31.6,
@@ -272,6 +300,7 @@
     "624ZZ 軸承 × 4（每個導輪 2 顆：內側那顆從靠車身那面、外側那顆從外側面壓到中間的肩）、M4 × 45 螺栓 × 2、M4 防鬆螺帽 × 2",
     "M3 熱熔螺母 × 10（擱板 4、支撐座底 6；2026-12-16 斜插版起舵機座頂不用熱熔螺母，#227 要 8 個）",
     "M3 × 20 × 4（後梁夾緊，每邊 2 顆；也是舵機蓋唯一的螺絲）、M3 × 16 × 6（支撐座）；舵機蓋外緣的舌片斜插進舵機座出軸那面擋板的溝，不用 M3 × 8（2026-12-16 採用斜插版；#227 要 8 顆）",
+    "M3 × 25 × 2、M3 六角螺帽 × 2（導輪張緊，從前牆前面鎖進滑塊；2026-12-17 第二輪試做）；M4 平墊圈 Ø9 × 0.8 × 2（可選，墊在 M4 頭底下）",
     "背膠魔鬼氈約 145 × 72 mm（貼滿支撐座頂面）一組"
   ],
   "estimate_note": "重量、質心、翻倒角都是估計；列印重量以切片軟體為準，整車重心要實秤",
@@ -309,27 +338,27 @@
         0.1,
         262.7
       ],
-      "cart_g": 1121.0,
+      "cart_g": 1125.0,
       "cart_com_mm": [
-        -47.7,
+        -47.3,
         0.0,
-        56.0
+        55.9
       ],
       "assumptions": "鴨子＝實秤 2.715 kg 減掉模型裡拆掉的重量（假設腿的實際重量和模型一樣）；質心用模型（實秤比模型多的 0.65 kg 位置不明）"
     },
     "stability_estimate": {
-      "total_kg": 3.14,
+      "total_kg": 3.15,
       "com_mm": [
-        -31.2,
+        -31.1,
         0.1,
-        189.0
+        188.8
       ],
       "tip_front_deg": 29.6,
-      "tip_rear_deg": 29.9,
+      "tip_rear_deg": 30.0,
       "tip_side_deg_outer_edge": 35.0,
       "tip_side_deg_track_center": 31.8,
       "decel_to_tip_forward_m_s2": 5.6,
-      "accel_to_tip_backward_m_s2": 5.6
+      "accel_to_tip_backward_m_s2": 5.7
     },
     "mass_scenarios": {
       "legs_as_model": {
@@ -339,18 +368,18 @@
           0.1,
           262.7
         ],
-        "total_kg": 3.14,
+        "total_kg": 3.15,
         "com_mm": [
-          -31.2,
+          -31.1,
           0.1,
-          189.0
+          188.8
         ],
         "tip_front_deg": 29.6,
-        "tip_rear_deg": 29.9,
+        "tip_rear_deg": 30.0,
         "tip_side_deg_outer_edge": 35.0,
         "tip_side_deg_track_center": 31.8,
         "decel_to_tip_forward_m_s2": 5.6,
-        "accel_to_tip_backward_m_s2": 5.6
+        "accel_to_tip_backward_m_s2": 5.7
       },
       "legs_scaled": {
         "duck_kg": 1.801,
@@ -359,14 +388,14 @@
           0.1,
           262.7
         ],
-        "total_kg": 2.92,
+        "total_kg": 2.93,
         "com_mm": [
-          -31.9,
+          -31.8,
           0.1,
-          183.4
+          183.2
         ],
         "tip_front_deg": 30.5,
-        "tip_rear_deg": 30.5,
+        "tip_rear_deg": 30.6,
         "tip_side_deg_outer_edge": 35.8,
         "tip_side_deg_track_center": 32.6,
         "decel_to_tip_forward_m_s2": 5.8,
@@ -381,16 +410,16 @@
         ],
         "total_kg": 2.99,
         "com_mm": [
-          -31.7,
+          -31.6,
           0.1,
-          185.2
+          185.0
         ],
         "tip_front_deg": 30.2,
-        "tip_rear_deg": 30.3,
+        "tip_rear_deg": 30.4,
         "tip_side_deg_outer_edge": 35.5,
         "tip_side_deg_track_center": 32.3,
         "decel_to_tip_forward_m_s2": 5.7,
-        "accel_to_tip_backward_m_s2": 5.7
+        "accel_to_tip_backward_m_s2": 5.8
       },
       "extra_in_head": {
         "duck_kg": 2.021,
@@ -399,15 +428,15 @@
           0.1,
           270.8
         ],
-        "total_kg": 3.14,
+        "total_kg": 3.15,
         "com_mm": [
-          -29.4,
+          -29.2,
           0.1,
-          194.2
+          194.0
         ],
         "tip_front_deg": 28.5,
         "tip_rear_deg": 29.7,
-        "tip_side_deg_outer_edge": 34.2,
+        "tip_side_deg_outer_edge": 34.3,
         "tip_side_deg_track_center": 31.1,
         "decel_to_tip_forward_m_s2": 5.3,
         "accel_to_tip_backward_m_s2": 5.6

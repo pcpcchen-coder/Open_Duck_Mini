@@ -6,6 +6,8 @@
 數字都是 CAD 幾何，沒有做應力計算，也沒有實際切片或列印。
 """
 
+import math
+
 import numpy as np
 import pytest
 
@@ -42,7 +44,10 @@ def test_deck_is_carried_by_beam_and_front_wall(chassis):
     yi = P.IDLER_PLATE_Y0
     assert _fill(chassis, P.FRONT_DECK_X0 + 0.01, P.FRONT_BEAM_X1 - 0.01, -yi, yi, P.CHASSIS_Z0 + 0.01, P.FRONT_DECK_Z1 - 0.01) == pytest.approx(1.0)
     fx0, fx1 = P.IDLER_FRONT_GUSSET_X
-    assert _fill(chassis, fx0 + 0.01, fx1 - 0.01, -yi, yi, P.IDLER_PLATE_Z0 + 0.01, P.FRONT_DECK_Z1 - 0.01) == pytest.approx(1.0)
+    # 前牆是整片實心，只有導輪張緊的兩個 M3 穿孔（2026-12-17 第二輪試做）
+    wall = box(fx0 + 0.01, fx1 - 0.01, -yi, yi, P.IDLER_PLATE_Z0 + 0.01, P.FRONT_DECK_Z1 - 0.01)
+    holes = 2 * math.pi * (P.M3_CLEAR / 2) ** 2 * (fx1 - fx0 - 0.02)
+    assert (chassis ^ wall).volume() == pytest.approx(wall.volume() - holes, rel=2e-4)
 
 
 def test_idler_bolt_head_and_tension_travel_clear(chassis):

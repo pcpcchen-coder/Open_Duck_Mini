@@ -69,3 +69,37 @@ def test_half_thread_bolt_alternative():
     assert s["thread_start"] == pytest.approx(205, abs=1)
     assert s["max"] == s["root_shank"]
     assert L.half_thread_bolt_stress(150.0)["max"] == pytest.approx(482, abs=1)
+
+
+def test_pla_gives_first():
+    """2026-12-17 第二輪（使用者：「PLA應該會先凹陷吧？」）：照手算，先讓的是 PLA，不是螺栓。
+    1. 螺栓頭壓在長槽兩邊那兩小塊（約 9.9 mm²）：夾緊 300 N 就 30 MPa（長時間上限約 10），用力鎖 1000 N 超過短時間降伏。
+    2. 潛變後夾緊力約剩 1/3，沿長槽的摩擦 2μN 擋不住一般 70 N → 往後滑、履帶變鬆。
+    3. 外側法蘭在 F 約 14 N 就開始翹邊；夾緊力最多擋約 115 N（300 N 夾緊）、鬆掉後約 36 N，超過才輪到螺栓自己扛。"""
+    A, I, x = L.contact(L.HEAD_D, slot=True)
+    assert A == pytest.approx(9.85, abs=0.05)
+    assert 300 / A > 3 * L.PLA_LONG_OK_MPA
+    assert 1000 / A > L.PLA_YIELD_SHORT_MPA[1]
+    assert L.contact(L.P.SPACER_BODY_D, slot=True)[0] == pytest.approx(54.5, abs=0.1)
+    keep = L.clamp_retained_fraction(A)
+    assert 0.25 < keep < 0.4
+    relaxed = 300 * keep
+    assert L.friction_capacity(300, 0.3) == pytest.approx(180)
+    assert max(L.friction_capacity(relaxed, mu) for mu in L.FRICTION_MU) < L.LOAD_CASES_N["一般"] + 10
+    t = L.tilt(70, 300, (A, I, x))
+    assert t["lift_F"] == pytest.approx(14.1, abs=0.2)
+    assert t["couple_F"] == pytest.approx(114.7, abs=0.3)
+    assert t["head_edge_at_couple"] > L.PLA_YIELD_SHORT_MPA[0]
+    assert L.tilt(70, relaxed, (A, I, x))["couple_F"] < L.LOAD_CASES_N["一般"]
+    # 垂直方向壓槽壁很小
+    assert L.slot_wall_pressure(L.VERTICAL_CASES_N["最壞"]) < 2
+
+
+def test_head_seat_options():
+    """螺栓頭不壓在長槽上、改壓整圈（張緊滑塊的底板）或 M4 平墊圈 Ø9：300 N 的平均面壓 12.9、6.2 MPa。"""
+    full = L.contact(L.HEAD_D, slot=False)[0]
+    washer = L.contact(L.WASHER_D, slot=False)[0]
+    assert 300 / full == pytest.approx(12.9, abs=0.1)
+    assert 300 / washer == pytest.approx(6.2, abs=0.1)
+
+

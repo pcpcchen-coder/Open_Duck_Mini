@@ -219,6 +219,55 @@ def build_mid_spacer() -> Manifold:
     return m - cyl("z", (0, 0, 0), P.SPACER_ID / 2, -1, L + 1, 32)
 
 
+def tensioner_channel_floor_y() -> float:
+    """左邊導輪板內側淺槽的槽底（車 y）。滑塊區域座標的 Z = 0 在這裡往內 0.1（底板和槽底留 0.1）。"""
+    return P.IDLER_PLATE_Y0 + P.TENS_CHANNEL_DEPTH
+
+
+def tensioner_local(v: tuple[float, float, float], x_bolt: float = P.X_IDLER) -> tuple[float, float, float]:
+    """車座標（左邊）→ 滑塊區域座標 (X, Y, Z)。"""
+    x, y, z = v
+    return x - x_bolt, z - P.WHEEL_Z, tensioner_channel_floor_y() - 0.1 - y
+
+
+def tensioner_screw_y() -> float:
+    """M3 張緊螺絲的中心（車 y，左邊）：凸台的中間。"""
+    return P.IDLER_PLATE_Y0 - P.TENS_SEAT_H - P.TENS_BOSS_IN / 2
+
+
+def build_tensioner() -> Manifold:
+    """導輪張緊滑塊（左邊；2026-12-17 第二輪試做）。區域座標見 params.TENS_*，底板朝下印。
+    - 底板（Z 0～2.5）坐在導輪板內側的淺槽裡，M4 穿過 Ø4.4 孔；上面有放 M4 平墊圈的 Ø9.4 × 0.8 凹槽（墊圈可不加）。
+    - 頭那一層（Z 2.5～6.5）：M4 頭的 Ø7.6 凹槽；履帶往後拉時，凹槽後壁和底板的孔頂住螺栓。
+    - 凸台（Z 6.5～14.5、Y ≥ 2）：後端有 M3 螺帽槽，M3 張緊螺絲從前牆穿過來鎖進螺帽，把滑塊往前拉。
+      凸台下面讓開 Ø7.6 的路：裝螺栓時頭從內側經這裡進凹槽，3 mm 六角扳手也從這裡插進頭。"""
+    T, H, B = P.TENS_BASE_T, P.TENS_SEAT_H, P.TENS_BOSS_IN
+    x0, x1 = -P.TENS_BACK, P.TENS_FRONT
+    y0, y1 = P.TENS_Z0 - P.WHEEL_Z, P.TENS_Z1 - P.WHEEL_Z
+    yb = P.TENS_BOSS_Z0 - P.WHEEL_Z
+    ys, zs = P.TENS_SCREW_Z - P.WHEEL_Z, T + H + B / 2
+    af, depth = P.TENS_NUT_POCKET
+    m = union_all([box(x0, x1, y0, y1, 0, T + H), box(x0, x1, yb, y1, T + H - 0.01, T + H + B)])
+    cuts = [
+        cyl("z", (0, 0, 0), P.M4_CLEAR / 2, -1, T + 0.01, 32),
+        cyl("z", (0, 0, 0), P.TENS_WASHER_D / 2, T - P.TENS_WASHER_T, T + 0.01, 64),
+        cyl("z", (0, 0, 0), P.TENS_POCKET_D / 2, T, T + H + B + 1, 64),
+        cyl("x", (0, ys, zs), P.M3_CLEAR / 2, x0 - 1, x1 + 1, 24),
+        cyl("x", (0, ys, zs), af / math.sqrt(3), x0 - 1, x0 + depth, 6),
+    ]
+    return subtract_all(m, cuts)
+
+
+def tensioner_place(m: Manifold, x_bolt: float = P.X_IDLER) -> Manifold:
+    """滑塊區域座標 → 車座標（左邊）：X → x、Y → z、Z → −y。"""
+    return m.rotate([90, 0, 0]).translate([x_bolt, tensioner_channel_floor_y() - 0.1, P.WHEEL_Z])
+
+
+def tensioner_place_right(m: Manifold, x_bolt: float = P.X_IDLER) -> Manifold:
+    """右邊的滑塊是左邊的鏡像；列印用的實體是左邊沿區域 X 鏡像（底板一樣朝下）。"""
+    return mirror_y(tensioner_place(m.mirror([1, 0, 0]), x_bolt))
+
+
 def _axis_to_y(m: Manifold, x: float, y0: float, z: float) -> Manifold:
     """區域 +z 軸 → 車座標 +y，區域原點 → (x, y0, z)。"""
     return m.rotate([-90, 0, 0]).translate([x, y0, z])
@@ -547,6 +596,13 @@ def build_chassis() -> Manifold:
                 ]
             )
         )
+        # 導輪張緊（2026-12-17 第二輪試做）：導輪板內側面的淺槽（底部開口）和前牆上的 M3 穿孔
+        xa = P.X_IDLER - P.IDLER_ADJUST - P.TENS_BACK - P.TENS_CLEAR
+        xb = P.X_IDLER + P.IDLER_ADJUST + P.TENS_FRONT + P.TENS_CLEAR
+        ya, yb2 = sorted((s * (P.IDLER_PLATE_Y0 - 1), s * tensioner_channel_floor_y()))
+        cuts.append(box(xa, xb, ya, yb2, P.CHASSIS_Z0 - 1, P.TENS_Z1 + P.TENS_CLEAR))
+        fx0, fx1 = P.IDLER_FRONT_GUSSET_X
+        cuts.append(cyl("x", (0, s * tensioner_screw_y(), P.TENS_SCREW_Z), P.M3_CLEAR / 2, fx0 - 1, fx1 + 1, 24))
         for ix, iy in ledge_inserts():
             cuts.append(cyl("z", (ix, s * iy, 0), P.M3_CLEAR / 2, z0 - 1, z1 + 1, 32))
         # 後梁兩端讓出接頭槽
@@ -786,6 +842,23 @@ def build_all() -> list[Part]:
             2,
             "站著印（兩端一樣），加 brim；套在 M4 螺栓上，夾在兩顆軸承的內圈之間（穿過導輪中間 Ø10.5 的肩），兩端 Ø5.8 凸台只碰內圈。2026-12-17 新增",
             place=_both(lambda m: _axis_to_y(m, P.X_IDLER, P.WHEEL_Y0 + idler_bearings_z()[0][1], P.WHEEL_Z)),
+        ),
+        Part(
+            "idler_tensioner_left",
+            build_tensioner(),
+            "PETG 或 PLA",
+            1,
+            "底板朝下，不用支撐（螺帽槽、M3 孔是橫的小孔）；左邊導輪。2026-12-17 第二輪試做：底板坐在導輪板內側的淺槽裡，"
+            "M4 頭壓在上面（不壓長槽），M3 × 25 從前牆穿過來鎖進後端的 M3 螺帽，履帶拉力壓在螺絲上",
+            place=lambda m: [tensioner_place(m)],
+        ),
+        Part(
+            "idler_tensioner_right",
+            build_tensioner().mirror([1, 0, 0]),
+            "PETG 或 PLA",
+            1,
+            "底板朝下，不用支撐；右邊導輪（左邊的鏡像）。2026-12-17 第二輪試做",
+            place=lambda m: [tensioner_place_right(m)],
         ),
         Part("servo_pod_left", pod, "PETG 或 PLA", 1, "底面朝下（和裝在車上同方向）", place=lambda m: [m]),
         Part("servo_pod_right", mirror_y(pod), "PETG 或 PLA", 1, "底面朝下（和裝在車上同方向）", place=lambda m: [m]),
