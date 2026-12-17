@@ -132,21 +132,47 @@ def sprocket_screw_xy() -> list[tuple[float, float]]:
     return [(r * math.cos(math.radians(45 + 90 * k)), r * math.sin(math.radians(45 + 90 * k))) for k in range(4)]
 
 
+def idler_bearings_z() -> tuple[tuple[float, float], tuple[float, float]]:
+    """導輪裡兩顆軸承的 z 範圍（區域座標，z = 0 是靠車身那面）：(內側那顆, 外側那顆)，中間隔著一長段 Ø10.5 的肩。
+    （外圈碰到肩的位置；夾緊時外側那顆被中間管頂住，比這裡再往外 IDLER_MID_PLAY，見 idler_nut_z。）"""
+    i0, o0 = P.IDLER_INNER_BEARING_Z0, P.IDLER_OUTER_BEARING_Z0
+    return (i0, i0 + P.BEARING_W), (o0, o0 + P.BEARING_W)
+
+
 def idler_bearing_z() -> tuple[float, float]:
-    """導輪裡兩顆軸承的 z 範圍（區域座標，z = 0 是內側面）。"""
-    z1 = wheel_width() - P.NUT_POCKET_DEPTH
-    return z1 - P.BEARING_N * P.BEARING_W, z1
+    """兩顆軸承合起來的 z 範圍（內側那顆的內面到外側那顆的外面）。"""
+    (i0, _), (_, o1) = idler_bearings_z()
+    return i0, o1
+
+
+def idler_nut_z() -> tuple[float, float]:
+    """螺帽在導輪裡的 z 範圍：坐在外側軸承內圈上。"""
+    # 夾緊時外側軸承的內圈被中間管頂住，比它的外圈碰到肩的位置再往外 IDLER_MID_PLAY
+    o1 = idler_bearings_z()[0][1] + mid_spacer_length() + P.BEARING_W
+    return o1, o1 + P.NUT_H
+
+
+def idler_bolt_protrusion() -> float:
+    """M4 螺栓尾端露出螺帽多少（頭在導輪板內側面）。"""
+    tail = P.IDLER_PLATE_Y0 + P.IDLER_BOLT_L
+    return tail - (P.WHEEL_Y0 + idler_nut_z()[1])
 
 
 def build_idler() -> Manifold:
-    """導輪：和驅動鏈輪同齒形；z = 0 是靠車身那面。內側 Ø9.5 讓間隔管穿過，接著兩顆 624ZZ，外側是螺帽沉孔。"""
+    """導輪：和驅動鏈輪同齒形；z = 0 是靠車身那面。2026-12-17 修正：兩顆 624ZZ 分開，
+    內側那顆從靠車身那面壓進 Ø13.1 的孔（z 2～7）、外側那顆從外側面壓進 Ø13.1 的孔（z 22～27），
+    中間一長段 Ø10.5 的肩兩端各擋一顆的外圈。螺帽在外側那段 Ø13.1 孔裡（坐在外側軸承內圈上）。"""
     w = wheel_width()
-    b0, b1 = idler_bearing_z()
+    (i0, i1), (o0, o1) = idler_bearings_z()
     m = _wheel_body(0.0)
+    bore = (P.BEARING_D + P.BEARING_FIT) / 2
     cuts = [
-        cyl("z", (0, 0, 0), P.BEARING_SHOULDER_D / 2, -1, b0 + 0.01, SEG),
-        cyl("z", (0, 0, 0), (P.BEARING_D + P.BEARING_FIT) / 2, b0, b1, SEG),
-        cyl("z", (0, 0, 0), P.NUT_POCKET_D / 2, b1 - 0.01, w + 1, SEG),
+        cyl("z", (0, 0, 0), bore, -1, i1, SEG),  # 內側：從靠車身那面一路 Ø13.1 到肩
+        cyl("z", (0, 0, 0), P.IDLER_SHOULDER_D / 2, i1 - 0.01, o0 + 0.01, SEG),  # 肩（讓中間管過）
+        cyl("z", (0, 0, 0), bore, o0, w + 1, SEG),  # 外側：從肩一路 Ø13.1 到外側面（軸承、螺帽、套筒）
+        # 兩面孔口各倒 0.5 mm 的 45° 角：壓軸承時好對準；靠車身那面貼床，也抵掉第一層往外擠（象腳）把孔口縮小
+        Manifold.cylinder(P.IDLER_BORE_CHAMFER + 0.01, bore + P.IDLER_BORE_CHAMFER, bore - 0.01, SEG).translate([0, 0, -0.01]),
+        Manifold.cylinder(P.IDLER_BORE_CHAMFER + 0.01, bore - 0.01, bore + P.IDLER_BORE_CHAMFER, SEG).translate([0, 0, w - P.IDLER_BORE_CHAMFER]),
     ]
     # 減重：齒圈和軸承座之間挖 6 個孔
     for k in range(6):
@@ -156,13 +182,41 @@ def build_idler() -> Manifold:
 
 
 def spacer_length() -> float:
-    """導輪板外側面到內側軸承內圈的距離。"""
-    return P.WHEEL_Y0 + idler_bearing_z()[0] - P.IDLER_PLATE_Y1
+    """間隔管：導輪板外側面到內側軸承內圈的距離。"""
+    return P.WHEEL_Y0 + idler_bearings_z()[0][0] - P.IDLER_PLATE_Y1
+
+
+def mid_spacer_length() -> float:
+    """兩顆軸承內圈之間的中間管：比肩長 IDLER_MID_PLAY。"""
+    (_, i1), (o0, _) = idler_bearings_z()
+    return o0 - i1 + P.IDLER_MID_PLAY
+
+
+def _ring_boss(z0: float, z1: float) -> Manifold:
+    return cyl("z", (0, 0, 0), P.RING_BOSS_D / 2, z0, z1, 48)
 
 
 def build_spacer() -> Manifold:
-    L = spacer_length()
-    return cyl("z", (0, 0, 0), P.SPACER_OD / 2, 0, L, 48) - cyl("z", (0, 0, 0), P.SPACER_ID / 2, -1, L + 1, 32)
+    """間隔管（帽形）：z = 0 貼導輪板、Ø11.5 的粗段，頂內側軸承那端縮成 Ø5.8 的凸台（只碰內圈）。粗段朝下印。"""
+    L, b = spacer_length(), P.RING_BOSS_L
+    m = cyl("z", (0, 0, 0), P.SPACER_BODY_D / 2, 0, L - b, 96) + _ring_boss(L - b - 0.01, L)
+    return m - cyl("z", (0, 0, 0), P.SPACER_ID / 2, -1, L + 1, 32)
+
+
+def mid_spacer_cone() -> float:
+    """中間管兩端 45° 斜面的軸向長度（從凸台外徑到中段外徑）。"""
+    return (P.MID_BODY_D - P.RING_BOSS_D) / 2
+
+
+def build_mid_spacer() -> Manifold:
+    """中間管：兩端 Ø5.8 的凸台只碰內圈，45° 斜面接到 Ø9.5 的中段（站著印、不用支撐）。"""
+    L, b, c = mid_spacer_length(), P.RING_BOSS_L, mid_spacer_cone()
+    rb, rm = P.RING_BOSS_D / 2, P.MID_BODY_D / 2
+    cone_lo = Manifold.cylinder(c, rb, rm, 96).translate([0, 0, b])
+    mid = cyl("z", (0, 0, 0), rm, b + c - 0.01, L - b - c + 0.01, 96)
+    cone_hi = Manifold.cylinder(c, rm, rb, 96).translate([0, 0, L - b - c])
+    m = union_all([_ring_boss(0, b + 0.01), cone_lo, mid, cone_hi, _ring_boss(L - b - 0.01, L)])
+    return m - cyl("z", (0, 0, 0), P.SPACER_ID / 2, -1, L + 1, 32)
 
 
 def _axis_to_y(m: Manifold, x: float, y0: float, z: float) -> Manifold:
@@ -713,7 +767,8 @@ def build_all() -> list[Part]:
             build_idler(),
             "PETG 或 PLA",
             2,
-            "靠車身那面朝下；軸承孔在上半段，不用支撐",
+            "靠車身那面朝下，不用支撐（肩的底面是 1.8 mm 寬的一圈短懸空）。2026-12-17 修正：內側軸承從靠車身那面壓進去、"
+            "外側軸承從外側面壓進去，各壓到碰到中間的肩為止",
             place=_both(lambda m: _axis_to_y(m, P.X_IDLER, P.WHEEL_Y0, P.WHEEL_Z)),
         ),
         Part(
@@ -721,8 +776,16 @@ def build_all() -> list[Part]:
             build_spacer(),
             "PETG 或 PLA",
             2,
-            "直立；套在 M4 螺栓上，頂住內側軸承的內圈",
+            "粗段朝下（Ø11.5 貼床）；套在 M4 螺栓上，粗段貼導輪板，Ø5.8 凸台頂內側軸承的內圈。2026-12-17 改成短而粗的帽形",
             place=_both(lambda m: _axis_to_y(m, P.X_IDLER, P.IDLER_PLATE_Y1, P.WHEEL_Z)),
+        ),
+        Part(
+            "idler_mid_spacer",
+            build_mid_spacer(),
+            "PETG 或 PLA",
+            2,
+            "站著印（兩端一樣），加 brim；套在 M4 螺栓上，夾在兩顆軸承的內圈之間（穿過導輪中間 Ø10.5 的肩），兩端 Ø5.8 凸台只碰內圈。2026-12-17 新增",
+            place=_both(lambda m: _axis_to_y(m, P.X_IDLER, P.WHEEL_Y0 + idler_bearings_z()[0][1], P.WHEEL_Z)),
         ),
         Part("servo_pod_left", pod, "PETG 或 PLA", 1, "底面朝下（和裝在車上同方向）", place=lambda m: [m]),
         Part("servo_pod_right", mirror_y(pod), "PETG 或 PLA", 1, "底面朝下（和裝在車上同方向）", place=lambda m: [m]),

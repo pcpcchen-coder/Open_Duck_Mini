@@ -16,6 +16,7 @@ KEYS = [
     "drive_sprocket",
     "idler_sprocket",
     "idler_spacer",
+    "idler_mid_spacer",
     "servo_pod_left",
     "servo_pod_right",
     "servo_cap",
@@ -83,6 +84,7 @@ OVERHANG_BUDGET_MM2 = {
     "drive_sprocket": 1100.0,
     "idler_sprocket": 420.0,
     "idler_spacer": 1.0,
+    "idler_mid_spacer": 1.0,
     # 舵機座：沿革：2026-12-16 中間試做的擋唇兩版，平頂的溝（2 mm 懸空）量到 65.4、45° 溝頂量到 29.4。
     # 現行（同一天採用的斜插版）是出軸那面擋板開溝：溝頂靠溝底那 1.5 mm 是平的懸空
     # （1.5 × 48.8 ≈ 73.2，短懸空、不用支撐；溝口那段是 45° 導角），量到 102.7。同一天「把那面牆加厚」後，

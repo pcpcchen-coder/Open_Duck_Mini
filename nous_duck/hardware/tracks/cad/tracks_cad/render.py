@@ -6,7 +6,7 @@
 `legless_frame.png` 是正投影的俯視＋側視，只畫底盤、拆腿版支撐座、舵機座，看支撐座怎麼接在 H 形底板上。
 `legless_frame_before.png` 是 2026-12-12 加寬 H 梁之前用同一個函式畫的，留著對照，這個程式不會重畫它。
 注意：全部重畫約 4 分鐘、尖峰記憶體約 5.4～5.6 GB（2026-12-12、12-13 在 Mac 上量的），只要某一張可以單獨呼叫它的函式
-（例如 `draw_frame`、`draw_saddle_bottom`、`draw_front_deck`、`draw_servo_face_groove`，幾秒到十幾秒）。
+（例如 `draw_frame`、`draw_saddle_bottom`、`draw_front_deck`、`draw_servo_face_groove`、`draw_idler_section`，幾秒到十幾秒）。
 `legless_servo_cap_before.png` 是 #227（舵機蓋外側加螺絲）用當時的 `draw_servo_cap` 畫的；`legless_servo_lid_lips_before.png`、
 `legless_servo_lip_section_before.png` 是 2026-12-16 中間試做的擋唇兩版（端牆擋唇，`c23a3a0`，沿革）用當時的 `draw_servo_lid`、
 `draw_servo_lip_section` 畫的。2026-12-16 採用出軸那面開溝、蓋子斜插（`draw_servo_face_groove`），舊圖是沿革、留著對照，
@@ -34,6 +34,7 @@ COLORS = {
     "drive_sprocket": "#e07b28",
     "idler_sprocket": "#e0a628",
     "idler_spacer": "#e0a628",
+    "idler_mid_spacer": "#e0a628",
     "servo_pod_left": "#2f7fc1",
     "servo_pod_right": "#2f7fc1",
     "servo_cap": "#5fa3dc",
@@ -603,6 +604,135 @@ def draw_servo_face_groove(path: Path) -> None:
     plt.close(fig)
 
 
+def _idler_variant(bore_cuts):
+    from .geom import subtract_all
+
+    from . import parts as PT
+
+    return subtract_all(PT._wheel_body(0.0), bore_cuts)
+
+
+def _old_idlers():
+    """對照用的兩個舊版導輪（只為了畫圖）：
+    v2 989b9d4 以前（設計錯誤）：Ø9.5（z 0～19）→ Ø13.1 軸承座（19～29）→ Ø10.5 螺帽沉孔（29～35）；
+    d93547e（第一版修正）：Ø13.1（0～19.5）→ 肩 Ø9.5（19.5～22）→ Ø13.1（22～35）。"""
+    from .geom import cyl
+
+    v2 = _idler_variant([cyl("z", (0, 0, 0), 4.75, -1, 19.01, 96), cyl("z", (0, 0, 0), 6.55, 19, 29, 96), cyl("z", (0, 0, 0), 5.25, 28.99, 36, 96)])
+    d1 = _idler_variant([cyl("z", (0, 0, 0), 6.55, -1, 19.5, 96), cyl("z", (0, 0, 0), 4.75, 19.49, 22.01, 96), cyl("z", (0, 0, 0), 6.55, 22, 36, 96)])
+    return v2, d1
+
+
+def draw_idler_section(path: Path) -> None:
+    """導輪剖面（2026-12-17）：在導輪軸心 x 切開、從後面看左邊導輪（y 往外、z 往上）。三格：
+    v2 989b9d4 以前（軸承放不進去）、d93547e（第一版修正）、現在（第二版：內側軸承移到靠車身那面、管子加粗）。
+    現在那格標出每顆軸承從哪一面壓進去、兩顆各分多少力。只畫導輪一帶，不載入鴨子，幾秒。"""
+    from matplotlib.patches import FancyArrowPatch, Rectangle
+
+    from . import idler_loads as LD
+    from . import parts as PT
+
+    plt.rcParams["font.family"] = ["Heiti TC", "Noto Sans CJK TC", "sans-serif"]
+    placed = assembly_solids(kit="legless")
+    xs, zc, y0 = P.X_IDLER, P.WHEEL_Z, P.WHEEL_Y0
+    (i0, i1), (o0, o1) = PT.idler_bearings_z()
+    n0, n1 = PT.idler_nut_z()
+    bolt_tail = P.IDLER_PLATE_Y0 + P.IDLER_BOLT_L
+    belt_y = y0 + LD.BELT_CENTER_Z
+    v2, d1 = _old_idlers()
+    fig, axes = plt.subplots(1, 3, figsize=(21, 8.4))
+
+    def rect(ax, ya, yb, r0, r1, color, alpha=1.0, edge="k"):
+        for sgn in (1, -1):
+            lo, hi = sorted((zc + sgn * r0, zc + sgn * r1))
+            ax.add_patch(Rectangle((ya, lo), yb - ya, hi - lo, facecolor=color, alpha=alpha, edgecolor=edge, lw=0.8))
+
+    def bearing(ax, ya, label):
+        yb = ya + P.BEARING_W
+        rect(ax, ya, yb, 5.7, P.BEARING_D / 2, "#9aa5b1")  # 外圈
+        rect(ax, ya, yb, 2.0, 3.0, "#9aa5b1")  # 內圈
+        rect(ax, ya + 0.3, yb - 0.3, 3.0, 5.7, "#d5dbe1", edge="#9aa5b1")  # 鋼珠、防塵蓋
+        ax.text((ya + yb) / 2, zc + P.BEARING_D / 2 + 0.6, label, ha="center", va="bottom", fontsize=9)
+
+    def nut(ax, ya):
+        rect(ax, ya, ya + P.NUT_H, 2.0, 4.04, "#6d6d6d")
+
+    def tube(ax, ya, yb, color="#e0a628"):
+        rect(ax, ya, yb, 2.2, 3.0, color, edge="#7a5a10")
+
+    def share(ax, c1, c2):
+        f1, f2 = LD.bearing_shares(c1 - y0, c2 - y0)
+        for c, f in ((c1, f1), (c2, f2)):
+            ax.add_patch(FancyArrowPatch((c, zc - 14 + (4 if f < 0 else 0)), (c, zc - 14 + (0 if f < 0 else 4)), arrowstyle="-|>", color="#d62728", lw=1.8, mutation_scale=14))
+            ax.text(c, zc - 15.2, f"{f:+.2f}F", ha="center", va="top", fontsize=9, color="#d62728")
+        ax.axvline(belt_y, color="#d62728", lw=0.8, ls=":")
+        ax.text(belt_y, zc - 24, "履帶中心", ha="center", fontsize=8, color="#d62728")
+
+    def frame(ax, idler, title):
+        for key, color in (("chassis", COLORS["chassis"]), ("track_belt", COLORS["track_belt"])):
+            for m in placed[key]:
+                cs = _slice_x(m, xs)
+                if cs is not None:
+                    _fill(ax, cs, color, 0.35 if key == "chassis" else 0.6)
+        _fill(ax, _slice_x(idler, xs), COLORS["idler_sprocket"], 0.85, edge="#7a5a10")
+        rect(ax, P.IDLER_PLATE_Y0 - P.IDLER_BOLT_HEAD_H, P.IDLER_PLATE_Y0, 0, 3.5, "#555555")
+        rect(ax, P.IDLER_PLATE_Y0, bolt_tail, 0, 2.0, "#888888", alpha=0.9)
+        ax.set_xlim(P.IDLER_PLATE_Y0 - 6, y0 + PT.wheel_width() + 8)
+        ax.set_ylim(zc - 26, zc + 25)
+        ax.set_aspect("equal")
+        ax.grid(alpha=0.3)
+        ax.set_xlabel("y（mm，往外）")
+        ax.set_ylabel("z（mm，離地）")
+        ax.text(P.IDLER_PLATE_Y0 + 1, zc - 25.5, "導輪板", fontsize=9, color="#2b6e40")
+        ax.set_title(title, fontsize=10.5)
+
+    # 左：989b9d4 以前的舊版
+    ax = axes[0]
+    frame(ax, PT._axis_to_y(v2, xs, y0, zc), "v2 989b9d4 以前（設計錯誤）：兩顆夾在 Ø9.5 和 Ø10.5 中間，放不進去")
+    for k in range(2):
+        bearing(ax, y0 + 19 + 5 * k, f"624ZZ #{k + 1}")
+    tube(ax, P.IDLER_PLATE_Y1, y0 + 19)
+    nut(ax, y0 + 29)
+    for yy, txt in ((y0 + 9, "開口 Ø9.5"), (y0 + 32, "開口 Ø10.5")):
+        ax.annotate(txt + " ＜ 13：放不進去", (yy, zc + 5.2), (yy - 8, zc + 16), fontsize=9.5, color="#d62728", arrowprops=dict(arrowstyle="->", color="#d62728"))
+    share(ax, y0 + 21.5, y0 + 26.5)
+    ax.text(P.IDLER_PLATE_Y0 - 5, zc + 22.5, "間隔管 Ø6 × 21.7；露出螺帽 0.3 mm；兩顆互相較勁", fontsize=9)
+
+    # 中：d93547e
+    ax = axes[1]
+    frame(ax, PT._axis_to_y(d1, xs, y0, zc), "d93547e（第一版修正，沿革）：分開、肩 Ø9.5 厚 2.5")
+    bearing(ax, y0 + 14.5, "內側")
+    bearing(ax, y0 + 22.1, "外側")
+    tube(ax, P.IDLER_PLATE_Y1, y0 + 14.5)
+    tube(ax, y0 + 19.5, y0 + 22.1, "#f4c542")
+    nut(ax, y0 + 27.1)
+    share(ax, y0 + 17.0, y0 + 24.6)
+    ax.text(P.IDLER_PLATE_Y0 - 5, zc + 22.5, "間隔管 Ø6 × 17.2（細長）＋中間管 Ø6 × 2.6；兩顆都偏外側", fontsize=9)
+
+    # 右：現在
+    ax = axes[2]
+    frame(ax, placed["idler_sprocket"][0], "現行版（第二版，2026-12-17 採用）：內側軸承移到靠車身那面，管子短而粗")
+    for key in ("idler_spacer", "idler_mid_spacer"):
+        _fill(ax, _slice_x(placed[key][0], xs), "#f4c542" if key == "idler_mid_spacer" else "#e0a628", 1.0, edge="#7a5a10")
+    bearing(ax, y0 + i0, "內側 624ZZ")
+    ob = y0 + i1 + PT.mid_spacer_length()
+    bearing(ax, ob, "外側 624ZZ")
+    nut(ax, y0 + n0)
+    share(ax, y0 + (i0 + i1) / 2, ob + P.BEARING_W / 2)
+    arrow = dict(arrowstyle="-|>", color="#1f5fbf", lw=2.2, mutation_scale=18)
+    ax.add_patch(FancyArrowPatch((P.IDLER_PLATE_Y0 - 5, zc + 9), (y0 + i0 + 2.5, zc + 9), **arrow))
+    ax.text(P.IDLER_PLATE_Y0 - 5, zc + 10, "① 內側那顆：從靠車身那面\n壓進 Ø13.1、壓到肩", fontsize=9, color="#1f5fbf", va="bottom")
+    ax.add_patch(FancyArrowPatch((y0 + PT.wheel_width() + 7, zc + 9), (ob + 2.5, zc + 9), **arrow))
+    ax.text(y0 + PT.wheel_width() + 7, zc + 10, "③ 外側那顆：從外側面壓進去，\n壓到碰到中間管就停", fontsize=9, color="#1f5fbf", va="bottom", ha="right")
+    ax.annotate("② 中間管從外側面放進去\n（Ø9.5，肩的孔 Ø10.5）", (y0 + 14.5, zc + 4.75), (y0 + 3, zc + 18), fontsize=9, arrowprops=dict(arrowstyle="->"))
+    ax.annotate(f"間隔管：Ø{P.SPACER_BODY_D:g} 貼導輪板、\nØ{P.RING_BOSS_D:g} 凸台頂內圈，長 {PT.spacer_length():.1f}", (P.IDLER_PLATE_Y1 + 1.5, zc - 5.5), (P.IDLER_PLATE_Y0 - 5, zc - 10), fontsize=8.5, arrowprops=dict(arrowstyle="->"))
+    ax.text(P.IDLER_PLATE_Y0 - 5, zc + 22.5, f"夾緊：導輪板 → 間隔管 → 內圈 → 中間管 {PT.mid_spacer_length():.1f} → 內圈 → 螺帽；露出螺帽 {PT.idler_bolt_protrusion():.1f} mm", fontsize=9)
+    fig.suptitle("導輪的 624ZZ 怎麼放、兩顆各分多少力（在導輪軸心 x 切開、從後面看左邊；紅色是履帶拉力 F 分到兩顆軸承的比例，手算；軸承、螺栓、螺帽是示意，沒有實物試配）", fontsize=11.5)
+    fig.tight_layout()
+    fig.savefig(path, dpi=80)
+    plt.close(fig)
+
+
 def main() -> None:
     IMG_DIR.mkdir(parents=True, exist_ok=True)
     draw(IMG_DIR / "cart_with_duck.png", True, ((15, -60), (5, -90)), ((-170, -160, 0), (110, 160, 420)))
@@ -617,6 +747,7 @@ def main() -> None:
     draw_saddle_bottom(IMG_DIR / "legless_saddle_bottom.png")
     draw_front_deck(IMG_DIR / "legless_front_deck.png")
     draw_servo_face_groove(IMG_DIR / "legless_servo_face_groove.png")
+    draw_idler_section(IMG_DIR / "legless_idler_section.png")
     print("\n".join(str(p) for p in sorted(IMG_DIR.glob("*.png"))))
 
 

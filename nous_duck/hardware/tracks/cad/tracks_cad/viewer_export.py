@@ -32,6 +32,7 @@ COLORS = {
     "drive_sprocket": "#e07b28",
     "idler_sprocket": "#e0a628",
     "idler_spacer": "#e0a628",
+    "idler_mid_spacer": "#e0a628",
     "servo_pod_left": "#2f7fc1",
     "servo_pod_right": "#2f7fc1",
     "servo_cap": "#5fa3dc",
@@ -44,7 +45,8 @@ COLORS = {
 ZH = {
     "drive_sprocket": "驅動鏈輪",
     "idler_sprocket": "導輪",
-    "idler_spacer": "導輪墊片",
+    "idler_spacer": "導輪間隔管（靠車身）",
+    "idler_mid_spacer": "導輪中間管（兩顆軸承之間）",
     "servo_pod_left": "左舵機座",
     "servo_pod_right": "右舵機座",
     "servo_cap": "舵機蓋",
