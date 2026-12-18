@@ -62,13 +62,19 @@ def test_set_layout():
     assert x1 - x0 < 30 and y1 - y0 < 60
 
 
-def test_chassis_not_changed():
-    """底盤已經印了：chassis.stl 跟 v2（#230 合併後）一樣，長槽填塊不碰它。"""
-    import subprocess
+#: 使用者已經印好的底盤：v2 commit 28733c2（#230 合併後）的 stl/chassis.stl，大小和 SHA-256。
+#: 比對檔案內容、不靠 git，CI 的淺層 checkout 也能跑。真的要改底盤時這兩個常數也要改，改之前先確認使用者要不要重印。
+PRINTED_CHASSIS_BYTES = 143284
+PRINTED_CHASSIS_SHA256 = "de9aa757d3e5a5c20656d7d1b9afa71057997a5b8be58dae0fa891d0bce8f6cf"
 
-    root = Path(__file__).resolve().parents[5]
-    diff = subprocess.run(["git", "diff", "--quiet", "28733c2", "--", str(STL / "chassis.stl")], cwd=root)
-    assert diff.returncode == 0
+
+def test_chassis_not_changed():
+    """底盤已經印了（使用者 2026-12-17：「已經印了」，整合線轉述）：chassis.stl 要和印好的那版（28733c2）位元相同，長槽填塊不碰它。"""
+    import hashlib
+
+    data = (STL / "chassis.stl").read_bytes()
+    assert len(data) == PRINTED_CHASSIS_BYTES
+    assert hashlib.sha256(data).hexdigest() == PRINTED_CHASSIS_SHA256
 
 
 def test_filler_hand_calcs():
