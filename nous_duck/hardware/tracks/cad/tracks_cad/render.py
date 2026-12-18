@@ -734,7 +734,7 @@ def draw_idler_section(path: Path) -> None:
 
 
 def draw_slot_fillers(path: Path) -> None:
-    """導輪長槽填塊（2026-12-17 第二輪試做，底盤不改）：只切導輪板那一小段，輕，可以單獨呼叫（約幾秒）。
+    """導輪長槽填塊（2026-12-18 採用，底盤不改）：只切導輪板那一小段，輕，可以單獨呼叫（約幾秒）。
 
     左：在 y 93（導輪板中間）切開，從左邊看：長槽、M4（x 76）、前後兩塊填塊、履帶拉力怎麼走。
     右：一組 x 73～79 的填塊，列印方向（從上面看）。
@@ -777,7 +777,7 @@ def draw_slot_fillers(path: Path) -> None:
     ax2.set_aspect("equal")
     ax2.grid(True, lw=0.3)
     ax2.set_title(f"一組（x {P.FILLER_POSITIONS[0]:g}～{P.FILLER_POSITIONS[-1]:g}），站著印、高 {P.IDLER_PLATE_T:g}，從上面看", fontsize=11)
-    fig.suptitle("導輪長槽填塊（2026-12-17 第二輪試做，底盤不改）：把 M4 前後的長槽填滿", fontsize=12)
+    fig.suptitle("導輪長槽填塊（2026-12-18 採用，底盤不改）：把 M4 前後的長槽填滿", fontsize=12)
     fig.tight_layout()
     fig.savefig(path, dpi=85)
     plt.close(fig)

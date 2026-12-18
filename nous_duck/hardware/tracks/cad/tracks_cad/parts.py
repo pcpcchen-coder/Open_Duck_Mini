@@ -220,7 +220,7 @@ def build_mid_spacer() -> Manifold:
 
 
 def slot_filler_pair(x_bolt: float) -> tuple[Manifold, Manifold]:
-    """長槽填塊（左邊，車座標；2026-12-17 第二輪試做）：M4 在 x_bolt 時，後面、前面各一塊，把長槽填滿。
+    """長槽填塊（左邊，車座標；2026-12-17 設計、2026-12-18 採用）：M4 在 x_bolt 時，後面、前面各一塊，把長槽填滿。
     深度和導輪板一樣（y 89～97，兩面齊平），寬 4.2；靠螺栓那端凹 R 2.1，靠長槽端那端凸 R 2.1。
     中線上的厚度：後面那塊 x_bolt − 72、前面那塊 80 − x_bolt（x 73、79 兩個位置只有 1 mm）。"""
     r, z = P.FILLER_R, P.WHEEL_Z
@@ -834,7 +834,7 @@ def build_all() -> list[Part]:
             _filler_to_print(slot_filler_pair(P.X_IDLER)[0]),
             "PETG 或 PLA",
             4,
-            "站著印（深 8 朝上），零件很小，加 brim。2026-12-17 第二輪試做（底盤不改）：M4 在 x 76（中間）時用的長槽填塊，"
+            "站著印（深 8 朝上），零件很小，加 brim。導輪長槽填塊（2026-12-18 採用，底盤不改）：M4 在 x 76（中間）時用的，"
             "前後兩塊一樣、每邊 2 塊；其他位置看 idler_slot_fillers_set.stl（x 73～79 各一對）",
             place=lambda m: [_filler_place(m, P.X_IDLER, front, s) for s in (1, -1) for front in (False, True)],
         ),

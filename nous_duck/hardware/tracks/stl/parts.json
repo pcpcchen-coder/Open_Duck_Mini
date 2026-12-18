@@ -84,7 +84,7 @@
       ],
       "solid_volume_cm3": 0.1,
       "estimated_g_each": 0.0,
-      "orientation": "站著印（深 8 朝上），零件很小，加 brim。2026-12-17 第二輪試做（底盤不改）：M4 在 x 76（中間）時用的長槽填塊，前後兩塊一樣、每邊 2 塊；其他位置看 idler_slot_fillers_set.stl（x 73～79 各一對）",
+      "orientation": "站著印（深 8 朝上），零件很小，加 brim。導輪長槽填塊（2026-12-18 採用，底盤不改）：M4 在 x 76（中間）時用的，前後兩塊一樣、每邊 2 塊；其他位置看 idler_slot_fillers_set.stl（x 73～79 各一對）",
       "kit": "共用"
     },
     {

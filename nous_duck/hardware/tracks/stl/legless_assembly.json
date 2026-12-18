@@ -213,7 +213,7 @@
   },
   {
    "key": "idler_slot_filler",
-   "zh": "導輪長槽填塊（試做）",
+   "zh": "導輪長槽填塊",
    "stl": "idler_slot_filler.stl",
    "color": "#c0392b",
    "matrices": [

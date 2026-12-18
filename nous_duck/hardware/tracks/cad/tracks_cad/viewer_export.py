@@ -48,7 +48,7 @@ ZH = {
     "idler_sprocket": "導輪",
     "idler_spacer": "導輪間隔管（靠車身）",
     "idler_mid_spacer": "導輪中間管（兩顆軸承之間）",
-    "idler_slot_filler": "導輪長槽填塊（試做）",
+    "idler_slot_filler": "導輪長槽填塊",
     "servo_pod_left": "左舵機座",
     "servo_pod_right": "右舵機座",
     "servo_cap": "舵機蓋",
