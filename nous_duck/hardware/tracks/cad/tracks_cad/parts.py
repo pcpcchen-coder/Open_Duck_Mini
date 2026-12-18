@@ -219,6 +219,48 @@ def build_mid_spacer() -> Manifold:
     return m - cyl("z", (0, 0, 0), P.SPACER_ID / 2, -1, L + 1, 32)
 
 
+def slot_filler_pair(x_bolt: float) -> tuple[Manifold, Manifold]:
+    """長槽填塊（左邊，車座標；2026-12-17 設計、2026-12-18 採用）：M4 在 x_bolt 時，後面、前面各一塊，把長槽填滿。
+    深度和導輪板一樣（y 89～97，兩面齊平），寬 4.2；靠螺栓那端凹 R 2.1，靠長槽端那端凸 R 2.1。
+    中線上的厚度：後面那塊 x_bolt − 72、前面那塊 80 − x_bolt（x 73、79 兩個位置只有 1 mm）。"""
+    r, z = P.FILLER_R, P.WHEEL_Z
+    x0, x1 = P.X_IDLER - P.IDLER_ADJUST, P.X_IDLER + P.IDLER_ADJUST
+    y0, y1 = P.IDLER_PLATE_Y0, P.IDLER_PLATE_Y1
+
+    def stadium(a: float, b: float) -> Manifold:
+        return Manifold.batch_hull([cyl("y", (a, 0, z), r, y0, y1, 48), cyl("y", (b, 0, z), r, y0, y1, 48)])
+
+    # 靠螺栓那端：凹 R 2.1 包住 M4，上下兩個尖角削到厚度約 0.6 再停（|x − x_bolt| < 1.5 不要），免得印出細毛邊
+    hole = cyl("y", (x_bolt, 0, z), r, y0 - 1, y1 + 1, 48) + box(x_bolt - 1.5, x_bolt + 1.5, y0 - 1, y1 + 1, z - r - 1, z + r + 1)
+    return stadium(x0, x_bolt) - hole, stadium(x_bolt, x1) - hole
+
+
+def _filler_to_print(m: Manifold) -> Manifold:
+    """填塊從車座標轉成列印方向：深度（y）朝上，平放的面是導輪板外側面那面。"""
+    m = m.rotate([-90, 0, 0])  # (x, y, z) → (x, z, −y)
+    x0, y0, z0, _, _, _ = m.bounding_box()
+    return m.translate([-x0, -y0, -z0])
+
+
+def _filler_place(m: Manifold, x_bolt: float, front: bool, side: int) -> Manifold:
+    """x 76 那塊（列印方向）擺回車上：後面那塊把 _filler_to_print 反過來；前面那塊再繞 M4 軸轉 180°（形狀一樣）。"""
+    x0, _, z0, _, _, _ = slot_filler_pair(x_bolt)[0].bounding_box()
+    placed = m.translate([x0, z0, -P.IDLER_PLATE_Y1]).rotate([90, 0, 0])  # (x, z, −y) → (x, y, z)
+    if front:
+        placed = rotate_about(placed, "y", 180.0, (x_bolt, 0, P.WHEEL_Z))
+    return placed if side > 0 else mirror_y(placed)
+
+
+def build_slot_filler_set() -> Manifold:
+    """一組長槽填塊：FILLER_POSITIONS 每個位置一排（左：後面那塊，右：前面那塊）。左右導輪共用（填塊沿 y 擠出，鏡像一樣）。"""
+    pieces = []
+    for i, xb in enumerate(P.FILLER_POSITIONS):
+        rear, front = slot_filler_pair(xb)
+        pieces.append(_filler_to_print(rear).translate([0, i * P.FILLER_PITCH, 0]))
+        pieces.append(_filler_to_print(front).translate([12.0, i * P.FILLER_PITCH, 0]))
+    return union_all(pieces)
+
+
 def _axis_to_y(m: Manifold, x: float, y0: float, z: float) -> Manifold:
     """區域 +z 軸 → 車座標 +y，區域原點 → (x, y0, z)。"""
     return m.rotate([-90, 0, 0]).translate([x, y0, z])
@@ -786,6 +828,15 @@ def build_all() -> list[Part]:
             2,
             "站著印（兩端一樣），加 brim；套在 M4 螺栓上，夾在兩顆軸承的內圈之間（穿過導輪中間 Ø10.5 的肩），兩端 Ø5.8 凸台只碰內圈。2026-12-17 新增",
             place=_both(lambda m: _axis_to_y(m, P.X_IDLER, P.WHEEL_Y0 + idler_bearings_z()[0][1], P.WHEEL_Z)),
+        ),
+        Part(
+            "idler_slot_filler",
+            _filler_to_print(slot_filler_pair(P.X_IDLER)[0]),
+            "PETG 或 PLA",
+            4,
+            "站著印（深 8 朝上），零件很小，加 brim。導輪長槽填塊（2026-12-18 採用，底盤不改）：M4 在 x 76（中間）時用的，"
+            "前後兩塊一樣、每邊 2 塊；其他位置看 idler_slot_fillers_set.stl（x 73～79 各一對）",
+            place=lambda m: [_filler_place(m, P.X_IDLER, front, s) for s in (1, -1) for front in (False, True)],
         ),
         Part("servo_pod_left", pod, "PETG 或 PLA", 1, "底面朝下（和裝在車上同方向）", place=lambda m: [m]),
         Part("servo_pod_right", mirror_y(pod), "PETG 或 PLA", 1, "底面朝下（和裝在車上同方向）", place=lambda m: [m]),

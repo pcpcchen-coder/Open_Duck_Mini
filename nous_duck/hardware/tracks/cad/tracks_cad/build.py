@@ -298,6 +298,12 @@ def write_outputs(result: BuildResult, out_dir: Path = OUT_DIR) -> list[Path]:
         path = out_dir / f"{p.key}.stl"
         to_trimesh(p.printable()).export(path)
         written.append(path)
+    # 長槽填塊（2026-12-18 採用）其他張緊位置的一整組：x 73～79 各一對，不是組裝零件，另外輸出
+    from .parts import build_slot_filler_set  # noqa: PLC0415
+
+    path = out_dir / "idler_slot_fillers_set.stl"
+    to_trimesh(build_slot_filler_set()).export(path)
+    written.append(path)
     js = out_dir / "parts.json"
     js.write_text(json.dumps(result.summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     written.append(js)

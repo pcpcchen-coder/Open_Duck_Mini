@@ -733,6 +733,56 @@ def draw_idler_section(path: Path) -> None:
     plt.close(fig)
 
 
+def draw_slot_fillers(path: Path) -> None:
+    """導輪長槽填塊（2026-12-18 採用，底盤不改）：只切導輪板那一小段，輕，可以單獨呼叫（約幾秒）。
+
+    左：在 y 93（導輪板中間）切開，從左邊看：長槽、M4（x 76）、前後兩塊填塊、履帶拉力怎麼走。
+    右：一組 x 73～79 的填塊，列印方向（從上面看）。
+    """
+    from . import parts as PT
+    from .geom import box
+
+    plt.rcParams["font.family"] = ["Heiti TC", "Noto Sans CJK TC", "sans-serif"]
+    yc = (P.IDLER_PLATE_Y0 + P.IDLER_PLATE_Y1) / 2
+    fig, (ax, ax2) = plt.subplots(1, 2, figsize=(15, 5.6), gridspec_kw={"width_ratios": [1.6, 1]})
+    plate = PT.build_chassis() ^ box(55, 95, P.IDLER_PLATE_Y0 - 1, P.IDLER_PLATE_Y1 + 1, 10, 45)
+    _fill(ax, _slice_y(plate, yc), COLORS["chassis"], 0.85, edge="#1e5631")
+    rear, front = PT.slot_filler_pair(P.X_IDLER)
+    for m in (rear, front):
+        _fill(ax, _slice_y(m, yc), "#c0392b", 0.9, edge="#7b241c")
+    ax.add_patch(plt.Circle((P.X_IDLER, P.WHEEL_Z), 1.975, fc="#d0d0d0", ec="#333333"))
+    ax.add_patch(plt.Circle((P.X_IDLER, P.WHEEL_Z), 3.5, fill=False, ec="#555555", ls="--"))
+    x0 = P.X_IDLER - P.IDLER_ADJUST - P.M4_CLEAR / 2
+    ax.annotate("", (x0 + 0.3, P.WHEEL_Z), (P.X_IDLER - 0.2, P.WHEEL_Z), arrowprops=dict(arrowstyle="->", color="#1a5276", lw=2.2))
+    ax.text(57, P.WHEEL_Z + 10, "履帶往後拉導輪的力：M4 → 後面那塊 → 長槽後端\n（純受壓，不靠夾緊的摩擦）", fontsize=9, color="#1a5276", ha="left")
+    ax.annotate("後面那塊（中線厚 = x − 72）", (71.0, P.WHEEL_Z - 1.5), (57, 13), arrowprops=dict(arrowstyle="->"), fontsize=9)
+    ax.annotate("前面那塊（中線厚 = 80 − x）", (80.5, P.WHEEL_Z - 1.5), (79, 13), arrowprops=dict(arrowstyle="->"), fontsize=9)
+    ax.text(P.X_IDLER, P.WHEEL_Z + 4.4, "虛線：M4 頭 Ø7（在導輪板內側面，示意）", ha="center", fontsize=8, color="#444444")
+    ax.set_xlim(55, 95)
+    ax.set_ylim(10, 45)
+    ax.set_aspect("equal")
+    ax.grid(True, lw=0.3)
+    ax.set_xlabel("x (mm，朝前)")
+    ax.set_ylabel("z (mm，離地)")
+    ax.set_title(f"在 y {yc:g}（導輪板中間）切開，從左邊看；M4 在 x {P.X_IDLER:g}", fontsize=11)
+
+    sset = PT.build_slot_filler_set()
+    _fill(ax2, sset.slice(P.IDLER_PLATE_T / 2), "#c0392b", 0.9, edge="#7b241c")
+    for i, xb in enumerate(P.FILLER_POSITIONS):
+        ax2.text(-1.5, i * P.FILLER_PITCH + P.FILLER_R, f"x {xb:g}", ha="right", va="center", fontsize=9)
+    ax2.text(4, -2.0, "後面那塊", ha="center", fontsize=9)
+    ax2.text(17, -2.0, "前面那塊", ha="center", fontsize=9)
+    ax2.set_xlim(-12, 26)
+    ax2.set_ylim(len(P.FILLER_POSITIONS) * P.FILLER_PITCH, -5)
+    ax2.set_aspect("equal")
+    ax2.grid(True, lw=0.3)
+    ax2.set_title(f"一組（x {P.FILLER_POSITIONS[0]:g}～{P.FILLER_POSITIONS[-1]:g}），站著印、高 {P.IDLER_PLATE_T:g}，從上面看", fontsize=11)
+    fig.suptitle("導輪長槽填塊（2026-12-18 採用，底盤不改）：把 M4 前後的長槽填滿", fontsize=12)
+    fig.tight_layout()
+    fig.savefig(path, dpi=85)
+    plt.close(fig)
+
+
 def main() -> None:
     IMG_DIR.mkdir(parents=True, exist_ok=True)
     draw(IMG_DIR / "cart_with_duck.png", True, ((15, -60), (5, -90)), ((-170, -160, 0), (110, 160, 420)))
@@ -748,6 +798,7 @@ def main() -> None:
     draw_front_deck(IMG_DIR / "legless_front_deck.png")
     draw_servo_face_groove(IMG_DIR / "legless_servo_face_groove.png")
     draw_idler_section(IMG_DIR / "legless_idler_section.png")
+    draw_slot_fillers(IMG_DIR / "legless_idler_slot_fillers.png")
     print("\n".join(str(p) for p in sorted(IMG_DIR.glob("*.png"))))
 
 
