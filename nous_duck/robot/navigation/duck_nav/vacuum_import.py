@@ -3,14 +3,19 @@
 **真實的家的地圖不進 repo。** 這個工具在 Mac（或 Pi）本機把掃地機匯出的房間圖轉成導航用的地圖，
 輸入與輸出都放在 repo 外（建議 Mac 的 `~/NousDuckPrivate/maps/`）。repo 裡只有合成的 fixture（`synthetic: true`）。
 
-輸入一：掃地機的房間圖（來源檔名是 `duck_space.json`；**欄位是照整合線轉述的欄位名寫的，真實檔案還沒核對**）：
+輸入一：掃地機的房間圖（來源檔名是 `duck_space.json`）。2026-12-19 在本機唯讀核對過真實檔案的**欄位名與形狀**（內容沒進 repo），
+兩種寫法都支援：
 
-| 欄位 | 這裡怎麼讀 |
-|---|---|
-| `bbox` | `[x0, y0, x1, y1]`（公釐）。只拿來檢查，地圖範圍由房間算 |
-| `rooms[]` | `id`（來源的代號，不寫進輸出）、`outline`（外框點）、`floor`（可走地板的多邊形）。點是 `[x, y]`、`[x, y, 類型碼]` 或 `{x, y, type}`。類型碼（外牆／共用邊／門）**目前只讀不用**：門的位置以 `doors` 為準 |
-| `doors[]` | 位置（`pos`／`position`／`center`／`xy` 其中之一）、估計開口寬（`width`／`width_mm`／`width_est`／`opening`／`opening_mm` 其中之一，公釐） |
-| `unknown_rects[]` | 沒掃到或不確定的長方形（公釐），預設當**禁區**（`no_go`） |
+| 欄位 | 真實檔案的寫法 | 也接受（合成 fixture 用的寫法） |
+|---|---|---|
+| 房間 | `rooms[]`：`id`（整數）、`outline_mm`、`floor_mm`（`[[x, y], …]`）、`outline_edge_types`（和外框點並排的類型碼字串） | `outline`、`floor`；點是 `[x, y]`、`[x, y, 類型碼]` 或 `{x, y, type}` |
+| 門 | `doors[]`：`center_mm`、`width_mm`（還有 `rooms`、`codes`，**不讀**：`rooms` 不是房間 id） | 位置 `pos`／`position`／`center`／`xy`，寬 `width`／`width_est`／`opening`／`opening_mm` |
+| 沒掃到的區域 | `unknown_rects[]`：`{id, group, mm: [[x, y] × 4], size_m}`，取四個角的外接長方形 | `[x0, y0, x1, y1]` 或 `{x0, y0, x1, y1}` |
+| 其他 | `frame`（`unit`、`origin`、`y_axis`：真實檔案寫 Y 軸「照解碼朝上、和 App 的方向沒核對過」）、`bbox_mm`、`charger_mm`、面積統計 | **不讀** |
+
+- 房間的類型碼目前只讀不用，門的位置以 `doors` 為準。
+- 房間的 `name` 即使有也**不讀**。
+- `unknown_rects` 預設當**禁區**（`no_go`）。
 
 房間的名稱即使來源裡有，也**不會**寫進輸出：輸出的房間 ID 一律來自設定檔的 `room_ids`（代號），沒有對照的用 `room_01`、`room_02`…。
 
@@ -52,8 +57,10 @@ import numpy as np
 
 from .mapfile import FORMAT, FORMAT_VERSION, ID_RE, MapError, parse_map
 
-DOOR_POS_KEYS = ("pos", "position", "center", "xy")
-DOOR_WIDTH_KEYS = ("width", "width_mm", "width_est", "opening", "opening_mm")
+DOOR_POS_KEYS = ("center_mm", "pos", "position", "center", "xy")
+DOOR_WIDTH_KEYS = ("width_mm", "width", "width_est", "opening", "opening_mm")
+FLOOR_KEYS = ("floor_mm", "floor")
+OUTLINE_KEYS = ("outline_mm", "outline")
 
 
 class ImportError_(ValueError):
@@ -119,12 +126,13 @@ def read_source(src: dict, tf: Transform) -> tuple[list[SrcRoom], list[tuple[np.
         raise ImportError_(f"來源沒有 rooms（有的欄位：{sorted(src)}）")
     rooms = []
     for i, r in enumerate(src["rooms"]):
-        sid = str(r.get("id", i))
-        floor_raw = r.get("floor") if r.get("floor") else r.get("outline")
+        sid = str(r.get("id", i))  # 真實檔案是整數；room_ids 的鍵用字串
+        floor_raw = next((r[k] for k in FLOOR_KEYS + OUTLINE_KEYS if r.get(k)), None)
         if not floor_raw:
-            raise ImportError_(f"第 {i + 1} 個房間沒有 floor 也沒有 outline")
-        floor = tf.apply(_points(floor_raw, f"第 {i + 1} 個房間的 floor"))
-        outline = tf.apply(_points(r["outline"], f"第 {i + 1} 個房間的 outline")) if r.get("outline") else None
+            raise ImportError_(f"第 {i + 1} 個房間沒有 floor_mm／floor／outline_mm／outline（有的欄位：{sorted(r)}）")
+        floor = tf.apply(_points(floor_raw, f"第 {i + 1} 個房間的地板"))
+        out_raw = next((r[k] for k in OUTLINE_KEYS if r.get(k)), None)
+        outline = tf.apply(_points(out_raw, f"第 {i + 1} 個房間的外框")) if out_raw else None
         rooms.append(SrcRoom(sid, floor, outline))
     doors = []
     for i, d in enumerate(src.get("doors") or []):
@@ -133,9 +141,12 @@ def read_source(src: dict, tf: Transform) -> tuple[list[SrcRoom], list[tuple[np.
         doors.append((tf.apply(np.array([[float(pos[0]), float(pos[1])]]))[0], tf.apply_len(w)))
     unknown = []
     for i, u in enumerate(src.get("unknown_rects") or []):
-        if isinstance(u, dict):
-            u = [u["x0"], u["y0"], u["x1"], u["y1"]]
-        c = tf.apply(np.array([[u[0], u[1]], [u[2], u[1]], [u[2], u[3]], [u[0], u[3]]], dtype=float))
+        if isinstance(u, dict) and "mm" in u:  # 真實檔案：四個角點
+            c = tf.apply(np.array(u["mm"], dtype=float))
+        else:
+            if isinstance(u, dict):
+                u = [u["x0"], u["y0"], u["x1"], u["y1"]]
+            c = tf.apply(np.array([[u[0], u[1]], [u[2], u[1]], [u[2], u[3]], [u[0], u[3]]], dtype=float))
         unknown.append((float(c[:, 0].min()), float(c[:, 1].min()), float(c[:, 0].max()), float(c[:, 1].max())))
     return rooms, doors, unknown
 
@@ -147,15 +158,17 @@ def describe_source(src: dict) -> dict:
         "top_level_keys": sorted(src),
         "rooms": len(rooms),
         "room_keys": sorted({k for r in rooms for k in r}),
-        "outline_points": [len(r.get("outline") or []) for r in rooms],
-        "floor_points": [len(r.get("floor") or []) for r in rooms],
-        "outline_point_shapes": sorted({(type(p).__name__ if isinstance(p, dict) else f"list[{len(p)}]") for r in rooms for p in (r.get("outline") or [])}),
+        "outline_points": [len(next((r[k] for k in OUTLINE_KEYS if r.get(k)), [])) for r in rooms],
+        "floor_points": [len(next((r[k] for k in FLOOR_KEYS if r.get(k)), [])) for r in rooms],
+        "outline_point_shapes": sorted({(type(p).__name__ if isinstance(p, dict) else f"list[{len(p)}]") for r in rooms for p in next((r[k] for k in OUTLINE_KEYS if r.get(k)), [])}),
         "doors": len(src.get("doors") or []),
         "door_keys": sorted({k for d in (src.get("doors") or []) for k in d}),
         "unknown_rects": len(src.get("unknown_rects") or []),
     }
-    codes = sorted({str(p[2]) if not isinstance(p, dict) else str(p.get("type")) for r in rooms for p in (r.get("outline") or []) if isinstance(p, dict) or len(p) > 2})
-    out["outline_type_codes"] = codes
+    codes = {str(p[2]) if not isinstance(p, dict) else str(p.get("type")) for r in rooms for p in (r.get("outline") or []) if isinstance(p, dict) or len(p) > 2}
+    codes |= {str(c) for r in rooms for c in (r.get("outline_edge_types") or [])}
+    out["outline_type_codes"] = sorted(codes)
+    out["unknown_rect_keys"] = sorted({k for u in (src.get("unknown_rects") or []) if isinstance(u, dict) for k in u})
     return out
 
 
