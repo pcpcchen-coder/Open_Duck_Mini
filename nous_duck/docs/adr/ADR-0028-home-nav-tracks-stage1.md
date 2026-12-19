@@ -72,9 +72,9 @@
 | `SensorFrame` 欄位 | 來源（duckd `drive-status`） | 備註 |
 |---|---|---|
 | `t`、`dt` | 本機 `time.monotonic()` | Pi 上 duckd 和導航共用同一個單調時鐘 |
-| `gyro_z` | 兩次讀到的 `heading.yaw_deg`（累積、不包）之差 ÷ 兩次讀值時間之差；讀值時間 ＝ 收到回覆的時間 − `heading.age_s` | 這就是 ADR-0027 §2.4 E 的「這個 frame 期間的平均轉速」，已套比例係數、扣零偏。`heading.ok` 是 false、`age_s` 超過 0.3 s，或讀不到 `drive-status` 時給 None，`require_gyro` 會讓導航停（ADR-0027 第二層）。不用 `heading.rate_avg`：它是 duckd 一個控制週期（0.05 s）的平均，和導航的 frame 對不齊 |
+| `gyro_z` | 兩次讀到的 `heading.yaw_deg`（累積、不包）之差 ÷ 兩次讀值時間之差；讀值時間 ＝ `heading.t`（2026-12-19 起 duckd 有這個欄位，是陀螺儀實際取樣時間；舊版 duckd 沒有時用「收到回覆的時間 − `heading.age_s`」） | 這就是 ADR-0027 §2.4 E 的「這個 frame 期間的平均轉速」，已套比例係數、扣零偏。`heading.ok` 是 false、`age_s` 超過 0.3 s，或讀不到 `drive-status` 時給 None，`require_gyro` 會讓導航停（ADR-0027 第二層）。不用 `heading.rate_avg`：它是 duckd 一個控制週期（0.05 s）的平均，和導航的 frame 對不齊 |
 | `applied_cmd` | `applied.vx`、`applied.yaw` → `(vx, 0, yaw)` | ADR-0027 §2.4 D 的定義：斜坡、讓路之後真的送出去的車身指令 |
-| `stepping` | `not drive.stopped` | 這是指令端的斜坡值，不是量到的；之後改用驅動舵機的速度回讀（§5 第 4 項） |
+| `stepping` | `not drive.stopped` | 這是指令端的斜坡值，不是量到的。2026-12-19 起 duckd 另外有量到的 `measured.moving`（驅動舵機速度回讀；null＝讀值太舊或讀不到，不能當成沒在動），卡住偵測請改用它（§5 第 4 項；導航端還沒改） |
 | `charging` | None | 第一階段不回充 |
 | `fallen`、`lifted` | False | 履帶車沒有跌倒偵測；被抱起要靠 IMU（之後） |
 | `tags` | 空清單 | 第一階段不靠鏡頭 |
@@ -109,7 +109,9 @@
 **建議規則：人（控制台）優先，導航讓。**
 
 1. **第一階段，不改 duckd**：
-   - 導航每拍比對 `drive-status` 的 `vx_requested`、`last.cmd`，和自己上一拍送出的值。
+   - 導航每拍比對 `drive-status` 的 `vx_requested`（原本要的 vx），和自己上一拍送出的值；duckd 有 `yaw_requested` 欄位時也比轉速（A 線 PR-1 預定加），沒有就只比 vx。有別人的「轉到角度」在跑也算。
+   - **不比 `last.cmd`**：真 duckd 的 `last.cmd` 是 track_core 這一圈的輸出（vx 讓路後、轉速內迴路補過打滑；有效比例 0.61 時轉速約是要求的 1.6 倍），只要在轉就對不上。2026-12-19 J 線發現第一版這樣比，會讓任務開車兩三拍就自己取消；已改掉並加回歸測試。
+   - 限制：沒有 `yaw_requested` 之前，**只偵測得到改變 vx 的操作者**；只改轉速、vx 剛好一樣的搶車（例如純原地轉）偵測不到。正式解法仍是 §5 第 1 項。
    - 連續 2 拍對不上，就當成「有別人在開車」：導航停止送指令（不送 `drive-stop`，以免把人的操作也停掉），任務以 `cancelled` 結束，`data.cause` 填 `console_override`。
    - 這只是偵測，不能防止兩邊同一拍都寫入。
 2. **正式做法（請 A 線加，§5 第 1 項）**：
@@ -210,10 +212,10 @@ C 線不自己改。整合線轉達。
 | # | 誰 | 什麼 | 為什麼 | 急不急 |
 |---|---|---|---|---|
 | 1 | A 線 | 開車指令帶來源與優先序（操作者 > 任務），被搶走時回 `reason: preempted`；`drive-status` 回報擁有者與剩餘時間 | §2.3：現在最後一筆生效，導航和控制台會互搶 | 段 4 實機前要有；在那之前用 §2.3 第 1 點的偵測代替 |
-| 2 | A 線 | `heading` 加讀值時間戳 `t`（duckd 的 `time.monotonic()`） | 現在用「收到回覆的時間 − `age_s`」推算，會多一點誤差 | 可以晚點 |
+| 2 | A 線 | `heading` 加讀值時間戳 `t`（duckd 的 `time.monotonic()`）。**2026-12-19 A 線已加（PR 待合併）** | 現在用「收到回覆的時間 − `age_s`」推算，會多一點誤差 | 可以晚點 |
 | 3 | A 線 | 量 Pi 上 40 個 socket 連線／秒的往返時間；太慢就加長連線，或一次查詢多個指令 | §2.1 選 A 的代價 | 段 4 前量 |
-| 4 | A 線 | `drive-status` 加量到的「有在動」（驅動舵機速度回讀），和 `drive.stopped`（指令端）分開 | `stepping` 現在是指令端的值，卡住偵測要用量到的值 | 可以晚點 |
-| 5 | A 線 | 部署 `duck-nav`：`~/duck/nav/`、systemd 單元、地圖目錄 0700，部署時不清掉地圖 | §2.6、§3 | 段 4 前 |
+| 4 | A 線 | `drive-status` 加量到的「有在動」（驅動舵機速度回讀），和 `drive.stopped`（指令端）分開。**2026-12-19 A 線已加 `measured`（PR 待合併）** | `stepping` 現在是指令端的值，卡住偵測要用量到的值 | 可以晚點 |
+| 5 | A 線 | 部署 `duck-nav`：`~/duck/nav/`、systemd 單元、地圖目錄 0700，部署時不清掉地圖。**2026-12-19 A 線寫好 `deploy/pi4/deploy_nav.sh`（PR 待合併；實際部署等使用者同意）** | §2.6、§3 | 段 4 前 |
 | 6 | J 線 | `fake_duckd` 補上真 duckd 有、它沒有的欄位（`odometry`、`last`、`limits`），`imu-status` 的形狀和真的一致 | 閉迴路測試才能代表真的 duckd | 可以晚點；執行器 PR 先只用兩邊都有的欄位 |
 | 7 | J 線 | 控制台顯示「導航任務進行中」與停止按鈕（依第 1 項） | §2.3 | 第 1 項之後 |
 
