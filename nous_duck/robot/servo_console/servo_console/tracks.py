@@ -1,4 +1,4 @@
-"""拆腿版（機體設定 legless）的驅動舵機 ID 40 左、41 右（輪模式）：控制台借到匯流排時的速度控制，安全規則都在伺服器。
+"""拆腿版（機體設定 legless）的履帶驅動舵機（輪模式，預設 ID 40 左、41 右）：控制台借到匯流排時的速度控制，安全規則都在伺服器。
 
 匯流排讀寫、出力／關扭力、安全判斷、斜坡、寫速度都在共用核心 `track_core.TrackCore`，duckd 的
 `duckd/tracks.py` 也用同一份；這裡只放控制台自己的部分：借還匯流排（attach／detach）、按住才走、速度檔位、狀態欄位。
@@ -14,9 +14,12 @@
 - 頁面要一直送 `drive`（按住按鈕時每 0.15 s 一次），超過 `DEADMAN_S` 沒收到就照減速斜坡停下（斷線、關分頁都一樣）。
 - 任何停止都照減速斜坡；緊急停止停下後關扭力並鎖住，要按「解除緊急停止」。
 - 結束調校（還給 duckd）前：照斜坡停下、寫速度 0、關扭力、讀回。duckd 收回後不會自動開動。
+- 左右 ID 與安裝正負號讀這台車的校正檔（`~/duck/tracks_calibration.json`，`duck_tracks.calibration`），
+  和台架 CLI、duckd 同一份。沒有校正檔或讀不懂：履帶「不能用」，原因寫「方向未校正」，不出力也不開車。
 
-**沒有實機**：車已經印好裝上（使用者 2026-12-19 自述），但驅動舵機（沿用 14、24）還沒改成 41、40、還沒改輪模式；速度單位、方向位元、左右安裝正負號都是 duck_tracks 的假設，
-pypot 的輪模式方法也沒有在實機上跑過。驗證層級：單元測試（模擬匯流排）。
+實機現況：車已經印好裝上（使用者 2026-12-19 自述）；驅動舵機 2026-12-19 由 A 線改成 40（左）、41（右）、輪模式，
+架空 T3 用**台架 CLI** 量過速度單位（比值 1.00–1.01）與方向（這台車左 −1、右 +1）。**這個控制台的履帶分頁
+與 pypot 的輪模式方法沒有在實機上跑過**。驗證層級：單元測試（模擬匯流排）。
 """
 from __future__ import annotations
 
@@ -25,7 +28,7 @@ from typing import Callable
 
 from .track_core import DriveConfig, TrackCore, TrackCoreError
 from .track_core import W  # noqa: F401  （測試與舊程式用 tracks.W）
-from .tracks_ids import LEFT_ID, RIGHT_ID
+from .track_core import CalibrationStatus
 
 SPEED_CHOICES_MPS = (0.03, 0.06, 0.09, 0.11)  # 最高檔要低於 duck_tracks 的 3400 steps/s（約 0.1195 m/s）
 DEFAULT_SPEED_MPS = 0.06
@@ -44,11 +47,12 @@ class TrackError(Exception):
 
 
 class TrackDrive:
-    def __init__(self, controller, left_id: int = LEFT_ID, right_id: int = RIGHT_ID,
+    def __init__(self, controller, calibration: CalibrationStatus,
                  clock: Callable[[], float] | None = None, sleep: Callable[[float], None] = time.sleep):
         self.controller = controller
-        self.core = TrackCore(left_id, right_id, max_mps=DEFAULT_SPEED_MPS)
-        self.left_id, self.right_id = left_id, right_id
+        self.calibration = calibration
+        self.core = TrackCore(calibration, max_mps=DEFAULT_SPEED_MPS)
+        self.left_id, self.right_id = self.core.left_id, self.core.right_id
         self.ids = self.core.ids
         self.log = controller.log
         self.clock = clock or controller.clock
@@ -256,7 +260,7 @@ class TrackDrive:
                     "torque": self.torque.get(sid),
                     "ok": t is not None,
                     "speed_steps": None if t is None else round(t.speed_steps, 1),
-                    # 往前為正（套用安裝正負號；正負號是猜的，見 duck_tracks/drive.py）
+                    # 往前為正（套用校正檔的安裝正負號；未校正時是預設值，見 calibration）
                     "speed_mps": None if t is None else round(sign * t.speed_steps / spm, 4),
                     "rpm": None if t is None else round(W.steps_to_rpm(t.speed_steps), 1),
                     "load_pct": None if t is None else round(t.load_pct, 1),
@@ -295,5 +299,6 @@ class TrackDrive:
                     "stall_current_a": self.monitor.limits.stall_current_a,
                 },
                 "warnings": list(self.warnings),
-                "unverified": "沒有實機：速度單位、方向位元、左右安裝正負號都是 duck_tracks 的假設，要用 calibrate 核對",
+                "calibration": self.calibration.snapshot(),
+                "unverified": "速度單位與這台車的方向：2026-12-19 架空 T3 用台架 CLI 量過；這個分頁的開車流程沒有在實機上跑過",
             }

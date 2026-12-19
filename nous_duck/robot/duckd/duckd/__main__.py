@@ -107,12 +107,17 @@ def build(args) -> tuple[Duckd, LinkRunner]:
         want_tracks = bool(getattr(args, "tracks", False))
         if want_tracks and not profile.legless:
             raise SystemExit("--tracks 只能在拆腿版（--body-profile legless 或設定檔）用：雙足時 ID 40、41 不該在匯流排上")
-        from .tracks import DRIVE_IDS  # noqa: PLC0415
+        tracks_cal = None
+        if want_tracks:
+            from .tracks import drive_ids, load_tracks_calibration  # noqa: PLC0415
+
+            tracks_cal = load_tracks_calibration(getattr(args, "tracks_calibration", None))
+            args.tracks_cal = tracks_cal
 
         body = HeadBody.real(limits, args.serial, args.duck_config, legs=getattr(args, "legs", False),
                              restore_torque=args.release_torque == "restore", leg_settings=leg_values,
                              torque_locked_ids=LEGLESS_TORQUE_LOCKED_IDS if profile.legless else frozenset(),
-                             drive_ids=DRIVE_IDS if want_tracks else frozenset(),
+                             drive_ids=drive_ids(tracks_cal) if tracks_cal else frozenset(),
                              absent_ids=LEGLESS_REMOVED_IDS if profile.legless else frozenset())
     eyes = None
     if not args.no_eyes:
@@ -179,10 +184,14 @@ def build(args) -> tuple[Duckd, LinkRunner]:
     if getattr(args, "tracks", False):
         if args.body == "mock":
             raise SystemExit("--tracks 要 --body head（模擬身體沒有履帶）")
-        from .tracks import TrackDrive  # noqa: PLC0415
+        from .tracks import TrackDrive, load_tracks_calibration  # noqa: PLC0415
 
-        core.tracks = TrackDrive(body.drive_io)
-        logging.warning("履帶驅動啟用（ID 40、41；只有單元測試＋模擬匯流排驗證過）")
+        cal = getattr(args, "tracks_cal", None) or load_tracks_calibration(getattr(args, "tracks_calibration", None))
+        core.tracks = TrackDrive(body.drive_io, calibration=cal)
+        if cal.reason:
+            logging.warning("履帶驅動啟用，但%s：drive-start 會拒絕", cal.reason)
+        else:
+            logging.warning("履帶驅動啟用（%s；duckd 的履帶驅動只有單元測試＋模擬匯流排驗證過）", cal.describe())
     core.body_profile_notes = profile_notes
     if profile.legless:
         logging.warning("機體設定：拆腿版（%s）。不碰 ID 12～14、22～24；ID 10、11、20、21 鎖定關扭力；雙足步態停用", profile.source)
@@ -218,8 +227,11 @@ def main() -> int:
     p.add_argument("--body-profile-file", type=Path, default=Path.home() / "duck" / "body_profile.json",
                    help="機體設定檔（duckd、舵機控制台、步態 host 共用），內容 {\"body\": \"legless\"}")
     p.add_argument("--tracks", action="store_true",
-                   help="拆腿版的履帶驅動（ID 40、41 輪模式；duckd-ctl drive-*）。只有拆腿版、--body head 才能用；"
+                   help="拆腿版的履帶驅動（輪模式；duckd-ctl drive-*）。只有拆腿版、--body head 才能用；"
                    "沒有實機驗證，人要在旁邊、手邊能切舵機電源")
+    p.add_argument("--tracks-calibration", default=None,
+                   help="履帶校正檔（左右 ID、安裝正負號；台架 CLI、控制台共用）。預設 ~/duck/tracks_calibration.json；"
+                   "沒有就是方向未校正，drive-start 拒絕")
     p.add_argument("--engage", action="store_true", help="啟動後直接接手硬體（預設不碰硬體，等 `duckd.ctl engage`）")
     p.add_argument("--serial", default="/dev/ttyACM0")
     p.add_argument("--rest-pose", default=None,

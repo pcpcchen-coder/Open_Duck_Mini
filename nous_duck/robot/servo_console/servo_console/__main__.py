@@ -22,7 +22,6 @@ from pathlib import Path
 
 from .body_profile import DEFAULT_PATH as BODY_PROFILE_PATH
 from .body_profile import PROFILES, filter_joints, load_body_profile
-from .tracks_ids import DRIVE_IDS
 from .bus import FeetechBus, MockBus
 from .controller import Controller, scan_port_users
 from .joints import STANCE, load_joints
@@ -76,6 +75,9 @@ def main() -> None:
                    help="機體設定：biped＝雙足、legless＝拆腿版（履帶）。沒給就讀 --body-profile-file；檔案也沒有就是雙足")
     p.add_argument("--body-profile-file", type=Path, default=BODY_PROFILE_PATH,
                    help="機體設定檔（duckd、控制台、步態 host 共用），內容 {\"body\": \"legless\"}")
+    p.add_argument("--tracks-calibration", type=Path, default=None,
+                   help="拆腿版：履帶校正檔（左右 ID、安裝正負號；台架 CLI、duckd 共用）。預設 ~/duck/tracks_calibration.json；"
+                        "沒有就是方向未校正，履帶不出力")
     args = p.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -87,7 +89,16 @@ def main() -> None:
         logging.warning("機體設定：拆腿版（%s）。不管 ID 12～14、22～24；ID 10、11、20、21 鎖定關扭力", profile.source)
     if args.poses is None:
         args.poses = HOME / "duck" / ("console_poses_legless.json" if profile.legless else "console_poses.json")
-    wheel_ids = list(DRIVE_IDS) if profile.legless else []
+    calibration = None
+    if profile.legless:
+        from .track_core import load_tracks_calibration  # noqa: PLC0415  雙足不載入 duck_tracks
+
+        calibration = load_tracks_calibration(args.tracks_calibration)
+        if calibration.reason:
+            logging.warning("履帶：%s（履帶分頁不出力、不開車）", calibration.reason)
+        else:
+            logging.info("履帶校正：%s", calibration.describe())
+    wheel_ids = [calibration.left_id, calibration.right_id] if calibration else []
     if args.mock:
         start = {j.servo_id: math.degrees(STANCE[j.name]) for j in joints}
         mock_bus = MockBus([j.servo_id for j in joints] + wheel_ids, start_deg=start)
@@ -116,7 +127,7 @@ def main() -> None:
     if profile.legless:
         from .tracks import TrackDrive  # noqa: PLC0415  雙足不載入 duck_tracks
 
-        tracks = TrackDrive(controller)
+        tracks = TrackDrive(controller, calibration)
         if args.html_legless is not None:
             html = args.html_legless
         else:

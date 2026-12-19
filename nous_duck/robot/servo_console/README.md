@@ -196,7 +196,7 @@ cd nous_duck/robot/servo_console && python3 -m servo_console --mock --body-profi
 
 - 控制台和 duckd 各有一個 `TrackDrive`（斜坡、門檻用同一套 duck_tracks）。A 線會在 #193 與這個 PR 合併後，把 duckd 的那份搬到 `servo_console/tracks.py` 共用，控制台改用它。
 
-- 左右履帶的安裝正負號、速度單位：沿用 `duck_tracks` 的假設，要上台架用 calibrate 核對。
+- 左右履帶的 ID 與安裝正負號讀這台車的校正檔 `~/duck/tracks_calibration.json`（和台架 CLI、duckd 同一份；`--tracks-calibration` 可指到別的檔）。沒有或讀不懂：履帶分頁顯示「方向未校正」，不出力、不開車。這台車的值（左 40 −1、右 41 +1）和速度單位是 2026-12-19 架空 T3 用台架 CLI 量的，見 [robot/tracks](../tracks/README.md#這台車的校正檔左右-id安裝正負號)。
 - pypot 的輪模式方法（A 線）沒有在實機上跑過。
 
 ## 鴨子設定頁的腿部上下限（2026-12-01）

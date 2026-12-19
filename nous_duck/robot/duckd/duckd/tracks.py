@@ -32,7 +32,11 @@
   要有能切舵機電源的實體開關。軟體緩解（systemd ExecStopPost／WatchdogSec、改用模式 3 步進短指令）
   的評估寫在 duckd/README.md「履帶驅動」，都還沒做。
 - 給 Nous 的 `walk` 還是 unsupported：只有本機 `duckd-ctl drive-*` 能開車，台架驗證過再開放。
-- 速度單位、方向位元、左右安裝正負號都沿用 duck_tracks 的假設，**沒有在實機核對**（台架 `calibrate` 核對）。
+- 左右 ID 與安裝正負號讀這台車的校正檔（`~/duck/tracks_calibration.json`，`duck_tracks.calibration`；台架 CLI、
+  控制台同一份，`duckd --tracks-calibration` 可以指到別的檔）。**沒有校正檔或讀不懂：`drive-start` 拒絕**，
+  原因寫「方向未校正」；`drive-status` 的 `calibration` 欄位寫目前用的值與來源。
+- 速度單位（比值 1.00–1.01）與這台車的方向（左 −1、右 +1）是 2026-12-19 架空 T3 用**台架 CLI** 量的；
+  duckd 的履帶驅動本身沒有在實機上跑過。
 - pypot 的 `get_mode`／`get_present_position_raw`／`get_present_speed`／`set_goal_speed` 沒有在實機上跑過。
 
 驗證層級：單元測試＋模擬匯流排（servo_console MockBus 的輪模式是 mock，不代表真實舵機）。
@@ -52,17 +56,25 @@ from servo_console.track_core import (  # noqa: E402
     W,
     DriveConfig,
     Limits,
+    CalibrationStatus,
     TrackCore,
     TrackCoreError,
+    load_tracks_calibration,
 )
 from servo_console.tracks_ids import DRIVE_IDS as _DRIVE_IDS  # noqa: E402
-from servo_console.tracks_ids import LEFT_ID, RIGHT_ID  # noqa: E402
 
 from duck_tracks.odom import Odometry  # noqa: E402
 
 log = logging.getLogger("duckd.tracks")
 
+#: 預設的驅動 ID（實際用校正檔的 left_id／right_id，見 `drive_ids`）
 DRIVE_IDS: frozenset[int] = frozenset(_DRIVE_IDS)
+__all__ = ["DRIVE_IDS", "TrackDrive", "drive_ids", "load_tracks_calibration"]
+
+
+def drive_ids(calibration: CalibrationStatus) -> frozenset[int]:
+    """匯流排允許清單要放的驅動 ID：照校正檔（未校正時是預設 40、41，只讀不出力）。"""
+    return frozenset({calibration.left_id, calibration.right_id})
 COMMAND_MAX_S = 3.0
 #: 停著（速度 0、沒有指令）超過這麼久就關扭力回到 off，要再 drive-start（不讓扭力一直開著沒人管）
 READY_IDLE_S = 10.0
@@ -72,11 +84,12 @@ class TrackDrive:
     """狀態：off（扭力關）→ start → ready（扭力開、接受指令）→ stop／緊急停止 → stopping（斜坡）→ off。
     安全條件觸發或寫入失敗：stopping 並鎖住，停穩後 off，`fault` 記原因；要再 start 才能開。"""
 
-    def __init__(self, io: Callable[[], tuple | None], *, left_id: int = LEFT_ID, right_id: int = RIGHT_ID,
+    def __init__(self, io: Callable[[], tuple | None], *, calibration: CalibrationStatus,
                  limits: Limits | None = None):
         self.io = io
-        self.core = TrackCore(left_id, right_id, limits=limits)
-        self.left_id, self.right_id = left_id, right_id
+        self.calibration = calibration
+        self.core = TrackCore(calibration, limits=limits)
+        self.left_id, self.right_id = self.core.left_id, self.core.right_id
         self.ids = self.core.ids
         self.cfg: DriveConfig = self.core.drive.cfg
         self.state = "off"
@@ -242,6 +255,7 @@ class TrackDrive:
         return {
             "state": self.state,
             "ids": {"left": self.left_id, "right": self.right_id},
+            "calibration": self.calibration.snapshot(),
             "fault": list(self.fault),
             "warnings": list(self.warnings),
             "last": self.last,
@@ -252,5 +266,6 @@ class TrackDrive:
             "limits": {"ready_idle_s": READY_IDLE_S, "max_track_speed_mps": round(self.cfg.max_track_speed, 3),
                        "accel_mps2": self.cfg.accel, "decel_mps2": self.cfg.decel, "deadman_s": self.cfg.deadman_s,
                        "command_max_s": COMMAND_MAX_S, "rate_hz": round(1 / FAST_EVERY_S)},
-            "verification": "unit tests + mock bus only; units, directions and mounting signs not checked on hardware",
+            "verification": ("unit tests + mock bus only for duckd drive; speed units and this cart's mounting signs "
+                             "measured with the bench CLI on hardware (T3, 2026-12-19)"),
         }

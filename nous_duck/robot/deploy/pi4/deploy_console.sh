@@ -25,7 +25,9 @@
 # 控制台啟動時讀 ~/duck/body_profile.json（和 duckd 同一個檔案，servo_console/body_profile.py）：
 # {"body": "legless"} 就用 duck_console_tracks.html（3D 有履帶底盤，設計 v0／示意）＋「履帶」分頁；沒有檔案就是雙足。
 # 換機體設定：改那個檔案，再 sudo systemctl restart duckd duck-console，不用重新部署。
-# 履帶底盤沒有實機；第一次用之前驅動舵機 40／41 要先用 duck_tracks 設成輪模式（控制台不寫 EEPROM）。
+# 驅動舵機要先用 duck_tracks 設成輪模式（控制台不寫 EEPROM）。左右 ID 與安裝正負號讀 ~/duck/tracks_calibration.json
+# （duckd、台架 CLI 同一份）；這支腳本**不寫**那個檔，沒有它履帶分頁就是「方向未校正」、不開車。
+# 寫法見 nous_duck/robot/tracks/README.md「這台車的校正檔」。
 set -euo pipefail
 
 UNINSTALL=0

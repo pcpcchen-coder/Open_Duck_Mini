@@ -2,6 +2,9 @@
 
 在筆電上透過 USB 舵機驅動板控制兩顆輪模式的 STS3215。不在鴨子的 Pi 上跑、不經過 duckd。
 加 `--sim` 用模擬匯流排（mock），不需要硬體。驗證層級：單元測試＋模擬匯流排；**沒有實機**。
+
+左右 ID 與安裝正負號：命令列（`--left`、`--right`、`--left-sign`、`--right-sign`）優先，其次是這台車的校正檔
+（`~/duck/tracks_calibration.json`，見 `calibration.py`），都沒有才用預設值（40／41、+1／−1），並明顯警告方向未校正。
 """
 from __future__ import annotations
 
@@ -16,6 +19,7 @@ import sys
 import threading
 from dataclasses import dataclass
 
+from . import calibration as calmod
 from . import sim as simmod
 from .drive import DEFAULT_ACCEL, DEFAULT_DEADMAN_S, DEFAULT_DECEL, DriveConfig
 from .rig import Outcome, RecordLog, RigConfig, RigError, TrackRig, run_guarded
@@ -42,9 +46,9 @@ from .wheel import (
     steps_to_rpm,
 )
 
-DEFAULT_LEFT = 40
-DEFAULT_RIGHT = 41
-DUCK_IDS = range(10, 34)  # 鴨子關節用的 10–33
+DEFAULT_LEFT = calmod.DEFAULT_LEFT_ID
+DEFAULT_RIGHT = calmod.DEFAULT_RIGHT_ID
+DUCK_IDS = calmod.DUCK_IDS  # 鴨子關節用的 10–33
 # 拆腿版留在身上的關節：髖 10、11、20、21（鎖在骨盆架上，一律關扭力）與頭 30–33。
 # 同 servo_console/body_profile.py 的 LEGLESS_TORQUE_LOCKED_IDS 加上頭；這裡不 import，台架工具保持獨立。
 LEGLESS_KEPT_IDS = frozenset({10, 11, 20, 21, 30, 31, 32, 33})
@@ -463,13 +467,17 @@ def open_rig(args, c: Conn, cfg: DriveConfig):
             print(f"紀錄：{os.path.abspath(args.log)}（{log.count} 筆）")
 
 
-def announce(args, cfg: DriveConfig, what: list[str]) -> None:
+def announce(args, cfg: DriveConfig, what: list[str], fixed_signs: bool = False) -> None:
     vmax = cfg.max_track_speed
     print("── 要做的事 ──")
     for line in what:
         print(line)
-    print(f"左 ID {args.left}（正負號 {cfg.left_sign:+d}）、右 ID {args.right}（{cfg.right_sign:+d}）；"
-          f"速度上限 {cfg.max_steps:.0f} steps/s ≈ {steps_to_rpm(cfg.max_steps):.1f} rpm ≈ {vmax:.3f} m/s")
+    src = "這個指令固定用 +1，不套安裝正負號" if fixed_signs else getattr(args, "sign_source", "命令列")
+    print(f"左 ID {args.left}（正負號 {cfg.left_sign:+d}）、右 ID {args.right}（{cfg.right_sign:+d}）；來源：{src}")
+    if not fixed_signs and getattr(args, "sign_uncalibrated", False):
+        print("⚠ 方向未校正：用的是預設 +1／−1，可能相反（「前進」可能變後退）。履帶要架空。"
+              "先用 calibrate 看方向，再用 calibration --write 寫入校正檔。")
+    print(f"速度上限 {cfg.max_steps:.0f} steps/s ≈ {steps_to_rpm(cfg.max_steps):.1f} rpm ≈ {vmax:.3f} m/s")
     print(f"加速 {cfg.accel} m/s²、減速 {cfg.decel} m/s²、指令期限 {cfg.deadman_s} s、控制 {args.rate:g} Hz")
     if cfg.decel > DEFAULT_DECEL:
         print(f"⚠ 減速度 {cfg.decel} m/s² 高於建議的 {DEFAULT_DECEL}。評估推算 3.9–4.9 m/s² 可能往前翻。")
@@ -504,7 +512,7 @@ def with_rig(args, what: list[str], body_factory, signs=None, deadman=None, real
         except RigError as e:
             print(f"❌ {e}")
             return EXIT_FAIL
-        announce(args, cfg, what)
+        announce(args, cfg, what, fixed_signs=signs is not None)
         body, after = body_factory(rig, cfg)
         outcome = run_guarded(rig, body)
         rc = summarize(rig, outcome, show_odom=signs is None)
@@ -702,7 +710,8 @@ def cmd_calibrate(args) -> int:
         f"核對速度單位與方向：直接對舵機下 {args.steps:+d} steps/s（左右都用 +1，不套安裝正負號），"
         f"側 {args.side}，等速段量 {args.seconds:g} s。",
         "履帶一定要架空（左右同號時，鏡像安裝的兩條履帶會往相反方向轉，放地上會原地打轉）。",
-        "跑的時候看履帶：正速度時往前還是往後？記下來，之後用 --left-sign／--right-sign 設定。",
+        "跑的時候看履帶：正速度時往前還是往後？往前的那邊正負號是 +1、往後的是 −1；"
+        "之後用 python -m duck_tracks calibration --write 寫進這台車的校正檔（控制台、duckd 讀同一份）。",
     ]
     result: dict = {}
 
@@ -759,8 +768,9 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--port", help="舵機板序列埠，例如 /dev/cu.usbmodem1234；省略時自動找")
     g.add_argument("--baud", type=int, default=DEFAULT_BAUD)
     g.add_argument("--timeout", type=float, default=0.03, help="每次通訊等待秒數（預設 0.03）")
-    g.add_argument("--left", type=int, default=DEFAULT_LEFT, help=f"左履帶舵機 ID（預設 {DEFAULT_LEFT}）")
-    g.add_argument("--right", type=int, default=DEFAULT_RIGHT, help=f"右履帶舵機 ID（預設 {DEFAULT_RIGHT}）")
+    g.add_argument("--left", type=int, default=None, help=f"左履帶舵機 ID（沒給就讀校正檔；都沒有是 {DEFAULT_LEFT}）")
+    g.add_argument("--right", type=int, default=None, help=f"右履帶舵機 ID（沒給就讀校正檔；都沒有是 {DEFAULT_RIGHT}）")
+    g.add_argument("--calibration", default=None, help=f"履帶校正檔（預設 {calmod.DEFAULT_PATH}）")
     g.add_argument("--allow-duck-ids", action="store_true", help="允許 --left／--right 用鴨子關節的 10–33（預設拒絕）")
     g.add_argument("--sim", action="store_true", help="用模擬匯流排（mock），不需要硬體")
     g.add_argument("--sim-state", help="模擬舵機的狀態檔，讓不同次執行共用（例如先 setup 再 run）")
@@ -772,8 +782,10 @@ def build_parser() -> argparse.ArgumentParser:
     m = motion.add_argument_group("運動")
     m.add_argument("--log", help="每個週期的紀錄；.csv 寫 CSV，其他寫 JSONL")
     m.add_argument("--rate", type=float, default=20.0, help="控制週期 Hz（預設 20）")
-    m.add_argument("--left-sign", type=int, choices=(1, -1), default=1, help="左履帶安裝正負號（預設 +1，待 calibrate 核對）")
-    m.add_argument("--right-sign", type=int, choices=(1, -1), default=-1, help="右履帶安裝正負號（預設 -1，待 calibrate 核對）")
+    m.add_argument("--left-sign", type=int, choices=(1, -1), default=None,
+                   help="左履帶安裝正負號（沒給就讀校正檔；都沒有是 +1，未校正）")
+    m.add_argument("--right-sign", type=int, choices=(1, -1), default=None,
+                   help="右履帶安裝正負號（沒給就讀校正檔；都沒有是 -1，未校正）")
     m.add_argument("--max-steps", type=float, default=DEFAULT_MAX_STEPS, help=f"速度上限 steps/s（預設 {DEFAULT_MAX_STEPS}）")
     m.add_argument("--accel", type=float, default=DEFAULT_ACCEL, help=f"加速度 m/s²（預設 {DEFAULT_ACCEL}）")
     m.add_argument("--decel", type=float, default=DEFAULT_DECEL, help=f"減速度 m/s²（預設 {DEFAULT_DECEL}；停止與緊急停止都用）")
@@ -821,18 +833,98 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--steps", type=int, default=1000, help="下指令的 steps/s（可負）")
     p.add_argument("--seconds", type=float, default=5.0, help="等速段量測秒數")
     p.add_argument("--side", choices=("left", "right", "both"), default="both")
+    p = sub.add_parser("calibration", help="看或寫這台車的履帶校正檔（左右 ID、安裝正負號；不碰匯流排）")
+    p.add_argument("--calibration", default=None, help=f"校正檔路徑（預設 {calmod.DEFAULT_PATH}）")
+    p.add_argument("--write", action="store_true", help="寫入（沒給就只印出目前的值）")
+    p.add_argument("--left", type=int, help="左履帶舵機 ID（沒給就沿用檔案裡的，再沒有是 40）")
+    p.add_argument("--right", type=int, help="右履帶舵機 ID（沒給就沿用檔案裡的，再沒有是 41）")
+    p.add_argument("--left-sign", type=int, choices=(1, -1), help="左履帶：正速度往前 +1、往後 -1（--write 時必填）")
+    p.add_argument("--right-sign", type=int, choices=(1, -1), help="右履帶：正速度往前 +1、往後 -1（--write 時必填）")
+    p.add_argument("--source", help="這組值怎麼來的，例如「2026-12-19 實機 T3，使用者目視」（--write 時必填）")
+    p.add_argument("--yes", action="store_true", help="不問直接寫入（測試用）")
     return ap
+
+
+def cmd_calibration(args) -> int:
+    st = calmod.load_calibration(args.calibration)
+    print(f"校正檔：{st.path}")
+    print(f"目前：{st.describe()}")
+    if not args.write:
+        return EXIT_OK
+    missing = [n for n, v in (("--left-sign", args.left_sign), ("--right-sign", args.right_sign),
+                              ("--source", args.source)) if v is None]
+    if missing:
+        print(f"--write 要給 {'、'.join(missing)}。")
+        return EXIT_USAGE
+    try:
+        new = calmod.TrackCalibration(
+            left_id=args.left if args.left is not None else st.left_id,
+            right_id=args.right if args.right is not None else st.right_id,
+            left_sign=args.left_sign, right_sign=args.right_sign, source=args.source)
+    except calmod.CalibrationError as e:
+        print(f"❌ {e}")
+        return EXIT_USAGE
+    print("要寫入：")
+    print(json.dumps(new.to_json(), ensure_ascii=False, indent=2))
+    print("寫入後控制台、duckd 下次啟動（或重新連線）就照這組值開車。")
+    if not confirm("確定要寫入嗎？", args.yes):
+        print("已取消，沒有寫入。")
+        return EXIT_FAIL
+    path = calmod.write_calibration(new, args.calibration)
+    back = calmod.load_calibration(path)
+    if back.calibration != new:
+        print(f"❌ 寫完讀回不一致：{back.describe()}")
+        return EXIT_FAIL
+    print(f"✅ 已寫入並讀回：{back.describe()}")
+    return EXIT_OK
+
+
+#: 不需要左右 ID／正負號的指令（校正檔壞掉時照樣能用）
+NO_SIDES = {"ports", "scan", "setid", "calibration"}
+
+
+def resolve_sides(args) -> int | None:
+    """左右 ID、正負號：命令列 > 校正檔 > 預設值。記下來源給 announce 印。校正檔壞掉：不猜，拒絕。"""
+    if not hasattr(args, "left"):
+        return None
+    st = calmod.load_calibration(args.calibration)
+    args.cal_status = st
+    if st.error and args.cmd not in NO_SIDES:
+        print(f"❌ {st.reason}")
+        print("修好檔案（python -m duck_tracks calibration --write …），或用 --calibration 指到別的檔。")
+        return EXIT_USAGE
+    if args.left is None:
+        args.left = st.left_id
+    if args.right is None:
+        args.right = st.right_id
+    if not hasattr(args, "left_sign"):
+        return None
+    given = (args.left_sign is not None, args.right_sign is not None)
+    ls, rs = st.signs
+    args.left_sign = args.left_sign if given[0] else ls
+    args.right_sign = args.right_sign if given[1] else rs
+    args.sign_uncalibrated = not st.calibrated and not all(given)
+    if all(given):
+        args.sign_source = "命令列"
+    elif st.calibrated:
+        args.sign_source = f"校正檔 {st.path}（{st.calibration.source}）" + ("；部分由命令列覆寫" if any(given) else "")
+    else:
+        args.sign_source = "預設值（方向未校正）" + ("；部分由命令列給" if any(given) else "")
+    return None
 
 
 HANDLERS = {
     "ports": cmd_ports, "scan": cmd_scan, "setid": cmd_setid, "setup": cmd_setup, "restore": cmd_restore,
     "run": cmd_run, "drive": cmd_drive, "sweep": cmd_sweep, "heat": cmd_heat, "calibrate": cmd_calibrate,
+    "calibration": cmd_calibration,
 }
 
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     try:
+        if args.cmd != "calibration" and (rc := resolve_sides(args)) is not None:
+            return rc
         return HANDLERS[args.cmd](args)
     except PortError as e:
         print(str(e))

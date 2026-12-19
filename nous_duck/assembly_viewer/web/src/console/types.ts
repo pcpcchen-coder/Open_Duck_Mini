@@ -222,4 +222,19 @@ export interface TracksState {
   };
   warnings: string[];
   unverified: string;
+  /** 這台車的履帶校正（~/duck/tracks_calibration.json）。舊版伺服器沒有這個欄位 */
+  calibration?: TracksCalibration;
+}
+
+export interface TracksCalibration {
+  calibrated: boolean;
+  path: string;
+  left_id: number;
+  right_id: number;
+  /** 未校正時是 null（不顯示預設的猜測值） */
+  left_sign: number | null;
+  right_sign: number | null;
+  source: string | null;
+  /** 不能開車的原因；已校正是 null */
+  reason: string | null;
 }
