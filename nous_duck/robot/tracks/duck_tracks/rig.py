@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from .drive import DifferentialDrive, DriveConfig, DriveOutput
 from .odom import Odometry
 from .safety import Limits, SafetyMonitor
-from .sts import Bus, BusError
+from .sts import PORT_GONE_ADVICE, Bus, BusError, PortGone
 from .wheel import (
     ADDR_GOAL_SPEED,
     ADDR_TORQUE,
@@ -129,7 +129,9 @@ class TrackRig:
         self.t0 = self.clock.now()
 
     def torque_off(self) -> bool:
-        """速度寫 0、關扭力、讀回確認。回傳是否兩顆都確認關掉。"""
+        """速度寫 0、關扭力、讀回確認。回傳是否兩顆都確認關掉（序列埠不見了：不試，直接 False）。"""
+        if self.bus.gone is not None:
+            return False
         ok = True
         for sid in self.ids:
             try:
@@ -155,6 +157,8 @@ class TrackRig:
         for sid in self.ids:
             try:
                 samples[sid] = read_telemetry(self.bus, sid)
+            except PortGone:
+                raise  # 序列埠不見：不是「這一筆沒讀到」，交給 run_guarded
             except BusError:
                 samples[sid] = None
         return samples
@@ -179,6 +183,8 @@ class TrackRig:
             write_speeds(self.bus, {self.cfg.left_id: out.left_steps, self.cfg.right_id: out.right_steps},
                          limit=self.drive_cfg.max_steps, sync=self.cfg.sync_write)
             self.write_fail_streak = 0
+        except PortGone:
+            raise
         except BusError:
             write_ok = False
             self.write_fail_streak += 1
@@ -276,8 +282,19 @@ class TrackRig:
             self.clock.sleep(start + k * self.period - self.clock.now())
 
     def ramp_to_stop(self, phase: str = "stop") -> bool:
-        """照減速斜坡停到 0，再等回讀速度歸零。回傳是否「確認停下」（回讀速度 < 30 steps/s）。"""
+        """照減速斜坡停到 0，再等回讀速度歸零。回傳是否「確認停下」（回讀速度 < 30 steps/s）。
+
+        序列埠不見了（一開始就不見，或斜坡途中拔掉）：沒辦法停，回傳 False。"""
         self.phase = phase
+        if self.bus.gone is not None:
+            self.drive.stop()
+            return False
+        try:
+            return self._ramp_to_stop()
+        except PortGone:
+            return False
+
+    def _ramp_to_stop(self) -> bool:
         self.drive.stop()
         limit = self.drive.time_to_stop() + STOP_SETTLE_S + 0.5
         start = self.clock.now()
@@ -302,7 +319,7 @@ class TrackRig:
 
 @dataclass
 class Outcome:
-    result: str  # "完成"、"Ctrl-C 中斷"、"安全停車"、"通訊失敗"、"無法開始"
+    result: str  # "完成"、"Ctrl-C 中斷"、"安全停車"、"通訊失敗"、"匯流排已斷"、"無法開始"
     stopped_confirmed: bool
     torque_off_confirmed: bool
     reasons: list[str]
@@ -326,6 +343,10 @@ def run_guarded(rig: TrackRig, body, out=print) -> Outcome:
         out("\nCtrl-C：照減速斜坡停下……（再按一次 Ctrl-C 直接關扭力，履帶會滑行）")
         rig.drive.estop("Ctrl-C")
         result = "Ctrl-C 中斷"
+    except PortGone as e:
+        out(f"\n⛔ {e}")
+        rig.drive.estop(str(e))
+        result = "匯流排已斷"
     except BusError as e:
         out(f"\n通訊失敗：{e}")
         rig.drive.estop(f"通訊失敗：{e}")
@@ -339,7 +360,10 @@ def run_guarded(rig: TrackRig, body, out=print) -> Outcome:
         torque_off = rig.torque_off()
     if rig.safety.tripped and result == "完成":
         result = "安全停車"
-    if not torque_off:
+    if rig.bus.gone is not None:  # 開始前、跑的中途或停車途中序列埠不見
+        result = "匯流排已斷"
+        out(f"⛔ {PORT_GONE_ADVICE}")
+    elif not torque_off:
         out("❌ 沒辦法確認扭力已關。請直接切斷舵機電源。")
     elif not stopped:
         out("⚠ 扭力已關，但沒有確認回讀速度歸零（履帶可能還在滑行）。")

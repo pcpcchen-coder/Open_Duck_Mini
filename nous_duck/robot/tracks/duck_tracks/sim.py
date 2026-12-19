@@ -13,7 +13,9 @@
 - 溫度往「環境溫度＋30 °C × 電流²」一階逼近（時間常數 180 s）；≥ 70 °C 時設過熱位元；
   堵轉超過 2 s 設過載位元。
 - 可注入故障：`noreply`（不回應）、`stall`（堵轉）、`overheat`（溫度直接拉到 66 °C）、
-  `voltblip`（下一次讀到的電壓是 6.4 V，之後恢復；模仿 2026-12-19 實機 T4b 的單筆低讀值）。
+  `voltblip`（下一次讀到的電壓是 6.4 V，之後恢復；模仿 2026-12-19 實機 T4b 的單筆低讀值）、
+  `unplug`（整條匯流排：序列埠不見，之後讀寫都丟 `OSError(19, "No such device")`，模仿 12-19 傍晚
+  run 中拔 USB；舵機照最後的目標速度繼續轉，和實機一樣）。
 """
 from __future__ import annotations
 
@@ -61,7 +63,7 @@ SIM_TAU_TEMP = 180.0
 SIM_STALL_A = 2.0
 SIM_SUBSTEP = 0.02
 
-FAULT_KINDS = ("noreply", "stall", "overheat", "voltblip")
+FAULT_KINDS = ("noreply", "stall", "overheat", "voltblip", "unplug")
 VOLTBLIP_V = 6.4
 
 
@@ -240,17 +242,25 @@ class SimLink:
         self.log: list[tuple[int, int, int | None, bytes]] = []  # (sid, instr, addr, data)
         self.faults: list[Fault] = []
         self._last: float | None = None
+        self.unplugged = False
+
+    def _check_plugged(self, what: str) -> None:
+        self.advance()
+        if self.unplugged:
+            raise OSError(19, f"{what} failed: No such device（模擬拔 USB）")
 
     # pyserial 介面 -------------------------------------------------------
 
     @property
     def in_waiting(self) -> int:
+        self._check_plugged("ioctl")
         return len(self.rx)
 
     def reset_input_buffer(self) -> None:
         self.rx.clear()
 
     def read(self, n: int) -> bytes:
+        self._check_plugged("read")
         out = bytes(self.rx[:n])
         del self.rx[:n]
         return out
@@ -294,6 +304,9 @@ class SimLink:
         for f in self.faults:
             if not f.active and now >= f.at:
                 f.active = True
+                if f.kind == "unplug":  # 整條匯流排，不看 ID
+                    self.unplugged = True
+                    continue
                 try:
                     s = self.servo(f.sid)
                 except KeyError:
@@ -319,6 +332,7 @@ class SimLink:
     # 封包 ---------------------------------------------------------------
 
     def write(self, pkt: bytes) -> int:
+        self._check_plugged("write")
         pkt = bytes(pkt)
         if self.echo:
             self.rx += pkt

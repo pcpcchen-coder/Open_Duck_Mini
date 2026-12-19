@@ -18,8 +18,10 @@
   和台架 CLI、duckd 同一份。沒有校正檔或讀不懂：履帶「不能用」，原因寫「方向未校正」，不出力也不開車。
 
 實機現況：車已經印好裝上（使用者 2026-12-19 自述）；驅動舵機 2026-12-19 由 A 線改成 40（左）、41（右）、輪模式，
-架空 T3 用**台架 CLI** 量過速度單位（比值 1.00–1.01）與方向（這台車左 −1、右 +1）。**這個控制台的履帶分頁
-與 pypot 的輪模式方法沒有在實機上跑過**。驗證層級：單元測試（模擬匯流排）。
+架空 T3 用**台架 CLI** 量過速度單位（比值 1.00–1.01）與方向（這台車左 −1、右 +1）。
+2026-12-19 傍晚這個分頁在實機上**架空**試開過（A 線回報、整合線轉述）：0.03 m/s 起，前進、後退、左轉、右轉使用者目視全對，
+電流 ≤ 85 mA，deadman 有觸發並正常停車，沒有警告、沒有急停。**沒有落地**（T7 沒做），里程是架空時的輪速積分。
+拔 USB（匯流排斷掉）的處理只有單元測試。驗證層級：單元測試（模擬匯流排）＋實機架空。
 """
 from __future__ import annotations
 
@@ -235,7 +237,10 @@ class TrackDrive:
                 self.pending_torque_off = True
                 self.log("error", f"履帶緊急停止：自動：{'；'.join(res.tripped)}（照減速斜坡 {DECEL_MPS2} m/s² 停下後關扭力）")
             if res.write_error:
-                self.log("error", f"履帶{res.write_error}，關扭力")
+                if res.torque_off_error:  # 例如 USB 被拔掉：寫不進去、也關不掉，只能切電
+                    self.log("error", f"履帶{res.write_error}；{res.torque_off_error}")
+                else:
+                    self.log("error", f"履帶{res.write_error}，已關扭力（讀回確認）")
                 self.pending_torque_off = False
                 return
             if self.pending_torque_off and res.out.stopped:
@@ -302,5 +307,5 @@ class TrackDrive:
                 },
                 "warnings": list(self.warnings),
                 "calibration": self.calibration.snapshot(),
-                "unverified": "速度單位與這台車的方向：2026-12-19 架空 T3 用台架 CLI 量過；這個分頁的開車流程沒有在實機上跑過",
+                "unverified": "速度單位與方向：2026-12-19 架空 T3 用台架 CLI 量過；這個分頁的開車流程（四個方向、deadman）12-19 在實機架空跑過，還沒有落地，里程是架空時的輪速積分",
             }

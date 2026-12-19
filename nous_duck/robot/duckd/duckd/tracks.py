@@ -215,6 +215,9 @@ class TrackDrive:
             log.warning("履帶安全停車：%s", "；".join(res.tripped))
         if res.write_error:
             self.fault.append(res.write_error)
+            if res.torque_off_error:  # 例如 USB 被拔掉：寫不進去、也關不掉，只能切電
+                self.fault.append(res.torque_off_error)
+                log.error("履帶%s；%s", res.write_error, res.torque_off_error)
             self._torque_off("寫速度失敗")
             return
         pos = self.core.fast_positions()
@@ -250,7 +253,10 @@ class TrackDrive:
         with lock:
             ok, err = self.core.torque_off(bus)
         self.torque_off = {"why": why, "confirmed": ok, "error": err}
-        log.info("履帶扭力關（%s）：%s", why, self.torque_off)
+        if ok:
+            log.info("履帶扭力關（%s）：%s", why, self.torque_off)
+        else:
+            log.error("履帶扭力關（%s）沒有讀回確認：%s", why, err)
 
     def snapshot(self) -> dict:
         p = self.odom.pose

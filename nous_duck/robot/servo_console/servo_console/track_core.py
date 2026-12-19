@@ -26,7 +26,8 @@
 - 拆腿版：匯流排上還找得到腿部 ID（12～14、22～24）就拒絕出力：設定是 legless 但腿裝回去了（ADR-0026 §2.5）。
 
 速度單位（steps/s，比值 1.00–1.01）與這台車的左右正負號是 2026-12-19 實機 T3 用**台架 CLI** 量的；
-這個核心（pypot 的輪模式方法）沒有在實機上跑過。驗證層級：單元測試＋模擬匯流排。
+這個核心（pypot 的輪模式方法）2026-12-19 經控制台「履帶」分頁在實機架空跑過（duckd 這邊還沒）；沒有落地。
+驗證層級：單元測試＋模擬匯流排＋實機架空（控制台）。
 """
 from __future__ import annotations
 
@@ -68,12 +69,19 @@ class TrackCoreError(Exception):
     """不能出力或匯流排操作失敗。訊息直接給人看。"""
 
 
+#: 寫速度、關扭力都失敗時給人看的話。最常見的原因是 USB 被拔掉或轉接板斷電（2026-12-19 實機 T4b：
+#: 拔 USB 後輪子照最後的速度繼續轉，切舵機電源才停）。
+BUS_LOST_ADVICE = ("匯流排可能已斷（USB 拔掉或轉接板斷電），程式無法讓舵機停下："
+                   "舵機會照最後收到的速度繼續轉，請立刻切斷舵機電源")
+
+
 @dataclass
 class CycleResult:
     out: object  # duck_tracks.drive.DriveOutput
     read_ok: bool
     tripped: list[str]  # 這一圈新觸發的安全停車原因（空的＝沒有）
     write_error: str = ""
+    torque_off_error: str = ""  # 寫速度失敗後關扭力也沒確認（空的＝關扭力讀回確認了，或沒寫失敗）
     outlier_events: list = field(default_factory=list)  # 這一圈補齊下一筆的離群事件（safety.OutlierEvent）
 
 
@@ -178,7 +186,7 @@ class TrackCore:
             back = bus.read_status(self.ids)["torque"]
         except Exception as exc:  # noqa: BLE001
             self.torque = {i: None for i in self.ids}
-            return False, f"關扭力失敗：{exc}，請直接關舵機電源"
+            return False, f"關扭力失敗（{exc}）：{BUS_LOST_ADVICE}"
         self.torque.update(zip(self.ids, back))
         if any(back):
             return False, f"讀回還有扭力：{dict(zip(self.ids, back))}，請直接關舵機電源"
@@ -240,7 +248,9 @@ class TrackCore:
                 res.write_error = f"寫速度失敗：{exc}"
                 if self.drive.estop_reason is None:
                     self.drive.estop(res.write_error)
-                self.torque_off(bus)
+                ok, err = self.torque_off(bus)
+                if not ok:
+                    res.torque_off_error = err
         return res
 
     def fast_positions(self) -> dict[int, int] | None:
