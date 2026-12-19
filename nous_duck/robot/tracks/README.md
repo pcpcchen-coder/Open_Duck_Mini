@@ -34,9 +34,12 @@ python -m duck_tracks run   --sim --sim-state /tmp/sim.json --vx 0.1 --seconds 5
 | `duck_tracks/wheel.py` | 位址、速度 sign-magnitude 編碼、rpm↔steps/s、回讀解碼（位置、速度、負載、電壓、溫度、狀態、電流）、進出輪模式、位置展開 |
 | `duck_tracks/drive.py` | 差速運動學、左右安裝正負號、速度上限、加減速斜坡、緊急停止、指令期限（deadman） |
 | `duck_tracks/odom.py` | 位置增量 → 履帶距離 → 平面位姿；有陀螺儀用陀螺儀算轉角 |
+| `duck_tracks/heading.py` | 航向回饋（[ADR-0027](../../docs/adr/ADR-0027-tracks-heading-feedback.md)）：跟硬體無關的航向來源介面、陀螺儀積分、融合方位角展開、零點偏差、看門狗、陀螺儀和鏈輪的合理性檢查、轉速追蹤內迴路（打滑在這裡補一次）、轉到角度、直行保持航向、背景讀取執行緒 |
+| `duck_tracks/imu_calibration.py` | 這台車的 IMU 校正檔 `~/duck/imu_calibration.json`（陀螺儀比例係數＋來源；不存在＝未校正、1.0；壞掉＝拒絕）；從一次轉圈算新係數 |
+| `duck_tracks/imu_bno055.py` | 實機 BNO055 陀螺儀 z 軸讀取（照 A 線 12-19 實驗腳本的讀法：`adafruit_bno055`、0x28、只讀 `gyro[2]` rad/s）。**沒有在實機跑過** |
 | `duck_tracks/safety.py` | 停車條件（溫度、電壓、狀態位元、堵轉電流、匯流排失敗） |
 | `duck_tracks/rig.py` | 台架迴圈：讀回 → 安全 → 斜坡 → 寫速度 → 里程 → 紀錄；Ctrl-C 與停車流程 |
-| `duck_tracks/sim.py` | 模擬串列埠（mock）：兩顆以上 STS3215 的記憶表與輪模式動態、故障注入 |
+| `duck_tracks/sim.py` | 模擬串列埠（mock）：兩顆以上 STS3215 的記憶表與輪模式動態、故障注入；模擬車身航向 `SimChassis`（打滑比例、左右差、陀螺儀偏差與雜訊、IMU 斷線） |
 | `duck_tracks/__main__.py` | CLI |
 | `tests/` | pytest，不需要硬體 |
 
@@ -74,6 +77,9 @@ python -m duck_tracks run   --sim --sim-state /tmp/sim.json --vx 0.1 --seconds 5
 | `heat --minutes 10 --steps 2000 [--spin]` | 定速跑並每 `--every` 秒印溫度與電流。**直行會一直往前走，一定要架空或用 `--spin`**。≥ 65 °C 自動停 |
 | `calibration [--write --left-sign -1 --right-sign 1 --source …]` | 看或寫[這台車的校正檔](#這台車的校正檔左右-id安裝正負號)。只碰檔案，不碰匯流排。`--write` 要給兩個正負號和來源（左右 ID 沒給就沿用檔案裡的，再沒有是 40／41），先印出要寫的內容、要輸入 `yes`，寫完讀回核對 |
 | `calibrate --steps 1000 --seconds 5 [--side left\|right\|both]` | 直接對舵機下固定 steps/s（左右都用 +1，不套安裝正負號），加速完再等 0.5 s，然後用位置回讀算實際 steps/s 與 rpm，印「下指令 vs 實際」、比值、速度暫存器平均、位置往哪邊走。**履帶要架空** |
+| `turn --deg 90` | **原地轉到指定角度，用航向回饋**（[ADR-0027](../../docs/adr/ADR-0027-tracks-heading-feedback.md)）：最快 0.5 rad/s，剩 60° 起線性減速到 0.15 rad/s，剩 1° 停；30 s 沒到就停。轉速是**車身真的轉速**，由內迴路用陀螺儀追（打滑時鏈輪會轉得比較快；`--no-rate-loop` 改回 A 線實驗的做法）。開始前靜止 1 s 估陀螺儀零點偏差。**要放在地上**：架空時車身不轉，「陀螺儀和鏈輪對不上」1 s 後停車。實機要在 Pi 上用裝了 adafruit_bno055 的 venv，並先停掉控制台和 duckd（同一時間只能一個程式開 I2C）；**實機沒跑過**，第一次建議 `--max-yaw 0.3` |
+| `straight --vx 0.05 --seconds 3` | **直行並用航向回饋保持方向**：比例控制（`--kp` 2.0、修正最多 0.3 rad/s），偏超過 30° 停車。一樣只能在地上；實機沒跑過 |
+| `gyro-scale [--turns 2] [--direction left]` | **校正陀螺儀比例係數**（ADR-0027 §2.1）：先在地上做基準，閉迴路轉 N 圈，停下後輸入「車頭還要往同方向再轉幾度」，算出新係數並印出。**預設不寫檔**；加 `--write --source …` 印出內容、輸入 yes 才寫 `~/duck/imu_calibration.json`。`--measured-deg 359.7 --short-deg 10` 不轉圈只算。實機沒跑過 |
 
 共用選項：`--calibration`（校正檔路徑，預設 `~/duck/tracks_calibration.json`）、`--port`（省略時自動找）、`--baud`（預設 1M）、`--timeout`、`--sim`、`--sim-state`、`--sim-ids`、`--sim-fault KIND[:ID][@秒]`（`noreply`／`stall`／`overheat`／`voltblip`（一筆 6.4 V）／`unplug`（整條匯流排：序列埠不見，模仿拔 USB））、`--sync-write`（用 SYNC_WRITE 一次寫兩顆；沒有回應、沒有確認，**沒在實機測過**）。
 
@@ -168,7 +174,7 @@ python -m duck_tracks run   --sim --sim-state /tmp/sim.json --vx 0.1 --seconds 5
 
 - 沒有接進 duckd：鴨子身上的差速驅動後端、`walk` 指令從 `unsupported` 變成可用，是評估的第二階段。
 - 沒有 duck-link：不能從 Nous 控制，也不回報給 Nous。
-- 沒有 IMU（陀螺儀）輸入的 CLI；`Odometry` 已經支援 yaw rate 輸入，等接上 IMU 再用。
+- 航向回饋（`turn`、`straight`）只在模擬測過；實機讀法照 A 線實驗腳本寫好，還沒在實機跑過。控制台、duckd 也還沒接（`track_core` 下一批；duckd 歸 A 線）。
 - 沒有傾角保護（快翻倒時停車），要等有 IMU。
 
 ## 測試
@@ -180,4 +186,4 @@ python -m pytest nous_duck/robot/tracks/tests -q
 
 CI：`.github/workflows/nous-duck-ci.yml` 的 `robot-tracks` job 跑同一組測試（Python 3.13）。
 
-涵蓋：封包與速度編碼、進出輪模式的寫入順序與讀回（含讀回不符、不回應）、左右正負號、校正檔（讀檔、各種壞檔、命令列＞校正檔＞預設值、`calibration --write`）、斜坡（含停止與緊急停止都不超過減速度）、deadman、里程、各安全條件、Ctrl-C 流程、CLI 用 `--sim` 跑 `setup` → `run` → `restore`、`setid`（含 `--allow-others`：10 顆在線改 14 → 41、24 → 40，其他 ID 的記憶表完全沒變、寫入紀錄只有對 `--from` 和新 ID 的三筆；`--to` 已在線、`--from` 不在線、沒給 `--from`、扭力開著、低電壓、留在身上的關節、寫完其他 ID 不見都拒絕或報錯）、`setup` 的設定快照與警告、`calibrate`、`sweep`、`heat` 與故障注入。
+涵蓋：封包與速度編碼、進出輪模式的寫入順序與讀回（含讀回不符、不回應）、左右正負號、校正檔（讀檔、各種壞檔、命令列＞校正檔＞預設值、`calibration --write`）、斜坡（含停止與緊急停止都不超過減速度）、deadman、里程、各安全條件、Ctrl-C 流程、CLI 用 `--sim` 跑 `setup` → `run` → `restore`、`setid`（含 `--allow-others`：10 顆在線改 14 → 41、24 → 40，其他 ID 的記憶表完全沒變、寫入紀錄只有對 `--from` 和新 ID 的三筆；`--to` 已在線、`--from` 不在線、沒給 `--from`、扭力開著、低電壓、留在身上的關節、寫完其他 ID 不見都拒絕或報錯）、`setup` 的設定快照與警告、`calibrate`、`sweep`、`heat` 與故障注入；拔 USB（`--sim-fault unplug`）；航向回饋（`tests/test_heading.py`：陀螺儀積分、方位角展開、零點偏差、看門狗、合理性檢查、轉到角度、保持航向；模擬打滑 0.37 下轉 ±90°、360°，對照同樣打滑的開迴路轉 90° 只到約 57°；IMU 斷線、正負號設錯、架空都會停車；右邊慢 3 % 直行時保持航向 < 0.5°；轉速追蹤內迴路在打滑下追到指令、夾到做得到的上限、飽和時不累積積分；背景讀取執行緒；沒有 adafruit_bno055 時在碰舵機之前拒絕）；陀螺儀比例係數（`tests/test_gyro_scale.py`：IMU 校正檔與壞檔、係數只在來源層套一次、模擬陀螺儀多報時未校正轉不足、套用後到位、`gyro-scale` 算與寫檔要 yes）。
