@@ -186,6 +186,31 @@ def test_replay_t3_right_run():
     assert m.outlier_counts[41]["溫度"] == 6  # +3～+9 °C 的 6 筆
 
 
+# 同一天 T3 兩邊 −1000 steps/s 8 s（A 線補充）：右 41 兩筆單筆怪讀值，status 0、讀取成功、電流 39 mA。
+# t=6.0007 溫度 42 °C（前後 29–31）、電壓 7.6；t=6.6005 電壓 6.9 V（前後 7.6–7.7）。
+# 兩邊 +1000 那段沒有單筆怪讀值，不另外回放。基準取 7.7 V、30 °C（前後範圍的中間）。
+T3_BOTH_N = 160  # 8 s
+
+
+def _series_n(n, base, spikes):
+    xs = [base] * n
+    for t, v in spikes.items():
+        xs[round(t / T3_DT)] = v
+    return xs
+
+
+def test_replay_t3_both_reverse_1000():
+    volt41 = _series_n(T3_BOTH_N, 7.7, {6.0007: 7.6, 6.6005: 6.9})
+    temp41 = _series_n(T3_BOTH_N, 30, {6.0007: 42})
+    m = SafetyMonitor()
+    for k in range(T3_BOTH_N):
+        v = m.check({40: tel(40, temp=30, volt=7.7), 41: tel(41, temp=temp41[k], volt=volt41[k], current_ma=39.0)},
+                    k * T3_DT)
+        assert not v.stop, (k, v.reasons)
+    assert m.outlier_counts[41] == {"電壓": 1, "溫度": 1}  # 6.9 V、42 °C（7.6 V 差 0.1 V 不算）
+    assert m.outlier_counts[40] == {"電壓": 0, "溫度": 0}
+
+
 def test_replay_t3_pattern_near_thresholds():
     """同樣的跳動形狀搬到門檻附近（假設的情境，不是實機數字）：
     電壓基準 6.9 V、單筆往下掉 0.8 V；溫度基準 58 °C、單筆往上 +9 °C。
