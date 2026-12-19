@@ -47,7 +47,7 @@ python -m duck_tracks run   --sim --sim-state /tmp/sim.json --vx 0.1 --seconds 5
 | 驅動鏈輪等效半徑 | 22.92 mm（18 齒 × 節距 8 mm ÷ 2π；轉一圈履帶走 144 mm） | `hardware/tracks/cad`（節線＝履帶中性面），`drive.py` |
 | 兩條履帶中心距 B | 234.4 mm（履帶中心 y ±117.2；2026-12-12 縮窄前 274.4） | `hardware/tracks/cad/stl/parts.json` 的 `track_gauge_B_mm`，`drive.py` |
 | 左／右舵機 ID | 40／41（拆腿版是沿用右踝 14、左踝 24 用 `setid` 改成 41、40，使用者 2026-12-19；避開鴨子關節用的 10–33；`--left`／`--right` 給 10–33 會被拒絕，除非加 `--allow-duck-ids`。鴨子坐車時履帶和腿可能接在同一條匯流排，把腿的舵機改成輪模式會讓腿整圈轉。[拆腿版](../../hardware/tracks/cad/README.md#拆腿版)可以拿拆下來的腿部舵機（原本 ID 12～14、22～24）用 `setid` 改成 40／41；髖 yaw、髖 roll（10、11、20、21）還在匯流排上） | `--left`、`--right`；沒給就讀[這台車的校正檔](#這台車的校正檔左右-id安裝正負號) |
-| 左／右安裝正負號 | **這台車：−1／+1**（2026-12-19 實機 T3，使用者目視：給正速度時左 40 往後、右 41 往前，左右沒有裝反），寫在校正檔。沒有校正檔時的預設 +1／−1 是鏡像安裝的猜測，這台車兩邊都相反 | `--left-sign`、`--right-sign` ＞ 校正檔 ＞ 預設值（會警告「方向未校正」） |
+| 左／右安裝正負號 | **這台車：−1／+1**（2026-12-19 實機 T3 使用者目視：給正速度時左 40 往後、右 41 往前，左右沒有裝反；T4 用這組值 `run --vx`、`--yaw` 方向都對），寫在校正檔。沒有校正檔時的預設 +1／−1 是鏡像安裝的猜測，這台車兩邊都相反 | `--left-sign`、`--right-sign` ＞ 校正檔 ＞ 預設值（會警告「方向未校正」） |
 | 速度上限 | 3400 steps/s ≈ 49.8 rpm ≈ 0.120 m/s | `--max-steps`；STS3215 7.4 V 空載約 52 rpm（評估 §5） |
 | 加速度 | 0.5 m/s² | `--accel` |
 | 減速度 | 1.0 m/s²（停止、緊急停止、deadman 都用） | `--decel`；評估推算 3.9–4.9 m/s² 可能往前翻 |
@@ -82,13 +82,16 @@ python -m duck_tracks run   --sim --sim-state /tmp/sim.json --vx 0.1 --seconds 5
 台架 CLI、控制台的履帶分頁、duckd `--tracks` 讀**同一份**：`~/duck/tracks_calibration.json`（`duck_tracks/calibration.py`），放在 `body_profile.json` 旁邊。
 
 ```json
-{"left_id": 40, "right_id": 41, "left_sign": -1, "right_sign": 1, "source": "2026-12-19 實機 T3，使用者目視"}
+{"left_id": 40, "right_id": 41, "left_sign": -1, "right_sign": 1, "source": "2026-12-19 實機 T3（單邊方向）＋T4（vx、yaw），使用者目視"}
 ```
 
-- 上面就是這台車的值（2026-12-19 實機 T3，A 線記錄、使用者目視：40 在鴨子自己的左邊、給正速度往後轉；41 在右邊、往前轉；左右沒有裝反）。**repo 不會自己把它寫到 Pi**，要在 Pi 上執行（台架工具在 `~/duck/tracks-bench/`）：
+- 上面就是這台車的值（2026-12-19 實機，A 線記錄、使用者目視）：
+  - T3：40 在鴨子自己的左邊、給正速度往後轉；41 在右邊、往前轉；左右沒有裝反。
+  - T4（架空，`--left-sign -1 --right-sign 1`）：`run --vx 0.05` 3 s 兩條都往前；`run --yaw 0.3` 3 s 左後右前＝原地左轉（逆時針為正，符合定義）。CLI 印的里程 +0.145 m、轉角 +50.6°（預期約 52°）是**架空時的輪速積分**，不是落地量測。
+- **repo 和部署腳本都不會把它寫到 Pi**，也不會覆蓋已有的檔（`deploy_console.sh` 只在缺檔時提示）。要在 Pi 上執行（台架工具在 `~/duck/tracks-bench/`）：
 
   ```bash
-  python -m duck_tracks calibration --write --left 40 --right 41 --left-sign -1 --right-sign 1 --source "2026-12-19 實機 T3，使用者目視"
+  python -m duck_tracks calibration --write --left 40 --right 41 --left-sign -1 --right-sign 1 --source "2026-12-19 實機 T3（單邊方向）＋T4（vx、yaw），使用者目視"
   ```
 
 - `left_id`／`right_id` 是鴨子**自己的**左、右。左右裝反時改 ID（例如 left 41、right 40），不要改正負號：改正負號只會讓直走對，原地轉向會顛倒。

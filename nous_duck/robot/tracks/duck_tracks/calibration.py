@@ -5,7 +5,7 @@
 - 檔案：`~/duck/tracks_calibration.json`，放在 `body_profile.json` 旁邊。內容：
 
       {"left_id": 40, "right_id": 41, "left_sign": -1, "right_sign": 1,
-       "source": "2026-12-19 實機 T3，使用者目視"}
+       "source": "2026-12-19 實機 T3（單邊方向）＋T4（vx、yaw），使用者目視"}
 
   - `left_id`／`right_id`：鴨子**自己的**左邊、右邊各是哪顆舵機。萬一左右裝反，改這兩個 ID，不要改正負號。
   - `left_sign`／`right_sign`：+1 表示「給正速度時，這條履帶往前」，−1 表示往後。

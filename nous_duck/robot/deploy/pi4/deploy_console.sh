@@ -114,6 +114,16 @@ ssh "$HOST" "systemctl is-active --quiet $UNIT" || { ssh "$HOST" "journalctl -u 
 
 case "$HOST" in *.*) WEB_HOST="$HOST" ;; *) WEB_HOST="$HOST.local" ;; esac
 echo
+# 履帶校正檔：只檢查、不寫也不覆蓋（這台車的實機校正值，由人在 Pi 上放；見 nous_duck/robot/tracks/README.md）
+if ssh "$HOST" 'grep -qs "\"legless\"" ~/duck/body_profile.json'; then
+  if ssh "$HOST" 'test -f ~/duck/tracks_calibration.json'; then
+    echo "履帶校正檔：~/duck/tracks_calibration.json 已存在（沒有動它）"
+  else
+    echo "⚠ 方向未校正，履帶不能用：Pi 上沒有 ~/duck/tracks_calibration.json（這支腳本不會自己寫）。"
+    echo "  範例（數值要是這台車實測的；寫法見 nous_duck/robot/tracks/README.md「這台車的校正檔」）："
+    echo "  cd ~/duck/tracks-bench && ~/duck/duckd-venv/bin/python -m duck_tracks calibration --write --left 40 --right 41 --left-sign … --right-sign … --source \"日期、怎麼量的\""
+  fi
+fi
 if [ -n "$AUTH_ARG" ]; then
   TOKEN="$(ssh "$HOST" 'cat ~/.config/nous-duck/console_token')"
   echo "部署完成。用瀏覽器開（網址含 token，不要貼到公開的地方）："
