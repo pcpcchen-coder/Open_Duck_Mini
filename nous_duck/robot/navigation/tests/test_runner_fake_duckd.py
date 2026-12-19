@@ -1,7 +1,7 @@
 """導航執行器（duck_nav/runner.py）對**假 duckd**（servo_console/fake_duckd.py，mock）的閉迴路測試。
 
 假 duckd 裡跑真的 `track_core`（航向回饋、轉速內迴路、指令期限、IMU 看門狗），航向來源是模擬陀螺儀
-（輪速 × 有效比例 0.61＋零偏）。**它不是真的 duckd、不是實機**：沒有車身位置，這裡的「真實位置」是
+（輪速 × 有效比例 0.61＋零偏）。**它不是真的 duckd、不是實機**：它的 `odometry` 是鏈輪里程，不是真實位置；這裡的「真實位置」是
 用假 duckd 送出的履帶速度與模擬陀螺儀的真實航向自己積出來的。驗證層級：單元測試＋假 duckd（mock）。
 """
 
@@ -200,7 +200,7 @@ def test_unix_socket_transport_against_fake_duckd():
 # ---------------------------------------------------------------- 真 duckd 式的 drive-status（2026-12-19 回歸）
 
 class RealishRig(Rig):
-    """在假 duckd 的 drive-status 上補真 duckd 才有的欄位（mock）：
+    """在假 duckd 的 drive-status 上自己填真 duckd 式的欄位（mock；寫於 J 線 #257 之前，那之後假 duckd 本身也有 `last`，這裡照舊覆寫）：
     - `last.cmd` ＝ track_core 這一圈的輸出（vx 讓路後、轉速內迴路補過打滑），照 duckd/duckd/tracks.py 的寫法；
     - `yaw_requested`：`with_yaw_requested=True` 時用假 duckd 給的值（A 線 #255 之後的 track_core 有），沒有就自己填最後一筆
       drive-cmd 的 yaw；`False` 時把欄位拿掉，模擬舊版 duckd。#255 合併前後都要過。"""

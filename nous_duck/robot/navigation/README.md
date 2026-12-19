@@ -169,8 +169,8 @@ python -m duck_nav.runner --map ~/duck/nav/maps/home.duckmap.json --pose 0.6,0.6
 測試是 `tests/test_runner_fake_duckd.py`，對手是 `servo_console/fake_duckd.py`。**驗證層級是單元測試＋假 duckd（mock）**：
 
 - 假 duckd 裡跑真的 `track_core`；陀螺儀是「輪速 × 0.61＋零偏」的模擬。
-- 假 duckd 沒有車身位置，「真實位置」是測試自己用送出的履帶速度與模擬航向積出來的。
-- 假 duckd 的 `drive-status` 比真的少 `odometry`、`last`、`limits`（ADR-0028 §5 第 6 項）。
+- 「真實位置」是測試自己用送出的履帶速度與模擬航向積出來的。假 duckd 的 `odometry` 是鏈輪里程（和真 duckd 同一種算法），不是真實位置。
+- 假 duckd 的 `drive-status` 欄位已和真的對齊（J 線 #257，ADR-0028 §5 第 6 項）：有 `odometry`、`last`、`limits`、`ids`、`torque_off`，另標 `mock: true`。`last.cmd` 和真的一樣是 track_core 這一圈的輸出，不是客戶端送的值。
 - 讀值欄位（A 線 #255）：`heading.t` 有就拿來算轉速的時間差，沒有就退回「收到時間 − `age_s`」；`measured.moving` 有值就當「有在動」，是 null 或沒有這個欄位時不當成沒在動，退回 `not drive.stopped`。兩種情況（新版、拿掉這些欄位的舊版假 duckd）都測過。
 
 | 情況 | 結果（假 duckd） |
