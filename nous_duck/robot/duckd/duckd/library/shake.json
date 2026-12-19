@@ -1,6 +1,6 @@
 {
   "id": "shake",
-  "version": 1,
+  "version": 2,
   "category": "A",
   "description": "搖頭（左、右、左、回正）",
   "interpolation": "min_jerk",
@@ -12,23 +12,23 @@
     "head": {
       "head_yaw": [
         [
-          0,
+          0.0,
           0
         ],
         [
-          0.8,
+          1.2,
           0.2
         ],
         [
-          2.3,
+          3.45,
           -0.2
         ],
         [
-          3.8,
+          5.7,
           0.2
         ],
         [
-          4.6,
+          6.9,
           0
         ]
       ]

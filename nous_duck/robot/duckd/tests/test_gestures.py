@@ -71,8 +71,8 @@ def test_only_real_verified_gestures_are_listed_by_default():
 
 def test_gesture_plays_through_arbiter_and_reports_done(h):
     ack = h.cmd("gesture", {"name": "nod"})
-    assert ack["status"] == "accepted" and ack["applied"] == {"name": "nod", "duration_s": 2.8}
-    h.run(3.5)
+    assert ack["status"] == "accepted" and ack["applied"] == {"name": "nod", "duration_s": 4.2}
+    h.run(5.0)
     done = h.events("gesture_done")
     assert len(done) == 1 and done[0]["request_id"] == ack["request_id"]
     assert done[0]["data"] == {"name": "nod", "completed": True, "clamped": False}
@@ -88,7 +88,7 @@ def test_second_gesture_while_playing_is_refused(h):
     h.run(0.5)
     ack = h.cmd("gesture", {"name": "nod"})
     assert ack["status"] == "rejected" and ack["detail"].startswith("busy")
-    h.run(5.0)
+    h.run(7.5)
     assert [e["data"]["name"] for e in h.events("gesture_done")] == ["shake"]
     assert h.cmd("gesture", {"name": "nod"})["status"] == "accepted"
 
@@ -104,6 +104,6 @@ def test_look_interrupts_gesture(h):
 def test_gesture_is_clamped_by_window_and_says_so():
     h = make_harness(limits=Limits(head_window=math.radians(5)))
     h.cmd("gesture", {"name": "nod"})
-    h.run(3.5)
+    h.run(5.0)
     assert h.events("gesture_done")[0]["data"]["clamped"] is True
     assert min(s["head_pitch"] for s in h.body.setpoints) >= -math.radians(5) - 1e-9

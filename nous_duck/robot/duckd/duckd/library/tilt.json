@@ -1,6 +1,6 @@
 {
   "id": "tilt",
-  "version": 1,
+  "version": 2,
   "category": "A",
   "description": "歪頭一下再回正",
   "interpolation": "min_jerk",
@@ -12,19 +12,19 @@
     "head": {
       "head_roll": [
         [
-          0,
+          0.0,
           0
         ],
         [
-          0.8,
-          0.2
-        ],
-        [
-          1.6,
+          1.2,
           0.2
         ],
         [
           2.4,
+          0.2
+        ],
+        [
+          3.6,
           0
         ]
       ]
