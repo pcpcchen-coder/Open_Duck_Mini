@@ -66,6 +66,7 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
                 "tracking_paused": getattr(core, "tracking_paused", None),
                 "voice_follow": dict(getattr(core, "voice_follow", {})),
                 "head_hold": _hold_view(getattr(core, "head_hold", None)),
+                "head": core.head_view(now) if hasattr(core, "head_view") else None,
                 "moves": core.moves_status() if hasattr(core, "moves_status") else None,
                 "voice_phrases": core.voice_phrases.status() if getattr(core, "voice_phrases", None) is not None else None,
                 "hold_watch": dict(getattr(core, "hold_watch", {})),
@@ -97,8 +98,17 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
             seconds = min(10.0, max(0.5, float(request.get("duration_s", 5.0))))
         except (TypeError, ValueError):
             return {"ok": False, "error": "duration_s is not a number"}
-        core.eyes.express(name, seconds)
-        return {"ok": True, "expression": name, "seconds": seconds, "panel": core.eyes.panel_kind}
+        core.eyes.express(name, seconds, source="local")
+        out = {"ok": True, "expression": name, "seconds": seconds, "panel": core.eyes.panel_kind}
+        if request.get("sound") is True:
+            # 操控頁的手動表情要有音效（使用者 2026-12-19 決定，ADR-0024）；設定頁的預覽不帶 sound，不出聲。
+            # 在這條本機控制執行緒裡等 duck-voice 回覆（最多 0.3 s）：沒拿 core.lock，控制迴圈照常跑。
+            out["sound"] = local_expression_sound(core, name)
+        return out
+    if cmd == "expressions":
+        if core.eyes is None:
+            return {"ok": False, "error": "eyes renderer is not running"}
+        return {"ok": True, "expressions": core.eyes.catalog(), **core.eyes.expression_state()}
     if cmd == "eyes-reinit":
         return eyes_reinit(core.eyes, bool(request.get("hard", True)))
     try:
@@ -352,6 +362,19 @@ def request(cmd: str, path: Path | None = None, timeout: float = 15.0, **fields)
         s.connect(str(path or default_socket_path()))
         s.sendall((json.dumps({"cmd": cmd, **fields}) + "\n").encode("utf-8"))
         return json.loads(s.makefile("r", encoding="utf-8").readline())
+
+
+def local_expression_sound(core, name: str) -> dict:
+    """本機手動表情的音效（cause `local_express`）：`{requested, sound, cue_sent, played, reason}`。
+    `played` 是 true（duck-voice 已開始播，不代表喇叭真的有聲音）／false（沒播，帶原因）／null（不知道）。"""
+    sound = core.eyes.sound_of(name) if hasattr(core.eyes, "sound_of") else None
+    base = {"requested": True, "sound": sound}
+    if not sound:
+        return {**base, "cue_sent": False, "played": False, "reason": "no_sound"}  # 這個表情沒有音效
+    voice = getattr(core, "voice", None)
+    if voice is None or not hasattr(voice, "expression_sound_wait"):
+        return {**base, "cue_sent": False, "played": False, "reason": "voice_relay_off"}  # duckd 沒開 presence 轉送
+    return {**base, **voice.expression_sound_wait(sound, name, "local_express")}
 
 
 def _hold_view(hold: dict | None) -> dict | None:

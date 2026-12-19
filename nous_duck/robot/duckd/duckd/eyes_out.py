@@ -66,6 +66,8 @@ class EyesOutput:
         self._base = "neutral"  # presence 決定的表情
         self._override: tuple[str, float] | None = None  # express 指定的（表情, 到期時間）
         self._override_kind: str | None = None  # None＝沒指定時限；"timed"＝有 duration_s；"speech"＝這段話的情緒（until=speech_end）
+        #: 指定表情是誰叫的（status 的 eyes.expression_source）："nous"／"local"（本機操控頁、設定頁預覽）／"speech"
+        self._override_source = "nous"
         #: 本機警示（例如快沒電）：（表情, 到期時間）。蓋過 presence 與 express，到期自己消失（不永久蓋掉其他表情）
         self._alert: tuple[str, float] | None = None
         self._speech_started = False  # "speech" 的：鴨子已經進入過 speaking（之後一離開 speaking 就結束）
@@ -127,9 +129,13 @@ class EyesOutput:
     def speech_emotion_ok(self, name: str) -> bool:
         return self._de.speech_emotion_ok(name)
 
-    def express(self, name: str, duration_s: float | None, until: str | None = None, speaking: bool = False) -> None:
-        """`until="speech_end"`：這段話的情緒，說完（離開 speaking）就回到對話狀態的表情；`speaking`＝現在已經在說話。"""
+    def express(self, name: str, duration_s: float | None, until: str | None = None, speaking: bool = False,
+                source: str = "nous") -> None:
+        """`until="speech_end"`：這段話的情緒，說完（離開 speaking）就回到對話狀態的表情；`speaking`＝現在已經在說話。
+
+        `source`：誰叫的（"nous"／"local"），只給 status 看；本機和 Nous 寫同一個欄位，最後一個指令贏。"""
         with self._lock:
+            self._override_source = "speech" if until == "speech_end" else source
             if until == "speech_end":
                 hold = SPEECH_CAP_S if duration_s is None else min(float(duration_s), SPEECH_CAP_S)
                 self._override = (name, self._t() + hold)
@@ -296,6 +302,25 @@ class EyesOutput:
         with self._lock:
             return self._current()
 
+    def expression_state(self) -> dict:
+        """現在的表情、誰決定的（alert／local／nous／speech／presence）、還剩幾秒（沒有時限是 null）。"""
+        with self._lock:
+            name = self._current()
+            t = self._t()
+            if self._alert:
+                return {"expression": name, "expression_source": "alert",
+                        "expression_until_s": round(max(self._alert[1] - t, 0.0), 2)}
+            if self._override:
+                end = self._override[1]
+                return {"expression": name, "expression_source": self._override_source,
+                        "expression_until_s": None if end == float("inf") else round(max(end - t, 0.0), 2)}
+            return {"expression": name, "expression_source": "presence", "expression_until_s": None}
+
+    def catalog(self) -> list[dict]:
+        """本機 `expressions`：每個表情的 id、中文名、音效代號、Nous 能不能叫（不能＝本機專用，反映真實狀態）。"""
+        return [{"id": e.id, "name_zh": e.name_zh, "sound": e.sound, "nous_allowed": self._de.nous_can_request(e.id)}
+                for e in self._de.EXPRESSIONS.values()]
+
     def _t(self) -> float:
         return time.monotonic() - self._t0
 
@@ -437,7 +462,7 @@ class EyesOutput:
     def stats(self) -> dict:
         with self._lock:
             camera = bool(self._device.camera_streaming)
-        out: dict = {"panel": self.panel_kind, "frames": self.frames, "expression": self.expression,
+        out: dict = {"panel": self.panel_kind, "frames": self.frames, **self.expression_state(),
                      "brightness": self.brightness, "fps_target": self.fps, "camera_streaming": camera, "ring": self.ring,
                      "ring_style": self.ring_settings()}
         recent = [t for t in self._shown_at if time.monotonic() - t <= 3.0]

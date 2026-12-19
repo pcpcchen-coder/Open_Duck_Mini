@@ -45,6 +45,13 @@ duckd（知道表情為什麼換）                         duck-voice（喇叭�
 - **喇叭只有一個主人負責本機聲音**：`duck-voice` 已經在播 `listen_on`、已經有閘門與音量上限，而且已經從 duckd 收 presence（同一個埠 8794）。表情音效加在這裡，不在 duckd 另開播放程式（duckd 是 50 Hz 控制迴圈，不該等 `aplay`）。
 - duckd 只判斷「這次換表情該不該有聲音」（它知道是 Nous 叫的、說話情緒、還是 presence 換的）；聲音相關的規則全在 `duck-voice` 執行，設定頁的試聽也走同一個閘門。
 - 只送音效代號與原因，沒有音訊。UDP 送到沒人聽的 loopback 埠不會出錯：`duck-voice` 沒在跑時 duckd 不受影響，只是沒有聲音。
+- **本機手動表情要知道有沒有出聲（2026-12-19 補充，A2b）**：提示多帶 `id`，`duck-voice` 回
+  `{"v":1,"kind":"expression_sound_result","id":…,"played":true|false,"reason":…}` 到送來的位址（只回 loopback）。
+  - `played: true`＝第一段聲音已經寫進播放裝置（開始播了），**不代表喇叭真的有聲音**（沒有麥克風回讀）。
+  - `played: false`＝沒播，`reason` 是 §2.4 的原因代碼或 `speaker_not_found`／`playback_error`。
+  - duckd 用暫時的 socket 等最多 0.3 s，只在本機控制介面那條執行緒等（不拿 core.lock、不卡控制迴圈）；等不到是
+    `played: null`、`reason: no_reply`（`duck-voice` 沒在跑、舊版或太慢），不推定有播也不推定沒播。
+  - 沒帶 `id` 的提示照舊不回：Nous 的 `express` 只送不等，舊版 duckd 不受影響。不動 duck-link schema。
 
 ### 2.3 什麼時候播
 
@@ -55,6 +62,7 @@ duckd（知道表情為什麼換）                         duck-voice（喇叭�
 | presence 換的（被叫醒、在聽、在想、在說、處理中、出錯、待機、睡覺） | **不播** | 被叫醒已經有 `listen_on`；其他是對話中（麥克風開著、Chromium 佔喇叭）或回到休息 |
 | 有時限的表情到期、回到 presence 的表情 | 不播 | 不是新的表情 |
 | 設定頁「在鴨子上預覽」（眼睛） | 不播 | 那是看樣子；聽聲音另有按鈕（§2.5） |
+| 控制台操控頁的手動表情按鈕（本機 `express` 帶 `sound: true`，cause `local_express`；**使用者 2026-12-19 決定「要有音效」**，A 線 A2b） | **送提示**；`duck-voice` 照同一套規則檢查（總開關、靜音、對話中、夜間、節流、冷卻、正在播），**規則不放寬** | 站在鴨子旁邊的人刻意按的社交表情，和 Nous 的 `express` 同等。設定頁的預覽不帶 `sound`，照舊不出聲 |
 | 代表真實狀態的表情（`worried` 求救、`low_battery`、`charging`、`waking`） | **現在沒有程式觸發這些表情**，所以也不會播：**低電量、求救時鴨子現在不會叫**，這些音效只有設定頁的試聽會播。2026-12-05 起 `low_battery` 由 duckd 的快沒電預警觸發（ADR-0012 補充 2026-12-05），照下面 §2.4 的規則播 `battery_low`（cause `low_battery`）；其他仍沒有程式觸發 | 等它們接上時再依 §2.4 第 6 點處理，不做假開關 |
 
 **對話中（`duck-voice` 收到的 presence 是 wake／listening／thinking／speaking／working）一律不播**，包括 Nous 在對話中叫的表情。理由：
@@ -122,7 +130,7 @@ duckd（知道表情為什麼換）                         duck-voice（喇叭�
 
 ## 4. 驗證
 
-- 單元測試：duckd 的觸發規則（說話情緒不送、有音效才送、沒有 `duck-voice` 不出錯）；`duck-voice` 的檢查順序與每個原因、試聽的回覆、播完 0.5 秒內不聽喚醒詞；設定 schema、設定頁的兩個 API；`--audition` 產生的檔可重現。
+- 單元測試：duckd 的觸發規則（說話情緒不送、有音效才送、沒有 `duck-voice` 不出錯；本機手動表情帶 `sound` 才送、等回覆不卡控制迴圈、沒回覆是 `null`）；`duck-voice` 帶 `id` 時開始播就回 `played: true`、被擋下或播放失敗回 `false` 帶原因；`duck-voice` 的檢查順序與每個原因、試聽的回覆、播完 0.5 秒內不聽喚醒詞；設定 schema、設定頁的兩個 API；`--audition` 產生的檔可重現。
 - 離線：21 個 wav 由程式重新產生與版控中的一致（既有測試）。
 - **沒做**：部署、在鴨子喇叭上播、量音量、確認對話中 Chromium 是否一直佔著喇叭。
 - **未完成**：代表真實狀態的音效裡，`help_call`、`charge_start` 沒有任何程式觸發，只有試聽會播；鴨子求救、充電時**現在不會叫**（§2.3、§5 後續 3）。`battery_low` 2026-12-05 起由快沒電預警觸發（ADR-0012 補充 2026-12-05；單元測試，沒有在實機上觸發過）。

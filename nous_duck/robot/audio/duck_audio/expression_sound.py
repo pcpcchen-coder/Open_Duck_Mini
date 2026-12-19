@@ -42,7 +42,8 @@ PREVIEW_GAP_S = 1.0
 #: duckd 的快沒電預警（2026-12-05，cause `low_battery`）會提示 battery_low；help_call、charge_start 還沒有程式觸發，只有試聽。
 STATE_SOUNDS = frozenset({"help_call", "battery_low", "charge_start"})
 #: duckd 送來的原因
-CAUSES = ("nous_express", "low_battery")
+#: local_express：本機操控頁的手動表情（2026-12-19 使用者決定要有音效；ADR-0024）
+CAUSES = ("nous_express", "low_battery", "local_express")
 
 REASON_ZH = {
     "unknown_sound": "不認得這個音效",
