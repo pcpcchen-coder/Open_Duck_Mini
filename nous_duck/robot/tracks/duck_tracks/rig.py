@@ -4,6 +4,9 @@
 `run_guarded`：第一次 Ctrl-C 走減速斜坡；斜坡途中再按一次就直接關扭力（輪模式下關扭力＝履帶
 滑行，不會急煞）。
 
+有航向來源（`heading`，ADR-0027）時，每個週期也讀一次航向：超過 0.3 s 讀不到、或陀螺儀和鏈輪對不上
+（`heading.PlausibilityCheck`）就照減速斜坡停車；里程的轉角改用航向來源，鏈輪估的轉角另外記。
+
 這是筆電上的台架工具，不經過 duckd、沒有 duck-link。驗證層級：單元測試＋模擬匯流排。
 """
 from __future__ import annotations
@@ -15,6 +18,8 @@ import re
 from dataclasses import dataclass
 
 from .drive import DifferentialDrive, DriveConfig, DriveOutput
+from .heading import (HeadingReading, HeadingSource, HeadingWatchdog, PlausibilityCheck, RateOutput, YawRateTracker,
+                      yaw_priority_vx)
 from .odom import Odometry
 from .safety import Limits, SafetyMonitor
 from .sts import PORT_GONE_ADVICE, Bus, BusError, PortGone
@@ -74,7 +79,8 @@ class RecordLog:
 
 class TrackRig:
     def __init__(self, bus: Bus, cfg: RigConfig, drive_cfg: DriveConfig, clock,
-                 limits: Limits | None = None, log: RecordLog | None = None, out=print):
+                 limits: Limits | None = None, log: RecordLog | None = None, out=print,
+                 heading: HeadingSource | None = None, heading_timeout_s: float | None = None):
         self.bus = bus
         self.cfg = cfg
         self.drive_cfg = drive_cfg
@@ -92,6 +98,21 @@ class TrackRig:
         self.last_samples: dict[int, Telemetry | None] = {}
         self.t0: float | None = None
         self._warned: dict[str, float] = {}
+        # 航向（ADR-0027）
+        self.heading = heading
+        self.heading_watch = HeadingWatchdog() if heading_timeout_s is None else HeadingWatchdog(heading_timeout_s)
+        self.plausible = PlausibilityCheck()
+        self.heading_last: HeadingReading | None = None
+        self.heading_now: HeadingReading | None = None  # 最近一個週期讀到的（讀不到是 None）
+        self.heading_start: float | None = None
+        self._odom_heading: HeadingReading | None = None
+        self.tracks_turned = 0.0  # 鏈輪估的累積轉角（rad），和航向來源比較打滑
+        self.rate_loop: YawRateTracker | None = None  # 轉速追蹤內迴路（有的話，command_body 用）
+        self.rate_out: RateOutput | None = None
+        self.heading_rate_avg: float | None = None  # 這個週期的平均轉速 Δyaw ÷ Δt（rad/s）；內迴路、合理性檢查用
+        self._prev_heading: HeadingReading | None = None
+        self.drive_limited = False  # 上一拍送出的速度被夾住或還在斜坡上（內迴路不往同一邊積分）
+        self.vx_requested: float | None = None  # command_body 收到的 vx（讓路前）
 
     @property
     def ids(self) -> list[int]:
@@ -169,6 +190,7 @@ class TrackRig:
             self.t0 = now
         samples = self._read()
         self.last_samples = samples
+        reading = self._read_heading(samples, now)
         verdict = self.safety.check(samples, now)
         for w in verdict.warnings:
             self._warn(w, now)
@@ -178,6 +200,8 @@ class TrackRig:
             self.drive.estop(reason)
 
         out = self.drive.update(now)
+        self.drive_limited = out.clamped or abs(out.left_mps - out.target_left) > 1e-9 \
+            or abs(out.right_mps - out.target_right) > 1e-9
         write_ok = True
         try:
             write_speeds(self.bus, {self.cfg.left_id: out.left_steps, self.cfg.right_id: out.right_steps},
@@ -202,15 +226,82 @@ class TrackRig:
         if all(samples[sid] is not None for sid in self.ids):
             totals = {sid: self.unwrap[sid].total for sid in self.ids}
             if self._odom_prev is not None:
-                self.odom.update(totals[self.cfg.left_id] - self._odom_prev[self.cfg.left_id],
-                                 totals[self.cfg.right_id] - self._odom_prev[self.cfg.right_id])
+                dl = totals[self.cfg.left_id] - self._odom_prev[self.cfg.left_id]
+                dr = totals[self.cfg.right_id] - self._odom_prev[self.cfg.right_id]
+                ml, mr = self.odom.steps_to_track_m(dl, self.cfg_sign("left")), self.odom.steps_to_track_m(dr, self.cfg_sign("right"))
+                self.tracks_turned += (mr - ml) / self.drive_cfg.track_width_m
+                gyro = None
+                if reading is not None and self._odom_heading is not None and now > self._odom_heading.t:
+                    gyro = ((reading.yaw - self._odom_heading.yaw) / (now - self._odom_heading.t), now - self._odom_heading.t)
+                if gyro is not None:
+                    self.odom.update(dl, dr, gyro_yaw_rate=gyro[0], dt=gyro[1])
+                else:
+                    self.odom.update(dl, dr)
             self._odom_prev = totals
+            self._odom_heading = reading
 
         rec = self._record(now, out, samples, write_ok, verdict.warnings, ambiguous, verdict.outliers)
         self.last = rec
         if self.log:
             self.log.write(rec)
         return rec
+
+    def command_body(self, vx: float, yaw_rate: float, now: float) -> bool:
+        """車身指令（yaw_rate 是真的轉速）。
+
+        有內迴路就用上一拍的平均轉速追；沒有就直接當運動學指令。兩種都是**轉速優先、vx 讓路**
+        （`heading.yaw_priority_vx`）：不讓 `limit_pair` 把轉速一起縮小；縮過的 vx 記在紀錄檔 `body_vx_cmd`。"""
+        if self.rate_loop is None:
+            self.rate_out = None
+            kin = yaw_rate
+        else:
+            self.rate_out = self.rate_loop.update(yaw_rate, self.heading_rate_avg, now, limited=self.drive_limited)
+            kin = self.rate_out.kin_rate
+        self.vx_requested = vx
+        vx_ok = yaw_priority_vx(vx, kin, self.drive_cfg.max_track_speed, self.drive_cfg.track_width_m)
+        return self.drive.command(vx_ok, kin, now)
+
+    def cfg_sign(self, side: str) -> int:
+        return self.drive_cfg.left_sign if side == "left" else self.drive_cfg.right_sign
+
+    def _read_heading(self, samples, now: float) -> HeadingReading | None:
+        """讀一次航向；讀不到超過期限、或和鏈輪對不上，就觸發安全停車（照減速斜坡）。"""
+        if self.heading is None:
+            return None
+        reading = self.heading.read(now)
+        self.heading_now = reading
+        prev = self._prev_heading
+        self.heading_rate_avg = None
+        if reading is not None and prev is not None and reading.t > prev.t:
+            self.heading_rate_avg = (reading.yaw - prev.yaw) / (reading.t - prev.t)
+        if reading is not None:
+            self._prev_heading = reading
+            self.heading_last = reading
+            if self.heading_start is None:
+                self.heading_start = reading.yaw
+        problem = self.heading_watch.feed(reading, now)
+        rate = self.heading_rate_avg if self.heading_rate_avg is not None else (reading.rate if reading else None)
+        if problem is None and rate is not None:
+            problem = self.plausible.feed(self._expected_yaw_rate(samples), rate, now)
+        if problem is not None:  # 同一種類只記第一次（SafetyMonitor.trip）
+            self.safety.trip("imu", problem)
+        return reading
+
+    def _expected_yaw_rate(self, samples) -> float | None:
+        """用兩顆的回讀速度算的轉速（rad/s，沒算打滑）。"""
+        tl, tr = samples.get(self.cfg.left_id), samples.get(self.cfg.right_id)
+        if tl is None or tr is None:
+            return None
+        spm = self.drive_cfg.steps_per_meter
+        vl = tl.speed_steps * self.drive_cfg.left_sign / spm
+        vr = tr.speed_steps * self.drive_cfg.right_sign / spm
+        return (vr - vl) / self.drive_cfg.track_width_m
+
+    def heading_turned(self) -> float | None:
+        """航向來源量到的累積轉角（rad）；沒有航向來源或還沒讀到回傳 None。"""
+        if self.heading_last is None or self.heading_start is None:
+            return None
+        return self.heading_last.yaw - self.heading_start
 
     def _record(self, now: float, out: DriveOutput, samples, write_ok: bool, warnings, ambiguous,
                 outliers=None) -> dict:
@@ -253,10 +344,33 @@ class TrackRig:
             "odom_turned": round(p.turned, 4),
             "odom_distance": round(p.distance, 4),
             "odom_yaw_source": p.yaw_source,
+            "tracks_turned": round(self.tracks_turned, 4),
             "unwrap_ambiguous": ambiguous,
             "warnings": "；".join(warnings),
             "estop_reason": out.estop_reason or "",
         })
+        # 車身指令（applied_cmd 的定義，ADR-0027 §2.4 D）：斜坡與夾限**之後**、這一拍真的送出去的
+        kin_vx = (out.left_mps + out.right_mps) / 2.0
+        kin_yaw = (out.right_mps - out.left_mps) / self.drive_cfg.track_width_m
+        rec["body_vx_cmd"] = round(kin_vx, 5)
+        if self.vx_requested is not None:
+            rec["vx_requested"] = round(self.vx_requested, 5)  # 讓路前（command_body 收到的）
+        if self.rate_out is not None:
+            # 內迴路：運動學轉速換回車身轉速（× 夾限後車身指令 ÷ 給運動學的轉速）。斜坡走完時＝夾限後的車身指令
+            k = self.rate_out.kin_rate
+            rec["body_yaw_cmd"] = round(kin_yaw * self.rate_out.applied / k, 5) if k else 0.0
+            rec["kin_yaw_cmd"] = round(k, 5)  # 內迴路給差速運動學的轉速
+            rec["rate_saturated"] = self.rate_out.saturated
+        else:
+            rec["body_yaw_cmd"] = round(kin_yaw, 5)  # 沒有內迴路：運動學轉速就是指令（沒算打滑）
+        rec["drive_limited"] = self.drive_limited
+        if self.heading is not None:
+            h = self.heading_last if self.heading_last is not None and self.heading_last.t == now else None
+            rec["imu_ok"] = h is not None
+            rec["imu_yaw"] = round(h.yaw - (self.heading_start or 0.0), 5) if h else None
+            rec["imu_rate"] = round(h.rate, 5) if h and h.rate is not None else None  # 最後一筆瞬時值
+            avg = self.heading_rate_avg if h else None
+            rec["imu_rate_avg"] = round(avg, 5) if avg is not None else None  # 這個週期的平均（Δyaw ÷ Δt）
         return rec
 
     # 迴圈 ---------------------------------------------------------------

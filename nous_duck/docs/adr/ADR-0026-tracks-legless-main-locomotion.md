@@ -10,6 +10,7 @@
   - [給使用者的選擇：輪子大小、怎樣更穩、充電座扶手](../../hardware/tracks/options-2026-12-11.md)。
   - [ADR-0014](ADR-0014-duckd-head-direct-and-single-process.md)（duckd 單一程序）、[ADR-0016](ADR-0016-navigation-core-and-sim-findings.md)（導航）、[ADR-0020](ADR-0020-crouch-and-stand.md)（蹲低與起立）、[ADR-0022](ADR-0022-walk-bus-handoff.md)（走路交接匯流排）、[ADR-0004](ADR-0004-docking-and-charging.md)、[ADR-0018](ADR-0018-docked-interaction.md)（充電座）。
 - 編號：ADR-0025 已經被還沒合併的 PR #152（狀態螢幕）用掉，所以這份是 0026。
+- 2026-12-19：使用者決定履帶移動一律用 BNO055 當航向回饋，見 [ADR-0027](ADR-0027-tracks-heading-feedback.md)。
 
 ## 1. 背景
 
