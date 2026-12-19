@@ -150,7 +150,7 @@ cd nous_duck/robot/servo_console && python3 -m servo_console --mock --bind 127.0
 ### 邊開車邊對話：經 duckd 開車（`--tracks-via-duckd`，2026-12-19）
 
 借匯流排的開法（下一節）開車時 duckd 沒有匯流排，叫醒鴨子頭也不會抬、不會轉向說話的人。加 `--tracks-via-duckd`
-（部署：`CONSOLE_TRACKS_VIA_DUCKD=1 bash deploy_console.sh`；duckd 要用 `DUCKD_EXTRA_ARGS=--tracks` 部署）後，
+（拆腿版部署時 `deploy_console.sh` 預設會加、`deploy_duckd.sh` 預設加 `--tracks`，見 [部署 README](../deploy/pi4/README.md)）後，
 「履帶」分頁改由 [`tracks_duckd.py`](servo_console/tracks_duckd.py) 把按鍵轉成 duckd 本機控制介面的指令，**不用進入調校模式**：
 
 | 頁面 | duckd |

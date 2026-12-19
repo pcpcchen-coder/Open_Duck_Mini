@@ -201,6 +201,19 @@ ssh duck-pi4 'sudo systemctl start duckd'
 bash nous_duck/robot/deploy/pi4/deploy_console.sh            # 控制台（交接、舊網址導向）；會重啟 duck-console
 ```
 
+**拆腿版（履帶）的預設（2026-12-19）**：兩支腳本部署前先讀 Pi 上的 `~/duck/body_profile.json`（共用函式 [`deploy_args.sh`](deploy_args.sh)）。
+
+| | 雙足（或沒有檔案） | 拆腿版（`{"body": "legless"}`） | 覆寫 |
+|---|---|---|---|
+| `deploy_duckd.sh` | 和以前一樣，不加參數 | 加 `--tracks`（duckd 驅動履帶） | `DUCKD_EXTRA_ARGS="…"`（空字串＝不加） |
+| `deploy_console.sh` | 和以前一樣，不加參數 | 加 `--tracks-via-duckd`（履帶分頁經 duckd 開車，不借匯流排，開車時照常對話） | `CONSOLE_TRACKS_VIA_DUCKD=0`／`=1` |
+| IMU 校正檔 | 不檢查 | 檢查 `~/duck/imu_calibration.json`：沒有就提醒（陀螺儀比例係數用 1.0），**不寫檔** | — |
+
+> **還沒有航向回饋**：經 duckd 開車要等 J1（track_core 接 BNO055 航向回饋）與 duckd 持有 BNO055 那批合併後才有。
+> 使用者 12-19 的決定是「移動一律參考 BNO055」，所以在那之前**不建議用它開車**；這裡只是先把預設路徑切到經 duckd。
+
+測試（不連 Pi）：`bash nous_duck/robot/deploy/pi4/test_deploy_args.sh`（雙足不變、拆腿版預設、覆寫、不合法的值）。
+
 跑上游腳本前，在頁面按「結束調校」或 `ssh duck-pi4 'sudo systemctl stop duck-console'`，並停掉 duckd（`sudo systemctl stop duckd`）。移除：`--uninstall`。驗證紀錄：[servo-console-2026-11-25.md](../../../docs/validation/servo-console-2026-11-25.md)。
 
 ## 常見問題
