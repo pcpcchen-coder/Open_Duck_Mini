@@ -290,7 +290,7 @@
   ],
   "estimate_note": "重量、質心、翻倒角都是估計；列印重量以切片軟體為準，整車重心要實秤",
   "legless": {
-    "status": "設計 v0：拆掉髖 pitch 以下，骨盆架鎖在髖 roll 舵盤上；未列印、未實機",
+    "status": "設計 v0：拆掉髖 pitch 以下，骨盆架鎖在髖 roll 舵盤上；已印好裝上（使用者 2026-12-19 自述）、未實機測試",
     "lift_mm": 0.0,
     "camera_raise_mm": 0.0,
     "saddle_top_z_mm": 128.7,

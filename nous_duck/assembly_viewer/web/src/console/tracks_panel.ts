@@ -49,7 +49,7 @@ export class TracksPanel {
     private readonly send: Send,
   ) {
     root.replaceChildren();
-    root.appendChild(el("p", "note note-warn", "設計 v0：履帶底盤還沒印、沒有實機測試。速度單位、方向、左右安裝正負號都是假設值，第一次上電要把車架空。"));
+    root.appendChild(el("p", "note note-warn", "履帶底盤已經印好、裝到鴨子上（使用者 2026-12-19 自述）。驅動舵機沿用右踝 14、左踝 24，要先改成 41（右）、40（左）、改輪模式、核對方向（台架 T1～T3，還在進行），這頁才控制得到。沒有實機測試：速度單位、方向、左右安裝正負號都是假設值，第一次上電要把車架空。"));
     root.appendChild(
       el(
         "p",

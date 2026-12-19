@@ -58,7 +58,7 @@ python -m pytest ../tests/pipeline      # 63 項測試
 `python -m viewer_pipeline.legless_cart`（要先跑過 `python -m viewer_pipeline`）讀 `nous_duck/hardware/tracks/stl/legless_assembly.json` 與同目錄的 STL，
 把履帶底盤擺到檢視器座標、鴨子零位底下，輸出 `dist/build/legless_cart.json`（schema `nous-duck/console-legless-cart@1`）＋`legless_cart.bin`（格式同 `meshes.bin`）。
 對位用左邊髖 roll 轉軸，再核對右邊轉軸位置（< 0.1 mm）與兩邊方向，對不上就失敗。只有 `npm run build:console:tracks` 用；組裝檢視器與 `scene.json` 不受影響。
-這是**設計 v0／示意**，車沒有印、沒有實機。測試：`tests/pipeline/test_legless_cart.py`。
+這是**設計 v0／示意**，照 CAD 畫的，不是量實物；實車已經印好裝上（使用者 2026-12-19 自述），沒有實機測試。測試：`tests/pipeline/test_legless_cart.py`。
 
 ## 作法
 
