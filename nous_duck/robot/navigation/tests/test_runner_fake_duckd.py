@@ -259,3 +259,80 @@ def test_pure_yaw_takeover_detected_only_with_yaw_requested(home):
         results[flag] = r.runner.result.cause
     assert results[True] == "console_override"
     assert results[False] is None
+
+
+# ---------------------------------------------------------------- heading.t 與 measured（A 線 #255）：有才用，沒有退回
+
+def _st(yaw, *, t=None, age=0.01, moving="absent", stopped=False):
+    st = {"ok": True, "state": "ready", "heading": {"ok": True, "yaw_deg": yaw, "age_s": age},
+          "applied": {"vx": 0.1, "yaw": 0.0}, "drive": {"stopped": stopped}}
+    if t is not None:
+        st["heading"]["t"] = t
+    if moving != "absent":
+        st["measured"] = {"moving": moving}
+    return st
+
+
+def test_frame_builder_prefers_heading_t():
+    fb = FrameBuilder(0.3)
+    fb.build(_st(0.0, t=50.00, age=0.02), 1.00)
+    # 回覆到的時間（1.05）和 age_s 都亂跳，heading.t 的差才是實際取樣間隔 0.04 s
+    f = fb.build(_st(1.0, t=50.04, age=0.10), 1.05)
+    assert fb.used["time"] == "heading.t"
+    assert f.gyro_z == pytest.approx(math.radians(1.0) / 0.04)
+
+
+def test_frame_builder_falls_back_to_age_and_resets_on_source_change():
+    fb = FrameBuilder(0.3)
+    fb.build(_st(0.0, age=0.01), 1.00)
+    f = fb.build(_st(1.0, age=0.01), 1.05)
+    assert fb.used["time"] == "age_s" and f.gyro_z == pytest.approx(math.radians(1.0) / 0.05)
+    # 換成有 heading.t（另一個時鐘）：不能和上一個讀值相減，重新起算
+    f = fb.build(_st(2.0, t=9999.0), 1.10)
+    assert fb.used["time"] == "heading.t" and f.gyro_z == pytest.approx(math.radians(1.0) / 0.05)  # 沿用上一個轉速
+    f = fb.build(_st(2.5, t=9999.05), 1.15)
+    assert f.gyro_z == pytest.approx(math.radians(0.5) / 0.05)
+
+
+def test_frame_builder_measured_moving_used_only_when_not_null():
+    fb = FrameBuilder(0.3)
+    assert fb.build(_st(0.0, moving=False, stopped=False), 1.0).stepping is False  # 量到沒動（例如卡住）優先
+    assert fb.used["moving"] == "measured"
+    assert fb.build(_st(0.0, moving=True, stopped=True), 1.05).stepping is True
+    # null＝讀不到或太舊：不能當成沒在動，退回指令端
+    assert fb.build(_st(0.0, moving=None, stopped=False), 1.10).stepping is True
+    assert fb.used["moving"] == "drive.stopped"
+    assert fb.build(_st(0.0, stopped=False), 1.15).stepping is True  # 舊版 duckd 沒有 measured
+
+
+class OldDuckdRig(Rig):
+    """把 #255 之後才有的欄位拿掉，模擬舊版 duckd（mock）。"""
+
+    def request(self, req):
+        rep = super().request(req)
+        if rep and req.get("cmd") == "drive-status" and rep.get("ok"):
+            rep.pop("measured", None)
+            rep.pop("yaw_requested", None)
+            (rep.get("heading") or {}).pop("t", None)
+        return rep
+
+
+@pytest.mark.parametrize("rig", [Rig, OldDuckdRig])
+def test_mission_with_and_without_new_status_fields(home, rig):
+    r = rig(home)
+    r.runner.begin("hallway", START)
+    seen = set()
+    for _ in range(2400):
+        r._advance(0.05)
+        r.runner.tick()
+        seen.add(tuple(r.runner.frames.used.values()))
+        if r.runner.result.done:
+            break
+    assert r.runner.result.ok, (r.runner.result.reason, r.runner.result.cause)
+    goal = home.places["hallway"]
+    assert math.hypot(r.true[0] - goal.x, r.true[1] - goal.y) < 0.3
+    if rig is Rig:
+        assert ("heading.t", "measured") in seen
+    else:
+        assert seen <= {("age_s", "drive.stopped"), (None, None), ("age_s", None), (None, "drive.stopped")}
+        assert ("age_s", "drive.stopped") in seen
