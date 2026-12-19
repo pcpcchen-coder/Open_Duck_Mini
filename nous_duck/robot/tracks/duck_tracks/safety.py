@@ -9,12 +9,16 @@
   `Limits.confirm_window`／`confirm_needed`）。2026-12-19 實機 T3（架空、7.7 V）看到單筆跳動：
   電壓單筆 6.9、7.3、7.5 V，溫度單筆 +2～+9 °C，下一筆就回原值。單筆不停車，但會警告。
   代價：要多等 1 筆新讀值才停。最壞延遲見 `worst_delay_s()`：台架 CLI 20 Hz 時從狀況出現到判定停車
-  ≤ 2 個週期（100 ms），控制台／duckd（每 0.5 s 讀一次）≤ 1.0 s；以前是 ≤ 1 個週期／≤ 0.5 s。
+  ≤ 2 個週期（100 ms），控制台／duckd（每 0.25 s 讀一次，2026-12-19 從 0.5 s 改快）≤ 0.5 s；以前是 ≤ 1 個週期／≤ 0.5 s。
   門檻值本身沒變。
   「新讀值」：CLI 每個週期都讀；控制台／duckd 只有讀到慢速資料的那一拍才算（`check(..., fresh=...)`），
   中間沿用的舊值不重複計數。
 - 離群標記（只標記、不影響停車）：新讀值和最近 3 筆中位數差 ≥ 0.3 V 或 ≥ 3 °C 記一筆，
   `outlier_counts` 累計，紀錄檔另外有一欄。原始讀值照舊寫進紀錄，不會被濾過的值蓋掉。
+  每次離群另外記一筆事件（`outlier_events`，`OutlierEvent`）：哪顆、哪一項、值、前一筆、下一筆（下一筆新讀值
+  進來時補上）、中位數，以及**同一拍其他舵機的同一項讀值**（旁證：兩顆接同一條電源，真的掉壓通常兩邊都看得到）。
+  旁證只拿來標註「只有單顆」或「別顆也偏」，**不參與停車判斷**：只靠「別顆正常」就不停，會漏掉一顆接頭真的
+  接觸不良的情況，而那正好是要停的。
 - 以下維持**一讀到就停**，沒有濾波：
 - 狀態位元：過熱、過載、電流任一位元 → 停；電壓、角度感測器、角度位元只警告
   （位元意義取自 servo_console/bus.py，STS3215 官方表沒找到，未驗證）。
@@ -42,6 +46,38 @@ CONFIRM_WINDOW = 3  # 看每顆最近幾筆新讀值
 CONFIRM_NEEDED = 2  # 其中幾筆過門檻才停（2／3＝中位數；改成 3／3 就是「連續 3 筆」）
 OUTLIER_VOLT_V = 0.3
 OUTLIER_TEMP_C = 3
+
+
+@dataclass
+class OutlierEvent:
+    """一次離群讀值。`next` 等這顆的下一筆新讀值進來才補上（還沒有就是 None）。"""
+
+    t: float
+    sid: int
+    kind: str  # "電壓" 或 "溫度"
+    value: float
+    prev: float | None
+    median: float
+    others: dict[int, float]  # 同一拍其他舵機的同一項讀值（沒有新讀值的不列）
+    others_off: list[int]  # 其中同一拍也偏離自己中位數的 ID（空的＝只有這顆）
+    next: float | None = None
+
+    def describe(self) -> str:
+        unit = " V" if self.kind == "電壓" else " °C"
+        f = (lambda x: f"{x:.1f}") if self.kind == "電壓" else (lambda x: f"{x:g}")
+        side = "、".join(f"ID {i} {f(v)}{unit}" for i, v in sorted(self.others.items())) or "沒有"
+        who = f"別顆也偏（ID {self.others_off}）" if self.others_off else "只有這顆"
+        return (f"t={self.t:.2f} s ID {self.sid} {self.kind} {f(self.value)}{unit}（前一筆 "
+                f"{'—' if self.prev is None else f(self.prev)}、下一筆 {'—' if self.next is None else f(self.next)}、"
+                f"中位數 {f(self.median)}）；同一拍：{side}；{who}")
+
+    def to_json(self) -> dict:
+        return {"t": round(self.t, 4), "id": self.sid, "kind": self.kind, "value": self.value, "prev": self.prev,
+                "next": self.next, "median": self.median, "others": {str(k): v for k, v in self.others.items()},
+                "others_off": self.others_off}
+
+
+MAX_EVENTS = 500
 
 
 @dataclass
@@ -92,6 +128,15 @@ class SafetyMonitor:
         self.outlier_counts: dict[int, dict[str, int]] = {}
         #: 每顆最近 confirm_window 筆的中位數（給紀錄檔；還沒有讀值就沒有）
         self.filtered: dict[int, dict[str, float]] = {}
+        #: 每次離群的事件（最多 MAX_EVENTS 筆，超過丟最舊的）
+        self.outlier_events: deque[OutlierEvent] = deque(maxlen=MAX_EVENTS)
+        self._waiting_next: dict[tuple[int, str], OutlierEvent] = {}
+        self._finished: list[OutlierEvent] = []
+
+    def pop_finished_events(self) -> list[OutlierEvent]:
+        """補上下一筆讀值的事件（給控制台、duckd 記 log 用；每筆只回傳一次）。"""
+        out, self._finished = self._finished, []
+        return out
 
     @property
     def reasons(self) -> list[str]:
@@ -110,6 +155,11 @@ class SafetyMonitor:
         lim = self.limits
         vh = self._volt_hist.setdefault(sid, self._mk())
         th = self._temp_hist.setdefault(sid, self._mk())
+        for kind, x in (("電壓", volt), ("溫度", temp)):
+            ev = self._waiting_next.pop((sid, kind), None)
+            if ev is not None:
+                ev.next = x
+                self._finished.append(ev)
         vh.append(volt)
         th.append(temp)
         vm, tm = _median(vh), _median(th)
@@ -123,6 +173,28 @@ class SafetyMonitor:
         for k in flagged:
             counts[k] += 1
         return flagged
+
+    def _record(self, sid: int, kind: str, now: float, samples, fresh) -> None:
+        lim = self.limits
+        hist = (self._volt_hist if kind == "電壓" else self._temp_hist)[sid]
+        key, tol = (("voltage_v", lim.outlier_volt_v) if kind == "電壓" else ("temp_c", lim.outlier_temp_c))
+        others, off = {}, []
+        for oid, ot in samples.items():
+            if oid == sid or ot is None or (fresh is not None and oid not in fresh):
+                continue
+            v = getattr(ot, key)
+            others[oid] = v
+            med = self.filtered.get(oid, {}).get(key)
+            ohist = (self._volt_hist if kind == "電壓" else self._temp_hist).get(oid)
+            # 別顆這一拍還沒推進歷史（迴圈順序在後）時，拿它到上一拍為止的中位數比
+            if ohist and (med is None or len(ohist) < 3):
+                med = None
+            if med is not None and abs(v - med) >= tol:
+                off.append(oid)
+        ev = OutlierEvent(now, sid, kind, hist[-1], hist[-2] if len(hist) >= 2 else None,
+                          self.filtered[sid][key], others, sorted(off))
+        self.outlier_events.append(ev)
+        self._waiting_next[(sid, kind)] = ev
 
     def _confirmed(self, hist: deque, beyond) -> int:
         return sum(1 for x in hist if beyond(x))
@@ -156,6 +228,8 @@ class SafetyMonitor:
                     outliers[sid] = flagged
                 n, need = lim.confirm_window, lim.confirm_needed
                 th, vh = self._temp_hist[sid], self._volt_hist[sid]
+                for kind in flagged:
+                    self._record(sid, kind, now, samples, fresh)
                 hot = self._confirmed(th, lambda x: x >= lim.temp_stop_c)
                 low = self._confirmed(vh, lambda x: x < lim.volt_stop_v)
                 if hot >= need:

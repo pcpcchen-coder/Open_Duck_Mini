@@ -466,6 +466,13 @@ def open_rig(args, c: Conn, cfg: DriveConfig):
         if log:
             log.close()
             print(f"紀錄：{os.path.abspath(args.log)}（{log.count} 筆）")
+            events = list(rig.safety.outlier_events)
+            if events:  # 每次離群一行（哪顆、值、前後值、同一拍別顆的讀值），之後判斷是不是某顆的硬體問題
+                path = os.path.abspath(args.log) + ".outliers.jsonl"
+                with open(path, "w", encoding="utf-8") as f:
+                    for ev in events:
+                        f.write(json.dumps(ev.to_json(), ensure_ascii=False) + "\n")
+                print(f"離群事件：{path}（{len(events)} 筆）")
 
 
 def announce(args, cfg: DriveConfig, what: list[str], fixed_signs: bool = False) -> None:
@@ -500,6 +507,11 @@ def summarize(rig: TrackRig, outcome: Outcome, show_odom: bool = True) -> int:
     if counts:
         text = "；".join(f"ID {sid} " + "、".join(f"{k} {n} 筆" for k, n in c.items() if n) for sid, c in counts.items())
         print(f"離群讀值（和最近 3 筆中位數差 ≥ 0.3 V 或 ≥ 3 °C，只標記、不停車；原始值在紀錄檔）：{text}")
+        events = list(rig.safety.outlier_events)
+        for ev in events[:20]:
+            print(f"  {ev.describe()}")
+        if len(events) > 20:
+            print(f"  …另外 {len(events) - 20} 筆（有 --log 時全部寫在 .outliers.jsonl）")
     if show_odom:
         print(f"里程（鏈輪回讀，打滑不算）：路徑 {p.distance:.3f} m，x {p.x:+.3f} m，y {p.y:+.3f} m，"
               f"轉角 {math.degrees(p.turned):+.1f}°（由左右差估計，滑移轉向會打滑，不準）")

@@ -103,7 +103,7 @@ def test_held_values_are_not_counted_twice():
 def test_worst_delay():
     lim = Limits()
     assert lim.worst_delay_s(0.05) == pytest.approx(0.10)  # 台架 CLI 20 Hz
-    assert lim.worst_delay_s(0.5) == pytest.approx(1.0)  # 控制台／duckd 的慢速讀值
+    assert lim.worst_delay_s(0.25) == pytest.approx(0.5)  # 控制台／duckd 的慢速讀值（SLOW_EVERY_S 0.25 s）
 
 
 # 台架迴圈：從電壓掉下去到判定停車的週期數 -------------------------------------------
@@ -222,3 +222,94 @@ def test_replay_t3_pattern_near_thresholds():
     assert old is not None
     _, new = _replay([7.7] * T3_N, [30] * T3_N, volt41, temp41)
     assert new is None
+
+
+# 2026-12-19 實機 T4b：單筆 6.4 V 真的造成誤停（只取數值）-------------------------------------
+# run --vx 0.05 --seconds 20（架空，左 −1 右 +1）：t=5.00 s 右 41 讀到一筆 6.4 V →（舊做法）停車；
+# 前後都是 7.6～7.7 V，電流 45～65 mA，status 0、read_ok True。同一輪 t=2.25 s 還有一筆右 41 6.6 V。
+# 左 40 同一拍 7.6 V。Pi throttled 全 0x0。
+
+
+def _t4b_series():
+    n = int(20 / T3_DT)
+    v41 = _series_n(n, 7.6, {2.25: 6.6, 5.0: 6.4})
+    return n, [7.6] * n, v41
+
+
+def test_replay_t4b_single_6v4_old_rule_stopped_new_rule_does_not():
+    n, v40, v41 = _t4b_series()
+    old = SafetyMonitor(Limits(confirm_window=1, confirm_needed=1))
+    stops = [k for k in range(n) if old.check({40: tel(40, volt=v40[k]), 41: tel(41, volt=v41[k])}, k * T3_DT).stop]
+    assert stops and stops[0] * T3_DT == pytest.approx(5.0)  # 重現實機的誤停
+    m = SafetyMonitor()
+    for k in range(n):
+        v = m.check({40: tel(40, volt=v40[k]), 41: tel(41, volt=v41[k])}, k * T3_DT)
+        assert not v.stop, (k, v.reasons)
+    assert m.outlier_counts[41]["電壓"] == 2  # 6.6、6.4
+    ev = [e for e in m.outlier_events if e.value == 6.4][0]
+    assert (ev.sid, ev.prev, ev.next, ev.others, ev.others_off) == (41, 7.6, 7.6, {40: 7.6}, [])
+    assert "只有這顆" in ev.describe() and "ID 40 7.6 V" in ev.describe()
+
+
+def test_real_drop_on_both_servos_is_flagged_on_both():
+    """兩顆同一拍都掉（真的掉壓的樣子）：事件標「別顆也偏」。停不停照舊只看每顆自己的 3 筆裡 2 筆。"""
+    m = SafetyMonitor()
+    volts = [7.7, 7.7, 7.7, 6.2, 6.2]
+    stop_at = None
+    for k, v in enumerate(volts):
+        if m.check({40: tel(40, volt=v), 41: tel(41, volt=v)}, k * 0.05).stop and stop_at is None:
+            stop_at = k
+    assert stop_at == 4  # 第二筆低值就停
+    first = [e for e in m.outlier_events if e.t == pytest.approx(0.15)]
+    assert {e.sid for e in first} == {40, 41}
+    assert any(e.others_off for e in first)
+
+
+def test_single_servo_sustained_drop_still_stops():
+    """只有一顆持續低（例如那顆的接頭接觸不良）、另一顆正常：照樣停。旁證不參與停車判斷。"""
+    m = SafetyMonitor()
+    stop_at = None
+    for k, v in enumerate([7.7, 7.7, 7.7, 6.2, 6.2, 6.2]):
+        if m.check({40: tel(40, volt=7.7), 41: tel(41, volt=v)}, k * 0.05).stop:
+            stop_at = k
+            break
+    assert stop_at == 4
+
+
+def test_event_next_value_filled_and_popped_once():
+    m = SafetyMonitor()
+    for k, v in enumerate([7.7, 7.7, 7.7, 6.0, 7.7, 7.7]):
+        m.check({41: tel(41, volt=v)}, k * 0.05)
+    done = m.pop_finished_events()
+    assert len(done) == 1 and done[0].next == 7.7 and done[0].prev == 7.7
+    assert m.pop_finished_events() == []
+    assert done[0].to_json()["value"] == 6.0
+
+
+def test_cli_single_voltblip_does_not_stop_and_writes_events(tmp_path, capsys):
+    """模擬匯流排注入一筆 6.4 V（T4b 的樣子）：不停車，結束時印出事件並寫 .outliers.jsonl。"""
+    import json
+
+    from duck_tracks.__main__ import main
+
+    log = tmp_path / "r.csv"
+    assert main(["setup", "--sim", "--yes"]) == 0
+    rc = main(["run", "--sim", "--vx", "0.05", "--seconds", "1.5", "--sim-fault", "voltblip:41@0.8", "--log", str(log)])
+    out = capsys.readouterr().out
+    assert rc == 0, out
+    assert "ID 41 單筆電壓 6.4 V" in out or "ID 41 電壓 6.4 V" in out
+    assert "停車原因" not in out
+    ev = [json.loads(x) for x in (tmp_path / "r.csv.outliers.jsonl").read_text(encoding="utf-8").splitlines()]
+    blip = [e for e in ev if e["id"] == 41 and e["kind"] == "電壓"]
+    assert len(blip) == 1 and blip[0]["value"] == 6.4 and blip[0]["next"] > 6.6 and blip[0]["others_off"] == []
+    assert "40" in blip[0]["others"]
+
+
+def test_cli_without_outliers_writes_no_events_file(tmp_path, capsys):
+    from duck_tracks.__main__ import main
+
+    log = tmp_path / "r.csv"
+    assert main(["setup", "--sim", "--yes"]) == 0
+    assert main(["run", "--sim", "--vx", "0.05", "--seconds", "0.5", "--log", str(log)]) == 0
+    assert "離群事件" not in capsys.readouterr().out
+    assert not (tmp_path / "r.csv.outliers.jsonl").exists()

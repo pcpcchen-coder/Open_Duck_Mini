@@ -223,7 +223,7 @@ def test_overheat_stops_tracks(joints_file, config_file, tmp_path):  # noqa: F81
     bus.temp[41] = 70.0
     t0, tripped_at = clock.t, None
     t = app.tracks
-    # 溫度每 0.5 s 讀一次，最近 3 筆有 2 筆過門檻才停：最久 1.0 s（safety.Limits.worst_delay_s）
+    # 溫度每 0.25 s 讀一次（SLOW_EVERY_S），最近 3 筆有 2 筆過門檻才停：最久 0.5 s（safety.Limits.worst_delay_s）
     for _ in range(80):
         if tripped_at is None:
             app.command("drive", {"vx": 0.06})
@@ -232,7 +232,8 @@ def test_overheat_stops_tracks(joints_file, config_file, tmp_path):  # noqa: F81
             tripped_at = clock.t
     assert t.drive.estop_reason and "溫度" in t.drive.estop_reason
     from duck_tracks.safety import Limits
-    assert tripped_at - t0 <= Limits().worst_delay_s(0.5) + 0.021
+    from servo_console.track_core import SLOW_EVERY_S
+    assert tripped_at - t0 <= Limits().worst_delay_s(SLOW_EVERY_S) + 0.021 <= 0.53
     assert t.drive.stopped and t.torque[41] is False
 
 
@@ -244,15 +245,22 @@ def test_single_hot_reading_does_not_stop_tracks(joints_file, config_file, tmp_p
         app.command("drive", {"vx": 0.06})
         run(app, clock, 0.02)
     bus.temp[41] = 70.0
-    for _ in range(25):  # 0.5 s：剛好讀到一次 70 °C
+    for _ in range(40):  # 等到讀到一次 70 °C 就馬上改回 30（只讓它讀到一筆）
         app.command("drive", {"vx": 0.06})
         run(app, clock, 0.02)
+        if t.telemetry[41] is not None and t.telemetry[41].temp_c == 70:
+            break
+    else:
+        raise AssertionError("沒有讀到 70 °C")
     bus.temp[41] = 30.0
     for _ in range(75):
         app.command("drive", {"vx": 0.06})
         run(app, clock, 0.02)
     assert not t.drive.estop_reason
-    assert t.monitor.outlier_counts[41]["溫度"] >= 1
+    assert t.monitor.outlier_counts[41]["溫度"] == 1
+    # 離群事件補上下一筆後寫進控制台 log（哪顆、值、前後值、同一拍另一顆）
+    logs = [e["message"] for e in app.state()["events"] if "離群讀值" in e["message"]]
+    assert logs and "ID 41 溫度 70 °C" in logs[0] and "下一筆 30" in logs[0] and "ID 40 30 °C" in logs[0]
 
 
 def test_release_stops_and_torques_off(joints_file, config_file, tmp_path):  # noqa: F811

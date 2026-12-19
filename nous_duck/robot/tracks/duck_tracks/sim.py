@@ -12,7 +12,8 @@
 - 電流 ≈ 0.08 A＋0.25 A × |速度|/3400＋堵轉 2.0 A；負載與 |速度| 成比例，堵轉時 95 %。
 - 溫度往「環境溫度＋30 °C × 電流²」一階逼近（時間常數 180 s）；≥ 70 °C 時設過熱位元；
   堵轉超過 2 s 設過載位元。
-- 可注入故障：`noreply`（不回應）、`stall`（堵轉）、`overheat`（溫度直接拉到 66 °C）。
+- 可注入故障：`noreply`（不回應）、`stall`（堵轉）、`overheat`（溫度直接拉到 66 °C）、
+  `voltblip`（下一次讀到的電壓是 6.4 V，之後恢復；模仿 2026-12-19 實機 T4b 的單筆低讀值）。
 """
 from __future__ import annotations
 
@@ -60,7 +61,8 @@ SIM_TAU_TEMP = 180.0
 SIM_STALL_A = 2.0
 SIM_SUBSTEP = 0.02
 
-FAULT_KINDS = ("noreply", "stall", "overheat")
+FAULT_KINDS = ("noreply", "stall", "overheat", "voltblip")
+VOLTBLIP_V = 6.4
 
 
 class SimClock:
@@ -303,6 +305,8 @@ class SimLink:
                 elif f.kind == "overheat":
                     s.temp_f = max(s.temp_f, 66.0)
                     s._refresh()
+                elif f.kind == "voltblip":  # 只改記憶表：時鐘再往前走、下一次 _refresh 就恢復
+                    s.mem[ADDR_VOLTAGE] = int(round(VOLTBLIP_V * 10))
 
     def writes_to(self, addr: int) -> list[tuple[int, int]]:
         """測試用：寫到某位址的 (sid, 值) 依序列出（1 或 2 bytes）。"""
