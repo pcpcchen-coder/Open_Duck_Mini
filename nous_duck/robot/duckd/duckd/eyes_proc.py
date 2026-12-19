@@ -229,6 +229,7 @@ class EyesProcess(EyesOutput):
             st.pop("last_sent_age_s", None)
         with self._lock:
             st["camera_streaming"] = bool(self._device.camera_streaming)
+        st.update(self.expression_state())  # 表情由父行程決定（子行程只照快照畫）
         st["process"] = {
             "pid": self._proc.pid if self._proc is not None else None,
             "alive": bool(self._proc is not None and self._proc.is_alive()),

@@ -359,17 +359,20 @@ class DuckAudioOut:
             return PlayResult("refused", "duck_voice", "voice", "voice_changer_missing")
         return self._emit(self.voice_changer(samples, rate), rate, "duck_voice", "voice", d.gain)
 
-    def play_raw(self, samples: np.ndarray, rate: int, kind: str = "sfx", level_db: float = 0.0, volume: float | None = None) -> PlayResult:
+    def play_raw(self, samples: np.ndarray, rate: int, kind: str = "sfx", level_db: float = 0.0, volume: float | None = None,
+                 on_started: Callable[[], None] | None = None) -> PlayResult:
         """`duck_raw`：已經做好的本機聲音（音效、預錄提示），不變聲。`volume` 見 `PlaybackGate.decide`。"""
         d = self.gate.decide(kind, volume)
         if not d.allowed:
             return PlayResult("refused", "duck_raw", kind, d.reason)
-        return self._emit(samples * (10 ** (level_db / 20)), rate, "duck_raw", kind, d.gain)
+        return self._emit(samples * (10 ** (level_db / 20)), rate, "duck_raw", kind, d.gain, on_started)
 
-    def play_sfx(self, name: str, volume: float | None = None, ignore_cooldown: bool = False) -> PlayResult:
+    def play_sfx(self, name: str, volume: float | None = None, ignore_cooldown: bool = False,
+                 on_started: Callable[[], None] | None = None) -> PlayResult:
         """播一個自製音效（`sounds/manifest.json` 裡的名字），套用等級增益與冷卻時間。
 
-        `volume`：這一次的音量（夾到上限）；`ignore_cooldown`：表情音效的冷卻時間由 `expression_sound` 管（試聽不算冷卻）。"""
+        `volume`：這一次的音量（夾到上限）；`ignore_cooldown`：表情音效的冷卻時間由 `expression_sound` 管（試聽不算冷卻）。
+        `on_started`：第一段聲音寫進播放裝置之後呼叫一次（在播放執行緒裡）；音效播完前就能回報「開始播了」。"""
         m = self._load_manifest()
         entry = next((e for e in m["sounds"] if e["name"] == name), None)
         if entry is None:
@@ -379,7 +382,7 @@ class DuckAudioOut:
         if not ignore_cooldown and last is not None and now - last < entry["cooldown_s"]:
             return PlayResult("refused", "duck_raw", "sfx", "cooldown")
         x, rate = read_wav(self.sounds_dir / entry["file"])
-        res = self.play_raw(x, rate, "sfx", m["level_gain_db"][entry["level"]], volume)
+        res = self.play_raw(x, rate, "sfx", m["level_gain_db"][entry["level"]], volume, on_started)
         if res.status == "played":
             self._last_played[name] = now
         return res
@@ -395,7 +398,8 @@ class DuckAudioOut:
             self._manifest = json.loads((self.sounds_dir / "manifest.json").read_text(encoding="utf-8"))
         return self._manifest
 
-    def _emit(self, samples: np.ndarray, rate: int, output: str, kind: str, gain: float) -> PlayResult:
+    def _emit(self, samples: np.ndarray, rate: int, output: str, kind: str, gain: float,
+              on_started: Callable[[], None] | None = None) -> PlayResult:
         x = resample(np.asarray(samples, dtype=np.float32), rate, OUT_RATE)
         # 增益後再限幅到「上限」：不管輸入多大聲，送出的峰值都不超過 gain
         x = limit(x * gain, gain)
@@ -406,6 +410,8 @@ class DuckAudioOut:
             hop = OUT_RATE // LEVEL_HZ
             for i, start in enumerate(range(0, len(x), hop)):
                 sink.write(to_pcm(x[start : start + hop]))
+                if i == 0 and on_started is not None:
+                    on_started()
                 if self.on_level is not None:
                     self.on_level(levels[i])
         finally:

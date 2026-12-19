@@ -112,6 +112,13 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 - 頭部角速度與活動範圍從[鴨子設定](../settings/README.md)讀（服務帶 `--settings-dir ~/duck/settings`；預設 30°/s、±15°，是 2026-11-25 無人看顧時的規定）。在設定頁改（`http://duck-pi4.local:8081/`，可調 5～60°/s、±5～45°；Pi 上現在是 ±45°），改完要重啟 duckd。設定讀不到（還沒跑 `deploy_settings.sh`、檔案壞掉）時 duckd 自己退回 30°/s、±15°。命令列的 `--head-speed-deg`、`--head-window-deg` 有給時以命令列為準。
 - 其他可以在設定頁即時改的：聽聲轉頭、具名動作、對話時的頭部小動作、說話點頭的開關；停穩等待、回正時間、死區、信心下限；對話小動作幅度；各 presence 狀態的表情。功能被關掉時，對應的指令回 `unsupported`（`detail` 是 `… disabled in duck settings`）。
 - 本機控制多一個 `express`（設定頁的「在鴨子上預覽」用）：顯示指定表情最多 10 秒。只在眼睛渲染有開時可用。
+- **控制台操控頁（A 線 A2b，2026-12-19）**：
+  - `express` 加 `sound: true`（操控頁的表情按鈕帶，設定頁預覽不帶）：表情有音效就提示 `duck-voice`（cause `local_express`），等最多 0.3 s 拿回覆，回在 `sound: {requested, sound, cue_sent, played, reason, waited_ms}`。`played` 是 true（`duck-voice` 已開始播，不代表喇叭真的有聲音）／false（沒播，帶原因；`no_sound`＝這個表情沒有音效、`voice_relay_off`＝duckd 沒開轉送）／null（`no_reply`，不知道）。等待只在本機控制介面那條執行緒（每個連線一條），不拿 `core.lock`、不卡控制迴圈；播不播的規則照 ADR-0024，沒有放寬。
+  - `expressions`：每個表情 `{id, name_zh, sound, nous_allowed}`（`nous_allowed` 是 false 的是反映真實狀態的本機專用表情，頁面不列），加上目前的表情與來源。
+  - `status.eyes` 多了 `expression_source`（`alert`／`local`／`nous`／`speech`／`presence`）與 `expression_until_s`。本機和 Nous 的表情寫同一個欄位，最後一個指令贏；本機警示永遠最優先。
+  - `look`：頭沒出力或停放中時，照「對話時讓頭出力」的方式自動接手（`auto_engage.reason` 是 `local look`，閒置照常放開、停放，叫醒照常抬頭）；回覆多 `auto_engaged`。「對話時讓頭出力」關著、緊急停止、跌倒、低電壓或過熱擋著時不接手，回錯誤。停留中（控制台在操控頭）不算閒置。Nous 的 `look`／`gesture` 照舊可以蓋過手動（最後一個指令贏）。
+  - `status.head`：`{owner, actual_deg, goal_deg, hold_until_s, bounds_deg, max_speed_deg_s, auto_engage}`，`owner` 是 `conversation`／`local`／`gesture`／`rest`／`parked`／`relaxed`／`estop`。
+  - 驗證層級：單元測試（MockBody、虛擬眼睛、假 duck-voice 端點，mock），**沒有上過實機**。
 
 ## 安全規則
 

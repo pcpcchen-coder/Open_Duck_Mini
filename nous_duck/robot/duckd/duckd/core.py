@@ -910,13 +910,21 @@ class Duckd:
         """本機的 look（`duckd-ctl look`，給量測與之後的試播用）：不需要 Nous 的租約，其他檢查照仲裁器。
 
         一樣夾限、限速；停留 hold_s 秒（0.5～30）期間對話小動作不接手（ADR-0014 補充 §F）。
+
+        頭沒出力或停放中（A2，2026-12-19，給控制台的操控頁）：照「對話時讓頭出力」的方式自動接手
+        （記成自動接手：閒置照常放開、停放，叫醒照常抬到對話姿勢），不用本機 engage（那會變 manual）。
+        「對話時讓頭出力」關著時不自動接手，照舊回錯誤。回覆的 `auto_engaged` 說這一次有沒有接手。
         """
         with self.lock:
             a = self.arbiter
-            if not a.head_enabled:
-                return {"ok": False, "error": "head is not engaged（先 duckd-ctl engage）"}
             if self._releasing_until is not None:
-                return {"ok": False, "error": "head is being released"}
+                return {"ok": False, "error": "head is being released（放回中，等放完再送）"}
+            auto = False
+            if not a.head_enabled:
+                why = self._engage_for_local(now)
+                if why:
+                    return {"ok": False, "error": why}
+                auto = True
             gate = a._gate(now)
             if gate is not None and gate.reason != "link_degraded":
                 return {"ok": False, "error": gate.reason + (f": {gate.detail}" if gate.detail else "")}
@@ -935,7 +943,60 @@ class Duckd:
             log.info("本機 look：%s，停留 %.1f 秒%s", _fmt_angles(goal), hold, "（有夾限）" if clamped else "")
             bounds = {n: [round(math.degrees(x), 1) for x in a.head_bounds(n)] for n in goal}
             return {"ok": True, "goal_deg": {n: round(math.degrees(v), 1) for n, v in goal.items()},
-                    "clamped": clamped, "bounds_deg": bounds, "reach_s": round(need, 2), "hold_s": hold}
+                    "clamped": clamped, "bounds_deg": bounds, "reach_s": round(need, 2), "hold_s": hold,
+                    "auto_engaged": auto}
+
+    def _engage_for_local(self, now: float) -> str | None:
+        """本機 look 要動頭但頭沒出力／停放中：照自動接手的方式接手。回傳錯誤原因（None＝接手了）。呼叫端拿著鎖。"""
+        if not self.features["head_auto_engage"]:
+            return "head is not engaged：「對話時讓頭出力」關著，不自動接手（先 duckd-ctl engage）"
+        if self.arbiter.estop_reason:
+            return f"estop: {self.arbiter.estop_reason}"
+        if self.arbiter.fallen:
+            return "fallen"
+        block = self.reading.block if self.reading is not None else None
+        if block:
+            return f"{block[0]}: {block[1]}"
+        try:
+            self.engage(now)
+        except EngageError as exc:
+            return str(exc)
+        self._auto_engaged = True
+        self._auto_idle_since = None
+        self.auto_engage["engages"] += 1
+        self.auto_engage.update(state="engaged", reason="local look")
+        log.info("本機 look：頭沒有出力，照對話的方式自動接手")
+        return None
+
+    def head_view(self, now: float) -> dict:
+        """status 的 `head`（給控制台操控頁）：實際角度、目標、誰在控制頭、停留到期、範圍、限速。"""
+        a, r = self.arbiter, self.reading
+        h = self.head_hold
+        if a.estop_reason:
+            owner = "estop"
+        elif self._releasing_until is not None:
+            owner = "rest"
+        elif self.parked:
+            owner = "parked"
+        elif not a.head_enabled:
+            owner = "relaxed"
+        elif self.player.active or (h is not None and h["kind"] == "gesture"):
+            owner = "gesture"
+        elif h is not None and h.get("request_id") == "local":
+            owner = "local"
+        else:
+            owner = "conversation"
+        until = None if h is None or h.get("until") in (None, math.inf) else round(max(h["until"] - now, 0.0), 2)
+        deg = lambda d: {n: round(math.degrees(d[n]), 1) for n in HEAD_JOINTS if n in d}  # noqa: E731
+        return {
+            "owner": owner,
+            "actual_deg": deg(r.head) if r is not None and r.head is not None else None,
+            "goal_deg": deg(a.head_goal) if a.head_enabled else None,
+            "hold_until_s": until,
+            "bounds_deg": {n: [round(math.degrees(x), 1) for x in a.head_bounds(n)] for n in HEAD_JOINTS},
+            "max_speed_deg_s": round(math.degrees(a.limits.head_max_speed), 1),
+            "auto_engage": self.auto_engage["state"],
+        }
 
     def begin_release(self, now: float, relax: bool = False, why: str = "") -> bool:
         """開始釋放（ADR-0014 §G）。
@@ -1361,9 +1422,9 @@ class Duckd:
             self._auto_next_try = now + AUTO_RETRY_S
             st.update(state="blocked", reason=f"{r.block[0]}: {r.block[1]}"[:160])
             return
-        if active:
+        if active or self.head_hold is not None:  # 對話中，或本機 look／動作停留中（控制台在操控頭）：不算閒置
             self._auto_idle_since = None
-            if self._releasing_until is None:  # 正在放（例如抬不起來、放回休息姿勢）時保留 blocked 的原因
+            if self._releasing_until is None and active:  # 正在放（例如抬不起來、放回休息姿勢）時保留 blocked 的原因
                 st.update(state="engaged", reason="")
             return
         if self._auto_idle_since is None:
