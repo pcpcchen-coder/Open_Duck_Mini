@@ -49,6 +49,22 @@ async function until(fn, ms = 15000, step = 150) {
   const end = Date.now() + ms;
   for (;;) { let v; try { v = await fn(); } catch (e) { v = false; } if (v) return v; if (Date.now() > end) return false; await sleep(step); }
 }
+// 捲到某個元素。頁面每 3 秒輪詢，版本一變就整區重畫（mergeState → render），元素可能在捲動途中被換掉
+// （CI 2026-12-16 run 49780357647：「Element is not attached to the DOM」）。重新找到再捲，逾時才算失敗。
+async function scrollTo(loc, ms = 10000) {
+  let last = null;
+  const done = await until(async () => { try { await loc.scrollIntoViewIfNeeded({ timeout: 2000 }); return true; } catch (e) { last = e; throw e; } }, ms);
+  if (!done) throw last || new Error("scrollTo: 逾時");
+}
+// 元素截圖：同上，元素可能在截圖途中被重畫換掉（本機 2026-12-19 在「新增一筆」的卡片撞到過）
+async function shot(loc, opts, ms = 10000) {
+  let last = null;
+  const done = await until(async () => { try { await loc.screenshot({ timeout: 2000, ...opts }); return true; } catch (e) { last = e; throw e; } }, ms);
+  if (!done) throw last || new Error("shot: 逾時");
+}
+// Node 端的 fetch 一定把回應讀完：沒讀完的回應遇到伺服器關連線，Node 22 內建的 undici 會在 Parser.finish
+// 斷言 assert(!this.paused) 失敗，整支檢查直接崩潰（本機 2026-12-19 重現過）
+const fetchOk = async (url, opts) => { const r = await fetch(url, opts); await r.arrayBuffer(); return r.ok; };
 const chip = (page, key) => page.locator(`[data-effect="${key}"]`).innerText();
 const card = (page, key) => page.locator(`[id="card-${key}"]`);
 const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞的文字欄）
@@ -69,7 +85,7 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   run("duckd", path.join(robot, "duckd"), ["-m", "duckd", "--body", "mock", "--settings-dir", settingsDir, "--ctl-socket", sock, "--percept-port", String(udp),
     "--url", "ws://127.0.0.1:9/duck-link", "--eyes-panel", path.join(work, "eyes.png"), "--eyes-fps", "2"], {});
   const api = async (p) => (await fetch(base + p)).json();
-  ok("設定頁伺服器起來了", await until(async () => (await fetch(base + "/healthz")).ok));
+  ok("設定頁伺服器起來了", await until(async () => await fetchOk(base + "/healthz")));
   ok("模擬的 duckd 與聲源方位服務都回報了實際在用的設定", await until(async () => {
     const st = await api("/api/state");
     const by = Object.fromEntries(st.settings.map((s) => [s.key, s.effect.state]));
@@ -141,7 +157,7 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   const afterRelease = await until(async () => { const s = await headChip(); return /^頭：(停放|休息)$/.test(s) && s; }, 15000);
   ok("放開後顯示「停放」或「休息」（照 duckd 回報）", afterRelease, await headChip());
   if (/停放/.test(afterRelease || "")) ok("停放的說明寫明扭力保持、duckd 在監看", /扭力保持；duckd 持續監看電壓與溫度/.test(await page.locator("#sec-system").innerText()));
-  await page.locator("#sec-system").scrollIntoViewIfNeeded();
+  await scrollTo(page.locator("#sec-system"));
   await page.screenshot({ path: path.join(outDir, "settings-desktop-head-released.png") });
   await page.evaluate(() => window.scrollTo(0, 0));
 
@@ -162,7 +178,7 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   await speed.blur();
   await page.click("#save");
   ok("頭部角速度改了：顯示要重啟 duckd、現在用的還是 30", await until(async () => /要重啟 duckd 才生效（現在用的是 30）/.test(await chip(page, "head.speed_deg_s")), 8000), await chip(page, "head.speed_deg_s"));
-  await card(page, "head.speed_deg_s").scrollIntoViewIfNeeded();
+  await scrollTo(card(page, "head.speed_deg_s"));
   await page.screenshot({ path: path.join(outDir, "settings-desktop-restart-needed.png") });
 
   // 超出範圍：不儲存，回報原因
@@ -241,7 +257,7 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   ok("外環調得比 7 px 細被拒絕", /超出範圍 7～15/.test(await card(page, "eyes.ring.width").innerText()));
   await page.click("#discard");
   ok("外環亮度最低 0.3（不能調到看不見）", (await page.evaluate(async () => (await fetch("/api/save", { method: "POST", headers: { "Content-Type": "application/json", "X-Duck-Settings": "1" }, body: JSON.stringify({ changes: { "eyes.ring.level": 0 } }) })).status)) === 400);
-  await card(page, "eyes.ring.width").scrollIntoViewIfNeeded();
+  await scrollTo(card(page, "eyes.ring.width"));
   await page.screenshot({ path: path.join(outDir, "settings-desktop-eyes-ring.png") });
 
   // 眼睛螢幕自動恢復的間隔（進階）：duckd 即時套用；模擬的 duckd 沒有實體螢幕，頁面要說「不會動」
@@ -260,12 +276,12 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   await page.reload();  // 上面繞過頁面存過，頁面手上的版本已經舊了
   await page.waitForSelector('[id="card-hearing.min_speech_energy"]');
   await openAdv();
-  await card(page, "eyes.panel.hard_refresh_s").scrollIntoViewIfNeeded();
+  await scrollTo(card(page, "eyes.panel.hard_refresh_s"));
   ok("兩項間隔在進階區顯示目前的值", /目前 300/.test(await card(page, "eyes.panel.hard_refresh_s").innerText()) && /目前 120/.test(await card(page, "eyes.panel.refresh_s").innerText()),
     await card(page, "eyes.panel.hard_refresh_s").innerText());
   await page.screenshot({ path: path.join(outDir, "settings-desktop-eyes-refresh.png") });
   // 「現在就重新初始化眼睛螢幕」：模擬的 duckd 只有虛擬面板 → 兩個按鈕停用並說明原因
-  await page.locator("#reinit-card").scrollIntoViewIfNeeded();
+  await scrollTo(page.locator("#reinit-card"));
   ok("重新初始化按鈕在、沒有實體螢幕時停用並說明", (await page.locator("#reinit-hard").isDisabled()) && (await page.locator("#reinit-soft").isDisabled())
     && /沒有在用實體眼睛螢幕/.test(await page.locator("#reinit-card").innerText()), await page.locator("#reinit-card").innerText());
   ok("繞過頁面直接打 API：duckd 說沒有實體螢幕，回 503", (await page.evaluate(async () => (await fetch("/api/eyes_reinit", { method: "POST", headers: { "Content-Type": "application/json", "X-Duck-Settings": "1" }, body: JSON.stringify({ hard: true }) })).status)) === 503);
@@ -302,11 +318,11 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   ok("收緊後這一頁的開關鎖住，並告訴你怎麼放寬", (await card(page, "privacy.sound_direction").locator(SW).isDisabled()) && /duck-settings set privacy.sound_direction true/.test(await card(page, "privacy.sound_direction").innerText()));
   const forced = await page.evaluate(async () => (await fetch("/api/save", { method: "POST", headers: { "Content-Type": "application/json", "X-Duck-Settings": "1" }, body: JSON.stringify({ changes: { "privacy.sound_direction": true } }) })).status);
   ok("繞過頁面直接打 API 放寬也被拒絕", forced === 400);
-  await card(page, "privacy.sound_direction").scrollIntoViewIfNeeded();
+  await scrollTo(card(page, "privacy.sound_direction"));
   await page.screenshot({ path: path.join(outDir, "settings-desktop-privacy.png") });
-  await page.locator("#sec-eyes").scrollIntoViewIfNeeded();
+  await scrollTo(page.locator("#sec-eyes"));
   await page.screenshot({ path: path.join(outDir, "settings-desktop-eyes.png") });
-  await page.locator("#sec-system").scrollIntoViewIfNeeded();
+  await scrollTo(page.locator("#sec-system"));
   await page.screenshot({ path: path.join(outDir, "settings-desktop-system.png") });
   ok("變更紀錄有記下來源", /設定頁/.test(await page.locator("#sec-system").innerText()));
 
@@ -339,11 +355,11 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   await page.reload();
   await page.waitForSelector('[id="card-hearing.min_speech_energy"]');
   ok("用語音改的項目標出「上次用語音改」", await until(async () => /上次用語音改/.test(await card(page, "audio.speaker_volume").innerText()), 5000));
-  await card(page, "audio.speaker_volume").scrollIntoViewIfNeeded();
-  await card(page, "audio.speaker_volume").screenshot({ path: path.join(outDir, "voice-desktop-speaker-volume.png") });
-  await card(page, "features.track_sound").screenshot({ path: path.join(outDir, "voice-desktop-track-sound.png") });
-  await page.locator("#voice-expr").screenshot({ path: path.join(outDir, "voice-desktop-expressions.png") });
-  await page.locator("#voice-expr").scrollIntoViewIfNeeded();
+  await scrollTo(card(page, "audio.speaker_volume"));
+  await shot(card(page, "audio.speaker_volume"), { path: path.join(outDir, "voice-desktop-speaker-volume.png") });
+  await shot(card(page, "features.track_sound"), { path: path.join(outDir, "voice-desktop-track-sound.png") });
+  await shot(page.locator("#voice-expr"), { path: path.join(outDir, "voice-desktop-expressions.png") });
+  await scrollTo(page.locator("#voice-expr"));
   await page.screenshot({ path: path.join(outDir, "voice-desktop-eyes.png") });
   ok("變更紀錄寫著是用語音（duck_link）改的", /duck_link|語音/.test(await page.locator("#sec-system").innerText()), (await page.locator("#sec-system").innerText()).slice(0, 400));
 
@@ -407,7 +423,7 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   ok("內建角度標明是佔位值、還沒調", /佔位值，還沒調/.test(await mcard("look_up").innerText()));
   ok("角度範圍取自 duckd 回報的上限", /頭左右（正＝往鴨子的左） -45～45°/.test(await mp.locator("#moves-head").innerText()), await mp.locator("#moves-head").innerText());
   ok("試播按鈕旁寫明頭會動", /按了鴨子的頭會動/.test(await mcard("look_up").innerText()));
-  await mp.locator("#sec-moves").scrollIntoViewIfNeeded();
+  await scrollTo(mp.locator("#sec-moves"));
   await mp.screenshot({ path: path.join(outDir, "moves-desktop-list.png") });
 
   // 新增一筆
@@ -421,7 +437,7 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   await nw.locator('input[aria-label="頭側傾（正＝頭頂往左倒） 角度"]').fill("10");
   await nw.locator('input[aria-label="頭側傾（正＝頭頂往左倒） 角度"]').blur();
   await nw.locator("button", { hasText: "加一步" }).click();
-  await nw.screenshot({ path: path.join(outDir, "moves-desktop-new.png") });
+  await shot(nw, { path: path.join(outDir, "moves-desktop-new.png") });
   await nw.locator("button", { hasText: "儲存這一筆" }).click();
   await mp.waitForFunction(() => /已新增「打招呼」/.test(document.getElementById("toast").textContent), null, { timeout: 8000 });
   const saved = moves2().find((m) => m.id === "wave_hi");
@@ -465,7 +481,7 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   const big = await mp.evaluate(async () => (await fetch("/api/moves_save", { method: "POST", headers: { "Content-Type": "application/json", "X-Duck-Settings": "1" },
     body: JSON.stringify({ move: { id: "wave_hi", label: "打招呼", phrases: ["嗨"], steps: [{ kind: "pose", head_roll_deg: 40, duration_s: 0.5, hold_s: 1 }] } }) })).json());
   ok("繞過頁面直接打 API，超出角度也被鴨子擋下", big.ok === false && /超出範圍/.test(JSON.stringify(big.errors)), big);
-  await mcard("wave_hi").screenshot({ path: path.join(outDir, "moves-desktop-rejected.png") });
+  await shot(mcard("wave_hi"), { path: path.join(outDir, "moves-desktop-rejected.png") });
   // 總長超過 20 秒：擋下並說是總長，不截短
   const wv = mcard("wave_hi");
   await wv.locator('input[aria-label="頭側傾（正＝頭頂往左倒） 角度"]').fill("10");
@@ -487,7 +503,7 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   setMode("engage_failed");
   await mcard("look_up").locator("button", { hasText: /^試播$/ }).click();
   ok("試播失敗：顯示原因，不顯示成功", await until(async () => { const s = await mcard("look_up").innerText(); return /舵機控制台占著匯流排/.test(s) && /頭不會動/.test(s) && !/播完了/.test(s); }, 5000), await mcard("look_up").innerText());
-  await mcard("look_up").screenshot({ path: path.join(outDir, "moves-desktop-try-failed.png") });
+  await shot(mcard("look_up"), { path: path.join(outDir, "moves-desktop-try-failed.png") });
   setMode("blocked");
   await mcard("look_up").locator("button", { hasText: /^試播$/ }).click();
   ok("過熱保護中：試播被拒並說明", await until(async () => /過熱保護/.test(await mcard("look_up").innerText()), 5000));
@@ -523,7 +539,7 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   const ll = await mcard("look_left").innerText();
   ok("編輯時：角度欄旁提示現在實際只能到多少，超出的會被夾到", /現在實際只能到 -35～35°/.test(ll) && /頭左右 現在實際只能到 -35～35°，40° 會被夾到/.test(ll), ll);
   ok("編輯時：依限速預先提示到位時間太短", /在限速 30°\/s 下大約要 2.5 秒才轉得到，duckd 會自動拉長/.test(ll), ll);
-  await mcard("look_left").screenshot({ path: path.join(outDir, "moves-desktop-bounds-now.png") });
+  await shot(mcard("look_left"), { path: path.join(outDir, "moves-desktop-bounds-now.png") });
   await mcard("look_left").locator("button", { hasText: "取消" }).click();
   setMode("ok");
   // 停用內建
@@ -540,7 +556,7 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   await mphone.goto(base2 + "/");
   await mphone.waitForSelector("#sec-moves [data-move=look_up]");
   await mphone.locator('[id="move-look_up"] button', { hasText: "編輯" }).click();
-  await mphone.locator('[id="move-look_up"]').scrollIntoViewIfNeeded();
+  await scrollTo(mphone.locator('[id="move-look_up"]'));
   ok("手機寬度編輯語音動作時沒有水平捲動", await mphone.evaluate(() => document.documentElement.scrollWidth <= 391));
   await mphone.screenshot({ path: path.join(outDir, "moves-phone-edit.png") });
   await mphone.close();
@@ -620,7 +636,7 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
     ["相對站立的傾角", "足底開關", "跌倒", "緊急停止", "傾角停下", "腿部目標異常", "被拒絕", "現在誰在控制"].every((w) => wtext.includes(w)), wtext.slice(0, 400));
   await pe('[data-walk="forward"]', "pointerdown", 1);
   ok("走路：按住時顯示控制者是操作頁、速度 0.15", await until(async () => /操作頁（按住才走）/.test(await wp.locator("#walk-owner").innerText()) && /0\.15, 0\.00, 0\.00/.test(await wp.locator("#walk-gait").innerText()), 3000));
-  await wp.locator("#sec-walk").screenshot({ path: path.join(outDir, "walk-desktop-holding.png") });
+  await shot(wp.locator("#sec-walk"), { path: path.join(outDir, "walk-desktop-holding.png") });
   await pe("doc", "pointerup", 1);
   ok("走路：鍵盤不會走（Enter／空白鍵不送 walk_hold）", await (async () => { const t = Date.now(); await W("forward").focus(); await wp.keyboard.press("Enter"); await wp.keyboard.down(" "); await sleep(400); await wp.keyboard.up(" "); return holdsSince(t) === 0; })());
   await wp.click("#walk-pause-top");
@@ -656,7 +672,7 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   await wph.screenshot({ path: path.join(outDir, "walk-phone-bottom.png") });
   await wph.locator("#walk-pause-top").tap();
   ok("手機 375：點頂端的暫停 → 步態暫停", await until(async () => (await wstate()).gait.paused === true, 4000));
-  await fetch(base2 + "/api/walk_stop", { method: "POST", headers: { "Content-Type": "application/json", "X-Duck-Settings": "1" }, body: "{}" });
+  await fetchOk(base2 + "/api/walk_stop", { method: "POST", headers: { "Content-Type": "application/json", "X-Duck-Settings": "1" }, body: "{}" });
   await wph.close();
 
   // ---------------------------------------------------------------- 頂端系統資訊（sysinfo.py；對假 duckd）
@@ -669,7 +685,9 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   const si = async (pg, key) => pg.locator(`#sysstrip [data-si=${key}]`);
   const siText = async (pg, key) => (await (await si(pg, key)).innerText()).replace(/\s+/g, " ");
   const siClass = async (pg, key) => (await si(pg, key)).getAttribute("class");
-  ok("頂端資訊：舵機電壓有單位、正常是綠的", /舵機電壓 7\.9 V/.test(await siText(sp, "servo_v")) && /\bok\b/.test(await siClass(sp, "servo_v")), await siText(sp, "servo_v"));
+  // 設定頁伺服器把 duckd 狀態快取 1 秒（server._system）：上一頁剛問過的話，新頁第一筆可能是寫入模擬讀值之前的。
+  // 等到頁面輪詢拿到新的讀值（逾時才算失敗；CI 2026-12-19 run 50435062096 就是一打開就判定）
+  ok("頂端資訊：舵機電壓有單位、正常是綠的", await until(async () => /舵機電壓 7\.9 V/.test(await siText(sp, "servo_v")) && /\bok\b/.test(await siClass(sp, "servo_v")), 8000), await siText(sp, "servo_v"));
   ok("頂端資訊：舵機最高溫、Pi 溫度有單位", /舵機最高溫 43 °C/.test(await siText(sp, "servo_temp")) && /Pi 溫度 [0-9.]+ °C|Pi 溫度 沒有讀值/.test(await siText(sp, "cpu_temp")));
   ok("頂端資訊：Nous 連線、對話狀態、異常、Pi 供電、版本都在", /Nous 已連上/.test(await siText(sp, "nous")) && /對話 聆聽中/.test(await siText(sp, "talk"))
     && /異常 沒有/.test(await siText(sp, "faults")) && /Pi 供電/.test(await siText(sp, "power")) && /版本/.test(await siText(sp, "build")));
@@ -716,7 +734,7 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   setMode("ok");
 
   // ---------------------------------------------------------------- 舵機控制台整合（真的 servo_console＋模擬匯流排；duckd 是模擬身體）
-  ok("控制台服務起來了（模擬匯流排）", await until(async () => (await fetch(`http://127.0.0.1:${consolePort}/healthz`)).ok, 15000), fs.readFileSync(path.join(work, "console.log"), "utf8").slice(-400));
+  ok("控制台服務起來了（模擬匯流排）", await until(async () => await fetchOk(`http://127.0.0.1:${consolePort}/healthz`), 15000), fs.readFileSync(path.join(work, "console.log"), "utf8").slice(-400));
   ok("控制台本機打開 / 照舊拿到頁面（設定頁轉發用）", /舵機控制台/.test(await (await fetch(`http://127.0.0.1:${consolePort}/`, { headers: { "Accept-Encoding": "identity" } })).text()));
   await ctl({ cmd: "clear-estop" });
   ok("交接前先讓模擬的 duckd 接手頭部", (await ctl({ cmd: "engage" })).ok);
@@ -804,7 +822,7 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
     return !s.bus_lent && s.bus_lend_last && s.bus_lend_last.how === "holder_died" && s.engaged === false; }, 8000), (await ctl({ cmd: "status" })).bus_lend_last);
   ok("設定頁寫出「控制台異常結束，已收回、頭沒有出力」", await until(async () => /舵機控制台異常結束（PID \d+ 不在了）：已收回匯流排，頭沒有出力/.test(await page.locator("#console-bus").innerText()), 8000),
     await page.locator("#console-bus").innerText());
-  await page.locator("#console-bus").scrollIntoViewIfNeeded();
+  await scrollTo(page.locator("#console-bus"));
   await page.screenshot({ path: path.join(outDir, "settings-desktop-console-died.png") });
 
   // ---------------------------------------------------------------- 手機寬度
@@ -818,15 +836,15 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   await phone.evaluate(() => window.scrollTo(0, 0));
   ok("手機上開關的觸控範圍夠大（≥ 32 px 高）", await phone.evaluate(() => [...document.querySelectorAll(".switch")].every((e) => e.getBoundingClientRect().height >= 32)));
   await phone.screenshot({ path: path.join(outDir, "settings-phone-top.png") });
-  await phone.locator("#sec-hearing").scrollIntoViewIfNeeded();
+  await scrollTo(phone.locator("#sec-hearing"));
   await phone.evaluate(() => document.getElementById("sec-hearing").scrollIntoView());
   await phone.screenshot({ path: path.join(outDir, "settings-phone-hearing.png") });
   await phone.evaluate(() => document.getElementById("gallery").scrollIntoView());
   await phone.screenshot({ path: path.join(outDir, "settings-phone-eyes.png") });
   ok("手機寬度：語音辨識詞的欄位沒有水平捲動", await phone.evaluate(() => document.documentElement.scrollWidth <= 391));
-  await card(phone, "audio.speaker_volume").screenshot({ path: path.join(outDir, "voice-phone-speaker-volume.png") });
-  await card(phone, "features.track_sound").screenshot({ path: path.join(outDir, "voice-phone-track-sound.png") });
-  await phone.locator("#voice-expr").screenshot({ path: path.join(outDir, "voice-phone-expressions.png") });
+  await shot(card(phone, "audio.speaker_volume"), { path: path.join(outDir, "voice-phone-speaker-volume.png") });
+  await shot(card(phone, "features.track_sound"), { path: path.join(outDir, "voice-phone-track-sound.png") });
+  await shot(phone.locator("#voice-expr"), { path: path.join(outDir, "voice-phone-expressions.png") });
   const recenter = card(phone, "hearing.recenter_s").locator("input[type=number]");
   await recenter.fill("12");
   await recenter.blur();
