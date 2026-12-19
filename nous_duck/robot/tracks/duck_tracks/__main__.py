@@ -151,7 +151,13 @@ def describe(bus: Bus, sid: int) -> str:
     mode_text = {0: "位置模式", 1: "輪模式"}.get(mode, f"模式 {mode}")
     status = "、".join(decode_status(t.status)) or "正常"
     model_text = "STS3215" if model == MODEL_STS3215 else f"型號代碼 {model}（不是 STS3215 的 777）"
-    return (f"ID {sid}：{model_text}，{mode_text}，位置 {t.position_raw}，{t.voltage_v:.1f} V，"
+    # 扭力（位址 40）另外讀：讀不到就照實說，不當成關
+    try:
+        torque = bus.read_u8(sid, ADDR_TORQUE)
+        torque_text = {0: "扭力關", 1: "扭力開"}.get(torque, f"扭力暫存器 {torque}（不是 0／1）")
+    except BusError as e:
+        torque_text = f"扭力讀取失敗（{e}）"
+    return (f"ID {sid}：{model_text}，{mode_text}，{torque_text}，位置 {t.position_raw}，{t.voltage_v:.1f} V，"
             f"{t.temp_c} °C，狀態 {status}")
 
 
@@ -178,6 +184,17 @@ def cmd_scan(args) -> int:
 
 def _torque_on(bus: Bus, sid: int) -> bool:
     return bus.read_u8(sid, ADDR_TORQUE) != 0
+
+
+def _where(bus: Bus, ids: list[int]) -> str:
+    """失敗時照實印出現況：每個 ID 現在有沒有回應（只 ping，不寫）。"""
+    parts = []
+    for i in ids:
+        try:
+            parts.append(f"ID {i} {'有回應' if bus.ping(i, retries=1) else '沒回應'}")
+        except BusError as e:
+            parts.append(f"ID {i} 回應異常（{e}）")
+    return "現況：" + "、".join(parts)
 
 
 def cmd_setid(args) -> int:
@@ -267,27 +284,40 @@ def cmd_setid(args) -> int:
         if not confirm("確認要寫入？", args.yes):
             print("取消，沒有寫入。")
             return EXIT_FAIL
+        # 順序同 servo_console/tools/servo_swap_id.py 的 change_id（12-10 實機用過：13 → 99 → …）：
+        # 寫之前再確認一次新 ID 沒人用 → 舊 ID 解鎖 → 寫 ID → 新 ID 上鎖 → ping 新舊 ID。
+        # 差別：寫 ID 那一筆不等回應（回應可能用新或舊 ID）、上鎖前先 ping 新 ID、另外讀回 ID 和鎖。
+        step = "寫入前確認新 ID 沒人用"
         try:
+            if bus.ping(target, retries=1):
+                print(f"❌ 寫入前再確認：ID {target} 有回應（掃描後才出現？），不改。這次沒有寫入。")
+                return EXIT_FAIL
+            step = f"ID {cur} 解鎖 EEPROM"
             bus.write_u8(cur, ADDR_LOCK, 0)
+            step = f"ID {cur} 寫新 ID {target}"
             bus.write_u8(cur, ADDR_ID, target, reply=False)  # 回應可能用新或舊 ID，不依賴它
             c.clock.sleep(0.05)
             if not bus.ping(target, retries=3):
-                print(f"❌ 寫入 ID {target} 後 ping 不到。斷電重開再 `scan` 看看它現在是幾號。")
+                print(f"❌ 寫入 ID {target} 後 ping 不到。停在這裡，不往下做。{_where(bus, [cur, target])}。"
+                      "斷電重開再 `scan` 看看它現在是幾號。")
                 return EXIT_FAIL
+            step = f"ID {target} 上鎖 EEPROM"
             bus.write_u8(target, ADDR_LOCK, 1)
+            step = "讀回與確認"
             got_id = bus.read_u8(target, ADDR_ID)
             got_lock = bus.read_u8(target, ADDR_LOCK)
             old_still = bus.ping(cur, retries=2)
             missing = [i for i in others if not bus.ping(i, retries=2)]
         except BusError as e:
-            print(f"❌ 改 ID 途中通訊失敗：{e}。斷電重開再 `scan` 確認現況。")
+            print(f"❌ 改 ID 途中通訊失敗（在「{step}」這一步）：{e}。停在這裡，不往下做。"
+                  f"{_where(bus, [cur, target])}。斷電重開再 `scan` 確認。")
             return EXIT_FAIL
         if got_id != target or got_lock != 1:
-            print(f"❌ 讀回不符：ID {got_id}、lock {got_lock}")
+            print(f"❌ 讀回不符：ID {got_id}、lock {got_lock}。{_where(bus, [cur, target])}。")
             return EXIT_FAIL
         if old_still:
             print(f"❌ 新 ID {target} 有回應，但舊 ID {cur} 也還有回應（可能原本就有兩顆同 ID）。"
-                  "不要往下做：斷電、一次只接一顆再 `scan`。")
+                  f"{_where(bus, [cur, target])}。不要往下做：斷電、一次只接一顆再 `scan`。")
             return EXIT_FAIL
         if missing:
             print(f"❌ ID {cur} → {target} 已改好（讀回確認、已上鎖），但寫完後 {missing} ping 不到。"

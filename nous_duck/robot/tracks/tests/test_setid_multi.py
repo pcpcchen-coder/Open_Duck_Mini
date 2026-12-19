@@ -204,3 +204,49 @@ def test_setup_prints_ankle_angle_limits(capsys):
     assert main(["setup", "--sim", "--yes"]) == 0
     out = capsys.readouterr().out
     assert "設定快照" in out and "左履帶 ID 40：角度上下限是 1000–3000" in out
+
+
+# scan／describe 印扭力（只讀）-------------------------------------------------
+
+
+def test_scan_prints_torque_state_read_only(capsys):
+    link = car_link()
+    link.servo(31).mem[ADDR_TORQUE] = 1
+    assert main(["scan", "--sim", "--sim-ids", CAR]) == 0
+    out = capsys.readouterr().out
+    for sid in (11, 21, 14, 24):
+        assert f"ID {sid}：STS3215，位置模式，扭力關，" in out
+    assert "ID 31：STS3215，位置模式，扭力開，" in out
+    assert writes(link) == []  # scan 只讀
+
+
+def test_describe_torque_read_failure_is_not_reported_as_off():
+    from duck_tracks.__main__ import describe
+    from duck_tracks.sim import SimClock, SimLink, SimServo
+    from duck_tracks.sts import Bus, BusError
+
+    class TorqueUnreadable(Bus):
+        def read(self, sid, addr, n):
+            if addr == ADDR_TORQUE:
+                raise BusError(f"ID {sid} 沒有回應")
+            return super().read(sid, addr, n)
+
+    bus = TorqueUnreadable(SimLink([SimServo(11)], clock=SimClock()), timeout=0.001)
+    text = describe(bus, 11)
+    assert "扭力讀取失敗" in text and "扭力關" not in text
+
+
+def test_failure_after_unlock_prints_current_state(capsys):
+    """寫 ID 後新 ID 沒回應：停下來，照實印出新舊 ID 現在有沒有回應（同 servo_swap_id 的做法）。"""
+    link = car_link()
+    real_write = link.servo(14).write
+
+    def drop_id_write(addr, data):  # 模擬 ID 那一筆沒有寫進去
+        if addr != 5:
+            real_write(addr, data)
+
+    link.servo(14).write = drop_id_write
+    assert setid("--from", "14", "--to", "41", "--allow-others") == 1
+    out = capsys.readouterr().out
+    assert "停在這裡" in out and "現況：ID 14 有回應、ID 41 沒回應" in out
+    assert [(sid, addr) for sid, addr, _ in writes(link)] == [(14, 55), (14, 5)]

@@ -106,7 +106,7 @@ C 的做法（照 A 線 2026-12-11 的 PR #193 更新；2026-12-12 釐清每一�
 - 情境（使用者 2026-12-19，整合線轉述）：車已經組好，匯流排上同時有 10、11、14、20、21、24、30～33。驅動用沿用的右踝 14、左踝 24，要改成 41（右）、40（左）。使用者選了「改工具不拔線」。
 - 做法：照[拆腿與組裝](legless-assembly.md) §6 做法一。先停掉 duckd 和舵機控制台（頭放到休息姿勢、關扭力，或用手扶著），然後：
   ```bash
-  python -m duck_tracks scan
+  python -m duck_tracks scan   # 只讀；每顆會印扭力開／關，先確認 11、21、14、24 都是「扭力關」
   python -m duck_tracks setid --from 14 --to 41 --allow-others
   python -m duck_tracks setid --from 24 --to 40 --allow-others
   python -m duck_tracks scan
@@ -119,7 +119,9 @@ C 的做法（照 A 線 2026-12-11 的 PR #193 更新；2026-12-12 釐清每一�
   2. 最後的 `scan`：看得到 10、11、20、21、30～33、40、41；看不到 14、24。
   3. 40、41 電壓 ≥ 7.0 V，溫度是室溫，狀態位元沒有錯誤。
 - 拔線、一次一顆的做法（§6 做法二）留作備案。
-- 驗證層級：只有單元測試＋模擬匯流排（`robot/tracks/tests/test_setid_multi.py`）。**實機還沒做**。
+- 驗證層級（兩件事分開）：
+  - **定址改單顆 ID 的做法**（多顆在線，解鎖 → 寫 ID → 用新 ID 上鎖 → ping 新舊 ID）：2026-12-10 用 `servo_console/tools/servo_swap_id.py` 在實機做過一次（ID 13 ↔ 31，經暫時 ID 99，全部舵機都接著）。`setid --allow-others` 照同樣的順序做。
+  - **`setid --allow-others` 本身**：只有單元測試＋模擬匯流排（`robot/tracks/tests/test_setid_multi.py`），**實機還沒做**。
 
 ### T2 改成輪模式
 
