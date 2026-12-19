@@ -1,6 +1,6 @@
 {
   "id": "nod",
-  "version": 1,
+  "version": 2,
   "category": "A",
   "description": "點頭兩下",
   "interpolation": "min_jerk",
@@ -12,23 +12,23 @@
     "head": {
       "head_pitch": [
         [
-          0,
+          0.0,
           0
         ],
         [
-          0.7,
+          1.05,
           -0.18
-        ],
-        [
-          1.4,
-          0
         ],
         [
           2.1,
+          0
+        ],
+        [
+          3.15,
           -0.18
         ],
         [
-          2.8,
+          4.2,
           0
         ]
       ]
