@@ -214,6 +214,8 @@ class Duckd:
         self.walk = None
         #: 拆腿版的履帶驅動（duckd/tracks.TrackDrive）；只有 --tracks 時由 __main__ 建立
         self.tracks = None
+        #: 拆腿版 duckd 常駐持有的 BNO055（duckd/imu.DuckdImu，ADR-0027）；只有 --tracks 時由 __main__ 建立
+        self.imu = None
         self._lend_check_at = 0.0
         #: 上一次「放到休息姿勢再放鬆」的結果：有沒有在時限內到位、扭力有沒有回讀確認關掉
         self.last_relax: dict | None = None

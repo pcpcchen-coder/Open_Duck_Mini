@@ -231,7 +231,7 @@ C 線讀 v2 7b76bac 後的結論（文字評估，沒跑模擬；整合線轉述
 | `duck_tracks` 的 rig 與 CLI | J 線 | 每個週期讀一次航向、失效停車、里程用 IMU 轉角、`command_body` 走內迴路；新指令 `turn --deg`、`straight --vx`；模擬車身 `SimChassis`；實機讀法 `imu_bno055.py` | **做了**。模擬測過；實機讀法**沒在實機跑過** |
 | `servo_console/track_core.py` | J 線（duckd 用；控制台不再自己開車） | `set_heading` 接航向來源；每圈讀航向、看門狗、合理性檢查、內迴路、轉速優先 vx 讓路、零偏順便更新、轉到角度（心跳）、`applied`；**不自己開 I2C** | **做了**（J1，單元測試＋模擬匯流排＋假陀螺儀） |
 | 控制台「操控」頁 | J 線（J2） | 搖桿、轉到角度、頭頸、表情，全部經 duckd（§2.5） | 下一批 |
-| duckd | **A 線**（A2） | 常駐擁有 BNO055，`set_heading` 接進 `track_core`；`drive-turn`、`imu-status`、`drive-status` 新欄位（§2.5） | 下一批 |
+| duckd | **A 線**（A2） | 常駐擁有 BNO055，`set_heading` 接進 `track_core`；`drive-turn`、`imu-status`、`drive-status` 新欄位（§2.5） | **做了**（A2，`duckd/imu.py`、`duckd/tracks.py`；單元測試＋模擬匯流排＋假陀螺儀、假 BNO055，**沒上實機**）。給導航的 gyro_z 等 schema 升版 |
 | 導航、模擬（`duck_nav`、`sim/tracks_sim`） | C 線 | 反應表維持 yaw_eff 1.0（B）；依做得到的最大轉速重產 turn／turn_fine（C）；`require_gyro` 第二層 | 不改；C 線等這份 ADR 定好介面再改 |
 
 ### 2.5 控制台與單一開車路徑（2026-12-19 決定）
@@ -304,7 +304,7 @@ duckd 本機指令與欄位（A 線、J 線 2026-12-19 對齊；duckd-ctl 本機
 8. 模擬沒有負載與電壓模型；直線打滑沒量；有效比例 61 % 只在木地板、0.5 rad/s 量過。
 9. 陀螺儀比例係數 0.972：左轉、右轉都在 0.5 rad/s 各驗過一次（A 線實驗腳本）。其他轉速、有內迴路時都沒驗。`gyro-scale` 指令本身沒在實機跑過。
 10. 傾斜補償（重力方向投影）要不要做（§2.1）。
-11. duckd、`track_core` 讀 `imu_calibration.json`（A 線、下一批）；部署腳本不能寫或蓋掉它。
+11. duckd、`track_core` 讀 `imu_calibration.json`：A2 做了（`duckd --imu-calibration`，預設 `~/duck/imu_calibration.json`）；部署腳本不寫、不蓋掉它。
 12. 正方形一圈位置偏 8 cm：是直走打滑還是轉軸不在中心，沒量過。
 
 ## 6. 驗證層級

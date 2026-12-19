@@ -1,0 +1,193 @@
+"""拆腿版 duckd 常駐持有 BNO055（ADR-0027 §2.1、§2.5，A 線 A2，2026-12-19）。
+
+- **同一時間只有一個程式擁有 BNO055**。拆腿版平常就是 duckd：`--tracks` 時開機就打開，借出舵機匯流排
+  （調校模式）時也不放開。控制台不開 I2C，讀值經本機指令 `imu-status` 拿（J2）。
+- 讀法照台架工具 `duck_tracks.imu_bno055`（A 線 12-19 實驗腳本的做法）：
+  `adafruit_bno055.BNO055_I2C(busio.I2C(board.SCL, board.SDA))`，開完等 0.5 s。
+  不設模式（建構子設成 NDOF），只用晶片 z 軸當機身 z 軸（這台車晶片 z ≈ 機身 z，逆時針為正、rad/s）。
+- **一條讀取執行緒**：`duck_tracks.heading.BackgroundGyro` 每 0.02 s 呼叫一次 `_read_rate`。
+  每次先讀 gyro（三軸一起讀，z 給航向），**每 2 次**順便輪流讀一項畫面用的值
+  （euler、accel、calibration_status、temperature）：gyro 約 46 Hz 時每項約 5～6 Hz。
+  多讀一項約 1.2 ms（A 線實測一次讀取 1.24 ms），週期 20 ms 裡放得下。
+- 比例係數讀 `~/duck/imu_calibration.json`（`duck_tracks.imu_calibration`），只在 `BackgroundGyro.scale` 套一次。
+  檔案壞掉：係數用 1.0 開著讀（畫面看得到讀值），但 `track_core` 會因為 `imu_calibration_invalid` 拒絕開車（不猜）。
+- 打不開（沒有函式庫、I2C 被占用、沒接）：照實記下原因，履帶一律 `imu_unavailable` 不能開；不自動重試
+  （重開 duckd 才會再試）。
+
+驗證層級：單元測試＋假的 BNO055（`FakeBno055`，mock）。**這個檔沒有在實機跑過**；實機讀法只有台架工具與
+A 線的實驗腳本驗過（陀螺儀 z 軸、單位、正負號）。
+"""
+from __future__ import annotations
+
+import logging
+import math
+import threading
+import time
+from typing import Callable
+
+from ._paths import ensure_sibling_packages
+
+ensure_sibling_packages()
+from duck_tracks.heading import BackgroundGyro  # noqa: E402
+from duck_tracks.imu_calibration import ImuCalibrationStatus, load_imu_calibration  # noqa: E402
+
+log = logging.getLogger("duckd.imu")
+
+#: 畫面用的值輪流讀：每 `EXTRA_EVERY` 次 gyro 讀一項
+EXTRA_FIELDS = ("euler", "acceleration", "calibration_status", "temperature")
+EXTRA_EVERY = 2
+#: imu-status 的讀值超過這麼久沒更新就標成過期
+STALE_S = 1.0
+#: A 線核對過單位（rad/s）的函式庫版本（和 duck_tracks.imu_bno055 一樣）
+CHECKED_VERSION = "5.4.13"
+
+
+class ImuOpenError(Exception):
+    pass
+
+
+def open_bno055():
+    """打開實機 BNO055，回傳 (dev, close, 說明)。失敗丟 ImuOpenError。"""
+    try:
+        import adafruit_bno055
+        import board
+        import busio
+    except ImportError as exc:
+        raise ImuOpenError(f"沒有 adafruit_bno055／Blinka（{exc}）") from exc
+    try:
+        i2c = busio.I2C(board.SCL, board.SDA)
+        dev = adafruit_bno055.BNO055_I2C(i2c)
+        time.sleep(0.5)
+    except Exception as exc:  # noqa: BLE001
+        raise ImuOpenError(f"BNO055 打不開：{type(exc).__name__}: {exc}（控制台是不是開著 I2C？）") from exc
+    version = getattr(adafruit_bno055, "__version__", "?")
+    note = f"BNO055（adafruit_bno055 {version}）"
+    if version != CHECKED_VERSION:
+        note += f"；⚠ 單位 rad/s 只在 {CHECKED_VERSION} 核對過"
+
+    def close() -> None:
+        try:
+            i2c.deinit()
+        except Exception:  # noqa: BLE001
+            pass
+
+    return dev, close, note
+
+
+def _clean(v, nd: int):
+    if v is None:
+        return None
+    if isinstance(v, (tuple, list)):
+        return [None if x is None or not math.isfinite(x) else round(float(x), nd) for x in v]
+    return round(float(v), nd) if math.isfinite(v) else None
+
+
+class DuckdImu:
+    """duckd 的 BNO055：航向來源（`gyro`，給 track_core）＋畫面用的讀值（`status`，給 imu-status）。"""
+
+    def __init__(self, *, opener: Callable = open_bno055, calibration_path=None,
+                 clock: Callable[[], float] = time.monotonic, start_thread: bool = True):
+        self.clock = clock
+        self.calibration: ImuCalibrationStatus = load_imu_calibration(calibration_path)
+        self.gyro: BackgroundGyro | None = None
+        self.error: str | None = None
+        self.note = ""
+        self._dev = None
+        self._close = None
+        self._lock = threading.Lock()
+        self._n = 0
+        self._extra: dict[str, tuple[float, object]] = {}  # 欄位 → (時間, 值)
+        self._gyro3: tuple[float, list] | None = None
+        self.extra_errors = 0
+        try:
+            self._dev, self._close, self.note = opener()
+        except ImuOpenError as exc:
+            self.error = str(exc)
+            log.error("IMU：%s；履帶不能開（移動一律要參考 BNO055）", self.error)
+            return
+        self.gyro = BackgroundGyro(self._read_rate, scale=self.calibration.scale, clock=clock,
+                                   name=f"陀螺儀 z 軸積分（duckd 背景讀取，{self.note}）")
+        if start_thread:
+            self.gyro.start()
+        log.warning("IMU：%s；%s", self.note, self.calibration.describe())
+
+    @property
+    def scale_source(self) -> str:
+        if self.calibration.error:
+            return "invalid"
+        return "file" if self.calibration.calibration else "default"
+
+    def _read_rate(self) -> float | None:
+        """讀取執行緒每個週期呼叫：讀 gyro（z 給航向），再輪流讀一項畫面用的值。丟例外＝這一筆讀不到。"""
+        g = self._dev.gyro
+        now = self.clock()
+        with self._lock:
+            self._gyro3 = (now, list(g) if g is not None else None)
+            self._n += 1
+            k = self._n
+        if k % EXTRA_EVERY == 0:
+            name = EXTRA_FIELDS[(k // EXTRA_EVERY) % len(EXTRA_FIELDS)]
+            try:
+                val = getattr(self._dev, name)
+            except Exception as exc:  # noqa: BLE001 畫面用的值讀不到不影響航向
+                self.extra_errors += 1
+                log.debug("IMU %s 讀不到：%s", name, exc)
+            else:
+                with self._lock:
+                    self._extra[name] = (self.clock(), val)
+        if g is None or g[2] is None:
+            return None
+        return float(g[2])
+
+    def status(self, now: float | None = None, heading: dict | None = None) -> dict:
+        """imu-status：J 線計畫 §3 的欄位。`heading` 是 track_core 的 heading_snapshot（有的話補 bias_ready）。"""
+        now = self.clock() if now is None else now
+        base = {"scale": self.calibration.scale, "scale_source": self.scale_source,
+                "calibration_file": self.calibration.describe(), "owner": "duckd",
+                "bias_ready": None if heading is None else heading.get("bias_ready"),
+                "verification": "unit tests + fake BNO055 only (duckd); gyro z read method verified on hardware "
+                                "by the bench tools / A-line experiments"}
+        if self.gyro is None:
+            return {"ok": False, "error": self.error or "IMU 沒有打開", **base}
+        with self._lock:
+            g3 = self._gyro3
+            extra = dict(self._extra)
+
+        def field(name, nd):
+            got = extra.get(name)
+            if got is None:
+                return None, None
+            return _clean(got[1], nd), now - got[0]
+
+        euler, a_e = field("euler", 1)
+        accel, a_a = field("acceleration", 2)
+        cal, a_c = field("calibration_status", 0)
+        temp, a_t = field("temperature", 0)
+        ages = [a for a in (a_e, a_a, a_c, a_t) if a is not None]
+        age_g = None if g3 is None else now - g3[0]
+        fresh = age_g is not None and age_g <= STALE_S
+        out = {
+            "ok": fresh,
+            "age_s": None if age_g is None else round(age_g, 3),
+            "extra_age_s": round(max(ages), 3) if ages else None,
+            "euler_deg": euler,
+            "accel": accel,
+            "gyro": None if g3 is None else _clean(g3[1], 3),
+            "calibration": None if cal is None else [int(x) for x in cal if x is not None],
+            "temperature_c": None if temp is None else int(temp),
+            "samples": self.gyro.samples,
+            "read_errors": self.gyro.errors,
+            "last_error": self.gyro.last_error or None,
+            "extra_errors": self.extra_errors,
+            "source": self.gyro.describe(),
+            **base,
+        }
+        if not fresh:
+            out["error"] = "IMU 讀值過期（讀取執行緒卡住或 I2C 一直失敗）" if g3 else "IMU 還沒有讀到值"
+        return out
+
+    def close(self) -> None:
+        if self.gyro is not None:
+            self.gyro.close()
+        if self._close is not None:
+            self._close()
