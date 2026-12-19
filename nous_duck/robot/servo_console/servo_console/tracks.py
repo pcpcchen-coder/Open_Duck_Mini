@@ -1,34 +1,25 @@
-"""拆腿版（機體設定 legless）的履帶驅動舵機（輪模式，預設 ID 40 左、41 右）：控制台借到匯流排時的速度控制，安全規則都在伺服器。
+"""拆腿版（機體設定 legless）的履帶驅動舵機（輪模式，預設 ID 40 左、41 右）在**調校（維修）模式**裡的狀態：**只讀，不開車**。
 
-匯流排讀寫、出力／關扭力、安全判斷、斜坡、寫速度都在共用核心 `track_core.TrackCore`，duckd 的
-`duckd/tracks.py` 也用同一份；這裡只放控制台自己的部分：借還匯流排（attach／detach）、按住才走、速度檔位、狀態欄位。
-拿控制台的鎖（`Controller.lock`），和頭頸的讀寫不會交錯。
+2026-12-19 使用者決定（整合線轉述，原話）：「我要鴨子移動都要參考055(IMU) ，包含控制台．…不要再切開！」
+「我要鴨子整體可以一起控制…通通一起控制！」所以開車只有一條路徑：**經 duckd**（`tracks_duckd.py`，duckd 持有
+匯流排與 BNO055，航向回饋在 `track_core`）。控制台借匯流排開車的程式拿掉了（ADR-0027 §2.5）：
+- 調校模式（向 duckd 借匯流排）只做維修：偏移、舵機設定、掃描、單顆測試。履帶在這裡只讀（ID、模式、扭力、
+  電壓、溫度、電流），`command` 與 `set_torque(True)` 一律拒絕，原因寫「先結束調校才能開車」。
+- 進來時扭力開著（duckd 放開前應該已經關了）：照規則關掉（照斜坡到 0 → 寫速度 0 → 關扭力 → 讀回）。
+- 「履帶放鬆」、緊急停止仍然可以用（往安全方向）。
+- 架空、維修用的開迴路只留台架 CLI（`python -m duck_tracks run／sweep／calibrate`，跑的時候 duckd 停掉）。
 
-規則（和 duckd 相同的地方照 A 線的約定）：
-- 進入調校模式時 duckd 已經把履帶停下、寫速度 0、關扭力，才放開匯流排。控制台連線後只讀（ping、模式、扭力），
-  **不改模式、不寫 EEPROM**；不是輪模式就不准出力（用 `python -m duck_tracks setup`）。
-- 出力：先寫速度 0 再開扭力，讀回確認。
-- 速度上限讓使用者在 `SPEED_CHOICES_MPS` 裡選（伺服器夾住），最高 0.11 m/s，低於 duck_tracks 的 3400 steps/s（約 0.1195 m/s）。
-- 加速度、減速度、指令期限、安全門檻都用 duck_tracks 的預設值（`DriveConfig()`、`safety.Limits()`），
-  和 duckd 同一份，不在這裡另寫數字；台架修訂 duck_tracks 後兩邊一起變。不能從頁面改。
-- 頁面要一直送 `drive`（按住按鈕時每 0.15 s 一次），超過 `DEADMAN_S` 沒收到就照減速斜坡停下（斷線、關分頁都一樣）。
-- 任何停止都照減速斜坡；緊急停止停下後關扭力並鎖住，要按「解除緊急停止」。
-- 結束調校（還給 duckd）前：照斜坡停下、寫速度 0、關扭力、讀回。duckd 收回後不會自動開動。
-- 左右 ID 與安裝正負號讀這台車的校正檔（`~/duck/tracks_calibration.json`，`duck_tracks.calibration`），
-  和台架 CLI、duckd 同一份。沒有校正檔或讀不懂：履帶「不能用」，原因寫「方向未校正」，不出力也不開車。
+匯流排讀寫、關扭力、安全判斷、斜坡都在共用核心 `track_core.TrackCore`；拿控制台的鎖（`Controller.lock`），和頭頸的
+讀寫不會交錯。左右 ID 與安裝正負號讀這台車的校正檔（`~/duck/tracks_calibration.json`）；沒有校正檔或讀不懂就寫「方向未校正」。
 
-實機現況：車已經印好裝上（使用者 2026-12-19 自述）；驅動舵機 2026-12-19 由 A 線改成 40（左）、41（右）、輪模式，
-架空 T3 用**台架 CLI** 量過速度單位（比值 1.00–1.01）與方向（這台車左 −1、右 +1）。
-2026-12-19 傍晚這個分頁在實機上**架空**試開過（A 線回報、整合線轉述）：0.03 m/s 起，前進、後退、左轉、右轉使用者目視全對，
-電流 ≤ 85 mA，deadman 有觸發並正常停車，沒有警告、沒有急停。**沒有落地**（T7 沒做），里程是架空時的輪速積分。
-拔 USB（匯流排斷掉）的處理只有單元測試。驗證層級：單元測試（模擬匯流排）＋實機架空。
+驗證層級：單元測試（模擬匯流排）。之前的借匯流排開車 12-19 在實機架空、落地跑過；改成只讀之後沒有上過實機。
 """
 from __future__ import annotations
 
 import time
 from typing import Callable
 
-from .track_core import DriveConfig, TrackCore, TrackCoreError
+from .track_core import DriveConfig, TrackCore
 from .track_core import W  # noqa: F401  （測試與舊程式用 tracks.W）
 from .track_core import CalibrationStatus, WHEEL_SIDES_ZH
 
@@ -46,6 +37,11 @@ DEADMAN_S = _DEFAULTS.deadman_s
 
 class TrackError(Exception):
     """履帶指令不能執行。訊息直接給使用者看（server 轉成 CommandError）。"""
+
+
+#: 調校（維修）模式裡要開車時的回覆
+NO_DRIVE_IN_SERVICE = ("調校（維修）模式不能開車：開車一律經 duckd、要有 IMU 航向回饋（ADR-0027 §2.5）。"
+                       "先結束調校，再到「操控」頁開")
 
 
 class TrackDrive:
@@ -145,20 +141,8 @@ class TrackDrive:
             raise TrackError(f"履帶不能用：{self.reason}")
 
     def command(self, vx: float, yaw: float) -> dict:
-        """前進後退（m/s，往前為正）＋原地轉（rad/s，逆時針／左轉為正）。要一直送，否則 DEADMAN_S 後停下。"""
-        with self.lock:
-            self._require_ready()
-            if self.drive.estop_reason:
-                raise TrackError(f"履帶緊急停止中（{self.drive.estop_reason}），先按「解除緊急停止」")
-            if not all(self.torque.get(i) for i in self.ids) or self.pending_torque_off:
-                raise TrackError("履帶還沒出力：先按「履帶出力」")
-            notes = []
-            v = max(-self.speed_mps, min(self.speed_mps, vx))
-            w = max(-self.yaw_max(), min(self.yaw_max(), yaw))
-            if abs(v - vx) > 1e-3 or abs(w - yaw) > 1e-2:  # 狀態裡的上限有四捨五入，差一點點不算
-                notes.append(f"超過速度上限，夾到 {v:.3f} m/s、{w:.2f} rad/s")
-            self.drive.command(v, w, self.clock())
-            return {"notes": notes}
+        """不開車（只讀）：一律拒絕。"""
+        raise TrackError(NO_DRIVE_IN_SERVICE)
 
     def stop(self) -> None:
         with self.lock:
@@ -177,16 +161,7 @@ class TrackDrive:
             if not self.attached:
                 raise TrackError("還沒進入調校模式")
             if on:
-                self._require_ready()
-                if self.drive.estop_reason:
-                    raise TrackError(f"履帶緊急停止中（{self.drive.estop_reason}），先按「解除緊急停止」")
-                try:
-                    self.core.torque_on(self.bus)
-                except TrackCoreError as exc:
-                    raise TrackError(f"履帶{exc}") from exc
-                self.pending_torque_off = False
-                self.log("info", "履帶出力（目標速度 0）")
-                return "履帶出力"
+                raise TrackError(NO_DRIVE_IN_SERVICE)
             self.drive.stop()
             if self.drive.stopped:
                 ok = self._torque_off()
@@ -287,5 +262,7 @@ class TrackDrive:
                 },
                 "warnings": list(self.warnings),
                 "calibration": self.calibration.snapshot(),
-                "unverified": "速度單位與方向：2026-12-19 架空 T3 用台架 CLI 量過；這個分頁的開車流程（四個方向、deadman）12-19 在實機架空跑過，還沒有落地，里程是架空時的輪速積分",
+                "via": "service",
+                "read_only": True,
+                "unverified": "調校（維修）模式只讀履帶狀態，不開車；改成只讀之後沒有上過實機",
             }

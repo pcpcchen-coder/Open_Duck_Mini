@@ -7,8 +7,10 @@
 匯流排交接（2026-12-03）：`connect` 先請 duckd 讓出匯流排（`handoff.py`），`release` 之後還給它。
 從區網打開 `/` 會導到整合後的設定頁（`--redirect-port`）；本機（設定頁的轉發）照舊拿到頁面。
 
-機體設定（body_profile.py）：雙足（預設）時沒有任何改變。拆腿版（legless）多了 `tracks`（tracks.py，驅動舵機
-40／41 的速度控制）與 `drive`、`drive_stop`、`drive_torque`、`drive_speed` 四個動作；狀態多了 `body`、`tracks` 欄位。
+機體設定（body_profile.py）：雙足（預設）時沒有任何改變。拆腿版（legless）多了 `tracks`（經 duckd 操控整隻鴨子：
+tracks_duckd.py；沒加 --tracks-via-duckd 時是 tracks.py，只在調校模式讀履帶狀態、不開車）與 `drive`、`drive_stop`、
+`drive_torque`、`drive_speed`、`drive_turn`、`look`、`express` 動作；狀態多了 `body`、`tracks` 欄位，沒有 `feet`。
+經 duckd 時 IMU 由 duckd 提供（`imu-status`），控制台不開 I2C（ADR-0027 §2.5）。
 
 預設**不需要 token**（使用者在家裡區網使用，2026-11-25 決定）：同一個網路裡任何人都能操作。
 啟動時加 --require-token 才會檢查 HTTP 標頭 X-Duck-Token；頁面網址用 #t=<token> 帶進去。
@@ -108,6 +110,9 @@ class ConsoleApp:
                         if self.controller.estop_reason and not self.tracks.drive.estop_reason:
                             self.tracks.estop(self.controller.estop_reason)
                         self.tracks.tick()
+                    if self._imu_via_duckd() and self.sensors.is_open():  # duckd 接手 BNO055 了：控制台放掉 I2C
+                        self.sensors.close()
+                        self.controller.log("info", "IMU 改由 duckd 提供，控制台關掉自己的 I2C")
                 except Exception:  # noqa: BLE001
                     log.exception("履帶迴圈錯誤")
             nxt += period
@@ -133,7 +138,13 @@ class ConsoleApp:
                             "removed_ids": sorted(LEGLESS_REMOVED_IDS)}
         if self.tracks is not None:
             data["tracks"] = self.tracks.snapshot()
+        if self._imu_via_duckd():
+            data["imu"] = self.tracks.imu_snapshot()
         return data
+
+    def _imu_via_duckd(self) -> bool:
+        """duckd 持有 BNO055（A2 之後）：控制台不開 I2C，IMU 讀值改從 duckd 拿。"""
+        return self.tracks is not None and getattr(self.tracks, "via", None) == "duckd" and self.tracks.imu_owned()
 
     def connect(self) -> dict:
         """先請 duckd 讓出匯流排，再連線；連線失敗就還給 duckd。每一步照實回報。"""
@@ -161,7 +172,8 @@ class ConsoleApp:
                 except Exception as exc:  # noqa: BLE001 履帶不能用不影響頭部
                     self.tracks.reason = f"驅動舵機連不上：{exc}"
                     c.log("warn", f"履帶：{self.tracks.reason}")
-        self.sensors.open()
+        if not self._imu_via_duckd():
+            self.sensors.open()
         return {"handoff": lent}
 
     def release(self) -> dict:
@@ -181,6 +193,8 @@ class ConsoleApp:
         names = lambda: _names(c, body.get("joints"))  # noqa: E731
         if action in ("drive", "drive_stop", "drive_torque", "drive_speed"):
             return self._drive(action, body)
+        if action in ("drive_turn", "look", "express"):
+            return self._operate(action, body)
         if action == "connect":
             return self.connect()
         elif action == "release":
@@ -250,6 +264,30 @@ class ConsoleApp:
                     return {"message": t.set_torque(on)}
                 t.set_speed(_num(body.get("mps")))
                 return {}
+        except TrackError as exc:
+            raise CommandError(str(exc)) from exc
+
+    def _operate(self, action: str, body: dict) -> dict:
+        """「操控」頁經 duckd 的動作：轉到角度、頭頸、表情。不碰控制台的匯流排，所以不拿 `controller.lock`
+        （表情要等 duck-voice 回報，不能卡住搖桿和轉向心跳）。"""
+        from .tracks import TrackError  # noqa: PLC0415
+
+        if self.tracks is None:
+            raise KeyError(action)
+        t = self.tracks
+        if getattr(t, "via", None) != "duckd":
+            raise CommandError("這個控制台沒有經 duckd 操控（啟動時要加 --tracks-via-duckd）")
+        try:
+            if action == "drive_turn":
+                if self.controller.estop_reason:
+                    raise TrackError(f"緊急停止中（{self.controller.estop_reason}），先按「解除緊急停止」")
+                return t.turn(_num(body.get("deg")), body.get("turn_id"))
+            if action == "look":
+                targets = body.get("targets_deg")
+                if not isinstance(targets, dict):
+                    raise CommandError("缺少 targets_deg")
+                return t.look({str(k): _num(v) for k, v in targets.items()})
+            return t.express(body.get("name"))
         except TrackError as exc:
             raise CommandError(str(exc)) from exc
 

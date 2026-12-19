@@ -87,7 +87,7 @@ class FakeDuckd:
         return {"ok": False, "error": f"unknown cmd {cmd!r}"}
 
     def cmds(self):
-        return [c["cmd"] for c in self.calls if c["cmd"] not in ("status", "drive-status")]
+        return [c["cmd"] for c in self.calls if c["cmd"] not in ("status", "drive-status", "expressions", "imu-status")]
 
 
 def make_app(joints_file, config_file, tmp_path, duckd):  # noqa: F811

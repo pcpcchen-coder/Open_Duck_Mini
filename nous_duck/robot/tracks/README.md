@@ -85,7 +85,7 @@ python -m duck_tracks run   --sim --sim-state /tmp/sim.json --vx 0.1 --seconds 5
 
 ## 這台車的校正檔（左右 ID、安裝正負號）
 
-台架 CLI、控制台的履帶分頁、duckd `--tracks` 讀**同一份**：`~/duck/tracks_calibration.json`（`duck_tracks/calibration.py`），放在 `body_profile.json` 旁邊。
+台架 CLI、控制台的「操控」分頁、duckd `--tracks` 讀**同一份**：`~/duck/tracks_calibration.json`（`duck_tracks/calibration.py`），放在 `body_profile.json` 旁邊。
 
 ```json
 {"left_id": 40, "right_id": 41, "left_sign": -1, "right_sign": 1, "source": "2026-12-19 實機 T3（單邊方向）＋T4（vx、yaw），使用者目視"}
@@ -103,7 +103,7 @@ python -m duck_tracks run   --sim --sim-state /tmp/sim.json --vx 0.1 --seconds 5
 - `left_id`／`right_id` 是鴨子**自己的**左、右。左右裝反時改 ID（例如 left 41、right 40），不要改正負號：改正負號只會讓直走對，原地轉向會顛倒。
 - 五個欄位都必填，不認得的欄位也拒絕；正負號只能 ±1；ID 不能相同、不能是鴨子關節用的 10–33。
 - **沒有這個檔、或讀不懂**：方向未校正。
-  - 控制台：履帶分頁顯示原因，「履帶出力」和方向鍵都不能按；伺服器也拒絕出力（不只是頁面擋）。頭頸照常。
+  - 控制台：「操控」分頁顯示原因，「履帶出力」、搖桿、方向鍵都不能按；duckd 也拒絕出力（不只是頁面擋）。頭頸照常。
   - duckd：`drive-start` 回「方向未校正：…」，不開扭力、不寫速度。
   - 台架 CLI：照樣能用（它就是拿來校正的），用預設 +1／−1，開跑前印「⚠ 方向未校正」。校正檔**讀不懂**時，會讓舵機動的指令一律拒絕（不猜），`scan`、`setid` 照常。
 - 改了校正檔：控制台、duckd 要重新啟動才會讀新的值（`sudo systemctl restart duckd duck-console`）。
@@ -174,7 +174,7 @@ python -m duck_tracks run   --sim --sim-state /tmp/sim.json --vx 0.1 --seconds 5
 
 - 沒有接進 duckd：鴨子身上的差速驅動後端、`walk` 指令從 `unsupported` 變成可用，是評估的第二階段。
 - 沒有 duck-link：不能從 Nous 控制，也不回報給 Nous。
-- 航向回饋（`turn`、`straight`）只在模擬測過；實機讀法照 A 線實驗腳本寫好，還沒在實機跑過。`track_core` 這邊接好了（2026-12-19，單元測試＋模擬；`BiasTracker` 靜止順便估零偏、`TurnSession` 轉到角度＋心跳）；duckd 接上歸 A 線，控制台改成只經 duckd 開車（ADR-0027 §2.5）。
+- 航向回饋（`turn`、`straight`）只在模擬測過；實機讀法照 A 線實驗腳本寫好，還沒在實機跑過。`track_core` 這邊接好了（2026-12-19，單元測試＋模擬；`BiasTracker` 靜止順便估零偏、`TurnSession` 轉到角度＋心跳）；duckd 接上歸 A 線；控制台「操控」頁只經 duckd 開車（J2 做了，單元測試＋假 duckd，ADR-0027 §2.5）。
 - 沒有傾角保護（快翻倒時停車），要等有 IMU。
 
 ## 測試
