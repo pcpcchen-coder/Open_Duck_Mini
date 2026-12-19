@@ -80,7 +80,7 @@ ssh duck-pi4 'sudo systemctl stop duck-console'
 - 先檢查：兩顆都在、扭力都關、暫時 ID 99 沒人用。任何一顆扭力開著就不做（工具不會替你關）。
 - 步驟：A→99→B 的位置、B→A、99→B。每一步都解鎖、寫 ID、上鎖，再 PING 新舊 ID 確認；失敗就停下，並印出目前哪個 ID 在哪裡。
 - 回應裡的 0x01 電壓位元（電池高於 8.0 V 上限）不算寫入錯誤。2026-12-10 第一次寫入就是因為這個停下，修正後重跑成功。
-- 匯流排上只有一顆、要改成任意 ID（例如拆腿版的履帶驅動 40、41）：用 [`robot/tracks`](../tracks/README.md) 的 `duck_tracks setid`，不是這支。
+- 要改成任意 ID（例如拆腿版的履帶驅動 40、41）：用 [`robot/tracks`](../tracks/README.md) 的 `duck_tracks setid`，不是這支。預設匯流排上只能有一顆；車已經組好時加 `--allow-others`（只改 `--from` 那一顆，其他不碰）。
 - 驗證：假匯流排單元測試（`tests/test_servo_swap_id.py`）；實機用過一次（ID 13 ↔ 31）。
 
 ## 程式結構
