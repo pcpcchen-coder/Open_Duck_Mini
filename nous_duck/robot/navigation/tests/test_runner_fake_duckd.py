@@ -202,7 +202,8 @@ def test_unix_socket_transport_against_fake_duckd():
 class RealishRig(Rig):
     """在假 duckd 的 drive-status 上補真 duckd 才有的欄位（mock）：
     - `last.cmd` ＝ track_core 這一圈的輸出（vx 讓路後、轉速內迴路補過打滑），照 duckd/duckd/tracks.py 的寫法；
-    - `yaw_requested`（`with_yaw_requested=True` 時）＝最後一筆收到的 drive-cmd 的 yaw（A 線 PR-1 預定加的欄位）。"""
+    - `yaw_requested`：`with_yaw_requested=True` 時用假 duckd 給的值（A 線 #255 之後的 track_core 有），沒有就自己填最後一筆
+      drive-cmd 的 yaw；`False` 時把欄位拿掉，模擬舊版 duckd。#255 合併前後都要過。"""
 
     def __init__(self, home, with_yaw_requested=False, **kw):
         self.with_yaw_requested = with_yaw_requested
@@ -223,7 +224,9 @@ class RealishRig(Rig):
             out = self.fake.core.last_out
             rep["last"] = {"t": self.clock.t, "cmd": [0.0, 0.0] if out is None else [round(out.cmd_vx, 4), round(out.cmd_yaw, 4)]}
             if self.with_yaw_requested:
-                rep["yaw_requested"] = self.yaw_requested
+                rep.setdefault("yaw_requested", self.yaw_requested)  # 假 duckd 已有（A 線 #255 之後）就用它的值
+            else:
+                rep.pop("yaw_requested", None)  # 模擬還沒有這個欄位的舊版 duckd
         return rep
 
 
