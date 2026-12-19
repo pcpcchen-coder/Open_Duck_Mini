@@ -247,12 +247,16 @@ export type HeadJoint = "neck_pitch" | "head_pitch" | "head_yaw" | "head_roll";
 
 /** duckd status.head（A2 之後才有） */
 export interface HeadState {
-  actual_deg: Partial<Record<HeadJoint, number>>;
-  goal_deg: Partial<Record<HeadJoint, number>>;
+  /** 讀不到時 null */
+  actual_deg: Partial<Record<HeadJoint, number>> | null;
+  /** 頭沒出力時 null */
+  goal_deg: Partial<Record<HeadJoint, number>> | null;
   owner: string;
   hold_until_s: number | null;
   bounds_deg: Partial<Record<HeadJoint, [number, number]>>;
   max_speed_deg_s: number;
+  /** duckd 自動接手的狀態（A2b） */
+  auto_engage?: string | null;
 }
 
 export interface ExpressionItem {
@@ -267,7 +271,7 @@ export interface ExpressResult {
   t: number;
   eyes: { ok: boolean; seconds: number | null; panel: string | null };
   /** played：true＝有播、false＝沒播（reason）、null＝不知道 */
-  sound: { requested: boolean; cue_sent?: boolean; played: boolean | null; reason: string | null };
+  sound: { requested: boolean; sound?: string | null; cue_sent?: boolean; played: boolean | null; reason: string | null; waited_ms?: number | null };
 }
 
 export interface TracksState {
@@ -289,7 +293,8 @@ export interface TracksState {
   eyes?: { expression: string | null; expression_source?: string | null; expression_until_s?: number | null; panel?: string | null; fps_actual?: number | null } | null;
   expressions?: ExpressionItem[];
   last_express?: ExpressResult | null;
-  last_look?: { goal_deg: Record<string, number>; clamped: boolean; reach_s: number; hold_s: number } | null;
+  /** auto_engaged：這一次頭本來沒出力或停放，duckd 照對話的方式自動接手（A2b） */
+  last_look?: { goal_deg: Record<string, number>; clamped: boolean; reach_s: number; hold_s: number; auto_engaged?: boolean | null } | null;
   mock_duckd?: boolean;
   /** 經 duckd 時：duckd 的履帶與頭部狀態 */
   duckd?: { state: string | null; engaged: boolean | null; parked: boolean | null; auto_engage: string | null; bus_lent: boolean };

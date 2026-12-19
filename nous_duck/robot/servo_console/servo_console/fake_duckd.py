@@ -1,17 +1,18 @@
 """**假的 duckd（mock）**：給控制台「操控」頁在電腦上預覽、測試用（`python -m servo_console --mock --fake-duckd`）。
 
 **不是 duckd，不代表真的鴨子。** 它照 A 線、J 線 2026-12-19 對齊的本機指令（共用筆記 j-heading-console-plan 第 5、9～16 節，
-A 線提案第 1、8 節）回覆，讓頁面在 duckd 那一側（A2a #245 已合併；A2b 還沒做）還沒到之前就能開發與驗收畫面：
+A 線提案第 1、8 節）回覆，讓頁面不用真的鴨子就能開發與驗收畫面。回覆欄位對齊實際的 duckd（A2a #245、A2b #248，2026-12-19 合併）：
 
 - 履帶：`drive-start`／`drive-cmd`／`drive-turn`／`drive-stop`／`drive-status`。裡面跑真的 `track_core.TrackCore`
   （同一份航向回饋、內迴路、轉到角度、零偏、看門狗），匯流排是 `MockBus` 的假輪模式，航向來源是 `SimGyro`：
   照輪子速度算運動學轉速 × 有效比例 0.61（模擬原地轉打滑，12-19 木地板量的數字）＋固定零偏。常數，不是地面模型。
-- 頭頸：`look {targets_deg, hold_s}`；頭照限速（30°/s）走到目標；`status.head` 回 actual_deg、goal_deg、owner、
-  hold_until_s、bounds_deg、max_speed_deg_s。範圍用 duckd 預設的頭部範圍（2026-12-19 的數字，抄過來，mock）。
+- 頭頸：`look {targets_deg, hold_s}`（回 `auto_engaged`：頭本來沒出力或停放時自動接手）；頭照限速（30°/s）走到目標；
+  `status.head` 回 actual_deg、goal_deg（頭沒出力時 null）、owner、hold_until_s、bounds_deg、max_speed_deg_s、auto_engage。範圍用 duckd 預設的頭部範圍（2026-12-19 的數字，抄過來，mock）。
   停留到期交還「對話」。沒有真的對話：presence 一直是 idle，除非測試用 `fake-presence` 改。
 - 表情：`expressions`（從 `duck_eyes.EXPRESSIONS`／`NOUS_ALLOWED` 產生；匯入不了就照實回錯誤）、
-  `express {name, duration_s, sound}`。**沒有眼睛、沒有聲音**：`sound.played` 一律 null、reason 是 `mock`。
-- `imu-status`：模擬讀值（euler 的 yaw 跟著模擬航向），標 `mock: true`。
+  `express {name, duration_s, sound}`。**沒有眼睛、沒有聲音**：有音效的表情 `sound.played` 一律 null、reason 是 `mock`；
+  沒有音效的回 `no_sound`（和 duckd 一樣）。
+- `imu-status`：欄位放在最上層（和 duckd/imu.py 一樣），模擬讀值（euler 的 yaw 跟著模擬航向），標 `mock: true`。
 - `status`、`engage`、`release`、`estop`、`clear-estop`、`lend_bus`、`reclaim_bus`（調校模式交接）。
 
 `flags` 可以關掉某些指令，模擬「舊版 duckd」（回 `unknown cmd`），測頁面怎麼顯示不能用的原因。
@@ -250,11 +251,13 @@ class FakeDuckd:
             "tick_ms_max": 1.0,
             "head": {
                 "actual_deg": {n: round(v, 1) for n, v in self.head_actual.items()},
-                "goal_deg": {n: round(v, 1) for n, v in self.head_goal.items()},
+                # 和 duckd 一樣：頭沒出力時 goal_deg 是 null
+                "goal_deg": {n: round(v, 1) for n, v in self.head_goal.items()} if self.engaged else None,
                 "owner": self._owner(now),
                 "hold_until_s": None if self.hold_until is None else round(max(0.0, self.hold_until - now), 2),
                 "bounds_deg": {n: list(b) for n, b in HEAD_BOUNDS_DEG.items()},
                 "max_speed_deg_s": HEAD_SPEED_DEG_S,
+                "auto_engage": "waiting" if not self.engaged else "engaged",
             } if "look" in self.cmds and "drive-turn" in self.cmds else None,
             "eyes": {"panel": "mock", "expression": self.expression,
                      **({"expression_source": self.expr_source,
@@ -361,15 +364,19 @@ class FakeDuckd:
         return rep
 
     def _c_imu_status(self, req, now):
+        """欄位照 duckd/imu.py 的 status()（A2a #245）：放在最上層；讀不到時 ok:false 帶 error。"""
+        base = {"scale": 1.0, "scale_source": "mock", "calibration_file": "（mock：沒有校正檔）", "owner": "duckd",
+                "bias_ready": self.core.bias.ready, "mock": True,
+                "verification": "mock：假 duckd 的模擬陀螺儀，沒有 BNO055"}
         if self.gyro.dead:
-            return {"ok": True, "imu": {"ok": False, "error": "模擬：IMU 讀不到（mock）", "mock": True}}
+            return {"ok": False, "age_s": None, "error": "IMU 讀值過期（mock：模擬 IMU 讀不到）", **base}
         yaw_deg = (self.gyro.yaw / DEG + 180.0) % 360.0 - 180.0
-        return {"ok": True, "imu": {"ok": True, "mock": True, "age_s": 0.0,
-                                    "euler_deg": [round(-yaw_deg % 360.0, 1), 0.0, 0.0],
-                                    "accel": [0.0, 0.0, 9.8], "gyro": [0.0, 0.0, round(self.gyro.body_rate(), 3)],
-                                    "calibration": [3, 3, 3, 0], "temperature_c": 30,
-                                    "mode": "mock", "scale": 1.0, "scale_source": "mock",
-                                    "bias_ready": self.core.bias.ready}}
+        return {"ok": True, "age_s": 0.0, "extra_age_s": 0.0,
+                "euler_deg": [round(-yaw_deg % 360.0, 1), 0.0, 0.0],
+                "accel": [0.0, 0.0, 9.8], "gyro": [0.0, 0.0, round(self.gyro.body_rate(), 3)],
+                "calibration": [3, 3, 3, 0], "temperature_c": 30,
+                "samples": 0, "read_errors": 0, "last_error": None, "extra_errors": 0,
+                "source": "mock：模擬陀螺儀", **base}
 
     def _c_look(self, req, now):
         raw = req.get("targets_deg") or {}
@@ -377,9 +384,10 @@ class FakeDuckd:
         if bad or not raw:
             return {"ok": False, "error": f"只接受 {', '.join(HEAD_JOINTS)}（收到 {bad or '沒有角度'}）"}
         if self.estop_reason:
-            return {"ok": False, "error": "estop"}
+            return {"ok": False, "error": f"estop: {self.estop_reason}"}
         if self.bus_lent:
             return {"ok": False, "error": "匯流排借給舵機控制台中"}
+        auto = not self.engaged or self.parked  # 頭本來沒出力或停放：照對話的方式自動接手（A2b）
         hold = min(max(float(req.get("hold_s", 3.0)), 0.5), 30.0)
         clamped = False
         goal = {}
@@ -388,17 +396,20 @@ class FakeDuckd:
             g = min(max(float(v), lo), hi)
             clamped |= g != float(v)
             goal[n] = g
-        self.engaged, self.parked = True, False  # 自動接手（A2b 的做法；mock）
+        self.engaged, self.parked = True, False
         self.head_goal.update(goal)
         reach = max(abs(goal[n] - self.head_actual[n]) for n in goal) / HEAD_SPEED_DEG_S
         self.hold_until = now + reach + hold
         return {"ok": True, "goal_deg": {n: round(v, 1) for n, v in goal.items()}, "clamped": clamped,
-                "bounds_deg": {n: list(HEAD_BOUNDS_DEG[n]) for n in goal}, "reach_s": round(reach, 2), "hold_s": hold}
+                "bounds_deg": {n: list(HEAD_BOUNDS_DEG[n]) for n in goal}, "reach_s": round(reach, 2), "hold_s": hold,
+                "auto_engaged": auto}
 
     def _c_expressions(self, req, now):
         if self.expressions is None:
             return {"ok": False, "error": self.expr_error}
-        return {"ok": True, "expressions": list(self.expressions), "mock": True}
+        return {"ok": True, "expressions": list(self.expressions), "expression": self.expression,
+                "expression_source": self.expr_source,
+                "expression_until_s": None if self.expr_until is None else round(max(0.0, self.expr_until - now), 2), "mock": True}
 
     def _c_express(self, req, now):
         name = req.get("name")
@@ -410,8 +421,9 @@ class FakeDuckd:
         rep = {"ok": True, "expression": name, "seconds": secs, "panel": "mock"}
         if req.get("sound") and "expressions" in self.cmds:
             snd = next((e["sound"] for e in self.expressions if e["id"] == name), None)
-            rep["sound"] = ({"requested": True, "cue_sent": False, "played": None, "reason": "mock"} if snd
-                            else {"requested": True, "cue_sent": False, "played": False, "reason": "no_sound_file"})
+            # 欄位照 duckd 的 local_expression_sound（A2b #248）；假 duckd 沒有 duck-voice，有音效的一律「不知道」
+            rep["sound"] = ({"requested": True, "sound": snd, "cue_sent": False, "played": None, "reason": "mock", "waited_ms": 0}
+                            if snd else {"requested": True, "sound": None, "cue_sent": False, "played": False, "reason": "no_sound"})
         return rep
 
     def _c_fake_presence(self, req, now):

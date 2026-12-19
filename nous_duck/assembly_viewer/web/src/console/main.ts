@@ -676,7 +676,26 @@ function render(s: ConsoleState): void {
   renderSounds(s);
   renderLog(s);
   if (s.tracks) {
-    if (!operatePanel) operatePanel = new OperatePanel($("#tracks-pane"), send, sendQuiet);
+    if (!operatePanel) {
+      const op = new OperatePanel($("#tracks-pane"), send, sendQuiet);
+      // 開車／轉向時 3D 暫停重繪：主執行緒留給心跳（慢的裝置上 3D 卡住會讓「轉到角度」的心跳斷掉）
+      op.onActivity = (what) => viewer?.setPaused(what ? `${what}：3D 暫停更新（放開或轉完再補畫）` : null);
+      // 使用者 2026-12-19：「讓頁面自動把 3D 畫質降一級」——這個頁面發起的轉向因心跳斷掉停下時，降一級
+      op.onHeartbeatLost = () => {
+        const r = viewer?.degrade();
+        const why = "上一次轉到角度因為頁面心跳斷掉停下（頁面可能太忙）";
+        const text = r
+          ? `3D 畫質已自動降一級（像素比 ${r.from} → ${r.to}）：${why}。重新整理頁面會回到原本的畫質。`
+          : viewer
+            ? `${why}；3D 畫質已經是最低，沒有再降。`
+            : "";
+        if (text) {
+          op.setQualityNote(text);
+          toast(text);
+        }
+      };
+      operatePanel = op;
+    }
     operatePanel.render(s);
   }
   if (viewer) {

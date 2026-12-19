@@ -29,6 +29,9 @@ interface JointNode {
   axis: THREE.Vector3;
 }
 
+/** 像素比上限，一級一級往下降（使用者 2026-12-19：「讓頁面自動把 3D 畫質降一級」）。2 倍像素在慢的裝置上會卡住主執行緒。 */
+export const PIXEL_RATIO_LEVELS = [1.5, 1, 0.75];
+
 const SELECTED = new THREE.Color("#18a058");
 const OFF = new THREE.Color("#8a8f98");
 
@@ -50,6 +53,11 @@ export class PoseViewer {
   private xray = false;
   private showLabels = true;
   private needsRender = true;
+  /** 開車／轉向時暫停重繪（主執行緒留給心跳）；字串是畫面上寫的原因 */
+  private paused: string | null = null;
+  private readonly pauseNote: HTMLElement;
+  private quality = 0;
+  private lastAngles = "";
   onPickServo: (id: number | null) => void = () => {};
 
   constructor(
@@ -59,13 +67,18 @@ export class PoseViewer {
   ) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
     this.renderer.setClearColor(0x000000, 0);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, PIXEL_RATIO_LEVELS[0]));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     container.appendChild(this.renderer.domElement);
     this.renderer.domElement.setAttribute("aria-label", "鴨子目前姿勢的 3D 模型");
     this.labelLayer = document.createElement("div");
     this.labelLayer.className = "label-layer";
     container.appendChild(this.labelLayer);
+    this.pauseNote = document.createElement("div");
+    this.pauseNote.className = "stage-paused";
+    this.pauseNote.setAttribute("aria-live", "polite");
+    this.pauseNote.hidden = true;
+    container.appendChild(this.pauseNote);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.addEventListener("change", () => this.requestRender());
@@ -90,7 +103,7 @@ export class PoseViewer {
     this.resize();
     this.bindPointer();
     const loop = () => {
-      if (this.needsRender) this.render();
+      if (this.needsRender && this.paused === null) this.render();
       requestAnimationFrame(loop);
     };
     requestAnimationFrame(loop);
@@ -208,6 +221,10 @@ export class PoseViewer {
 
   /** 依關節角度（rad）擺姿勢；沒給的關節維持 0。 */
   setAngles(angles: Record<string, number | null | undefined>): void {
+    // 角度沒變（輪詢每 0.2 s 一次）就不重繪
+    const key = [...this.joints.keys()].map((n) => (angles[n] ?? 0).toFixed(4)).join(",");
+    if (key === this.lastAngles) return;
+    this.lastAngles = key;
     const m = new THREE.Matrix4();
     const r = new THREE.Matrix4();
     const t = new THREE.Matrix4();
@@ -223,6 +240,7 @@ export class PoseViewer {
   }
 
   setSelected(id: number | null): void {
+    if (id === this.selected) return;
     this.selected = id;
     this.refreshMaterials();
   }
@@ -304,6 +322,33 @@ export class PoseViewer {
 
   requestRender(): void {
     this.needsRender = true;
+  }
+
+  /** 暫停／恢復重繪。暫停中畫面停在最後一張，寫出原因；恢復時補畫一次。 */
+  setPaused(reason: string | null): void {
+    if (reason === this.paused) return;
+    this.paused = reason;
+    this.pauseNote.hidden = reason === null;
+    this.pauseNote.textContent = reason ?? "";
+    if (reason === null) this.requestRender();
+  }
+
+  get pixelRatioCap(): number {
+    return PIXEL_RATIO_LEVELS[this.quality];
+  }
+
+  /** 畫質降一級：實際像素比往下一格（螢幕本來就 1 倍時，1.5 → 1 沒有差別，直接跳到下一格）。已經最低就回 null。 */
+  degrade(): { from: number; to: number } | null {
+    const dpr = window.devicePixelRatio || 1;
+    const from = Math.min(dpr, PIXEL_RATIO_LEVELS[this.quality]);
+    let q = this.quality;
+    while (q < PIXEL_RATIO_LEVELS.length - 1 && Math.min(dpr, PIXEL_RATIO_LEVELS[q]) >= from) q += 1;
+    const to = Math.min(dpr, PIXEL_RATIO_LEVELS[q]);
+    if (to >= from) return null;
+    this.quality = q;
+    this.renderer.setPixelRatio(to);
+    this.resize();
+    return { from, to };
   }
 
   private resize(): void {

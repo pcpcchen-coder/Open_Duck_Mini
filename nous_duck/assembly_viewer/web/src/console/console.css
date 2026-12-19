@@ -124,6 +124,8 @@ details ul { padding-left: 18px; margin: 6px 0; }
 }
 
 /* 拆腿履帶版（build_console.mjs --variant tracks） */
+.stage-paused { position: absolute; left: 12px; top: 12px; padding: 4px 10px; border-radius: 6px; background: var(--panel, #fff); border: 1px solid var(--line, #c9ced6); font-size: 13px; pointer-events: none; }
+.stage-paused[hidden] { display: none; }
 .cart-badge { position: absolute; left: 12px; bottom: 12px; padding: 4px 10px; border-radius: 6px; background: var(--warn-bg, #fff4d6); color: var(--warn-ink, #7a5200); font-size: 13px; font-weight: 600; pointer-events: none; }
 .jrow.is-locked { opacity: 0.75; }
 .jrow.is-locked .jname::after { content: "（鎖住）"; color: var(--warn-ink, #7a5200); font-size: 12px; }
