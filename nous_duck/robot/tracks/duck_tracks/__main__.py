@@ -23,6 +23,7 @@ from . import calibration as calmod
 from . import sim as simmod
 from .drive import DEFAULT_ACCEL, DEFAULT_DEADMAN_S, DEFAULT_DECEL, DriveConfig
 from .rig import Outcome, RecordLog, RigConfig, RigError, TrackRig, run_guarded
+from .safety import Limits
 from .sts import DEFAULT_BAUD, Bus, BusError, PortError, chip_of, list_ports, open_serial
 from .wheel import (
     ADDR_ACCEL,
@@ -465,6 +466,13 @@ def open_rig(args, c: Conn, cfg: DriveConfig):
         if log:
             log.close()
             print(f"紀錄：{os.path.abspath(args.log)}（{log.count} 筆）")
+            events = list(rig.safety.outlier_events)
+            if events:  # 每次離群一行（哪顆、值、前後值、同一拍別顆的讀值），之後判斷是不是某顆的硬體問題
+                path = os.path.abspath(args.log) + ".outliers.jsonl"
+                with open(path, "w", encoding="utf-8") as f:
+                    for ev in events:
+                        f.write(json.dumps(ev.to_json(), ensure_ascii=False) + "\n")
+                print(f"離群事件：{path}（{len(events)} 筆）")
 
 
 def announce(args, cfg: DriveConfig, what: list[str], fixed_signs: bool = False) -> None:
@@ -482,8 +490,10 @@ def announce(args, cfg: DriveConfig, what: list[str], fixed_signs: bool = False)
     if cfg.decel > DEFAULT_DECEL:
         print(f"⚠ 減速度 {cfg.decel} m/s² 高於建議的 {DEFAULT_DECEL}。評估推算 3.9–4.9 m/s² 可能往前翻。")
     print("Ctrl-C：照減速斜坡停下並關扭力（斜坡途中再按一次：直接關扭力，履帶會滑行）")
-    print("停車條件：溫度 ≥ 65 °C、電壓 < 6.6 V、舵機回報過熱／過載／電流、電流 > 1.5 A 持續 1 s、"
-          "匯流排連續 3 次失敗（初始值）", flush=True)
+    lim = Limits()
+    print(f"停車條件：溫度 ≥ 65 °C、電壓 < 6.6 V（每顆最近 {lim.confirm_window} 筆有 {lim.confirm_needed} 筆才停，"
+          f"{args.rate:g} Hz 時最久 {lim.worst_delay_s(1.0 / args.rate) * 1000:.0f} ms）、"
+          "舵機回報過熱／過載／電流（立即）、電流 > 1.5 A 持續 1 s、匯流排連續 3 次失敗（初始值）", flush=True)
 
 
 def summarize(rig: TrackRig, outcome: Outcome, show_odom: bool = True) -> int:
@@ -493,6 +503,15 @@ def summarize(rig: TrackRig, outcome: Outcome, show_odom: bool = True) -> int:
           f"扭力關{'已確認' if outcome.torque_off_confirmed else '未確認'}")
     for r in outcome.reasons:
         print(f"  停車原因：{r}")
+    counts = {sid: c for sid, c in rig.safety.outlier_counts.items() if any(c.values())}
+    if counts:
+        text = "；".join(f"ID {sid} " + "、".join(f"{k} {n} 筆" for k, n in c.items() if n) for sid, c in counts.items())
+        print(f"離群讀值（和最近 3 筆中位數差 ≥ 0.3 V 或 ≥ 3 °C，只標記、不停車；原始值在紀錄檔）：{text}")
+        events = list(rig.safety.outlier_events)
+        for ev in events[:20]:
+            print(f"  {ev.describe()}")
+        if len(events) > 20:
+            print(f"  …另外 {len(events) - 20} 筆（有 --log 時全部寫在 .outliers.jsonl）")
     if show_odom:
         print(f"里程（鏈輪回讀，打滑不算）：路徑 {p.distance:.3f} m，x {p.x:+.3f} m，y {p.y:+.3f} m，"
               f"轉角 {math.degrees(p.turned):+.1f}°（由左右差估計，滑移轉向會打滑，不準）")

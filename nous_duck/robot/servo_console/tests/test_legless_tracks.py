@@ -221,11 +221,46 @@ def test_overheat_stops_tracks(joints_file, config_file, tmp_path):  # noqa: F81
         app.command("drive", {"vx": 0.06})
         run(app, clock, 0.02)
     bus.temp[41] = 70.0
-    app.command("drive", {"vx": 0.06})
-    run(app, clock, 0.8)  # 溫度每 0.5 s 讀一次
+    t0, tripped_at = clock.t, None
     t = app.tracks
+    # 溫度每 0.25 s 讀一次（SLOW_EVERY_S），最近 3 筆有 2 筆過門檻才停：最久 0.5 s（safety.Limits.worst_delay_s）
+    for _ in range(80):
+        if tripped_at is None:
+            app.command("drive", {"vx": 0.06})
+        run(app, clock, 0.02)
+        if tripped_at is None and t.drive.estop_reason:
+            tripped_at = clock.t
     assert t.drive.estop_reason and "溫度" in t.drive.estop_reason
+    from duck_tracks.safety import Limits
+    from servo_console.track_core import SLOW_EVERY_S
+    assert tripped_at - t0 <= Limits().worst_delay_s(SLOW_EVERY_S) + 0.021 <= 0.53
     assert t.drive.stopped and t.torque[41] is False
+
+
+def test_single_hot_reading_does_not_stop_tracks(joints_file, config_file, tmp_path):  # noqa: F811
+    """單筆過溫（下一次讀值就回來）只警告、不停車；沿用中的舊值不重複計數。"""
+    app, c, bus, clock = connected(joints_file, config_file, tmp_path)
+    t = app.tracks
+    for _ in range(60):  # 先讀滿 3 筆正常值（離群標記要有 3 筆才判斷）
+        app.command("drive", {"vx": 0.06})
+        run(app, clock, 0.02)
+    bus.temp[41] = 70.0
+    for _ in range(40):  # 等到讀到一次 70 °C 就馬上改回 30（只讓它讀到一筆）
+        app.command("drive", {"vx": 0.06})
+        run(app, clock, 0.02)
+        if t.telemetry[41] is not None and t.telemetry[41].temp_c == 70:
+            break
+    else:
+        raise AssertionError("沒有讀到 70 °C")
+    bus.temp[41] = 30.0
+    for _ in range(75):
+        app.command("drive", {"vx": 0.06})
+        run(app, clock, 0.02)
+    assert not t.drive.estop_reason
+    assert t.monitor.outlier_counts[41]["溫度"] == 1
+    # 離群事件補上下一筆後寫進控制台 log（哪顆、值、前後值、同一拍另一顆）
+    logs = [e["message"] for e in app.state()["events"] if "離群讀值" in e["message"]]
+    assert logs and "ID 41 溫度 70 °C" in logs[0] and "下一筆 30" in logs[0] and "ID 40 30 °C" in logs[0]
 
 
 def test_release_stops_and_torques_off(joints_file, config_file, tmp_path):  # noqa: F811
@@ -351,3 +386,18 @@ def test_swapped_ids_from_calibration(joints_file, config_file, tmp_path):  # no
     assert [(w["id"], w["side"]) for w in snap["wheels"]] == [(41, "left"), (40, "right")]
     assert signed(bus.speed_reg[41]) > 0 > signed(bus.speed_reg[40])
     assert snap["calibration"]["left_id"] == 41 and snap["calibration"]["source"] == "fixture：左右對調"
+
+
+def test_torque_on_low_voltage_message_says_retry(joints_file, config_file, tmp_path):  # noqa: F811
+    """出力前一筆低電壓就拒絕（不濾波）；訊息說明可能是單筆讀低、再按一次，不是只說電壓不夠。"""
+    app, c, bus, clock = make_app(joints_file, config_file, tmp_path)
+    app.command("connect", {})
+    bus.voltage = 6.4
+    with pytest.raises(CommandError) as e:
+        app.command("drive_torque", {"on": True})
+    msg = str(e.value)
+    assert "這一次讀到 6.4 V" in msg and "再按一次" in msg and "請量電池" in msg
+    assert not any(bus.torque[i] for i in (40, 41))
+    bus.voltage = 7.6
+    app.command("drive_torque", {"on": True})  # 再按一次就好
+    assert all(bus.torque[i] for i in (40, 41))

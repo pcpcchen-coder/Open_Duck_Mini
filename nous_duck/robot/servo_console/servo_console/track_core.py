@@ -10,6 +10,10 @@
   `set_torque`，模擬時是 `MockBus` 的假輪模式。呼叫端負責拿鎖。
 - `duck_tracks.drive.DifferentialDrive`：差速、速度上限、加速 0.5／減速 1.0 m/s² 斜坡、緊急停止也走斜坡、指令期限。
 - `duck_tracks.safety.SafetyMonitor`：溫度、電壓、狀態位元、堵轉電流、連續讀取失敗就停車並鎖住。
+  溫度、電壓要每顆最近 3 筆**新**讀值裡有 2 筆過門檻才停（每 `SLOW_EVERY_S` 0.25 s 讀一次，所以最久 0.5 s；
+  中間沿用的舊值不重複計數，見 `check(..., fresh=...)`）。狀態位元、讀取失敗、堵轉照舊。
+  離群事件（哪顆、值、前後值、同一拍另一顆的讀值）補上下一筆之後放進 `CycleResult.outlier_events`，
+  呼叫端寫進 log。
 - 門檻一律用 duck_tracks 的預設值（`DriveConfig()`、`safety.Limits()`）；台架修訂 duck_tracks 後兩邊一起變。
   唯一允許的覆寫是把速度上限**往下**夾（控制台讓使用者選檔位）。
 - 左右 ID 與安裝正負號來自這台車的校正檔（`duck_tracks.calibration`，`~/duck/tracks_calibration.json`），
@@ -27,7 +31,7 @@
 from __future__ import annotations
 
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .body_profile import LEGLESS_REMOVED_IDS, legs_present, legs_present_message  # noqa: F401
@@ -51,7 +55,11 @@ from duck_tracks.drive import DifferentialDrive, DriveConfig  # noqa: E402
 from duck_tracks.safety import Limits, SafetyMonitor  # noqa: E402
 
 FAST_EVERY_S = 0.05  # 20 Hz：位置、速度、電流
-SLOW_EVERY_S = 0.5  # 溫度、電壓、狀態位元、扭力、負載（頭部也在用同一條匯流排）
+# 溫度、電壓、狀態位元、扭力、負載（頭部也在用同一條匯流排）。2026-12-19 從 0.5 s 改成 0.25 s：
+# 溫度、電壓改成 3 筆有 2 筆才停之後，最壞延遲 = 2 × 這個週期，要 ≤ 0.5 s。
+# 代價：慢速讀從每秒 2 次變 4 次（每次 6 個暫存器 × 2 顆）；快速讀每秒 20 次 × 3 個暫存器不變。
+# 匯流排多出來的時間沒有在實機量過。
+SLOW_EVERY_S = 0.25
 #: bus.decode_status 的文字 → SafetyMonitor 要的原始位元
 STATUS_BIT_OF = {"電壓": 1, "角度感測器": 2, "溫度": 4, "電流": 8, "過載": 32}
 
@@ -66,6 +74,7 @@ class CycleResult:
     read_ok: bool
     tripped: list[str]  # 這一圈新觸發的安全停車原因（空的＝沒有）
     write_error: str = ""
+    outlier_events: list = field(default_factory=list)  # 這一圈補齊下一筆的離群事件（safety.OutlierEvent）
 
 
 class TrackCore:
@@ -133,10 +142,18 @@ class TrackCore:
             raise TrackCoreError(self.calibration.reason)
         try:
             st = bus.read_status(self.ids)
-            low = [f"ID {i} {v:.1f} V" for i, v in zip(self.ids, st["voltage"]) if v < self.limits.volt_stop_v]
+            low = [f"ID {i} 這一次讀到 {v:.1f} V" for i, v in zip(self.ids, st["voltage"]) if v < self.limits.volt_stop_v]
             hot = [f"ID {i} {t} °C" for i, t in zip(self.ids, st["temperature"]) if t >= self.limits.temp_stop_c]
-            if low or hot:
-                raise TrackCoreError("電壓或溫度超出門檻，不出力：" + "、".join(low + hot))
+            # 出力前只讀一次、一筆低就拒絕（往安全方向，不濾波）。舵機偶爾會單筆讀低（2026-12-19 實機），
+            # 訊息要讓人知道再按一次通常就好，不要誤以為電池沒電。
+            msgs = []
+            if low:
+                msgs.append(f"{'、'.join(low)}（< {self.limits.volt_stop_v} V），不出力。舵機偶爾會單筆讀低，"
+                            "再按一次通常就好；連續幾次都低，才是真的電壓不夠，請量電池")
+            if hot:
+                msgs.append(f"溫度超出門檻（≥ {self.limits.temp_stop_c} °C），不出力：{'、'.join(hot)}")
+            if msgs:
+                raise TrackCoreError("；".join(msgs))
             bus.write_speeds({i: 0 for i in self.ids})
             bus.set_torque(self.ids, True)
             back = bus.read_status(self.ids)["torque"]
@@ -177,6 +194,7 @@ class TrackCore:
         `write=False`：只讀、只更新斜坡，不寫速度（扭力關著時）。寫速度失敗：關扭力（滑行），回報 write_error。"""
         self._next_fast = now + FAST_EVERY_S
         fast = None
+        slow_fresh: set[int] = set()  # 這一拍新讀到溫度、電壓的 ID（安全監看的「連續幾筆」只算新讀值）
         try:
             fast = bus.read_drive_fast(self.ids)
             if now >= self._next_slow:
@@ -185,6 +203,7 @@ class TrackCore:
                 for k, sid in enumerate(self.ids):
                     self._slow[sid] = {key: st[key][k] for key in ("temperature", "voltage", "status", "torque", "load")}
                     self.torque[sid] = bool(st["torque"][k])
+                slow_fresh = set(self.ids)
         except Exception as exc:  # noqa: BLE001
             fast = None
             self.warnings = [f"讀取失敗：{exc}"]
@@ -200,7 +219,7 @@ class TrackCore:
                                        voltage_v=float(slow["voltage"]), temp_c=int(slow["temperature"]), status=bits,
                                        moving=0, current_ma=float(fast["current_ma"][k]))
         self.telemetry = samples
-        verdict = self.monitor.check(samples, now)
+        verdict = self.monitor.check(samples, now, fresh=slow_fresh)
         if fast is not None:
             self.warnings = verdict.warnings
         tripped: list[str] = []
@@ -209,7 +228,8 @@ class TrackCore:
             self.drive.estop("；".join(tripped))
         out = self.drive.update(now)
         self.last_out = out
-        res = CycleResult(out=out, read_ok=fast is not None, tripped=tripped)
+        res = CycleResult(out=out, read_ok=fast is not None, tripped=tripped,
+                          outlier_events=self.monitor.pop_finished_events())
         if write:
             cap = self.drive.cfg.max_steps
             regs = {self.left_id: W.steps_to_reg(W.clamp_steps(out.left_steps, cap)),

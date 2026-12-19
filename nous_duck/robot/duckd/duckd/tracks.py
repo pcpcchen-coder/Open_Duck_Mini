@@ -20,7 +20,7 @@
 - 指令到期停下後扭力保持（速度 0），停著超過 10 s 沒有新指令就關扭力回到 off，要再 `start`。
 - 開始前（`start`）：兩顆都要回應、都已經是輪模式（**不會自己改模式**，改模式用台架工具 `setup`）、
   電壓溫度正常；先寫速度 0 再開扭力，讀回確認。
-- 讀值：每個控制週期讀位置、速度、電流（3 次同步讀取）；溫度、電壓、狀態位元、扭力每 0.5 s 讀一次
+- 讀值：每個控制週期讀位置、速度、電流（3 次同步讀取）；溫度、電壓、狀態位元、扭力每 0.25 s 讀一次（`SLOW_EVERY_S`）
   （共用匯流排上頭部也在讀，不要每圈讀 9 個暫存器）。安全判斷用最新的一組。
 - 里程：鏈輪轉了多少（打滑、跳齒不算）；轉角用左右差估計，**不準**（duckd 目前沒有 IMU 讀值，見下）。
 
@@ -205,6 +205,8 @@ class TrackDrive:
                 self.drive.stop()
         with lock:
             res = self.core.cycle(bus, now)
+        for ev in res.outlier_events:  # 單筆離群（不停車）：記下來，之後判斷是不是某顆的硬體問題
+            log.warning("履帶離群讀值：%s", ev.describe())
         if res.tripped:
             self.fault.extend(r for r in res.tripped if r not in self.fault)
             self._cmd = None

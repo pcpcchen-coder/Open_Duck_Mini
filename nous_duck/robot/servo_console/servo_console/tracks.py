@@ -229,6 +229,8 @@ class TrackDrive:
             if not force and not self.core.due(now):
                 return
             res = self.core.cycle(self.bus, now, write=any(self.torque.get(i) for i in self.ids))
+            for ev in res.outlier_events:  # 單筆離群（不停車）：記下來，之後判斷是不是某顆的硬體問題
+                self.log("warn", f"履帶離群讀值：{ev.describe()}")
             if res.tripped:
                 self.pending_torque_off = True
                 self.log("error", f"履帶緊急停止：自動：{'；'.join(res.tripped)}（照減速斜坡 {DECEL_MPS2} m/s² 停下後關扭力）")
