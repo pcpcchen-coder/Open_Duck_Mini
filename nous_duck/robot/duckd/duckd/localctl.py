@@ -55,7 +55,7 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
                 "wake": dict(getattr(core, "wake_stats", {})),
                 "voice_relay": core.voice.stats() if getattr(core, "voice", None) else None,
                 "posture": core.posture_status() if hasattr(core, "posture_status") else None,
-                "tracks": core.tracks.snapshot() if getattr(core, "tracks", None) is not None else None,
+                "tracks": core.tracks.snapshot(now) if getattr(core, "tracks", None) is not None else None,
                 "body_profile": {**core.body_profile.snapshot(), **dict(getattr(core, "body_profile_notes", {})),
                                  "hips_locked": getattr(core.body, "locked_report", None)} if hasattr(core, "body_profile") else None,
                 "auto_engage": dict(getattr(core, "auto_engage", {})),
@@ -149,7 +149,16 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
         if cmd == "reclaim_bus":
             pid = request.get("pid")
             return core.reclaim_bus(now, int(pid) if isinstance(pid, int) and not isinstance(pid, bool) else None)
-        if cmd in ("drive-start", "drive-cmd", "drive-stop", "drive-status"):
+        if cmd == "imu-status":
+            imu = getattr(core, "imu", None)
+            if imu is None:
+                return {"ok": False, "code": "imu_unavailable",
+                        "error": "這個 duckd 沒有持有 BNO055（只有拆腿版加 --tracks 時才開；雙足時是步態 host 在讀）"}
+            t = getattr(core, "tracks", None)
+            with core.lock:
+                heading = t.core.heading_snapshot(now) if t is not None else None
+            return imu.status(now, heading)
+        if cmd in ("drive-start", "drive-cmd", "drive-stop", "drive-status", "drive-turn"):
             t = getattr(core, "tracks", None)
             if t is None:
                 legless = getattr(getattr(core, "body_profile", None), "legless", False)
@@ -157,7 +166,7 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
                         else "履帶驅動只在拆腿版（body_profile=legless）加 --tracks 時可用"}
             with core.lock:
                 if cmd == "drive-status":
-                    return {"ok": True, **t.snapshot()}
+                    return {"ok": True, **t.snapshot(now)}
                 if cmd == "drive-stop":
                     return t.stop(now, "local drive-stop")
                 if cmd == "drive-start":
@@ -166,6 +175,11 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
                     if core.arbiter.estop_reason:
                         return {"ok": False, "error": f"緊急停止鎖定中：{core.arbiter.estop_reason}"}
                     return t.start(now)
+                if cmd == "drive-turn":
+                    if core.arbiter.estop_reason:
+                        return {"ok": False, "reason": "estop", "error": f"緊急停止鎖定中：{core.arbiter.estop_reason}"}
+                    return t.turn(request.get("deg"), request.get("turn_id"), request.get("duration", 0.5),
+                                  request.get("max_yaw"), now)
                 try:
                     vals = [float(request.get(k, 0.0)) for k in ("vx", "vy", "yaw")] + [float(request.get("duration", 1.0))]
                 except (TypeError, ValueError):

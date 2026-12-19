@@ -324,7 +324,17 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
 - 給 Nous 的 `walk` 還是 `unsupported`（`track drive: local control only …`）：台架驗證之前只能本機開。
 - 邊開車邊對話（2026-12-19）：舵機控制台加 `--tracks-via-duckd` 時，「履帶」分頁經這裡的 `drive-*` 開車，不借匯流排，頭照常處理對話（見 [servo_console README](../servo_console/README.md#邊開車邊對話經-duckd-開車--tracks-via-duckd2026-12-19)）。履帶在出力（`ready`／`stopping`）時，對話結束的自動放開與停放閒置的放下頭都先等履帶回到 `off`（`Duckd.tracks_active`）；低電壓、過熱、緊急停止照舊立刻放。`drive-status` 多了 `wheels`（每顆電流、電壓、溫度…，和控制台同一份欄位）與 `drive`（指令、斜坡後輸出、停止、急停）。驗證層級：單元測試，**沒有實機**。
 - 左右 ID 與安裝正負號讀這台車的校正檔 `~/duck/tracks_calibration.json`（`--tracks-calibration` 可指到別的檔；台架 CLI、控制台同一份，見 [robot/tracks](../tracks/README.md#這台車的校正檔左右-id安裝正負號)）。沒有或讀不懂：`drive-start` 回「方向未校正」，不開扭力；`drive-status` 的 `calibration` 欄位寫目前的值與來源。
-- **還沒有**：翻倒（傾角）保護（duckd 沒有讀 IMU）。
+- **航向回饋（ADR-0027，A2，2026-12-19）**：`--tracks` 時 duckd **常駐持有 BNO055**（[`duckd/imu.py`](duckd/imu.py)），借出舵機匯流排時也不放開；控制台不開 I2C。
+  - 一條讀取執行緒（`duck_tracks.heading.BackgroundGyro`，每 0.02 s）讀 gyro（z 軸給航向），每 2 次順便輪流讀 euler、accel、校正狀態、溫度（各約 5 Hz）。
+  - 比例係數讀 `~/duck/imu_calibration.json`（`--imu-calibration` 可指到別的檔），只在讀取那一層套一次。沒有檔＝未校正（1.0）；壞檔＝履帶拒絕開車。
+  - **移動一律參考 BNO055**：IMU 打不開、讀不到超過 0.3 s、開機後零點偏差還沒估過（要靜止 1 s）、校正檔壞了 → `drive-start` 拒絕，`reason` 是 `imu_unavailable`／`imu_bias_not_ready`／`imu_calibration_invalid`；開車中讀不到就照斜坡停並鎖住。
+  - `drive-cmd` 的 `yaw` 是**車身真的轉速**（內迴路用陀螺儀追，上限 `yaw_max_body`）。
+  - `drive-turn --deg N`：轉到角度（相對開始時的航向，正值左轉，|deg| ≤ 720），本機指令 `{deg, turn_id, duration:0.5, max_yaw?}`；同一個 `turn_id` 重送是心跳，0.5 s 沒心跳照斜坡停；`drive-cmd`、`drive-stop` 會取消。`duckd-ctl drive-turn` 自己每 0.15 s 送心跳到轉完，Ctrl-C 送 `drive-stop`。
+  - `drive-status` 多了 `heading`、`applied`（ADR-0027 §2.4 D）、`turn`、`yaw_max_body`、`rate_saturated`、`vx_yielded`、`vx_requested`；里程轉角改用陀螺儀（`yaw_source: gyro`）。
+  - `imu-status`：`{ok, age_s, euler_deg, accel, gyro, calibration, temperature_c, scale, scale_source, bias_ready, …}`（控制台畫面用）。
+  - 驗證層級：單元測試＋模擬匯流排＋假陀螺儀、假 BNO055（mock），**沒有上過實機**。實機讀法（z 軸、單位、正負號）只有台架工具與 A 線實驗腳本驗過。
+  - 還沒做：給導航的 gyro_z（ADR-0027 §2.4 E）要等 duck-link schema 升版那一批，duckd 現在沒有送 SensorFrame。
+- **還沒有**：翻倒（傾角）保護（duckd 有 BNO055 了，但只用 z 軸當航向）。
 - **控制端消失時輪子不會停**：輪模式（模式 1）的舵機照最後寫進去的速度一直轉，直到收到新指令或斷電。三種情況：
   1. **Pi 斷電或當機、舵機電源還在**（12-11 的斷電就是這樣，腿還硬著）：duckd、systemd 都不在了，軟體完全救不到。**最需要處理。**
   2. duckd 行程異常結束：systemd 還在，理論上能補救（見下面 (a)），目前沒做。
