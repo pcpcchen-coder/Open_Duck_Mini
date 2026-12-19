@@ -237,6 +237,9 @@ class TrackCore:
         self.turn: TurnSession | None = None
         self.vx_yielded = False
         self.vx_requested: float | None = None
+        # 最後一筆指令原本要的車身轉速（rad/s，讓路、內迴路之前；轉向進行中是轉向這一拍要的轉速）。
+        # 和 vx_requested 同一個時機更新，還沒有指令過是 None（ADR-0028 §2.3：導航比對自己送的值用這兩個，不用 last.cmd）
+        self.yaw_requested: float | None = None
         self._limited = False
         self.heading_fault: tuple[str, str] | None = None  # (imu_lost／safety, 原因)
 
@@ -418,6 +421,7 @@ class TrackCore:
         cfg = self.drive.cfg
         vx_ok = yaw_priority_vx(vx, kin, cfg.max_track_speed, cfg.track_width_m)
         self.vx_requested = vx
+        self.yaw_requested = yaw
         self.vx_yielded = abs(vx_ok - vx) > 1e-9
         self.drive.command(vx_ok, kin, t_cmd)  # 指令時間用原本那一筆：期限（deadman）照呼叫端送的算
 
@@ -470,6 +474,7 @@ class TrackCore:
             "rate_saturated": bool(self.rate_out and self.rate_out.saturated),
             "vx_yielded": self.vx_yielded,
             "vx_requested": self.vx_requested,
+            "yaw_requested": None if self.yaw_requested is None else round(self.yaw_requested, 4),
         }
 
     def measured(self, now: float) -> dict:

@@ -63,3 +63,16 @@ def test_measured_stale_or_unread_is_unknown():
     later = clock.t + MEASURED_STALE_S + 0.05  # 不再讀輪子（例如扭力關了）
     m = core.status_extras(later)["measured"]
     assert m["moving"] is None and m["left_mps"] is None and m["age_s"] > MEASURED_STALE_S
+
+
+def test_yaw_requested_is_what_caller_asked_not_kinematic_output():
+    """導航比對「自己送的」要用 vx_requested／yaw_requested；last.cmd（duckd）是這一圈給運動學的輸出，會因讓路、補打滑而不同。"""
+    core, bus, gyro, clock = make()
+    assert core.status_extras(clock.t)["yaw_requested"] is None  # 還沒有指令
+    ready(core, bus, clock)
+    run(core, bus, clock, 3.0, each=lambda now: core.command_body(0.11, 0.4, now))
+    ex = core.status_extras(clock.t)
+    assert ex["vx_requested"] == 0.11 and ex["yaw_requested"] == 0.4
+    out = core.last_out
+    assert abs(out.cmd_yaw - 0.4) > 0.05  # 給運動學的轉速補了打滑（有效比例 0.61），不等於要的
+    assert ex["vx_yielded"] is True and out.cmd_vx < 0.11  # vx 讓路

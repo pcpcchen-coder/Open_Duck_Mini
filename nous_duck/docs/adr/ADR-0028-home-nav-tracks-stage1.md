@@ -109,7 +109,7 @@
 **建議規則：人（控制台）優先，導航讓。**
 
 1. **第一階段，不改 duckd**：
-   - 導航每拍比對 `drive-status` 的 `vx_requested`、`last.cmd`，和自己上一拍送出的值。
+   - 導航每拍比對 `drive-status` 的 `vx_requested`（2026-12-19 起 duckd 另有 `yaw_requested`，欄位存在才比），和自己上一拍送出的值。**不要比 `last.cmd`**：那是 duckd 這一圈給運動學的輸出（vx 讓路後、補過打滑的轉速），接真 duckd 每拍都對不上。
    - 連續 2 拍對不上，就當成「有別人在開車」：導航停止送指令（不送 `drive-stop`，以免把人的操作也停掉），任務以 `cancelled` 結束，`data.cause` 填 `console_override`。
    - 這只是偵測，不能防止兩邊同一拍都寫入。
 2. **正式做法（請 A 線加，§5 第 1 項）**：
