@@ -1,4 +1,4 @@
-"""航向回饋（ADR-0027）：跟硬體無關的航向來源介面、陀螺儀積分、看門狗、轉到角度、直行保持航向。
+"""航向回饋（ADR-0027）：跟硬體無關的航向來源介面、陀螺儀積分、看門狗、轉速追蹤內迴路、轉到角度、直行保持航向。
 
 使用者 2026-12-19 決定（A 線轉述）：「只要移動，就要參考 055」。轉向、航向用 BNO055 當回饋；
 鏈輪里程只當輔助；IMU 讀不到要停車。
@@ -8,9 +8,17 @@
 
 座標：yaw 逆時針（從上面看往左轉）為正，單位 rad，**不包**（轉兩圈就是 4π），從開始讀的那一刻算 0。
 
-控制器只算數字（輸出 vx、yaw_rate 指令），不寫舵機；`rig.py` 每個週期讀一次航向，交給控制器。
-預設參數照 A 線 2026-12-19 實驗腳本 imu_spin.py 的做法（剩 60° 起線性減速、最低 0.15 rad/s、
-剩 1° 停車、IMU 0.3 s 讀不到停車、總時間 30 s），都是**初始值**。
+兩層（ADR-0027 §2.4，和 C 線對齊）：
+- **內迴路＝轉速追蹤**（`YawRateTracker`）：收「車身要轉多快」（rad/s，真的轉速），用陀螺儀量到的轉速
+  把實際轉速追上去，輸出給差速運動學的轉速指令（會比車身指令大，因為打滑）。導航、控制台按鍵都走這一層。
+  **打滑只在這裡補一次**：上面的人（導航的反應表）就當「指令＝實際」。
+- **外迴路＝角度**（`TurnToAngle`、`HoldHeading`）：台架工具與控制台的功能，輸出車身轉速給內迴路。
+  導航（`duck_nav`）**不用**這兩個：它自己對定位的偏航閉角度迴路，只用內迴路。不要兩邊各做一套角度迴路。
+
+控制器只算數字，不寫舵機；`rig.py` 每個週期讀一次航向，交給控制器。
+外迴路的預設參數照 A 線 2026-12-19 實驗腳本 imu_spin.py 的做法（剩 60° 起線性減速、最低 0.15 rad/s、
+剩 1° 停車、IMU 0.3 s 讀不到停車、總時間 30 s），都是**初始值**。A 線的實驗沒有內迴路（直接把角度迴路
+的輸出當運動學轉速），內迴路是這裡新加的，沒上過實機。
 
 驗證層級：單元測試＋模擬（`sim.SimChassis`）。實機閉迴路目前只有 A 線那支沒進 repo 的實驗腳本
 跑過一次 360°（2026-12-19，實機 24.2 s 轉到 359.7°，使用者目視剛好一圈）；這個模組本身沒上過實機。
@@ -18,6 +26,8 @@
 from __future__ import annotations
 
 import math
+import threading
+import time
 from dataclasses import dataclass
 from typing import Callable, Protocol
 
@@ -39,6 +49,19 @@ HOLD_MAX_ERROR = 30 * DEG  # 偏這麼多就停（撞到東西、卡住或讀值
 PLAUSIBLE_MIN_EXPECTED = 0.1  # rad/s：鏈輪估的轉速小於這個不檢查
 PLAUSIBLE_MIN_RATIO = 0.2
 PLAUSIBLE_WINDOW_S = 1.0
+# 轉速追蹤內迴路（初始值，沒有實機調過）
+RATE_KP = 0.5
+RATE_KI = 2.0  # 1/s
+#: 原地轉「真的轉速 ÷ 鏈輪估的轉速」：2026-12-19 木地板量一次（鏈輪 356°、陀螺儀 225°，A 線回報）。
+#: 只拿來算「做得到的最大轉速」；內迴路本身用陀螺儀追，不靠這個數字補償。
+MEASURED_YAW_EFF = 0.63
+
+
+def achievable_yaw_rate(max_track_speed: float, track_width_m: float, eff: float = MEASURED_YAW_EFF) -> float:
+    """做得到的最大車身轉速（rad/s）＝有效比例 × 運動學上限（兩邊反向、各跑到速度上限）。
+
+    3400 steps/s（0.1195 m/s）、B 0.2344 m：0.63 × 1.02 ≈ 0.64 rad/s；上限改成 0.09 m/s 時約 0.48。"""
+    return eff * 2.0 * max_track_speed / track_width_m
 
 
 @dataclass(frozen=True)
@@ -97,6 +120,87 @@ class GyroIntegrator:
                 self.skipped_gaps += 1
         self._last = (now, rate)
         return HeadingReading(now, self.yaw, rate)
+
+
+class BackgroundGyro:
+    """在背景執行緒固定頻率讀 z 軸角速度並積分（A 線實驗腳本 imu_spin.py 的做法：sleep 0.02 s，實測約 46 Hz）。
+
+    比在 20 Hz 控制迴圈裡讀再積分準（取樣快一倍多），而且讀 I2C 不拖慢控制迴圈。
+    `read(now)` 給最新的累積航向；最新一筆比 `stale_s` 舊（執行緒卡住、I2C 一直失敗）就回傳 None，
+    交給看門狗。`read_rate()` 丟例外也當成這一筆讀不到。
+    """
+
+    def __init__(self, read_rate: Callable[[], float | None], *, period_s: float = 0.02, stale_s: float = 0.1,
+                 bias: float = 0.0, sign: int = 1, max_gap_s: float = 0.25, clock: Callable[[], float] = time.monotonic,
+                 name: str = "陀螺儀 z 軸積分（背景讀取）"):
+        if sign not in (1, -1):
+            raise ValueError("sign 只能是 +1 或 −1")
+        self.read_rate = read_rate
+        self.period_s, self.stale_s, self.max_gap_s = period_s, stale_s, max_gap_s
+        self.bias, self.sign, self.clock, self.name = bias, sign, clock, name
+        self.yaw = 0.0
+        self.samples = 0
+        self.errors = 0
+        self.last_error = ""
+        self._last: tuple[float, float] | None = None  # (t, 扣偏差後的 rate)
+        self._raw: float | None = None
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def describe(self) -> str:
+        return f"{self.name}（零點偏差 {self.bias:+.4f} rad/s 已扣除，正負號 {self.sign:+d}，每 {self.period_s:g} s 讀一次）"
+
+    def start(self) -> None:
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._run, name="gyro", daemon=True)
+            self._thread.start()
+
+    def close(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=1.0)
+            self._thread = None
+
+    def sample_once(self) -> None:
+        """讀一筆並積分（執行緒每個週期呼叫；測試可以直接呼叫）。"""
+        try:
+            r = self.read_rate()
+        except Exception as exc:  # noqa: BLE001 I2C 讀取的錯誤種類很多，一律當成這一筆讀不到
+            r = None
+            self.last_error = f"{type(exc).__name__}: {exc}"
+        t = self.clock()
+        with self._lock:
+            if r is None or not math.isfinite(r):
+                self.errors += 1
+                return
+            raw = self.sign * float(r)
+            rate = raw - self.bias
+            if self._last is not None:
+                dt = t - self._last[0]
+                if 0 < dt <= self.max_gap_s:
+                    self.yaw += 0.5 * (self._last[1] + rate) * dt
+            self._last = (t, rate)
+            self._raw = raw
+            self.samples += 1
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            self.sample_once()
+            self._stop.wait(self.period_s)
+
+    def _fresh(self) -> bool:
+        return self._last is not None and self.clock() - self._last[0] <= self.stale_s
+
+    def raw_rate(self) -> float | None:
+        with self._lock:
+            return self._raw if self._fresh() else None
+
+    def read(self, now: float) -> HeadingReading | None:
+        with self._lock:
+            if not self._fresh():
+                return None
+            return HeadingReading(now, self.yaw, self._last[1])
 
 
 class AngleHeading:
@@ -196,6 +300,59 @@ class PlausibilityCheck:
             return (f"陀螺儀和鏈輪對不上 {now - self._bad_since:.1f} s：鏈輪估 {expected_rate:+.2f} rad/s，"
                     f"陀螺儀 {measured_rate:+.2f} rad/s（{what}）。可能是陀螺儀卡住或正負號設錯")
         return None
+
+
+@dataclass
+class RateOutput:
+    kin_rate: float  # 給差速運動學的轉速指令（rad/s）
+    applied: float  # 限幅後的車身轉速指令（rad/s）：applied_cmd 要回報的是這個，不是鏈輪速度
+    saturated: bool  # 運動學轉速已經到上限，或車身指令被做得到的上限夾住
+
+
+class YawRateTracker:
+    """轉速追蹤內迴路：用陀螺儀把車身實際轉速追到指令（PI，前饋＝指令本身）。
+
+    - 車身指令先夾到 `max_body_rate`（做得到的最大轉速，`achievable_yaw_rate`）。
+    - 輸出夾到 `max_kin_rate`（運動學上限）。輸出已經頂到上限、誤差還往同一邊推時**不積分**
+      （防止積分累積過頭；指令一降下來就不會過衝）。
+    - 指令是 0：輸出 0、清掉積分（停就是停，不用內迴路去修殘餘的轉速）。
+    - 這一拍沒有陀螺儀讀值：維持積分、不更新（讀不到多久要停車由看門狗決定）。
+    """
+
+    def __init__(self, max_body_rate: float, max_kin_rate: float, kp: float = RATE_KP, ki: float = RATE_KI):
+        if not 0 < max_body_rate <= max_kin_rate:
+            raise ValueError("要 0 < 做得到的最大轉速 ≤ 運動學上限")
+        self.max_body = max_body_rate
+        self.max_kin = max_kin_rate
+        self.kp, self.ki = kp, ki
+        self.integral = 0.0
+        self._last_t: float | None = None
+
+    def reset(self) -> None:
+        self.integral = 0.0
+        self._last_t = None
+
+    def update(self, desired: float, measured: float | None, now: float) -> RateOutput:
+        applied = max(-self.max_body, min(self.max_body, desired))
+        clipped = applied != desired
+        if applied == 0.0:
+            self.reset()
+            return RateOutput(0.0, 0.0, clipped)
+        dt = 0.0 if self._last_t is None else max(0.0, min(now - self._last_t, 0.1))
+        self._last_t = now
+        if measured is None:
+            u = applied + self.integral
+        else:
+            e = applied - measured
+            u = applied + self.kp * e + self.integral
+            pushing_out = abs(u) >= self.max_kin and (e > 0) == (u > 0)
+            if not pushing_out:
+                self.integral += self.ki * e * dt
+                self.integral = max(-self.max_kin, min(self.max_kin, self.integral))
+            u = applied + self.kp * e + self.integral
+        sat = abs(u) >= self.max_kin
+        u = max(-self.max_kin, min(self.max_kin, u))
+        return RateOutput(u, applied, sat or clipped)
 
 
 @dataclass

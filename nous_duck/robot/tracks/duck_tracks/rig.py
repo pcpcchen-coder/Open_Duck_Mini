@@ -18,7 +18,7 @@ import re
 from dataclasses import dataclass
 
 from .drive import DifferentialDrive, DriveConfig, DriveOutput
-from .heading import HeadingReading, HeadingSource, HeadingWatchdog, PlausibilityCheck
+from .heading import HeadingReading, HeadingSource, HeadingWatchdog, PlausibilityCheck, RateOutput, YawRateTracker
 from .odom import Odometry
 from .safety import Limits, SafetyMonitor
 from .sts import PORT_GONE_ADVICE, Bus, BusError, PortGone
@@ -106,6 +106,8 @@ class TrackRig:
         self.heading_start: float | None = None
         self._odom_heading: HeadingReading | None = None
         self.tracks_turned = 0.0  # 鏈輪估的累積轉角（rad），和航向來源比較打滑
+        self.rate_loop: YawRateTracker | None = None  # 轉速追蹤內迴路（有的話，command_body 用）
+        self.rate_out: RateOutput | None = None
 
     @property
     def ids(self) -> list[int]:
@@ -237,6 +239,15 @@ class TrackRig:
             self.log.write(rec)
         return rec
 
+    def command_body(self, vx: float, yaw_rate: float, now: float) -> bool:
+        """車身指令（yaw_rate 是真的轉速）。有內迴路就用上一拍的陀螺儀轉速追；沒有就直接當運動學指令。"""
+        if self.rate_loop is None:
+            self.rate_out = None
+            return self.drive.command(vx, yaw_rate, now)
+        measured = self.heading_now.rate if self.heading_now is not None else None
+        self.rate_out = self.rate_loop.update(yaw_rate, measured, now)
+        return self.drive.command(vx, self.rate_out.kin_rate, now)
+
     def cfg_sign(self, side: str) -> int:
         return self.drive_cfg.left_sign if side == "left" else self.drive_cfg.right_sign
 
@@ -319,6 +330,10 @@ class TrackRig:
             "warnings": "；".join(warnings),
             "estop_reason": out.estop_reason or "",
         })
+        if self.rate_out is not None:
+            rec["body_yaw_cmd"] = round(self.rate_out.applied, 5)  # 限幅後的車身轉速指令（applied_cmd）
+            rec["kin_yaw_cmd"] = round(self.rate_out.kin_rate, 5)  # 內迴路給差速運動學的轉速
+            rec["rate_saturated"] = self.rate_out.saturated
         if self.heading is not None:
             h = self.heading_last if self.heading_last is not None and self.heading_last.t == now else None
             rec["imu_ok"] = h is not None

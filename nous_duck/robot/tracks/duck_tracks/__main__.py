@@ -533,21 +533,34 @@ def with_rig(args, what: list[str], body_factory, signs=None, deadman=None, real
     if (rc := check_ids(args)) is not None:
         return rc
     cfg = drive_config(args, signs, deadman)
+    real_imu = None
     if use_heading:
         try:
-            heading_kind(args)  # 實機航向來源還沒接：連線前就拒絕
+            if heading_kind(args) == "bno055":
+                real_imu = open_real_imu(args)  # 先開 IMU：打不開就不碰舵機匯流排
         except HeadingSetupError as e:
             print(f"❌ {e}")
             return EXIT_FAIL
+    try:
+        return _with_rig(args, what, body_factory, signs, cfg, realtime, use_heading, real_imu)
+    finally:
+        if real_imu is not None:
+            real_imu.close()
+
+
+def _with_rig(args, what, body_factory, signs, cfg, realtime, use_heading, real_imu) -> int:
     with connect(args, realtime=realtime) as c:
         heading = None
         if use_heading:
             try:
-                heading = make_heading(args, c, cfg)
+                heading = make_heading(args, c, cfg, real_imu)
             except HeadingSetupError as e:
                 print(f"❌ {e}")
                 return EXIT_FAIL
         with open_rig(args, c, cfg, heading=heading) as rig:
+            if heading is not None and not args.no_rate_loop:
+                vmax, width = cfg.max_track_speed, cfg.track_width_m
+                rig.rate_loop = hdg.YawRateTracker(hdg.achievable_yaw_rate(vmax, width), 2 * vmax / width)
             try:
                 rig.check_ready()
             except RigError as e:
@@ -557,6 +570,11 @@ def with_rig(args, what: list[str], body_factory, signs=None, deadman=None, real
             if heading is not None:
                 print(f"航向來源：{heading.describe()}；超過 {rig.heading_watch.timeout_s:g} s 讀不到就停車，"
                       "陀螺儀和鏈輪持續對不上也停車（架空時會停：要放在地上）", flush=True)
+                if rig.rate_loop is not None:
+                    print(f"轉速追蹤內迴路：用陀螺儀把真的轉速追到指令；做得到的最大轉速約 {rig.rate_loop.max_body:.2f} rad/s"
+                          f"（有效比例 {hdg.MEASURED_YAW_EFF:g} × 運動學上限 {rig.rate_loop.max_kin:.2f}）", flush=True)
+                else:
+                    print("沒有內迴路（--no-rate-loop）：角度迴路的輸出直接當運動學轉速（A 線實驗腳本的做法）", flush=True)
             body, after = body_factory(rig, cfg)
             outcome = run_guarded(rig, body)
             rc = summarize(rig, outcome, show_odom=signs is None)
@@ -619,19 +637,37 @@ def heading_kind(args) -> str:
     kind = args.imu if args.imu != "auto" else ("sim" if args.sim else "bno055")
     if kind == "sim" and not args.sim:
         raise HeadingSetupError("--imu sim 只能和 --sim 一起用")
-    if kind == "bno055":
-        raise HeadingSetupError(
-            "實機的航向來源（BNO055）還沒接進台架工具：讀法要和 A 線的實驗腳本對齊（ADR-0027 §2.1），"
-            "這一版只能用 --sim。")
     if args.heading_source == "angle" and kind != "sim":
         raise HeadingSetupError("--heading-source angle 目前只有模擬")
     return kind
 
 
-def make_heading(args, c: Conn, cfg: DriveConfig):
+def open_real_imu(args) -> hdg.BackgroundGyro:
+    from .imu_bno055 import ImuOpenError, open_gyro_z
+
+    print("打開 BNO055（I2C）……控制台和 duckd 要先停掉：同一時間只能一個程式開 I2C。", flush=True)
+    try:
+        read_z, close, note = open_gyro_z()
+    except ImuOpenError as e:
+        raise HeadingSetupError(str(e)) from e
+    gyro = hdg.BackgroundGyro(read_z, sign=args.imu_sign, name=note)
+    gyro.close_device = close
+    gyro.start()
+    original_close = gyro.close
+
+    def close_all():
+        original_close()
+        close()
+    gyro.close = close_all
+    return gyro
+
+
+def make_heading(args, c: Conn, cfg: DriveConfig, real_imu=None):
     """建立航向來源，並在車子靜止時估陀螺儀零點偏差。失敗丟 HeadingSetupError（不開車）。"""
     kind = heading_kind(args)
-    if kind == "sim":
+    if kind == "bno055":
+        source = real_imu
+    elif kind == "sim":
         chassis = simmod.SimChassis(
             c.link, args.left, args.right, left_sign=cfg.left_sign, right_sign=cfg.right_sign,
             steps_per_meter=cfg.steps_per_meter, track_width_m=cfg.track_width_m, slip=args.sim_slip,
@@ -688,7 +724,7 @@ def _heading_command(rig: TrackRig, ctl, now: float) -> None:
         return
     if cmd.done:
         raise _Quit()
-    rig.drive.command(cmd.vx, cmd.yaw_rate, now)
+    rig.command_body(cmd.vx, cmd.yaw_rate, now)
 
 
 def cmd_turn(args) -> int:
@@ -995,12 +1031,14 @@ def build_parser() -> argparse.ArgumentParser:
     imu = argparse.ArgumentParser(add_help=False)
     i = imu.add_argument_group("航向（ADR-0027）")
     i.add_argument("--imu", choices=("auto", "sim", "bno055"), default="auto",
-                   help="航向來源：auto＝--sim 時用模擬、否則用 BNO055（實機讀法還沒接）")
+                   help="航向來源：auto＝--sim 時用模擬、否則用 BNO055（I2C，照 A 線實驗腳本的讀法；沒在實機跑過）")
     i.add_argument("--heading-source", choices=("gyro", "angle"), default="gyro",
                    help="gyro＝陀螺儀 z 軸積分（預設）；angle＝融合方位角（只有模擬有）")
     i.add_argument("--imu-timeout", type=float, default=hdg.IMU_TIMEOUT_S, help=f"超過幾秒讀不到航向就停車（預設 {hdg.IMU_TIMEOUT_S}）")
     i.add_argument("--imu-sign", type=int, choices=(1, -1), default=1, help="陀螺儀 z 軸正負號（左轉為正時是 +1）")
     i.add_argument("--bias-seconds", type=float, default=1.0, help="開始前靜止估零點偏差的秒數（0＝不估）")
+    i.add_argument("--no-rate-loop", action="store_true",
+                   help="不用轉速追蹤內迴路，角度迴路的輸出直接當運動學轉速（A 線 12-19 實驗的做法）")
     i.add_argument("--sim-slip", type=float, default=0.0, help="模擬：轉向打滑比例（0.37≈12-19 木地板原地轉）")
     i.add_argument("--sim-right-scale", type=float, default=1.0, help="模擬：右履帶有效速度比例（0.98＝直行會往右偏）")
     i.add_argument("--sim-gyro-bias", type=float, default=0.0, help="模擬：陀螺儀零點偏差 rad/s")

@@ -120,7 +120,7 @@ def test_hold_heading_corrects_toward_target_and_stops_on_big_error():
 # ---------------------------------------------------------------- 模擬車身＋rig
 
 
-def _rig(slip=0.0, right_scale=1.0, dropout_at=None, gyro_sign=1, bias=0.0):
+def _rig(slip=0.0, right_scale=1.0, dropout_at=None, gyro_sign=1, bias=0.0, rate_loop=False):
     clock = SimClock()
     link = SimLink([SimServo(40, mode=MODE_WHEEL), SimServo(41, mode=MODE_WHEEL)], clock=clock)
     cfg = DriveConfig(left_sign=-1, right_sign=1)
@@ -131,6 +131,9 @@ def _rig(slip=0.0, right_scale=1.0, dropout_at=None, gyro_sign=1, bias=0.0):
     lines = []
     rig = TrackRig(Bus(link, timeout=0.001), RigConfig(40, 41), cfg, clock, out=lines.append, heading=src)
     rig.check_ready()
+    if rate_loop:
+        vmax, b = cfg.max_track_speed, cfg.track_width_m
+        rig.rate_loop = hdg.YawRateTracker(hdg.achievable_yaw_rate(vmax, b), 2 * vmax / b)
     return rig, chassis, lines
 
 
@@ -235,10 +238,11 @@ def test_cli_turn_lifted_cart_stops(capsys):
     assert rc == 1 and "陀螺儀和鏈輪對不上" in out
 
 
-def test_cli_turn_without_sim_refuses_until_real_imu_is_wired(capsys):
+def test_cli_turn_real_imu_missing_library_refuses_before_touching_the_bus(capsys):
     rc = main(["turn", "--port", "/dev/does-not-exist", "--deg", "90", *CAL])
     out = capsys.readouterr().out
-    assert rc == 1 and "還沒接進台架工具" in out  # 連線前就拒絕，不會碰序列埠
+    assert rc == 1 and "沒有 adafruit_bno055" in out  # 先開 IMU，打不開就不碰序列埠
+    assert "序列埠" not in out
 
 
 def test_cli_moving_during_bias_refuses(capsys):
@@ -247,3 +251,132 @@ def test_cli_moving_during_bias_refuses(capsys):
     rc = main(["turn", "--sim", "--deg", "90", "--sim-gyro-noise", "0.1", *CAL])
     out = capsys.readouterr().out
     assert rc == 1 and "車子可能在動" in out
+
+
+# ---------------------------------------------------------------- 轉速追蹤內迴路（和 C 線對齊，ADR-0027 §2.4）
+
+
+def test_achievable_yaw_rate_matches_c_line_numbers():
+    b = DriveConfig().track_width_m
+    assert hdg.achievable_yaw_rate(DriveConfig().max_track_speed, b) == pytest.approx(0.64, abs=0.01)
+    assert hdg.achievable_yaw_rate(0.09, b) == pytest.approx(0.48, abs=0.01)
+
+
+def _plant(tracker, desired, eff, seconds=3.0, dt=0.05):
+    measured, outs = None, []
+    for k in range(int(seconds / dt)):
+        out = tracker.update(desired(k * dt) if callable(desired) else desired, measured, k * dt)
+        measured = eff * out.kin_rate  # 打滑：真的轉速＝有效比例 × 運動學轉速
+        outs.append((out, measured))
+    return outs
+
+
+def test_rate_tracker_compensates_slip_once():
+    t = hdg.YawRateTracker(0.64, 1.02)
+    out, measured = _plant(t, 0.3, 0.63)[-1]
+    assert measured == pytest.approx(0.3, abs=0.005)  # 實際轉速追到指令
+    assert out.applied == 0.3 and out.kin_rate == pytest.approx(0.3 / 0.63, abs=0.01)
+    assert not out.saturated
+
+
+def test_rate_tracker_clips_to_achievable_and_does_not_wind_up():
+    t = hdg.YawRateTracker(0.64, 1.02)
+    outs = _plant(t, lambda now: 0.918 if now < 3 else 0.2, 0.5, seconds=4.0)
+    first = outs[59][0]  # 3 s 內：指令 0.918 超過做得到的 0.64，地面又特別滑（0.5）
+    assert first.applied == pytest.approx(0.64) and first.saturated and first.kin_rate == pytest.approx(1.02)
+    assert abs(t.integral) <= 1.02
+    tail = [m for _, m in outs[-5:]]
+    assert tail[-1] == pytest.approx(0.2, abs=0.02)  # 指令降下來後 1 s 內就回到 0.2，沒有被積分拖住
+
+
+def test_rate_tracker_zero_means_zero_and_missing_reading_holds():
+    t = hdg.YawRateTracker(0.64, 1.02)
+    _plant(t, 0.3, 0.63)
+    assert t.update(0.0, 0.3, 10.0).kin_rate == 0.0 and t.integral == 0.0
+    t.update(0.3, 0.1, 10.05)
+    held = t.integral
+    t.update(0.3, None, 10.10)
+    assert t.integral == held  # 這一拍沒有陀螺儀：不更新積分（停不停由看門狗決定）
+
+
+def test_rig_rate_loop_reaches_commanded_body_rate_despite_slip():
+    rig, chassis, _ = _rig(slip=0.37, rate_loop=True)
+    run_guarded(rig, lambda: rig.loop(4.0, command=lambda now: rig.command_body(0.0, 0.3, now)), out=rig.out)
+    rate = (chassis.yaw - 0.0) / 4.0
+    assert rate == pytest.approx(0.3, rel=0.12)  # 含起步斜坡與停車
+    rig2, chassis2, _ = _rig(slip=0.37)
+    run_guarded(rig2, lambda: rig2.loop(4.0, command=lambda now: rig2.command_body(0.0, 0.3, now)), out=rig2.out)
+    assert chassis2.yaw / 4.0 == pytest.approx(0.3 * 0.63, rel=0.12)  # 沒有內迴路：只有 63 %
+
+
+def test_rig_rate_loop_records_applied_body_command():
+    rig, _, _ = _rig(slip=0.37, rate_loop=True)
+
+    class Log:
+        rows = []
+
+        def write(self, rec):
+            self.rows.append(rec)
+    rig.log = Log()
+    run_guarded(rig, lambda: rig.loop(1.0, command=lambda now: rig.command_body(0.0, 0.9, now)), out=rig.out)
+    moving = [r for r in rig.log.rows if "body_yaw_cmd" in r]
+    assert moving and moving[-1]["body_yaw_cmd"] == pytest.approx(0.64, abs=0.01)  # 限幅後的車身指令，不是鏈輪速度
+    assert moving[-1]["rate_saturated"] and moving[-1]["imu_ok"]
+
+
+@pytest.mark.parametrize("deg", [90, -90, 360])
+def test_turn_with_rate_loop(deg):
+    rig, chassis, _ = _rig(slip=0.37, rate_loop=True)
+    out = _turn(rig, hdg.TurnToAngle(deg * D))
+    assert out.ok, out
+    assert chassis.yaw / D == pytest.approx(deg, abs=2.0)
+
+
+# ---------------------------------------------------------------- 背景讀取（實機讀法，A 線 imu_spin.py 的做法）
+
+
+class _Clock:
+    def __init__(self):
+        self.t = 0.0
+
+    def __call__(self):
+        return self.t
+
+
+def test_background_gyro_integrates_and_goes_stale():
+    clk = _Clock()
+    vals = iter([0.5] * 50 + [OSError("i2c")] * 10)
+
+    def read():
+        v = next(vals)
+        if isinstance(v, Exception):
+            raise v
+        return v
+    g = hdg.BackgroundGyro(read, clock=clk, bias=0.0)
+    for _ in range(50):
+        g.sample_once()
+        clk.t += 0.02
+    r = g.read(clk.t)
+    assert r.yaw == pytest.approx(0.5 * 0.98, abs=1e-6) and g.samples == 50
+    for _ in range(10):  # I2C 一直失敗：不丟例外，最新一筆變舊之後 read 回 None
+        g.sample_once()
+        clk.t += 0.02
+    assert g.errors == 10 and "OSError" in g.last_error
+    assert g.read(clk.t) is None and g.raw_rate() is None
+
+
+def test_background_gyro_thread_starts_and_stops():
+    import time
+    g = hdg.BackgroundGyro(lambda: 0.1, period_s=0.005)
+    g.start()
+    time.sleep(0.05)
+    g.close()
+    assert g.samples >= 3 and g.read(time.monotonic()) is not None
+
+
+def test_cli_no_rate_loop_still_turns(capsys):
+    _setup()
+    capsys.readouterr()
+    rc = main(["turn", "--sim", "--deg", "90", "--sim-slip", "0.37", "--no-rate-loop", *CAL])
+    out = capsys.readouterr().out
+    assert rc == 0 and "沒有內迴路" in out
