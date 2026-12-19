@@ -85,10 +85,14 @@ def pi_status() -> dict:
 
 
 class Sensors:
-    """BNO055 與足底開關。open() 在背景執行緒以約 20 Hz 讀取；close() 釋放 I2C 與 GPIO。"""
+    """BNO055 與足底開關。open() 在背景執行緒以約 20 Hz 讀取；close() 釋放 I2C 與 GPIO。
 
-    def __init__(self, mock: bool = False):
+    拆腿版經 duckd 時（A2 之後 duckd 持有 BNO055）伺服器不會呼叫 open()：IMU 讀值從 duckd 的 `imu-status` 拿。"""
+
+    def __init__(self, mock: bool = False, feet: bool = True):
         self.mock = mock
+        #: 拆腿版沒有足底開關：不開 GPIO、狀態不放 feet 欄位
+        self.has_feet = feet
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
@@ -107,6 +111,9 @@ class Sensors:
         self._thread = threading.Thread(target=self._run, name="sensors", daemon=True)
         self._thread.start()
 
+    def is_open(self) -> bool:
+        return self._thread is not None
+
     def _open_hw(self) -> None:
         try:
             import adafruit_bno055
@@ -119,6 +126,8 @@ class Sensors:
             self._bno = None
             with self._lock:
                 self.imu = {"ok": False, "error": f"BNO055 打不開：{exc}"}
+        if not self.has_feet:
+            return
         try:
             import board
             import digitalio
@@ -203,7 +212,7 @@ class Sensors:
 
     def snapshot(self) -> dict:
         with self._lock:
-            return {"imu": dict(self.imu), "feet": dict(self.feet)}
+            return {"imu": dict(self.imu), "feet": dict(self.feet)} if self.has_feet else {"imu": dict(self.imu)}
 
 
 class SoundPlayer:

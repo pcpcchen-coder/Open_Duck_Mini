@@ -38,7 +38,7 @@
 | 硬體衝突 | 連線前檢查 `/dev/ttyACM0`、`/dev/i2c-1`、`/dev/gpiochip*` 有沒有被其他程式開著（例如上游走路程式），有就拒絕 |
 | 存取 | **預設不需要 token**（使用者在家裡區網使用，2026-11-25 決定）：同一個網路裡任何人只要知道網址，都能讓舵機動、改偏移設定，頁面上方會標「不需 token」。要開：伺服器加 `--require-token`（部署時 `CONSOLE_REQUIRE_TOKEN=1`），API 就要標頭 `X-Duck-Token`；token 在 Pi 的 `~/.config/nous-duck/console_token`（600），網址用 `#t=<token>` 帶進頁面 |
 
-**拆腿版（`body_profile=legless`，2026-12-11）**：`~/duck/body_profile.json` 寫 `{"body": "legless"}`（或 `--body-profile legless`）時，關節表拿掉 ID 12～14、22～24（不 ping、不讀、不寫，也不算「沒有回應的舵機」）；ID 10、11、20、21 **鎖定關扭力**：「全部出力」會略過它們、只對它們按出力會被拒絕；連線時與每次讀狀態時發現它們開著扭力就關掉並讀回，關不掉發停止等級的警報「請直接關舵機電源」。沒有內建的站姿、零位（只有頭頸能動），自訂姿勢存在另一個檔案。偏移存檔只改表上關節的值，拆掉關節的偏移留在 `duck_config.json` 裡，換回雙足時還在。設定檔和 duckd 共用，見 [`servo_console/body_profile.py`](servo_console/body_profile.py)。頁面、3D 與履帶控制見下面「拆腿版的頁面與履帶」。驗證層級：單元測試＋模擬匯流排（`tests/test_body_profile.py`），沒有實機。
+**拆腿版（`body_profile=legless`，2026-12-11）**：`~/duck/body_profile.json` 寫 `{"body": "legless"}`（或 `--body-profile legless`）時，關節表拿掉 ID 12～14、22～24（不 ping、不讀、不寫，也不算「沒有回應的舵機」）；ID 10、11、20、21 **鎖定關扭力**：「全部出力」會略過它們、只對它們按出力會被拒絕；連線時與每次讀狀態時發現它們開著扭力就關掉並讀回，關不掉發停止等級的警報「請直接關舵機電源」。沒有內建的站姿、零位（只有頭頸能動），自訂姿勢存在另一個檔案。偏移存檔只改表上關節的值，拆掉關節的偏移留在 `duck_config.json` 裡，換回雙足時還在。設定檔和 duckd 共用，見 [`servo_console/body_profile.py`](servo_console/body_profile.py)。頁面、3D 與操控見下面「拆腿版的頁面」。驗證層級：單元測試＋模擬匯流排（`tests/test_body_profile.py`），沒有實機。
 
 kp 寫的是 STS3215 的 P 係數暫存器（位址 21，在 EEPROM 區）。上游 `turn_on` 每次啟動也會寫；控制台只在按下時寫，不會在迴圈裡反覆寫。
 
@@ -90,13 +90,14 @@ ssh duck-pi4 'sudo systemctl stop duck-console'
 | `servo_console/joints.py` | 關節表（ID、中文名稱）、上游站姿、讀 `console_joints.json` 的範圍 |
 | `servo_console/bus.py` | 真的匯流排（pypot `FeetechSTS3215IO`，讀不到就丟錯，不回傳假值）與模擬匯流排 `MockBus` |
 | `servo_console/controller.py` | 控制核心：連線、50 Hz 迴圈、限速、安全規則、偏移、姿勢 |
-| `servo_console/system.py` | Pi 狀態、BNO055、足底開關、音效 |
+| `servo_console/system.py` | Pi 狀態、BNO055、足底開關、音效（拆腿版經 duckd 時不開 I2C、沒有足底開關） |
 | `servo_console/server.py` | HTTP 伺服器（只用標準函式庫）與 API |
 | `servo_console/body_profile.py` | 機體設定 `biped`／`legless`（A 線，和 duckd 共用 `~/duck/body_profile.json`） |
-| `servo_console/tracks.py`、`tracks_ids.py` | 拆腿版的驅動舵機 40／41：控制台這邊的借還匯流排、按住才走、速度檔位、狀態欄位 |
-| `servo_console/tracks_duckd.py` | 拆腿版「經 duckd 開車」（`--tracks-via-duckd`）：履帶分頁的按鍵轉成 duckd 的 `drive-*`，不借匯流排，開車時照常對話 |
-| `servo_console/track_core.py` | 履帶的共用核心（duckd 也用這份）：匯流排讀寫、出力／關扭力、安全判斷、斜坡（沿用 [`robot/tracks/duck_tracks`](../tracks/README.md)）；匯流排上還有腿部 ID 就不能用。航向回饋（[ADR-0027](../../docs/adr/ADR-0027-tracks-heading-feedback.md) §2.5，2026-12-19）：`set_heading` 接 IMU 航向來源後，車身指令走轉速內迴路、可以「轉到角度」，IMU 讀不到、零偏沒估過、IMU 校正檔壞了就不出力；只測過單元測試與模擬，duckd 還沒接上（A 線） |
-| `tests/` | 單元測試（模擬匯流排；`test_body_profile.py`、`test_legless_tracks.py` 是拆腿版） |
+| `servo_console/tracks.py`、`tracks_ids.py` | 拆腿版的驅動舵機 40／41 在調校（維修）模式裡的狀態：**只讀、不開車**，進來時扭力開著就照規則關掉 |
+| `servo_console/tracks_duckd.py` | 拆腿版「操控」分頁的後端（`--tracks-via-duckd`）：搖桿、轉到角度、頭頸、表情、IMU 讀值都經 duckd，不借匯流排，同時照常對話 |
+| `servo_console/fake_duckd.py` | **假的 duckd（mock）**：在電腦上預覽與測試「操控」頁（`--mock --fake-duckd`）；裡面跑真的 `track_core`，航向是模擬陀螺儀 |
+| `servo_console/track_core.py` | 履帶的共用核心（duckd 也用這份）：匯流排讀寫、出力／關扭力、安全判斷、斜坡（沿用 [`robot/tracks/duck_tracks`](../tracks/README.md)）；匯流排上還有腿部 ID 就不能用。航向回饋（[ADR-0027](../../docs/adr/ADR-0027-tracks-heading-feedback.md) §2.5，2026-12-19）：`set_heading` 接 IMU 航向來源後，車身指令走轉速內迴路、可以「轉到角度」，IMU 讀不到、零偏沒估過、IMU 校正檔壞了就不出力；只測過單元測試與模擬，duckd 接上是 A 線 A2 |
+| `tests/` | 單元測試（模擬匯流排；`test_body_profile.py`、`test_legless_tracks.py`、`test_tracks_duckd.py`、`test_operate_duckd.py` 是拆腿版） |
 | 頁面原始碼 | [`assembly_viewer/web/src/console/`](../../assembly_viewer/web/src/console/)（沿用檢視器的網格解碼、樣式與打包；`npm run build:console` 產生 `dist/duck_console.html` 與 `dist/console_joints.json`） |
 
 3D 擺姿勢的公式（每個 body 的矩陣 = 平移(p)·旋轉(軸, q)·平移(−p)，由根往下相乘）由 [`tests/pipeline/test_pose_fk.py`](../../assembly_viewer/tests/pipeline/test_pose_fk.py) 和 MuJoCo 比對：20 組隨機角度，位置誤差 < 0.001 mm、方向誤差 < 0.0001°。
@@ -119,7 +120,7 @@ cd nous_duck/robot/servo_console && python3 -m servo_console --mock --bind 127.0
 
 ## API
 
-`GET /api/state`、`GET /api/history`（電力歷史）；`POST /api/<動作>`（JSON）：`connect`、`release`、`estop`、`reset_estop`、`torque {joints, on}`、`targets {targets_deg}`、`hold`、`speed {deg_s}`、`kp {joints, kp}`、`offset {joint, delta_deg}`、`offsets_save`、`offsets_reload`、`pose_apply {key}`、`pose_save {name}`、`pose_delete {name}`、`sound {name}`。`joints` 是關節名稱清單或 `"all"`。指令不能執行時回 409 與中文原因。
+`GET /api/state`、`GET /api/history`（電力歷史）；`POST /api/<動作>`（JSON）：`connect`、`release`、`estop`、`reset_estop`、`torque {joints, on}`、`targets {targets_deg}`、`hold`、`speed {deg_s}`、`kp {joints, kp}`、`offset {joint, delta_deg}`、`offsets_save`、`offsets_reload`、`pose_apply {key}`、`pose_save {name}`、`pose_delete {name}`、`sound {name}`。拆腿版另有 `drive {vx, yaw}`、`drive_stop`、`drive_torque {on}`、`drive_speed {mps}`、`drive_turn {deg, turn_id}`、`look {targets_deg}`、`express {name}`（見下面「拆腿版的頁面」）。`joints` 是關節名稱清單或 `"all"`。指令不能執行時回 409 與中文原因。
 
 ## 還沒做
 
@@ -128,79 +129,85 @@ cd nous_duck/robot/servo_console && python3 -m servo_console --mock --bind 127.0
 - 天線舵機、眼燈、投影燈（表情套件還沒接）。
 - 長時間出力下的溫度、電流量測與門檻校正。
 
-## 拆腿版的頁面與履帶（2026-12-11）
+## 拆腿版的頁面：「操控」整隻鴨子（2026-12-11 起；2026-12-19 改成單一路徑）
 
 機體設定 `legless`（上面的段落；`~/duck/body_profile.json` 或 `--body-profile legless`）時，控制台另外：
 - 頁面改用 `--html-legless`（`dist/duck_console_tracks.html`，`npm run build:console:tracks`）。雙足時頁面、API、行為和原本一樣。
-- 狀態多 `body`、`tracks` 欄位，多 `drive`、`drive_stop`、`drive_torque`、`drive_speed` 四個動作（雙足回 404）。
+- 狀態多 `body`、`tracks` 欄位，沒有 `feet`（拆腿版沒有足底開關，也不開 GPIO）。動作多 `drive`、`drive_stop`、`drive_torque`、`drive_speed`、
+  `drive_turn {deg, turn_id}`、`look {targets_deg}`、`express {name}`（雙足回 404）。
 
-狀態：**設計 v0；實機只有架空**。履帶底盤已經印好、裝到鴨子上（使用者 2026-12-19 自述，沒有照片核對）。驅動舵機 2026-12-19 由 A 線從右踝 14、左踝 24 改成 41（右）、40（左）、輪模式，T3 核對了方向（[台架測試](../../hardware/tracks/bench-test.md) T1～T3）。12-19 傍晚這個分頁在實機上架空試開過（A 線回報、整合線轉述）：0.03 m/s 起前進、後退、左轉、右轉使用者目視全對，電流 ≤ 85 mA，deadman 有觸發並正常停車，沒有警告、沒有急停，Pi throttled 全 0x0。**沒有落地**（T7 沒做），里程是架空時的輪速積分。11、21 鎖在履帶車上；Pi 和舵機還共用電源，只做架空。驗證層級：單元測試（模擬匯流排）、本機無頭瀏覽器（模擬匯流排）、實機架空（12-19）。寫速度失敗、關扭力也失敗（例如 USB 被拔掉）時，log 會寫「匯流排可能已斷……請立刻切斷舵機電源」，不會寫成已關扭力；這段只有單元測試。
+**2026-12-19 使用者決定**（整合線轉述，原話）：「我要鴨子移動都要參考055(IMU) ，包含控制台．此外，對話的動作也都要可用！脖子的動作跟表情也要正常．不要再切開！」
+「我要鴨子整體可以一起控制，不要再分只控頭 或是只控輪子！通通一起控制！」頭頸和對話誰優先：選「最後指令優先」；「加表情按鈕」「要有音效」。
+
+所以拆腿版**平常只有一條路：經 duckd**（`--tracks-via-duckd`，部署預設，見 [部署 README](../deploy/pi4/README.md)）。
+匯流排、BNO055、眼睛都在 duckd 手上；「操控」分頁（拆腿版的預設分頁）把操作轉給 duckd 的本機控制介面
+（[`tracks_duckd.py`](servo_console/tracks_duckd.py)；介面是 A 線、J 線 2026-12-19 對齊的，duckd 那一側是 A 線 A2），同時照常對話：
+
+| 頁面 | duckd |
+|---|---|
+| 履帶出力 | 頭沒接手時先 `engage` 再 `release`（頭維持目前位置、停放），然後 `drive-start`。A2 之後 IMU 讀不到、零偏還沒估過（開機後要靜止 1 s）、IMU 校正檔壞了，duckd 會拒絕並回原因 |
+| 搖桿／四個方向鍵（按住，每 0.15 s） | `drive-cmd {vx, vy:0, yaw, duration 0.5}`；A2 之後 yaw 是**車身真的轉速**（陀螺儀回饋），上限是 duckd 回報的 `yaw_max_body` 照速度檔位按比例縮。按住停在死區＝出力、速度 0 |
+| 放開／停 | `drive-cmd` 速度 0（照斜坡停下、扭力保持；停著 10 s duckd 自己關扭力） |
+| 轉到角度（±45°、±90°、180°、輸入框） | `drive-turn {deg, turn_id, duration 0.5}`，同一個 turn_id 每 0.15 s 重送當心跳；關分頁、切走、按停、動搖桿就停送，duckd 0.5 s 後停。結果：到了／取消／心跳斷／IMU 讀不到／安全停止／逾時 |
+| 頭頸四條滑桿（範圍用 duckd 回報的 `bounds_deg`） | 拖動時每 0.2 s 送 `look {targets_deg, hold_s 2}`；最後一個指令贏，放手 2 s 交還對話；Nous 的轉頭、動作可以蓋過 |
+| 表情按鈕（只列 duckd `expressions` 裡 `nous_allowed` 的；有音效的標喇叭） | `express {name, duration_s 5, sound: true}`。眼睛和聲音分兩行：`played` true＝有播（音檔交給喇叭，沒有麥克風回讀）、false＝沒播＋原因、null＝不知道。等回覆時不拿鎖，不卡搖桿與心跳 |
+| 履帶放鬆 | `drive-stop` |
+| 緊急停止／解除（頂端按鈕、Esc） | `estop`／`clear-estop`（履帶照斜坡停、頭也停） |
+| 狀態 | `status`（每 1 s：頭的 owner、對話狀態、自動接手、表情來源）、`drive-status`（每 0.25 s：航向、零偏、實際送出、內迴路飽和、前進讓路、轉向進度）、`imu-status`（每 0.5 s）、`expressions`（連上時與每 30 s） |
+
+每個功能能不能用由伺服器判斷（`tracks.features`），頁面 disabled 並寫原因。duckd 是舊版（還沒有 A2 的指令，回 `unknown cmd`；**A2 部署前 Pi 上就是這樣**）時：
+開車照舊可以，但寫明「這版 duckd 還沒有航向回饋：沒有參考 IMU」；轉到角度、頭頸滑桿、表情清單、IMU 讀值都不能用，各寫原因；手動表情寫「這版 duckd 手動表情不會出聲」。
+duckd 連不上：每個功能都寫「連不上 duckd」。
+
+**調校（維修）模式**（「進入調校（維修）模式」，向 duckd 借匯流排）只做維修：偏移、舵機設定、掃描、單顆測試。進入時 duckd 先把頭放下、車停下、讓出匯流排，對話暫停。
+這段時間**不能開車、不能從操控頁動頭**（回「先結束調校才能開車」）；履帶只讀（ID、模式、扭力、電壓、溫度，[`tracks.py`](servo_console/tracks.py)），進來時扭力開著就照規則關掉（照斜坡到 0 → 寫速度 0 → 關扭力 → 讀回），「履帶放鬆」、緊急停止照樣可以用。
+**控制台借匯流排開車的程式拿掉了**（之前 12-19 架空、落地跑過的那條開迴路）；架空、維修的開迴路只留台架 CLI（`python -m duck_tracks run／sweep／calibrate`，跑的時候 duckd 停掉）。
+沒加 `--tracks-via-duckd`（`CONSOLE_TRACKS_VIA_DUCKD=0`）的意思變成：沒有「操控」功能，只能在調校模式讀履帶狀態。
+
+**IMU**：duckd 持有 BNO055（A2 之後有 `imu-status`）時，控制台**不開 I2C**，「感測」分頁的 IMU 讀值標「由 duckd 提供」；duckd 開始持有時，控制台若已經開著 I2C 會關掉。
+duckd 連不上或是舊版（不碰 BNO055）時，控制台在調校模式照舊自己讀（但不能開車）。
+
+> **安全**：輪模式的舵機會照最後寫入的速度一直轉。Pi 斷電或 duckd 當掉而舵機電源還在時，**軟體停不了車**；手要放在能切斷舵機電源的實體開關上。
+> 安全判斷（航向回饋、斜坡、deadman、過熱、低電壓、堵轉、拔 USB）全部在 duckd 的同一份 `track_core`，見 [duckd README「履帶驅動」](../duckd/README.md#履帶驅動拆腿版---tracks2026-12-11)與 [ADR-0027](../../docs/adr/ADR-0027-tracks-heading-feedback.md)。
+
+驗證層級：
+- 經 duckd 操控：**單元測試**（假的 duckd：[`fake_duckd.py`](servo_console/fake_duckd.py)＋`tests/test_operate_duckd.py`、`tests/test_tracks_duckd.py`），以及**本機內建瀏覽器手動預覽**（假 duckd；轉到角度、拖滑桿、按表情、舊版 duckd 的原因顯示）。**沒有自動化的無頭瀏覽器測試，也沒有在實機上跑過**；要等 A2 部署後由 A 線驗收。
+- 假 duckd 是 **mock**：裡面跑真的 `track_core`，但航向來源是模擬陀螺儀（輪速 × 0.61＋固定零偏，常數，不是地面模型），頭照 30°/s 走，沒有眼睛、沒有聲音（`played` 一律 null、原因「mock」），頁面會標「假 duckd：mock」。
+- 調校模式只讀：單元測試（`tests/test_legless_tracks.py`）。速度單位與方向 12-19 架空 T3 用台架 CLI 量過（左 40 −1、右 41 +1）。
 
 | | 雙足（`biped`） | 拆腿版（`legless`） |
 |---|---|---|
-| 頁面 | `duck_console.html` | `duck_console_tracks.html`（沒給 `--html-legless` 就用 `--html`，履帶分頁照樣有，3D 照舊畫腿） |
-| 頭頸 30–33 | 照舊 | 照舊 |
-| 髖 yaw／roll 10、11、20、21 | 照舊 | 另成一組，標「被車鎖住、保持關扭力」：出力、改 kp、調偏移都被拒絕（出力的擋法是 A 線的） |
-| 髖 pitch、膝、踝 12–14、22–24 | 照舊 | 不顯示（A 線：不 ping、不算故障） |
-| 驅動舵機 40／41 | 沒有 | 「履帶」分頁：輪模式速度控制、回讀速度／負載／電流／溫度／電壓 |
+| 頁面 | `duck_console.html` | `duck_console_tracks.html`（沒給 `--html-legless` 就用 `--html`，3D 照舊畫腿） |
+| 頭頸 30–33 | 照舊 | 平常在「操控」分頁經 duckd 動；調校模式用左邊的關節滑桿 |
+| 髖 yaw／roll 10、11、20、21 | 照舊 | 另成一組，標「被車鎖住、保持關扭力」：出力、改 kp、調偏移都被拒絕 |
+| 髖 pitch、膝、踝 12–14、22–24 | 照舊 | 不顯示（不 ping、不算故障） |
+| 驅動舵機 40／41 | 沒有 | 「操控」分頁：經 duckd 開車；調校模式只讀 |
+| 足底開關 | 有 | 沒有（不開 GPIO） |
 | 內建姿勢（站姿、零位） | 有 | 沒有；自訂姿勢存在 `~/duck/console_poses_legless.json`，和雙足的分開 |
 | 偏移 | 14 顆 | 只列頭頸（同一個 `duck_config.json`） |
 | 3D | 整隻鴨子 | 拿掉 `left/right_roll_to_pitch` 以下，鎖在履帶底盤上（標「設計 v0／示意」），髖畫在 0 位 |
 
-### 邊開車邊對話：經 duckd 開車（`--tracks-via-duckd`，2026-12-19）
+### 在電腦上預覽「操控」頁（假 duckd，mock）
 
-借匯流排的開法（下一節）開車時 duckd 沒有匯流排，叫醒鴨子頭也不會抬、不會轉向說話的人。加 `--tracks-via-duckd`
-（拆腿版部署時 `deploy_console.sh` 預設會加、`deploy_duckd.sh` 預設加 `--tracks`，見 [部署 README](../deploy/pi4/README.md)）後，
-「履帶」分頁改由 [`tracks_duckd.py`](servo_console/tracks_duckd.py) 把按鍵轉成 duckd 本機控制介面的指令，**不用進入調校模式**：
-
-| 頁面 | duckd |
-|---|---|
-| 履帶出力 | 頭沒接手時先 `engage` 再 `release`（頭維持目前位置、扭力保持、停放；叫醒時照常抬頭對話），然後 `drive-start` |
-| 按住方向鍵（每 0.15 s） | `drive-cmd`，每筆只管 0.5 s（＝deadman）；速度先在控制台夾住 |
-| 放開／停 | `drive-cmd` 速度 0（照斜坡停下、扭力保持；停著 10 s duckd 自己關扭力） |
-| 履帶放鬆 | `drive-stop` |
-| 緊急停止／解除 | `estop`／`clear-estop`（頭也一起停） |
-
-安全判斷全部在 duckd（同一份 `track_core`）。duckd 這邊配合：履帶在出力時，對話結束的自動放開、停放閒置的放下頭都先等履帶停穩關扭力；
-低電壓、過熱、緊急停止照舊立刻停。duckd 連不上、是舊版、匯流排借給調校模式中：分頁照實寫原因，不能開。
-驗證層級：**單元測試**（假的 duckd，`tests/test_tracks_duckd.py`；duckd 側 `duckd/tests/test_tracks.py`）。**沒有在實機上跑過**。
-這是手動按住開車，沒有用 BNO055 修正方向或角度；要走到指定角度用台架工具的閉迴路腳本（duckd 端的 IMU 回饋是 J 線 ADR-0027 的工作）。
-
-### 履帶控制（全部在伺服器，`tracks.py`）
-
-> **安全**：輪模式的舵機會照最後寫入的速度一直轉。控制台程式被強制結束、Pi 斷電或當機，而舵機電源還在時，**軟體停不了車**：放開就停、緊急停止都救不到這種情況。
-> 所以 Pi 的 5 V 供電問題解決前**履帶不落地**，台架一律把車架空，手要放在能切斷舵機電源的實體開關上。
-> 詳見 [duckd README「履帶驅動」](../duckd/README.md#履帶驅動拆腿版---tracks2026-12-11)與 ADR-0026 §2.9（J 線 #196，合併後才有）。
->
-> **同一時間只有一個地方能讓車動**：控制台只有在借到匯流排（調校模式）時才能驅動履帶，這段時間 duckd 不持有匯流排、不驅動履帶；結束調校後還給 duckd，duckd 不會自己開動。
-
-和 duckd 的履帶驅動（`duckd/tracks.py`，A 線）用同一套：
-- 匯流排：控制台自己的 FeetechBus（pypot）上 A 線加的 `read_mode`、`read_drive_fast`、`write_speeds`，拿控制台的鎖，和頭頸的讀寫不交錯。不另外送封包。
-- 斜坡與安全：`duck_tracks.drive.DifferentialDrive`、`duck_tracks.safety.SafetyMonitor`。
-
-規則：
-- 速度：前進後退（m/s）＋原地轉（rad/s）。上限讓使用者在 0.03／0.06／0.09／0.11 m/s 裡選（最高檔低於 `duck_tracks` 的 3400 steps/s）；原地轉上限＝速度上限÷（輪距/2）。
-- 加速 0.5 m/s²、減速 1 m/s²、指令期限 0.5 s、安全門檻：都是 `duck_tracks` 的預設值（`DriveConfig()`、`safety.Limits()`），和 duckd 同一份，控制台不另寫數字；只有使用者選的速度上限會比預設低。每 0.05 s 讀一次位置、速度、電流，每 0.25 s 讀一次溫度、電壓、狀態、扭力（和 duckd 相同；2026-12-19 從 0.5 s 改快，匯流排多出的時間沒在實機量過）。
-- **放開就停**：頁面按住方向鍵時每 0.15 秒送一次 `drive`；伺服器 0.5 秒沒收到，就照減速斜坡停下（瀏覽器斷線、關分頁也一樣）。放開按鈕、視窗失焦時，頁面會送 `drive_stop`。
-- **緊急停止**（頂端按鈕、Esc，或頭頸過熱／低電壓自動觸發）：履帶照減速斜坡停下，停下後寫速度 0、關扭力；解除前不能再走。
-- 安全門檻（`duck_tracks.safety`）：驅動舵機 60 °C 警告、65 °C 停；電壓低於 6.6 V 停（溫度、電壓要每 0.25 s 一次的讀值最近 3 筆有 2 筆過門檻才停，最久 0.5 s；單筆只警告並把離群事件寫進 log，2026-12-19 起）；電流超過 1.5 A 持續 1 秒（堵轉）停；連續 3 次讀不到停。寫速度失敗就直接關扭力。
-- 出力：先檢查電壓溫度，再寫速度 0、開扭力，最後讀回確認。
-- 連線時只讀模式和扭力，**不改模式、不寫 EEPROM**；不是輪模式就不讓用，頭頸照常可用（輪模式用 `python -m duck_tracks setup` 設定）。萬一連線時驅動舵機開著扭力，先寫速度 0 再關掉。
-- 匯流排交接照 A 線的約定：duckd 借出前，履帶已經照斜坡停下、寫速度 0、關扭力；控制台「結束調校」前也一樣，先照斜坡停下、寫速度 0、關扭力、讀回，再還給 duckd。duckd 收回後不會自動開動。
-
-### 試用與部署
+先產生 3D 資料與頁面（第一次要跑 pipeline；之後改了頁面原始碼只要重跑 `build:console:tracks`）：
 
 ```bash
 cd nous_duck/assembly_viewer/pipeline && python -m viewer_pipeline && python -m viewer_pipeline.legless_cart
 ```
 
 ```bash
-cd nous_duck/assembly_viewer/web && npm run build:console:tracks
+cd nous_duck/assembly_viewer/web && npm ci && npm run build:console && npm run build:console:tracks
 ```
 
+再起控制台與假的 duckd（`--fake-duckd` 只能配 `--mock`，會自動加 `--tracks-via-duckd`、機體設定 legless，在暫存資料夾開一個 UNIX socket）：
+
 ```bash
-cd nous_duck/robot/servo_console && python3 -m servo_console --mock --body-profile legless --bind 127.0.0.1 --port 8765 --html ../../assembly_viewer/dist/duck_console.html --html-legless ../../assembly_viewer/dist/duck_console_tracks.html --joints ../../assembly_viewer/dist/console_joints.json --config /tmp/duck_config.json --no-duckd-handoff
+cd nous_duck/robot/servo_console && python3 -m servo_console --mock --fake-duckd --bind 127.0.0.1 --port 8765 --html ../../assembly_viewer/dist/duck_console.html --html-legless ../../assembly_viewer/dist/duck_console_tracks.html --joints ../../assembly_viewer/dist/console_joints.json --config /tmp/duck_config.json --poses /tmp/duck_poses.json
 ```
+
+開 `http://127.0.0.1:8765/`，預設分頁是「操控」。加 `--fake-duckd-old` 看 A2 之前的 duckd（Pi 上現在的狀態）時頁面怎麼寫不能用的原因。
+假 duckd 的表情清單從 `robot/eyes/duck_eyes` 產生（要能 import numpy）；匯入不了時表情區照實寫原因，其他功能照常。
+需要 Python 3.10 以上；`duck_tracks` 從 repo 的 `robot/tracks/` 自動找到，不用另外安裝。
 
 部署：`deploy_console.sh` 兩個頁面都裝，`duck_tracks` 也一起複製到 `~/duck/console/`。用哪一版看 Pi 上的 `~/duck/body_profile.json`，改了之後重啟 duckd 和 duck-console 就換，不用重新部署。
 
@@ -214,10 +221,9 @@ cd nous_duck/robot/servo_console && python3 -m servo_console --mock --body-profi
 
 ### 還沒確定
 
-- 控制台和 duckd 各有一個 `TrackDrive`（斜坡、門檻用同一套 duck_tracks）。A 線會在 #193 與這個 PR 合併後，把 duckd 的那份搬到 `servo_console/tracks.py` 共用，控制台改用它。
-
-- 左右履帶的 ID 與安裝正負號讀這台車的校正檔 `~/duck/tracks_calibration.json`（和台架 CLI、duckd 同一份；`--tracks-calibration` 可指到別的檔）。沒有或讀不懂：履帶分頁顯示「方向未校正」，不出力、不開車。這台車的值（左 40 −1、右 41 +1）和速度單位是 2026-12-19 架空 T3 用台架 CLI 量的，見 [robot/tracks](../tracks/README.md#這台車的校正檔左右-id安裝正負號)。
-- pypot 的輪模式方法（A 線）沒有在實機上跑過。
+- 左右履帶的 ID 與安裝正負號讀這台車的校正檔 `~/duck/tracks_calibration.json`（和台架 CLI、duckd 同一份；`--tracks-calibration` 可指到別的檔）。沒有或讀不懂：顯示「方向未校正」，不出力、不開車。這台車的值（左 40 −1、右 41 +1）和速度單位是 2026-12-19 架空 T3 用台架 CLI 量的，見 [robot/tracks](../tracks/README.md#這台車的校正檔左右-id安裝正負號)。
+- 「手動鎖定」（手動動頭時不讓對話蓋過）：使用者沒有選，這一批不做，頁面也沒有放開關。
+- 經 duckd 操控整體（開車有 IMU 回饋、頁面能動頭頸、對話中頭照常動、表情正常、四者同時用）：等 A2 部署後由 A 線在實機驗收。眼睛螢幕在頭動時異常（A 線診斷中，見共用筆記）會影響「表情正常」這一項。
 
 ## 鴨子設定頁的腿部上下限（2026-12-01）
 

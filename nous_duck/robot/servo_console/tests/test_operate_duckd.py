@@ -1,0 +1,268 @@
+"""「操控」頁經 duckd 一起控制整隻鴨子（tracks_duckd.py＋server）：用**假的 duckd**（fake_duckd.py，mock）測。
+
+假 duckd 裡跑真的 track_core（航向回饋、轉到角度、零偏），航向來源是模擬陀螺儀（輪速 × 0.61＋零偏），
+頭照 30°/s 走到目標。**不代表實機**；介面照共用筆記（j-heading-console-plan §5、§9～16）與 A 線提案 §1、§8。
+
+重點：
+- 開車有 IMU 航向回饋：搖桿的 yaw 夾到 yaw_max_body；轉到角度要心跳、到了回 reached。
+- 頭頸 look 每次 hold_s 2；表情 express 帶 sound:true，回報照實轉給頁面（played null＝不知道）。
+- 表情請求等回覆時不拿鎖（不卡搖桿與轉向心跳）。
+- 舊版 duckd（A2 之前）：每個功能照實寫不能用的原因。
+- 調校（維修）模式：不能開車、不能從操控頁動頭。
+- IMU 由 duckd 提供時控制台不開 I2C。
+"""
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from servo_console.body_profile import filter_joints, make_profile  # noqa: E402
+from servo_console.bus import MockBus  # noqa: E402
+from servo_console.controller import CommandError, Controller  # noqa: E402
+from servo_console.fake_duckd import MOCK_CAL, PRE_A2_CMDS, FakeDuckd  # noqa: E402
+from servo_console.joints import load_joints  # noqa: E402
+from servo_console.server import ConsoleApp  # noqa: E402
+from servo_console.system import Sensors, SoundPlayer  # noqa: E402
+from servo_console.tracks import TrackDrive  # noqa: E402
+from servo_console.tracks_duckd import COMMAND_S, LOOK_HOLD_S, DuckdTrackDrive  # noqa: E402
+from test_controller import config_file, joints_file  # noqa: E402,F401
+
+#: 表情清單 fixture（形狀同 duckd 的 `expressions`；名稱是測試資料）
+EXPRS = [{"id": "neutral", "name_zh": "平常", "sound": None, "nous_allowed": True},
+         {"id": "happy", "name_zh": "開心", "sound": "chirp_happy", "nous_allowed": True},
+         {"id": "low_battery", "name_zh": "沒電", "sound": None, "nous_allowed": False}]
+
+
+class Clock:
+    def __init__(self):
+        self.t = 100.0
+
+    def __call__(self):
+        return self.t
+
+
+class Rig:
+    def __init__(self, joints_file, config_file, tmp_path, cmds=None):  # noqa: F811
+        self.clock = Clock()
+        self.fake = FakeDuckd(expressions=EXPRS, clock=self.clock, **({"cmds": cmds} if cmds else {}))
+        self.sent: list[dict] = []
+        prof = make_profile("legless", "測試")
+        joints = filter_joints(load_joints(joints_file), prof)
+        self.bus = MockBus([j.servo_id for j in joints] + [40, 41])
+        self.bus._wheel_init()
+        self.bus.mode.update({40: 1, 41: 1})
+        c = Controller(joints, lambda: self.bus, config_file, tmp_path / "poses.json", clock=self.clock, mock=True,
+                       torque_locked=prof.torque_locked, builtin_poses={})
+        self.t = DuckdTrackDrive(c, MOCK_CAL, "/fake/duckd.sock", request=self.request, clock=self.clock,
+                                 local=TrackDrive(c, MOCK_CAL, clock=self.clock, sleep=lambda dt: None))
+        self.sensors = Sensors(mock=True, feet=False)
+        self.app = ConsoleApp(c, self.sensors, SoundPlayer(None, mock=True), None, b"<!doctype html>",
+                              profile=prof, tracks=self.t)
+        self.on_request = None
+
+    def request(self, path, req, timeout):
+        self.sent.append(dict(req))
+        if self.on_request:
+            self.on_request(req)
+        return self.fake.handle(req)
+
+    def run(self, seconds, dt=0.05, every=None):
+        """模擬時間前進：假 duckd 的迴圈＋控制台的 tick。`every(i)` 每一步呼叫（送心跳用）。"""
+        for i in range(int(round(seconds / dt))):
+            self.clock.t += dt
+            self.fake.step(self.clock.t)
+            if every:
+                every(i)
+            self.t.tick()
+
+    def last(self, cmd):
+        return [r for r in self.sent if r["cmd"] == cmd][-1]
+
+
+@pytest.fixture
+def rig(joints_file, config_file, tmp_path):  # noqa: F811
+    r = Rig(joints_file, config_file, tmp_path)
+    r.run(1.5)  # 靜止 > 1 s：零點偏差估好了
+    return r
+
+
+def test_state_shows_whole_duck(rig):
+    s = rig.app.state()
+    tr = s["tracks"]
+    f = tr["features"]
+    assert f["drive"]["ok"] and f["heading"]["ok"] and f["head"]["ok"] and f["expressions"]["ok"] and f["imu"]["ok"]
+    assert not f["turn"]["ok"] and "履帶出力" in f["turn"]["reason"]  # 還沒出力
+    assert tr["heading"]["bias_ready"] and tr["yaw_max_body"] > 0
+    assert tr["head"]["owner"] in ("parked", "conversation") and set(tr["head"]["bounds_deg"]) >= {"head_yaw"}
+    assert [e["id"] for e in tr["expressions"]] == ["neutral", "happy"]  # 只列 Nous 也能叫的
+    assert tr["eyes"]["expression_source"] == "presence" and tr["mock_duckd"]
+    assert s["imu"]["via"] == "duckd" and "feet" not in s
+
+
+def test_joystick_yaw_is_body_rate_capped_by_duckd(rig):
+    rig.app.command("drive_torque", {"on": True})
+    assert rig.fake.state == "ready"
+    rig.run(0.3)
+    body = rig.app.state()["tracks"]["yaw_max_body"]
+    out = rig.app.command("drive", {"vx": 0.0, "yaw": 5.0})
+    sent = rig.last("drive-cmd")
+    assert sent["yaw"] == pytest.approx(body * 0.06 / 0.11, abs=1e-3)  # 預設檔位 0.06：按比例縮
+    assert sent["duration"] == COMMAND_S and out["notes"]
+    assert rig.app.state()["tracks"]["limits"]["yaw_max_rad_s"] == pytest.approx(body * 0.06 / 0.11, abs=1e-3)
+    rig.app.command("drive_speed", {"mps": 0.11})
+    rig.app.command("drive", {"vx": 0.0, "yaw": 5.0})
+    cap = rig.last("drive-cmd")["yaw"]
+    assert cap == pytest.approx(body, abs=1e-3)  # 最高檔＝duckd 的 yaw_max_body
+    rig.run(1.0, every=lambda i: i % 3 == 0 and rig.app.command("drive", {"vx": 0.0, "yaw": cap}))
+    assert rig.fake.gyro.true_yaw > 0.2  # 真的有轉（模擬）
+
+
+def test_turn_to_angle_with_heartbeat_reaches(rig):
+    rig.app.command("drive_torque", {"on": True})
+    rig.run(0.3)
+    rig.app.command("drive_turn", {"deg": 90, "turn_id": "t1"})
+    rig.run(12.0, every=lambda i: i % 3 == 0 and (rig.app.state()["tracks"]["turn"] or {}).get("active")
+            and rig.app.command("drive_turn", {"deg": 90, "turn_id": "t1"}))
+    turn = rig.app.state()["tracks"]["turn"]
+    assert turn["result"] == "reached" and abs(turn["turned_deg"] - 90) < 3
+    assert abs(rig.fake.gyro.true_yaw * 57.2958 - 90) < 5  # 模擬的真實轉角
+
+
+def test_turn_stops_when_heartbeat_stops(rig):
+    rig.app.command("drive_torque", {"on": True})
+    rig.run(0.3)
+    rig.app.command("drive_turn", {"deg": 180, "turn_id": "t2"})
+    rig.run(1.5)
+    assert rig.app.state()["tracks"]["turn"]["result"] == "heartbeat_lost"
+
+
+def test_turn_refused_before_torque_and_bad_args(rig):
+    with pytest.raises(CommandError, match="履帶是 off"):
+        rig.app.command("drive_turn", {"deg": 90, "turn_id": "x"})
+    with pytest.raises(CommandError, match="720"):
+        rig.app.command("drive_turn", {"deg": 800, "turn_id": "x"})
+    with pytest.raises(CommandError, match="turn_id"):
+        rig.app.command("drive_turn", {"deg": 90, "turn_id": ""})
+
+
+def test_look_last_command_wins_and_returns_to_conversation(rig):
+    rig.app.command("look", {"targets_deg": {"head_yaw": 30, "neck_pitch": 100}})
+    sent = rig.last("look")
+    assert sent["hold_s"] == LOOK_HOLD_S == 2.0 and sent["targets_deg"]["head_yaw"] == 30.0
+    rig.run(0.2)
+    head = rig.app.state()["tracks"]["head"]
+    assert head["owner"] == "local" and head["goal_deg"]["neck_pitch"] == 63.0  # duckd 夾範圍
+    assert rig.app.state()["tracks"]["last_look"]["clamped"]
+    rig.run(5.0)  # 放手：走到目標＋2 s 後交還對話
+    head = rig.app.state()["tracks"]["head"]
+    assert head["owner"] == "conversation" and head["actual_deg"]["head_yaw"] == pytest.approx(30.0)
+
+
+def test_look_rejects_unknown_joint(rig):
+    with pytest.raises(CommandError, match="只能動"):
+        rig.app.command("look", {"targets_deg": {"left_antenna": 10}})
+
+
+def test_express_with_sound_reports_three_ways(rig):
+    out = rig.app.command("express", {"name": "happy"})["express"]
+    sent = rig.last("express")
+    assert sent == {"cmd": "express", "name": "happy", "duration_s": 5.0, "sound": True}
+    assert out["eyes"]["ok"] and out["sound"]["played"] is None and out["sound"]["reason"] == "mock"
+    rig.run(0.2)
+    eyes = rig.app.state()["tracks"]["eyes"]
+    assert eyes["expression"] == "happy" and eyes["expression_source"] == "local"
+    with pytest.raises(CommandError, match="不能手動按"):
+        rig.app.command("express", {"name": "low_battery"})  # 反映真實狀態的本機專用表情
+
+
+def test_express_waits_without_holding_the_lock(rig):
+    """duckd 最多等 duck-voice 0.3 s：等的時候搖桿、轉向心跳、讀狀態不能被卡住。"""
+    got = {}
+
+    def try_lock():
+        got["lock"] = rig.t.lock.acquire(timeout=0.2)
+        if got["lock"]:
+            rig.t.lock.release()
+
+    def probe(req):
+        if req["cmd"] == "express":
+            th = threading.Thread(target=try_lock)
+            th.start()
+            th.join()
+    rig.on_request = probe
+    rig.app.command("express", {"name": "neutral"})
+    assert got["lock"] is True
+
+
+def test_estop_stops_tracks_and_head(rig):
+    rig.app.command("drive_torque", {"on": True})
+    rig.app.command("estop", {})
+    rig.run(1.0)
+    tr = rig.app.state()["tracks"]
+    assert rig.fake.estop_reason and tr["head"]["owner"] == "estop"
+    assert not tr["features"]["head"]["ok"] and rig.fake.state in ("stopping", "off")
+    with pytest.raises(CommandError, match="緊急停止"):
+        rig.app.command("drive_turn", {"deg": 30, "turn_id": "e"})
+
+
+def test_imu_lost_refuses_drive_start_with_reason(rig):
+    rig.fake.gyro.dead = True
+    rig.run(0.5)
+    with pytest.raises(CommandError, match="IMU"):
+        rig.app.command("drive_torque", {"on": True})
+    f = rig.app.state()["tracks"]["features"]
+    assert not f["heading"]["ok"] and "IMU" in f["heading"]["reason"]
+
+
+def test_service_mode_cannot_drive_or_move_head(rig):
+    rig.app.command("connect", {})
+    assert rig.t.service and not rig.sensors.is_open()  # duckd 持有 IMU：控制台不開 I2C
+    f = rig.app.state()["tracks"]["features"]
+    assert "先結束調校" in f["drive"]["reason"] and "關節滑桿" in f["head"]["reason"]
+    for action, body in (("drive", {"vx": 0.03, "yaw": 0.0}), ("drive_torque", {"on": True}),
+                         ("drive_turn", {"deg": 10, "turn_id": "s"})):
+        with pytest.raises(CommandError, match="先結束調校"):
+            rig.app.command(action, body)
+    with pytest.raises(CommandError, match="關節滑桿"):
+        rig.app.command("look", {"targets_deg": {"head_yaw": 0}})
+    rig.app.command("release", {})
+    rig.run(0.3)
+    assert not rig.t.service and rig.app.state()["tracks"]["features"]["drive"]["ok"]
+
+
+def test_old_duckd_says_what_is_missing(joints_file, config_file, tmp_path):  # noqa: F811
+    r = Rig(joints_file, config_file, tmp_path, cmds=PRE_A2_CMDS)
+    r.run(1.5)
+    f = r.app.state()["tracks"]["features"]
+    assert f["drive"]["ok"]  # 舊版也能開，但沒有航向回饋，照實寫
+    assert not f["heading"]["ok"] and "舊版" in f["heading"]["reason"] and "IMU" in f["heading"]["reason"]
+    assert not f["turn"]["ok"] and not f["head"]["ok"] and "head" in f["head"]["reason"]
+    assert not f["expressions"]["ok"] and "沒有表情清單" in f["expressions"]["reason"]
+    assert not f["imu"]["ok"] and "imu-status" in f["imu"]["reason"]
+    assert not r.t.imu_owned()  # 舊版 duckd 不碰 BNO055：控制台可以自己讀
+    out = r.app.command("express", {"name": "happy"})["express"]
+    assert out["sound"] == {"requested": True, "played": False, "reason": "duckd_no_sound"}
+    r.app.command("drive_torque", {"on": True})
+    with pytest.raises(CommandError, match="舊版"):
+        r.app.command("drive_turn", {"deg": 90, "turn_id": "o"})
+    r.app.command("connect", {})
+    assert r.sensors.is_open()
+    r.app.release()
+
+
+def test_duckd_down_every_feature_says_so(rig):
+    rig.on_request = lambda req: None
+    real = rig.fake.handle
+    rig.fake.handle = lambda req: None
+    rig.run(1.5)
+    f = rig.app.state()["tracks"]["features"]
+    assert all(not v["ok"] and "連不上 duckd" in v["reason"] for v in f.values())
+    with pytest.raises(CommandError, match="連不上 duckd"):
+        rig.app.command("express", {"name": "happy"})
+    rig.fake.handle = real
+    rig.run(1.5)  # duckd 回來：重新拿表情清單
+    assert rig.app.state()["tracks"]["features"]["expressions"]["ok"]

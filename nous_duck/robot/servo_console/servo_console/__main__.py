@@ -8,7 +8,15 @@
         --joints ../../assembly_viewer/dist/console_joints.json
 
 拆腿版（機體設定 legless，`~/duck/body_profile.json` 或 `--body-profile legless`）：頁面改用 `--html-legless`
-（duck_console_tracks.html，3D 有履帶底盤），多一個「履帶」分頁控制驅動舵機 40／41（tracks.py）。
+（duck_console_tracks.html，3D 有履帶底盤），預設分頁是「操控」：經 duckd 一起控制履帶、頭頸、表情（`--tracks-via-duckd`，
+部署預設）。調校模式只做維修。
+
+在電腦上預覽「操控」頁（**假的 duckd，mock**：沒有鴨子、沒有眼睛、沒有聲音，fake_duckd.py）：
+    python -m servo_console --mock --fake-duckd --body-profile legless \
+        --html ../../assembly_viewer/dist/duck_console.html \
+        --html-legless ../../assembly_viewer/dist/duck_console_tracks.html \
+        --joints ../../assembly_viewer/dist/console_joints.json
+加 `--fake-duckd-old` 模擬 A2 之前的 duckd（沒有航向回饋、表情清單、imu-status、頭部狀態），看頁面怎麼說明不能用的原因。
 """
 from __future__ import annotations
 
@@ -79,9 +87,18 @@ def main() -> None:
                    help="拆腿版：履帶校正檔（左右 ID、安裝正負號；台架 CLI、duckd 共用）。預設 ~/duck/tracks_calibration.json；"
                         "沒有就是方向未校正，履帶不出力")
     p.add_argument("--tracks-via-duckd", action="store_true",
-                   help="拆腿版：履帶分頁經 duckd 開車（duckd 要加 --tracks），不借匯流排；開車時 duckd 照常處理對話（頭會動）。"
-                        "沒加就是原本的做法：進入調校模式、向 duckd 借匯流排才能開車")
+                   help="拆腿版：「操控」頁經 duckd 一起控制履帶（要有 IMU 航向回饋）、頭頸、表情（duckd 要加 --tracks），"
+                        "不借匯流排；同時照常對話。部署預設會加。沒加：沒有「操控」功能，只能在調校模式讀履帶狀態（不開車）")
+    p.add_argument("--fake-duckd", action="store_true",
+                   help="只配 --mock：在電腦上起一個**假的 duckd**（mock，fake_duckd.py）給「操控」頁預覽；"
+                        "自動加 --tracks-via-duckd、機體設定 legless")
+    p.add_argument("--fake-duckd-old", action="store_true", help="配 --fake-duckd：假 duckd 只有 A2 之前的指令")
     args = p.parse_args()
+    fake = None
+    if args.fake_duckd or args.fake_duckd_old:
+        if not args.mock:
+            p.error("--fake-duckd 只能和 --mock 一起用（假的 duckd 不能配真的匯流排）")
+        fake = start_fake_duckd(args)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     profile = load_body_profile(args.body_profile_file, args.body_profile)  # 壞掉就丟例外、不啟動（不猜）
@@ -96,7 +113,10 @@ def main() -> None:
     if profile.legless:
         from .track_core import load_tracks_calibration  # noqa: PLC0415  雙足不載入 duck_tracks
 
-        calibration = load_tracks_calibration(args.tracks_calibration)
+        if fake is not None and args.tracks_calibration is None:
+            calibration = fake.calibration  # mock 的校正（假 duckd 用同一份）
+        else:
+            calibration = load_tracks_calibration(args.tracks_calibration)
         if calibration.reason:
             logging.warning("履帶：%s（履帶分頁不出力、不開車）", calibration.reason)
         else:
@@ -131,19 +151,24 @@ def main() -> None:
         if args.tracks_via_duckd:
             from .tracks_duckd import DuckdTrackDrive  # noqa: PLC0415
 
-            tracks = DuckdTrackDrive(controller, calibration, args.duckd_socket or DEFAULT_SOCKET)
-            logging.info("履帶：經 duckd 開車（%s），不借匯流排", args.duckd_socket or DEFAULT_SOCKET)
+            from .tracks import TrackDrive  # noqa: PLC0415
+
+            # 調校（維修）模式裡用 local 只讀履帶狀態
+            tracks = DuckdTrackDrive(controller, calibration, args.duckd_socket or DEFAULT_SOCKET,
+                                     local=TrackDrive(controller, calibration))
+            logging.info("操控：經 duckd（%s），不借匯流排", args.duckd_socket or DEFAULT_SOCKET)
         else:
             from .tracks import TrackDrive  # noqa: PLC0415  雙足不載入 duck_tracks
 
             tracks = TrackDrive(controller, calibration)
+            logging.warning("拆腿版沒有加 --tracks-via-duckd：沒有「操控」功能，履帶只在調校模式讀狀態、不開車")
         if args.html_legless is not None:
             html = args.html_legless
         else:
             logging.warning("拆腿版沒有給 --html-legless：頁面用 %s（3D 照舊畫腿）", args.html)
     app = ConsoleApp(
         controller,
-        Sensors(mock=args.mock),
+        Sensors(mock=args.mock, feet=not profile.legless),
         SoundPlayer(args.assets, mock=args.mock),
         load_token(args.token_file) if args.require_token else None,
         read_html(html),
@@ -162,6 +187,8 @@ def main() -> None:
     def shutdown(*_):
         app.stop()
         httpd.shutdown()
+        if fake is not None:
+            fake.close()
 
     signal.signal(signal.SIGTERM, lambda *_: __import__("threading").Thread(target=shutdown).start())
     try:
@@ -172,6 +199,26 @@ def main() -> None:
         app.stop()
         # 結束時不改扭力狀態（避免懸空時摔下來），只釋放硬體，再還給 duckd
         app.release()
+
+
+def start_fake_duckd(args):
+    """--fake-duckd：在暫存資料夾起一個假的 duckd（mock）UNIX socket，並把控制台接上去。"""
+    import tempfile  # noqa: PLC0415
+
+    from .fake_duckd import ALL_CMDS, PRE_A2_CMDS, FakeDuckd  # noqa: PLC0415
+
+    fake = FakeDuckd(cmds=PRE_A2_CMDS if args.fake_duckd_old else ALL_CMDS)
+    sock = Path(tempfile.mkdtemp(prefix="fdk")) / "d.sock"  # macOS 的 UNIX socket 路徑最長 104 字
+    fake.serve_unix(sock)
+    fake.start()
+    args.duckd_socket = sock
+    args.tracks_via_duckd = True
+    args.body_profile = args.body_profile or "legless"
+    logging.warning("假的 duckd（mock，%s）：%s。沒有鴨子、沒有眼睛、沒有聲音；航向是模擬的",
+                    "A2 之前的指令" if args.fake_duckd_old else "A2 的指令", sock)
+    if fake.expr_error:
+        logging.warning("假 duckd：%s", fake.expr_error)
+    return fake
 
 
 def apply_duck_settings(joints, settings_dir: Path):

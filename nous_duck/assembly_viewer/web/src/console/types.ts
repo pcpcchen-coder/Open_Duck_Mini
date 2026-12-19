@@ -120,6 +120,9 @@ export interface ImuState {
   gyro?: (number | null)[];
   calibration?: number[];
   temperature_c?: number | null;
+  /** "duckd"：由 duckd 提供（duckd 持有 BNO055，控制台不開 I2C） */
+  via?: "duckd";
+  age_s?: number | null;
 }
 
 export interface FeetState {
@@ -161,7 +164,8 @@ export interface ConsoleState {
   limits: { temp_warn_c: number; temp_stop_c: number; volt_warn_v: number; volt_stop_v: number; heartbeat_s: number };
   events: LogEvent[];
   imu: ImuState;
-  feet: FeetState;
+  /** 拆腿版沒有足底開關：沒有這個欄位 */
+  feet?: FeetState;
   pi: PiState;
   power: PowerSummary;
   sounds: string[];
@@ -192,9 +196,101 @@ export interface WheelState {
   status: string[];
 }
 
+export interface Feature {
+  ok: boolean;
+  /** 不能用的原因（給人看）；能用是 null */
+  reason: string | null;
+}
+
+/** 「操控」頁每個功能能不能用（伺服器依 duckd 的版本、連線、調校模式判斷） */
+export interface Features {
+  drive: Feature;
+  turn: Feature;
+  heading: Feature;
+  head: Feature;
+  expressions: Feature;
+  imu: Feature;
+}
+
+/** duckd drive-status 的航向欄位（ADR-0027 §2.5，A2 之後才有） */
+export interface HeadingState {
+  ok: boolean;
+  required: boolean;
+  reason: string | null;
+  reason_text: string | null;
+  age_s: number | null;
+  yaw_deg: number | null;
+  rate_avg: number | null;
+  bias_ready: boolean;
+  bias: number | null;
+  bias_updates: number;
+  scale: number | null;
+  scale_source: string;
+  calibration: string | null;
+  source: string | null;
+  errors: number | null;
+}
+
+export interface TurnState {
+  active: boolean;
+  turn_id: string;
+  target_deg: number;
+  turned_deg: number;
+  remaining_deg: number;
+  result: string | null;
+  detail: string;
+  timeout_s: number;
+  max_rate: number;
+}
+
+export type HeadJoint = "neck_pitch" | "head_pitch" | "head_yaw" | "head_roll";
+
+/** duckd status.head（A2 之後才有） */
+export interface HeadState {
+  actual_deg: Partial<Record<HeadJoint, number>>;
+  goal_deg: Partial<Record<HeadJoint, number>>;
+  owner: string;
+  hold_until_s: number | null;
+  bounds_deg: Partial<Record<HeadJoint, [number, number]>>;
+  max_speed_deg_s: number;
+}
+
+export interface ExpressionItem {
+  id: string;
+  name_zh: string;
+  sound: string | null;
+  nous_allowed: boolean;
+}
+
+export interface ExpressResult {
+  name: string;
+  t: number;
+  eyes: { ok: boolean; seconds: number | null; panel: string | null };
+  /** played：true＝有播、false＝沒播（reason）、null＝不知道 */
+  sound: { requested: boolean; cue_sent?: boolean; played: boolean | null; reason: string | null };
+}
+
 export interface TracksState {
-  /** "duckd"：經 duckd 開車（--tracks-via-duckd），不用進入調校模式，開車時照常對話；沒有就是控制台借匯流排 */
-  via?: "duckd";
+  /** "duckd"：經 duckd 操控（--tracks-via-duckd）；"service"：沒有經 duckd，只在調校模式讀履帶狀態 */
+  via?: "duckd" | "service";
+  read_only?: boolean;
+  /** 經 duckd 時：控制台借著匯流排（調校／維修模式） */
+  service?: boolean;
+  features?: Features;
+  heading?: HeadingState | null;
+  applied?: { vx: number; yaw: number } | null;
+  turn?: TurnState | null;
+  yaw_max_body?: number | null;
+  rate_saturated?: boolean | null;
+  vx_yielded?: boolean | null;
+  vx_requested?: number | null;
+  head?: HeadState | null;
+  presence?: string | null;
+  eyes?: { expression: string | null; expression_source?: string | null; expression_until_s?: number | null; panel?: string | null; fps_actual?: number | null } | null;
+  expressions?: ExpressionItem[];
+  last_express?: ExpressResult | null;
+  last_look?: { goal_deg: Record<string, number>; clamped: boolean; reach_s: number; hold_s: number } | null;
+  mock_duckd?: boolean;
   /** 經 duckd 時：duckd 的履帶與頭部狀態 */
   duckd?: { state: string | null; engaged: boolean | null; parked: boolean | null; auto_engage: string | null; bus_lent: boolean };
   available: boolean;
