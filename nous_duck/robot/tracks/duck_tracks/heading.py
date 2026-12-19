@@ -64,8 +64,20 @@ MEASURED_YAW_EFF = 0.63
 def achievable_yaw_rate(max_track_speed: float, track_width_m: float, eff: float = MEASURED_YAW_EFF) -> float:
     """做得到的最大車身轉速（rad/s）＝有效比例 × 運動學上限（兩邊反向、各跑到速度上限）。
 
-    3400 steps/s（0.1195 m/s）、B 0.2344 m：0.63 × 1.02 ≈ 0.64 rad/s；上限改成 0.09 m/s 時約 0.48。"""
+    3400 steps/s（0.1195 m/s）、B 0.2344 m：0.63 × 1.02 ≈ 0.64 rad/s；上限改成 0.09 m/s 時約 0.48。
+    邊走邊轉時這個上限**不變**：轉速優先、vx 讓路（`yaw_priority_vx`）。0.63 是原地轉量的，弧線沒量
+    （一般比原地轉高），用它算上限偏保守。"""
     return eff * 2.0 * max_track_speed / track_width_m
+
+
+def yaw_priority_vx(vx: float, kin_yaw: float, max_track_speed: float, track_width_m: float) -> float:
+    """轉速優先、vx 讓路：把 vx 縮到「加上轉向後兩邊都不超速」的大小（ADR-0027 §2.4 C）。
+
+    兩邊履帶速度＝vx ∓ kin_yaw × B/2，要 |vx| + |kin_yaw| × B/2 ≤ 上限。
+    縮過之後 `drive.limit_pair` 就不會再把兩邊等比例縮小，轉速指令照實送出，內迴路的飽和判斷才準；
+    縮過的 vx 照實回報（紀錄檔 `body_vx_cmd`、之後的 applied_cmd）。"""
+    room = max(0.0, max_track_speed - abs(kin_yaw) * track_width_m / 2.0)
+    return math.copysign(min(abs(vx), room), vx) if vx else 0.0
 
 
 @dataclass(frozen=True)
@@ -324,6 +336,9 @@ class YawRateTracker:
       （防止積分累積過頭；指令一降下來就不會過衝）。
     - 指令是 0：輸出 0、清掉積分（停就是停，不用內迴路去修殘餘的轉速）。
     - 這一拍沒有陀螺儀讀值：維持積分、不更新（讀不到多久要停車由看門狗決定）。
+    - `limited`：上一拍實際送出的速度被夾住或還在加速斜坡上（呼叫端從 `DriveOutput` 判斷）。
+      這時實際轉速追不上不是比例不夠，往同一邊推的誤差**不積分**。
+    - `measured` 要用「這個控制週期的平均轉速」（Δ航向 ÷ Δt），不要用最後一筆瞬時值（ADR-0027 §2.4 E）。
     """
 
     def __init__(self, max_body_rate: float, max_kin_rate: float, kp: float = RATE_KP, ki: float = RATE_KI):
@@ -339,7 +354,7 @@ class YawRateTracker:
         self.integral = 0.0
         self._last_t = None
 
-    def update(self, desired: float, measured: float | None, now: float) -> RateOutput:
+    def update(self, desired: float, measured: float | None, now: float, limited: bool = False) -> RateOutput:
         applied = max(-self.max_body, min(self.max_body, desired))
         clipped = applied != desired
         if applied == 0.0:
@@ -352,7 +367,7 @@ class YawRateTracker:
         else:
             e = applied - measured
             u = applied + self.kp * e + self.integral
-            pushing_out = abs(u) >= self.max_kin and (e > 0) == (u > 0)
+            pushing_out = (abs(u) >= self.max_kin or limited) and (e > 0) == (u > 0)
             if not pushing_out:
                 self.integral += self.ki * e * dt
                 self.integral = max(-self.max_kin, min(self.max_kin, self.integral))
