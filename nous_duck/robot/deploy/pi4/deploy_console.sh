@@ -21,9 +21,10 @@
 #   要在 duckd 停掉時用控制台：在 Pi 上手動加 --no-duckd-handoff 啟動（不是服務的預設）。
 # - 部署順序：deploy_settings.sh --start → deploy_duckd.sh（含 lend_bus）並啟動 duckd → 這支。
 #
-# 2026-12-19 拆腿版「邊開車邊對話」：CONSOLE_TRACKS_VIA_DUCKD=1 bash deploy_console.sh
-#   履帶分頁改成經 duckd 開車（--tracks-via-duckd），不用進入調校模式、不借匯流排，開車時 duckd 照常處理對話。
-#   duckd 要用 DUCKD_EXTRA_ARGS=--tracks bash deploy_duckd.sh 部署（拆腿版機體設定）。沒設就是原本借匯流排的開法。
+# 2026-12-19 拆腿版「邊開車邊對話」：Pi 上 ~/duck/body_profile.json 是 legless 時**預設**加 --tracks-via-duckd，
+#   履帶分頁經 duckd 開車，不用進入調校模式、不借匯流排，開車時 duckd 照常處理對話（deploy_duckd.sh 同樣預設加 --tracks）。
+#   覆寫：CONSOLE_TRACKS_VIA_DUCKD=0（借匯流排的開法）／=1。雙足不變。並檢查 ~/duck/imu_calibration.json（只提醒、不寫）。
+#   注意：J1 與 duckd 持有 BNO055 那批合併前**沒有航向回饋**；使用者 12-19 的決定是移動一律參考 BNO055，那之前不建議用它開車。
 #
 # 2026-12-11 拆腿版（機體設定 legless，履帶）：兩個頁面都建置、都複製，duck_tracks 也複製到 servo_console 旁邊。
 # 控制台啟動時讀 ~/duck/body_profile.json（和 duckd 同一個檔案，servo_console/body_profile.py）：
@@ -44,8 +45,6 @@ PORT="${CONSOLE_PORT:-8080}"
 SETTINGS_PORT="${SETTINGS_PORT:-8081}"
 AUTH_ARG=""
 [ "${CONSOLE_REQUIRE_TOKEN:-0}" = 1 ] && AUTH_ARG=" --require-token"
-TRACKS_ARG=""
-[ "${CONSOLE_TRACKS_VIA_DUCKD:-0}" = 1 ] && TRACKS_ARG=" --tracks-via-duckd"
 REPO="$(cd "$(dirname "$0")/../../../.." && pwd)"
 AV="$REPO/nous_duck/assembly_viewer"
 SC="$REPO/nous_duck/robot/servo_console"
@@ -56,6 +55,11 @@ if [ "$UNINSTALL" = 1 ]; then
   echo "已停止並移除 $UNIT 服務（~/duck/console 與 token 保留）"
   exit 0
 fi
+
+. "$(dirname "$0")/deploy_args.sh"
+LEGLESS="$(pi_is_legless "$HOST")"
+TRACKS_ARG="$(console_tracks_arg "$LEGLESS")" || exit 1
+echo "機體設定：$([ "$LEGLESS" = 1 ] && echo 拆腿版 || echo 雙足)；履帶：$([ -n "$TRACKS_ARG" ] && echo "經 duckd 開車（--tracks-via-duckd）" || echo "借匯流排／沒有履帶")"
 
 echo "== 1/4 產生 3D 模型資料（assembly_viewer pipeline）"
 if [ ! -f "$AV/dist/build/scene.json" ] || [ "${REBUILD:-0}" = 1 ]; then
@@ -130,6 +134,7 @@ if ssh "$HOST" 'grep -qs "\"legless\"" ~/duck/body_profile.json'; then
     echo "  cd ~/duck/tracks-bench && ~/duck/duckd-venv/bin/python -m duck_tracks calibration --write --left 40 --right 41 --left-sign … --right-sign … --source \"日期、怎麼量的\""
   fi
 fi
+[ "$LEGLESS" = 1 ] && check_imu_calibration "$HOST"
 if [ -n "$AUTH_ARG" ]; then
   TOKEN="$(ssh "$HOST" 'cat ~/.config/nous-duck/console_token')"
   echo "部署完成。用瀏覽器開（網址含 token，不要貼到公開的地方）："
