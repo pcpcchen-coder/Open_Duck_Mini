@@ -50,7 +50,7 @@ export class TracksPanel {
     private readonly send: Send,
   ) {
     root.replaceChildren();
-    root.appendChild(el("p", "note note-warn", "履帶底盤已經印好、裝到鴨子上（使用者 2026-12-19 自述）。驅動舵機 2026-12-19 改成 40（左）、41（右）、輪模式，架空 T3 用台架工具量過速度單位與方向；這一頁的開車流程還沒有在實機上跑過，第一次用要把車架空。"));
+    root.appendChild(el("p", "note note-warn", "履帶底盤已經印好、裝到鴨子上（使用者 2026-12-19 自述）。驅動舵機 2026-12-19 改成 40（左）、41（右）、輪模式，架空 T3 用台架工具量過速度單位與方向；這一頁的開車流程（四個方向、deadman）12-19 已在實機架空跑過，還沒有落地（里程是架空時的輪速積分）。落地前一律把車架空。"));
     root.appendChild(this.calib);
     root.appendChild(
       el(
