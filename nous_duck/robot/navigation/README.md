@@ -147,7 +147,7 @@ python -m duck_nav.vacuum_import ~/NousDuckPrivate/maps/duck_space.json ~/NousDu
 
 ## 導航執行器（家中導航第一階段，2026-12-19）
 
-設計見 [ADR-0028](../../docs/adr/ADR-0028-home-nav-tracks-stage1.md)（草案）。在 Pi 上（之後由 A 線部署成 `duck-nav` 服務；第一階段先在 SSH 下手動跑）：
+設計見 [ADR-0028](../../docs/adr/ADR-0028-home-nav-tracks-stage1.md)（草案）。在 Pi 上（A 線的部署腳本 [`deploy/pi4/deploy_nav.sh`](../deploy/pi4/deploy_nav.sh) 裝到 `~/duck/nav/`，服務單元 `duck-nav` 只安裝不啟動；第一階段先在 SSH 下手動跑 `~/duck/nav/duck-nav`）：
 
 ```bash
 python -m duck_nav.runner --map ~/duck/nav/maps/home.duckmap.json --start start go <place>
