@@ -195,3 +195,64 @@ def test_unix_socket_transport_against_fake_duckd():
         assert unix_request(path + ".nope")({"cmd": "drive-status"}) is None
     finally:
         fake.close()
+
+
+# ---------------------------------------------------------------- 真 duckd 式的 drive-status（2026-12-19 回歸）
+
+class RealishRig(Rig):
+    """在假 duckd 的 drive-status 上補真 duckd 才有的欄位（mock）：
+    - `last.cmd` ＝ track_core 這一圈的輸出（vx 讓路後、轉速內迴路補過打滑），照 duckd/duckd/tracks.py 的寫法；
+    - `yaw_requested`（`with_yaw_requested=True` 時）＝最後一筆收到的 drive-cmd 的 yaw（A 線 PR-1 預定加的欄位）。"""
+
+    def __init__(self, home, with_yaw_requested=False, **kw):
+        self.with_yaw_requested = with_yaw_requested
+        self.yaw_requested = 0.0
+        super().__init__(home, **kw)
+
+    def request(self, req):
+        if self.down:
+            return None
+        self.sent.append(dict(req))
+        return self._handle(req)
+
+    def _handle(self, req):
+        if req.get("cmd") == "drive-cmd":
+            self.yaw_requested = float(req.get("yaw", 0.0))
+        rep = self.fake.handle(req)
+        if req.get("cmd") == "drive-status" and rep.get("ok"):
+            out = self.fake.core.last_out
+            rep["last"] = {"t": self.clock.t, "cmd": [0.0, 0.0] if out is None else [round(out.cmd_vx, 4), round(out.cmd_yaw, 4)]}
+            if self.with_yaw_requested:
+                rep["yaw_requested"] = self.yaw_requested
+        return rep
+
+
+@pytest.mark.parametrize("with_yaw_requested", [False, True])
+def test_realistic_last_cmd_does_not_trigger_false_override(home, with_yaw_requested):
+    """last.cmd 是 track_core 的輸出（轉的時候 yaw 約是要求的 1.6 倍）：不能拿來判斷別人在開車。"""
+    r = RealishRig(home, with_yaw_requested=with_yaw_requested)
+    r.runner.begin("hallway", START)
+    r.run(120)
+    res = r.runner.result
+    assert res.done and res.ok, (res.reason, res.cause, res.sent)
+    # 真的有轉過，而且轉的時候 last.cmd 的 yaw 和送出去的不一樣（不然這個測試沒有意義）
+    assert any(abs(s.get("yaw", 0.0)) > 0.1 for s in r.sent if s["cmd"] == "drive-cmd")
+
+
+def test_pure_yaw_takeover_detected_only_with_yaw_requested(home):
+    """控制台只改轉速、vx 剛好和導航一樣：有 yaw_requested 才偵測得到；沒有時偵測不到（ADR-0028 §2.3 寫明的限制）。"""
+    results = {}
+    for flag in (False, True):
+        r = RealishRig(home, with_yaw_requested=flag)
+        r.runner.begin("hallway", START)
+        r.run(6.0)
+        assert not r.runner.result.done
+
+        def console(i, r=r):
+            vx, yaw = r.runner._last_sent
+            r._handle({"cmd": "drive-cmd", "vx": vx, "vy": 0.0, "yaw": yaw + 0.3, "duration": 0.5})
+
+        r.run(1.0, after_tick=console)
+        results[flag] = r.runner.result.cause
+    assert results[True] == "console_override"
+    assert results[False] is None

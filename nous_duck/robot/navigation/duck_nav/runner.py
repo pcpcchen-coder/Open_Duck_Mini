@@ -9,8 +9,9 @@
      `heading.ok` 是 false 或讀值太舊就給 None，導航的 `require_gyro` 會停車（ADR-0027 第二層）。
    - `applied_cmd` ＝ `applied {vx, yaw}`；`stepping` ＝ `not drive.stopped`；沒有標籤、障礙、充電訊號。
      履帶不在 ready／stopping（扭力關著）時一律當成沒在動（0 指令、`stepping` False），否則導航會以為照自己的指令在走。
-2. 檢查有沒有別人在開車（§2.3 第一階段的偵測）：`vx_requested`（真 duckd 另外看 `last.cmd`）連續 2 拍和自己上一拍送的不一樣，
-   或有別人的「轉到角度」在跑 → 停止送指令（不送 `drive-stop`，不去停人的操作）、任務取消，`cause: console_override`。
+2. 檢查有沒有別人在開車（§2.3 第一階段的偵測）：`vx_requested`（原本要的 vx；duckd 有 `yaw_requested` 時也比轉速）連續 2 拍
+   和自己上一拍送的不一樣，或有別人的「轉到角度」在跑 → 停止送指令（不送 `drive-stop`，不去停人的操作）、任務取消，`cause: console_override`。
+   **不比 `last.cmd`**：那是 track_core 的輸出（讓路、補打滑之後），不是收到的指令。沒有 `yaw_requested` 時，只改轉速、vx 剛好相同的搶車偵測不到。
 3. `Navigator.step(frame)` → `drive-cmd {vx, vy: 0, yaw, duration}`；`yaw` 是車身轉速。duration 0.3 s 每拍重送：
    執行器被殺掉時，duckd 最多 0.3 s 後照斜坡停車。
 4. 看門狗：`drive-status` 連續讀不到超過 0.3 s、duckd 回 estop 或 `imu_*` → 送一次 `drive-stop`，任務取消（cause 照實）。
@@ -226,8 +227,10 @@ class NavRunner:
             req = st.get("vx_requested")
             if req is not None and abs(float(req) - mine[0]) > 1e-3:
                 diff = True
-            last = (st.get("last") or {}).get("cmd")
-            if last is not None and (abs(float(last[0]) - mine[0]) > 1e-3 or abs(float(last[1]) - mine[1]) > 1e-3):
+            # 不能比 `last.cmd`：真 duckd 那是 track_core 這一圈的輸出（vx 讓路後、轉速內迴路補過打滑），
+            # 只要在轉就對不上（2026-12-19 J 線發現）。`yaw_requested`（原本要的車身轉速）有才比（A 線 PR-1 會加）。
+            yreq = st.get("yaw_requested")
+            if yreq is not None and abs(float(yreq) - mine[1]) > 1e-3:
                 diff = True
         self._mismatch = self._mismatch + 1 if (diff or other_turn) else 0
         return self._mismatch >= self.cfg.override_ticks

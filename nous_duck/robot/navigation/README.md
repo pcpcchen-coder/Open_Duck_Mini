@@ -129,7 +129,7 @@ A 線要把走路指令來源做成可換的（操作頁「按住才走」、duc
 | [`duck_nav/mock_sensors.py`](duck_nav/mock_sensors.py) | **mock**：幾何合成的標籤觀測與障礙點、幾何判定的充電訊號 |
 | [`duck_nav/testing.py`](duck_nav/testing.py) | **mock**：運動學假鴨與共用的閉迴路（測試用，不是物理模擬） |
 | [`maps/synthetic_home.duckmap.json`](maps/synthetic_home.duckmap.json) | **合成的家**（fixture）。由 `maps/make_synthetic_home.py` 產生，不是任何真實住家 |
-| `tests/` | 85 項（其中 1 項標 `slow`） |
+| `tests/` | 88 項（其中 1 項標 `slow`） |
 
 真的家的地圖含格局資料，**不進 repo**，只存在 Nous 與鴨子本機（`CLAUDE.md` 隱私規則）。
 
@@ -150,6 +150,8 @@ python -m duck_nav.runner --map ~/duck/nav/maps/home.duckmap.json --pose 0.6,0.6
   - 急停、IMU 錯誤；
   - 執行器被殺掉：最多 0.3 s 後 duckd 自己照斜坡停；
   - 別人（控制台）在開車：導航停止送指令、不去停人的操作，`cause: console_override`。
+    偵測只比 `vx_requested`（duckd 有 `yaw_requested` 時也比轉速）與別人的「轉到角度」，**不比 `last.cmd`**（那是 track_core 的輸出）；
+    沒有 `yaw_requested` 時，只改轉速的搶車偵測不到。
 - 使用條件（ADR-0028 §2.5）：有人看著、路上淨空、門開著、沒有樓梯。
 
 測試是 `tests/test_runner_fake_duckd.py`，對手是 `servo_console/fake_duckd.py`。**驗證層級是單元測試＋假 duckd（mock）**：
@@ -167,6 +169,8 @@ python -m duck_nav.runner --map ~/duck/nav/maps/home.duckmap.json --pose 0.6,0.6
 | duckd 連不上 | 放棄任務；duckd 照期限停車 |
 | 零偏還沒估好 | `drive-start` 隔 1 s 重試，之後完成 |
 | 距離上限 | 超過 1 m 就停（測試設定） |
+| 補上真 duckd 式的 `last.cmd`（track_core 輸出，mock）：有／沒有 `yaw_requested` | 都走到走廊，不會誤判搶車（2026-12-19 回歸） |
+| 只改轉速的搶車 | 有 `yaw_requested` 才偵測得到；沒有時偵測不到（已知限制） |
 
 ## 執行測試
 
