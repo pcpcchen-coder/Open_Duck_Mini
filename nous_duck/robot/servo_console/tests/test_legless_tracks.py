@@ -221,11 +221,38 @@ def test_overheat_stops_tracks(joints_file, config_file, tmp_path):  # noqa: F81
         app.command("drive", {"vx": 0.06})
         run(app, clock, 0.02)
     bus.temp[41] = 70.0
-    app.command("drive", {"vx": 0.06})
-    run(app, clock, 0.8)  # 溫度每 0.5 s 讀一次
+    t0, tripped_at = clock.t, None
     t = app.tracks
+    # 溫度每 0.5 s 讀一次，最近 3 筆有 2 筆過門檻才停：最久 1.0 s（safety.Limits.worst_delay_s）
+    for _ in range(80):
+        if tripped_at is None:
+            app.command("drive", {"vx": 0.06})
+        run(app, clock, 0.02)
+        if tripped_at is None and t.drive.estop_reason:
+            tripped_at = clock.t
     assert t.drive.estop_reason and "溫度" in t.drive.estop_reason
+    from duck_tracks.safety import Limits
+    assert tripped_at - t0 <= Limits().worst_delay_s(0.5) + 0.021
     assert t.drive.stopped and t.torque[41] is False
+
+
+def test_single_hot_reading_does_not_stop_tracks(joints_file, config_file, tmp_path):  # noqa: F811
+    """單筆過溫（下一次讀值就回來）只警告、不停車；沿用中的舊值不重複計數。"""
+    app, c, bus, clock = connected(joints_file, config_file, tmp_path)
+    t = app.tracks
+    for _ in range(60):  # 先讀滿 3 筆正常值（離群標記要有 3 筆才判斷）
+        app.command("drive", {"vx": 0.06})
+        run(app, clock, 0.02)
+    bus.temp[41] = 70.0
+    for _ in range(25):  # 0.5 s：剛好讀到一次 70 °C
+        app.command("drive", {"vx": 0.06})
+        run(app, clock, 0.02)
+    bus.temp[41] = 30.0
+    for _ in range(75):
+        app.command("drive", {"vx": 0.06})
+        run(app, clock, 0.02)
+    assert not t.drive.estop_reason
+    assert t.monitor.outlier_counts[41]["溫度"] >= 1
 
 
 def test_release_stops_and_torques_off(joints_file, config_file, tmp_path):  # noqa: F811

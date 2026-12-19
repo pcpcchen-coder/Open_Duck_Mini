@@ -200,13 +200,14 @@ class TrackRig:
                                  totals[self.cfg.right_id] - self._odom_prev[self.cfg.right_id])
             self._odom_prev = totals
 
-        rec = self._record(now, out, samples, write_ok, verdict.warnings, ambiguous)
+        rec = self._record(now, out, samples, write_ok, verdict.warnings, ambiguous, verdict.outliers)
         self.last = rec
         if self.log:
             self.log.write(rec)
         return rec
 
-    def _record(self, now: float, out: DriveOutput, samples, write_ok: bool, warnings, ambiguous) -> dict:
+    def _record(self, now: float, out: DriveOutput, samples, write_ok: bool, warnings, ambiguous,
+                outliers=None) -> dict:
         p = self.odom.pose
         rec = {
             "t": round(now - self.t0, 4) if self.t0 is not None else 0.0,
@@ -234,6 +235,11 @@ class TrackRig:
             rec[f"{side}_voltage_v"] = t.voltage_v if t else None
             rec[f"{side}_temp_c"] = t.temp_c if t else None
             rec[f"{side}_status"] = t.status if t else None
+            # 原始讀值在上面（voltage_v、temp_c）；下面是安全判斷用的最近 3 筆中位數與離群標記，不蓋掉原始值
+            med = self.safety.filtered.get(sid) if t else None
+            rec[f"{side}_voltage_med_v"] = round(med["voltage_v"], 2) if med else None
+            rec[f"{side}_temp_med_c"] = med["temp_c"] if med else None
+            rec[f"{side}_outlier"] = "、".join((outliers or {}).get(sid, []))
         rec.update({
             "odom_x": round(p.x, 4),
             "odom_y": round(p.y, 4),

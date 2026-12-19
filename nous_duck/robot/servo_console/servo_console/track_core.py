@@ -10,6 +10,8 @@
   `set_torque`，模擬時是 `MockBus` 的假輪模式。呼叫端負責拿鎖。
 - `duck_tracks.drive.DifferentialDrive`：差速、速度上限、加速 0.5／減速 1.0 m/s² 斜坡、緊急停止也走斜坡、指令期限。
 - `duck_tracks.safety.SafetyMonitor`：溫度、電壓、狀態位元、堵轉電流、連續讀取失敗就停車並鎖住。
+  溫度、電壓要每顆最近 3 筆**新**讀值裡有 2 筆過門檻才停（每 `SLOW_EVERY_S` 0.5 s 讀一次，所以最久 1.0 s；
+  中間沿用的舊值不重複計數，見 `check(..., fresh=...)`）。狀態位元、讀取失敗、堵轉照舊。
 - 門檻一律用 duck_tracks 的預設值（`DriveConfig()`、`safety.Limits()`）；台架修訂 duck_tracks 後兩邊一起變。
   唯一允許的覆寫是把速度上限**往下**夾（控制台讓使用者選檔位）。
 - 左右 ID 與安裝正負號來自這台車的校正檔（`duck_tracks.calibration`，`~/duck/tracks_calibration.json`），
@@ -177,6 +179,7 @@ class TrackCore:
         `write=False`：只讀、只更新斜坡，不寫速度（扭力關著時）。寫速度失敗：關扭力（滑行），回報 write_error。"""
         self._next_fast = now + FAST_EVERY_S
         fast = None
+        slow_fresh: set[int] = set()  # 這一拍新讀到溫度、電壓的 ID（安全監看的「連續幾筆」只算新讀值）
         try:
             fast = bus.read_drive_fast(self.ids)
             if now >= self._next_slow:
@@ -185,6 +188,7 @@ class TrackCore:
                 for k, sid in enumerate(self.ids):
                     self._slow[sid] = {key: st[key][k] for key in ("temperature", "voltage", "status", "torque", "load")}
                     self.torque[sid] = bool(st["torque"][k])
+                slow_fresh = set(self.ids)
         except Exception as exc:  # noqa: BLE001
             fast = None
             self.warnings = [f"讀取失敗：{exc}"]
@@ -200,7 +204,7 @@ class TrackCore:
                                        voltage_v=float(slow["voltage"]), temp_c=int(slow["temperature"]), status=bits,
                                        moving=0, current_ma=float(fast["current_ma"][k]))
         self.telemetry = samples
-        verdict = self.monitor.check(samples, now)
+        verdict = self.monitor.check(samples, now, fresh=slow_fresh)
         if fast is not None:
             self.warnings = verdict.warnings
         tripped: list[str] = []

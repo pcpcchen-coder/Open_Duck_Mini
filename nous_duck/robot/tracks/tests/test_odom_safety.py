@@ -90,16 +90,20 @@ def test_temperature_warn_and_stop():
     m = SafetyMonitor()
     v = m.check({40: tel(temp=60)}, 0.0)
     assert not v.stop and "60" in v.warnings[0]
-    v = m.check({40: tel(temp=65)}, 0.1)
+    v = m.check({40: tel(temp=65)}, 0.1)  # 第 1 筆過門檻：只警告（最近 3 筆要有 2 筆）
+    assert not v.stop and "單筆溫度 65" in v.warnings[0]
+    v = m.check({40: tel(temp=65)}, 0.2)
     assert v.stop and "溫度" in v.reasons[0]
     # 鎖住：溫度降回來也不會自己解除
-    assert m.check({40: tel(temp=40)}, 0.2).stop
+    assert m.check({40: tel(temp=40)}, 0.3).stop
 
 
 def test_low_voltage_stop():
     m = SafetyMonitor()
     assert not m.check({40: tel(volt=6.6)}, 0.0).stop
     v = m.check({40: tel(volt=6.5)}, 0.1)
+    assert not v.stop and "單筆電壓 6.5" in v.warnings[0]
+    v = m.check({40: tel(volt=6.5)}, 0.2)
     assert v.stop and "電壓" in v.reasons[0]
 
 
