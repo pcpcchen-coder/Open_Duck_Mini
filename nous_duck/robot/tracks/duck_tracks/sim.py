@@ -93,6 +93,12 @@ class SimServo:
         self.mem[ADDR_MODEL:ADDR_MODEL + 2] = bytes([MODEL_STS3215 & 0xFF, MODEL_STS3215 >> 8])
         self.mem[ADDR_ID] = sid
         self.mem[ADDR_MODE] = mode
+        # 設定快照用的值：挑「看起來像出廠」的數字讓 setup 不會亂警告。**不是查證過的出廠值**。
+        self.mem[8] = 1  # 回應等級
+        self._put16(11, STEPS_PER_REV - 1)  # 角度上限（下限 0）
+        self.mem[14], self.mem[15] = 84 + 6, 40  # 電壓上下限 0.1 V
+        self._put16(16, 1000)  # 最大扭力
+        self._put16(48, 1000)  # 扭力限制（RAM）
         self.mem[ADDR_LOCK] = 1
         self.eeprom = bytes(self.mem[:EEPROM_END])  # 斷電後會留下的值
         self.supply_v = supply_v

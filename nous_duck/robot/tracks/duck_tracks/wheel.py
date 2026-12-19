@@ -198,6 +198,118 @@ def read_mode(bus: Bus, sid: int) -> int:
 
 
 # ---------------------------------------------------------------------------
+# 設定快照（給「拿拆下來的關節舵機當履帶」用：不假設是出廠值，先讀出來看）
+# ---------------------------------------------------------------------------
+
+#: (名稱, 位址, 位元組數, 中文說明)。位址依記憶中的 Feetech STS 記憶體表（SMS_STS），
+#: 和 servo_bench.py／pypot 對得上的只有 P、D、I、模式、加速度、85；其他**沒有在實機核對**。
+SNAPSHOT_REGS: tuple[tuple[str, int, int, str], ...] = (
+    ("baud", 6, 1, "鮑率代碼"),
+    ("return_delay", 7, 1, "回應延遲"),
+    ("status_return_level", 8, 1, "回應等級"),
+    ("min_angle_limit", 9, 2, "角度下限"),
+    ("max_angle_limit", 11, 2, "角度上限"),
+    ("max_temp", 13, 1, "溫度上限 °C"),
+    ("max_voltage", 14, 1, "電壓上限 0.1 V"),
+    ("min_voltage", 15, 1, "電壓下限 0.1 V"),
+    ("max_torque", 16, 2, "最大扭力 /1000"),
+    ("phase", 18, 1, "相位（特殊功能位元）"),
+    ("unload_condition", 19, 1, "卸載條件"),
+    ("led_alarm", 20, 1, "LED 警示條件"),
+    ("p", 21, 1, "位置 P"),
+    ("d", 22, 1, "位置 D"),
+    ("i", 23, 1, "位置 I"),
+    ("min_startup_force", 24, 2, "最小啟動力"),
+    ("cw_dead_zone", 26, 1, "順時針死區"),
+    ("ccw_dead_zone", 27, 1, "逆時針死區"),
+    ("protection_current", 28, 2, "保護電流"),
+    ("angular_resolution", 30, 1, "角度解析度"),
+    ("position_offset", 31, 2, "位置偏移（bit 11 符號）"),
+    ("mode", 33, 1, "運轉模式"),
+    ("protective_torque", 34, 1, "保護扭力"),
+    ("protection_time", 35, 1, "保護時間"),
+    ("overload_torque", 36, 1, "過載扭力"),
+    ("speed_p", 37, 1, "速度環 P"),
+    ("overcurrent_time", 38, 1, "過電流保護時間"),
+    ("speed_i", 39, 1, "速度環 I"),
+    ("torque_enable", 40, 1, "扭力開關（RAM）"),
+    ("acceleration", 41, 1, "加速度（RAM）"),
+    ("torque_limit", 48, 2, "扭力限制 /1000（RAM）"),
+    ("max_acceleration", 85, 1, "最大加速度（85，pypot 註明不在官方表）"),
+)
+SNAPSHOT_EEPROM = (6, 34)  # 一次讀 6–39
+SNAPSHOT_RAM = (40, 10)  # 一次讀 40–49
+OFFSET_SIGN_BIT = 0x800
+FULL_RANGE = (0, STEPS_PER_REV - 1)
+TORQUE_FULL = 1000
+
+
+def read_snapshot(bus: Bus, sid: int) -> dict[str, int]:
+    """只讀不寫：讀回 `SNAPSHOT_REGS` 列的每個暫存器（原始值）。"""
+    blocks = {}
+    for start, n in (SNAPSHOT_EEPROM, SNAPSHOT_RAM):
+        data = bus.read(sid, start, n)
+        for i, b in enumerate(data):
+            blocks[start + i] = b
+    blocks[85] = bus.read_u8(sid, 85)
+    out = {}
+    for name, addr, size, _ in SNAPSHOT_REGS:
+        out[name] = blocks[addr] if size == 1 else blocks[addr] | (blocks[addr + 1] << 8)
+    return out
+
+
+def decode_offset(raw: int) -> int:
+    return decode_signed(raw, OFFSET_SIGN_BIT)
+
+
+def snapshot_problems(snap: dict[str, int], voltage_v: float | None = None) -> tuple[list[str], list[str]]:
+    """看快照有沒有不適合直接改輪模式的地方。回傳 (拒絕的理由, 警告)。
+
+    拿拆下來的腳踝舵機時，這些值可能被上游 configure_motor.py、servo_bench 或之前台架改過，
+    不能當成出廠值。只有「模式不是 0／1」會拒絕；其他印出來讓人判斷，工具不自己改。
+    """
+    refuse: list[str] = []
+    warn: list[str] = []
+    mode = snap["mode"]
+    if mode not in (MODE_POSITION, MODE_WHEEL):
+        refuse.append(f"模式暫存器（33）是 {mode}，不是 0（位置）或 1（輪）。可能被設成 PWM 或步進模式，"
+                      "工具不知道從這個狀態改過來會怎樣，先停下來問。")
+    lo, hi = snap["min_angle_limit"], snap["max_angle_limit"]
+    if (lo, hi) != FULL_RANGE:
+        warn.append(f"角度上下限是 {lo}–{hi}，不是 0–4095（當腳踝時可能設過）。輪模式會不會忽略上下限**沒有查證**："
+                    "T3 `calibrate` 要確認位置能整圈繞回；轉不過去就停下來，不要自己改 EEPROM。")
+    off = decode_offset(snap["position_offset"])
+    if off != 0:
+        warn.append(f"位置偏移（31）是 {off}。輪模式只用位置的差，不影響速度和里程；"
+                    "換回關節時它還在，記下來，不要清掉。")
+    for key, text in (("max_torque", "最大扭力（16）"), ("torque_limit", "扭力限制（48）")):
+        if snap[key] < TORQUE_FULL:
+            warn.append(f"{text}是 {snap[key]}/1000，履帶出力會被限制。上坡、原地轉可能推不動。")
+    if snap["status_return_level"] != 1:
+        warn.append(f"回應等級（8）是 {snap['status_return_level']}，不是 1。工具的寫入都等回應，"
+                    "不是 1 的話寫入可能被判成沒回應而中止（中止時會報錯，不會假裝成功）。")
+    if snap["acceleration"] != 0:
+        warn.append(f"加速度（41）是 {snap['acceleration']}：舵機自己的加速度會疊在軟體斜坡上，停車距離可能比算的長。")
+    if voltage_v is not None:
+        vmax, vmin = snap["max_voltage"] / 10.0, snap["min_voltage"] / 10.0
+        if vmax and voltage_v >= vmax - 0.3:
+            warn.append(f"電壓 {voltage_v:.1f} V 接近電壓上限 {vmax:.1f} V，電池充飽時可能觸發電壓保護。")
+        if vmin and voltage_v <= vmin + 0.3:
+            warn.append(f"電壓 {voltage_v:.1f} V 接近電壓下限 {vmin:.1f} V。")
+    return refuse, warn
+
+
+def format_snapshot(snap: dict[str, int]) -> str:
+    parts = []
+    for name, addr, _, text in SNAPSHOT_REGS:
+        v = snap[name]
+        shown = f"{decode_offset(v)}" if name == "position_offset" else f"{v}"
+        parts.append(f"{text}[{addr}]={shown}")
+    rows = ["，".join(parts[i:i + 6]) for i in range(0, len(parts), 6)]
+    return "\n    ".join(rows)
+
+
+# ---------------------------------------------------------------------------
 # 寫速度
 # ---------------------------------------------------------------------------
 

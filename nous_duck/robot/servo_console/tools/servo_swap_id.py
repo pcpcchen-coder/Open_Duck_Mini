@@ -24,7 +24,8 @@ C 線建議做對調測試。使用者把 ID 13 和頭部俯仰 ID 31 兩顆實�
 
 - 這支：**兩顆都裝在鴨子上、都在同一條匯流排**時互換 ID（經暫時 ID 99），可以經 duckd 借匯流排。
 - `robot/tracks` 的 `duck_tracks setid --from A --to B`：**匯流排上只接一顆**時改成任意 ID（會先掃描確認只有一顆）。
-  拆腿版把拆下來的腿部舵機改成履帶驅動 ID 40、41，用這個。
+  加 `--allow-others` 時匯流排上可以有其他舵機（只改 A，B 已在線就拒絕；不經 duckd 借匯流排，要先停 duckd）。
+  拆腿版把沿用的踝舵機 14、24 改成履帶驅動 ID 41、40，用這個（2026-12-19 起用 `--allow-others`）。
 - `tools/servo_bench.py`：新舵機的整套初始設定（模式、加速度、PID、ID、轉到零位），一次一顆。
 """
 from __future__ import annotations

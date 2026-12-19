@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import json
 import math
 import os
 import queue
@@ -24,6 +25,7 @@ from .wheel import (
     ADDR_ID,
     ADDR_LOCK,
     ADDR_MODEL,
+    ADDR_TORQUE,
     DEFAULT_MAX_STEPS,
     MODE_WHEEL,
     MODEL_STS3215,
@@ -32,14 +34,20 @@ from .wheel import (
     decode_status,
     enter_wheel_mode,
     exit_wheel_mode,
+    format_snapshot,
     read_mode,
+    read_snapshot,
     read_telemetry,
+    snapshot_problems,
     steps_to_rpm,
 )
 
 DEFAULT_LEFT = 40
 DEFAULT_RIGHT = 41
 DUCK_IDS = range(10, 34)  # 鴨子關節用的 10–33
+# 拆腿版留在身上的關節：髖 10、11、20、21（鎖在骨盆架上，一律關扭力）與頭 30–33。
+# 同 servo_console/body_profile.py 的 LEGLESS_TORQUE_LOCKED_IDS 加上頭；這裡不 import，台架工具保持獨立。
+LEGLESS_KEPT_IDS = frozenset({10, 11, 20, 21, 30, 31, 32, 33})
 VOLT_REFUSE = 6.0  # 低於這個電壓不改設定（同 servo_bench）
 
 EXIT_OK, EXIT_FAIL, EXIT_USAGE, EXIT_INTERRUPT = 0, 1, 2, 130
@@ -143,7 +151,13 @@ def describe(bus: Bus, sid: int) -> str:
     mode_text = {0: "位置模式", 1: "輪模式"}.get(mode, f"模式 {mode}")
     status = "、".join(decode_status(t.status)) or "正常"
     model_text = "STS3215" if model == MODEL_STS3215 else f"型號代碼 {model}（不是 STS3215 的 777）"
-    return (f"ID {sid}：{model_text}，{mode_text}，位置 {t.position_raw}，{t.voltage_v:.1f} V，"
+    # 扭力（位址 40）另外讀：讀不到就照實說，不當成關
+    try:
+        torque = bus.read_u8(sid, ADDR_TORQUE)
+        torque_text = {0: "扭力關", 1: "扭力開"}.get(torque, f"扭力暫存器 {torque}（不是 0／1）")
+    except BusError as e:
+        torque_text = f"扭力讀取失敗（{e}）"
+    return (f"ID {sid}：{model_text}，{mode_text}，{torque_text}，位置 {t.position_raw}，{t.voltage_v:.1f} V，"
             f"{t.temp_c} °C，狀態 {status}")
 
 
@@ -162,59 +176,157 @@ def cmd_scan(args) -> int:
                 print(f"  ID {sid}：{e}")
         if 1 in found:
             print("提示：ID 1 是出廠值。履帶用的舵機請用 `setid` 改成 40／41（一次只接一顆）。")
+        if {14, 24} & set(found) and len(found) > 1:
+            print("提示：拆腿版沿用的踝舵機（14、24）可以不拔線改 ID："
+                  "`setid --from 14 --to 41 --allow-others`、`setid --from 24 --to 40 --allow-others`。")
     return EXIT_OK
 
 
+def _torque_on(bus: Bus, sid: int) -> bool:
+    return bus.read_u8(sid, ADDR_TORQUE) != 0
+
+
+def _where(bus: Bus, ids: list[int]) -> str:
+    """失敗時照實印出現況：每個 ID 現在有沒有回應（只 ping，不寫）。"""
+    parts = []
+    for i in ids:
+        try:
+            parts.append(f"ID {i} {'有回應' if bus.ping(i, retries=1) else '沒回應'}")
+        except BusError as e:
+            parts.append(f"ID {i} 回應異常（{e}）")
+    return "現況：" + "、".join(parts)
+
+
 def cmd_setid(args) -> int:
+    """改一顆舵機的 ID。只寫 --from 那一顆的 lock 和 ID（新 ID 再寫一次 lock），全程不開扭力、不寫目標位置或速度。
+
+    預設匯流排上只能有一顆。加 `--allow-others`（一定要同時給 --from）時，匯流排上可以有別的舵機：
+    --from 要在線、--to 不能在線，寫入只對 --from 定址，寫完確認舊 ID 不見了、其他 ID 都還在。
+    """
     target = args.to_id
+    others_ok = args.allow_others
     if not 0 <= target <= 253:
         print(f"ID 要在 0–253，收到 {target}")
         return EXIT_USAGE
     if target in DUCK_IDS and not args.force:
         print(f"ID {target} 在鴨子關節用的 10–33 裡。履帶請用 40／41；真的要用加 --force。")
         return EXIT_USAGE
+    if others_ok:
+        if args.from_id is None:
+            print("--allow-others 一定要同時給 --from（要改哪一顆），工具不會自己挑。")
+            return EXIT_USAGE
+        if not 0 <= args.from_id <= 253:
+            print(f"--from 要在 0–253，收到 {args.from_id}")
+            return EXIT_USAGE
+        if args.from_id == target:
+            print("--from 和 --to 一樣，不用改。")
+            return EXIT_USAGE
+        if args.from_id in LEGLESS_KEPT_IDS:
+            # 這幾顆留在拆腿版身上（髖 10、11、20、21 鎖在骨盆架上，頭 30–33）。改了它的 ID，
+            # 之後 setup 可能把它當履帶改成輪模式，鎖住的髖就會被要求整圈轉。沒有旗標可以略過。
+            print(f"ID {args.from_id} 是拆腿版留在身上的關節（{sorted(LEGLESS_KEPT_IDS)}），"
+                  "多顆在線模式不改它。真的要改，照舊斷電、只接它一顆，用一般模式。")
+            return EXIT_USAGE
     with connect(args) as c:
         bus = c.bus
-        print("掃描匯流排（0–253），確認只接了一顆……", flush=True)
+        if others_ok:
+            print("掃描匯流排（0–253）……", flush=True)
+        else:
+            print("掃描匯流排（0–253），確認只接了一顆……", flush=True)
         found = bus.scan()
         if not found:
             print("找不到舵機。")
             return EXIT_FAIL
-        if len(found) > 1:
-            print(f"匯流排上找到 {len(found)} 個 ID：{found}。一次只能接一顆，先斷電拔掉其他的。")
-            return EXIT_FAIL
-        cur = found[0]
-        if args.from_id is not None and cur != args.from_id:
-            print(f"找到的是 ID {cur}，不是 --from {args.from_id}。確認接的是哪一顆。")
-            return EXIT_FAIL
+        if others_ok:
+            cur = args.from_id
+            others = [i for i in found if i != cur]
+            print(f"匯流排上找到 {len(found)} 個 ID：{found}")
+            if cur not in found:
+                print(f"--from {cur} 沒有回應，不改。先 `scan` 確認它是幾號、線有沒有接好。")
+                return EXIT_FAIL
+            if target in found:
+                print(f"--to {target} 已經有舵機在用，改了會有兩顆同 ID，不改。")
+                return EXIT_FAIL
+        else:
+            if len(found) > 1:
+                print(f"匯流排上找到 {len(found)} 個 ID：{found}。預設一次只能接一顆：先斷電拔掉其他的，"
+                      "或加 --from 原ID --allow-others（只改那一顆，其他不碰）。")
+                return EXIT_FAIL
+            cur = found[0]
+            others = []
+            if args.from_id is not None and cur != args.from_id:
+                print(f"找到的是 ID {cur}，不是 --from {args.from_id}。確認接的是哪一顆。")
+                return EXIT_FAIL
         try:
             print("  " + describe(bus, cur))
+            volt = read_telemetry(bus, cur).voltage_v
+            hot = [i for i in found if _torque_on(bus, i)]
         except BusError as e:
-            print(f"ID {cur} 讀取失敗：{e}")
+            print(f"讀取失敗：{e}")
+            return EXIT_FAIL
+        if hot:
+            # 扭力開著代表可能有別的程式（duckd、控制台）正在用匯流排，或剛下過位置指令。
+            # 兩個程式同時講話會撞封包；改 ID 也會讓那個程式找不到舵機。工具不替它關扭力（那也是寫入）。
+            print(f"ID {hot} 的扭力是開著的。改 ID 時匯流排上的舵機都要是關扭力：先停掉 duckd／舵機控制台"
+                  "（停之前頭放到休息姿勢或用手扶著），或關舵機開關再開，`scan` 後再跑。這次沒有寫入。")
+            return EXIT_FAIL
+        if volt < VOLT_REFUSE:
+            print(f"ID {cur} 電壓只有 {volt:.1f} V（< {VOLT_REFUSE} V），先確認電源再寫 EEPROM。這次沒有寫入。")
             return EXIT_FAIL
         if cur == target:
             print(f"已經是 ID {target}，不用改。")
             return EXIT_OK
-        if not confirm(f"要把 ID {cur} 改成 {target}（寫 EEPROM：解鎖 → 寫 ID → 上鎖 → 讀回）。", args.yes):
+        lines = [f"要把 ID {cur} 改成 {target}（寫 EEPROM：解鎖 → 寫 ID → 上鎖 → 讀回）。"]
+        if others:
+            lines.append(f"匯流排上其他 ID：{others}。只會改 ID {cur} → {target}，其他不碰"
+                         "（只讀不寫：寫完會 ping 一次確認還在）。不開扭力、不寫位置或速度。")
+        print("\n".join(lines))  # --yes 時也印，紀錄裡看得到要改什麼
+        if not confirm("確認要寫入？", args.yes):
             print("取消，沒有寫入。")
             return EXIT_FAIL
+        # 順序同 servo_console/tools/servo_swap_id.py 的 change_id（12-10 實機用過：13 → 99 → …）：
+        # 寫之前再確認一次新 ID 沒人用 → 舊 ID 解鎖 → 寫 ID → 新 ID 上鎖 → ping 新舊 ID。
+        # 差別：寫 ID 那一筆不等回應（回應可能用新或舊 ID）、上鎖前先 ping 新 ID、另外讀回 ID 和鎖。
+        step = "寫入前確認新 ID 沒人用"
         try:
+            if bus.ping(target, retries=1):
+                print(f"❌ 寫入前再確認：ID {target} 有回應（掃描後才出現？），不改。這次沒有寫入。")
+                return EXIT_FAIL
+            step = f"ID {cur} 解鎖 EEPROM"
             bus.write_u8(cur, ADDR_LOCK, 0)
+            step = f"ID {cur} 寫新 ID {target}"
             bus.write_u8(cur, ADDR_ID, target, reply=False)  # 回應可能用新或舊 ID，不依賴它
             c.clock.sleep(0.05)
             if not bus.ping(target, retries=3):
-                print(f"❌ 寫入 ID {target} 後 ping 不到。斷電重開再 `scan` 看看它現在是幾號。")
+                print(f"❌ 寫入 ID {target} 後 ping 不到。停在這裡，不往下做。{_where(bus, [cur, target])}。"
+                      "斷電重開再 `scan` 看看它現在是幾號。")
                 return EXIT_FAIL
+            step = f"ID {target} 上鎖 EEPROM"
             bus.write_u8(target, ADDR_LOCK, 1)
+            step = "讀回與確認"
             got_id = bus.read_u8(target, ADDR_ID)
             got_lock = bus.read_u8(target, ADDR_LOCK)
+            old_still = bus.ping(cur, retries=2)
+            missing = [i for i in others if not bus.ping(i, retries=2)]
         except BusError as e:
-            print(f"❌ 改 ID 途中通訊失敗：{e}。斷電重開再 `scan` 確認現況。")
+            print(f"❌ 改 ID 途中通訊失敗（在「{step}」這一步）：{e}。停在這裡，不往下做。"
+                  f"{_where(bus, [cur, target])}。斷電重開再 `scan` 確認。")
             return EXIT_FAIL
         if got_id != target or got_lock != 1:
-            print(f"❌ 讀回不符：ID {got_id}、lock {got_lock}")
+            print(f"❌ 讀回不符：ID {got_id}、lock {got_lock}。{_where(bus, [cur, target])}。")
             return EXIT_FAIL
-        print(f"✅ ID {cur} → {target}（讀回 ID {got_id}，EEPROM 已上鎖）。貼上標籤再接下一顆。")
+        if old_still:
+            print(f"❌ 新 ID {target} 有回應，但舊 ID {cur} 也還有回應（可能原本就有兩顆同 ID）。"
+                  f"{_where(bus, [cur, target])}。不要往下做：斷電、一次只接一顆再 `scan`。")
+            return EXIT_FAIL
+        if missing:
+            print(f"❌ ID {cur} → {target} 已改好（讀回確認、已上鎖），但寫完後 {missing} ping 不到。"
+                  "工具沒有寫它們；檢查接線、電源，再 `scan`。")
+            return EXIT_FAIL
+        print(f"✅ ID {cur} → {target}（讀回 ID {got_id}，EEPROM 已上鎖；舊 ID {cur} 已經沒有回應）。")
+        if others:
+            print(f"   其他 {len(others)} 顆都還在：{others}。")
+        print("   貼上標籤。")
     return EXIT_OK
 
 
@@ -246,6 +358,8 @@ def cmd_setup(args) -> int:
         bus = c.bus
         print("── 目前狀態 ──")
         modes = {}
+        snaps = {}
+        refuse_all: list[str] = []
         for side, sid in sides(args):
             try:
                 if not bus.ping(sid, retries=2):
@@ -254,13 +368,31 @@ def cmd_setup(args) -> int:
                 t = read_telemetry(bus, sid)
                 modes[sid] = read_mode(bus, sid)
                 accel = bus.read_u8(sid, ADDR_ACCEL)
+                snap = read_snapshot(bus, sid)
                 print(f"{side}履帶  " + describe(bus, sid) + f"，加速度暫存器（41）{accel}")
             except BusError as e:
                 print(f"{side}履帶 ID {sid} 讀取失敗：{e}")
                 return EXIT_FAIL
+            snaps[sid] = snap
+            # 拆下來的關節舵機帶著當關節時的設定，不能當成出廠值：全部印出來，請照抄或用 --save-eeprom 存檔
+            print(f"  設定快照（原始值，未在實機核對位址）：\n    {format_snapshot(snap)}")
+            refuse, warn = snapshot_problems(snap, t.voltage_v)
+            for w in warn:
+                print(f"  ⚠ {side}履帶 ID {sid}：{w}")
+            refuse_all += [f"{side}履帶 ID {sid}：{r}" for r in refuse]
             if t.voltage_v < VOLT_REFUSE:
                 print(f"{side}履帶 ID {sid} 電壓只有 {t.voltage_v:.1f} V（< {VOLT_REFUSE} V），先確認電源再設定。")
                 return EXIT_FAIL
+        if args.save_eeprom:
+            with open(args.save_eeprom, "w", encoding="utf-8") as f:
+                json.dump({"mock": c.sim, "note": "duck_tracks setup 寫入前讀到的設定快照（原始值）",
+                           "servos": {str(k): v for k, v in snaps.items()}}, f, ensure_ascii=False, indent=1)
+            print(f"設定快照存到 {args.save_eeprom}")
+        if refuse_all:
+            for r in refuse_all:
+                print(f"❌ {r}")
+            print("這次沒有寫入。")
+            return EXIT_FAIL
         if all(m == MODE_WHEEL for m in modes.values()):
             print("兩顆都已經是輪模式，不用寫入。")
             return EXIT_OK
@@ -654,13 +786,16 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("ports", help="列出序列埠")
     p = sub.add_parser("scan", parents=[conn], help="掃描匯流排上的舵機")
     p.add_argument("--ids", help="只看這些 ID，例如 40,41；省略時掃 0–253")
-    p = sub.add_parser("setid", parents=[conn], help="改 ID（匯流排上一次只接一顆）")
-    p.add_argument("--from", dest="from_id", type=int, help="目前 ID（新舵機是 1）；給了會核對")
+    p = sub.add_parser("setid", parents=[conn], help="改 ID（預設匯流排上只能有一顆；--allow-others 不用拔線）")
+    p.add_argument("--from", dest="from_id", type=int, help="目前 ID（新舵機是 1）；給了會核對，--allow-others 時必填")
     p.add_argument("--to", dest="to_id", type=int, required=True, help="新 ID，例如 40")
+    p.add_argument("--allow-others", action="store_true",
+                   help="匯流排上有其他舵機也照改：只對 --from 定址，--to 已在線就拒絕，其他 ID 不寫")
     p.add_argument("--yes", action="store_true", help="不問直接寫入（測試用）")
-    p.add_argument("--force", action="store_true", help="允許鴨子關節用的 10–33")
+    p.add_argument("--force", action="store_true", help="允許新 ID 用鴨子關節的 10–33")
     p = sub.add_parser("setup", parents=[conn], help="兩顆改成輪模式（寫 EEPROM，要輸入 yes）")
     p.add_argument("--yes", action="store_true", help="不問直接寫入（測試用）")
+    p.add_argument("--save-eeprom", help="寫入前把兩顆的設定快照存成 JSON（拿拆下來的關節舵機時建議存，換回關節時對照）")
     p = sub.add_parser("restore", parents=[conn], help="兩顆改回位置模式")
     p.add_argument("--yes", action="store_true", help="不問直接寫入（測試用）")
 

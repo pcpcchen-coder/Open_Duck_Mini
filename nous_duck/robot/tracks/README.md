@@ -46,7 +46,7 @@ python -m duck_tracks run   --sim --sim-state /tmp/sim.json --vx 0.1 --seconds 5
 |---|---|---|
 | 驅動鏈輪等效半徑 | 22.92 mm（18 齒 × 節距 8 mm ÷ 2π；轉一圈履帶走 144 mm） | `hardware/tracks/cad`（節線＝履帶中性面），`drive.py` |
 | 兩條履帶中心距 B | 234.4 mm（履帶中心 y ±117.2；2026-12-12 縮窄前 274.4） | `hardware/tracks/cad/stl/parts.json` 的 `track_gauge_B_mm`，`drive.py` |
-| 左／右舵機 ID | 40／41（避開鴨子關節用的 10–33；`--left`／`--right` 給 10–33 會被拒絕，除非加 `--allow-duck-ids`。鴨子坐車時履帶和腿可能接在同一條匯流排，把腿的舵機改成輪模式會讓腿整圈轉。[拆腿版](../../hardware/tracks/cad/README.md#拆腿版)可以拿拆下來的腿部舵機（原本 ID 12～14、22～24）用 `setid` 改成 40／41；髖 yaw、髖 roll（10、11、20、21）還在匯流排上） | `--left`、`--right` |
+| 左／右舵機 ID | 40／41（拆腿版是沿用右踝 14、左踝 24 用 `setid` 改成 41、40，使用者 2026-12-19；避開鴨子關節用的 10–33；`--left`／`--right` 給 10–33 會被拒絕，除非加 `--allow-duck-ids`。鴨子坐車時履帶和腿可能接在同一條匯流排，把腿的舵機改成輪模式會讓腿整圈轉。[拆腿版](../../hardware/tracks/cad/README.md#拆腿版)可以拿拆下來的腿部舵機（原本 ID 12～14、22～24）用 `setid` 改成 40／41；髖 yaw、髖 roll（10、11、20、21）還在匯流排上） | `--left`、`--right` |
 | 左／右安裝正負號 | +1／−1（**猜的**，鏡像安裝） | `--left-sign`、`--right-sign`；用 `calibrate` 核對 |
 | 速度上限 | 3400 steps/s ≈ 49.8 rpm ≈ 0.120 m/s | `--max-steps`；STS3215 7.4 V 空載約 52 rpm（評估 §5） |
 | 加速度 | 0.5 m/s² | `--accel` |
@@ -63,9 +63,10 @@ python -m duck_tracks run   --sim --sim-state /tmp/sim.json --vx 0.1 --seconds 5
 | 指令 | 做什麼 |
 |---|---|
 | `ports` | 列出序列埠，標出可能是舵機板的（CH343 等） |
-| `scan [--ids 40,41]` | 掃描匯流排（預設 0–253），印出型號、模式、位置、電壓、溫度、狀態 |
-| `setid --from 1 --to 40` | 改 ID。**匯流排上一次只接一顆**；會先掃描確認只有一顆、核對 `--from`；目標在 10–33 要加 `--force`。流程：解鎖 → 寫 ID → ping 新 ID → 上鎖 → 讀回 |
-| `setup --left 40 --right 41` | 改成輪模式。先印出兩顆目前的模式、電壓、加速度暫存器；電壓 < 6.0 V 拒絕；**要輸入 `yes`** 才寫 EEPROM（`--yes` 略過，測試用）。每顆：速度 0 → 扭力關 → 解鎖 → 寫模式 1 → 上鎖 → 讀回模式、鎖、扭力；不符就報錯，不假裝成功。印出原本的模式，請記下 |
+| `scan [--ids 40,41]` | 掃描匯流排（預設 0–253），只讀，印出型號、模式、扭力開／關（讀不到就印「扭力讀取失敗」，不當成關）、位置、電壓、溫度、狀態 |
+| `setid --from 1 --to 40` | 改 ID。預設**匯流排上一次只接一顆**；會先掃描確認只有一顆、核對 `--from`；目標在 10–33 要加 `--force`。流程：解鎖 → 寫 ID → ping 新 ID → 上鎖 → 讀回 → 確認舊 ID 已經 ping 不到。任何一顆扭力開著、`--from` 電壓 < 6.0 V 就拒絕。全程不開扭力、不寫目標位置或速度 |
+| `setid --from 14 --to 41 --allow-others` | 不拔線改 ID（2026-12-19 使用者選的做法）：匯流排上可以有其他舵機。`--from` 必填；`--from` 要有回應、`--to` 不能有回應；`--from` 是拆腿版留在身上的 10、11、20、21、30–33 一律拒絕（沒有旗標可以略過）。寫入前列出掃到的所有 ID、寫明「只會改 ID X → Y，其他不碰」，要輸入 `yes`。寫入只對 `--from`（解鎖、寫 ID）和新 ID（上鎖）定址，不廣播、不寫其他 ID；寫完確認舊 ID 不見了、其他 ID 都還在。順序同 `servo_console/tools/servo_swap_id.py` 的 `change_id`；任何一步失敗就停，印出失敗在哪一步和新舊 ID 現在有沒有回應 |
+| `setup --left 40 --right 41 [--save-eeprom 檔案]` | 改成輪模式。先印出兩顆目前的模式、電壓、加速度暫存器，以及**設定快照**（角度上下限、位置偏移、最大扭力、扭力限制、回應等級、電壓上下限、P/D/I、速度環、保護設定等，原始值）；看起來像當關節時留下的設定會印 ⚠，工具不自己改；模式暫存器不是 0 或 1 拒絕；`--save-eeprom` 把快照存成 JSON；電壓 < 6.0 V 拒絕；**要輸入 `yes`** 才寫 EEPROM（`--yes` 略過，測試用）。每顆：速度 0 → 扭力關 → 解鎖 → 寫模式 1 → 上鎖 → 讀回模式、鎖、扭力；不符就報錯，不假裝成功。印出原本的模式，請記下 |
 | `restore` | 改回位置模式（0），同樣流程與讀回；另外把目標位置設成目前位置，之後別的程式開扭力時不會突然跳。要輸入 `yes` |
 | `run --vx 0.1 --yaw 0 --seconds 3` | 定速跑一段時間（vx m/s 往前為正；yaw rad/s 逆時針為正），然後照斜坡停下、關扭力，印出里程 |
 | `drive` | 鍵盤遙控，**每行按 Enter 送出**：`w`／`s` 加減速（每次 `--step-vx` 0.03 m/s）、`a`／`d` 左轉／右轉（每次 `--step-yaw` 0.3 rad/s）、空白或直接 Enter 停、`q` 結束。一次按鍵的指令維持 `--hold` 秒，沒有新按鍵就自動減速停下 |
@@ -79,9 +80,12 @@ python -m duck_tracks run   --sim --sim-state /tmp/sim.json --vx 0.1 --seconds 5
 
 拆腿版（2026-12-11 起的主線，[ADR-0026](../../docs/adr/ADR-0026-tracks-legless-main-locomotion.md)）用拆下來的腿部舵機。完整的步驟、控制端的三種接法與通過條件見 [台架測試](../../hardware/tracks/bench-test.md)；下面是工具本身的流程。
 
-1. **一次只接一顆**，`scan` 看它是幾號（新舵機出廠是 1）。`setid --from 1 --to 40`，貼標籤；換另一顆 `setid --from 1 --to 41`。如果是從鴨子拆下來的腿部舵機，`--from` 填它原本的關節 ID，並記下來（之後要改回去）。
+1. 改 ID：
+   - 新舵機：**一次只接一顆**，`scan` 看它是幾號（出廠是 1）。`setid --from 1 --to 40`，貼標籤；換另一顆 `setid --from 1 --to 41`。
+   - 拆腿版（使用者 2026-12-19：驅動沿用右踝 14、左踝 24，已經裝在車上）：不用拔線，`setid --from 14 --to 41 --allow-others`、`setid --from 24 --to 40 --allow-others`。先停掉 duckd 和舵機控制台。詳見[拆腿與組裝](../../hardware/tracks/legless-assembly.md) §6。
+   - 拆下來的關節舵機要記下原本的 ID（之後要改回去）。
 2. 兩顆都接上，`scan --ids 40,41` 確認都在、電壓正常。
-3. `setup --left 40 --right 41`，看清楚印出的原本模式，輸入 `yes`。
+3. `setup --left 40 --right 41 --save-eeprom 檔案`，看清楚印出的原本模式和設定快照的 ⚠，輸入 `yes`。拆下來的關節舵機帶著當關節時的設定，⚠ 各項的意思見[台架測試](../../hardware/tracks/bench-test.md) T2。
 4. **履帶架空**（車身墊高，履帶不碰地），先 `calibrate --steps 500 --seconds 5`，再 `calibrate --steps 1000`、`--steps -1000`：
    - 「比值」約 1.00：速度單位是 steps/s，和假設一樣。約 −1.00：單位對，但正速度時位置在減少，把 `wheel.py` 的 `POS_DIR_PER_SPEED_SIGN` 改成 −1。其他值：單位不同，改 `SPEED_UNIT_STEPS_PER_S`。
    - 眼睛看：正速度時兩條履帶各往前還是往後？往前的那邊正負號是 +1，往後的是 −1，之後用 `--left-sign`／`--right-sign`（或改 `DriveConfig` 預設值）。
@@ -117,6 +121,8 @@ python -m duck_tracks run   --sim --sim-state /tmp/sim.json --vx 0.1 --seconds 5
 - **位置回讀**：假設輪模式下在 0–4095 繞回；兩次讀取之間要小於半圈（3400 steps/s 時每 0.6 s 內要讀一次；20 Hz 足夠），超過半圈的增量會被標成不可靠。
 - **改模式流程**：扭力關 → 解鎖 → 寫模式 → 上鎖 → 讀回，是保守做法。C001 是否一定要解鎖才能改位址 33、EEPROM 寫入次數上限，都沒查原廠文件。
 - **舵機自己的加速度（位址 41）**：沒有寫，會疊加在軟體斜坡上；`setup` 會印出目前值。
+- **設定快照的位址**（`wheel.py` 的 `SNAPSHOT_REGS`）：照記憶中的 Feetech STS 記憶體表。只有 P、D、I、模式、加速度、85 和 servo_bench 對得上，角度上下限、位置偏移、最大扭力、扭力限制等**沒有在實機核對**。輪模式會不會忽略角度上下限也沒查證：`calibrate` 時看位置能不能整圈繞回。
+- **`setid --allow-others`**：只在單元測試＋模擬匯流排跑過，**實機還沒做**。同樣的定址改 ID 做法（解鎖 → 寫 ID → 用新 ID 上鎖 → ping 新舊 ID）2026-12-10 用 `servo_console/tools/servo_swap_id.py` 在實機做過一次（13 ↔ 31，全部舵機都接著），但那是另一支工具，不能算 `setid` 已實機驗證。模擬匯流排沒有模擬兩顆同 ID 撞在一起的回應，那個情況靠「`--to` 已在線就拒絕」和「寫完舊 ID 還有回應就報錯」擋。
 - **一次讀 56–70（15 bytes）**：和 Feetech SDK 的回讀做法相同（記憶中），沒在實機試過；servo_bench 在實機上只做過 1–2 bytes 的讀取。
 - **SYNC_WRITE**：沒在實機上跑過，預設不用。
 - **電流單位** 6.5 mA 沒有用電表校正；狀態位元的意義取自 servo_console 的整理，STS3215 官方表沒找到。
@@ -139,4 +145,4 @@ python -m pytest nous_duck/robot/tracks/tests -q
 
 CI：`.github/workflows/nous-duck-ci.yml` 的 `robot-tracks` job 跑同一組測試（Python 3.13）。
 
-涵蓋：封包與速度編碼、進出輪模式的寫入順序與讀回（含讀回不符、不回應）、左右正負號、斜坡（含停止與緊急停止都不超過減速度）、deadman、里程、各安全條件、Ctrl-C 流程、CLI 用 `--sim` 跑 `setup` → `run` → `restore`、`setid`、`calibrate`、`sweep`、`heat` 與故障注入。
+涵蓋：封包與速度編碼、進出輪模式的寫入順序與讀回（含讀回不符、不回應）、左右正負號、斜坡（含停止與緊急停止都不超過減速度）、deadman、里程、各安全條件、Ctrl-C 流程、CLI 用 `--sim` 跑 `setup` → `run` → `restore`、`setid`（含 `--allow-others`：10 顆在線改 14 → 41、24 → 40，其他 ID 的記憶表完全沒變、寫入紀錄只有對 `--from` 和新 ID 的三筆；`--to` 已在線、`--from` 不在線、沒給 `--from`、扭力開著、低電壓、留在身上的關節、寫完其他 ID 不見都拒絕或報錯）、`setup` 的設定快照與警告、`calibrate`、`sweep`、`heat` 與故障注入。
