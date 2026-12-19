@@ -338,6 +338,7 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
   - `drive-cmd` 的 `yaw` 是**車身真的轉速**（內迴路用陀螺儀追，上限 `yaw_max_body`）。
   - `drive-turn --deg N`：轉到角度（相對開始時的航向，正值左轉，|deg| ≤ 720），本機指令 `{deg, turn_id, duration:0.5, max_yaw?}`；同一個 `turn_id` 重送是心跳，0.5 s 沒心跳照斜坡停；`drive-cmd`、`drive-stop` 會取消。`duckd-ctl drive-turn` 自己每 0.15 s 送心跳到轉完，Ctrl-C 送 `drive-stop`。
   - `drive-status` 多了 `heading`、`applied`（ADR-0027 §2.4 D）、`turn`、`yaw_max_body`、`rate_saturated`、`vx_yielded`、`vx_requested`；里程轉角改用陀螺儀（`yaw_source: gyro`）。
+  - 2026-12-19 開車擁有權（ADR-0028 §2.3 第 3 點；「人優先、導航讓」待使用者確認）：`drive-start`／`drive-cmd`／`drive-turn`／`drive-stop` 可帶 `source`（`operator`＝控制台、`duckd-ctl`；`mission`＝導航；沒帶＝`operator`）。人在開車時導航的指令回 `reason: preempted`、沒有效果；人接手時導航的轉向以 `preempted` 結束；`drive-status` 多 `owner`、`preempted_count`、`last_preempted`；已經 ready 時 `drive-start` 回 `already: true`。驗證層級：單元測試（mock）。
   - `imu-status`：`{ok, age_s, euler_deg, accel, gyro, calibration, temperature_c, scale, scale_source, bias_ready, …}`（控制台畫面用）。
   - 驗證層級：單元測試＋模擬匯流排＋假陀螺儀、假 BNO055（mock），**沒有上過實機**。實機讀法（z 軸、單位、正負號）只有台架工具與 A 線實驗腳本驗過。
   - 還沒做：給導航的 gyro_z（ADR-0027 §2.4 E）要等 duck-link schema 升版那一批，duckd 現在沒有送 SensorFrame。

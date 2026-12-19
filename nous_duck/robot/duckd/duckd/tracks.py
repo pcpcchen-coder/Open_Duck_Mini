@@ -89,6 +89,13 @@ def drive_ids(calibration: CalibrationStatus) -> frozenset[int]:
     """匯流排允許清單要放的驅動 ID：照校正檔（未校正時是預設 40、41，只讀不出力）。"""
     return frozenset({calibration.left_id, calibration.right_id})
 COMMAND_MAX_S = 3.0
+#: 開車指令的來源與優先序（ADR-0028 §2.3、§5 第 1 項；「人優先、導航讓」是 §6 第 2 項待使用者確認的規則）。
+#: operator＝人在操作（控制台、duckd-ctl）；mission＝任務（導航）。沒帶 source 的舊客戶端當 operator（現有的客戶端都是人）。
+SOURCES = {"operator": 2, "mission": 1}
+DEFAULT_SOURCE = "operator"
+#: 擁有權（租約）在指令期限之後再留這麼久：同一個來源的下一筆指令接得上，別的低優先來源不會在兩筆之間插進來
+LEASE_GRACE_S = 0.5
+
 #: 停著（速度 0、沒有指令）超過這麼久就關扭力回到 off，要再 drive-start（不讓扭力一直開著沒人管）
 READY_IDLE_S = 10.0
 
@@ -133,10 +140,15 @@ class TrackDrive:
         self._estops = 0
         self._idle_since: float | None = None
         self._stop_why = "stop"
+        self.owner: dict | None = None  # {source, since, until}；until 之後沒有擁有者
+        self.preempted_count = 0
+        self.last_preempted: dict | None = None
 
     # ------------------------------------------------------------ 指令
     def start(self, now: float) -> dict:
-        if self.state in ("ready", "stopping"):
+        if self.state == "ready":  # 導航每個任務開始都送一次：已經可以開就照實說，不當錯誤（ADR-0028 §2.2）
+            return {"ok": True, "state": self.state, "already": True, "owner": self.owner_view(now)}
+        if self.state == "stopping":
             return {"ok": False, "error": f"履帶已經在 {self.state} 狀態"}
         got = self.io()
         if got is None:
@@ -159,7 +171,52 @@ class TrackDrive:
         log.info("履帶開始：ID %s 輪模式、扭力開（讀回確認）", self.ids)
         return {"ok": True, "state": self.state}
 
-    def command(self, vx: float, vy: float, yaw_rate: float, duration_s: float, now: float) -> dict:
+    # ------------------------------------------------------------ 擁有權（ADR-0028 §2.3）
+    def _active_owner(self, now: float) -> dict | None:
+        o = self.owner
+        if o is None:
+            return None
+        t = self.core.turn
+        if now < o["until"] or (o.get("turn_id") and t is not None and t.active and t.turn_id == o["turn_id"]):
+            return o
+        return None
+
+    def owner_view(self, now: float) -> dict | None:
+        o = self._active_owner(now)
+        if o is None:
+            return None
+        return {"source": o["source"], "since_s": round(now - o["since"], 3),
+                "until_s": round(max(0.0, o["until"] - now), 3), "turn_id": o.get("turn_id")}
+
+    def _preempted(self, source: str, now: float) -> dict:
+        o = self._active_owner(now)
+        self.last_preempted = {"source": source, "by": o["source"] if o else None, "t": round(now, 3)}
+        self.preempted_count += 1
+        return {"ok": False, "reason": "preempted", "owner": self.owner_view(now),
+                "error": f"{o['source'] if o else '?'} 正在開車（優先序比 {source} 高），這筆指令沒有效果"}
+
+    def _check_source(self, source) -> str | None:
+        return None if source in SOURCES else f"source 要是 {'／'.join(SOURCES)}（沒帶當 {DEFAULT_SOURCE}）"
+
+    def _claim(self, source: str, now: float, until: float, turn_id: str | None = None) -> dict | None:
+        """取得或延長開車擁有權。低優先來源碰到高優先的擁有者：回 preempted（呼叫端照回，不動車）。
+        高優先來源接手低優先的：低優先的轉向以 preempted 結束（車身指令直接被新指令取代）。"""
+        o = self._active_owner(now)
+        if o is not None and SOURCES[o["source"]] > SOURCES[source]:
+            return self._preempted(source, now)
+        if o is not None and o["source"] != source:
+            t = self.core.turn
+            if t is not None and t.active and o.get("turn_id") == t.turn_id:
+                self.core.stop_command(now, "preempted")
+            log.info("履帶擁有權：%s 接手 %s", source, o["source"])
+        since = o["since"] if o is not None and o["source"] == source else now
+        self.owner = {"source": source, "since": since, "until": until, "turn_id": turn_id}
+        return None
+
+    def command(self, vx: float, vy: float, yaw_rate: float, duration_s: float, now: float,
+                source: str = DEFAULT_SOURCE) -> dict:
+        if (err := self._check_source(source)) is not None:
+            return {"ok": False, "reason": "invalid", "error": err}
         vals = (vx, vy, yaw_rate, duration_s)
         if not all(isinstance(v, (int, float)) and math.isfinite(v) for v in vals):
             return {"ok": False, "reason": "invalid", "error": "vx、vy、yaw_rate、duration_s 要是數字"}
@@ -170,6 +227,8 @@ class TrackDrive:
         if self.state != "ready":
             return {"ok": False, "reason": "not_ready", "error": f"履帶是 {self.state}（先 drive-start）" +
                     (f"；停車原因：{'；'.join(self.fault)}" if self.fault else "")}
+        if (pre := self._claim(source, now, now + float(duration_s) + LEASE_GRACE_S)) is not None:
+            return pre
         try:
             info = self.core.command_body(float(vx), float(yaw_rate), now)
         except TrackCoreError as exc:
@@ -177,10 +236,13 @@ class TrackDrive:
         self._cmd = (float(vx), float(yaw_rate), now + float(duration_s))
         # yaw 是車身真的轉速：下一圈由內迴路（有航向來源時）換成給運動學的轉速，這裡還不知道兩邊履帶速度
         return {"ok": True, "max_track_speed": round(self.cfg.max_track_speed, 3),
-                "clamped": info["yaw_clamped"], **info}
+                "clamped": info["yaw_clamped"], "owner": self.owner_view(now), **info}
 
-    def turn(self, deg, turn_id, duration_s, max_yaw, now: float) -> dict:
-        """轉到角度（ADR-0027 §2.5）：新的 turn_id＝開始，同一個＝心跳。要先 drive-start（ready）。"""
+    def turn(self, deg, turn_id, duration_s, max_yaw, now: float, source: str = DEFAULT_SOURCE) -> dict:
+        """轉到角度（ADR-0027 §2.5）：新的 turn_id＝開始，同一個＝心跳。要先 drive-start（ready）。
+        擁有權：轉向進行中一直屬於發起的來源；心跳也要帶同一個 source。"""
+        if (err := self._check_source(source)) is not None:
+            return {"ok": False, "reason": "invalid", "error": err}
         if not isinstance(turn_id, str) or not turn_id or len(turn_id) > 64:
             return {"ok": False, "reason": "invalid", "error": "turn_id 要是 1～64 字的字串"}
         nums = (deg, duration_s) + (() if max_yaw is None else (max_yaw,))
@@ -191,6 +253,11 @@ class TrackDrive:
         if not heartbeat and self.state != "ready":
             return {"ok": False, "reason": "not_ready", "error": f"履帶是 {self.state}（先 drive-start）" +
                     (f"；停車原因：{'；'.join(self.fault)}" if self.fault else "")}
+        if heartbeat and (not t.active or self.owner is None or self.owner.get("turn_id") != turn_id):
+            # 已經結束（包括被別的來源接手，結果 preempted）：只回結果，心跳不能把它搶回來或重新開始
+            return {"ok": True, "turn": t.snapshot(), "owner": self.owner_view(now)}
+        if (pre := self._claim(source, now, now + float(duration_s) + LEASE_GRACE_S, turn_id=turn_id)) is not None:
+            return pre
         try:
             snap = self.core.turn_to(float(deg), turn_id, now, duration_s=float(duration_s),
                                      max_yaw=None if max_yaw is None else float(max_yaw))
@@ -199,10 +266,18 @@ class TrackDrive:
         if not heartbeat:
             self._cmd = None
             self._idle_since = None
-        return {"ok": True, "turn": snap}
+        return {"ok": True, "turn": snap, "owner": self.owner_view(now)}
 
-    def stop(self, now: float, why: str = "stop") -> dict:
-        """一般停止：照減速斜坡停下，停穩後關扭力。"""
+    def stop(self, now: float, why: str = "stop", source: str = DEFAULT_SOURCE) -> dict:
+        """一般停止：照減速斜坡停下，停穩後關扭力。
+        低優先來源（導航）在高優先來源（人）開車時送的停止沒有效果，回 preempted：導航結束任務時不會把人的操作停掉。
+        人的停止一律有效。緊急停止（estop）不看來源。"""
+        if (err := self._check_source(source)) is not None:
+            return {"ok": False, "reason": "invalid", "error": err}
+        o = self._active_owner(now)
+        if o is not None and SOURCES[o["source"]] > SOURCES[source]:
+            return self._preempted(source, now)
+        self.owner = None
         self._cmd = None
         if self.state == "ready":
             self.core.stop_command(now)
@@ -211,8 +286,9 @@ class TrackDrive:
         return {"ok": True, "state": self.state}
 
     def estop(self, reason: str, now: float) -> None:
-        """緊急停止：照減速斜坡停下並鎖住；斜坡途中再一次就直接關扭力（滑行）。"""
+        """緊急停止：照減速斜坡停下並鎖住；斜坡途中再一次就直接關扭力（滑行）。不看來源、不看擁有權。"""
         self._cmd = None
+        self.owner = None
         if self.state == "off":
             return
         self._estops += 1
@@ -305,6 +381,7 @@ class TrackDrive:
         got = self.io()
         self.state = "off"
         self._cmd = None
+        self.owner = None
         t = self.core.turn
         if t is not None and t.active:  # 扭力關了就不會再跑 cycle：轉向在這裡結束
             t.finish("safety" if self.fault else "cancelled", time.monotonic(), why)
@@ -325,6 +402,9 @@ class TrackDrive:
         return {
             **self.core.status_extras(now),
             "state": self.state,
+            "owner": self.owner_view(now),
+            "preempted_count": self.preempted_count,
+            "last_preempted": self.last_preempted,
             "ids": {"left": self.left_id, "right": self.right_id},
             "calibration": self.calibration.snapshot(),
             "fault": list(self.fault),
