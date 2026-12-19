@@ -61,12 +61,14 @@ def main(argv=None) -> int:
     ap.add_argument("--seed0", type=int, default=300)
     ap.add_argument("--workers", type=int, default=10)
     ap.add_argument("--cases", default=",".join(CASES))
+    ap.add_argument("--yaw-effs", default=",".join(str(y) for y in YAW_EFFS), help="要掃的 yaw_eff，逗號分隔（預設全部）")
     ap.add_argument("--out", type=Path, required=True)
     a = ap.parse_args(argv)
     t0 = time.time()
     seeds = range(a.seed0, a.seed0 + a.seeds)
     cases = a.cases.split(",")
-    jobs = [(f"chassis_tracks+{c}", ye, s, PLACES[i % len(PLACES)], CASES[c]) for c in cases for ye in YAW_EFFS for i, s in enumerate(seeds)]
+    yaw_effs = [float(y) for y in a.yaw_effs.split(",")]
+    jobs = [(f"chassis_tracks+{c}", ye, s, PLACES[i % len(PLACES)], CASES[c]) for c in cases for ye in yaw_effs for i, s in enumerate(seeds)]
     with ProcessPoolExecutor(a.workers) as ex:
         trips = list(ex.map(run_trip, jobs, chunksize=2))
     summ = summarize_trips(trips)
@@ -86,7 +88,7 @@ def main(argv=None) -> int:
         "profile": {"commands": prof.commands, "tau_s": prof.tau_s, "nav": prof.nav, "planner": prof.planner, "assumptions": prof.assumptions},
         "profile_dock_turn_yaw_tol": DOCK_TURN_YAW_TOL,
         "cases": CASES,
-        "yaw_effs": YAW_EFFS,
+        "yaw_effs": yaw_effs,
         "seeds": [a.seed0, a.seed0 + a.seeds - 1],
         "gap_whatif_mm": GAP_WHATIF_MM,
         "trip_summary": summ,

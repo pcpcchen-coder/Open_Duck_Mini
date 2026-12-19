@@ -37,7 +37,8 @@
 </p>
 <p id="legless-notice" class="notice" role="note" hidden>
   <strong>拆腿版（機體設定 legless）：</strong>髖 pitch、膝、踝（ID 12–14、22–24）已經拆掉，不會連線也不算故障；髖 yaw／roll（ID 10、11、20、21）被骨盆架鎖在履帶底盤上，保持關扭力。
-  履帶由驅動舵機 40／41 推動，在「履帶」分頁操作。3D 裡的履帶底盤是<strong>設計 v0／示意</strong>，還沒印、沒有實機。
+  平常在「操控」分頁經 duckd 一起控制履帶、頭頸、表情，同時照常對話；移動一律參考 BNO055 的航向（ADR-0027）。「調校（維修）模式」只用來調偏移、舵機設定、掃描、單顆測試，那時不能開車。
+  經 duckd 操控（航向回饋、轉到角度、頭頸、表情音效）<strong>實機只驗了左轉 90° 一次</strong>；右轉、搖桿、頭頸、表情音效還沒在實機驗。3D 裡的履帶底盤是<strong>設計 v0／示意</strong>（照 CAD 畫的，不是量實物）。
 </p>
 
 <main class="console-layout">
@@ -77,7 +78,7 @@
   <aside class="panel side-panel" aria-label="工具">
     <div class="tabbar" role="tablist" aria-label="工具">
       <button type="button" role="tab" data-tab="joint" aria-selected="true">選取</button>
-      <button type="button" role="tab" data-tab="tracks" aria-selected="false" hidden>履帶</button>
+      <button type="button" role="tab" data-tab="tracks" aria-selected="false" hidden>操控</button>
       <button type="button" role="tab" data-tab="power" aria-selected="false">電力</button>
       <button type="button" role="tab" data-tab="poses" aria-selected="false">姿勢</button>
       <button type="button" role="tab" data-tab="offsets" aria-selected="false">偏移</button>

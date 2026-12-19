@@ -346,3 +346,84 @@ def test_preview_volume_is_capped_by_the_prompt_volume_cap(tmp_path, monkeypatch
 
     asyncio.run(scenario())
     rx.close()
+
+
+def id_cue(rid, sound="quack_happy", expression="happy"):
+    return json.dumps({"v": 1, "kind": "expression_sound", "sound": sound, "expression": expression,
+                       "cause": "local_express", "id": rid}).encode()
+
+
+def test_cue_with_id_replies_played_at_start_or_refused_with_reason(tmp_path, monkeypatch):
+    """duckd 本機手動表情（A2）：提示帶 id → 回 expression_sound_result。played＝第一段已寫進播放裝置（不等播完）。"""
+    svc, sinks, port = make_service(tmp_path, monkeypatch, {"features.expression_sounds": True,
+                                                            "audio.expression_night_quiet": False})
+    playing_when_replied = []
+    real_sink = svc.sfx.sink_factory
+
+    def slow_sink():  # 每段寫入停一下：音效要比回覆慢很多才播完
+        s = real_sink()
+        w = s.write
+
+        def write(pcm):
+            w(pcm)
+            time.sleep(0.01)
+        s.write = write
+        return s
+    svc.sfx.sink_factory = slow_sink
+    rx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    rx.bind(("127.0.0.1", 0))
+    rx.settimeout(5)
+
+    def recv():
+        r = json.loads(rx.recv(4096))
+        playing_when_replied.append(svc.sfx.is_playing)
+        return r
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        task = asyncio.ensure_future(svc.run())
+        await until(lambda: svc._control_transport is not None)
+        rx.sendto(id_cue("a1"), ("127.0.0.1", port))
+        r = await loop.run_in_executor(None, recv)
+        assert r == {"v": 1, "kind": "expression_sound_result", "id": "a1", "played": True, "reason": None}
+        assert playing_when_replied == [True]  # 開始播就回，不等播完
+        await until(lambda: not svc._expr_lock.locked())
+        # 對話中：沒播，帶原因
+        svc.on_control(b'{"v":1,"kind":"presence","state":"listening"}')
+        rx.sendto(id_cue("a2", "coo_love", "love"), ("127.0.0.1", port))
+        r = await loop.run_in_executor(None, recv)
+        assert r["id"] == "a2" and r["played"] is False and r["reason"] == "conversation"
+        svc.stop.set()
+        task.cancel()
+
+    asyncio.run(scenario())
+    rx.close()
+
+
+def test_cue_with_id_reports_playback_error_as_not_played(tmp_path, monkeypatch):
+    svc, sinks, port = make_service(tmp_path, monkeypatch, {"features.expression_sounds": True,
+                                                            "audio.expression_night_quiet": False})
+
+    class Busy:
+        def write(self, pcm):
+            raise PlaybackError("aplay: Device or resource busy")
+
+        def close(self):
+            pass
+
+    svc.sfx.sink_factory = Busy
+    rx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    rx.bind(("127.0.0.1", 0))
+    rx.settimeout(5)
+
+    async def scenario():
+        task = asyncio.ensure_future(svc.run())
+        await until(lambda: svc._control_transport is not None)
+        rx.sendto(id_cue("b1"), ("127.0.0.1", port))
+        r = await asyncio.get_running_loop().run_in_executor(None, lambda: json.loads(rx.recv(4096)))
+        assert r["id"] == "b1" and r["played"] is False and r["reason"] == "playback_error"
+        svc.stop.set()
+        task.cancel()
+
+    asyncio.run(scenario())
+    rx.close()

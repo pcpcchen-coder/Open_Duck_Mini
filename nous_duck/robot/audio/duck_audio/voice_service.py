@@ -419,6 +419,9 @@ class VoiceService:
         - `{"v":1,"kind":"presence","state":"speaking"}`：對話狀態。對話進行中不聽喚醒詞、不播表情音效。30 秒沒更新就當作結束。
         - `{"v":1,"kind":"expression_sound","sound":"quack_happy","expression":"happy","cause":"nous_express"}`：duckd 的表情音效提示。
         - `{"v":1,"kind":"sound_preview","sound":"quack_happy"}`：設定頁「用鴨子喇叭播」；播完（或被擋下）回覆到送來的位址。
+        - 表情音效提示多帶 `"id"`（duckd 本機手動表情，A2）：回覆 `{"v":1,"kind":"expression_sound_result","id":…,
+          "played":true|false,"reason":…}` 到送來的位址。`played: true`＝第一段聲音已寫進播放裝置（開始播了），
+          不代表喇叭真的有聲音；`false` 帶原因。沒帶 `id` 不回（舊版 duckd、Nous 的 express 照舊）。規則不變。
         """
         try:
             m = json.loads(data.decode("utf-8"))
@@ -428,8 +431,10 @@ class VoiceService:
             return
         if m.get("kind") in ("expression_sound", "sound_preview") and isinstance(m.get("sound"), str):
             preview = m["kind"] == "sound_preview"
+            rid = m.get("id") if not preview and isinstance(m.get("id"), str) else None
             self.request_sound(m["sound"][:40], preview=preview, cause="preview" if preview else str(m.get("cause", ""))[:40],
-                               expression=str(m.get("expression", ""))[:40], reply_to=addr if preview else None)
+                               expression=str(m.get("expression", ""))[:40], reply_to=addr if preview else None,
+                               result_to=(addr, rid[:40]) if rid and addr is not None else None)
             return
         if m.get("kind") != "presence":
             return
@@ -496,8 +501,11 @@ class VoiceService:
 
     # ---- 表情音效（ADR-0024）----
 
-    def request_sound(self, sound: str, *, preview: bool, cause: str = "", expression: str = "", reply_to=None) -> None:
-        """在事件迴圈上呼叫：照 `expression_sound` 的規則決定播不播；要播就丟到執行緒播（不卡住事件迴圈）。"""
+    def request_sound(self, sound: str, *, preview: bool, cause: str = "", expression: str = "", reply_to=None,
+                      result_to=None) -> None:
+        """在事件迴圈上呼叫：照 `expression_sound` 的規則決定播不播；要播就丟到執行緒播（不卡住事件迴圈）。
+
+        `result_to`：(位址, id)，duckd 本機手動表情要知道有沒有開始播（見 `on_control`）。"""
         now = self._now()
         lt = time.localtime()
         d = self.expr_gate.decide(sound, now, lt.tm_hour * 60 + lt.tm_min, preview=preview, conversation=now < self._busy_until,
@@ -508,15 +516,22 @@ class VoiceService:
         if not d.allowed:
             (log.debug if d.reason == "disabled" else log.info)("%s 沒播：%s", what, d.reason_zh)
             self._reply(reply_to, {"sound": sound, "status": "refused", "reason": d.reason, "reason_zh": d.reason_zh})
+            self._send_result(result_to, False, d.reason)
             return
         assert self.loop is not None
-        self.loop.run_in_executor(None, self._play_expression, sound, preview, what, reply_to)
+        self.loop.run_in_executor(None, self._play_expression, sound, preview, what, reply_to, result_to)
 
-    def _play_expression(self, sound: str, preview: bool, what: str, reply_to) -> None:
+    def _play_expression(self, sound: str, preview: bool, what: str, reply_to, result_to=None) -> None:
         """在執行緒裡播。`_expr_lock` 已經由 `request_sound` 拿到，這裡負責放開。"""
         out: dict = {"sound": sound}
+        started = []
+
+        def on_started() -> None:  # 播放執行緒：第一段寫進裝置，馬上回報（不等播完）
+            started.append(True)
+            self._post(self._send_result, result_to, True, None)
+
         try:
-            r = self.sfx.play_sfx(sound, volume=self.expr_gate.settings.volume, ignore_cooldown=True)
+            r = self.sfx.play_sfx(sound, volume=self.expr_gate.settings.volume, ignore_cooldown=True, on_started=on_started)
             if r.status == "played":
                 out.update(status="played", duration_s=round(r.duration_s, 3), gain=round(r.gain, 3))
                 log.info("%s：播了 %.2f 秒（增益 %.2f）", what, r.duration_s, r.gain)
@@ -535,7 +550,22 @@ class VoiceService:
         if out["status"] == "played":
             t = self._now()
             self._post(lambda: self.expr_gate.played(sound, t, preview=preview))
+        if not started:  # 沒開始播（擋下、找不到喇叭、播放失敗）：回報沒播與原因
+            self._post(self._send_result, result_to, False, out.get("reason") or out["status"])
         self._post(self._reply, reply_to, out)
+
+    def _send_result(self, result_to, played: bool, reason: str | None) -> None:
+        """回覆 duckd 本機手動表情「有沒有開始播」。只回 loopback；沒帶 id 的提示不回。"""
+        if result_to is None or self._control_transport is None:
+            return
+        addr, rid = result_to
+        try:
+            if not ipaddress.ip_address(addr[0]).is_loopback:
+                return
+            msg = {"v": 1, "kind": "expression_sound_result", "id": rid, "played": played, "reason": reason}
+            self._control_transport.sendto(json.dumps(msg, separators=(",", ":")).encode(), addr)
+        except (OSError, ValueError):
+            pass
 
     def _reply(self, addr, msg: dict) -> None:
         """試聽的結果回給送來的程式（設定頁）。只回 loopback。"""

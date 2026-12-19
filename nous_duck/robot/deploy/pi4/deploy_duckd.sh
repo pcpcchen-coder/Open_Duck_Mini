@@ -19,6 +19,10 @@
 #
 # 與舵機控制台（duck-console）互斥：兩個服務可以同時跑，但舵機匯流排同一時間只給一個。
 # duckd 接手前會檢查 /dev/ttyACM0 有沒有被別的程式開著，有就拒絕（不搶）；控制台那邊也有同樣的檢查。
+#
+# 2026-12-19 拆腿版預設：Pi 上 ~/duck/body_profile.json 是 legless 時自動加 --tracks（duckd 驅動履帶），
+# 並檢查 ~/duck/imu_calibration.json（只提醒、不寫）。雙足不變。要覆寫：DUCKD_EXTRA_ARGS="…"（設成空字串＝不加）。
+# 注意：J1 與 duckd 持有 BNO055 那批合併前，duckd 開車沒有航向回饋（使用者 12-19：移動一律參考 BNO055）。
 set -euo pipefail
 
 MODE=deploy
@@ -36,6 +40,11 @@ if [ "$MODE" = uninstall ]; then
   echo "已停止並移除 $UNIT 服務（~/duck/duckd 與 ~/duck/duckd-venv 保留；要刪請自己刪）"
   exit 0
 fi
+
+. "$(dirname "$0")/deploy_args.sh"
+LEGLESS="$(pi_is_legless "$HOST")"
+EXTRA="$(duckd_extra_args "$LEGLESS")"
+echo "機體設定：$([ "$LEGLESS" = 1 ] && echo 拆腿版 || echo 雙足)；duckd 額外參數：${EXTRA:-（無）}$([ -n "${DUCKD_EXTRA_ARGS+set}" ] && echo "（DUCKD_EXTRA_ARGS 指定）")"
 
 echo "== 1/3 複製到 $HOST:~/duck/duckd"
 ssh "$HOST" 'test -x ~/duck/runtime-venv/bin/python && test -x ~/duck/uv-tool/bin/uv' || { echo "Pi 上沒有 ~/duck/runtime-venv 或 ~/duck/uv-tool，先跑 setup_runtime.sh"; exit 1; }
@@ -102,7 +111,7 @@ RuntimeDirectoryMode=0700
 # 設定讀不到（還沒跑 deploy_settings.sh、檔案壞掉）時 duckd 自己退回 30°/s、±15°（duckd/settings_in.py）。
 # 眼睛：送到兩片 GC9A01（要先在 config.txt 開 dtparam=spi=on）；打不開就只寫虛擬面板 /run/duckd/eyes.png，
 # capabilities.eyes 會回報原因。15 fps：桌上實測 20 MHz 約 16 fps 是上限，留一點給控制迴圈。
-ExecStart=$PI_HOME/duck/duckd-venv/bin/python -m duckd --body head --settings-dir $PI_HOME/duck/settings --ctl-socket /run/duckd/duckd.sock --eyes-hw --eyes-fps 15 --eyes-panel /run/duckd/eyes.png ${DUCKD_EXTRA_ARGS:-} \$DUCKD_TEST_ARGS
+ExecStart=$PI_HOME/duck/duckd-venv/bin/python -m duckd --body head --settings-dir $PI_HOME/duck/settings --ctl-socket /run/duckd/duckd.sock --eyes-hw --eyes-fps 15 --eyes-panel /run/duckd/eyes.png $EXTRA \$DUCKD_TEST_ARGS
 Restart=on-failure
 RestartSec=3
 # DUCKD_TEST_ARGS：測試腳本（duckd/tools/head_check.sh）用 drop-in 臨時加參數；平常是空的
@@ -119,6 +128,8 @@ if [ "$MODE" = test ]; then
   echo "== 在 Pi 上跑測試（不碰硬體；上游步態腳本用假的硬體介面載入）"
   ssh "$HOST" 'cd ~/duck/duckd && DUCK_RUNTIME_DIR=~/duck/Open_Duck_Mini_Runtime DUCK_ONNX=~/duck/BEST_WALK_ONNX_2.onnx ~/duck/duckd-venv/bin/python -m pytest tests -q -s -p no:cacheprovider'
 fi
+
+[ "$LEGLESS" = 1 ] && check_imu_calibration "$HOST"
 
 ENABLED="$(ssh "$HOST" "systemctl is-enabled $UNIT 2>/dev/null || true")"
 ACTIVE="$(ssh "$HOST" "systemctl is-active $UNIT 2>/dev/null || true")"

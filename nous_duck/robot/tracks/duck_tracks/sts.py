@@ -36,6 +36,20 @@ class BadReply(BusError):
     pass
 
 
+class PortGone(BusError):
+    """序列埠本身不見了（USB 被拔掉、轉接板斷電）：之後任何讀寫都到不了舵機。
+
+    pyserial 這時丟的是 `SerialException`（`OSError` 的子類別），例如
+    「write failed: [Errno 19] No such device」（2026-12-19 實機 T4b）。
+    **程式已經沒辦法讓舵機停下**：輪模式的舵機會照最後收到的速度繼續轉，只能切舵機電源。
+    """
+
+
+#: 序列埠不見時給人看的話（CLI、測試共用）
+PORT_GONE_ADVICE = ("匯流排已斷，程式無法讓舵機停下：舵機會照最後收到的速度繼續轉。"
+                    "請立刻切斷舵機電源。插回 USB 也不會讓它停，要重新執行指令才能再控制。")
+
+
 def checksum(body: bytes) -> int:
     return (~sum(body)) & 0xFF
 
@@ -105,6 +119,17 @@ class Bus:
         self.link = link
         self.timeout = timeout
         self.last_error: dict[int, int] = {}
+        self.gone: str | None = None  # 序列埠不見時的原因；之後每次讀寫都直接丟 PortGone
+
+    def _io(self, what: str, fn, *args):
+        """呼叫 link 的讀寫；序列埠消失（OSError，含 pyserial 的 SerialException）一律變成 PortGone。"""
+        if self.gone is not None:
+            raise PortGone(self.gone)
+        try:
+            return fn(*args)
+        except OSError as e:
+            self.gone = f"序列埠不見了（{what}：{e}）"
+            raise PortGone(self.gone) from e
 
     def _send(self, sid: int, instr: int, params: bytes = b"", reply: bool = True, retries: int = 2):
         """送出並等回應；沒回應或封包壞掉時重送（讀取和同值寫入重送無副作用）。
@@ -114,19 +139,23 @@ class Bus:
         for attempt in range(retries + 1):
             try:
                 return self._send_once(sid, instr, params, reply)
+            except PortGone:
+                raise  # 重送沒有用
             except BusError:
                 if attempt == retries:
                     raise
                 time.sleep(0.002)
 
     def _send_raw(self, pkt: bytes) -> None:
+        if self.gone is not None:
+            raise PortGone(self.gone)
         try:
             self.link.reset_input_buffer()
-        except Exception:  # noqa: BLE001 有些 link 沒有這個功能
+        except Exception:  # noqa: BLE001 有些 link 沒有這個功能（序列埠真的不見了，下面的 write 會發現）
             pass
-        self.link.write(pkt)
+        self._io("寫入", self.link.write, pkt)
         if hasattr(self.link, "flush"):
-            self.link.flush()
+            self._io("寫入", self.link.flush)
 
     def _send_once(self, sid: int, instr: int, params: bytes, reply: bool):
         pkt = build_packet(sid, instr, params)
@@ -137,8 +166,8 @@ class Bus:
         echo_checked = False
         deadline = time.monotonic() + self.timeout
         while True:
-            n = getattr(self.link, "in_waiting", 0) or 1
-            chunk = self.link.read(n)
+            n = self._io("讀取", lambda: getattr(self.link, "in_waiting", 0)) or 1
+            chunk = self._io("讀取", self.link.read, n)
             if chunk:
                 buf += chunk
             # 半雙工板子若會回送自己發出的封包，先丟掉（回送與回應可能同時到）

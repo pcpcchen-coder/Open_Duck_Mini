@@ -125,7 +125,7 @@ def test_full_session_never_writes_legs(tmp_path):
     assert h.cmd("look", {"head_yaw": 0.0, "head_pitch": 0.0})["status"] == "accepted"
     run(1.0)
     assert h.cmd("gesture", {"name": "nod"})["status"] == "accepted"
-    run(3.5)
+    run(5.0)
     assert h.events("gesture_done")[0]["data"]["completed"] is True
     h.cmd("presence", {"state": "thinking"})
     run(1.0)

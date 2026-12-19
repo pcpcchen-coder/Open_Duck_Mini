@@ -124,9 +124,36 @@ details ul { padding-left: 18px; margin: 6px 0; }
 }
 
 /* 拆腿履帶版（build_console.mjs --variant tracks） */
+.stage-paused { position: absolute; left: 12px; top: 12px; padding: 4px 10px; border-radius: 6px; background: var(--panel, #fff); border: 1px solid var(--line, #c9ced6); font-size: 13px; pointer-events: none; }
+.stage-paused[hidden] { display: none; }
 .cart-badge { position: absolute; left: 12px; bottom: 12px; padding: 4px 10px; border-radius: 6px; background: var(--warn-bg, #fff4d6); color: var(--warn-ink, #7a5200); font-size: 13px; font-weight: 600; pointer-events: none; }
 .jrow.is-locked { opacity: 0.75; }
 .jrow.is-locked .jname::after { content: "（鎖住）"; color: var(--warn-ink, #7a5200); font-size: 12px; }
 .drive-pad { display: grid; grid-template-areas: ". fwd ." "left stop right" ". back ."; grid-template-columns: repeat(3, 1fr); gap: 6px; max-width: 300px; margin: 8px 0; touch-action: none; user-select: none; }
 .drive-pad .btn { padding: 14px 6px; font-size: 15px; }
 .drive-pad .btn.is-active { background: var(--accent); color: #fff; }
+
+/* 拆腿版「操控」分頁（operate_panel.ts） */
+.op-section { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 6px; }
+.op-section > h3 { margin: 4px 0 6px; }
+.op-status .kv { margin: 4px 0; }
+.op-status .flag, .feature-list { color: var(--warn-ink, #7a5200); }
+.feature-list { margin: 4px 0; padding-left: 18px; }
+.op-sticks { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.joystick { width: 180px; height: 180px; touch-action: none; user-select: none; cursor: grab; border-radius: 50%; background: var(--soft); }
+.joystick.is-disabled { cursor: not-allowed; }
+.drive-pad.drive-pad-small { max-width: 132px; gap: 4px; }
+.drive-pad.drive-pad-small .btn { padding: 6px 4px; font-size: 13px; }
+.op-turn { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 8px 0 2px; }
+.op-turn .btn { padding: 4px 8px; }
+.op-turn .num { width: 64px; padding: 3px 4px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: inherit; font: inherit; }
+.head-sliders { display: grid; gap: 4px; }
+.head-row { display: grid; grid-template-columns: 2.4em 1fr 2.4em; grid-template-areas: "label label label" "lo slider hi" "val val actual"; align-items: center; column-gap: 4px; }
+.head-row > label { grid-area: label; }
+.head-row > input[type="range"] { grid-area: slider; width: 100%; }
+.head-row > .lo { grid-area: lo; text-align: right; }
+.head-row > .hi { grid-area: hi; }
+.head-row > .val { grid-area: val; text-align: left; }
+.head-row > .act { grid-area: actual; grid-column: 2 / 4; }
+.num-out { font-variant-numeric: tabular-nums; text-align: right; }
+.expr-grid .btn { padding: 4px 10px; }

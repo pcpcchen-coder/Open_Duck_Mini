@@ -37,9 +37,15 @@ class Part:
 
     #: 列印時上下翻過來（繞 x 轉 180°）。`solid` 仍是設計用的方向（`place` 用它）。
     print_flip: bool = False
+    #: 列印時繞 x 轉的角度（度；print_flip 等於 180）。2026-12-16 斜插蓋子用 90：蓋子立起來、夾塊那端貼床。
+    print_rot_x: float = 0.0
+
+    def print_angle_x(self) -> float:
+        return 180.0 if self.print_flip else self.print_rot_x
 
     def printable(self) -> Manifold:
-        m = self.solid.rotate([180, 0, 0]) if self.print_flip else self.solid
+        a = self.print_angle_x()
+        m = self.solid.rotate([a, 0, 0]) if a else self.solid
         x0, y0, z0, x1, y1, z1 = m.bounding_box()
         return m.translate([-(x0 + x1) / 2, -(y0 + y1) / 2, -z0])
 
@@ -126,21 +132,47 @@ def sprocket_screw_xy() -> list[tuple[float, float]]:
     return [(r * math.cos(math.radians(45 + 90 * k)), r * math.sin(math.radians(45 + 90 * k))) for k in range(4)]
 
 
+def idler_bearings_z() -> tuple[tuple[float, float], tuple[float, float]]:
+    """導輪裡兩顆軸承的 z 範圍（區域座標，z = 0 是靠車身那面）：(內側那顆, 外側那顆)，中間隔著一長段 Ø10.5 的肩。
+    （外圈碰到肩的位置；夾緊時外側那顆被中間管頂住，比這裡再往外 IDLER_MID_PLAY，見 idler_nut_z。）"""
+    i0, o0 = P.IDLER_INNER_BEARING_Z0, P.IDLER_OUTER_BEARING_Z0
+    return (i0, i0 + P.BEARING_W), (o0, o0 + P.BEARING_W)
+
+
 def idler_bearing_z() -> tuple[float, float]:
-    """導輪裡兩顆軸承的 z 範圍（區域座標，z = 0 是內側面）。"""
-    z1 = wheel_width() - P.NUT_POCKET_DEPTH
-    return z1 - P.BEARING_N * P.BEARING_W, z1
+    """兩顆軸承合起來的 z 範圍（內側那顆的內面到外側那顆的外面）。"""
+    (i0, _), (_, o1) = idler_bearings_z()
+    return i0, o1
+
+
+def idler_nut_z() -> tuple[float, float]:
+    """螺帽在導輪裡的 z 範圍：坐在外側軸承內圈上。"""
+    # 夾緊時外側軸承的內圈被中間管頂住，比它的外圈碰到肩的位置再往外 IDLER_MID_PLAY
+    o1 = idler_bearings_z()[0][1] + mid_spacer_length() + P.BEARING_W
+    return o1, o1 + P.NUT_H
+
+
+def idler_bolt_protrusion() -> float:
+    """M4 螺栓尾端露出螺帽多少（頭在導輪板內側面）。"""
+    tail = P.IDLER_PLATE_Y0 + P.IDLER_BOLT_L
+    return tail - (P.WHEEL_Y0 + idler_nut_z()[1])
 
 
 def build_idler() -> Manifold:
-    """導輪：和驅動鏈輪同齒形；z = 0 是靠車身那面。內側 Ø9.5 讓間隔管穿過，接著兩顆 624ZZ，外側是螺帽沉孔。"""
+    """導輪：和驅動鏈輪同齒形；z = 0 是靠車身那面。2026-12-17 修正：兩顆 624ZZ 分開，
+    內側那顆從靠車身那面壓進 Ø13.1 的孔（z 2～7）、外側那顆從外側面壓進 Ø13.1 的孔（z 22～27），
+    中間一長段 Ø10.5 的肩兩端各擋一顆的外圈。螺帽在外側那段 Ø13.1 孔裡（坐在外側軸承內圈上）。"""
     w = wheel_width()
-    b0, b1 = idler_bearing_z()
+    (i0, i1), (o0, o1) = idler_bearings_z()
     m = _wheel_body(0.0)
+    bore = (P.BEARING_D + P.BEARING_FIT) / 2
     cuts = [
-        cyl("z", (0, 0, 0), P.BEARING_SHOULDER_D / 2, -1, b0 + 0.01, SEG),
-        cyl("z", (0, 0, 0), (P.BEARING_D + P.BEARING_FIT) / 2, b0, b1, SEG),
-        cyl("z", (0, 0, 0), P.NUT_POCKET_D / 2, b1 - 0.01, w + 1, SEG),
+        cyl("z", (0, 0, 0), bore, -1, i1, SEG),  # 內側：從靠車身那面一路 Ø13.1 到肩
+        cyl("z", (0, 0, 0), P.IDLER_SHOULDER_D / 2, i1 - 0.01, o0 + 0.01, SEG),  # 肩（讓中間管過）
+        cyl("z", (0, 0, 0), bore, o0, w + 1, SEG),  # 外側：從肩一路 Ø13.1 到外側面（軸承、螺帽、套筒）
+        # 兩面孔口各倒 0.5 mm 的 45° 角：壓軸承時好對準；靠車身那面貼床，也抵掉第一層往外擠（象腳）把孔口縮小
+        Manifold.cylinder(P.IDLER_BORE_CHAMFER + 0.01, bore + P.IDLER_BORE_CHAMFER, bore - 0.01, SEG).translate([0, 0, -0.01]),
+        Manifold.cylinder(P.IDLER_BORE_CHAMFER + 0.01, bore - 0.01, bore + P.IDLER_BORE_CHAMFER, SEG).translate([0, 0, w - P.IDLER_BORE_CHAMFER]),
     ]
     # 減重：齒圈和軸承座之間挖 6 個孔
     for k in range(6):
@@ -150,13 +182,83 @@ def build_idler() -> Manifold:
 
 
 def spacer_length() -> float:
-    """導輪板外側面到內側軸承內圈的距離。"""
-    return P.WHEEL_Y0 + idler_bearing_z()[0] - P.IDLER_PLATE_Y1
+    """間隔管：導輪板外側面到內側軸承內圈的距離。"""
+    return P.WHEEL_Y0 + idler_bearings_z()[0][0] - P.IDLER_PLATE_Y1
+
+
+def mid_spacer_length() -> float:
+    """兩顆軸承內圈之間的中間管：比肩長 IDLER_MID_PLAY。"""
+    (_, i1), (o0, _) = idler_bearings_z()
+    return o0 - i1 + P.IDLER_MID_PLAY
+
+
+def _ring_boss(z0: float, z1: float) -> Manifold:
+    return cyl("z", (0, 0, 0), P.RING_BOSS_D / 2, z0, z1, 48)
 
 
 def build_spacer() -> Manifold:
-    L = spacer_length()
-    return cyl("z", (0, 0, 0), P.SPACER_OD / 2, 0, L, 48) - cyl("z", (0, 0, 0), P.SPACER_ID / 2, -1, L + 1, 32)
+    """間隔管（帽形）：z = 0 貼導輪板、Ø11.5 的粗段，頂內側軸承那端縮成 Ø5.8 的凸台（只碰內圈）。粗段朝下印。"""
+    L, b = spacer_length(), P.RING_BOSS_L
+    m = cyl("z", (0, 0, 0), P.SPACER_BODY_D / 2, 0, L - b, 96) + _ring_boss(L - b - 0.01, L)
+    return m - cyl("z", (0, 0, 0), P.SPACER_ID / 2, -1, L + 1, 32)
+
+
+def mid_spacer_cone() -> float:
+    """中間管兩端 45° 斜面的軸向長度（從凸台外徑到中段外徑）。"""
+    return (P.MID_BODY_D - P.RING_BOSS_D) / 2
+
+
+def build_mid_spacer() -> Manifold:
+    """中間管：兩端 Ø5.8 的凸台只碰內圈，45° 斜面接到 Ø9.5 的中段（站著印、不用支撐）。"""
+    L, b, c = mid_spacer_length(), P.RING_BOSS_L, mid_spacer_cone()
+    rb, rm = P.RING_BOSS_D / 2, P.MID_BODY_D / 2
+    cone_lo = Manifold.cylinder(c, rb, rm, 96).translate([0, 0, b])
+    mid = cyl("z", (0, 0, 0), rm, b + c - 0.01, L - b - c + 0.01, 96)
+    cone_hi = Manifold.cylinder(c, rm, rb, 96).translate([0, 0, L - b - c])
+    m = union_all([_ring_boss(0, b + 0.01), cone_lo, mid, cone_hi, _ring_boss(L - b - 0.01, L)])
+    return m - cyl("z", (0, 0, 0), P.SPACER_ID / 2, -1, L + 1, 32)
+
+
+def slot_filler_pair(x_bolt: float) -> tuple[Manifold, Manifold]:
+    """長槽填塊（左邊，車座標；2026-12-17 設計、2026-12-18 採用）：M4 在 x_bolt 時，後面、前面各一塊，把長槽填滿。
+    深度和導輪板一樣（y 89～97，兩面齊平），寬 4.2；靠螺栓那端凹 R 2.1，靠長槽端那端凸 R 2.1。
+    中線上的厚度：後面那塊 x_bolt − 72、前面那塊 80 − x_bolt（x 73、79 兩個位置只有 1 mm）。"""
+    r, z = P.FILLER_R, P.WHEEL_Z
+    x0, x1 = P.X_IDLER - P.IDLER_ADJUST, P.X_IDLER + P.IDLER_ADJUST
+    y0, y1 = P.IDLER_PLATE_Y0, P.IDLER_PLATE_Y1
+
+    def stadium(a: float, b: float) -> Manifold:
+        return Manifold.batch_hull([cyl("y", (a, 0, z), r, y0, y1, 48), cyl("y", (b, 0, z), r, y0, y1, 48)])
+
+    # 靠螺栓那端：凹 R 2.1 包住 M4，上下兩個尖角削到厚度約 0.6 再停（|x − x_bolt| < 1.5 不要），免得印出細毛邊
+    hole = cyl("y", (x_bolt, 0, z), r, y0 - 1, y1 + 1, 48) + box(x_bolt - 1.5, x_bolt + 1.5, y0 - 1, y1 + 1, z - r - 1, z + r + 1)
+    return stadium(x0, x_bolt) - hole, stadium(x_bolt, x1) - hole
+
+
+def _filler_to_print(m: Manifold) -> Manifold:
+    """填塊從車座標轉成列印方向：深度（y）朝上，平放的面是導輪板外側面那面。"""
+    m = m.rotate([-90, 0, 0])  # (x, y, z) → (x, z, −y)
+    x0, y0, z0, _, _, _ = m.bounding_box()
+    return m.translate([-x0, -y0, -z0])
+
+
+def _filler_place(m: Manifold, x_bolt: float, front: bool, side: int) -> Manifold:
+    """x 76 那塊（列印方向）擺回車上：後面那塊把 _filler_to_print 反過來；前面那塊再繞 M4 軸轉 180°（形狀一樣）。"""
+    x0, _, z0, _, _, _ = slot_filler_pair(x_bolt)[0].bounding_box()
+    placed = m.translate([x0, z0, -P.IDLER_PLATE_Y1]).rotate([90, 0, 0])  # (x, z, −y) → (x, y, z)
+    if front:
+        placed = rotate_about(placed, "y", 180.0, (x_bolt, 0, P.WHEEL_Z))
+    return placed if side > 0 else mirror_y(placed)
+
+
+def build_slot_filler_set() -> Manifold:
+    """一組長槽填塊：FILLER_POSITIONS 每個位置一排（左：後面那塊，右：前面那塊）。左右導輪共用（填塊沿 y 擠出，鏡像一樣）。"""
+    pieces = []
+    for i, xb in enumerate(P.FILLER_POSITIONS):
+        rear, front = slot_filler_pair(xb)
+        pieces.append(_filler_to_print(rear).translate([0, i * P.FILLER_PITCH, 0]))
+        pieces.append(_filler_to_print(front).translate([12.0, i * P.FILLER_PITCH, 0]))
+    return union_all(pieces)
 
 
 def _axis_to_y(m: Manifold, x: float, y0: float, z: float) -> Manifold:
@@ -185,11 +287,129 @@ def pod_box() -> tuple[float, float, float, float, float, float]:
     return (x0 - c - w, x1 + c + w, y0 - c - w, y1 + c + P.POD_FACE_T, z0 - c - w, z1 + c)
 
 
-def cap_bosses() -> list[tuple[float, float]]:
-    """舵機蓋的兩個螺絲柱（在內側牆外；對舵機座 x 中心對稱，蓋子左右共用）。"""
-    x0, x1, y0, *_ = pod_box()
-    xc = (x0 + x1) / 2
-    return [(xc - 21.0, y0 - 4.0), (xc + 21.0, y0 - 4.0)]  # 避開後梁（x −136～−112）
+def face_y() -> tuple[float, float]:
+    """出軸那面擋板（左邊）的內面、外面 y：內面是舵機槽外緣，外面是舵機座外框。"""
+    return servo_box()[3] + P.SERVO_CLEAR, pod_box()[3]
+
+
+def face_roof_z() -> float:
+    """溝頂（平的那段）的高度。"""
+    return P.FACE_GROOVE_Z0 + P.FACE_GROOVE_H
+
+
+def face_top_z() -> float:
+    """加高後擋板的頂。"""
+    return face_roof_z() + P.FACE_LIP_T
+
+
+def face_flare_z0() -> float:
+    """45° 斜面從加厚的擋板外面（FACE_THICK_Y）開始的高度（49.65）。"""
+    return P.FACE_FLARE_Z + (P.FACE_THICK_Y - face_y()[1])
+
+
+def face_raise() -> list[Manifold]:
+    """出軸那面擋板加高、加厚的部分（左邊、車座標，沿 x 整段）：
+    - 舵機頂以上照原厚度往上（y 95.05～96.55）；
+    - 整面（舵機座底到頂）往外加厚到 FACE_THICK_Y（2026-12-16 使用者：「把那面牆加厚啊！！」）；
+    - 從 face_flare_z0() 起 45° 往外加厚到 FACE_BACK_Y（列印時是 45° 斜面，不用支撐）。
+    凸台周圍的讓位在 face_boss_relief()，build_pod_left 挖掉。"""
+    x0, x1, *_ = pod_box()
+    yi, yo = face_y()
+    z0, z1 = pod_box()[4], pod_box()[5]
+    zt = face_top_z()
+    fz = face_flare_z0()
+    return [
+        box(x0, x1, yi, yo, z1 - 0.01, zt),
+        box(x0, x1, yo - 0.01, P.FACE_THICK_Y, z0, zt),
+        # 起點往下 0.05，斜面比 45° 陡一點點（列印檢查用嚴格的 45°）
+        _prism_yz(x0, x1, [(P.FACE_THICK_Y - 0.01, fz - 0.05), (P.FACE_BACK_Y, fz + (P.FACE_BACK_Y - P.FACE_THICK_Y)), (P.FACE_BACK_Y, zt), (P.FACE_THICK_Y - 0.01, zt)]),
+    ]
+
+
+def face_boss_relief() -> Manifold:
+    """加厚的擋板在驅動鏈輪凸台周圍挖的讓位：原本擋板外面（y 96.55）以外、半徑 FACE_BOSS_RELIEF_R。
+    列印時讓位頂是從原本擋板懸出 1.65 mm 的圓弧（短懸空）。"""
+    yo = face_y()[1]
+    return cyl("y", (P.X_DRIVE, 0, P.WHEEL_Z), P.FACE_BOSS_RELIEF_R, yo, P.FACE_THICK_Y + 1, SEG)
+
+
+def face_groove_x() -> tuple[float, float]:
+    """溝的 x 範圍：兩端各留 FACE_GROOVE_END 的牆（溝不通到前後端）。"""
+    x0, x1, *_ = pod_box()
+    return x0 + P.FACE_GROOVE_END, x1 - P.FACE_GROOVE_END
+
+
+def face_groove_profiles() -> list[list[tuple[float, float]]]:
+    """溝的剖面（y、z），兩塊凸多邊形：從擋板內面往外挖 FACE_GROOVE_D 的長方形，加上溝口的 45° 導角三角形
+    （溝頂靠溝底那 FACE_ROOF_FLAT 是平的）。列印時平頂懸空 FACE_ROOF_FLAT，導角是 45° 斜面。"""
+    yi = face_y()[0]
+    yb = yi + P.FACE_GROOVE_D
+    zr = face_roof_z()
+    ch = P.FACE_GROOVE_D - P.FACE_ROOF_FLAT
+    rect = [(yi - 0.01, P.FACE_GROOVE_Z0), (yb, P.FACE_GROOVE_Z0), (yb, zr), (yi - 0.01, zr)]
+    # 導角頂點往上 0.05：斜面比 45° 陡一點點
+    tri = [(yi - 0.01, zr - 0.01), (yb - P.FACE_ROOF_FLAT, zr - 0.01), (yb - P.FACE_ROOF_FLAT, zr), (yi - 0.01, zr + ch + 0.06)]
+    return [rect, tri]
+
+
+def face_groove() -> Manifold:
+    xa, xb = face_groove_x()
+    return union_all([_prism_yz(xa, xb, pr) for pr in face_groove_profiles()])
+
+
+def cap_tongue_box() -> tuple[float, float, float, float, float, float]:
+    """蓋子舌片（推到位、放平時）：從蓋子外緣伸進溝，尖端離溝底 CAP_TONGUE_TIP_CLEAR，
+    頂離溝頂 CAP_TONGUE_TOP_CLEAR；兩端各離溝端 0.3。"""
+    xa, xb = face_groove_x()
+    yi = face_y()[0]
+    zt = face_roof_z() - P.CAP_TONGUE_TOP_CLEAR
+    return (xa + 0.3, xb - 0.3, yi - P.CAP_FLANGE_CLEAR, yi + P.FACE_GROOVE_D - P.CAP_TONGUE_TIP_CLEAR, zt - P.CAP_TONGUE_T, zt)
+
+
+def cap_tilt_pivot() -> tuple[float, float]:
+    """斜插時的支點（y、z）：舌片頂面、溝頂平的那段往內的邊（y 96.05）正下方。蓋子以這條沿 x 的線為軸，
+    內側抬高 CAP_TILT_DEG 插進去、再放平：舌片在支點外面那段往下轉（底下留 0.5），往內那段往上轉但在 45° 導角下面。"""
+    t = cap_tongue_box()
+    return face_y()[0] + P.FACE_GROOVE_D - P.FACE_ROOF_FLAT, t[5]
+
+
+def cap_tilted(cap: Manifold, deg: float, dy: float = 0.0) -> Manifold:
+    """把放平的蓋子（車座標、左邊）以 cap_tilt_pivot() 為軸、內側抬高 deg 度，再沿 y 平移 dy（負的＝往內）。"""
+    py, pz = cap_tilt_pivot()
+    return rotate_about(cap, "x", -deg, (0.0, py, pz)).translate([0, dy, 0])
+
+
+def roof_contact_y() -> float:
+    """舌片頂到溝頂的接觸帶中點（溝頂平的那段和舌片重疊的地方）。"""
+    yi = face_y()[0]
+    yb = yi + P.FACE_GROOVE_D
+    return (yb - P.FACE_ROOF_FLAT + cap_tongue_box()[3]) / 2
+
+
+def cap_rib_depth() -> float:
+    """壓條名目上壓進舵機頂面的深度。"""
+    return P.CAP_RIB_PRELOAD
+
+
+def cap_ribs() -> list[tuple[float, float, float, float, float, float]]:
+    """蓋子底面的壓條（左邊、車座標）：一條沿 x，底面比舵機頂面低 cap_rib_depth()。"""
+    sz1 = servo_box()[5]
+    z1 = pod_box()[5]
+    xc = pod_xc()
+    y0, y1 = P.CAP_RIB_Y
+    return [(xc - P.CAP_RIB_HALF_L, xc + P.CAP_RIB_HALF_L, y0, y1, sz1 - cap_rib_depth(), z1)]
+
+
+def cap_rib_press(side: int) -> Manifold:
+    """壓條伸進舵機外殼的部分（side 0 左、1 右）：故意多壓 cap_rib_depth()，裝配檢查要把它算成預期的重疊。"""
+    ribs = union_all([box(*r) for r in cap_ribs()])
+    ribs = ribs if side == 0 else mirror_y(ribs)
+    return ribs ^ servo_boxes()[side]
+
+
+def cap_rib_press_volume() -> float:
+    """壓條壓進舵機的名目體積（mm³）。"""
+    return sum((r[1] - r[0]) * (r[3] - r[2]) for r in cap_ribs()) * cap_rib_depth()
 
 
 def pod_xc() -> float:
@@ -239,47 +459,64 @@ def plug_slot(y_lo: float, y_hi: float) -> Manifold:
 
 
 def build_pod_left() -> Manifold:
+    """舵機座（左邊、車座標）。2026-12-16 採用：出軸那面擋板往上加高、往外加厚，內面開一條沿 x 的溝，
+    蓋子外緣的舌片斜插進來。前後端牆是平的（沒有 #227 的外側柱子，也沒有擋唇兩版試做的端牆擋唇；都是沿革）。"""
     x0, x1, y0, y1, z0, z1 = pod_box()
     sx0, sx1, sy0, sy1, sz0, sz1 = servo_box()
-    c = P.SERVO_CLEAR
+    c, w = P.SERVO_CLEAR, P.POD_WALL
     shell = box(x0, x1, y0, y1, z0, z1)
-    bosses = [cyl("z", (bx, by, 0), 4.5, z0, z1, 48) for bx, by in cap_bosses()]
     ledge = box(P.REAR_BEAM_X0, P.REAR_BEAM_X1, P.LEDGE_Y0, y0 + 0.5, z0, P.LEDGE_TOP_Z)
-    m = union_all([shell, ledge, *bosses])
+    m = union_all([shell, ledge, *face_raise()])
     cuts = [
-        # 舵機槽（上方開口，舵機從上面放進去）
-        box(sx0 - c, sx1 + c, sy0 - c, sy1 + c, sz0 - c, z1 + 1),
+        # 舵機槽（上方開口，舵機從上面放進去；加高的擋板在槽外，不擋路）
+        box(sx0 - c, sx1 + c, sy0 - c, sy1 + c, sz0 - c, face_top_z() + 1),
         # 出軸那面的圓孔（舵盤在裡面轉）
         cyl("y", (P.X_DRIVE, 0, P.WHEEL_Z), P.POD_FACE_HOLE_D / 2, sy1, y1 + 1, SEG),
-        # 前端牆開口（線從這裡出來）
-        box(x1 - P.POD_WALL - 1, x1 + 1, sy0 + 5, sy1 - 5, sz0 + 2, z1 + 1),
+        # 前端牆開口（舊的出線口；線現在從內側的接頭槽、蓋子夾塊的缺口出來）
+        box(x1 - w - 1, x1 + 1, sy0 + 5, sy1 - 5, sz0 + 2, z1 + 1),
         # 接頭槽：內牆與擱板（插座在舵機底面，插頭往內伸）
         plug_slot(P.LEDGE_Y0 - 1, sy0),
+        # 擋板內面的溝、加厚的擋板在凸台周圍的讓位
+        face_groove(),
+        face_boss_relief(),
     ]
-    for bx, by in cap_bosses():
-        cuts.append(cyl("z", (bx, by, 0), P.INSERT_D / 2, z1 - P.INSERT_DEPTH, z1 + 1, 32))
     for ix, iy in ledge_inserts():
         cuts.append(cyl("z", (ix, iy, 0), P.INSERT_D / 2, P.LEDGE_TOP_Z - P.INSERT_DEPTH, P.LEDGE_TOP_Z + 1, 32))
     return subtract_all(m, cuts)
 
 
 def build_cap_left() -> Manifold:
-    """舵機蓋（車座標、左邊）：蓋板蓋住舵機座頂，往內伸出夾塊壓在後梁頂面（和擱板一上一下夾住後梁）。
+    """舵機蓋（車座標、左邊、放平鎖好的位置）。2026-12-16 採用：
 
-    夾塊中間有缺口讓舵機線出來；兩顆夾緊螺絲從上面穿過夾塊、後梁鎖進擱板。對舵機座 x 中心對稱，左右共用。
+    - 蓋板蓋住舵機座頂，外緣往上長一塊（內面 45° 斜），頂上伸出舌片插進擋板的溝；
+    - 往內伸出夾塊壓在後梁頂面（和擱板一上一下夾住後梁），兩顆夾緊螺絲從上面穿過夾塊、後梁鎖進擱板；
+    - 底面一條壓條把舵機往下壓住。
+    裝法：內側抬高 CAP_TILT_DEG 把舌片插進溝，再以舌片為支點放平，鎖 2 顆 M3 × 20。
+    列印時立起來（夾塊那端貼床、舌片朝上），蓋板內側兩角切 45°，整件不用支撐。
+    對舵機座 x 中心對稱，左右共用（右邊轉 180°）。
     """
-    x0, x1, y0, y1, z0, z1 = pod_box()
+    x0, x1, y0, y1, z1 = *pod_box()[:4], pod_box()[5]
     zt = z1 + P.CAP_T
-    bys = [b[1] for b in cap_bosses()]
-    plate = box(x0, x1, min(bys) - 4.5, y1, z1, zt)
-    lugs = [cyl("z", (bx, by, 0), 4.5, z1, zt, 48) for bx, by in cap_bosses()]
+    yo = face_y()[0] - P.CAP_FLANGE_CLEAR  # 蓋子外緣
     cx0, cx1 = clamp_x()
+    yk = y0 - 1.0
+    # 蓋板（俯視）：夾塊那麼寬開始，兩角 45° 加寬到舵機座全寬（列印時這兩個斜邊是 45°）
+    dw = max(cx0 - x0, x1 - cx1)
+    dy = dw + 0.1  # 比 45° 陡一點點（列印時這兩個斜邊朝下）
+    pts = [(cx0, yk), (cx1, yk), (x1, yk + dy), (x1, yo), (x0, yo), (x0, yk + dy)]
+    plate = Manifold.hull_points([(x, y, z) for x, y in pts for z in (z1, zt)])
+    t = cap_tongue_box()
+    h = t[5] - zt  # 外緣那塊在蓋板頂以上的高度
+    fy = yo - P.CAP_FLANGE_T
+    # 內面斜面起點再往內 0.1：列印時（立起來，y 朝上）這面朝下，比 45° 陡一點點
+    flange = _prism_yz(x0, x1, [(fy - h - 0.1, zt - 0.01), (yo, zt - 0.01), (yo, t[5]), (fy, t[5])])
+    tongue = box(t[0], t[1], t[2] - 0.01, t[3], t[4], t[5])
+    ribs = [box(*r) for r in cap_ribs()]
     clamp = box(cx0, cx1, P.LEDGE_Y0, beam_end_y(), P.CHASSIS_Z1, zt)
-    m = union_all([plate, *lugs, clamp])
+    m = union_all([plate, flange, tongue, *ribs, clamp])
     xc = pod_xc()
-    cuts = [cyl("z", (bx, by, 0), P.M3_CLEAR / 2, z1 - 1, zt + 1, 32) for bx, by in cap_bosses()]
-    # 出線缺口：夾塊和它上面的蓋板，從擱板內緣到舵機座內側牆
-    cuts.append(box(xc - P.CLAMP_NOTCH_HALF, xc + P.CLAMP_NOTCH_HALF, P.LEDGE_Y0 - 1, y0, P.CHASSIS_Z1 - 1, zt + 1))
+    # 出線缺口：夾塊和它上面的蓋板，從擱板內緣到舵機座內側牆（和 #227 一樣）
+    cuts = [box(xc - P.CLAMP_NOTCH_HALF, xc + P.CLAMP_NOTCH_HALF, P.LEDGE_Y0 - 1, y0, P.CHASSIS_Z1 - 1, zt + 1)]
     for sx, sy in ledge_inserts():
         cuts.append(cyl("z", (sx, sy, 0), P.M3_CLEAR / 2, P.CHASSIS_Z1 - 1, zt + 1, 32))
         cuts.append(cyl("z", (sx, sy, 0), P.M3_HEAD_D / 2, P.CHASSIS_Z1 + P.CLAMP_UNDER_HEAD, zt + 1, 32))
@@ -572,7 +809,8 @@ def build_all() -> list[Part]:
             build_idler(),
             "PETG 或 PLA",
             2,
-            "靠車身那面朝下；軸承孔在上半段，不用支撐",
+            "靠車身那面朝下，不用支撐（肩的底面是 1.8 mm 寬的一圈短懸空）。2026-12-17 修正：內側軸承從靠車身那面壓進去、"
+            "外側軸承從外側面壓進去，各壓到碰到中間的肩為止",
             place=_both(lambda m: _axis_to_y(m, P.X_IDLER, P.WHEEL_Y0, P.WHEEL_Z)),
         ),
         Part(
@@ -580,8 +818,25 @@ def build_all() -> list[Part]:
             build_spacer(),
             "PETG 或 PLA",
             2,
-            "直立；套在 M4 螺栓上，頂住內側軸承的內圈",
+            "粗段朝下（Ø11.5 貼床）；套在 M4 螺栓上，粗段貼導輪板，Ø5.8 凸台頂內側軸承的內圈。2026-12-17 改成短而粗的帽形",
             place=_both(lambda m: _axis_to_y(m, P.X_IDLER, P.IDLER_PLATE_Y1, P.WHEEL_Z)),
+        ),
+        Part(
+            "idler_mid_spacer",
+            build_mid_spacer(),
+            "PETG 或 PLA",
+            2,
+            "站著印（兩端一樣），加 brim；套在 M4 螺栓上，夾在兩顆軸承的內圈之間（穿過導輪中間 Ø10.5 的肩），兩端 Ø5.8 凸台只碰內圈。2026-12-17 新增",
+            place=_both(lambda m: _axis_to_y(m, P.X_IDLER, P.WHEEL_Y0 + idler_bearings_z()[0][1], P.WHEEL_Z)),
+        ),
+        Part(
+            "idler_slot_filler",
+            _filler_to_print(slot_filler_pair(P.X_IDLER)[0]),
+            "PETG 或 PLA",
+            4,
+            "站著印（深 8 朝上），零件很小，加 brim。導輪長槽填塊（2026-12-18 採用，底盤不改）：M4 在 x 76（中間）時用的，"
+            "前後兩塊一樣、每邊 2 塊；其他位置看 idler_slot_fillers_set.stl（x 73～79 各一對）",
+            place=lambda m: [_filler_place(m, P.X_IDLER, front, s) for s in (1, -1) for front in (False, True)],
         ),
         Part("servo_pod_left", pod, "PETG 或 PLA", 1, "底面朝下（和裝在車上同方向）", place=lambda m: [m]),
         Part("servo_pod_right", mirror_y(pod), "PETG 或 PLA", 1, "底面朝下（和裝在車上同方向）", place=lambda m: [m]),
@@ -590,9 +845,10 @@ def build_all() -> list[Part]:
             cap,
             "PETG 或 PLA",
             2,
-            "翻過來印：蓋板朝下、夾塊朝上，不用支撐；左右共用（右邊轉 180° 使用）",
+            "立起來印：夾塊那端（往內那端）貼床、舌片朝上，不用支撐；左右共用（右邊轉 180° 使用）。"
+            "裝的時候內側抬高約 8° 把外緣的舌片插進擋板的溝，再放平鎖 2 顆 M3 × 20（2026-12-16 採用）",
             place=lambda m: [m, mirror_y(m)],
-            print_flip=True,
+            print_rot_x=90.0,
         ),
         Part("chassis", build_chassis(), "PETG 或 PLA", 1, "底面朝下（主體和導輪板一起平貼列印板）；不用支撐（車頭平台在長槽上方那段是兩端架住的 22 mm 短橋）", place=lambda m: [m]),
         Part("saddle", build_saddle(), "PLA", 1, "底面朝下；整個頂面貼魔鬼氈；外形實心，靠填充減重", place=lambda m: [m], kit="sit"),

@@ -213,14 +213,10 @@ def _check_tip(name, head_z, length, part_top_z, hole_depth, down=True):
 
 
 def test_screw_lengths_fit_insert_holes():
-    from tracks_cad.parts import pod_box
-
-    z1 = pod_box()[5]
     # 支撐座：從底盤底面往上鎖，頭坐在沉頭底（z0 + 3）
     _check_tip("支撐座", P.CHASSIS_Z0 + 3.0, P.SADDLE_SCREW_L, P.CHASSIS_Z1, P.SADDLE_INSERT_HOLE_DEPTH, down=False)
     # 後梁夾緊：從蓋子夾塊的沉頭往下鎖進擱板
     _check_tip("後梁夾緊", P.CHASSIS_Z1 + P.CLAMP_UNDER_HEAD, P.CLAMP_SCREW_L, P.LEDGE_TOP_Z, P.INSERT_DEPTH)
-    # 舵機蓋：頭在蓋板頂，鎖進舵機座頂的螺絲柱
-    _check_tip("舵機蓋", z1 + P.CAP_T, P.CAP_SCREW_L, z1, P.INSERT_DEPTH)
+    # 舵機蓋鎖舵機座頂的 M3 × 8（#227）在 2026-12-16 採用斜插版時拿掉了：蓋子的舌片斜插進擋板的溝，只靠後梁夾緊那 2 顆
     # 骨盆架的腳：頭在腳頂，鎖進支撐座頂面
     _check_tip("骨盆架腳", P.HIP_MOUNT_Z1 + P.HIP_FOOT_T, P.HIP_FOOT_SCREW_L, P.HIP_MOUNT_Z1, P.INSERT_DEPTH)

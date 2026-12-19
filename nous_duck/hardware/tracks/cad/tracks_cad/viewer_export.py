@@ -8,7 +8,7 @@
 - 舵機外殼是示意方塊（`servo_boxes`）。
 - 髖 roll 轉軸在車座標的位置：檢視器用它把車對到鴨子上（兩邊都要對得上，否則建置失敗）。
 
-這份資料是**設計 v0**：車沒有印、沒有實機。檢視器要把車標成「設計 v0／示意」。
+這份資料是**設計 v0**，照 CAD 畫的，不是量實物。實車已經印好裝上（使用者 2026-12-19 自述），還沒有實機測試。檢視器要把車標成「設計 v0／示意」。
 
     python -m tracks_cad.viewer_export     # 也會由 python -m tracks_cad 一起產生
 """
@@ -32,6 +32,8 @@ COLORS = {
     "drive_sprocket": "#e07b28",
     "idler_sprocket": "#e0a628",
     "idler_spacer": "#e0a628",
+    "idler_mid_spacer": "#e0a628",
+    "idler_slot_filler": "#c0392b",
     "servo_pod_left": "#2f7fc1",
     "servo_pod_right": "#2f7fc1",
     "servo_cap": "#5fa3dc",
@@ -44,7 +46,9 @@ COLORS = {
 ZH = {
     "drive_sprocket": "驅動鏈輪",
     "idler_sprocket": "導輪",
-    "idler_spacer": "導輪墊片",
+    "idler_spacer": "導輪間隔管（靠車身）",
+    "idler_mid_spacer": "導輪中間管（兩顆軸承之間）",
+    "idler_slot_filler": "導輪長槽填塊",
     "servo_pod_left": "左舵機座",
     "servo_pod_right": "右舵機座",
     "servo_cap": "舵機蓋",
@@ -85,9 +89,15 @@ def _affine_from(src: np.ndarray, dst: np.ndarray) -> np.ndarray:
 
 def placement_matrices(part: Part) -> list[np.ndarray]:
     """列印方向（`printable()`，也就是 repo 裡 STL 的座標）→ 車座標，每個位置一個 4×4 矩陣。"""
-    x0, y0, z0, x1, y1, z1 = part.solid.bounding_box()
-    shift = np.array([-(x0 + x1) / 2, -(y0 + y1) / 2, -z0])  # printable = solid + shift
-    probe = _probe_manifold(_PROBE - shift)  # 探針在 solid 座標裡
+    # 照 `Part.printable()` 反推：printable = R(solid) + shift，R 是繞 x 轉 print_angle_x()（print_flip 是 180°）。
+    # 2026-12-16 以前這裡只算平移、漏了轉動，print_flip 的件（舵機蓋、驅動鏈輪）在控制台 3D 裡上下顛倒、內外對調。
+    a = part.print_angle_x()
+    ca, sa = np.cos(np.radians(a)), np.sin(np.radians(a))
+    rot = np.array([[1.0, 0.0, 0.0], [0.0, ca, -sa], [0.0, sa, ca]])  # manifold3d 的 rotate([a, 0, 0])
+    m = part.solid.rotate([a, 0, 0]) if a else part.solid
+    x0, y0, z0, x1, y1, z1 = m.bounding_box()
+    shift = np.array([-(x0 + x1) / 2, -(y0 + y1) / 2, -z0])
+    probe = _probe_manifold((_PROBE - shift) @ rot)  # 探針在 solid 座標裡：solid = R⁻¹(p − shift)，列向量右乘 R
     out = []
     for placed in part.place(probe):
         verts = np.asarray(placed.to_mesh().vert_properties)[:, :3].astype(float)
@@ -123,7 +133,7 @@ def export(parts: list[Part] | None = None) -> dict:
     return {
         "schema": "nous-duck/tracks-legless-assembly@1",
         "generated_by": "nous_duck/hardware/tracks/cad (python -m tracks_cad.viewer_export)",
-        "status": "設計 v0／示意：拆腿版履帶底盤，未列印、未實機。給舵機控制台的 3D 用，不能當成實物",
+        "status": "設計 v0／示意：拆腿版履帶底盤的 CAD（實車已印好裝上，使用者 2026-12-19 自述；未實機測試）。給舵機控制台的 3D 用，不能當成實物量測",
         "frame": "車座標：x 前、y 左、z 上，mm；z = 0 地板，x = y = 0 鴨子軀幹位置",
         "matrix_layout": "row-major 4×4；把 stl 裡的點（列印方向，mm）換到車座標",
         "cut_bodies": list(LEGLESS_CUT_BODIES),

@@ -22,7 +22,18 @@ from . import params as P
 from .belly import saddle_top
 from .duck import load_duck
 from .geom import to_trimesh
-from .parts import KITS, Part, build_all, hip_axis_z, hip_foot_holes, idler_bearing_z, saddle_top_z, spacer_length
+from .parts import (
+    KITS,
+    Part,
+    build_all,
+    hip_axis_z,
+    hip_foot_holes,
+    idler_bearings_z,
+    idler_bolt_protrusion,
+    mid_spacer_length,
+    saddle_top_z,
+    spacer_length,
+)
 
 OUT_DIR = Path(__file__).resolve().parents[2] / "stl"
 SHELL_T = 1.2
@@ -166,7 +177,7 @@ def legless_summary(parts: list[Part]) -> dict:
     cart_g, cart_com = cart_mass_and_com(parts, "legless")
     left_axis = duck.hip_roll_axes[0][0]
     return {
-        "status": "設計 v0：拆掉髖 pitch 以下，骨盆架鎖在髖 roll 舵盤上；未列印、未實機",
+        "status": "設計 v0：拆掉髖 pitch 以下，骨盆架鎖在髖 roll 舵盤上；已印好裝上（使用者 2026-12-19 自述）、未實機測試",
         "lift_mm": P.LEGLESS_LIFT,
         "camera_raise_mm": P.LEGLESS_LIFT,
         "saddle_top_z_mm": round(saddle_top_z(legless=True), 1),
@@ -244,7 +255,9 @@ def build() -> BuildResult:
             "overall_length_mm": round(front - rear, 1),
             "rear_x_mm": round(rear, 1),
             "idler_spacer_mm": round(spacer_length(), 1),
-            "idler_bearing_z_local_mm": [round(v, 1) for v in idler_bearing_z()],
+            "idler_mid_spacer_mm": round(mid_spacer_length(), 1),
+            "idler_bearings_z_local_mm": [[round(v, 1) for v in b] for b in idler_bearings_z()],
+            "idler_bolt_protrusion_mm": round(idler_bolt_protrusion(), 2),
         },
         "dock": {
             "contact_face_x_mm": round(duck.dock_face_x, 1),
@@ -266,8 +279,10 @@ def build() -> BuildResult:
         "hardware": [
             "STS3215 × 2（ID 40 左、41 右，輪模式）",
             "舵盤螺絲 × 8（鏈輪鎖舵盤）：孔照上游夾板 Ø3.2＋Ø6.5 沉頭；拆腿版沿用膝、踝夾板拆下來的那些，坐車版用舵機附的",
-            "624ZZ 軸承 × 4、M4 × 45 螺栓 × 2、M4 防鬆螺帽 × 2",
-            "M3 熱熔螺母 × 12、M3 × 16 螺絲 × 12（擱板 4、舵機蓋 4、支撐座 4）",
+            "624ZZ 軸承 × 4（每個導輪 2 顆：內側那顆從靠車身那面、外側那顆從外側面壓到中間的肩）、M4 × 45 螺栓 × 2、M4 防鬆螺帽 × 2",
+            "M3 熱熔螺母 × 10（擱板 4、支撐座底 6；2026-12-16 斜插版起舵機座頂不用熱熔螺母，#227 要 8 個）",
+            f"M3 × {P.CLAMP_SCREW_L:g} × 4（後梁夾緊，每邊 2 顆；也是舵機蓋唯一的螺絲）、M3 × {P.SADDLE_SCREW_L:g} × 6（支撐座）；"
+            "舵機蓋外緣的舌片斜插進舵機座出軸那面擋板的溝，不用 M3 × 8（2026-12-16 採用斜插版；#227 要 8 顆）",
             "背膠魔鬼氈約 145 × 72 mm（貼滿支撐座頂面）一組",
         ],
         "estimate_note": "重量、質心、翻倒角都是估計；列印重量以切片軟體為準，整車重心要實秤",
@@ -283,6 +298,12 @@ def write_outputs(result: BuildResult, out_dir: Path = OUT_DIR) -> list[Path]:
         path = out_dir / f"{p.key}.stl"
         to_trimesh(p.printable()).export(path)
         written.append(path)
+    # 長槽填塊（2026-12-18 採用）其他張緊位置的一整組：x 73～79 各一對，不是組裝零件，另外輸出
+    from .parts import build_slot_filler_set  # noqa: PLC0415
+
+    path = out_dir / "idler_slot_fillers_set.stl"
+    to_trimesh(build_slot_filler_set()).export(path)
+    written.append(path)
     js = out_dir / "parts.json"
     js.write_text(json.dumps(result.summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     written.append(js)

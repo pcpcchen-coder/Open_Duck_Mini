@@ -6,7 +6,11 @@
 `legless_frame.png` 是正投影的俯視＋側視，只畫底盤、拆腿版支撐座、舵機座，看支撐座怎麼接在 H 形底板上。
 `legless_frame_before.png` 是 2026-12-12 加寬 H 梁之前用同一個函式畫的，留著對照，這個程式不會重畫它。
 注意：全部重畫約 4 分鐘、尖峰記憶體約 5.4～5.6 GB（2026-12-12、12-13 在 Mac 上量的），只要某一張可以單獨呼叫它的函式
-（例如 `draw_frame`、`draw_saddle_bottom`、`draw_front_deck`，幾秒）。
+（例如 `draw_frame`、`draw_saddle_bottom`、`draw_front_deck`、`draw_servo_face_groove`、`draw_idler_section`，幾秒到十幾秒）。
+`legless_servo_cap_before.png` 是 #227（舵機蓋外側加螺絲）用當時的 `draw_servo_cap` 畫的；`legless_servo_lid_lips_before.png`、
+`legless_servo_lip_section_before.png` 是 2026-12-16 中間試做的擋唇兩版（端牆擋唇，`c23a3a0`，沿革）用當時的 `draw_servo_lid`、
+`draw_servo_lip_section` 畫的。2026-12-16 採用出軸那面開溝、蓋子斜插（`draw_servo_face_groove`），舊圖是沿革、留著對照，
+這個程式不會重畫它們。
 """
 
 from __future__ import annotations
@@ -30,6 +34,7 @@ COLORS = {
     "drive_sprocket": "#e07b28",
     "idler_sprocket": "#e0a628",
     "idler_spacer": "#e0a628",
+    "idler_mid_spacer": "#e0a628",
     "servo_pod_left": "#2f7fc1",
     "servo_pod_right": "#2f7fc1",
     "servo_cap": "#5fa3dc",
@@ -442,10 +447,340 @@ def draw_front_deck(path: Path) -> None:
     plt.close(fig)
 
 
-def _signed_area(poly) -> float:
-    p = np.asarray(poly)
-    x, y = p[:, 0], p[:, 1]
-    return 0.5 * float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1)))
+def _slice_x(m, x):
+    """在 x 切，回傳 (y, z) 平面的 CrossSection。"""
+    from manifold3d import CrossSection
+
+    polys = []
+    for p in m.rotate([0, -90, 0]).slice(x).to_polygons():
+        p = np.asarray(p)
+        polys.append(np.c_[p[:, 1], -p[:, 0]])  # 轉回 (y, z)
+    return CrossSection(polys) if polys else None
+
+
+def _slice_y(m, y):
+    """在 y 切，回傳 (x, z) 平面的 CrossSection。"""
+    from manifold3d import CrossSection
+
+    polys = []
+    for p in m.rotate([90, 0, 0]).slice(y).to_polygons():
+        p = np.asarray(p)
+        polys.append(np.c_[p[:, 0], -p[:, 1]][::-1])  # 轉回 (x, z)；翻了一個軸，頂點順序要倒過來才不會變成洞
+    return CrossSection(polys) if polys else None
+
+
+def servo_lever_loads() -> dict[str, float]:
+    """舵機當槓桿的靜態受力（手算估計，和 tests/test_servo_lid.py 同一套）：
+    地面反力 f 在履帶中心往上推；蓋子在壓條外緣往下壓（R_cap）；舵機座底板在舵機內側下緣往上頂（R_floor）。"""
+    import json
+
+    from . import parts as PT
+    from .build import OUT_DIR
+
+    st = json.loads((OUT_DIR / "parts.json").read_text(encoding="utf-8"))["legless"]["stability_estimate"]
+    f = st["total_kg"] * 9.81 * (P.X_IDLER - st["com_mm"][0]) / P.CENTER_DIST / 2
+    sy0 = PT.servo_box()[2]
+    y_top = P.CAP_RIB_Y[1]
+    r_floor = f * (P.TRACK_YC - y_top) / (y_top - sy0)
+    return {"f": f, "r_cap": f + r_floor, "r_floor": r_floor, "y_top": y_top, "y_floor": sy0}
+
+
+def draw_servo_face_groove(path: Path) -> None:
+    """出軸那面擋板加厚加高開溝、蓋子斜插（2026-12-16 採用，現行版）：只畫左邊舵機座一帶，不載入鴨子，可以單獨呼叫（十幾秒）。
+
+    左：在驅動鏈輪中心的 x 切開、從後面看：擋板、45° 斜面、溝、蓋子的舌片；驅動鏈輪、履帶和它們外面 3 mm 的範圍（虛線）。
+    右：在後梁夾緊螺絲那個 x 切開（舵機座中心是出線缺口，切不到夾塊），斜插三步：① 斜著放下 ② 斜著往外推、舌片插進溝 ③ 以舌片為支點放平、鎖螺絲。
+    """
+    from manifold3d import JoinType
+
+    from . import parts as PT
+
+    plt.rcParams["font.family"] = ["Heiti TC", "Noto Sans CJK TC", "sans-serif"]
+    placed = assembly_solids(kit="legless")
+    pod, cap = placed["servo_pod_left"][0], placed["servo_cap"][0]
+    servo = servo_boxes()[0]
+    yi, yo = PT.face_y()
+    yb = yi + P.FACE_GROOVE_D
+    zr, ztop = PT.face_roof_z(), PT.face_top_z()
+    z1 = PT.pod_box()[5]
+    t = PT.cap_tongue_box()
+    k = (PT.roof_contact_y() - sum(P.CAP_RIB_Y) / 2) / (PT.roof_contact_y() - PT.ledge_inserts()[0][1])
+    r_cap = servo_lever_loads()["r_cap"]
+    red = dict(arrowstyle="-|>", color="#d62728", lw=2.0)
+    note = dict(arrowstyle="->", lw=0.9)
+    fig = plt.figure(figsize=(16, 10.5))
+    gs = fig.add_gridspec(3, 2, width_ratios=[1, 1.55])
+
+    # 左：x = X_DRIVE 剖面
+    ax = fig.add_subplot(gs[:, 0])
+    xs = P.X_DRIVE
+    others = []
+    for key, color in (("drive_sprocket", COLORS["drive_sprocket"]), ("track_belt", COLORS["track_belt"])):
+        for m in placed[key]:
+            cs = _slice_x(m, xs)
+            if cs is not None and not cs.is_empty():
+                _fill(ax, cs, color, 0.8, edge="#3b3b3b")
+                others.append(cs)
+    for cs in others:
+        _fill(ax, cs.offset(3.0, JoinType.Round, circular_segments=48), "none", 1.0, edge="#d62728", ls=":")
+    _fill(ax, others[0].offset(P.FACE_ROT_CLEAR, JoinType.Round, circular_segments=48), "none", 1.0, edge="#e67e22", ls="--")
+    for m, c, a, e in ((pod, COLORS["servo_pod_left"], 0.85, "#1f4e79"), (cap, COLORS["servo_cap"], 0.85, "#1f4e79"), (servo, "#20262e", 0.25, "#20262e")):
+        cs = _slice_x(m, xs)
+        if cs is not None:
+            _fill(ax, cs, c, a, edge=e)
+    ax.add_patch(plt.Rectangle((P.SERVO_TOP_Y, P.WHEEL_Z - P.HORN_D / 2), P.HORN_PROUD, P.HORN_D, fill=False, ec="#20262e", ls="--", lw=1.0))
+    ax.text(P.SERVO_TOP_Y - 0.3, P.WHEEL_Z - 1.0, "舵盤\n（示意）", fontsize=8, ha="right")
+    belt_top = P.WHEEL_Z + P.R_P + P.BELT_T / 2
+    ax.axhline(belt_top, color="#3b3b3b", ls=":", lw=1.0)
+    ax.text(84.3, belt_top + 0.3, f"履帶頂 z {belt_top:.1f}", fontsize=8, color="#3b3b3b")
+    ax.annotate(f"擋板原厚 {P.POD_FACE_T:g}（y {yi:g}～{yo:g}），\n整面往外加厚到 y {P.FACE_THICK_Y:g}（共 {P.FACE_THICK_Y - yi:.2f}）\n離輪體側面、凸台各 {P.FACE_ROT_CLEAR:g}\n（凸台周圍讓位 R {P.FACE_BOSS_RELIEF_R:g}）",
+                (97.4, 42.0), (84.3, 38.5), arrowprops=note, fontsize=9)
+    ax.annotate(f"z {PT.face_flare_z0():g} 起 45° 再往外\n加厚到 y {P.FACE_BACK_Y:g}（列印不用支撐）", (99.2, 50.8), (100.3, 55.5), arrowprops=note, fontsize=9)
+    ax.annotate(f"溝：深 {P.FACE_GROOVE_D:g}、高 {P.FACE_GROOVE_H:g}（z {P.FACE_GROOVE_Z0:g}～{zr:g}）\n溝頂靠裡 {P.FACE_ROOF_FLAT:g} 平、溝口 45° 導角",
+                (yi + 1.2, P.FACE_GROOVE_Z0 + 0.4), (84.3, 51.0), arrowprops=note, fontsize=9)
+    ax.annotate(f"背牆 {P.FACE_BACK_Y - yb:g} mm（跨層受拉＋彎，\n這版最弱：靜態約 0.6 MPa）", (yb + 1.2, P.FACE_GROOVE_Z0 + 1.8), (100.3, 44.0), arrowprops=note, fontsize=9)
+    ax.annotate(f"擋唇 {P.FACE_LIP_T:g}；擋板頂 z {ztop:g}", (yi + 1.0, ztop - 1.0), (84.3, 60.0), arrowprops=note, fontsize=9)
+    ax.annotate("", (PT.roof_contact_y(), zr - P.CAP_TONGUE_TOP_CLEAR), (PT.roof_contact_y(), zr - 5.0), arrowprops=red)
+    ax.text(84.3, 46.0, f"舌片往上頂溝頂 ≈ {(1 - k) * r_cap:.1f} N（靜態估計）", fontsize=9, color="#d62728")
+    ax.text(84.3, 29.0, "紅虛線：鏈輪、履帶外 3 mm\n橘虛線：鏈輪外 1.5 mm\n量到：加厚那層離凸台、輪體 1.5、\n離履帶 4.0；斜面離輪體 3.17、\n離履帶 3.75", fontsize=8.5, color="#d62728")
+    ax.set_xlim(84, 107)
+    ax.set_ylim(20, 62)
+    ax.set_aspect("equal")
+    ax.grid(True, lw=0.3)
+    ax.set_xlabel("y (mm，往外)")
+    ax.set_ylabel("z (mm，離地)")
+    ax.set_title(f"在驅動鏈輪中心 x {xs:g} 切開，從後面看（左邊）", fontsize=11)
+
+    # 右：斜插三步，x = 後梁夾緊螺絲（往後那顆）
+    xc = PT.ledge_inserts()[0][0]
+    chassis = placed["chassis"][0]
+    th0 = P.CAP_TILT_DEG
+    steps = [
+        (f"① 蓋子斜 {th0:g}°（內側抬高）、往內偏 3 mm，從上面放下", (th0, -3.0, 12.0), (th0, -3.0, 0.0)),
+        ("② 斜著往外推 3 mm，舌片插進擋板的溝", (th0, -3.0, 0.0), (th0, 0.0, 0.0)),
+        ("③ 以舌片為支點把內側放平，夾塊落到後梁上，鎖 2 顆 M3 × 20", (th0, 0.0, 0.0), (0.0, 0.0, 0.0)),
+    ]
+    for row, (title, ghost, pose) in enumerate(steps):
+        ax = fig.add_subplot(gs[row, 1])
+        for m, c, a, e in ((pod, COLORS["servo_pod_left"], 0.85, "#1f4e79"), (chassis, COLORS["chassis"], 0.6, "#1e6b3a"), (servo, "#20262e", 0.25, "#20262e")):
+            cs = _slice_x(m, xc)
+            if cs is not None:
+                _fill(ax, cs, c, a, edge=e)
+        g = _slice_x(PT.cap_tilted(cap, ghost[0], ghost[1]).translate([0, 0, ghost[2]]), xc)
+        if g is not None:
+            _fill(ax, g, "none", 1.0, edge="#5f6b7a", ls="--")
+        c = _slice_x(PT.cap_tilted(cap, pose[0], pose[1]).translate([0, 0, pose[2]]), xc)
+        if c is not None:
+            _fill(ax, c, COLORS["servo_cap"], 0.85, edge="#1f4e79")
+        if row == 0:
+            ax.annotate("", (70, 45), (70, 56), arrowprops=dict(arrowstyle="-|>", color="#1f4e79", lw=2.0))
+            ax.text(71, 52, "放下", fontsize=9, color="#1f4e79")
+            ax.text(36, 58.5, "舌片尖端在擋板內面以內，一路放下不碰任何零件（測試從 40 mm 高查到底）", fontsize=9)
+        elif row == 1:
+            ax.annotate("", (88, 53.5), (78, 53.5), arrowprops=dict(arrowstyle="-|>", color="#1f4e79", lw=2.0))
+            ax.text(78, 55.0, "往外推 3", fontsize=9, color="#1f4e79")
+            ax.text(36, 58.5, "斜到 12° 推進去也不撞（量到 14° 也可以）", fontsize=9)
+        else:
+            py, pz = PT.cap_tilt_pivot()
+            ax.plot([py], [pz], "o", color="#d62728", ms=6)
+            ax.annotate("支點", (py, pz), (84.0, 34.0), arrowprops=dict(arrowstyle="->", color="#d62728"), fontsize=9, color="#d62728")
+            ys = PT.ledge_inserts()[0][1]
+            ax.plot([ys, ys], [P.CHASSIS_Z0 - 6, z1 + P.CAP_T + 1], color="#7f7f7f", lw=3, alpha=0.8)
+            ax.text(ys + 1.0, P.CHASSIS_Z0 - 5.0, "M3 × 20（示意）", fontsize=8, color="#555555")
+            ax.annotate("", (44, 33.0), (44, 40.0), arrowprops=dict(arrowstyle="-|>", color="#1f4e79", lw=2.0))
+            ax.text(36, 57.0, f"壓條放到剩約 1.1° 才碰到舵機。\n鎖好後舵機往上頂約 {r_cap:.1f} N：溝頂擋 {(1 - k) * r_cap:.1f} N、螺絲合計 {k * r_cap:.1f} N（約 {k:.0%}）",
+                    fontsize=9)
+        ax.set_xlim(34, 103)
+        ax.set_ylim(12, 61)
+        ax.set_aspect("equal")
+        ax.grid(True, lw=0.3)
+        ax.set_ylabel("z (mm)")
+        ax.set_title(title, fontsize=11, loc="left")
+        if row == 2:
+            ax.set_xlabel(f"y (mm，往外)；在後梁夾緊螺絲的 x {xc:.1f} 切開，從後面看。虛線＝上一步的位置；綠＝底盤後梁")
+    fig.suptitle("出軸那面擋板加厚、加高開溝，蓋子斜插再鎖螺絲（2026-12-16 採用，現行版；沒有實物試配）：間隙是測試量的，受力數字是手算估計，不是應力分析", fontsize=12)
+    fig.tight_layout()
+    fig.savefig(path, dpi=80)
+    plt.close(fig)
+
+
+def _idler_variant(bore_cuts):
+    from .geom import subtract_all
+
+    from . import parts as PT
+
+    return subtract_all(PT._wheel_body(0.0), bore_cuts)
+
+
+def _old_idlers():
+    """對照用的兩個舊版導輪（只為了畫圖）：
+    v2 989b9d4 以前（設計錯誤）：Ø9.5（z 0～19）→ Ø13.1 軸承座（19～29）→ Ø10.5 螺帽沉孔（29～35）；
+    d93547e（第一版修正）：Ø13.1（0～19.5）→ 肩 Ø9.5（19.5～22）→ Ø13.1（22～35）。"""
+    from .geom import cyl
+
+    v2 = _idler_variant([cyl("z", (0, 0, 0), 4.75, -1, 19.01, 96), cyl("z", (0, 0, 0), 6.55, 19, 29, 96), cyl("z", (0, 0, 0), 5.25, 28.99, 36, 96)])
+    d1 = _idler_variant([cyl("z", (0, 0, 0), 6.55, -1, 19.5, 96), cyl("z", (0, 0, 0), 4.75, 19.49, 22.01, 96), cyl("z", (0, 0, 0), 6.55, 22, 36, 96)])
+    return v2, d1
+
+
+def draw_idler_section(path: Path) -> None:
+    """導輪剖面（2026-12-17）：在導輪軸心 x 切開、從後面看左邊導輪（y 往外、z 往上）。三格：
+    v2 989b9d4 以前（軸承放不進去）、d93547e（第一版修正）、現在（第二版：內側軸承移到靠車身那面、管子加粗）。
+    現在那格標出每顆軸承從哪一面壓進去、兩顆各分多少力。只畫導輪一帶，不載入鴨子，幾秒。"""
+    from matplotlib.patches import FancyArrowPatch, Rectangle
+
+    from . import idler_loads as LD
+    from . import parts as PT
+
+    plt.rcParams["font.family"] = ["Heiti TC", "Noto Sans CJK TC", "sans-serif"]
+    placed = assembly_solids(kit="legless")
+    xs, zc, y0 = P.X_IDLER, P.WHEEL_Z, P.WHEEL_Y0
+    (i0, i1), (o0, o1) = PT.idler_bearings_z()
+    n0, n1 = PT.idler_nut_z()
+    bolt_tail = P.IDLER_PLATE_Y0 + P.IDLER_BOLT_L
+    belt_y = y0 + LD.BELT_CENTER_Z
+    v2, d1 = _old_idlers()
+    fig, axes = plt.subplots(1, 3, figsize=(21, 8.4))
+
+    def rect(ax, ya, yb, r0, r1, color, alpha=1.0, edge="k"):
+        for sgn in (1, -1):
+            lo, hi = sorted((zc + sgn * r0, zc + sgn * r1))
+            ax.add_patch(Rectangle((ya, lo), yb - ya, hi - lo, facecolor=color, alpha=alpha, edgecolor=edge, lw=0.8))
+
+    def bearing(ax, ya, label):
+        yb = ya + P.BEARING_W
+        rect(ax, ya, yb, 5.7, P.BEARING_D / 2, "#9aa5b1")  # 外圈
+        rect(ax, ya, yb, 2.0, 3.0, "#9aa5b1")  # 內圈
+        rect(ax, ya + 0.3, yb - 0.3, 3.0, 5.7, "#d5dbe1", edge="#9aa5b1")  # 鋼珠、防塵蓋
+        ax.text((ya + yb) / 2, zc + P.BEARING_D / 2 + 0.6, label, ha="center", va="bottom", fontsize=9)
+
+    def nut(ax, ya):
+        rect(ax, ya, ya + P.NUT_H, 2.0, 4.04, "#6d6d6d")
+
+    def tube(ax, ya, yb, color="#e0a628"):
+        rect(ax, ya, yb, 2.2, 3.0, color, edge="#7a5a10")
+
+    def share(ax, c1, c2):
+        f1, f2 = LD.bearing_shares(c1 - y0, c2 - y0)
+        for c, f in ((c1, f1), (c2, f2)):
+            ax.add_patch(FancyArrowPatch((c, zc - 14 + (4 if f < 0 else 0)), (c, zc - 14 + (0 if f < 0 else 4)), arrowstyle="-|>", color="#d62728", lw=1.8, mutation_scale=14))
+            ax.text(c, zc - 15.2, f"{f:+.2f}F", ha="center", va="top", fontsize=9, color="#d62728")
+        ax.axvline(belt_y, color="#d62728", lw=0.8, ls=":")
+        ax.text(belt_y, zc - 24, "履帶中心", ha="center", fontsize=8, color="#d62728")
+
+    def frame(ax, idler, title):
+        for key, color in (("chassis", COLORS["chassis"]), ("track_belt", COLORS["track_belt"])):
+            for m in placed[key]:
+                cs = _slice_x(m, xs)
+                if cs is not None:
+                    _fill(ax, cs, color, 0.35 if key == "chassis" else 0.6)
+        _fill(ax, _slice_x(idler, xs), COLORS["idler_sprocket"], 0.85, edge="#7a5a10")
+        rect(ax, P.IDLER_PLATE_Y0 - P.IDLER_BOLT_HEAD_H, P.IDLER_PLATE_Y0, 0, 3.5, "#555555")
+        rect(ax, P.IDLER_PLATE_Y0, bolt_tail, 0, 2.0, "#888888", alpha=0.9)
+        ax.set_xlim(P.IDLER_PLATE_Y0 - 6, y0 + PT.wheel_width() + 8)
+        ax.set_ylim(zc - 26, zc + 25)
+        ax.set_aspect("equal")
+        ax.grid(alpha=0.3)
+        ax.set_xlabel("y（mm，往外）")
+        ax.set_ylabel("z（mm，離地）")
+        ax.text(P.IDLER_PLATE_Y0 + 1, zc - 25.5, "導輪板", fontsize=9, color="#2b6e40")
+        ax.set_title(title, fontsize=10.5)
+
+    # 左：989b9d4 以前的舊版
+    ax = axes[0]
+    frame(ax, PT._axis_to_y(v2, xs, y0, zc), "v2 989b9d4 以前（設計錯誤）：兩顆夾在 Ø9.5 和 Ø10.5 中間，放不進去")
+    for k in range(2):
+        bearing(ax, y0 + 19 + 5 * k, f"624ZZ #{k + 1}")
+    tube(ax, P.IDLER_PLATE_Y1, y0 + 19)
+    nut(ax, y0 + 29)
+    for yy, txt in ((y0 + 9, "開口 Ø9.5"), (y0 + 32, "開口 Ø10.5")):
+        ax.annotate(txt + " ＜ 13：放不進去", (yy, zc + 5.2), (yy - 8, zc + 16), fontsize=9.5, color="#d62728", arrowprops=dict(arrowstyle="->", color="#d62728"))
+    share(ax, y0 + 21.5, y0 + 26.5)
+    ax.text(P.IDLER_PLATE_Y0 - 5, zc + 22.5, "間隔管 Ø6 × 21.7；露出螺帽 0.3 mm；兩顆互相較勁", fontsize=9)
+
+    # 中：d93547e
+    ax = axes[1]
+    frame(ax, PT._axis_to_y(d1, xs, y0, zc), "d93547e（第一版修正，沿革）：分開、肩 Ø9.5 厚 2.5")
+    bearing(ax, y0 + 14.5, "內側")
+    bearing(ax, y0 + 22.1, "外側")
+    tube(ax, P.IDLER_PLATE_Y1, y0 + 14.5)
+    tube(ax, y0 + 19.5, y0 + 22.1, "#f4c542")
+    nut(ax, y0 + 27.1)
+    share(ax, y0 + 17.0, y0 + 24.6)
+    ax.text(P.IDLER_PLATE_Y0 - 5, zc + 22.5, "間隔管 Ø6 × 17.2（細長）＋中間管 Ø6 × 2.6；兩顆都偏外側", fontsize=9)
+
+    # 右：現在
+    ax = axes[2]
+    frame(ax, placed["idler_sprocket"][0], "現行版（第二版，2026-12-17 採用）：內側軸承移到靠車身那面，管子短而粗")
+    for key in ("idler_spacer", "idler_mid_spacer"):
+        _fill(ax, _slice_x(placed[key][0], xs), "#f4c542" if key == "idler_mid_spacer" else "#e0a628", 1.0, edge="#7a5a10")
+    bearing(ax, y0 + i0, "內側 624ZZ")
+    ob = y0 + i1 + PT.mid_spacer_length()
+    bearing(ax, ob, "外側 624ZZ")
+    nut(ax, y0 + n0)
+    share(ax, y0 + (i0 + i1) / 2, ob + P.BEARING_W / 2)
+    arrow = dict(arrowstyle="-|>", color="#1f5fbf", lw=2.2, mutation_scale=18)
+    ax.add_patch(FancyArrowPatch((P.IDLER_PLATE_Y0 - 5, zc + 9), (y0 + i0 + 2.5, zc + 9), **arrow))
+    ax.text(P.IDLER_PLATE_Y0 - 5, zc + 10, "① 內側那顆：從靠車身那面\n壓進 Ø13.1、壓到肩", fontsize=9, color="#1f5fbf", va="bottom")
+    ax.add_patch(FancyArrowPatch((y0 + PT.wheel_width() + 7, zc + 9), (ob + 2.5, zc + 9), **arrow))
+    ax.text(y0 + PT.wheel_width() + 7, zc + 10, "③ 外側那顆：從外側面壓進去，\n壓到碰到中間管就停", fontsize=9, color="#1f5fbf", va="bottom", ha="right")
+    ax.annotate("② 中間管從外側面放進去\n（Ø9.5，肩的孔 Ø10.5）", (y0 + 14.5, zc + 4.75), (y0 + 3, zc + 18), fontsize=9, arrowprops=dict(arrowstyle="->"))
+    ax.annotate(f"間隔管：Ø{P.SPACER_BODY_D:g} 貼導輪板、\nØ{P.RING_BOSS_D:g} 凸台頂內圈，長 {PT.spacer_length():.1f}", (P.IDLER_PLATE_Y1 + 1.5, zc - 5.5), (P.IDLER_PLATE_Y0 - 5, zc - 10), fontsize=8.5, arrowprops=dict(arrowstyle="->"))
+    ax.text(P.IDLER_PLATE_Y0 - 5, zc + 22.5, f"夾緊：導輪板 → 間隔管 → 內圈 → 中間管 {PT.mid_spacer_length():.1f} → 內圈 → 螺帽；露出螺帽 {PT.idler_bolt_protrusion():.1f} mm", fontsize=9)
+    fig.suptitle("導輪的 624ZZ 怎麼放、兩顆各分多少力（在導輪軸心 x 切開、從後面看左邊；紅色是履帶拉力 F 分到兩顆軸承的比例，手算；軸承、螺栓、螺帽是示意，沒有實物試配）", fontsize=11.5)
+    fig.tight_layout()
+    fig.savefig(path, dpi=80)
+    plt.close(fig)
+
+
+def draw_slot_fillers(path: Path) -> None:
+    """導輪長槽填塊（2026-12-18 採用，底盤不改）：只切導輪板那一小段，輕，可以單獨呼叫（約幾秒）。
+
+    左：在 y 93（導輪板中間）切開，從左邊看：長槽、M4（x 76）、前後兩塊填塊、履帶拉力怎麼走。
+    右：一組 x 73～79 的填塊，列印方向（從上面看）。
+    """
+    from . import parts as PT
+    from .geom import box
+
+    plt.rcParams["font.family"] = ["Heiti TC", "Noto Sans CJK TC", "sans-serif"]
+    yc = (P.IDLER_PLATE_Y0 + P.IDLER_PLATE_Y1) / 2
+    fig, (ax, ax2) = plt.subplots(1, 2, figsize=(15, 5.6), gridspec_kw={"width_ratios": [1.6, 1]})
+    plate = PT.build_chassis() ^ box(55, 95, P.IDLER_PLATE_Y0 - 1, P.IDLER_PLATE_Y1 + 1, 10, 45)
+    _fill(ax, _slice_y(plate, yc), COLORS["chassis"], 0.85, edge="#1e5631")
+    rear, front = PT.slot_filler_pair(P.X_IDLER)
+    for m in (rear, front):
+        _fill(ax, _slice_y(m, yc), "#c0392b", 0.9, edge="#7b241c")
+    ax.add_patch(plt.Circle((P.X_IDLER, P.WHEEL_Z), 1.975, fc="#d0d0d0", ec="#333333"))
+    ax.add_patch(plt.Circle((P.X_IDLER, P.WHEEL_Z), 3.5, fill=False, ec="#555555", ls="--"))
+    x0 = P.X_IDLER - P.IDLER_ADJUST - P.M4_CLEAR / 2
+    ax.annotate("", (x0 + 0.3, P.WHEEL_Z), (P.X_IDLER - 0.2, P.WHEEL_Z), arrowprops=dict(arrowstyle="->", color="#1a5276", lw=2.2))
+    ax.text(57, P.WHEEL_Z + 10, "履帶往後拉導輪的力：M4 → 後面那塊 → 長槽後端\n（純受壓，不靠夾緊的摩擦）", fontsize=9, color="#1a5276", ha="left")
+    ax.annotate("後面那塊（中線厚 = x − 72）", (71.0, P.WHEEL_Z - 1.5), (57, 13), arrowprops=dict(arrowstyle="->"), fontsize=9)
+    ax.annotate("前面那塊（中線厚 = 80 − x）", (80.5, P.WHEEL_Z - 1.5), (79, 13), arrowprops=dict(arrowstyle="->"), fontsize=9)
+    ax.text(P.X_IDLER, P.WHEEL_Z + 4.4, "虛線：M4 頭 Ø7（在導輪板內側面，示意）", ha="center", fontsize=8, color="#444444")
+    ax.set_xlim(55, 95)
+    ax.set_ylim(10, 45)
+    ax.set_aspect("equal")
+    ax.grid(True, lw=0.3)
+    ax.set_xlabel("x (mm，朝前)")
+    ax.set_ylabel("z (mm，離地)")
+    ax.set_title(f"在 y {yc:g}（導輪板中間）切開，從左邊看；M4 在 x {P.X_IDLER:g}", fontsize=11)
+
+    sset = PT.build_slot_filler_set()
+    _fill(ax2, sset.slice(P.IDLER_PLATE_T / 2), "#c0392b", 0.9, edge="#7b241c")
+    for i, xb in enumerate(P.FILLER_POSITIONS):
+        ax2.text(-1.5, i * P.FILLER_PITCH + P.FILLER_R, f"x {xb:g}", ha="right", va="center", fontsize=9)
+    ax2.text(4, -2.0, "後面那塊", ha="center", fontsize=9)
+    ax2.text(17, -2.0, "前面那塊", ha="center", fontsize=9)
+    ax2.set_xlim(-12, 26)
+    ax2.set_ylim(len(P.FILLER_POSITIONS) * P.FILLER_PITCH, -5)
+    ax2.set_aspect("equal")
+    ax2.grid(True, lw=0.3)
+    ax2.set_title(f"一組（x {P.FILLER_POSITIONS[0]:g}～{P.FILLER_POSITIONS[-1]:g}），站著印、高 {P.IDLER_PLATE_T:g}，從上面看", fontsize=11)
+    fig.suptitle("導輪長槽填塊（2026-12-18 採用，底盤不改）：把 M4 前後的長槽填滿", fontsize=12)
+    fig.tight_layout()
+    fig.savefig(path, dpi=85)
+    plt.close(fig)
 
 
 def main() -> None:
@@ -461,6 +796,9 @@ def main() -> None:
     draw_top_outline(IMG_DIR / "legless_top.png")
     draw_saddle_bottom(IMG_DIR / "legless_saddle_bottom.png")
     draw_front_deck(IMG_DIR / "legless_front_deck.png")
+    draw_servo_face_groove(IMG_DIR / "legless_servo_face_groove.png")
+    draw_idler_section(IMG_DIR / "legless_idler_section.png")
+    draw_slot_fillers(IMG_DIR / "legless_idler_slot_fillers.png")
     print("\n".join(str(p) for p in sorted(IMG_DIR.glob("*.png"))))
 
 

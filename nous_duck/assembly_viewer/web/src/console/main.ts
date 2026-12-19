@@ -2,7 +2,7 @@
 import { readMeshBin } from "../data";
 import { drawChart } from "./charts";
 import { type CameraView, PoseViewer } from "./pose_viewer";
-import { TracksPanel } from "./tracks_panel";
+import { OperatePanel } from "./operate_panel";
 import type { ConsoleBundle, ConsoleState, HistorySample, JointState } from "./types";
 
 const TOKEN_KEY = "nous-duck-console:token";
@@ -34,7 +34,7 @@ const sideOf = (name: string) => (name.startsWith("left_") ? "left" : name.start
 
 /** 拆腿版（機體設定 legless）：伺服器狀態有 body，或頁面是 build_console.mjs --variant tracks 建的（有履帶底盤資料）。 */
 let legless = false;
-let tracksPanel: TracksPanel | null = null;
+let operatePanel: OperatePanel | null = null;
 /** 被車鎖住、要保持關扭力的關節（伺服器的 torque_locked；雙足是空的清單） */
 const locked = (s: ConsoleState | null, name: string) => !!s?.torque_locked?.includes(name);
 
@@ -110,6 +110,20 @@ async function send(action: string, body: Record<string, unknown> = {}): Promise
   } catch (err) {
     if (err instanceof HttpError && err.status === 401) askToken();
     toast(err instanceof Error ? err.message : String(err));
+    return null;
+  }
+}
+
+/** 心跳用（搖桿、轉向、頭頸每 0.15～0.2 s）：不重新輪詢、不跳「夾到上限」提示；錯誤照樣提示，同一個錯誤 2 秒內只提示一次。 */
+let quietErr = { msg: "", t: 0 };
+async function sendQuiet(action: string, body: Record<string, unknown> = {}): Promise<Record<string, unknown> | null> {
+  try {
+    return await request<Record<string, unknown>>(`api/${action}`, body);
+  } catch (err) {
+    if (err instanceof HttpError && err.status === 401) askToken();
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg !== quietErr.msg || performance.now() - quietErr.t > 2000) toast(msg);
+    quietErr = { msg, t: performance.now() };
     return null;
   }
 }
@@ -404,11 +418,13 @@ function renderSensors(s: ConsoleState): void {
       ]),
     );
     if (s.imu.mock) imu.appendChild(el("p", "note note-warn", "模擬資料（mock），不是真的 IMU。"));
-    imu.appendChild(el("p", "muted small", "BNO055 還沒裝進機身、也還沒跑上游的校準，數值只供參考。"));
+    imu.appendChild(el("p", "muted small", "校準是 BNO055 自己回報的狀態；履帶的航向回饋用陀螺儀 z 軸，比例係數與零點偏差在「操控」分頁。"));
   }
+  if (s.imu.via === "duckd") imu.appendChild(el("p", "muted small", "由 duckd 提供（duckd 持有 BNO055，控制台不另外開 I2C）。"));
   const feet = $("#feet");
   feet.replaceChildren();
-  if (!s.feet.ok) feet.appendChild(el("p", "muted small", s.feet.error ?? "沒有資料"));
+  if (!s.feet) feet.appendChild(el("p", "muted small", "這個機體設定沒有足底開關。"));
+  else if (!s.feet.ok) feet.appendChild(el("p", "muted small", s.feet.error ?? "沒有資料"));
   else {
     const box = el("div", "feet");
     for (const [label, on] of [["左腳（GPIO 22）", s.feet.left], ["右腳（GPIO 27）", s.feet.right]] as const) {
@@ -614,9 +630,15 @@ function renderTop(s: ConsoleState): void {
   $("#mode-chip").hidden = !s.mock;
   $("#auth-chip").hidden = s.auth;
   const btn = $<HTMLButtonElement>("#btn-connect");
-  btn.textContent = s.connected ? (h?.enabled ? "結束調校（釋放、還給 duckd）" : "釋放硬體")
-    : h?.enabled ? "進入調校模式（請 duckd 讓出匯流排）" : "連線匯流排";
-  btn.title = h?.enabled ? "進入：duckd 先把頭放到休息姿勢並放鬆、放開匯流排，控制台才連線。結束：控制台放開（不改扭力），再還給 duckd" : "";
+  const operate = s.tracks?.via === "duckd";
+  btn.textContent = s.connected ? (h?.enabled ? "結束調校（還給 duckd）" : "釋放硬體")
+    : h?.enabled ? (operate ? "進入調校（維修）模式" : "進入調校模式（請 duckd 讓出匯流排）") : "連線匯流排";
+  btn.title = h?.enabled
+    ? (operate
+      ? "只做維修（偏移、舵機設定、掃描、單顆測試）。進入時 duckd 先把頭放下、車停下、讓出匯流排，對話暫停；這段時間不能開車、不能從操控頁動頭。結束：控制台放開，還給 duckd"
+      : "進入：duckd 先把頭放到休息姿勢並放鬆、放開匯流排，控制台才連線。結束：控制台放開（不改扭力），再還給 duckd")
+    : "";
+  if (operate && !s.connected && h?.enabled) chip.textContent = "操控模式：匯流排、IMU、眼睛都在 duckd 手上（控制台經 duckd 操控）";
   const hn = document.getElementById("handoff-note");
   if (hn) {
     hn.hidden = !(h?.enabled && h.last?.message && h.last.step);
@@ -654,8 +676,27 @@ function render(s: ConsoleState): void {
   renderSounds(s);
   renderLog(s);
   if (s.tracks) {
-    if (!tracksPanel) tracksPanel = new TracksPanel($("#tracks-pane"), send);
-    tracksPanel.render(s);
+    if (!operatePanel) {
+      const op = new OperatePanel($("#tracks-pane"), send, sendQuiet);
+      // 開車／轉向時 3D 暫停重繪：主執行緒留給心跳（慢的裝置上 3D 卡住會讓「轉到角度」的心跳斷掉）
+      op.onActivity = (what) => viewer?.setPaused(what ? `${what}：3D 暫停更新（放開或轉完再補畫）` : null);
+      // 使用者 2026-12-19：「讓頁面自動把 3D 畫質降一級」——這個頁面發起的轉向因心跳斷掉停下時，降一級
+      op.onHeartbeatLost = () => {
+        const r = viewer?.degrade();
+        const why = "上一次轉到角度因為頁面心跳斷掉停下（頁面可能太忙）";
+        const text = r
+          ? `3D 畫質已自動降一級（像素比 ${r.from} → ${r.to}）：${why}。重新整理頁面會回到原本的畫質。`
+          : viewer
+            ? `${why}；3D 畫質已經是最低，沒有再降。`
+            : "";
+        if (text) {
+          op.setQualityNote(text);
+          toast(text);
+        }
+      };
+      operatePanel = op;
+    }
+    operatePanel.render(s);
   }
   if (viewer) {
     const angles: Record<string, number | null> = {};
@@ -777,7 +818,7 @@ async function main(): Promise<void> {
   }
 }
 
-/** 拆腿版：標題、履帶分頁、說明；拿掉只有雙足才有的東西（足底開關）。有履帶底盤資料時才加 3D 標示。 */
+/** 拆腿版：標題、「操控」分頁（預設）、說明；拿掉只有雙足才有的東西（足底開關）。有履帶底盤資料時才加 3D 標示。 */
 function setupLegless(bundle: ConsoleBundle | null): void {
   legless = true;
   document.title = "Nous Duck 舵機控制台（拆腿版・履帶）";
@@ -786,6 +827,7 @@ function setupLegless(bundle: ConsoleBundle | null): void {
   $<HTMLButtonElement>('[data-tab="tracks"]').hidden = false;
   $("#feet-section").hidden = true;
   $("#legless-notice").hidden = false;
+  selectTab("tracks"); // 拆腿版預設是「操控」
   if (bundle?.cart) {
     $("#cart-badge").hidden = false;
     $("#cart-badge").title = bundle.cart.status;

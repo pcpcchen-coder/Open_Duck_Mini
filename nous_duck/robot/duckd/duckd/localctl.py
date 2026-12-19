@@ -55,7 +55,7 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
                 "wake": dict(getattr(core, "wake_stats", {})),
                 "voice_relay": core.voice.stats() if getattr(core, "voice", None) else None,
                 "posture": core.posture_status() if hasattr(core, "posture_status") else None,
-                "tracks": core.tracks.snapshot() if getattr(core, "tracks", None) is not None else None,
+                "tracks": core.tracks.snapshot(now) if getattr(core, "tracks", None) is not None else None,
                 "body_profile": {**core.body_profile.snapshot(), **dict(getattr(core, "body_profile_notes", {})),
                                  "hips_locked": getattr(core.body, "locked_report", None)} if hasattr(core, "body_profile") else None,
                 "auto_engage": dict(getattr(core, "auto_engage", {})),
@@ -66,6 +66,7 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
                 "tracking_paused": getattr(core, "tracking_paused", None),
                 "voice_follow": dict(getattr(core, "voice_follow", {})),
                 "head_hold": _hold_view(getattr(core, "head_hold", None)),
+                "head": core.head_view(now) if hasattr(core, "head_view") else None,
                 "moves": core.moves_status() if hasattr(core, "moves_status") else None,
                 "voice_phrases": core.voice_phrases.status() if getattr(core, "voice_phrases", None) is not None else None,
                 "hold_watch": dict(getattr(core, "hold_watch", {})),
@@ -97,8 +98,17 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
             seconds = min(10.0, max(0.5, float(request.get("duration_s", 5.0))))
         except (TypeError, ValueError):
             return {"ok": False, "error": "duration_s is not a number"}
-        core.eyes.express(name, seconds)
-        return {"ok": True, "expression": name, "seconds": seconds, "panel": core.eyes.panel_kind}
+        core.eyes.express(name, seconds, source="local")
+        out = {"ok": True, "expression": name, "seconds": seconds, "panel": core.eyes.panel_kind}
+        if request.get("sound") is True:
+            # 操控頁的手動表情要有音效（使用者 2026-12-19 決定，ADR-0024）；設定頁的預覽不帶 sound，不出聲。
+            # 在這條本機控制執行緒裡等 duck-voice 回覆（最多 0.3 s）：沒拿 core.lock，控制迴圈照常跑。
+            out["sound"] = local_expression_sound(core, name)
+        return out
+    if cmd == "expressions":
+        if core.eyes is None:
+            return {"ok": False, "error": "eyes renderer is not running"}
+        return {"ok": True, "expressions": core.eyes.catalog(), **core.eyes.expression_state()}
     if cmd == "eyes-reinit":
         return eyes_reinit(core.eyes, bool(request.get("hard", True)))
     try:
@@ -149,7 +159,16 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
         if cmd == "reclaim_bus":
             pid = request.get("pid")
             return core.reclaim_bus(now, int(pid) if isinstance(pid, int) and not isinstance(pid, bool) else None)
-        if cmd in ("drive-start", "drive-cmd", "drive-stop", "drive-status"):
+        if cmd == "imu-status":
+            imu = getattr(core, "imu", None)
+            if imu is None:
+                return {"ok": False, "code": "imu_unavailable",
+                        "error": "這個 duckd 沒有持有 BNO055（只有拆腿版加 --tracks 時才開；雙足時是步態 host 在讀）"}
+            t = getattr(core, "tracks", None)
+            with core.lock:
+                heading = t.core.heading_snapshot(now) if t is not None else None
+            return imu.status(now, heading)
+        if cmd in ("drive-start", "drive-cmd", "drive-stop", "drive-status", "drive-turn"):
             t = getattr(core, "tracks", None)
             if t is None:
                 legless = getattr(getattr(core, "body_profile", None), "legless", False)
@@ -157,7 +176,7 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
                         else "履帶驅動只在拆腿版（body_profile=legless）加 --tracks 時可用"}
             with core.lock:
                 if cmd == "drive-status":
-                    return {"ok": True, **t.snapshot()}
+                    return {"ok": True, **t.snapshot(now)}
                 if cmd == "drive-stop":
                     return t.stop(now, "local drive-stop")
                 if cmd == "drive-start":
@@ -166,6 +185,11 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
                     if core.arbiter.estop_reason:
                         return {"ok": False, "error": f"緊急停止鎖定中：{core.arbiter.estop_reason}"}
                     return t.start(now)
+                if cmd == "drive-turn":
+                    if core.arbiter.estop_reason:
+                        return {"ok": False, "reason": "estop", "error": f"緊急停止鎖定中：{core.arbiter.estop_reason}"}
+                    return t.turn(request.get("deg"), request.get("turn_id"), request.get("duration", 0.5),
+                                  request.get("max_yaw"), now)
                 try:
                     vals = [float(request.get(k, 0.0)) for k in ("vx", "vy", "yaw")] + [float(request.get("duration", 1.0))]
                 except (TypeError, ValueError):
@@ -338,6 +362,19 @@ def request(cmd: str, path: Path | None = None, timeout: float = 15.0, **fields)
         s.connect(str(path or default_socket_path()))
         s.sendall((json.dumps({"cmd": cmd, **fields}) + "\n").encode("utf-8"))
         return json.loads(s.makefile("r", encoding="utf-8").readline())
+
+
+def local_expression_sound(core, name: str) -> dict:
+    """本機手動表情的音效（cause `local_express`）：`{requested, sound, cue_sent, played, reason}`。
+    `played` 是 true（duck-voice 已開始播，不代表喇叭真的有聲音）／false（沒播，帶原因）／null（不知道）。"""
+    sound = core.eyes.sound_of(name) if hasattr(core.eyes, "sound_of") else None
+    base = {"requested": True, "sound": sound}
+    if not sound:
+        return {**base, "cue_sent": False, "played": False, "reason": "no_sound"}  # 這個表情沒有音效
+    voice = getattr(core, "voice", None)
+    if voice is None or not hasattr(voice, "expression_sound_wait"):
+        return {**base, "cue_sent": False, "played": False, "reason": "voice_relay_off"}  # duckd 沒開 presence 轉送
+    return {**base, **voice.expression_sound_wait(sound, name, "local_express")}
 
 
 def _hold_view(hold: dict | None) -> dict | None:

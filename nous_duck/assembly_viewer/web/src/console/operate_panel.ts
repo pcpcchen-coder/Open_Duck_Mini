@@ -1,0 +1,803 @@
+// 拆腿履帶版的「操控」分頁：經 duckd 一起控制整隻鴨子（履帶＋頭頸＋表情），同時照常對話。
+// 使用者 2026-12-19（整合線轉述）：「我要鴨子移動都要參考055(IMU) ，包含控制台」「不要再切開！」「通通一起控制！」
+// 安全規則都在 duckd（航向回饋、速度與角度夾限、斜坡、deadman、過熱、低電壓、緊急停止）。這裡只負責：
+// - 搖桿／方向鍵：按住時每 SEND_MS 送一次 drive（停在死區內也送 0，算「出力、速度 0」），放開送一次 drive_stop。
+// - 轉到角度：按一下開始，頁面每 SEND_MS 重送同一個 turn_id 當心跳；關分頁、切走、按停、動搖桿就停送（duckd 0.5 s 後停）。
+// - 頭頸滑桿：拖動時每 LOOK_MS 送 look（duckd 停留 2 s），放手 2 s 交還對話；最後一個指令贏，Nous 也可以蓋過。
+// - 表情按鈕：送 express（5 s、要音效），眼睛和聲音的結果分兩行照實寫。表情請求和心跳分開送，互不等待。
+// 每個功能能不能用由伺服器判斷（features），不能用就 disabled 並寫原因（例如 duckd 是舊版）。
+import type { ConsoleState, ExpressResult, Feature, HeadJoint, TracksState } from "./types";
+
+const SEND_MS = 150; // duckd 指令期限 0.5 s，要比它短很多
+const LOOK_MS = 200;
+const DEADZONE = 0.12;
+const HEAD: { key: HeadJoint; zh: string }[] = [
+  { key: "neck_pitch", zh: "脖子前後" },
+  { key: "head_pitch", zh: "頭上下" },
+  { key: "head_yaw", zh: "頭左右" },
+  { key: "head_roll", zh: "頭歪" },
+];
+const TURN_PRESETS = [45, -45, 90, -90, 180];
+const TURN_RESULT: Record<string, string> = {
+  reached: "到了",
+  cancelled: "取消了（有新的開車指令或按了停）",
+  heartbeat_lost: "頁面心跳斷了（頁面太忙，例如 3D 畫面卡住，或連線斷了），已照斜坡安全停下；請再按一次",
+  imu_lost: "IMU 讀不到，照斜坡停下",
+  safety: "安全停止",
+  timeout: "逾時，停下",
+};
+const OWNER: Record<string, string> = {
+  conversation: "對話",
+  local: "手動（這個頁面）",
+  gesture: "動作",
+  rest: "回休息姿勢中",
+  parked: "停放（扭力保持）",
+  relaxed: "放鬆",
+  estop: "緊急停止",
+};
+const EXPR_SOURCE: Record<string, string> = { alert: "警示", local: "手動", nous: "Nous", speech: "說話情緒", presence: "對話狀態" };
+// 音效沒播的原因。代碼以實際程式為準（servo_console/tests/test_sound_reasons.py 核對兩邊一致）：
+// - duck-voice：robot/audio/duck_audio/expression_sound.py 的 REASON_ZH，加上 voice_service.py 的 speaker_not_found、playback_error
+// - duckd：localctl.py（no_sound、voice_relay_off）、voice_out.py（no_reply、send_failed: …）
+// - 這個控制台：duckd_no_sound（duckd 回覆沒有 sound 欄位）、mock（假 duckd）
+// 對不到的代碼照原文顯示，不猜。
+export const SOUND_REASON: Record<string, string> = {
+  // duck-voice（REASON_ZH）
+  unknown_sound: "鴨子不認得這個音效",
+  disabled: "設定頁的「表情音效」關著",
+  hard_mute: "本機靜音開著",
+  conversation: "對話中不播（不蓋住說話）",
+  night_quiet: "夜間時段不播",
+  throttled: "太密了（節流）",
+  cooldown: "同一個音效剛播過（冷卻時間）",
+  preview_gap: "試聽按太快了（間隔 1 秒）",
+  busy: "喇叭正在播別的聲音",
+  volume_zero: "表情音效音量是 0",
+  // duck-voice（播放時出錯）
+  speaker_not_found: "找不到喇叭",
+  playback_error: "播放失敗",
+  // duckd
+  no_sound: "這個表情沒有音效",
+  voice_relay_off: "duckd 沒開語音轉送（不會通知 duck-voice）",
+  no_reply: "duck-voice 沒回覆（沒在跑、舊版或太慢）",
+  send_failed: "duckd 送不出音效提示",
+  // 這個控制台
+  mock: "mock：沒有播放",
+  duckd_no_sound: "這版 duckd 手動表情不會出聲",
+};
+
+export function soundReasonText(reason: string | null | undefined): string {
+  if (!reason) return "";
+  if (SOUND_REASON[reason]) return SOUND_REASON[reason];
+  const m = /^([a-z_]+):\s*(.*)$/.exec(reason); // 例如 "send_failed: [Errno 111] …"
+  if (m && SOUND_REASON[m[1]]) return `${SOUND_REASON[m[1]]}（${m[2]}）`;
+  return reason;
+}
+const PRESENCE: Record<string, string> = { idle: "待機", listening: "聽", thinking: "想", speaking: "說話", working: "工作中", sleeping: "睡覺" };
+
+type Send = (action: string, body?: Record<string, unknown>) => Promise<Record<string, unknown> | null>;
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+const fmt = (v: number | null | undefined, digits = 1, unit = "") => (v === null || v === undefined ? "—" : `${v.toFixed(digits)}${unit}`);
+/** 累積航向（可以超過 ±180°）換成 ±180°，好讀；累積值另外放括號（轉幾圈、轉向進度看得到）。 */
+export function wrapDeg(deg: number): number {
+  const w = ((((deg + 180) % 360) + 360) % 360) - 180;
+  return w === -180 && deg > 0 ? 180 : w;
+}
+export function headingText(deg: number | null | undefined): string {
+  if (deg === null || deg === undefined) return "—";
+  const w = wrapDeg(deg);
+  return Math.abs(deg - w) < 0.05 ? `${w.toFixed(1)}°` : `${w.toFixed(1)}°（累積 ${deg.toFixed(1)}°）`;
+}
+const NO: Feature = { ok: false, reason: "伺服器沒有回報（舊版控制台伺服器）" };
+
+interface Dir {
+  key: string;
+  label: string;
+  vx: number;
+  yaw: number;
+}
+
+const DIRS: Dir[] = [
+  { key: "fwd", label: "▲", vx: 1, yaw: 0 },
+  { key: "left", label: "◀", vx: 0, yaw: 1 },
+  { key: "stop", label: "■", vx: 0, yaw: 0 },
+  { key: "right", label: "▶", vx: 0, yaw: -1 },
+  { key: "back", label: "▼", vx: -1, yaw: 0 },
+];
+
+export class OperatePanel {
+  private t: TracksState | null = null;
+  private s: ConsoleState | null = null;
+  // 搖桿與方向鍵
+  private stick: { x: number; y: number } | null = null; // 按住中（-1～1，y 往上為正）
+  private dir: Dir | null = null;
+  private driveTimer = 0;
+  // 轉到角度
+  private turnId: string | null = null;
+  private turnTimer = 0;
+  private readonly myTurns = new Set<string>();
+  private readonly lostSeen = new Set<string>();
+  /** 開車／轉向中的說明（給 3D 暫停重繪用）；null＝沒在開 */
+  private activity: string | null = null;
+  /** 開始／結束開車或轉向時呼叫（main.ts 用來暫停 3D 重繪，主執行緒留給心跳） */
+  onActivity: (what: string | null) => void = () => {};
+  /** 這個頁面發起的轉向因為心跳斷掉停下時呼叫，每個 turn_id 一次（main.ts 用來自動降 3D 畫質） */
+  onHeartbeatLost: () => void = () => {};
+  // 頭頸
+  private dragging = false;
+  private lookDirty = false;
+  private lookTimer = 0;
+  private lookIdleSince = 0;
+  private readonly sliders = new Map<HeadJoint, { input: HTMLInputElement; val: HTMLElement; actual: HTMLElement; lo: HTMLElement; hi: HTMLElement }>();
+  // 表情
+  private exprKey = "";
+  private exprBusy = false;
+  private lastExpr: ExpressResult | null = null;
+  // 元素
+  private readonly banner = el("div");
+  private readonly statusBox = el("div", "op-status");
+  private readonly featureBox = el("div");
+  private readonly torqueBtn = el("button", "btn");
+  private readonly speed = el("select");
+  private readonly canvas = el("canvas", "joystick");
+  private readonly pad = el("div", "drive-pad drive-pad-small");
+  private readonly padButtons = new Map<string, HTMLButtonElement>();
+  private readonly driveInfo = el("div");
+  private readonly turnButtons: HTMLButtonElement[] = [];
+  private readonly turnInput = el("input");
+  private readonly turnGo = el("button", "btn", "轉");
+  private readonly turnInfo = el("p", "small");
+  private readonly qualityNote = el("p", "note");
+  private readonly headNote = el("p", "small");
+  private readonly headBox = el("div", "head-sliders");
+  private readonly centerBtn = el("button", "btn", "轉回正前方");
+  private readonly exprNote = el("p", "small");
+  private readonly exprGrid = el("div", "button-grid expr-grid");
+  private readonly exprResult = el("div", "small");
+  private readonly warn = el("div");
+  private readonly table = el("div", "table-wrap");
+  private readonly calib = el("div");
+  private readonly driveTitle = el("h3", undefined, "移動（參考 IMU 航向）");
+
+  constructor(
+    root: HTMLElement,
+    private readonly send: Send,
+    /** 心跳用：不重新輪詢、不跳「夾到上限」提示；錯誤照樣提示（同一個錯誤 2 秒內不重複） */
+    private readonly sendQuiet: Send,
+  ) {
+    root.replaceChildren();
+    root.appendChild(this.banner);
+    root.appendChild(this.statusBox);
+    root.appendChild(this.featureBox);
+
+    // ---- 履帶
+    const drive = el("section", "op-section");
+    drive.appendChild(this.driveTitle);
+    const row = el("div", "row-actions");
+    this.torqueBtn.type = "button";
+    this.torqueBtn.addEventListener("click", () => {
+      const on = !this.torqueOn();
+      if (on && !confirm("履帶出力？請確認前後沒有東西、人在旁邊。")) return;
+      void this.send("drive_torque", { on });
+    });
+    const speedLabel = el("label", "toggle", "速度上限 ");
+    this.speed.setAttribute("aria-label", "履帶速度上限");
+    this.speed.addEventListener("change", () => void this.send("drive_speed", { mps: Number(this.speed.value) }));
+    speedLabel.appendChild(this.speed);
+    row.append(this.torqueBtn, speedLabel);
+    drive.appendChild(row);
+
+    const sticks = el("div", "op-sticks");
+    this.canvas.width = this.canvas.height = 180;
+    this.canvas.setAttribute("aria-label", "搖桿：按住拖動，往上前進、往左左轉；放開就停");
+    this.canvas.setAttribute("role", "img");
+    this.canvas.addEventListener("pointerdown", (e) => {
+      if (!this.canDrive()) return;
+      e.preventDefault();
+      this.canvas.setPointerCapture(e.pointerId);
+      this.stopTurn();
+      this.stick = this.stickAt(e);
+      this.startDrive();
+      this.draw();
+    });
+    this.canvas.addEventListener("pointermove", (e) => {
+      if (!this.stick) return;
+      this.stick = this.stickAt(e);
+      this.draw();
+    });
+    for (const ev of ["pointerup", "pointercancel", "lostpointercapture"] as const) this.canvas.addEventListener(ev, () => this.releaseDrive());
+    sticks.appendChild(this.canvas);
+    for (const d of DIRS) {
+      const b = el("button", `btn drive-${d.key}`, d.label);
+      b.type = "button";
+      b.style.gridArea = d.key;
+      b.title = d.key === "stop" ? "停（也會取消轉到角度）" : { fwd: "前進", back: "後退", left: "原地左轉", right: "原地右轉" }[d.key] ?? "";
+      if (d.key === "stop") b.addEventListener("click", () => this.stopAll());
+      else {
+        b.addEventListener("pointerdown", (e) => {
+          e.preventDefault();
+          b.setPointerCapture(e.pointerId);
+          this.stopTurn();
+          this.dir = d;
+          this.padButtons.forEach((x, k) => x.classList.toggle("is-active", k === d.key));
+          this.startDrive();
+        });
+        for (const ev of ["pointerup", "pointercancel", "lostpointercapture"] as const) b.addEventListener(ev, () => this.releaseDrive());
+      }
+      this.padButtons.set(d.key, b);
+      this.pad.appendChild(b);
+    }
+    sticks.appendChild(this.pad);
+    drive.appendChild(sticks);
+    drive.appendChild(el("p", "muted small", "按住搖桿或方向鍵才會走，放開就照減速斜坡停下（duckd 0.5 秒沒收到指令也會自己停）。按住但停在中間＝出力、速度 0。轉向是車身真的轉速（陀螺儀回饋），不是輪子差速。"));
+
+    const turn = el("div", "op-turn");
+    turn.appendChild(el("span", "small", "轉到角度（正值左轉）："));
+    for (const deg of TURN_PRESETS) {
+      const b = el("button", "btn", `${deg > 0 ? "+" : ""}${deg}°`);
+      b.type = "button";
+      b.addEventListener("click", () => this.startTurn(deg));
+      this.turnButtons.push(b);
+      turn.appendChild(b);
+    }
+    this.turnInput.type = "number";
+    this.turnInput.min = "-720";
+    this.turnInput.max = "720";
+    this.turnInput.step = "5";
+    this.turnInput.value = "30";
+    this.turnInput.className = "num";
+    this.turnInput.setAttribute("aria-label", "轉到角度（度，正值左轉）");
+    this.turnGo.type = "button";
+    this.turnGo.addEventListener("click", () => {
+      const v = Number(this.turnInput.value);
+      if (!Number.isFinite(v) || Math.abs(v) > 720) return void alert("角度要在 −720～720 度");
+      this.startTurn(v);
+    });
+    turn.append(this.turnInput, this.turnGo);
+    drive.appendChild(turn);
+    drive.appendChild(this.turnInfo);
+    this.qualityNote.hidden = true;
+    drive.appendChild(this.qualityNote);
+    drive.appendChild(this.driveInfo);
+    drive.appendChild(this.warn);
+    root.appendChild(drive);
+
+    // ---- 頭頸
+    const head = el("section", "op-section");
+    head.appendChild(el("h3", undefined, "頭頸"));
+    head.appendChild(this.headNote);
+    for (const h of HEAD) {
+      const rowEl = el("div", "head-row");
+      const label = el("label", "small", h.zh);
+      const input = el("input");
+      input.type = "range";
+      input.step = "1";
+      input.id = `look-${h.key}`;
+      label.htmlFor = input.id;
+      const lo = el("span", "muted small lo");
+      const hi = el("span", "muted small hi");
+      const val = el("span", "small num-out val");
+      const actual = el("span", "muted small num-out act");
+      input.addEventListener("pointerdown", () => this.startLook(true));
+      for (const ev of ["pointerup", "pointercancel"] as const) input.addEventListener(ev, () => this.endLook());
+      input.addEventListener("input", () => {
+        this.lookDirty = true;
+        val.textContent = `目標 ${input.value}°`;
+        this.startLook(false);
+      });
+      rowEl.append(label, lo, input, hi, val, actual);
+      this.sliders.set(h.key, { input, val, actual, lo, hi });
+      this.headBox.appendChild(rowEl);
+    }
+    head.appendChild(this.headBox);
+    this.centerBtn.type = "button";
+    this.centerBtn.addEventListener("click", () => {
+      for (const k of ["head_yaw", "head_roll"] as HeadJoint[]) {
+        const sl = this.sliders.get(k);
+        if (sl) sl.input.value = "0";
+      }
+      this.lookDirty = true;
+      this.startLook(false);
+    });
+    head.appendChild(this.centerBtn);
+    head.appendChild(el("p", "muted small", "最後一個指令贏：拖動時頭聽這裡；放手 2 秒交還對話（叫醒、轉向說話的人照常）。Nous 的轉頭、動作可以蓋過手動，再拖一下就蓋回來。範圍、速度、低電壓、過熱、緊急停止都由 duckd 判斷，超出範圍會被夾住。"));
+    root.appendChild(head);
+
+    // ---- 表情
+    const expr = el("section", "op-section");
+    expr.appendChild(el("h3", undefined, "表情"));
+    expr.appendChild(this.exprNote);
+    expr.appendChild(this.exprGrid);
+    expr.appendChild(this.exprResult);
+    root.appendChild(expr);
+
+    // ---- 履帶舵機狀態
+    const wheels = el("details", "op-section");
+    wheels.appendChild(el("summary", undefined, "驅動舵機與方向校正"));
+    wheels.append(this.calib, this.table);
+    root.appendChild(wheels);
+    const details = el("details", "small muted");
+    details.appendChild(el("summary", undefined, "安全規則與限制"));
+    const ul = el("ul");
+    for (const t of [
+      "匯流排、BNO055、眼睛都在 duckd 手上；這一頁只把操作轉給 duckd。安全判斷全部在鴨子本機，網頁斷線或關掉，duckd 0.5 秒後自己減速停下。",
+      "移動一律參考 BNO055：IMU 讀不到、零點偏差還沒估過（開機後要靜止 1 秒）、IMU 校正檔壞了，duckd 就不出力、不開車。",
+      "減速上限 1 m/s²：放開或緊急停止時照斜坡減速，不會急煞。停著 10 秒沒有指令，duckd 自己關扭力，要再按「履帶出力」。",
+      "緊急停止（上方按鈕或 Esc）：履帶照斜坡停下並鎖住，頭也停；要按「解除緊急停止」。",
+      "調校（維修）模式：duckd 讓出匯流排，先把頭放下、車停下、對話暫停；那時只能調偏移、舵機設定、掃描、單顆測試，不能開車。",
+      "輪模式的舵機會照最後寫入的速度一直轉：Pi 斷電或 duckd 當掉而舵機電源還在時，軟體停不了車。手要放在能切斷舵機電源的實體開關上。",
+    ]) ul.appendChild(el("li", undefined, t));
+    details.appendChild(ul);
+    root.appendChild(details);
+
+    window.addEventListener("blur", () => this.stopAll(false));
+    document.addEventListener("visibilitychange", () => document.hidden && this.stopAll(false));
+    this.draw();
+  }
+
+  // ------------------------------------------------------------ 狀態
+  private f(name: keyof NonNullable<TracksState["features"]>): Feature {
+    return this.t?.features?.[name] ?? NO;
+  }
+
+  private torqueOn(): boolean {
+    const t = this.t;
+    return !!t && t.wheels.length > 0 && t.wheels.every((w) => w.torque === true);
+  }
+
+  private estopped(): boolean {
+    return !!this.s?.estop || !!this.t?.drive.estop;
+  }
+
+  private canDrive(): boolean {
+    return this.f("drive").ok && !this.estopped() && this.torqueOn() && (this.f("heading").ok || !this.t?.heading);
+  }
+
+  // ------------------------------------------------------------ 搖桿
+  private stickAt(e: PointerEvent): { x: number; y: number } {
+    const r = this.canvas.getBoundingClientRect();
+    let x = ((e.clientX - r.left) / r.width) * 2 - 1;
+    let y = -(((e.clientY - r.top) / r.height) * 2 - 1);
+    const m = Math.hypot(x, y);
+    if (m > 1) {
+      x /= m;
+      y /= m;
+    }
+    return { x, y };
+  }
+
+  private command(): { vx: number; yaw: number } {
+    const t = this.t;
+    if (!t) return { vx: 0, yaw: 0 };
+    if (this.dir) return { vx: this.dir.vx * t.limits.speed_mps, yaw: this.dir.yaw * t.limits.yaw_max_rad_s };
+    const s = this.stick;
+    if (!s || Math.hypot(s.x, s.y) < DEADZONE) return { vx: 0, yaw: 0 };
+    return { vx: s.y * t.limits.speed_mps, yaw: -s.x * t.limits.yaw_max_rad_s };
+  }
+
+  private startDrive(): void {
+    const tick = () => {
+      if (!this.stick && !this.dir) return;
+      const c = this.command();
+      void this.sendQuiet("drive", { vx: +c.vx.toFixed(4), yaw: +c.yaw.toFixed(4) });
+    };
+    tick();
+    clearInterval(this.driveTimer);
+    this.driveTimer = window.setInterval(tick, SEND_MS);
+    this.syncActivity();
+  }
+
+  private syncActivity(): void {
+    const what = this.turnId ? "轉向中" : this.stick || this.dir ? "開車中" : null;
+    if (what === this.activity) return;
+    this.activity = what;
+    this.onActivity(what);
+  }
+
+  /** 畫面上說明 3D 畫質為什麼被降（main.ts 降完畫質後呼叫）。 */
+  setQualityNote(text: string): void {
+    this.qualityNote.textContent = text;
+    this.qualityNote.hidden = !text;
+  }
+
+  private releaseDrive(): void {
+    const was = !!(this.stick || this.dir);
+    this.stick = null;
+    this.dir = null;
+    clearInterval(this.driveTimer);
+    this.driveTimer = 0;
+    this.padButtons.forEach((b) => b.classList.remove("is-active"));
+    this.draw();
+    this.syncActivity();
+    if (was) void this.send("drive_stop");
+  }
+
+  /** 停：放開搖桿、停止轉向心跳，送一次 drive_stop（duckd 會取消轉向）。 */
+  private stopAll(explicit = true): void {
+    const active = !!(this.stick || this.dir || this.turnId);
+    this.stick = null;
+    this.dir = null;
+    clearInterval(this.driveTimer);
+    this.driveTimer = 0;
+    this.padButtons.forEach((b) => b.classList.remove("is-active"));
+    this.stopTurn();
+    this.endLook();
+    this.draw();
+    this.syncActivity();
+    if (explicit || active) void this.send("drive_stop");
+  }
+
+  private draw(): void {
+    const g = this.canvas.getContext("2d");
+    if (!g) return;
+    const w = this.canvas.width;
+    const r = w / 2;
+    g.clearRect(0, 0, w, w);
+    const css = getComputedStyle(this.canvas);
+    const line = css.getPropertyValue("--line").trim() || "#c9ced6";
+    const accent = css.getPropertyValue("--accent").trim() || "#2f6fd6";
+    const on = this.canDrive();
+    g.globalAlpha = on ? 1 : 0.4;
+    g.strokeStyle = line;
+    g.lineWidth = 2;
+    g.beginPath();
+    g.arc(r, r, r - 3, 0, Math.PI * 2);
+    g.stroke();
+    g.setLineDash([4, 4]);
+    g.beginPath();
+    g.arc(r, r, (r - 3) * DEADZONE, 0, Math.PI * 2);
+    g.stroke();
+    g.setLineDash([]);
+    g.fillStyle = line;
+    g.font = "12px system-ui, sans-serif";
+    g.textAlign = "center";
+    g.fillText("前進", r, 16);
+    g.fillText("後退", r, w - 6);
+    g.fillText("左轉", 20, r + 4);
+    g.fillText("右轉", w - 20, r + 4);
+    const s = this.stick ?? { x: 0, y: 0 };
+    g.fillStyle = this.stick ? accent : line;
+    g.beginPath();
+    g.arc(r + s.x * (r - 22), r - s.y * (r - 22), 18, 0, Math.PI * 2);
+    g.fill();
+    g.globalAlpha = 1;
+  }
+
+  // ------------------------------------------------------------ 轉到角度
+  private startTurn(deg: number): void {
+    if (!this.f("turn").ok) return;
+    this.releaseDriveSilently();
+    const id = `p${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`;
+    this.turnId = id;
+    this.myTurns.add(id);
+    const beat = () => {
+      if (this.turnId !== id) return;
+      void this.sendQuiet("drive_turn", { deg, turn_id: id }).then((r) => {
+        if (r === null && this.turnId === id) this.stopTurn(); // 被拒絕：停送（錯誤已提示）
+      });
+    };
+    beat();
+    clearInterval(this.turnTimer);
+    this.turnTimer = window.setInterval(beat, SEND_MS);
+    this.syncActivity();
+  }
+
+  private stopTurn(): void {
+    this.turnId = null;
+    clearInterval(this.turnTimer);
+    this.turnTimer = 0;
+    this.syncActivity();
+  }
+
+  private releaseDriveSilently(): void {
+    this.stick = null;
+    this.dir = null;
+    clearInterval(this.driveTimer);
+    this.driveTimer = 0;
+    this.padButtons.forEach((b) => b.classList.remove("is-active"));
+    this.syncActivity();
+  }
+
+  // ------------------------------------------------------------ 頭頸
+  private startLook(pointer: boolean): void {
+    if (pointer) this.dragging = true;
+    if (!this.f("head").ok) return;
+    if (this.lookTimer) return;
+    const tick = () => {
+      if (this.dragging || this.lookDirty) {
+        this.lookDirty = false;
+        this.lookIdleSince = performance.now();
+        const targets: Record<string, number> = {};
+        for (const [k, sl] of this.sliders) targets[k] = Number(sl.input.value);
+        void this.sendQuiet("look", { targets_deg: targets });
+      } else if (performance.now() - this.lookIdleSince > 400) {
+        clearInterval(this.lookTimer);
+        this.lookTimer = 0;
+      }
+    };
+    tick();
+    this.lookTimer = window.setInterval(tick, LOOK_MS);
+  }
+
+  private endLook(): void {
+    this.dragging = false;
+  }
+
+  // ------------------------------------------------------------ 表情
+  private async express(id: string): Promise<void> {
+    if (this.exprBusy) return;
+    this.exprBusy = true;
+    this.renderExprButtons();
+    try {
+      // 心跳另外送：這個請求最多多等 0.3 s（duck-voice 回報），不影響搖桿與頭頸
+      const r = await this.sendQuiet("express", { name: id });
+      if (r?.express) this.lastExpr = r.express as ExpressResult;
+    } finally {
+      this.exprBusy = false;
+      this.renderExprButtons();
+    }
+  }
+
+  private renderExprButtons(): void {
+    const t = this.t;
+    const list = t?.expressions ?? [];
+    const f = this.f("expressions");
+    const key = JSON.stringify([list.map((e) => e.id + (e.sound ? "*" : "")), f.ok]);
+    if (key !== this.exprKey) {
+      this.exprKey = key;
+      this.exprGrid.replaceChildren(
+        ...list.map((e) => {
+          const b = el("button", "btn", `${e.name_zh}${e.sound ? " 🔊" : ""}`);
+          b.type = "button";
+          b.dataset.expr = e.id;
+          b.title = `${e.id}${e.sound ? `（音效 ${e.sound}）` : "（沒有音效）"}`;
+          b.setAttribute("aria-label", `${e.name_zh}${e.sound ? "（有音效）" : ""}`);
+          b.addEventListener("click", () => void this.express(e.id));
+          return b;
+        }),
+      );
+    }
+    this.exprGrid.querySelectorAll<HTMLButtonElement>("button").forEach((b) => (b.disabled = !f.ok || this.exprBusy));
+  }
+
+  // ------------------------------------------------------------ 畫面
+  render(s: ConsoleState): void {
+    const t = s.tracks;
+    if (!t) return;
+    this.s = s;
+    this.t = t;
+    const service = !!t.service || s.connected;
+    const mock = t.mock_duckd ? "（假 duckd：mock，沒有真的鴨子、眼睛、聲音）" : "";
+    this.banner.replaceChildren(
+      ...(t.via !== "duckd"
+        ? [el("p", "note note-warn", "這個控制台沒有經 duckd 操控（啟動時沒加 --tracks-via-duckd）：不能開車、不能從這裡動頭或按表情。履帶狀態只在調校模式讀。")]
+        : service
+          ? [el("p", "note note-warn", "調校（維修）模式中：duckd 已讓出匯流排（頭放下、車停下、對話暫停）。先按上方「結束調校」才能操控。")]
+          : []),
+      ...(mock ? [el("p", "note note-warn", `這是預覽${mock}。`)] : []),
+    );
+    this.renderStatus(t);
+    this.renderFeatures(t);
+
+    // 履帶
+    this.driveTitle.textContent = t.heading ? "移動（參考 IMU 航向）" : "移動（這版 duckd 還沒有航向回饋：沒有參考 IMU）";
+    const driveF = this.f("drive");
+    const torque = this.torqueOn();
+    this.torqueBtn.textContent = torque ? "履帶放鬆" : "履帶出力";
+    this.torqueBtn.disabled = !driveF.ok || (!torque && (this.estopped() || (!!t.heading && !this.f("heading").ok)));
+    if (this.speed.options.length !== t.limits.speed_choices_mps.length) {
+      this.speed.replaceChildren(...t.limits.speed_choices_mps.map((v) => new Option(`${v.toFixed(2)} m/s`, String(v))));
+    }
+    if (document.activeElement !== this.speed) this.speed.value = String(t.limits.speed_mps);
+    const can = this.canDrive();
+    this.canvas.classList.toggle("is-disabled", !can);
+    this.canvas.setAttribute("aria-disabled", String(!can));
+    this.padButtons.forEach((b, k) => (b.disabled = k === "stop" ? !driveF.ok : !can));
+    if (!can && (this.stick || this.dir)) this.releaseDrive();
+    const turnOk = this.f("turn").ok && !this.estopped();
+    for (const b of [...this.turnButtons, this.turnGo]) b.disabled = !turnOk;
+    this.turnInput.disabled = !turnOk;
+    this.renderTurn(t);
+    this.draw();
+    const d = t.drive;
+    const a = t.applied;
+    this.driveInfo.replaceChildren(
+      el(
+        "p",
+        "small",
+        // 三個轉速分開寫，不放在一起比：
+        // - 要求（applied）：夾過上限後 duckd 要追的車身轉速
+        // - 陀螺儀量到：車身真的轉速
+        // - 給輪子的（drive.cmd_yaw）：內迴路補償打滑後給運動學的轉速，地面滑時會比車身上限大，是正常的
+        (a
+          ? `要求：前進 ${fmt(a.vx, 3, " m/s")}、車身轉速 ${fmt(a.yaw, 2, " rad/s")}` +
+            (t.heading?.rate_avg !== undefined && t.heading?.rate_avg !== null ? ` · 陀螺儀量到的車身轉速 ${fmt(t.heading.rate_avg, 2, " rad/s")}` : "")
+          : `指令：前進 ${fmt(d.cmd_vx, 3, " m/s")}、轉 ${fmt(d.cmd_yaw, 2, " rad/s")}（運動學，沒有航向回饋）`) +
+          (d.stopped ? " · 停止" : "") +
+          (d.deadman ? " · 沒收到指令，減速中" : "") +
+          (t.rate_saturated ? " · 轉向內迴路飽和（地面打滑或已到上限）" : "") +
+          (t.vx_yielded ? ` · 前進讓路給轉向（原本要 ${fmt(t.vx_requested, 3, " m/s")}）` : ""),
+      ),
+      ...(a
+        ? [el("p", "muted small", `給輪子的轉速（含打滑補償）：${fmt(d.cmd_yaw, 2, " rad/s")}、前進 ${fmt(d.cmd_vx, 3, " m/s")}。地面打滑時這個數字會比車身轉速上限大，是正常的。`)]
+        : []),
+      el(
+        "p",
+        "muted small",
+        t.yaw_max_body
+          ? `這個速度檔位：前進上限 ${t.limits.speed_mps.toFixed(2)} m/s、車身轉速上限 ${t.limits.yaw_max_rad_s.toFixed(2)} rad/s（最高檔 ${t.yaw_max_body.toFixed(2)} rad/s，按檔位比例縮）`
+          : `前進上限 ${t.limits.speed_mps.toFixed(2)} m/s、轉向上限 ${t.limits.yaw_max_rad_s.toFixed(2)} rad/s（運動學，沒有航向回饋）`,
+      ),
+      el("p", "muted small", `加速 ${t.limits.accel_mps2} m/s²、減速 ${t.limits.decel_mps2} m/s²`),
+    );
+    const warns = [...(d.estop ? [`履帶緊急停止：${d.estop}`] : []), ...t.warnings];
+    this.warn.replaceChildren(...warns.map((w) => el("p", "note note-warn", w)));
+
+    this.renderHead(t);
+    this.renderExpr(t);
+    this.renderWheels(t);
+  }
+
+  private renderStatus(t: TracksState): void {
+    const h = t.heading;
+    const dk = t.duckd;
+    const head = t.head;
+    const volts = t.wheels.map((w) => w.voltage).filter((v): v is number => v !== null);
+    const temps = t.wheels.map((w) => w.temperature).filter((v): v is number => v !== null);
+    const items: [string, string, boolean?][] = [
+      ["duckd", t.reason && !t.available && /連不上/.test(t.reason) ? "連不上" : `履帶 ${dk?.state ?? "—"}`, !!t.reason && /連不上/.test(t.reason)],
+      ["對話", `${PRESENCE[t.presence ?? ""] ?? t.presence ?? "—"} · 自動接手 ${dk?.auto_engage ?? "—"}`],
+      ["頭", head ? `${OWNER[head.owner] ?? head.owner}${head.hold_until_s ? `（手動再 ${head.hold_until_s.toFixed(1)} s）` : ""}` : dk ? (dk.engaged ? "出力中" : dk.parked ? "停放" : "沒出力") : "—"],
+      [
+        "航向（IMU）",
+        h
+          ? h.ok
+            ? `${headingText(h.yaw_deg)} · ${fmt(h.age_s === null ? null : h.age_s * 1000, 0, " ms")} 前 · 零偏 ${h.bias_ready ? fmt(h.bias, 4, " rad/s") : "估算中"}` +
+              (h.scale_source === "default" ? " · 比例未校正（1.0）" : h.scale_source === "mock" ? " · mock" : "")
+            : (h.reason_text ?? h.reason ?? "不能用")
+          : "這版 duckd 沒有航向回饋",
+        !h || !h.ok,
+      ],
+      ["電壓／溫度", `${volts.length ? Math.min(...volts).toFixed(1) + " V" : "—"} · ${temps.length ? Math.max(...temps) + " °C" : "—"}（驅動舵機）`],
+    ];
+    const dl = el("dl", "kv");
+    for (const [k, v, bad] of items) dl.append(el("dt", undefined, k), el("dd", bad ? "flag" : undefined, v));
+    this.statusBox.replaceChildren(dl);
+  }
+
+  private renderFeatures(t: TracksState): void {
+    if (!t.features) {
+      this.featureBox.replaceChildren();
+      return;
+    }
+    const zh: Record<string, string> = { drive: "開車", heading: "IMU 航向回饋", turn: "轉到角度", head: "頭頸", expressions: "表情", imu: "IMU 讀值" };
+    const bad = Object.entries(t.features).filter(([k, v]) => !v.ok && !(k === "turn" && /履帶出力/.test(v.reason ?? "")));
+    const box = el("div");
+    if (bad.length) {
+      const ul = el("ul", "small feature-list");
+      for (const [k, v] of bad) ul.appendChild(el("li", undefined, `${zh[k] ?? k}不能用：${v.reason ?? "原因不明"}`));
+      box.appendChild(ul);
+    }
+    this.featureBox.replaceChildren(box);
+  }
+
+  private renderTurn(t: TracksState): void {
+    const tr = t.turn;
+    if (this.turnId && tr && tr.turn_id === this.turnId && !tr.active) this.stopTurn();
+    if (tr && !tr.active && tr.result === "heartbeat_lost" && this.myTurns.has(tr.turn_id) && !this.lostSeen.has(tr.turn_id)) {
+      this.lostSeen.add(tr.turn_id);
+      this.onHeartbeatLost();
+    }
+    if (!tr) {
+      this.turnInfo.textContent = this.f("turn").ok ? "" : `不能轉到角度：${this.f("turn").reason ?? ""}`;
+      return;
+    }
+    this.turnInfo.textContent = tr.active
+      ? `轉向中：目標 ${fmt(tr.target_deg, 0, "°")}，已轉 ${fmt(tr.turned_deg, 1, "°")}，還差 ${fmt(tr.remaining_deg, 1, "°")}（最多 ${fmt(tr.timeout_s, 0, " s")}）`
+      : `上一次轉向：目標 ${fmt(tr.target_deg, 0, "°")}，轉了 ${fmt(tr.turned_deg, 1, "°")}（陀螺儀量的）· ${TURN_RESULT[tr.result ?? ""] ?? tr.result ?? "—"}${tr.detail ? `：${tr.detail}` : ""}`;
+  }
+
+  private renderHead(t: TracksState): void {
+    const f = this.f("head");
+    const head = t.head;
+    const auto = t.last_look?.auto_engaged ? " · 上一次拖滑桿時頭本來沒出力，duckd 照對話的方式接手了" : "";
+    this.headNote.textContent = f.ok ? (head ? `現在聽：${OWNER[head.owner] ?? head.owner}${auto}` : "") : `不能動頭：${f.reason ?? ""}`;
+    this.headNote.className = f.ok ? "small" : "note note-warn";
+    for (const h of HEAD) {
+      const sl = this.sliders.get(h.key)!;
+      const b = head?.bounds_deg?.[h.key];
+      sl.input.disabled = !f.ok || !b;
+      if (b) {
+        sl.input.min = String(Math.ceil(b[0]));
+        sl.input.max = String(Math.floor(b[1]));
+        sl.lo.textContent = `${Math.ceil(b[0])}`;
+        sl.hi.textContent = `${Math.floor(b[1])}`;
+      }
+      const act = head?.actual_deg?.[h.key];
+      sl.actual.textContent = act === undefined || act === null ? "實際 —" : `實際 ${act.toFixed(0)}°`;
+      // 沒在拖的時候，滑桿跟著目標走（對話、Nous 轉頭時也看得到）
+      if (!this.dragging && !this.lookDirty && !this.lookTimer && document.activeElement !== sl.input) {
+        const goal = head?.goal_deg?.[h.key] ?? act;
+        if (goal !== undefined && goal !== null) sl.input.value = String(Math.round(goal));
+      }
+      sl.val.textContent = `目標 ${sl.input.value}°`;
+    }
+    this.centerBtn.disabled = !f.ok || !head;
+  }
+
+  private renderExpr(t: TracksState): void {
+    const f = this.f("expressions");
+    const anySound = (t.expressions ?? []).some((e) => !!e.sound);
+    this.exprNote.textContent = !f.ok
+      ? `不能按表情：${f.reason ?? ""}`
+      : anySound
+        ? "有喇叭標記的表情按了會出聲；靜音、夜間等情況鴨子不出聲，會顯示原因。表情維持 5 秒，之後回到對話狀態的表情；快沒電的警示永遠優先。"
+        : "表情維持 5 秒，之後回到對話狀態的表情。";
+    this.exprNote.className = f.ok ? "small" : "note note-warn";
+    this.renderExprButtons();
+    const eyes = t.eyes;
+    const last = t.last_express ?? this.lastExpr;
+    const lines: HTMLElement[] = [];
+    if (eyes) {
+      const src = eyes.expression_source ? `（${EXPR_SOURCE[eyes.expression_source] ?? eyes.expression_source}${eyes.expression_until_s ? `，剩 ${eyes.expression_until_s.toFixed(1)} 秒` : ""}）` : "";
+      const name = (t.expressions ?? []).find((e) => e.id === eyes.expression)?.name_zh ?? eyes.expression ?? "—";
+      lines.push(el("p", undefined, `現在的表情：${name}${src}${eyes.panel === "mock" ? " · mock：沒有眼睛" : ""}`));
+    }
+    if (last) {
+      const nm = (t.expressions ?? []).find((e) => e.id === last.name)?.name_zh ?? last.name;
+      lines.push(el("p", undefined, `上一次按「${nm}」 · 眼睛：${last.eyes.ok ? `已切換 ${fmt(last.eyes.seconds, 0, " 秒")}` : "沒有切換"}`));
+      const sd = last.sound;
+      const why = soundReasonText(sd.reason);
+      const text =
+        sd.played === true
+          ? `聲音：開始播了（第一段聲音已寫進播放裝置${sd.waited_ms !== undefined && sd.waited_ms !== null ? `，等了 ${sd.waited_ms} ms` : ""}；沒有麥克風回讀，不保證喇叭真的有聲音）`
+          : sd.played === false
+            ? `聲音：沒有出聲（${why || "原因不明"}）`
+            : `聲音：不知道有沒有出聲（${why || "沒有回報"}）`;
+      lines.push(el("p", sd.played === true ? undefined : "muted", text));
+    }
+    this.exprResult.replaceChildren(...lines);
+  }
+
+  private renderWheels(t: TracksState): void {
+    const c = t.calibration;
+    const sign = (v: number | null) => (v === null ? "—" : v > 0 ? "+1" : "−1");
+    this.calib.replaceChildren(
+      !c
+        ? el("p", "note note-warn", "伺服器沒有回報方向校正（舊版伺服器）。")
+        : c.calibrated
+          ? el("p", "small", `方向校正：左 ID ${c.left_id}（${sign(c.left_sign)}）、右 ID ${c.right_id}（${sign(c.right_sign)}）。來源：${c.source ?? "—"}${c.path.startsWith("（") ? c.path : `（${c.path}）`}`)
+          : el("p", "note note-warn", `${c.reason ?? "方向未校正"}。校正前履帶不出力、不開車。`),
+    );
+    const table = el("table", "ptable");
+    const head = el("tr");
+    for (const h of ["舵機", "出力", "m/s", "rpm", "負載%", "mA", "°C", "V", "旗標"]) head.appendChild(el("th", undefined, h));
+    table.appendChild(el("thead")).appendChild(head);
+    const body = el("tbody");
+    for (const w of t.wheels) {
+      const tr = el("tr");
+      const hot = w.temperature !== null && w.temperature >= t.limits.temp_warn_c;
+      tr.append(
+        el("td", undefined, `${w.id} ${w.zh}`),
+        el("td", undefined, w.torque === null ? "—" : w.torque ? "是" : "否"),
+        el("td", undefined, fmt(w.speed_mps, 3)),
+        el("td", undefined, fmt(w.rpm, 1)),
+        el("td", undefined, fmt(w.load_pct, 1)),
+        el("td", undefined, fmt(w.current_ma, 0)),
+        el("td", hot ? "flag" : undefined, w.temperature === null ? "—" : String(w.temperature)),
+        el("td", undefined, fmt(w.voltage, 1)),
+        el("td", w.status.length ? "flag" : undefined, w.status.length ? w.status.join("、") : w.mode !== null && w.mode !== 1 ? `模式 ${w.mode}（不是輪模式）` : "—"),
+      );
+      body.appendChild(tr);
+    }
+    table.appendChild(body);
+    this.table.replaceChildren(table, el("p", "muted small", t.unverified));
+  }
+}

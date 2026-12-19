@@ -12,12 +12,19 @@
 - 電流 ≈ 0.08 A＋0.25 A × |速度|/3400＋堵轉 2.0 A；負載與 |速度| 成比例，堵轉時 95 %。
 - 溫度往「環境溫度＋30 °C × 電流²」一階逼近（時間常數 180 s）；≥ 70 °C 時設過熱位元；
   堵轉超過 2 s 設過載位元。
-- 可注入故障：`noreply`（不回應）、`stall`（堵轉）、`overheat`（溫度直接拉到 66 °C）。
+- 可注入故障：`noreply`（不回應）、`stall`（堵轉）、`overheat`（溫度直接拉到 66 °C）、
+  `voltblip`（下一次讀到的電壓是 6.4 V，之後恢復；模仿 2026-12-19 實機 T4b 的單筆低讀值）、
+  `unplug`（整條匯流排：序列埠不見，之後讀寫都丟 `OSError(19, "No such device")`，模仿 12-19 傍晚
+  run 中拔 USB；舵機照最後的目標速度繼續轉，和實機一樣）。
+- 車身航向（`SimChassis`，ADR-0027）：由兩顆舵機的實際速度、安裝正負號與幾何算車身轉速，再乘上
+  （1 − 打滑比例）；可以設右邊的有效速度比例（模仿直行偏）、陀螺儀零點偏差與雜訊、IMU 從某個時間起讀不到。
+  打滑比例是一個常數，**不是**履帶與地面的模型（實際的打滑會隨速度、地面、負載變）。
 """
 from __future__ import annotations
 
 import json
 import math
+import random
 import time
 from dataclasses import dataclass
 
@@ -60,7 +67,8 @@ SIM_TAU_TEMP = 180.0
 SIM_STALL_A = 2.0
 SIM_SUBSTEP = 0.02
 
-FAULT_KINDS = ("noreply", "stall", "overheat")
+FAULT_KINDS = ("noreply", "stall", "overheat", "voltblip", "unplug")
+VOLTBLIP_V = 6.4
 
 
 class SimClock:
@@ -93,6 +101,12 @@ class SimServo:
         self.mem[ADDR_MODEL:ADDR_MODEL + 2] = bytes([MODEL_STS3215 & 0xFF, MODEL_STS3215 >> 8])
         self.mem[ADDR_ID] = sid
         self.mem[ADDR_MODE] = mode
+        # 設定快照用的值：挑「看起來像出廠」的數字讓 setup 不會亂警告。**不是查證過的出廠值**。
+        self.mem[8] = 1  # 回應等級
+        self._put16(11, STEPS_PER_REV - 1)  # 角度上限（下限 0）
+        self.mem[14], self.mem[15] = 84 + 6, 40  # 電壓上下限 0.1 V
+        self._put16(16, 1000)  # 最大扭力
+        self._put16(48, 1000)  # 扭力限制（RAM）
         self.mem[ADDR_LOCK] = 1
         self.eeprom = bytes(self.mem[:EEPROM_END])  # 斷電後會留下的值
         self.supply_v = supply_v
@@ -232,17 +246,26 @@ class SimLink:
         self.log: list[tuple[int, int, int | None, bytes]] = []  # (sid, instr, addr, data)
         self.faults: list[Fault] = []
         self._last: float | None = None
+        self.unplugged = False
+        self.observers: list = []  # 每次時間往前走都呼叫 observer(dt)（SimChassis 用）
+
+    def _check_plugged(self, what: str) -> None:
+        self.advance()
+        if self.unplugged:
+            raise OSError(19, f"{what} failed: No such device（模擬拔 USB）")
 
     # pyserial 介面 -------------------------------------------------------
 
     @property
     def in_waiting(self) -> int:
+        self._check_plugged("ioctl")
         return len(self.rx)
 
     def reset_input_buffer(self) -> None:
         self.rx.clear()
 
     def read(self, n: int) -> bytes:
+        self._check_plugged("read")
         out = bytes(self.rx[:n])
         del self.rx[:n]
         return out
@@ -282,10 +305,15 @@ class SimLink:
             dt = now - self._last
             for s in self.servos:
                 s.advance(dt)
+            for obs in self.observers:
+                obs(dt)
         self._last = now
         for f in self.faults:
             if not f.active and now >= f.at:
                 f.active = True
+                if f.kind == "unplug":  # 整條匯流排，不看 ID
+                    self.unplugged = True
+                    continue
                 try:
                     s = self.servo(f.sid)
                 except KeyError:
@@ -297,6 +325,8 @@ class SimLink:
                 elif f.kind == "overheat":
                     s.temp_f = max(s.temp_f, 66.0)
                     s._refresh()
+                elif f.kind == "voltblip":  # 只改記憶表：時鐘再往前走、下一次 _refresh 就恢復
+                    s.mem[ADDR_VOLTAGE] = int(round(VOLTBLIP_V * 10))
 
     def writes_to(self, addr: int) -> list[tuple[int, int]]:
         """測試用：寫到某位址的 (sid, 值) 依序列出（1 或 2 bytes）。"""
@@ -309,6 +339,7 @@ class SimLink:
     # 封包 ---------------------------------------------------------------
 
     def write(self, pkt: bytes) -> int:
+        self._check_plugged("write")
         pkt = bytes(pkt)
         if self.echo:
             self.rx += pkt
@@ -362,6 +393,64 @@ class SimLink:
         with open(path, encoding="utf-8") as f:
             d = json.load(f)
         return cls([SimServo.from_json(x) for x in d["servos"]], clock=clock)
+
+
+class SimChassis:
+    """模擬車身的真實航向（mock），給航向回饋的測試與 `--sim` 用。
+
+    每次模擬時間往前走，用兩顆舵機的實際速度算履帶線速度（速度 × 安裝正負號 ÷ steps/m），
+    右邊再乘 `right_scale`，車身轉速＝(右 − 左) ÷ 履帶中心距 × (1 − `slip`)。
+    `slip` 0.37 大約是 2026-12-19 木地板原地轉的情況（鏈輪估 356°、陀螺儀 225°，有效約 63 %；陀螺儀乘過比例係數 0.972 後約 61 %，模擬裡的 0.37 只是 fixture）。
+    """
+
+    def __init__(self, link: SimLink, left_id: int, right_id: int, *, left_sign: int, right_sign: int,
+                 steps_per_meter: float, track_width_m: float, slip: float = 0.0, right_scale: float = 1.0,
+                 gyro_bias: float = 0.0, gyro_noise: float = 0.0, dropout_at: float | None = None, seed: int = 0,
+                 gyro_gain: float = 1.0):
+        if not 0.0 <= slip < 1.0:
+            raise ValueError("打滑比例要在 0～1 之間（不含 1）")
+        self.link = link
+        self.left, self.right = link.servo(left_id), link.servo(right_id)
+        self.left_sign, self.right_sign = left_sign, right_sign
+        self.spm = steps_per_meter
+        self.width = track_width_m
+        self.slip = slip
+        self.right_scale = right_scale
+        self.gyro_bias = gyro_bias
+        self.gyro_gain = gyro_gain  # 陀螺儀報的＝真的 × gain（晶片比例誤差；12-19 這台約 1/0.972 ≈ 1.029）
+        self.gyro_noise = gyro_noise
+        self.dropout_at = dropout_at
+        self.rng = random.Random(seed)
+        self.yaw = 0.0  # 真實的累積航向（rad，逆時針為正）
+        self.rate = 0.0
+        self.tracks_turned = 0.0  # 不打滑時鏈輪會估的轉角
+        link.observers.append(self._advance)
+
+    def _advance(self, dt: float) -> None:
+        vl = self.left.speed * self.left_sign / self.spm
+        vr = self.right.speed * self.right_sign / self.spm
+        kin = (vr - vl) / self.width
+        self.tracks_turned += kin * dt
+        self.rate = (vr * self.right_scale - vl) / self.width * (1.0 - self.slip)
+        self.yaw += self.rate * dt
+
+    def _dropped(self) -> bool:
+        return self.dropout_at is not None and self.link.clock.now() >= self.dropout_at
+
+    def gyro_rate(self) -> float | None:
+        """模擬的 z 軸角速度（rad/s）：真實轉速＋零點偏差＋雜訊；IMU 斷線後回傳 None。"""
+        self.link.advance()
+        if self._dropped():
+            return None
+        noise = self.rng.gauss(0.0, self.gyro_noise) if self.gyro_noise > 0 else 0.0
+        return self.gyro_gain * self.rate + self.gyro_bias + noise
+
+    def heading_angle(self) -> float | None:
+        """模擬的融合方位角（rad，包在 −π～π，沒有漂移）；IMU 斷線後回傳 None。"""
+        self.link.advance()
+        if self._dropped():
+            return None
+        return math.atan2(math.sin(self.yaw), math.cos(self.yaw))
 
 
 # 同一個行程裡多次呼叫 CLI（測試）共用同一組模擬舵機

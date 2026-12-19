@@ -112,6 +112,13 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 - 頭部角速度與活動範圍從[鴨子設定](../settings/README.md)讀（服務帶 `--settings-dir ~/duck/settings`；預設 30°/s、±15°，是 2026-11-25 無人看顧時的規定）。在設定頁改（`http://duck-pi4.local:8081/`，可調 5～60°/s、±5～45°；Pi 上現在是 ±45°），改完要重啟 duckd。設定讀不到（還沒跑 `deploy_settings.sh`、檔案壞掉）時 duckd 自己退回 30°/s、±15°。命令列的 `--head-speed-deg`、`--head-window-deg` 有給時以命令列為準。
 - 其他可以在設定頁即時改的：聽聲轉頭、具名動作、對話時的頭部小動作、說話點頭的開關；停穩等待、回正時間、死區、信心下限；對話小動作幅度；各 presence 狀態的表情。功能被關掉時，對應的指令回 `unsupported`（`detail` 是 `… disabled in duck settings`）。
 - 本機控制多一個 `express`（設定頁的「在鴨子上預覽」用）：顯示指定表情最多 10 秒。只在眼睛渲染有開時可用。
+- **控制台操控頁（A 線 A2b，2026-12-19）**：
+  - `express` 加 `sound: true`（操控頁的表情按鈕帶，設定頁預覽不帶）：表情有音效就提示 `duck-voice`（cause `local_express`），等最多 0.3 s 拿回覆，回在 `sound: {requested, sound, cue_sent, played, reason, waited_ms}`。`played` 是 true（`duck-voice` 已開始播，不代表喇叭真的有聲音）／false（沒播，帶原因；`no_sound`＝這個表情沒有音效、`voice_relay_off`＝duckd 沒開轉送）／null（`no_reply`，不知道）。等待只在本機控制介面那條執行緒（每個連線一條），不拿 `core.lock`、不卡控制迴圈；播不播的規則照 ADR-0024，沒有放寬。
+  - `expressions`：每個表情 `{id, name_zh, sound, nous_allowed}`（`nous_allowed` 是 false 的是反映真實狀態的本機專用表情，頁面不列），加上目前的表情與來源。
+  - `status.eyes` 多了 `expression_source`（`alert`／`local`／`nous`／`speech`／`presence`）與 `expression_until_s`。本機和 Nous 的表情寫同一個欄位，最後一個指令贏；本機警示永遠最優先。
+  - `look`：頭沒出力或停放中時，照「對話時讓頭出力」的方式自動接手（`auto_engage.reason` 是 `local look`，閒置照常放開、停放，叫醒照常抬頭）；回覆多 `auto_engaged`。「對話時讓頭出力」關著、緊急停止、跌倒、低電壓或過熱擋著時不接手，回錯誤。停留中（控制台在操控頭）不算閒置。Nous 的 `look`／`gesture` 照舊可以蓋過手動（最後一個指令贏）。
+  - `status.head`：`{owner, actual_deg, goal_deg, hold_until_s, bounds_deg, max_speed_deg_s, auto_engage}`，`owner` 是 `conversation`／`local`／`gesture`／`rest`／`parked`／`relaxed`／`estop`。
+  - 驗證層級：單元測試（MockBody、虛擬眼睛、假 duck-voice 端點，mock），**沒有上過實機**。
 
 ## 安全規則
 
@@ -315,14 +322,28 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
 
 設計與限制寫在 [`duckd/tracks.py`](duckd/tracks.py) 開頭，摘要如下。驗證層級：**單元測試＋模擬匯流排**（`tests/test_tracks.py`；模擬匯流排的輪模式是假的動態），**沒有在實機上跑過**，速度單位、方向、左右安裝正負號都還沒核對。
 
-- 啟用：拆腿版機體設定加 `--tracks`（`DUCKD_EXTRA_ARGS` 或 `DUCKD_TEST_ARGS`），只能和 `--body head` 一起用；雙足時加 `--tracks` 會拒絕啟動。
-- **duckd 自己驅動 ID 40、41，不走 ADR-0022 的匯流排交接**：匯流排一直在 duckd 的 HeadBody 手上，履帶透過 `HeadBody.drive_io()` 用同一個匯流排物件和同一把鎖。白名單包裝只讓 40、41 做輪模式讀寫（`read_mode`、`read_drive_fast`、`write_speeds`）、讀狀態、開關扭力，不能寫目標位置；頭不能收速度。
-- 匯流排讀寫、出力／關扭力、安全判斷、斜坡、寫速度都在 [`servo_console/track_core.py`](../servo_console/servo_console/track_core.py)，控制台的拆腿版用同一份（2026-12-12 合成一份）；duckd 這邊只管狀態、每筆 3 s 的指令、停著 10 s 關扭力、里程。核心重用 [`robot/tracks`](../tracks/README.md) 的 duck_tracks（直接相依，不複製）：差速、速度上限、加速 0.5 m/s²、減速 1.0 m/s²、0.5 s 指令期限、溫度／電壓／狀態位元／堵轉／讀取失敗的停車條件、里程。部署腳本會把 `duck_tracks` 一起複製到 Pi。
+- 啟用：拆腿版機體設定加 `--tracks`（2026-12-19 起 `deploy_duckd.sh` 讀到拆腿版就預設加；`DUCKD_EXTRA_ARGS` 可覆寫，或 `DUCKD_TEST_ARGS`），只能和 `--body head` 一起用；雙足時加 `--tracks` 會拒絕啟動。
+- **duckd 自己驅動履帶的兩顆舵機（ID 照校正檔，預設 40、41），不走 ADR-0022 的匯流排交接**：匯流排一直在 duckd 的 HeadBody 手上，履帶透過 `HeadBody.drive_io()` 用同一個匯流排物件和同一把鎖。白名單包裝只讓 40、41 做輪模式讀寫（`read_mode`、`read_drive_fast`、`write_speeds`）、讀狀態、開關扭力，不能寫目標位置；頭不能收速度。
+- 匯流排讀寫、出力／關扭力、安全判斷、斜坡、寫速度都在 [`servo_console/track_core.py`](../servo_console/servo_console/track_core.py)，控制台的拆腿版用同一份（2026-12-12 合成一份）；duckd 這邊只管狀態、每筆 3 s 的指令、停著 10 s 關扭力、里程。核心重用 [`robot/tracks`](../tracks/README.md) 的 duck_tracks（直接相依，不複製）：差速、速度上限、加速 0.5 m/s²、減速 1.0 m/s²、0.5 s 指令期限、溫度／電壓／狀態位元／堵轉／讀取失敗的停車條件（溫度、電壓要最近 3 筆有 2 筆過門檻，每 0.25 s 讀一次，最久 0.5 s；單筆離群寫進 log；2026-12-19 起）、里程。寫速度失敗、關扭力也沒確認（例如 USB 被拔掉）時，`fault` 和 log（ERROR）會寫「匯流排可能已斷……請立刻切斷舵機電源」，`torque_off.confirmed` 是 false（單元測試）。部署腳本會把 `duck_tracks` 一起複製到 Pi。
 - 拆腿版發現匯流排上還有腿部 ID（12～14、22～24）就拒絕：接手頭部（`engage`）和 `drive-start` 都會 ping 這 6 顆，有回應就回「設定與實機不符」（ADR-0026 §2.5；腿裝回去了就把機體設定改回 biped）。白名單只讓這 6 顆被 ping，其他讀寫一律擋。
 - 本機指令：`duckd-ctl drive-start`（ID 40、41 要回應、已經是輪模式，duckd **不會自己改模式**；電壓、溫度正常；先寫速度 0 再開扭力並讀回）→ `drive-cmd --vx … --yaw … --duration …`（`vy` 不支援，不是 0 就回 `unsupported`；每筆最多 3 s）→ `drive-stop` → `drive-status`（狀態、停車原因、里程）。`status` 也有 `tracks` 欄位。
 - 停車一律照減速斜坡降到 0，停穩後關扭力（輪模式關扭力＝滑行）。安全條件觸發就鎖住，要再 `drive-start`。緊急停止同樣走斜坡；斜坡途中再一次就直接關扭力。停著超過 10 s 沒有指令就關扭力。duckd 要放開匯流排（rest、借給控制台、停止服務）前，先寫速度 0、關扭力。
 - 給 Nous 的 `walk` 還是 `unsupported`（`track drive: local control only …`）：台架驗證之前只能本機開。
-- **還沒有**：翻倒（傾角）保護（duckd 沒有讀 IMU）；台架參數（單位、正負號）要用 `duck_tracks calibrate` 核對後再改 `DriveConfig`。
+- 邊開車邊對話（2026-12-19）：舵機控制台加 `--tracks-via-duckd` 時，「履帶」分頁經這裡的 `drive-*` 開車，不借匯流排，頭照常處理對話（見 [servo_console README](../servo_console/README.md#邊開車邊對話經-duckd-開車--tracks-via-duckd2026-12-19)）。履帶在出力（`ready`／`stopping`）時，對話結束的自動放開與停放閒置的放下頭都先等履帶回到 `off`（`Duckd.tracks_active`）；低電壓、過熱、緊急停止照舊立刻放。`drive-status` 多了 `wheels`（每顆電流、電壓、溫度…，和控制台同一份欄位）與 `drive`（指令、斜坡後輸出、停止、急停）。驗證層級：單元測試，**沒有實機**。
+- 左右 ID 與安裝正負號讀這台車的校正檔 `~/duck/tracks_calibration.json`（`--tracks-calibration` 可指到別的檔；台架 CLI、控制台同一份，見 [robot/tracks](../tracks/README.md#這台車的校正檔左右-id安裝正負號)）。沒有或讀不懂：`drive-start` 回「方向未校正」，不開扭力；`drive-status` 的 `calibration` 欄位寫目前的值與來源。
+- **航向回饋（ADR-0027，A2，2026-12-19）**：`--tracks` 時 duckd **常駐持有 BNO055**（[`duckd/imu.py`](duckd/imu.py)），借出舵機匯流排時也不放開；控制台不開 I2C。
+  - 一條讀取執行緒（`duck_tracks.heading.BackgroundGyro`，每 0.02 s）讀 gyro（z 軸給航向），每 2 次順便輪流讀 euler、accel、校正狀態、溫度（各約 5 Hz）。
+  - 比例係數讀 `~/duck/imu_calibration.json`（`--imu-calibration` 可指到別的檔），只在讀取那一層套一次。沒有檔＝未校正（1.0）；壞檔＝履帶拒絕開車。
+  - **移動一律參考 BNO055**：IMU 打不開、讀不到超過 0.3 s、開機後零點偏差還沒估過（要靜止 1 s）、校正檔壞了 → `drive-start` 拒絕，`reason` 是 `imu_unavailable`／`imu_bias_not_ready`／`imu_calibration_invalid`；開車中讀不到就照斜坡停並鎖住。
+  - `drive-cmd` 的 `yaw` 是**車身真的轉速**（內迴路用陀螺儀追，上限 `yaw_max_body`）。
+  - `drive-turn --deg N`：轉到角度（相對開始時的航向，正值左轉，|deg| ≤ 720），本機指令 `{deg, turn_id, duration:0.5, max_yaw?}`；同一個 `turn_id` 重送是心跳，0.5 s 沒心跳照斜坡停；`drive-cmd`、`drive-stop` 會取消。`duckd-ctl drive-turn` 自己每 0.15 s 送心跳到轉完，Ctrl-C 送 `drive-stop`。
+  - `drive-status` 多了 `heading`、`applied`（ADR-0027 §2.4 D）、`turn`、`yaw_max_body`、`rate_saturated`、`vx_yielded`、`vx_requested`；里程轉角改用陀螺儀（`yaw_source: gyro`）。
+  - 2026-12-19 為導航加（ADR-0028 §5 第 2、4 項）：`heading.t` 是 `yaw_deg` 對應的讀值時間（`time.monotonic()`，陀螺儀實際取樣時間）；`measured {moving, left_mps, right_mps, still_steps, t, age_s}` 是驅動舵機速度回讀的「有在動」，和指令端 `drive.stopped` 分開，讀值超過 0.3 s 或讀不到時 `moving` 是 null。驗證層級：單元測試（MockBus，mock），速度回讀在實機上的雜訊還沒量。
+  - `yaw_requested`（和 `vx_requested` 並排）：最後一筆指令原本要的車身轉速（讓路、內迴路之前），還沒有指令過是 null。**注意 `last.cmd` 是這一圈給運動學的輸出**（vx 讓路後、轉速是補過打滑的運動學轉速），不是收到的指令；要比對自己送的值用 `vx_requested`／`yaw_requested`（2026-12-19 導航執行器曾誤用 `last.cmd`）。
+  - `imu-status`：`{ok, age_s, euler_deg, accel, gyro, calibration, temperature_c, scale, scale_source, bias_ready, …}`（控制台畫面用）。
+  - 驗證層級：單元測試＋模擬匯流排＋假陀螺儀、假 BNO055（mock），**沒有上過實機**。實機讀法（z 軸、單位、正負號）只有台架工具與 A 線實驗腳本驗過。
+  - 還沒做：給導航的 gyro_z（ADR-0027 §2.4 E）要等 duck-link schema 升版那一批，duckd 現在沒有送 SensorFrame。
+- **還沒有**：翻倒（傾角）保護（duckd 有 BNO055 了，但只用 z 軸當航向）。
 - **控制端消失時輪子不會停**：輪模式（模式 1）的舵機照最後寫進去的速度一直轉，直到收到新指令或斷電。三種情況：
   1. **Pi 斷電或當機、舵機電源還在**（12-11 的斷電就是這樣，腿還硬著）：duckd、systemd 都不在了，軟體完全救不到。**最需要處理。**
   2. duckd 行程異常結束：systemd 還在，理論上能補救（見下面 (a)），目前沒做。

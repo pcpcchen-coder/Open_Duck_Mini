@@ -72,7 +72,7 @@ def test_speed_cap_ramps_and_no_vy():
 def test_pivot_rotates_about_com_and_yaw_eff_scales_rate():
     p = load_params()
     for ye in (1.0, 0.5):
-        b = _Free(synthetic_home(), FREE, slip=SlipConfig(yaw_eff=ye, yaw_eff_sigma=0.0, yaw_jitter=0.0, lr_mismatch_sigma=0.0))
+        b = _Free(synthetic_home(), FREE, slip=SlipConfig(yaw_eff=ye, yaw_eff_sigma=0.0, yaw_jitter=0.0, lr_mismatch_sigma=0.0, rate_loop=False))
         _run(b, 0.0, 0.8, 3.0)
         w = b.gyro_z - b.slip.gyro_bias
         assert w == pytest.approx(ye * min(0.8, p.max_pivot_yaw_cmd), abs=0.05)
@@ -82,9 +82,63 @@ def test_pivot_rotates_about_com_and_yaw_eff_scales_rate():
         assert math.hypot(cx - (FREE.x + p.icr_x), cy - FREE.y) < 1e-3
 
 
+def _yaw_rate_over(b, vx, w, s):
+    """跑 s 秒，回傳這段時間的平均真實轉速（由姿態算，不含陀螺儀雜訊）。"""
+    y0, n = b.pose.yaw, int(round(s / 0.02))
+    acc = 0.0
+    for _ in range(n):
+        prev = b.pose.yaw
+        b.apply(NavOutput(vx=vx, yaw_rate=w, active=True))
+        acc += math.remainder(b.pose.yaw - prev, 2 * math.pi)
+    return acc / s
+
+
+@pytest.mark.parametrize("ye", [1.0, 0.65, 0.61, 0.5])
+def test_rate_loop_tracks_body_command_up_to_achievable(ye):
+    """內迴路（ADR-0027 §2.4）：實際轉速追到車身指令，夾在做得到的上限；有效比例比 0.61 低時追不到上限。"""
+    p = load_params()
+    cap = 0.61 * p.max_pivot_yaw_cmd
+    for cmd in (0.3, 0.572, 0.8):
+        b = _Free(synthetic_home(), FREE, slip=SlipConfig(yaw_eff=ye, yaw_eff_sigma=0.0, yaw_jitter=0.0, lr_mismatch_sigma=0.0))
+        _run(b, 0.0, cmd, 5.0)  # 先追上（有效比例 0.61、指令 0.572 時 J 線的 PI 約 4 s 才收斂到 1 % 內）
+        w = _yaw_rate_over(b, 0.0, cmd, 2.0)
+        want = min(cmd, cap, ye * p.max_pivot_yaw_cmd)
+        assert w == pytest.approx(want, abs=0.015), (ye, cmd)
+        # applied_cmd 是車身指令（夾限後），不是鏈輪換回的運動學轉速
+        assert b.cmd[2] == pytest.approx(min(cmd, cap), abs=1e-6)
+
+
+def test_rate_loop_yields_vx_and_reports_it():
+    """邊走邊轉：轉速優先、vx 讓路；回報讓路後的 vx。"""
+    p = load_params()
+    b = _Free(synthetic_home(), FREE, slip=SlipConfig(yaw_eff=0.61, yaw_eff_sigma=0.0, yaw_jitter=0.0, lr_mismatch_sigma=0.0, long_slip=0.0, long_slip_sigma=0.0))
+    _run(b, 0.10, 0.3, 3.0)
+    w = _yaw_rate_over(b, 0.10, 0.3, 1.0)
+    assert w == pytest.approx(0.3, abs=0.015)
+    kin = b.rate_out.kin_rate
+    assert b.cmd[0] == pytest.approx(p.v_max - abs(kin) * p.track_width_m / 2, abs=2e-3)
+    assert b.cmd[0] < 0.10 and b.vx_yielded_s > 0
+    # 小修正不讓路
+    b2 = _Free(synthetic_home(), FREE, slip=SlipConfig(yaw_eff=0.61, yaw_eff_sigma=0.0, yaw_jitter=0.0, lr_mismatch_sigma=0.0))
+    _run(b2, 0.10, 0.05, 3.0)
+    assert b2.cmd[0] == pytest.approx(0.10, abs=1e-6) and b2.vx_yielded_s == 0.0
+
+
+def test_track_gait_model_rate_loop_clamps_and_yields():
+    p = load_params()
+    g = track_gait_model(p)
+    cap = 0.61 * p.max_pivot_yaw_cmd
+    assert g.response(0.0, 0.4)[2] == pytest.approx(0.4, abs=1e-6)  # 指令＝實際（打滑在本機補）
+    assert g.response(0.0, 1.0)[2] == pytest.approx(cap, abs=1e-4)
+    vx, _, w = g.response(0.10, 0.3)
+    assert w == pytest.approx(0.3, abs=1e-6)
+    assert vx == pytest.approx(p.v_max - 0.3 / 0.61 * p.track_width_m / 2, abs=1e-4)
+    assert g.response(0.10, 0.05)[0] == pytest.approx(0.10, abs=1e-6)
+
+
 def test_track_gait_model_shape_and_commands():
     p = load_params()
-    g = track_gait_model(p, yaw_eff=0.7)
+    g = track_gait_model(p, yaw_eff=0.7, rate_loop=False)
     vx, vy, w = g.response(g.FWD_CMD, 0.0)
     assert vx == pytest.approx(p.v_max, rel=1e-3) and vy == 0.0 and w == 0.0
     vx, vy, w = g.response(0.0, g.TURN_CMD)
@@ -162,11 +216,43 @@ def test_chassis_biped_reproduces_biped_nav():
     assert _strip(_trip("chassis_biped")) == _strip(_trip("biped_nav"))
 
 
+def test_chassis_tracks_is_tracks_dock_plus_nav_commands_and_require_gyro():
+    """設定檔 = tracks_dock 的設定，只差 2026-12-19 的導航指令（以 0.11 為頂）與 require_gyro。
+    （2026-12-19 以前這裡逐步比對整趟閉迴路；指令改了之後兩者本來就不同。）"""
+    from dataclasses import asdict
+
+    import numpy as np
+    from tracks_sim.profile import nav_commands
+
+    cfg_p, g_p = nav_setup("chassis_tracks")
+    cfg_d, g_d = nav_setup("tracks_dock")
+    a, b = asdict(cfg_p), asdict(cfg_d)
+    assert a.pop("require_gyro") is True and b.pop("require_gyro") is False
+    assert a == b
+    for k in ("cmd_vx", "cmd_w", "vx", "vy", "w"):
+        assert np.allclose(getattr(g_p, k), getattr(g_d, k), atol=1e-6), k
+    p = load_params()
+    c = nav_commands(p)
+    assert (g_p.FWD_CMD, g_p.BACK_CMD, g_p.TURN_CMD, g_p.TURN_CMD_FINE) == (c["fwd"], c["back"], c["turn"], c["turn_fine"])
+    turn_cap = 0.61 * 2 * 0.11 / p.track_width_m
+    assert g_p.TURN_CMD <= turn_cap < g_p.TURN_CMD + 0.001 and g_p.TURN_CMD_FINE == pytest.approx(turn_cap / 2, abs=5e-4)
+    assert g_p.FWD_CMD <= 0.11
+    # 前進留的轉向餘量：0.10 rad/s 以內的修正不讓路
+    assert g_p.response(g_p.FWD_CMD, 0.10)[0] == pytest.approx(g_p.FWD_CMD, abs=2e-4)
+
+
 @pytest.mark.parametrize("seed", [300, 301, 305])
-def test_chassis_tracks_reproduces_tracks_dock(seed):
-    """設定檔 = tracks_dock 的設定（反應表四捨五入到 1e-6，閉迴路仍逐步一致）。"""
-    a = _trip("chassis_tracks", seed=seed)
-    assert _strip(a) == _strip(_trip("tracks_dock", seed=seed))
+def test_chassis_tracks_round_trip_with_rate_loop(seed):
+    """內迴路模型＋新指令下，往返一趟能回座（單趟閉迴路，不是統計結論）。"""
+    t = _trip("chassis_tracks", seed=seed)
+    assert t["ok"] and t["return_home"]["ok"]
+
+
+def test_chassis_tracks_without_gyro_fails_as_imu_unavailable():
+    """require_gyro：導航收不到陀螺儀時不退回反應表推偏航，停車後任務失敗。"""
+    t = _trip("chassis_tracks", use_gyro=False)
+    assert not t["ok"] and not t["go_to"]["ok"] and t["go_to"]["reason"] == "lost"
+    assert t["go_to"]["t_s"] < 4.0 and t["go_to"]["path_m"] < 0.05  # 0.3 s 就停、3 s 失敗，沒走出去
 
 
 def test_no_arms_map_drops_only_the_arms():

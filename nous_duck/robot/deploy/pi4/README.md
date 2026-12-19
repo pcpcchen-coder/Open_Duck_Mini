@@ -190,6 +190,19 @@ bash nous_duck/robot/deploy/pi4/deploy_settings.sh --start
 ssh duck-pi4 'sudo systemctl start duckd'                # 最後才啟動 duckd，讀到新的 schema
 ```
 
+### 家中導航 duck-nav（2026-12-19，A 線；ADR-0028 §5 第 5 項）
+
+[`deploy_nav.sh`](deploy_nav.sh) 把 [`navigation/duck_nav`](../../navigation/README.md) 複製到 `~/duck/nav/`，建獨立的 `~/duck/nav-venv`（numpy 鎖版本），放手動執行用的 `~/duck/nav/duck-nav`，並安裝 systemd 單元 `duck-nav`（`After=duckd.service`，**不 enable、不啟動**；第一階段用 SSH 手動跑）。
+
+- 地圖目錄 `~/duck/nav/maps` 權限 0700，**部署不清、不寫**；真實地圖用 scp 手動放（不進 repo，[ADR-0028 §2.6](../../../docs/adr/ADR-0028-home-nav-tracks-stage1.md)）。
+- 不啟動導航、不開車、不碰匯流排。導航是 duckd 本機控制介面的客戶端，開車前 duckd 要在跑（拆腿版 `--tracks`）。
+- 驗證層級：只在 Mac 上做過 `bash -n`，**沒有在 Pi 上跑過**。
+
+```bash
+bash nous_duck/robot/deploy/pi4/deploy_nav.sh                 # 安裝或更新（不啟動）
+bash nous_duck/robot/deploy/pi4/deploy_nav.sh --uninstall     # 拿掉單元與程式；地圖保留
+```
+
 [`deploy_console.sh`](deploy_console.sh) 把 [舵機控制台](../../servo_console/README.md) 裝成 Pi 上的 systemd 服務 `duck-console`（開機自動啟動、啟動時不碰硬體）。預設不需要 token（區網內任何人都能操作）；要開 token 檢查用 `CONSOLE_REQUIRE_TOKEN=1`。
 
 **2026-12-03 起控制台整合進設定頁**（[ADR-0019 §2.9](../../../docs/adr/ADR-0019-duck-settings-page.md)）：只開 `http://duck-pi4.local:8081/` 的「舵機控制台」分區，舊網址 8080 從區網打開會導過去。匯流排由程式交接：控制台「進入調校模式」先請 duckd 讓出（頭放到休息姿勢、放鬆），「結束調校」放開後還給 duckd；duckd 沒在跑或是舊版就不連線。所以**三個一起部署時照這個順序**（後面的依賴前面的）：
@@ -200,6 +213,19 @@ bash nous_duck/robot/deploy/pi4/deploy_duckd.sh              # duckd（含 lend_
 ssh duck-pi4 'sudo systemctl start duckd'
 bash nous_duck/robot/deploy/pi4/deploy_console.sh            # 控制台（交接、舊網址導向）；會重啟 duck-console
 ```
+
+**拆腿版（履帶）的預設（2026-12-19）**：兩支腳本部署前先讀 Pi 上的 `~/duck/body_profile.json`（共用函式 [`deploy_args.sh`](deploy_args.sh)）。
+
+| | 雙足（或沒有檔案） | 拆腿版（`{"body": "legless"}`） | 覆寫 |
+|---|---|---|---|
+| `deploy_duckd.sh` | 和以前一樣，不加參數 | 加 `--tracks`（duckd 驅動履帶） | `DUCKD_EXTRA_ARGS="…"`（空字串＝不加） |
+| `deploy_console.sh` | 和以前一樣，不加參數 | 加 `--tracks-via-duckd`（履帶分頁經 duckd 開車，不借匯流排，開車時照常對話） | `CONSOLE_TRACKS_VIA_DUCKD=0`／`=1` |
+| IMU 校正檔 | 不檢查 | 檢查 `~/duck/imu_calibration.json`：沒有就提醒（陀螺儀比例係數用 1.0），**不寫檔** | — |
+
+> **還沒有航向回饋**：經 duckd 開車要等 J1（track_core 接 BNO055 航向回饋）與 duckd 持有 BNO055 那批合併後才有。
+> 使用者 12-19 的決定是「移動一律參考 BNO055」，所以在那之前**不建議用它開車**；這裡只是先把預設路徑切到經 duckd。
+
+測試（不連 Pi）：`bash nous_duck/robot/deploy/pi4/test_deploy_args.sh`（雙足不變、拆腿版預設、覆寫、不合法的值）。
 
 跑上游腳本前，在頁面按「結束調校」或 `ssh duck-pi4 'sudo systemctl stop duck-console'`，並停掉 duckd（`sudo systemctl stop duckd`）。移除：`--uninstall`。驗證紀錄：[servo-console-2026-11-25.md](../../../docs/validation/servo-console-2026-11-25.md)。
 
