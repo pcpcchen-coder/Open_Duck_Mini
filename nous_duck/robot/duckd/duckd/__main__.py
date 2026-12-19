@@ -187,7 +187,13 @@ def build(args) -> tuple[Duckd, LinkRunner]:
         from .tracks import TrackDrive, load_tracks_calibration  # noqa: PLC0415
 
         cal = getattr(args, "tracks_cal", None) or load_tracks_calibration(getattr(args, "tracks_calibration", None))
-        core.tracks = TrackDrive(body.drive_io, calibration=cal)
+        # 移動一律參考 BNO055（ADR-0027 §2.5）：duckd 常駐持有，打不開也照樣 required=True（履帶回 imu_unavailable）
+        from .imu import DuckdImu  # noqa: PLC0415
+
+        core.imu = DuckdImu(calibration_path=getattr(args, "imu_calibration", None))
+        core.tracks = TrackDrive(body.drive_io, calibration=cal, heading=core.imu.gyro,
+                                 imu_calibration=core.imu.calibration, heading_required=True,
+                                 scale_source=core.imu.scale_source)
         if cal.reason:
             logging.warning("履帶驅動啟用，但%s：drive-start 會拒絕", cal.reason)
         else:
@@ -229,6 +235,9 @@ def main() -> int:
     p.add_argument("--tracks", action="store_true",
                    help="拆腿版的履帶驅動（輪模式；duckd-ctl drive-*）。只有拆腿版、--body head 才能用；"
                    "沒有實機驗證，人要在旁邊、手邊能切舵機電源")
+    p.add_argument("--imu-calibration", default=None,
+                   help="IMU 校正檔（陀螺儀 z 軸比例係數，ADR-0027）。預設 ~/duck/imu_calibration.json；"
+                   "沒有＝未校正（1.0）、壞掉＝履帶拒絕開車")
     p.add_argument("--tracks-calibration", default=None,
                    help="履帶校正檔（左右 ID、安裝正負號；台架 CLI、控制台共用）。預設 ~/duck/tracks_calibration.json；"
                    "沒有就是方向未校正，drive-start 拒絕")
@@ -334,6 +343,8 @@ def main() -> int:
             core.halt_tracks("duckd stopping")
             core.body.release(relax=True)
     link.stop()
+    if core.imu is not None:
+        core.imu.close()
     if core.eyes:
         core.eyes.stop()
     if core.percept:

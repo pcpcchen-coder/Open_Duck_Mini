@@ -16,7 +16,7 @@
         --html ../../assembly_viewer/dist/duck_console.html \
         --html-legless ../../assembly_viewer/dist/duck_console_tracks.html \
         --joints ../../assembly_viewer/dist/console_joints.json
-加 `--fake-duckd-old` 模擬 A2 之前的 duckd（沒有航向回饋、表情清單、imu-status、頭部狀態），看頁面怎麼說明不能用的原因。
+加 `--fake-duckd-old` 模擬 A2a 之前的 duckd（沒有航向回饋、表情清單、imu-status、頭部狀態），看頁面怎麼說明不能用的原因。
 """
 from __future__ import annotations
 
@@ -92,7 +92,7 @@ def main() -> None:
     p.add_argument("--fake-duckd", action="store_true",
                    help="只配 --mock：在電腦上起一個**假的 duckd**（mock，fake_duckd.py）給「操控」頁預覽；"
                         "自動加 --tracks-via-duckd、機體設定 legless")
-    p.add_argument("--fake-duckd-old", action="store_true", help="配 --fake-duckd：假 duckd 只有 A2 之前的指令")
+    p.add_argument("--fake-duckd-old", action="store_true", help="配 --fake-duckd：假 duckd 只有 A2a 之前的指令")
     args = p.parse_args()
     fake = None
     if args.fake_duckd or args.fake_duckd_old:
@@ -215,7 +215,7 @@ def start_fake_duckd(args):
     args.tracks_via_duckd = True
     args.body_profile = args.body_profile or "legless"
     logging.warning("假的 duckd（mock，%s）：%s。沒有鴨子、沒有眼睛、沒有聲音；航向是模擬的",
-                    "A2 之前的指令" if args.fake_duckd_old else "A2 的指令", sock)
+                    "A2a 之前的指令" if args.fake_duckd_old else "A2a＋A2b 的指令", sock)
     if fake.expr_error:
         logging.warning("假 duckd：%s", fake.expr_error)
     return fake

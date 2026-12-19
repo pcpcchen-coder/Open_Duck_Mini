@@ -22,11 +22,22 @@
   電壓溫度正常；先寫速度 0 再開扭力，讀回確認。
 - 讀值：每個控制週期讀位置、速度、電流（3 次同步讀取）；溫度、電壓、狀態位元、扭力每 0.25 s 讀一次（`SLOW_EVERY_S`）
   （共用匯流排上頭部也在讀，不要每圈讀 9 個暫存器）。安全判斷用最新的一組。
-- 里程：鏈輪轉了多少（打滑、跳齒不算）；轉角用左右差估計，**不準**（duckd 目前沒有 IMU 讀值，見下）。
+- 里程：鏈輪轉了多少（打滑、跳齒不算）。有航向來源時轉角用陀螺儀（`yaw_source` 是 gyro），沒有才用左右差（不準）。
+
+航向回饋（ADR-0027，A 線 A2，2026-12-19）：
+- `__main__` 在 `--tracks` 時開 BNO055（`duckd/imu.py`，duckd 常駐持有），`TrackCore.set_heading(..., required=True)`：
+  **IMU 讀不到、零偏沒估過、IMU 校正檔壞了就不能開車**，包括一般前進後退（使用者：「只要移動，就要參考 055」）。
+  錯誤碼照 `TrackCoreError.code`（imu_unavailable／imu_bias_not_ready／imu_calibration_invalid）。
+- 履帶 off 時每圈 `core.idle(now)`：讀航向、靜止時更新零點偏差（開機後要靜止 1 s 才能第一次出發）。
+- `drive-cmd` 的 `yaw` 是**車身真的轉速**：交給 `core.command_body`，內迴路用陀螺儀追，上限 `yaw_max_body`。
+- `drive-turn {deg, turn_id, duration, max_yaw?}`：`core.turn_to`；同一個 turn_id 重送＝心跳，0.5 s 沒心跳照斜坡停。
+  `drive-cmd`、`drive-stop` 取消轉向。
+- `drive-status` 合併 `core.status_extras(now)`：heading、applied（ADR-0027 §2.4 D）、turn、yaw_max_body……
+- 沒給航向來源而且 `heading_required=False`（單元測試的舊路徑）：和 A2 之前一樣直接照運動學開。
 
 還沒有、要先說清楚的：
 
-- **沒有翻倒（傾角）保護**：BNO055 目前只有雙足的步態 host 在讀。拆腿版要接 IMU 到 duckd 才有。
+- **沒有翻倒（傾角）保護**：duckd 現在有 BNO055 了（A2），但只用陀螺儀 z 軸當航向；傾角保護還沒做。
 - **控制端消失時輪子不會停**：STS3215 輪模式會一直照最後的速度轉；查 Feetech 公開資料沒有通訊逾時保護。
   Pi 斷電或當機但舵機電源還在（12-11 就發生過）時軟體完全救不到。Pi 5 V 供電問題解決前履帶不落地跑；
   要有能切舵機電源的實體開關。軟體緩解（systemd ExecStopPost／WatchdogSec、改用模式 3 步進短指令）
@@ -39,13 +50,15 @@
   duckd 的履帶驅動本身沒有在實機上跑過。
 - pypot 的 `get_mode`／`get_present_position_raw`／`get_present_speed`／`set_goal_speed` 沒有在實機上跑過。
 
-驗證層級：單元測試＋模擬匯流排（servo_console MockBus 的輪模式是 mock，不代表真實舵機）。
+驗證層級：單元測試＋模擬匯流排（servo_console MockBus 的輪模式是 mock，不代表真實舵機）＋假陀螺儀（mock）。
+航向回饋在 duckd 這邊沒有上過實機。
 """
 
 from __future__ import annotations
 
 import logging
 import math
+import time
 from typing import Callable
 
 from ._paths import ensure_sibling_packages
@@ -85,10 +98,15 @@ class TrackDrive:
     安全條件觸發或寫入失敗：stopping 並鎖住，停穩後 off，`fault` 記原因；要再 start 才能開。"""
 
     def __init__(self, io: Callable[[], tuple | None], *, calibration: CalibrationStatus,
-                 limits: Limits | None = None):
+                 limits: Limits | None = None, heading=None, imu_calibration=None,
+                 heading_required: bool = False, scale_source: str | None = None):
         self.io = io
         self.calibration = calibration
         self.core = TrackCore(calibration, limits=limits)
+        if heading is not None or heading_required:
+            # 單一路徑（ADR-0027 §2.5）：duckd 一律 required=True；heading 是 None 就是 IMU 打不開 → imu_unavailable
+            self.core.set_heading(heading, calibration=imu_calibration, required=heading_required,
+                                  scale_source=scale_source)
         self.left_id, self.right_id = self.core.left_id, self.core.right_id
         self.ids = self.core.ids
         self.cfg: DriveConfig = self.core.drive.cfg
@@ -111,6 +129,7 @@ class TrackDrive:
         self.core.reset()
         self.unwrap = {i: W.Unwrapper() for i in self.ids}
         self._cmd: tuple[float, float, float] | None = None  # (vx, yaw, 到期時間)
+        self._odom_t: float | None = None
         self._estops = 0
         self._idle_since: float | None = None
         self._stop_why = "stop"
@@ -128,9 +147,9 @@ class TrackDrive:
                 why = self.core.probe(bus)
                 if why:
                     return {"ok": False, "error": why}
-                self.core.torque_on(bus)
+                self.core.torque_on(bus, now)
         except TrackCoreError as exc:
-            return {"ok": False, "error": str(exc)}
+            return {"ok": False, "reason": exc.code or "refused", "error": str(exc)}
         except Exception as exc:  # noqa: BLE001
             self._torque_off("start 失敗")
             return {"ok": False, "error": f"開始失敗：{exc}"}
@@ -151,17 +170,42 @@ class TrackDrive:
         if self.state != "ready":
             return {"ok": False, "reason": "not_ready", "error": f"履帶是 {self.state}（先 drive-start）" +
                     (f"；停車原因：{'；'.join(self.fault)}" if self.fault else "")}
+        try:
+            info = self.core.command_body(float(vx), float(yaw_rate), now)
+        except TrackCoreError as exc:
+            return {"ok": False, "reason": exc.code or "refused", "error": str(exc)}
         self._cmd = (float(vx), float(yaw_rate), now + float(duration_s))
-        self.drive.command(float(vx), float(yaw_rate), now)
-        vl, vr, clamped, _ = self.drive.targets(now)
+        # yaw 是車身真的轉速：下一圈由內迴路（有航向來源時）換成給運動學的轉速，這裡還不知道兩邊履帶速度
         return {"ok": True, "max_track_speed": round(self.cfg.max_track_speed, 3),
-                "clamped": clamped, "target_tracks": [round(vl, 3), round(vr, 3)]}
+                "clamped": info["yaw_clamped"], **info}
+
+    def turn(self, deg, turn_id, duration_s, max_yaw, now: float) -> dict:
+        """轉到角度（ADR-0027 §2.5）：新的 turn_id＝開始，同一個＝心跳。要先 drive-start（ready）。"""
+        if not isinstance(turn_id, str) or not turn_id or len(turn_id) > 64:
+            return {"ok": False, "reason": "invalid", "error": "turn_id 要是 1～64 字的字串"}
+        nums = (deg, duration_s) + (() if max_yaw is None else (max_yaw,))
+        if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in nums):
+            return {"ok": False, "reason": "invalid", "error": "deg、duration、max_yaw 要是數字"}
+        t = self.core.turn
+        heartbeat = t is not None and t.turn_id == turn_id
+        if not heartbeat and self.state != "ready":
+            return {"ok": False, "reason": "not_ready", "error": f"履帶是 {self.state}（先 drive-start）" +
+                    (f"；停車原因：{'；'.join(self.fault)}" if self.fault else "")}
+        try:
+            snap = self.core.turn_to(float(deg), turn_id, now, duration_s=float(duration_s),
+                                     max_yaw=None if max_yaw is None else float(max_yaw))
+        except TrackCoreError as exc:
+            return {"ok": False, "reason": exc.code or "refused", "error": str(exc)}
+        if not heartbeat:
+            self._cmd = None
+            self._idle_since = None
+        return {"ok": True, "turn": snap}
 
     def stop(self, now: float, why: str = "stop") -> dict:
         """一般停止：照減速斜坡停下，停穩後關扭力。"""
         self._cmd = None
         if self.state == "ready":
-            self.drive.stop()
+            self.core.stop_command(now)
             self.state = "stopping"
             self._stop_why = why
         return {"ok": True, "state": self.state}
@@ -188,7 +232,10 @@ class TrackDrive:
 
     # ------------------------------------------------------------ 每圈
     def step(self, now: float) -> None:
-        if self.state == "off" or not self.core.due(now):
+        if self.state == "off":
+            self.core.idle(now)  # 扭力關著也要讀航向、靜止時估零偏（開機後第一次出發要等這個）
+            return
+        if not self.core.due(now):
             return
         got = self.io()
         if got is None:  # 匯流排沒了（不該發生：放開前會先 halt_now）
@@ -199,10 +246,14 @@ class TrackDrive:
         if self._cmd is not None and self.state == "ready":
             vx, yaw, until = self._cmd
             if now < until:
-                self.drive.command(vx, yaw, now)
+                try:
+                    self.core.command_body(vx, yaw, now)  # 指令期限（0.5 s deadman）從這一圈重算
+                except TrackCoreError as exc:  # 例如這一圈已經鎖住：不再送，照斜坡停
+                    self._cmd = None
+                    log.warning("履帶指令停送：%s", exc)
             else:
                 self._cmd = None
-                self.drive.stop()
+                self.core.stop_command(now)
         with lock:
             res = self.core.cycle(bus, now)
         for ev in res.outlier_events:  # 單筆離群（不停車）：記下來，之後判斷是不是某顆的硬體問題
@@ -227,7 +278,13 @@ class TrackDrive:
                 u = self.unwrap[sid]
                 u.update(pos[sid])
                 d[sid] = u.last_delta
-            self.odom.update(d[self.left_id], d[self.right_id])
+            rate = self.core.rate_avg if self.core.heading is not None else None
+            dt = None if self._odom_t is None else now - self._odom_t
+            if rate is not None and dt is not None and 0 < dt <= 0.5:
+                self.odom.update(d[self.left_id], d[self.right_id], rate, dt)  # 轉角用陀螺儀（ADR-0027 §2.3）
+            else:
+                self.odom.update(d[self.left_id], d[self.right_id])
+            self._odom_t = now
         out = res.out
         self.last = {"t": round(now, 3), "cmd": [round(out.cmd_vx, 3), round(out.cmd_yaw, 3)],
                      "tracks_mps": [round(out.left_mps, 3), round(out.right_mps, 3)],
@@ -235,7 +292,8 @@ class TrackDrive:
         if self.state == "stopping" and out.stopped:
             self._torque_off(self._stop_why)
         elif self.state == "ready":
-            if out.stopped and self._cmd is None:
+            turning = self.core.turn is not None and self.core.turn.active
+            if out.stopped and self._cmd is None and not turning:
                 self._idle_since = now if self._idle_since is None else self._idle_since
                 if now - self._idle_since >= READY_IDLE_S:
                     self._torque_off(f"停著超過 {READY_IDLE_S:g} s 沒有指令")
@@ -247,6 +305,9 @@ class TrackDrive:
         got = self.io()
         self.state = "off"
         self._cmd = None
+        t = self.core.turn
+        if t is not None and t.active:  # 扭力關了就不會再跑 cycle：轉向在這裡結束
+            t.finish("safety" if self.fault else "cancelled", time.monotonic(), why)
         if got is None:
             return
         lock, bus = got
@@ -258,9 +319,11 @@ class TrackDrive:
         else:
             log.error("履帶扭力關（%s）沒有讀回確認：%s", why, err)
 
-    def snapshot(self) -> dict:
+    def snapshot(self, now: float | None = None) -> dict:
         p = self.odom.pose
+        now = time.monotonic() if now is None else now
         return {
+            **self.core.status_extras(now),
             "state": self.state,
             "ids": {"left": self.left_id, "right": self.right_id},
             "calibration": self.calibration.snapshot(),
@@ -281,6 +344,6 @@ class TrackDrive:
             "limits": {"ready_idle_s": READY_IDLE_S, "max_track_speed_mps": round(self.cfg.max_track_speed, 3),
                        "accel_mps2": self.cfg.accel, "decel_mps2": self.cfg.decel, "deadman_s": self.cfg.deadman_s,
                        "command_max_s": COMMAND_MAX_S, "rate_hz": round(1 / FAST_EVERY_S)},
-            "verification": ("unit tests + mock bus only for duckd drive; speed units and this cart's mounting signs "
+            "verification": ("unit tests + mock bus + fake gyro only for duckd drive and heading feedback; speed units and this cart's mounting signs "
                              "measured with the bench CLI on hardware (T3, 2026-12-19)"),
         }

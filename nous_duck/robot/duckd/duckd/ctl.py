@@ -32,7 +32,9 @@
     python -m duckd.ctl drive-start                       # 確認 ID 40、41 是輪模式 → 速度 0 → 開扭力（讀回）
     python -m duckd.ctl drive-cmd --vx 0.05 --duration 2  # 一筆速度（vx m/s、yaw rad/s；vy 不支援；最多 3 s）
     python -m duckd.ctl drive-stop                        # 照減速斜坡停下、關扭力
-    python -m duckd.ctl drive-status                      # 狀態、停車原因、里程
+    python -m duckd.ctl drive-status                      # 狀態、停車原因、里程、航向（heading、applied、turn）
+    python -m duckd.ctl drive-turn --deg 90               # 轉到角度（陀螺儀回饋；正值左轉；每 0.15 s 心跳，Ctrl-C 停）
+    python -m duckd.ctl imu-status                        # BNO055 讀值（duckd 持有；euler、accel、gyro、校正、溫度）
 """
 from __future__ import annotations
 
@@ -44,6 +46,35 @@ from pathlib import Path
 from .localctl import request
 
 
+def turn_loop(args) -> int:
+    """drive-turn：每 0.15 s 送一次心跳直到轉完（結果 reached／cancelled／…）；Ctrl-C 送 drive-stop。"""
+    import time  # noqa: PLC0415
+    import uuid  # noqa: PLC0415
+
+    turn_id = f"ctl-{uuid.uuid4().hex[:8]}"
+    fields = {"deg": args.deg, "turn_id": turn_id, "duration": 0.5}
+    if args.max_yaw is not None:
+        fields["max_yaw"] = args.max_yaw
+    reply = {}
+    try:
+        while True:
+            reply = request("drive-turn", args.socket, **fields)
+            turn = reply.get("turn") or {}
+            if not reply.get("ok") or not turn.get("active", False):
+                break
+            print(f"已轉 {turn.get('turned_deg')}°／目標 {turn.get('target_deg')}°", file=sys.stderr)
+            time.sleep(0.15)
+    except KeyboardInterrupt:
+        reply = request("drive-stop", args.socket)
+        print("中斷：已送 drive-stop", file=sys.stderr)
+    except OSError as exc:
+        print(f"連不到 duckd（服務有在跑嗎？）：{exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(reply, ensure_ascii=False, indent=1))
+    turn = reply.get("turn") or {}
+    return 0 if reply.get("ok") and turn.get("result") == "reached" else 1
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description="duckd 本機控制")
     p.add_argument(
@@ -51,7 +82,7 @@ def main() -> int:
         choices=["status", "engage", "release", "estop", "clear-estop", "reset-fallen", "engage-legs", "posture", "posture-stop",
                  "look", "eyes-reinit", "rest",
                  "walk-start", "walk-cmd", "walk-resume", "walk-pause", "walk-stop", "walk-status", "walk-hold", "walk-release", "walk-recover",
-                 "drive-start", "drive-cmd", "drive-stop", "drive-status"],
+                 "drive-start", "drive-cmd", "drive-stop", "drive-status", "drive-turn", "imu-status"],
     )
     p.add_argument("target", nargs="?", choices=["crouch", "stand"], help="posture 的目標")
     p.add_argument("--duration", type=float, default=None, help="posture 走完整條路徑的秒數（3～10）")
@@ -64,6 +95,8 @@ def main() -> int:
     p.add_argument("--tilt-stop-deg", type=float, default=None, help="walk-start：相對傾角停止門檻（5～15°，預設 15；頭比估計重 100 g 以上用 10）")
     for k, h in (("--vx", "walk-cmd：前後 m/s"), ("--vy", "walk-cmd：左右 m/s"), ("--yaw", "walk-cmd：轉向 rad/s")):
         p.add_argument(k, type=float, default=0.0, help=h)
+    p.add_argument("--deg", type=float, default=None, help="drive-turn：轉到幾度（相對現在的航向，正值左轉，|deg| ≤ 720）")
+    p.add_argument("--max-yaw", type=float, default=None, help="drive-turn：最大轉速 rad/s（不給用預設）")
     p.add_argument("--socket", type=Path, default=None)
     args = p.parse_args()
     fields = {}
@@ -90,6 +123,10 @@ def main() -> int:
         fields.update(vx=args.vx, vy=args.vy, yaw=args.yaw, duration_s=args.duration if args.duration is not None else 1.0)
     elif args.cmd == "drive-cmd":
         fields.update(vx=args.vx, vy=args.vy, yaw=args.yaw, duration=args.duration if args.duration is not None else 1.0)
+    elif args.cmd == "drive-turn":
+        if args.deg is None:
+            p.error("drive-turn 要給 --deg")
+        return turn_loop(args)
     elif args.cmd == "eyes-reinit":
         fields["hard"] = not args.soft
     if args.cmd != "posture" and args.target is not None:

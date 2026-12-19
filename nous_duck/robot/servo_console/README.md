@@ -141,7 +141,7 @@ cd nous_duck/robot/servo_console && python3 -m servo_console --mock --bind 127.0
 
 所以拆腿版**平常只有一條路：經 duckd**（`--tracks-via-duckd`，部署預設，見 [部署 README](../deploy/pi4/README.md)）。
 匯流排、BNO055、眼睛都在 duckd 手上；「操控」分頁（拆腿版的預設分頁）把操作轉給 duckd 的本機控制介面
-（[`tracks_duckd.py`](servo_console/tracks_duckd.py)；介面是 A 線、J 線 2026-12-19 對齊的，duckd 那一側是 A 線 A2），同時照常對話：
+（[`tracks_duckd.py`](servo_console/tracks_duckd.py)；介面是 A 線、J 線 2026-12-19 對齊的，duckd 那一側是 A 線：A2a #245 已合併，A2b 還沒做），同時照常對話：
 
 | 頁面 | duckd |
 |---|---|
@@ -155,7 +155,7 @@ cd nous_duck/robot/servo_console && python3 -m servo_console --mock --bind 127.0
 | 緊急停止／解除（頂端按鈕、Esc） | `estop`／`clear-estop`（履帶照斜坡停、頭也停） |
 | 狀態 | `status`（每 1 s：頭的 owner、對話狀態、自動接手、表情來源）、`drive-status`（每 0.25 s：航向、零偏、實際送出、內迴路飽和、前進讓路、轉向進度）、`imu-status`（每 0.5 s）、`expressions`（連上時與每 30 s） |
 
-每個功能能不能用由伺服器判斷（`tracks.features`），頁面 disabled 並寫原因。duckd 是舊版（還沒有 A2 的指令，回 `unknown cmd`；**A2 部署前 Pi 上就是這樣**）時：
+每個功能能不能用由伺服器判斷（`tracks.features`），頁面 disabled 並寫原因。duckd 是舊版（沒有對應的指令，回 `unknown cmd`；**A2a 部署到 Pi 之前就是這樣**）時：
 開車照舊可以，但寫明「這版 duckd 還沒有航向回饋：沒有參考 IMU」；轉到角度、頭頸滑桿、表情清單、IMU 讀值都不能用，各寫原因；手動表情寫「這版 duckd 手動表情不會出聲」。
 duckd 連不上：每個功能都寫「連不上 duckd」。
 
@@ -171,7 +171,7 @@ duckd 連不上或是舊版（不碰 BNO055）時，控制台在調校模式照�
 > 安全判斷（航向回饋、斜坡、deadman、過熱、低電壓、堵轉、拔 USB）全部在 duckd 的同一份 `track_core`，見 [duckd README「履帶驅動」](../duckd/README.md#履帶驅動拆腿版---tracks2026-12-11)與 [ADR-0027](../../docs/adr/ADR-0027-tracks-heading-feedback.md)。
 
 驗證層級：
-- 經 duckd 操控：**單元測試**（假的 duckd：[`fake_duckd.py`](servo_console/fake_duckd.py)＋`tests/test_operate_duckd.py`、`tests/test_tracks_duckd.py`），以及**本機內建瀏覽器手動預覽**（假 duckd；轉到角度、拖滑桿、按表情、舊版 duckd 的原因顯示）。**沒有自動化的無頭瀏覽器測試，也沒有在實機上跑過**；要等 A2 部署後由 A 線驗收。
+- 經 duckd 操控：**單元測試**（假的 duckd：[`fake_duckd.py`](servo_console/fake_duckd.py)＋`tests/test_operate_duckd.py`、`tests/test_tracks_duckd.py`），以及**本機內建瀏覽器手動預覽**（假 duckd；轉到角度、拖滑桿、按表情、舊版 duckd 的原因顯示）。**沒有自動化的無頭瀏覽器測試，也沒有在實機上跑過**；要等 A2a、A2b 部署後由 A 線驗收。
 - 假 duckd 是 **mock**：裡面跑真的 `track_core`，但航向來源是模擬陀螺儀（輪速 × 0.61＋固定零偏，常數，不是地面模型），頭照 30°/s 走，沒有眼睛、沒有聲音（`played` 一律 null、原因「mock」），頁面會標「假 duckd：mock」。
 - 調校模式只讀：單元測試（`tests/test_legless_tracks.py`）。速度單位與方向 12-19 架空 T3 用台架 CLI 量過（左 40 −1、右 41 +1）。
 
@@ -205,7 +205,7 @@ cd nous_duck/assembly_viewer/web && npm ci && npm run build:console && npm run b
 cd nous_duck/robot/servo_console && python3 -m servo_console --mock --fake-duckd --bind 127.0.0.1 --port 8765 --html ../../assembly_viewer/dist/duck_console.html --html-legless ../../assembly_viewer/dist/duck_console_tracks.html --joints ../../assembly_viewer/dist/console_joints.json --config /tmp/duck_config.json --poses /tmp/duck_poses.json
 ```
 
-開 `http://127.0.0.1:8765/`，預設分頁是「操控」。加 `--fake-duckd-old` 看 A2 之前的 duckd（Pi 上現在的狀態）時頁面怎麼寫不能用的原因。
+開 `http://127.0.0.1:8765/`，預設分頁是「操控」。加 `--fake-duckd-old` 看 A2a 之前的 duckd（A2a 部署到 Pi 之前的狀態）時頁面怎麼寫不能用的原因。
 假 duckd 的表情清單從 `robot/eyes/duck_eyes` 產生（要能 import numpy）；匯入不了時表情區照實寫原因，其他功能照常。
 需要 Python 3.10 以上；`duck_tracks` 從 repo 的 `robot/tracks/` 自動找到，不用另外安裝。
 
@@ -223,7 +223,7 @@ cd nous_duck/robot/servo_console && python3 -m servo_console --mock --fake-duckd
 
 - 左右履帶的 ID 與安裝正負號讀這台車的校正檔 `~/duck/tracks_calibration.json`（和台架 CLI、duckd 同一份；`--tracks-calibration` 可指到別的檔）。沒有或讀不懂：顯示「方向未校正」，不出力、不開車。這台車的值（左 40 −1、右 41 +1）和速度單位是 2026-12-19 架空 T3 用台架 CLI 量的，見 [robot/tracks](../tracks/README.md#這台車的校正檔左右-id安裝正負號)。
 - 「手動鎖定」（手動動頭時不讓對話蓋過）：使用者沒有選，這一批不做，頁面也沒有放開關。
-- 經 duckd 操控整體（開車有 IMU 回饋、頁面能動頭頸、對話中頭照常動、表情正常、四者同時用）：等 A2 部署後由 A 線在實機驗收。眼睛螢幕在頭動時異常（A 線診斷中，見共用筆記）會影響「表情正常」這一項。
+- 經 duckd 操控整體（開車有 IMU 回饋、頁面能動頭頸、對話中頭照常動、表情正常、四者同時用）：等 A2a、A2b 部署後由 A 線在實機驗收。眼睛螢幕在頭動時異常（A 線診斷中，見共用筆記）會影響「表情正常」這一項。
 
 ## 鴨子設定頁的腿部上下限（2026-12-01）
 

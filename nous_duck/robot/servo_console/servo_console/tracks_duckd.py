@@ -4,26 +4,26 @@
 脖子的動作跟表情也要正常．不要再切開！」「我要鴨子整體可以一起控制，不要再分只控頭 或是只控輪子！通通一起控制！」
 
 所以平常只有這一條路：匯流排、BNO055、眼睛都在 duckd 手上，這個模組只把頁面的操作轉成 duckd 本機控制介面的指令
-（介面是 A 線、J 線 2026-12-19 在共用筆記對齊的；duckd 那一側是 A 線 A2）：
+（介面是 A 線、J 線 2026-12-19 在共用筆記對齊的；duckd 那一側是 A 線：A2a #245 已合併，A2b 還沒做）：
 
-- 搖桿／方向鍵 → `drive-cmd {vx, vy:0, yaw, duration 0.5}`，頁面每 0.15 s 送一次。A2 之後 yaw 是**車身真的轉速**
-  （duckd 的 track_core 用陀螺儀追），上限 `yaw_max_body`；A2 之前的 duckd 沒有航向回饋，yaw 是運動學轉速，照實寫。
+- 搖桿／方向鍵 → `drive-cmd {vx, vy:0, yaw, duration 0.5}`，頁面每 0.15 s 送一次。A2a 之後 yaw 是**車身真的轉速**
+  （duckd 的 track_core 用陀螺儀追），上限 `yaw_max_body`；A2a 之前的 duckd 沒有航向回饋，yaw 是運動學轉速，照實寫。
 - 轉到角度 → `drive-turn {deg, turn_id, duration 0.5}`，同一個 turn_id 每 0.15 s 重送當心跳；放開／離開頁面就停送。
 - 頭頸滑桿 → `look {targets_deg, hold_s 2}`（每 0.2 s）：最後指令優先，放手 2 s 交還對話（使用者選「最後指令優先」）。
   範圍、限速、低電壓／過熱／緊急停止全部在 duckd 判斷，這裡不重做。
 - 表情按鈕 → `express {name, duration_s 5, sound: true}`（使用者「加表情按鈕」「要有音效」）。
   清單從 duckd 的 `expressions` 拿，只列 `nous_allowed`；音效回報 played true／false＋原因／null（不知道）照實轉給頁面。
 - 履帶出力 → duckd 的頭沒有接手時先 `engage` 再 `release`（頭維持目前位置、停放），再 `drive-start`。
-  A2 之後 `drive-start` 會查 IMU：讀不到、零偏還沒估過、IMU 校正檔壞了就拒絕（錯誤碼 imu_*），照實顯示。
+  A2a 之後 `drive-start` 會查 IMU：讀不到、零偏還沒估過、IMU 校正檔壞了就拒絕（錯誤碼 imu_*），照實顯示。
 - 緊急停止 → duckd `estop`（履帶照斜坡停、頭也停）；解除 → `clear-estop`。
 - IMU 讀值（感測分頁）→ `imu-status`：duckd 持有 BNO055，控制台**不開 I2C**。
 
-duckd 是舊版（還沒有 A2 的指令，回 `unknown cmd`）、連不上、匯流排借出時，`features` 照實寫哪些功能不能用、為什麼。
+duckd 是舊版（沒有對應的指令，回 `unknown cmd`；航向、轉到角度、IMU 要 A2a，頭頸、表情清單、音效回報要 A2b）、連不上、匯流排借出時，`features` 照實寫哪些功能不能用、為什麼。
 
 調校（維修）模式（控制台向 duckd 借匯流排）：不能開車、不能從這裡動頭（頭由關節滑桿控制）；履帶狀態改由
 `local`（tracks.TrackDrive，只讀）讀，進來時扭力開著就照規則關掉。
 
-驗證層級：單元測試（假的 duckd：`fake_duckd.py` 與測試裡的回覆），A2 還沒合併；**沒有在實機上跑過**。
+驗證層級：單元測試（假的 duckd：`fake_duckd.py` 與測試裡的回覆）；A2a 已合併但沒有和真的 duckd 接起來測，A2b 還沒做；**沒有在實機上跑過**。
 """
 
 from __future__ import annotations
@@ -51,7 +51,7 @@ TURN_MAX_DEG = 720.0
 IMU_EVERY_S = 0.5
 EXPR_EVERY_S = 30.0
 HEAD_JOINTS = ("neck_pitch", "head_pitch", "head_yaw", "head_roll")
-OLD = "執行中的 duckd 是舊版（還沒有 A2 的指令）"
+OLD = "執行中的 duckd 是舊版"
 
 
 def _unknown(reply: dict | None) -> bool:
@@ -117,14 +117,14 @@ class DuckdTrackDrive:
         return SimpleNamespace(estop_reason=self._estop or d.get("estop"))
 
     def _heading_on(self) -> bool:
-        """duckd 有航向回饋（A2 之後的 drive-status 有 heading 欄位）。"""
+        """duckd 有航向回饋（A2a 之後的 drive-status 有 heading 欄位）。"""
         return isinstance((self._drive_status or {}).get("heading"), dict)
 
     def yaw_max(self) -> float:
         """搖桿轉向的上限（rad/s）。
 
-        A2 之後是**車身真的轉速**：duckd 回報的 yaw_max_body（最高速度 0.11 m/s 時原地轉做得到的轉速），
-        照頁面選的速度檔位按比例縮（檔位同時限制前進與轉向）。A2 之前是運動學上限（沒有航向回饋）。"""
+        A2a 之後是**車身真的轉速**：duckd 回報的 yaw_max_body（最高速度 0.11 m/s 時原地轉做得到的轉速），
+        照頁面選的速度檔位按比例縮（檔位同時限制前進與轉向）。A2a 之前是運動學上限（沒有航向回饋）。"""
         body = (self._drive_status or {}).get("yaw_max_body")
         if self._heading_on() and isinstance(body, (int, float)) and body > 0:
             return float(body) * self.speed_mps / max(SPEED_CHOICES_MPS)
@@ -187,7 +187,7 @@ class DuckdTrackDrive:
                 raise TrackError(f"角度最多 ±{TURN_MAX_DEG:g}°")
             reply = self._call("drive-turn", FAST_TIMEOUT_S, deg=float(deg), turn_id=turn_id, duration=COMMAND_S)
             if _unknown(reply):
-                raise TrackError(f"{OLD}：還不會「轉到角度」（要有 IMU 航向回饋）")
+                raise TrackError(f"{OLD}（要 A2a）：還不會「轉到角度」（要有 IMU 航向回饋）")
             if not reply.get("ok"):
                 raise TrackError(f"duckd drive-turn：{reply.get('error') or reply}")
             self.last_turn = reply.get("turn")
@@ -204,7 +204,7 @@ class DuckdTrackDrive:
             reply = self._call("look", FAST_TIMEOUT_S * 2, targets_deg={k: float(v) for k, v in targets_deg.items()},
                                hold_s=LOOK_HOLD_S)
             if _unknown(reply):
-                raise TrackError(f"{OLD}：不會 look")
+                raise TrackError(f"{OLD}（要 A2b）：不會 look")
             if not reply.get("ok"):
                 raise TrackError(f"duckd look：{reply.get('error') or reply}")
             self.last_look = {k: reply.get(k) for k in ("goal_deg", "clamped", "bounds_deg", "reach_s", "hold_s")}
@@ -229,7 +229,7 @@ class DuckdTrackDrive:
         result = {
             "name": name, "t": round(time.time(), 1),
             "eyes": {"ok": True, "seconds": reply.get("seconds"), "panel": reply.get("panel")},
-            # duckd 沒回 sound（A2 之前的本機 express 不提示 duck-voice）：這版不會出聲
+            # duckd 沒回 sound（A2b 之前的本機 express 不提示 duck-voice）：這版不會出聲
             "sound": snd if isinstance(snd, dict) else {"requested": True, "played": False, "reason": "duckd_no_sound"},
         }
         with self.lock:
@@ -345,7 +345,7 @@ class DuckdTrackDrive:
         if reply is None:
             self._expr, self._expr_reason = None, f"連不上 duckd（{self.path}）"
         elif _unknown(reply):
-            self._expr, self._expr_reason = None, OLD + "：沒有表情清單"
+            self._expr, self._expr_reason = None, OLD + "（要 A2b）：沒有表情清單"
         elif not reply.get("ok"):
             self._expr, self._expr_reason = None, str(reply.get("error") or reply)
         else:
@@ -357,7 +357,7 @@ class DuckdTrackDrive:
         if reply is None:
             self._imu, self._imu_reason = None, f"連不上 duckd（{self.path}）"
         elif _unknown(reply):
-            self._imu, self._imu_reason = None, OLD + "：還沒有 imu-status（duckd 還沒持有 BNO055）"
+            self._imu, self._imu_reason = None, OLD + "（要 A2a）：還沒有 imu-status（duckd 還沒持有 BNO055）"
         elif not reply.get("ok"):
             self._imu, self._imu_reason = None, str(reply.get("error") or reply)
         else:
@@ -395,7 +395,7 @@ class DuckdTrackDrive:
         drive_why = self.reason or ("方向未校正" if ds else "沒有 drive-status")
         h = ds.get("heading")
         if not isinstance(h, dict):
-            heading = f(False, OLD + "：這條路徑還沒有航向回饋（開車沒有參考 IMU）")
+            heading = f(False, OLD + "（要 A2a）：這條路徑還沒有航向回饋（開車沒有參考 IMU）")
         else:
             heading = f(bool(h.get("ok")), h.get("reason_text") or h.get("reason") or "IMU 不能用")
         state = ds.get("state")
@@ -409,7 +409,7 @@ class DuckdTrackDrive:
         if st.get("bus_lent"):
             head_f = f(False, "匯流排借給控制台（調校模式）中")
         elif not isinstance(head, dict):
-            head_f = f(False, OLD + "：status 沒有 head 欄位，頭頸滑桿不能用")
+            head_f = f(False, OLD + "（要 A2b）：status 沒有 head 欄位，頭頸滑桿不能用")
         elif head.get("owner") == "estop":
             head_f = f(False, "緊急停止中")
         else:

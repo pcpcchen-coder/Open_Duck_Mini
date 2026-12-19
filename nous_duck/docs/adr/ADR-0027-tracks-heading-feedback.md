@@ -81,7 +81,7 @@ C 線的意見（整合線轉述）：地圖方向由 AprilTag 定，不需要�
 **零點偏差**：A 線實驗沒有扣（靜止只有 −0.00034 rad/s，一圈 24 s 累積約 0.5°）。決定：**扣，在本機扣**，導航不需要自己再扣一次。C 線模擬裡扣零偏的效果（0.002 → 0.0002 rad/s）是模擬，實機扣了之後剩多少**沒量過**。什麼時候估，兩個地方不一樣：
 
 - **台架指令**（`turn`、`straight`、`gyro-scale`）：每次開始前靜止 1 s 取平均扣掉；靜止時讀值晃太大就不開始（§2.2）。一次只跑一個動作，等 1 s 沒關係。
-- **`track_core`／duckd**（C 線建議、採用；`track_core` 這邊 2026-12-19 做了，`heading.BiasTracker`，duckd 接上是 A 線 A2）：導航一趟任務會停很多次再出發，每次等 1 s 會多幾十秒；停在充電座上有振動或有人碰到，可能一直不開始。所以規則改成：
+- **`track_core`／duckd**（C 線建議、採用；`track_core` 這邊 2026-12-19 做了，`heading.BiasTracker`，duckd 接上是 A 線 A2a，#245 已合併）：導航一趟任務會停很多次再出發，每次等 1 s 會多幾十秒；停在充電座上有振動或有人碰到，可能一直不開始。所以規則改成：
   - **靜止滿 1 s 就順便更新零偏**，**出發不等**。靜止＝兩顆回讀速度都 < 2 steps/s、沒有車身指令也沒有轉向、斜坡已經停下（扭力關著、沒在讀輪子時只看陀螺儀），而且這 1 s 的每一筆 |讀值| ≤ 0.05 rad/s、範圍 ≤ 0.02 rad/s。門檻都是**初始值**。
   - **開機後還沒估過才擋第一次出發**：那時候要先靜止 1 s（`drive-start` 回 `imu_bias_not_ready`）。
   - 靜止期間晃太大就不更新，沿用上一次的值。
@@ -135,7 +135,7 @@ C 線的意見（整合線轉述）：地圖方向由 AprilTag 定，不需要�
 | 情況 | 誰擁有 BNO055 | 其他程式 |
 |---|---|---|
 | 台架 CLI 跑 `turn`、`straight` | `duck_tracks` | 控制台、duckd、步態 host 都停掉 |
-| 拆腿版平常（**唯一的開車路徑**，§2.5） | duckd 常駐持有（背景讀取執行緒，A 線 A2），把讀值餵給 `track_core`。**借出舵機匯流排（調校模式）時也不放開 IMU** | 控制台不開 I2C，IMU 讀值經 duckd 本機指令 `imu-status` 拿（J2／A2）；duckd 沒在跑時控制台才可以自己讀，但不能開車 |
+| 拆腿版平常（**唯一的開車路徑**，§2.5） | duckd 常駐持有（背景讀取執行緒，A 線 A2a，#245 已合併），把讀值餵給 `track_core`。**借出舵機匯流排（調校模式）時也不放開 IMU** | 控制台不開 I2C，IMU 讀值經 duckd 本機指令 `imu-status` 拿（J2／A2a）；duckd 沒在跑時控制台才可以自己讀，但不能開車 |
 | 雙足走路 | 步態 host（上游 `imu.Imu`，IMUPLUS） | 履帶不開 |
 
 - z 軸正負號：機身 z＝晶片 Z（`imu_mount.py` 的 +1），逆時針為正、rad/s，和 C 線的 `frame.gyro_z` 同一個定義。`gyro_direction_check.py` 的判準也是左轉 gz 為正。
@@ -230,8 +230,8 @@ C 線讀 v2 7b76bac 後的結論（文字評估，沒跑模擬；整合線轉述
 | `robot/tracks/duck_tracks/heading.py` | J 線 | 跟硬體無關的部分：航向來源介面（`HeadingSource.read(now)`）、陀螺儀積分（控制迴圈內或背景執行緒）、融合方位角展開、零點偏差、看門狗、合理性檢查、**轉速追蹤內迴路**、轉到角度、直行保持航向 | **做了** |
 | `duck_tracks` 的 rig 與 CLI | J 線 | 每個週期讀一次航向、失效停車、里程用 IMU 轉角、`command_body` 走內迴路；新指令 `turn --deg`、`straight --vx`；模擬車身 `SimChassis`；實機讀法 `imu_bno055.py` | **做了**。模擬測過；實機讀法**沒在實機跑過** |
 | `servo_console/track_core.py` | J 線（duckd 用；控制台不再自己開車） | `set_heading` 接航向來源；每圈讀航向、看門狗、合理性檢查、內迴路、轉速優先 vx 讓路、零偏順便更新、轉到角度（心跳）、`applied`；**不自己開 I2C** | **做了**（J1，單元測試＋模擬匯流排＋假陀螺儀） |
-| 控制台「操控」頁 | J 線（J2） | 搖桿、轉到角度、頭頸、表情，全部經 duckd（§2.5）；維修模式只讀；Sensors 經 `imu-status` | **做了**（J2，單元測試＋假 duckd（mock）＋本機瀏覽器手動預覽）；要等 A2 部署才有實機 |
-| duckd | **A 線**（A2） | 常駐擁有 BNO055，`set_heading` 接進 `track_core`；`drive-turn`、`imu-status`、`drive-status` 新欄位（§2.5） | 下一批 |
+| 控制台「操控」頁 | J 線（J2） | 搖桿、轉到角度、頭頸、表情，全部經 duckd（§2.5）；維修模式只讀；Sensors 經 `imu-status` | **做了**（J2，單元測試＋假 duckd（mock）＋本機瀏覽器手動預覽）；沒上實機。頭頸、表情要等 A2b |
+| duckd | **A 線**（A2） | 常駐擁有 BNO055，`set_heading` 接進 `track_core`；`drive-turn`、`imu-status`、`drive-status` 新欄位（§2.5） | **做了**（A2，`duckd/imu.py`、`duckd/tracks.py`；單元測試＋模擬匯流排＋假陀螺儀、假 BNO055，**沒上實機**）。給導航的 gyro_z 等 schema 升版 |
 | 導航、模擬（`duck_nav`、`sim/tracks_sim`） | C 線 | 反應表維持 yaw_eff 1.0（B）；依做得到的最大轉速重產 turn／turn_fine（C）；`require_gyro` 第二層 | 不改；C 線等這份 ADR 定好介面再改 |
 
 ### 2.5 控制台與單一開車路徑（2026-12-19 決定）
@@ -258,11 +258,11 @@ duckd 本機指令與欄位（A 線、J 線 2026-12-19 對齊；duckd-ctl 本機
 | `drive-status` 新欄位 | `heading {ok, required, reason, reason_text, age_s, yaw_deg, rate_avg, bias_ready, bias, bias_updates, scale, scale_source, calibration, source, errors}`、`applied {vx, yaw}`（§2.4 D）、`turn {...}`、`yaw_max_body`、`rate_saturated`、`vx_yielded`、`vx_requested` | `status_extras(now)` |
 | 錯誤碼 | `imu_unavailable`（沒有來源、讀不到、超過 0.3 s 沒新讀值）、`imu_bias_not_ready`（開機後零偏還沒估過）、`imu_calibration_invalid`（`imu_calibration.json` 壞了：拒絕，不退回 1.0） | `TrackCoreError.code`；`heading_problem(now)` |
 | `scale_source` | `file`（讀自 `imu_calibration.json`）、`default`（沒有校正檔，1.0，畫面警告「未校正」）、`cli`（台架 `--gyro-scale`）、`invalid`、`none` | `set_heading(..., calibration=, scale_source=)` |
-| `imu-status` | 控制台畫面用：euler、accel、校正狀態、溫度（5 Hz）、gyro；同一個擁有者、同一條讀取執行緒輪流讀，不開第二個 I2C handle | A 線（A2） |
+| `imu-status` | 控制台畫面用：euler、accel、校正狀態、溫度（5 Hz）、gyro；同一個擁有者、同一條讀取執行緒輪流讀，不開第二個 I2C handle | A 線（A2a，#245 已合併） |
 
 `track_core` 的呼叫方式（給 A2）：開 BNO055 後用 `heading.BackgroundGyro`（scale 讀 `imu_calibration.json`），`core.set_heading(gyro, calibration=..., required=True)`；
 履帶在 off 狀態（不跑 `cycle`）時每圈呼叫 `core.idle(now)`，零偏才會在開機後估好；`torque_on(bus, now)` 會先查航向。
-`required=False` 且沒接來源時，行為和這一批之前一樣（直接 `drive.command`），讓 A2 之前的 duckd 照舊能跑；A2 之後一律 `required=True`。
+`required=False` 且沒接來源時，行為和這一批之前一樣（直接 `drive.command`），讓 A2a 之前的 duckd 照舊能跑；A2a（#245 已合併）之後一律 `required=True`。
 
 **控制台「操控」頁（J2，2026-12-19）**：拆腿版的預設分頁，經 duckd 一起控制履帶、頭頸、表情，同時照常對話
 （細節見 [servo_console README「拆腿版的頁面」](../../robot/servo_console/README.md#拆腿版的頁面操控整隻鴨子2026-12-11-起2026-12-19-改成單一路徑)）。
@@ -274,7 +274,8 @@ duckd 本機指令與欄位（A 線、J 線 2026-12-19 對齊；duckd-ctl 本機
 - 狀態：航向、零偏、IMU 讀值多久前、內迴路飽和、前進讓路、頭聽誰的、表情來源、驅動舵機電壓溫度；每個功能不能用時寫原因（例如 duckd 是舊版、IMU 讀不到）。
 - 調校模式改名「維修」：只做偏移、舵機設定、掃描、單顆測試；履帶只讀，開車回「先結束調校才能開車」。控制台借匯流排開車的程式拿掉了。
 - duckd 持有 BNO055 時（有 `imu-status`）控制台不開 I2C。
-- duckd 還沒有 A2 的指令時（Pi 上現在的狀態）：開車照舊，但寫明「這版 duckd 還沒有航向回饋：沒有參考 IMU」；其他新功能 disabled 並寫原因。這段過渡期不另外擋掉開車（§2.5 之前的約定）。
+- duckd 還沒有 A2a 的指令時（A2a 部署到 Pi 之前）：開車照舊，但寫明「這版 duckd 還沒有航向回饋：沒有參考 IMU」；其他新功能 disabled 並寫原因。這段過渡期不另外擋掉開車（§2.5 之前的約定）。
+- A2a（#245，航向回饋、`drive-turn`、`imu-status`）已合併；A2b（`look` 自動接手、`status.head`、表情清單、`express` 帶 `sound:true` 與音效回報）還沒做。A2b 之前，頭頸滑桿、表情清單、手動表情音效在頁面上 disabled 並寫原因。
 
 ### 2.6 速度上限（已決定）與不在這份 ADR 裡的
 
@@ -316,7 +317,7 @@ duckd 本機指令與欄位（A 線、J 線 2026-12-19 對齊；duckd-ctl 本機
 8. 模擬沒有負載與電壓模型；直線打滑沒量；有效比例 61 % 只在木地板、0.5 rad/s 量過。
 9. 陀螺儀比例係數 0.972：左轉、右轉都在 0.5 rad/s 各驗過一次（A 線實驗腳本）。其他轉速、有內迴路時都沒驗。`gyro-scale` 指令本身沒在實機跑過。
 10. 傾斜補償（重力方向投影）要不要做（§2.1）。
-11. duckd、`track_core` 讀 `imu_calibration.json`（A 線、下一批）；部署腳本不能寫或蓋掉它。
+11. duckd、`track_core` 讀 `imu_calibration.json`：A2 做了（`duckd --imu-calibration`，預設 `~/duck/imu_calibration.json`）；部署腳本不寫、不蓋掉它。
 12. 正方形一圈位置偏 8 cm：是直走打滑還是轉軸不在中心，沒量過。
 
 ## 6. 驗證層級

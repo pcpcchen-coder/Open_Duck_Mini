@@ -7,7 +7,7 @@
 - 開車有 IMU 航向回饋：搖桿的 yaw 夾到 yaw_max_body；轉到角度要心跳、到了回 reached。
 - 頭頸 look 每次 hold_s 2；表情 express 帶 sound:true，回報照實轉給頁面（played null＝不知道）。
 - 表情請求等回覆時不拿鎖（不卡搖桿與轉向心跳）。
-- 舊版 duckd（A2 之前）：每個功能照實寫不能用的原因。
+- 舊版 duckd（A2a 之前）：每個功能照實寫不能用的原因。
 - 調校（維修）模式：不能開車、不能從操控頁動頭。
 - IMU 由 duckd 提供時控制台不開 I2C。
 """

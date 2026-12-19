@@ -1,7 +1,7 @@
 """**假的 duckd（mock）**：給控制台「操控」頁在電腦上預覽、測試用（`python -m servo_console --mock --fake-duckd`）。
 
 **不是 duckd，不代表真的鴨子。** 它照 A 線、J 線 2026-12-19 對齊的本機指令（共用筆記 j-heading-console-plan 第 5、9～16 節，
-A 線提案第 1、8 節）回覆，讓頁面在 A2（duckd 那一側）合併之前就能開發與驗收畫面：
+A 線提案第 1、8 節）回覆，讓頁面在 duckd 那一側（A2a #245 已合併；A2b 還沒做）還沒到之前就能開發與驗收畫面：
 
 - 履帶：`drive-start`／`drive-cmd`／`drive-turn`／`drive-stop`／`drive-status`。裡面跑真的 `track_core.TrackCore`
   （同一份航向回饋、內迴路、轉到角度、零偏、看門狗），匯流排是 `MockBus` 的假輪模式，航向來源是 `SimGyro`：
@@ -44,7 +44,7 @@ LOOP_S = 0.05
 ALL_CMDS = frozenset({"status", "engage", "release", "rest", "estop", "clear-estop", "lend_bus", "reclaim_bus",
                       "drive-start", "drive-cmd", "drive-stop", "drive-status", "drive-turn", "imu-status",
                       "look", "express", "expressions", "fake-presence", "fake-imu"})
-#: A2 之前的 duckd（#241 合併後、部署在 Pi 上的版本）有的指令
+#: A2a 之前的 duckd（#241 合併後、A2a 部署到 Pi 之前的版本）有的指令
 PRE_A2_CMDS = frozenset({"status", "engage", "release", "rest", "estop", "clear-estop", "lend_bus", "reclaim_bus",
                          "drive-start", "drive-cmd", "drive-stop", "drive-status", "look", "express"})
 
@@ -127,7 +127,7 @@ class FakeDuckd:
         self.calibration = calibration
         self.core = TrackCore(calibration, removed_ids=())
         self.gyro = SimGyro(self.core, self.bus)
-        self.heading_on = "drive-turn" in cmds  # A2 之後才有航向回饋
+        self.heading_on = "drive-turn" in cmds  # A2a 之後才有航向回饋
         if self.heading_on:
             self.core.set_heading(self.gyro, calibration=ImuCalibrationStatus(
                 "mock", ImuCalibration(1.0, "mock（假 duckd）")), required=True)
@@ -324,7 +324,7 @@ class FakeDuckd:
             return {"ok": False, "reason": "not_ready", "error": f"履帶是 {self.state}（先 drive-start）"}
         if self.heading_on:
             r = self.core.command_body(vx, yaw, now)
-        else:  # A2 之前：直接當運動學轉速
+        else:  # A2a 之前：直接當運動學轉速
             self.core.drive.command(vx, yaw, now)
             r = {}
         self._cmd_until = now + dur
@@ -388,7 +388,7 @@ class FakeDuckd:
             g = min(max(float(v), lo), hi)
             clamped |= g != float(v)
             goal[n] = g
-        self.engaged, self.parked = True, False  # 自動接手（A2 做法；mock）
+        self.engaged, self.parked = True, False  # 自動接手（A2b 的做法；mock）
         self.head_goal.update(goal)
         reach = max(abs(goal[n] - self.head_actual[n]) for n in goal) / HEAD_SPEED_DEG_S
         self.hold_until = now + reach + hold
