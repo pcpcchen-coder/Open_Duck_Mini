@@ -237,6 +237,9 @@ def test_local_control_drive_turn_and_estop(tmp_path):
     assert r["ok"] and r["turn"]["target_deg"] == 45
     st = handle(h.core, None, {"cmd": "drive-status"}, now=now)
     assert st["turn"]["turn_id"] == "x1" and "heading" in st and "applied" in st
+    # 給導航（ADR-0028 §5 第 2、4 項）：航向讀值時間、量到的有在動
+    assert st["heading"]["t"] is not None and st["heading"]["t"] <= now
+    assert set(st["measured"]) >= {"moving", "left_mps", "right_mps", "t", "age_s"}
     h.core.arbiter.estop("test", now)
     r = handle(h.core, None, {"cmd": "drive-turn", "deg": 45, "turn_id": "x2"}, now=now)
     assert not r["ok"] and r["reason"] == "estop"

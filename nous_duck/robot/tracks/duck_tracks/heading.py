@@ -96,6 +96,7 @@ class HeadingReading:
     t: float  # 呼叫端時鐘的時間（s）
     yaw: float  # 累積航向（rad，逆時針為正，不包）
     rate: float | None = None  # 航向變化率（rad/s），來源有的話
+    sample_t: float | None = None  # `yaw` 對應的實際取樣時間（來源自己的時鐘；背景讀取的來源才有，ADR-0028 §5 第 2 項）
 
 
 class HeadingSource(Protocol):
@@ -239,7 +240,7 @@ class BackgroundGyro:
         with self._lock:
             if not self._fresh():
                 return None
-            return HeadingReading(now, self.yaw, self._last[1])
+            return HeadingReading(now, self.yaw, self._last[1], sample_t=self._last[0])
 
 
 class AngleHeading:
