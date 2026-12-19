@@ -314,3 +314,80 @@ def test_unplugged_bus_is_a_fault_that_says_cut_power(tmp_path, caplog):
     assert any("切斷舵機電源" in f for f in snap["fault"])
     assert snap["torque_off"]["confirmed"] is False
     assert any(r.levelname == "ERROR" and "切斷舵機電源" in r.getMessage() for r in caplog.records)
+
+
+# ---- 邊開車邊對話（2026-12-19）：履帶在出力時，對話結束、停放閒置都不放開頭（放開會讓履帶停下）
+
+
+def _legless_core(tmp_path):
+    t, bus, body = rig(tmp_path)
+    body.release(relax=True)  # 從頭沒接手開始（和實機一樣：duckd 起來時匯流排沒開）
+    h = make_harness(body=body, engage=False)
+    h.core.body_profile = load_body_profile(override="legless")
+    h.core.tracks = t
+    h.core.apply_settings({"head.talk_neck_pitch_deg": 0})
+    return h, t, bus, body
+
+
+def test_conversation_end_does_not_release_head_while_tracks_run(tmp_path):
+    from duckd import core as core_mod
+
+    h, t, bus, body = _legless_core(tmp_path)
+    h.core.apply_settings({"features.head_auto_engage": True})
+    h.cmd("presence", {"state": "listening"})
+    h.run(0.5)
+    assert h.core.engaged and h.core.auto_engage["state"] == "engaged"
+    assert handle(h.core, None, {"cmd": "drive-start"}, now=h.t)["ok"]
+    h.cmd("presence", {"state": "idle"})
+    end = h.t + core_mod.AUTO_RELEASE_IDLE_S + 5.0
+    while h.t < end:  # 一直有人在開（控制台每 0.15 s 送；這裡每 1 s 送一筆 3 s 的指令就夠）
+        assert handle(h.core, None, {"cmd": "drive-cmd", "vx": 0.03, "duration": 3.0}, now=h.t)["ok"]
+        h.run(1.0)
+    assert h.core.engaged and t.state == "ready"  # 對話早就結束，但履帶還在開：頭不放
+    assert h.core.auto_engage["releases"] == 0
+    h.run(15.0)  # 最後一筆 3 s 指令到期、照斜坡停下、停著 10 s 關扭力（off）之後才照常放開頭
+    assert t.state == "off"
+    h.run(1.0)
+    assert h.core.auto_engage["releases"] == 1
+
+
+def test_parked_idle_rest_waits_for_tracks_to_stop(tmp_path):
+    h, t, bus, body = _legless_core(tmp_path)
+    assert handle(h.core, None, {"cmd": "engage"}, now=h.t)["ok"]
+    h.core.begin_release(h.t)  # 本機 release 指令在實機上等控制迴圈跑完；這裡直接推時間
+    h.run(3.0)
+    assert h.core.parked and body.engaged  # 停放：扭力保持、匯流排開著（控制台經 duckd 開車前就是這樣接手）
+    h.core.park_idle_s = 2.0
+    assert handle(h.core, None, {"cmd": "drive-start"}, now=h.t)["ok"]
+    end = h.t + 5.0
+    while h.t < end:
+        handle(h.core, None, {"cmd": "drive-cmd", "vx": 0.03, "duration": 3.0}, now=h.t)
+        h.run(1.0)
+    assert h.core.parked and body.engaged and t.state == "ready"  # 閒置早就超過 2 s，但履帶在開：不放下頭
+    h.run(16.0)  # 最後一筆到期、停下、10 s 後關扭力；之後才因閒置放到休息姿勢
+    assert t.state == "off" and not body.engaged
+
+
+def test_low_voltage_while_driving_still_releases(tmp_path):
+    """安全優先：tracks_active 只擋「閒置」放開；低電壓時履帶自己的安全判斷照舊停車。"""
+    h, t, bus, body = _legless_core(tmp_path)
+    h.core.apply_settings({"features.head_auto_engage": True})
+    h.cmd("presence", {"state": "listening"})
+    h.run(0.5)
+    assert handle(h.core, None, {"cmd": "drive-start"}, now=h.t)["ok"]
+    handle(h.core, None, {"cmd": "drive-cmd", "vx": 0.03, "duration": 3.0}, now=h.t)
+    h.run(0.5)
+    bus.voltage = 6.5  # 低電壓（頭部規則：不接新動作、放開）
+    h.run(3.0)
+    assert t.state != "ready" and any("電壓" in f for f in t.fault)
+
+
+def test_drive_status_has_wheel_readings(tmp_path):
+    t, bus, body = rig(tmp_path)
+    t.start(0.0)
+    t.command(0.05, 0.0, 0.0, 1.0, 0.0)
+    run(t, 0.0, 0.5)
+    snap = t.snapshot()
+    assert [w["id"] for w in snap["wheels"]] == [40, 41]
+    assert all(w["voltage"] is not None and w["current_ma"] is not None for w in snap["wheels"])
+    assert snap["drive"]["cmd_vx"] == pytest.approx(0.05) and snap["drive"]["stopped"] is False

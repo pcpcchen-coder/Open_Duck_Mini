@@ -193,6 +193,10 @@ export interface WheelState {
 }
 
 export interface TracksState {
+  /** "duckd"：經 duckd 開車（--tracks-via-duckd），不用進入調校模式，開車時照常對話；沒有就是控制台借匯流排 */
+  via?: "duckd";
+  /** 經 duckd 時：duckd 的履帶與頭部狀態 */
+  duckd?: { state: string | null; engaged: boolean | null; parked: boolean | null; auto_engage: string | null; bus_lent: boolean };
   available: boolean;
   reason: string | null;
   wheels: WheelState[];

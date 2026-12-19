@@ -44,6 +44,7 @@ export class TracksPanel {
   private readonly table = el("div", "table-wrap");
   private readonly driveInfo = el("div");
   private readonly warn = el("div");
+  private readonly modeNote = el("p", "muted small");
 
   constructor(
     root: HTMLElement,
@@ -59,7 +60,7 @@ export class TracksPanel {
         "輪模式的舵機會照最後寫入的速度一直轉。控制台程式被強制結束、Pi 斷電或當機，而舵機電源還在時，軟體停不了車：放開就停、緊急停止都救不到這種情況。Pi 的 5 V 供電問題解決前履帶不落地，台架一律架空，手要放在能切斷舵機電源的實體開關上。",
       ),
     );
-    root.appendChild(el("p", "muted small", "控制台連線（調校模式）期間由這裡驅動履帶，duckd 不驅動；同一時間只有一個地方能讓車動。結束調校時履帶先停下、關扭力，duckd 收回後也不會自己開動。"));
+    root.appendChild(this.modeNote);
     root.appendChild(this.status);
     const row = el("div", "row-actions");
     this.torqueBtn.type = "button";
@@ -120,7 +121,12 @@ export class TracksPanel {
 
   private canDrive(s: ConsoleState): boolean {
     const t = s.tracks;
-    return !!t && s.connected && !s.estop && t.available && !t.drive.estop && this.allTorque();
+    return !!t && this.linked(s) && !s.estop && t.available && !t.drive.estop && this.allTorque();
+  }
+
+  // 經 duckd 開車時不用進入調校模式（匯流排一直在 duckd 手上）；借匯流排的開法要先連線
+  private linked(s: ConsoleState): boolean {
+    return s.tracks?.via === "duckd" ? !s.connected : s.connected;
   }
 
   private hold(d: Dir): void {
@@ -150,12 +156,26 @@ export class TracksPanel {
     if (!t) return;
     this.state = t;
     this.renderCalibration(t);
-    const ready = s.connected && t.available;
+    const viaDuckd = t.via === "duckd";
+    const ready = this.linked(s) && t.available;
+    this.modeNote.textContent = viaDuckd
+      ? "經 duckd 開車：不用進入調校模式，匯流排一直在 duckd 手上；開車時照常可以叫醒鴨子對話（頭會抬起、轉向說話的人）。安全判斷都在 duckd。進入調校模式會先讓履帶停下、關扭力。停著 10 秒沒有指令，duckd 自己關扭力，要再按「履帶出力」。"
+      : "控制台連線（調校模式）期間由這裡驅動履帶，duckd 不驅動；同一時間只有一個地方能讓車動。結束調校時履帶先停下、關扭力，duckd 收回後也不會自己開動。";
+    const dk = t.duckd;
+    const duckdLine = viaDuckd && dk
+      ? ` duckd：履帶 ${dk.state ?? "—"}；頭${dk.engaged ? "出力中" : dk.parked ? "停放（扭力保持）" : "沒出力"}；對話接手 ${dk.auto_engage ?? "—"}。`
+      : "";
     this.status.replaceChildren(
       el(
         "p",
         "note " + (ready ? "muted" : "note-warn"),
-        !s.connected ? "還沒連線匯流排：按上方「進入調校模式」。" : t.available ? `驅動舵機 ${t.wheels.map((w) => w.id).join("／")} 已連上（輪模式）。` : `履帶不能用：${t.reason ?? "未知原因"}`,
+        viaDuckd && s.connected
+          ? "經 duckd 開車時不用調校模式：先按上方「結束調校」，把匯流排還給 duckd。"
+          : !this.linked(s)
+            ? "還沒連線匯流排：按上方「進入調校模式」。"
+            : t.available
+              ? `驅動舵機 ${t.wheels.map((w) => w.id).join("／")} 已連上（輪模式）。${duckdLine}`
+              : `履帶不能用：${t.reason ?? "未知原因"}`,
       ),
     );
     const torque = this.allTorque();

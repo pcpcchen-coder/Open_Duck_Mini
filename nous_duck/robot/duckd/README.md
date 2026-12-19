@@ -322,6 +322,7 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
 - 本機指令：`duckd-ctl drive-start`（ID 40、41 要回應、已經是輪模式，duckd **不會自己改模式**；電壓、溫度正常；先寫速度 0 再開扭力並讀回）→ `drive-cmd --vx … --yaw … --duration …`（`vy` 不支援，不是 0 就回 `unsupported`；每筆最多 3 s）→ `drive-stop` → `drive-status`（狀態、停車原因、里程）。`status` 也有 `tracks` 欄位。
 - 停車一律照減速斜坡降到 0，停穩後關扭力（輪模式關扭力＝滑行）。安全條件觸發就鎖住，要再 `drive-start`。緊急停止同樣走斜坡；斜坡途中再一次就直接關扭力。停著超過 10 s 沒有指令就關扭力。duckd 要放開匯流排（rest、借給控制台、停止服務）前，先寫速度 0、關扭力。
 - 給 Nous 的 `walk` 還是 `unsupported`（`track drive: local control only …`）：台架驗證之前只能本機開。
+- 邊開車邊對話（2026-12-19）：舵機控制台加 `--tracks-via-duckd` 時，「履帶」分頁經這裡的 `drive-*` 開車，不借匯流排，頭照常處理對話（見 [servo_console README](../servo_console/README.md#邊開車邊對話經-duckd-開車--tracks-via-duckd2026-12-19)）。履帶在出力（`ready`／`stopping`）時，對話結束的自動放開與停放閒置的放下頭都先等履帶回到 `off`（`Duckd.tracks_active`）；低電壓、過熱、緊急停止照舊立刻放。`drive-status` 多了 `wheels`（每顆電流、電壓、溫度…，和控制台同一份欄位）與 `drive`（指令、斜坡後輸出、停止、急停）。驗證層級：單元測試，**沒有實機**。
 - 左右 ID 與安裝正負號讀這台車的校正檔 `~/duck/tracks_calibration.json`（`--tracks-calibration` 可指到別的檔；台架 CLI、控制台同一份，見 [robot/tracks](../tracks/README.md#這台車的校正檔左右-id安裝正負號)）。沒有或讀不懂：`drive-start` 回「方向未校正」，不開扭力；`drive-status` 的 `calibration` 欄位寫目前的值與來源。
 - **還沒有**：翻倒（傾角）保護（duckd 沒有讀 IMU）。
 - **控制端消失時輪子不會停**：輪模式（模式 1）的舵機照最後寫進去的速度一直轉，直到收到新指令或斷電。三種情況：

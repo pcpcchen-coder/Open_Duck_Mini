@@ -30,12 +30,12 @@ from typing import Callable
 
 from .track_core import DriveConfig, TrackCore, TrackCoreError
 from .track_core import W  # noqa: F401  （測試與舊程式用 tracks.W）
-from .track_core import CalibrationStatus
+from .track_core import CalibrationStatus, WHEEL_SIDES_ZH
 
 SPEED_CHOICES_MPS = (0.03, 0.06, 0.09, 0.11)  # 最高檔要低於 duck_tracks 的 3400 steps/s（約 0.1195 m/s）
 DEFAULT_SPEED_MPS = 0.06
 RELEASE_STOP_TIMEOUT_S = 1.5
-SIDES = {"left": "左履帶", "right": "右履帶"}
+SIDES = WHEEL_SIDES_ZH
 
 # 和 duckd 一樣用 duck_tracks 的預設值（不覆寫）；這裡只是取出來給狀態與測試用
 _DEFAULTS = DriveConfig()
@@ -255,27 +255,7 @@ class TrackDrive:
     def snapshot(self) -> dict:
         with self.lock:
             cfg = self.drive.cfg
-            spm = cfg.steps_per_meter
-            wheels = []
-            for side, sid, sign in (("left", self.left_id, cfg.left_sign), ("right", self.right_id, cfg.right_sign)):
-                t = self.telemetry.get(sid)
-                wheels.append({
-                    "id": sid,
-                    "side": side,
-                    "zh": SIDES[side],
-                    "mode": self.modes.get(sid),
-                    "torque": self.torque.get(sid),
-                    "ok": t is not None,
-                    "speed_steps": None if t is None else round(t.speed_steps, 1),
-                    # 往前為正（套用校正檔的安裝正負號；未校正時是預設值，見 calibration）
-                    "speed_mps": None if t is None else round(sign * t.speed_steps / spm, 4),
-                    "rpm": None if t is None else round(W.steps_to_rpm(t.speed_steps), 1),
-                    "load_pct": None if t is None else round(t.load_pct, 1),
-                    "current_ma": None if t is None else round(t.current_ma, 1),
-                    "temperature": None if t is None else t.temp_c,
-                    "voltage": None if t is None else t.voltage_v,
-                    "status": [] if t is None else t.status_text,
-                })
+            wheels = self.core.wheel_rows()
             out = self.last_out
             return {
                 "available": self.attached and self.reason is None,
