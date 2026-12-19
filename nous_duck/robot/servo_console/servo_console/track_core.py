@@ -142,10 +142,18 @@ class TrackCore:
             raise TrackCoreError(self.calibration.reason)
         try:
             st = bus.read_status(self.ids)
-            low = [f"ID {i} {v:.1f} V" for i, v in zip(self.ids, st["voltage"]) if v < self.limits.volt_stop_v]
+            low = [f"ID {i} 這一次讀到 {v:.1f} V" for i, v in zip(self.ids, st["voltage"]) if v < self.limits.volt_stop_v]
             hot = [f"ID {i} {t} °C" for i, t in zip(self.ids, st["temperature"]) if t >= self.limits.temp_stop_c]
-            if low or hot:
-                raise TrackCoreError("電壓或溫度超出門檻，不出力：" + "、".join(low + hot))
+            # 出力前只讀一次、一筆低就拒絕（往安全方向，不濾波）。舵機偶爾會單筆讀低（2026-12-19 實機），
+            # 訊息要讓人知道再按一次通常就好，不要誤以為電池沒電。
+            msgs = []
+            if low:
+                msgs.append(f"{'、'.join(low)}（< {self.limits.volt_stop_v} V），不出力。舵機偶爾會單筆讀低，"
+                            "再按一次通常就好；連續幾次都低，才是真的電壓不夠，請量電池")
+            if hot:
+                msgs.append(f"溫度超出門檻（≥ {self.limits.temp_stop_c} °C），不出力：{'、'.join(hot)}")
+            if msgs:
+                raise TrackCoreError("；".join(msgs))
             bus.write_speeds({i: 0 for i in self.ids})
             bus.set_torque(self.ids, True)
             back = bus.read_status(self.ids)["torque"]

@@ -386,3 +386,18 @@ def test_swapped_ids_from_calibration(joints_file, config_file, tmp_path):  # no
     assert [(w["id"], w["side"]) for w in snap["wheels"]] == [(41, "left"), (40, "right")]
     assert signed(bus.speed_reg[41]) > 0 > signed(bus.speed_reg[40])
     assert snap["calibration"]["left_id"] == 41 and snap["calibration"]["source"] == "fixture：左右對調"
+
+
+def test_torque_on_low_voltage_message_says_retry(joints_file, config_file, tmp_path):  # noqa: F811
+    """出力前一筆低電壓就拒絕（不濾波）；訊息說明可能是單筆讀低、再按一次，不是只說電壓不夠。"""
+    app, c, bus, clock = make_app(joints_file, config_file, tmp_path)
+    app.command("connect", {})
+    bus.voltage = 6.4
+    with pytest.raises(CommandError) as e:
+        app.command("drive_torque", {"on": True})
+    msg = str(e.value)
+    assert "這一次讀到 6.4 V" in msg and "再按一次" in msg and "請量電池" in msg
+    assert not any(bus.torque[i] for i in (40, 41))
+    bus.voltage = 7.6
+    app.command("drive_torque", {"on": True})  # 再按一次就好
+    assert all(bus.torque[i] for i in (40, 41))
