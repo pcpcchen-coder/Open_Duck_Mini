@@ -1,0 +1,41 @@
+{
+ "map_version": "fixture-vacuum-1",
+ "synthetic": true,
+ "transform": {
+  "scale": 0.001,
+  "flip_y": true,
+  "rotate_deg": 0,
+  "translate_m": [
+   0,
+   0
+  ]
+ },
+ "room_ids": {
+  "src_a": "room_a",
+  "src_b": "room_b",
+  "src_c": "room_c"
+ },
+ "places": [
+  {
+   "id": "room_c_door",
+   "room": "room_c",
+   "pose": [
+    3.5,
+    4.5,
+    3.1416
+   ]
+  }
+ ],
+ "start": {
+  "place": "start",
+  "room": "room_a",
+  "pose": [
+   0.6,
+   0.6,
+   0.0
+  ]
+ },
+ "no_stairs": true,
+ "unknown_as_no_go": true,
+ "grid_resolution_m": 0.05
+}

@@ -127,10 +127,22 @@ A 線要把走路指令來源做成可換的（操作頁「按住才走」、duc
 | [`duck_nav/data/gait_response.tracks_legless.sim.json`](duck_nav/data/gait_response.tracks_legless.sim.json) | 履帶的「指令 → 機身速度」表（**運動學＋假設的 yaw_eff = 1.0**，產生的；2026-12-19 實機量到原地轉約 0.61，木地板、0.5 rad/s、三次，還沒重產；反應表照 ADR-0027 維持 1.0，打滑由鴨子本機的轉速內迴路補） |
 | [`duck_nav/mock_sensors.py`](duck_nav/mock_sensors.py) | **mock**：幾何合成的標籤觀測與障礙點、幾何判定的充電訊號 |
 | [`duck_nav/testing.py`](duck_nav/testing.py) | **mock**：運動學假鴨與共用的閉迴路（測試用，不是物理模擬） |
+| [`duck_nav/vacuum_import.py`](duck_nav/vacuum_import.py) | 掃地機的房間向量圖（`duck_space.json`：`bbox`、`rooms[].outline／floor`、`doors`、`unknown_rects`，公釐）→ `duck-map`。公釐→公尺、Y 翻轉、旋轉、平移；房間 ID 用代號（來源的名稱不寫進輸出）；沒掃到的區域預設當禁區；地點與起點由另一份本機設定檔補。**欄位是照轉述的欄位名寫的，真實檔案還沒核對**（2026-12-19，單元測試＋合成 fixture） |
+| [`tests/fixtures/vacuum_space.synthetic.json`](tests/fixtures/vacuum_space.synthetic.json) | **合成的** 掃地機房間圖 fixture（三個房間，含 L 形、Y 軸顛倒）與它的設定檔，不是任何真實住家 |
 | [`maps/synthetic_home.duckmap.json`](maps/synthetic_home.duckmap.json) | **合成的家**（fixture）。由 `maps/make_synthetic_home.py` 產生，不是任何真實住家 |
-| `tests/` | 73 項（其中 1 項標 `slow`） |
+| `tests/` | 86 項（其中 1 項標 `slow`） |
 
 真的家的地圖含格局資料，**不進 repo**，只存在 Nous 與鴨子本機（`CLAUDE.md` 隱私規則）。
+
+匯入真實地圖（在 repo 外操作；Mac 建議放 `~/NousDuckPrivate/maps/`）：
+
+```bash
+cd nous_duck/robot/navigation
+python -m duck_nav.vacuum_import ~/NousDuckPrivate/maps/duck_space.json --describe      # 只印欄位與筆數，不印座標與名稱
+python -m duck_nav.vacuum_import ~/NousDuckPrivate/maps/duck_space.json ~/NousDuckPrivate/maps/import.config.json ~/NousDuckPrivate/maps/home.duckmap.json
+```
+
+設定檔欄位（`map_version`、`transform`、`room_ids`、`places`、`start`、`no_stairs` 等）寫在 `vacuum_import.py` 的檔頭；範例是 `tests/fixtures/vacuum_import.synthetic.config.json`。哪個代號是哪個房間由使用者決定，對照只放本機。
 
 ## 執行測試
 
