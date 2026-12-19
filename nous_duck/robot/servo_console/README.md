@@ -185,7 +185,7 @@ duckd 回 `ok:false`（讀值過期，或 duckd 沒加 `--tracks`、沒持有 IM
 驗證層級：
 - 經 duckd 操控：**單元測試**（假的 duckd：[`fake_duckd.py`](servo_console/fake_duckd.py)＋`tests/test_operate_duckd.py`、`tests/test_tracks_duckd.py`），以及**本機內建瀏覽器手動預覽**（假 duckd；轉到角度、拖滑桿、按表情、舊版 duckd 的原因顯示、轉向時 3D 暫停）。**沒有自動化的無頭瀏覽器測試**。
 - 實機（整合線轉述）：A 線 2026-12-19 把 v2（含 A2a、A2b、這個頁面）部署到 Pi，陀螺儀比例係數 0.972 寫進校正檔，**左轉 90° 驗收一次通過**（陀螺儀 89.12°，使用者目視剛好 90°）；**右轉、搖桿、頁面動頭頸、表情音效還沒在實機驗**。3D 暫停重繪與自動降畫質只在本機預覽看過，沒有在慢的裝置上驗。
-- 假 duckd 是 **mock**：回覆欄位對齊 A2a #245、A2b #248 的實際格式（`imu-status` 放最上層、`look` 的 `auto_engaged`、`status.head` 的 null 與 `auto_engage`、`express` 的 `sound` 欄位、`expressions` 的目前表情）。裡面跑真的 `track_core`，但航向來源是模擬陀螺儀（輪速 × 0.61＋固定零偏，常數，不是地面模型），頭照 30°/s 走，沒有眼睛、沒有聲音（有音效的表情 `played` 一律 null、原因「mock」），頁面會標「假 duckd：mock」。
+- 假 duckd 是 **mock**：回覆欄位對齊 A2a #245、A2b #248 的實際格式（`imu-status` 放最上層、`look` 的 `auto_engaged`、`status.head` 的 null 與 `auto_engage`、`express` 的 `sound` 欄位、`expressions` 的目前表情），`drive-status` 也有 `odometry`、`last`、`limits`、`ids`、`torque_off`（給導航執行器的閉迴路測試用，ADR-0028 §5 第 6 項；`tests/test_fake_duckd_matches_duckd.py` 直接和真的 duckd 程式比對欄位名稱）。注意 `last.cmd` 和真 duckd 一樣是斜坡、內迴路之後給輪子的值，不是客戶端送的值。裡面跑真的 `track_core`，但航向來源是模擬陀螺儀（輪速 × 0.61＋固定零偏，常數，不是地面模型），頭照 30°/s 走，沒有眼睛、沒有聲音（有音效的表情 `played` 一律 null、原因「mock」），頁面會標「假 duckd：mock」。
 - 調校模式只讀：單元測試（`tests/test_legless_tracks.py`）。速度單位與方向 12-19 架空 T3 用台架 CLI 量過（左 40 −1、右 41 +1）。
 
 | | 雙足（`biped`） | 拆腿版（`legless`） |
