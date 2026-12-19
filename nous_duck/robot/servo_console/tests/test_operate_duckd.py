@@ -266,3 +266,48 @@ def test_duckd_down_every_feature_says_so(rig):
     rig.fake.handle = real
     rig.run(1.5)  # duckd 回來：重新拿表情清單
     assert rig.app.state()["tracks"]["features"]["expressions"]["ok"]
+
+
+# ---------------------------------------------------------------- 對齊 A2a #245／A2b #248 的實際回覆格式（2026-12-19）
+def test_imu_status_top_level_fields_reach_sensors_tab(rig):
+    """duckd 的 imu-status 欄位放在最上層（沒有巢狀 imu、沒有 mode）：感測分頁照收。"""
+    rep = rig.fake.handle({"cmd": "imu-status"})
+    assert "imu" not in rep and "mode" not in rep and rep["owner"] == "duckd" and rep["ok"]
+    imu = rig.app.state()["imu"]
+    assert imu["ok"] and imu["via"] == "duckd" and imu["calibration"] == [3, 3, 3, 0] and len(imu["euler_deg"]) == 3
+
+
+def test_imu_stale_is_still_owned_by_duckd(rig):
+    """讀值過期時 duckd 回 ok:false＋error：控制台照樣當作 duckd 持有（不開 I2C），畫面寫 error。"""
+    rig.fake.handle({"cmd": "fake-imu", "dead": True})
+    rig.run(0.6)
+    assert rig.t.imu_owned()
+    imu = rig.app.state()["imu"]
+    assert not imu["ok"] and "過期" in imu["error"] and imu["via"] == "duckd"
+
+
+def test_look_auto_engaged_is_passed_to_page(rig):
+    assert rig.app.state()["tracks"]["head"]["goal_deg"] is None  # 停放、沒出力：和 duckd 一樣是 null
+    rig.app.command("look", {"targets_deg": {"head_yaw": 10}})
+    assert rig.app.state()["tracks"]["last_look"]["auto_engaged"] is True
+    rig.app.command("look", {"targets_deg": {"head_yaw": 12}})
+    assert rig.app.state()["tracks"]["last_look"]["auto_engaged"] is False  # 已經出力，不用再接手
+
+
+def test_look_refused_shows_duckd_error(rig):
+    rig.fake.handle({"cmd": "estop", "reason": "測試"})
+    with pytest.raises(CommandError, match="estop"):
+        rig.app.command("look", {"targets_deg": {"head_yaw": 10}})
+
+
+def test_express_sound_fields_match_duckd(rig):
+    out = rig.app.command("express", {"name": "happy"})["express"]
+    assert set(out["sound"]) == {"requested", "sound", "cue_sent", "played", "reason", "waited_ms"}
+    assert out["sound"]["sound"] == "chirp_happy"
+    out = rig.app.command("express", {"name": "neutral"})["express"]
+    assert out["sound"]["played"] is False and out["sound"]["reason"] == "no_sound"  # 這個表情沒有音效
+
+
+def test_expressions_reply_has_current_expression(rig):
+    rep = rig.fake.handle({"cmd": "expressions"})
+    assert {"expression", "expression_source", "expression_until_s"} <= set(rep)

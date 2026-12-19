@@ -254,3 +254,61 @@ def test_commands_stay_inside_the_reliable_gait_set(home):
                 assert out.head.head_yaw == 0.0
             seen.add(out.vx)
     assert seen == {0.0, 0.15, -0.15}
+
+
+# ---------------------------------------------------------------- require_gyro（ADR-0027 §2.4，2026-12-19）
+
+def _gyro_nav(home, require):
+    from duck_nav.navigator import Navigator
+    from duck_nav.types import SensorFrame
+
+    nav = Navigator(home, config=NavConfig(require_gyro=require), mock=True)
+    nav.set_docked()
+    place = next(p for p in home.places if p != home.dock.place)
+    assert nav.go_to(place)["status"] == "accepted"
+    return nav, SensorFrame
+
+
+def test_require_gyro_stops_then_fails_lost_with_cause(home, validate_event):
+    """第二層：讀不到陀螺儀 0.3 s 送 0、3 s 任務失敗（reason lost，data.cause imu_unavailable）。單元測試。"""
+    nav, SF = _gyro_nav(home, True)
+    m = nav.mission
+    assert m is not None
+    t, outs, evs = 0.0, [], []
+    for _ in range(20):  # 有陀螺儀 1 s：照常出指令
+        t += 0.05
+        o = nav.step(SF(t=t, dt=0.05, gyro_z=0.0, stepping=False))
+        evs += o.events
+    t0 = t
+    while nav.mission is not None and t < t0 + 5.0:
+        t += 0.05
+        o = nav.step(SF(t=t, dt=0.05, gyro_z=None, stepping=False))
+        outs.append((t - t0, o))
+        evs += o.events
+    stopped = [o for dt_, o in outs if 0.3 + 1e-9 <= dt_ < 3.0 - 0.05]
+    assert stopped and all(o.vx == 0.0 and o.yaw_rate == 0.0 and o.active for o in stopped)
+    fail = [e for e in evs if e["event"] == "mission_failed"]
+    assert len(fail) == 1 and fail[0]["reason"] == "lost" and fail[0]["data"]["cause"] == "imu_unavailable"
+    assert 2.9 <= fail[0]["data"]["gyro_missing_s"] <= 3.1
+    validate_event(fail[0])
+
+
+def test_require_gyro_short_gap_resumes(home):
+    """短暫漏讀（< 0.3 s）不停；停了之後陀螺儀回來，任務照原本的階段繼續。"""
+    nav, SF = _gyro_nav(home, True)
+    t = 0.0
+    for i in range(80):
+        t += 0.05
+        gz = None if 20 <= i < 24 or 40 <= i < 60 else 0.0  # 0.2 s 漏讀、1 s 斷線
+        nav.step(SF(t=t, dt=0.05, gyro_z=gz, stepping=False))
+    assert nav.mission is not None
+
+
+def test_without_require_gyro_keeps_old_fallback(home):
+    """雙足預設不要求陀螺儀：沒有 gyro_z 也不會因此失敗。"""
+    nav, SF = _gyro_nav(home, False)
+    t = 0.0
+    for _ in range(100):
+        t += 0.05
+        nav.step(SF(t=t, dt=0.05, gyro_z=None, stepping=False))
+    assert nav.mission is not None
