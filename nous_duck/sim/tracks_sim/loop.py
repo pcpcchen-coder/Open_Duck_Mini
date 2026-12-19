@@ -14,7 +14,7 @@
 - `chassis_biped`：`load_chassis("biped")`＋模擬的回充校正量，應該和 `biped_nav` 完全一樣。
 - `chassis_tracks`：`load_chassis("tracks_legless")`，也就是 `tracks_dock` 再加上可設定的轉身後偏航容許量。
 
-`make_track_loop(..., dock_arms=False)` 把地圖上的充電座扶手拿掉（只剩靠背與 V 形座），模擬「拆掉扶手」；`use_gyro=False` 模擬 duckd 還沒送陀螺儀（`gyro_z = None`）。
+`make_track_loop(..., dock_arms=False)` 把地圖上的充電座扶手拿掉（只剩靠背與 V 形座），模擬「拆掉扶手」；`use_gyro=False` 模擬導航收不到陀螺儀（`gyro_z = None`）。2026-12-19 起履帶設定檔打開 `require_gyro`，`chassis_tracks` 在這個情況下會停車、任務失敗（使用者決定 IMU 讀不到要停車）；其他變體仍退回反應表推偏航，只留作對照。
 """
 
 from __future__ import annotations

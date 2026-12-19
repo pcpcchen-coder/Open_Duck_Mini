@@ -2,19 +2,25 @@
 
 一個控制週期（20 ms）：
 
-1. 導航的 (vx, yaw_rate) 交給 `duck_tracks.drive.DifferentialDrive`（台架程式本身）：
+1. 轉速內迴路（`rate_loop=True`，預設；ADR-0027 §2.4，和 `track_core` 同一套 `duck_tracks.heading`）：
+   導航的 yaw_rate 是**車身真的轉速**，先夾到做得到的上限（`achievable_yaw_rate`，有效比例用實測 0.61、
+   速度上限 0.1195 m/s 時約 0.62 rad/s），再用這台模擬車自己的陀螺儀做 PI，算出給運動學的轉速；
+   vx 照「轉速優先、vx 讓路」縮到 |vx| + |運動學轉速| × B/2 ≤ 上限（`yaw_priority_vx`）。
+   `rate_loop=False` 是 2026-12-19 以前的模型（導航的 yaw_rate 直接當運動學轉速），重現舊結果用。
+2. 運動學指令交給 `duck_tracks.drive.DifferentialDrive`（台架程式本身）：
    左右履帶速度、速度上限（任一邊超過就兩邊等比例縮小）、加速度 0.5／減速度 1.0 m/s²。**沒有 vy**：導航給的 vy 直接丟掉。
-2. 舵機跟上指令的一階延遲（`servo_tau_s`，假設）。左右舵機實際速度有固定的比例差（`lr_mismatch`，假設）。
-3. 滑移轉向（**假設，數字未知**）：
+3. 舵機跟上指令的一階延遲（`servo_tau_s`，假設）。左右舵機實際速度有固定的比例差（`lr_mismatch`，假設）。
+4. 滑移轉向（**假設**；實機 2026-12-19 木地板原地轉量到有效比例約 0.61，見 docs/validation）：
    - 車身前進速度 = (1 − 縱向打滑) × 左右平均；
    - 車身轉速 = `yaw_eff` × (右 − 左) ÷ B。`yaw_eff` < 1 表示履帶側向刮地，實際轉得比運動學少
      （等效輪距 = B ÷ yaw_eff）。每趟另外抽一次 ±`yaw_eff_sigma` 的變化，每步再加一點抖動。
    - 旋轉中心在整車質心的 x（parts.json 的估計），不在機身原點：原地轉時機身原點會畫小圓。
-4. 外形是長方形（parts.json 的車尾、車長、車寬）；和地圖上的牆、家具、充電座扶手重疊就不動（記一次碰撞）。
-5. 陀螺儀 = 真實轉速＋偏差＋雜訊；「有在動」用左右履帶速度判斷（編碼器）。
+5. 外形是長方形（parts.json 的車尾、車長、車寬）；和地圖上的牆、家具、充電座扶手重疊就不動（記一次碰撞）。
+6. 陀螺儀 = 真實轉速＋偏差＋雜訊；「有在動」用左右履帶速度判斷（編碼器）。內迴路用上一步的陀螺儀讀值。
 
-回報給導航的 `cmd`（`SensorFrame.applied_cmd`）是斜坡之後**送給舵機的**左右速度換回的 (vx, 0, yaw_rate)，
-等同編碼器量到的鏈輪速度；打滑與 yaw_eff 的誤差不在裡面。
+回報給導航的 `cmd`（`SensorFrame.applied_cmd`）照 ADR-0027 §2.4 D：vx＝斜坡（與讓路）後兩邊履帶速度的平均；
+yaw_rate＝斜坡後的運動學轉速 ×（夾限後的車身指令 ÷ 內迴路給運動學的轉速），也就是「車身真的轉速」的意思，
+斜坡走完時等於夾限後的車身指令。`rate_loop=False` 時是斜坡後的運動學轉速（打滑與 yaw_eff 的誤差不在裡面）。
 
 沒有模擬：翻倒（履帶車靜態穩定；parts.json 估往前翻要 5.4 m/s²，斜坡上限 1.0）、地毯與門檻、履帶跳齒、
 舵機電壓下垂。全部是模擬，不是實機。
@@ -34,6 +40,7 @@ from duck_nav.mock_sensors import MockDockContact
 from duck_nav.navigator import BASE_TO_CONTACT_M
 from duck_nav.types import HeadTarget, NavOutput
 from duck_tracks.drive import DifferentialDrive, DriveConfig, body_speeds, limit_pair, track_speeds
+from duck_tracks.heading import MEASURED_YAW_EFF, YawRateTracker, achievable_yaw_rate, yaw_priority_vx
 
 from .params import TrackParams, load_params
 
@@ -51,6 +58,8 @@ class SlipConfig:
     servo_tau_s: float = 0.05
     gyro_sigma: float = 0.01
     gyro_bias: float = 0.002
+    #: 鴨子本機的轉速內迴路＋轉速優先、vx 讓路（ADR-0027 §2.4）。False＝2026-12-19 以前的模型。
+    rate_loop: bool = True
 
 
 def _corners(pose: Pose2D, p: TrackParams) -> np.ndarray:
@@ -109,6 +118,7 @@ class TrackedBody:
         self.pose = pose if pose is not None else duck_map.dock_base_pose(BASE_TO_CONTACT_M)
         self.drive = DifferentialDrive(DriveConfig())
         self.drive.update(0.0)
+        self._new_rate_loop()
         s = self.slip
         self.yaw_eff = s.yaw_eff * (1.0 + self.rng.normal(0, s.yaw_eff_sigma))
         self.long_slip = max(0.0, s.long_slip + self.rng.normal(0, s.long_slip_sigma))
@@ -135,6 +145,15 @@ class TrackedBody:
         self._arm_inside = False
         self._arm_inside = self._rear_in_arms()  # 從充電座上出發時本來就在扶手之間，不算一次進入
 
+    def _new_rate_loop(self) -> None:
+        cfg = self.drive.cfg
+        self.max_kin_yaw = 2.0 * cfg.max_track_speed / cfg.track_width_m
+        self.yaw_max_body = min(achievable_yaw_rate(cfg.max_track_speed, cfg.track_width_m), self.max_kin_yaw)
+        self.rate = YawRateTracker(self.yaw_max_body, self.max_kin_yaw)
+        self.rate_out = None
+        self._limited = False
+        self.vx_yielded_s = 0.0
+
     # ---- ClosedLoop 介面 ----
     @property
     def true_pose(self) -> Pose2D:
@@ -155,8 +174,18 @@ class TrackedBody:
     def apply(self, out: NavOutput) -> None:
         dt, p, s = CONTROL_DT, self.p, self.slip
         t1 = self.t + dt
-        self.drive.command(out.vx, out.yaw_rate, t1)  # vy 丟掉：履帶沒有側移
+        cfg = self.drive.cfg
+        if s.rate_loop:
+            self.rate_out = self.rate.update(out.yaw_rate, self.gyro_z, t1, limited=self._limited)
+            kin = self.rate_out.kin_rate
+            vx = yaw_priority_vx(out.vx, kin, cfg.max_track_speed, cfg.track_width_m)
+            if abs(vx - out.vx) > 1e-9:
+                self.vx_yielded_s += dt
+        else:
+            kin, vx = out.yaw_rate, out.vx
+        self.drive.command(vx, kin, t1)  # vy 丟掉：履帶沒有側移
         o = self.drive.update(t1)
+        self._limited = o.clamped or abs(o.left_mps - o.target_left) > 1e-9 or abs(o.right_mps - o.target_right) > 1e-9
         a = min(1.0, dt / s.servo_tau_s)
         self.vl += (o.left_mps * (1.0 + self.lr / 2) - self.vl) * a
         self.vr += (o.right_mps * (1.0 - self.lr / 2) - self.vr) * a
@@ -192,6 +221,9 @@ class TrackedBody:
         self.pose = new
         self._watch_arms()
         enc_vx, enc_w = body_speeds(o.left_mps, o.right_mps, p.track_width_m)
+        ro = self.rate_out
+        if s.rate_loop:
+            enc_w = enc_w * ro.applied / ro.kin_rate if ro.kin_rate else 0.0
         self.cmd = (enc_vx, 0.0, enc_w)
         self.gyro_z = w + s.gyro_bias + self.rng.normal(0, s.gyro_sigma)
         self.head = out.head
@@ -237,34 +269,56 @@ class TrackedBody:
         self.lifted = True
         self.drive = DifferentialDrive(DriveConfig())
         self.drive.update(self.t)
+        self._new_rate_loop()
         self.vl = self.vr = 0.0
         self.cmd = (0.0, 0.0, 0.0)
 
 
 # ---------------------------------------------------------------- 給導航的反應表
 
-def track_gait_model(p: TrackParams | None = None, yaw_eff: float = 1.0, long_slip: float = 0.0, fwd: float | None = None, back: float = -0.06, turn: float | None = None, turn_fine: float | None = None) -> GaitModel:
-    """把履帶運動學做成 `GaitModel`（導航的「指令 → 實際機身速度」表），格式和雙足的步態反應表一樣。
+def track_gait_model(p: TrackParams | None = None, yaw_eff: float = 1.0, long_slip: float = 0.0, fwd: float | None = None, back: float = -0.06, turn: float | None = None, turn_fine: float | None = None, rate_loop: bool = True, loop_eff: float = MEASURED_YAW_EFF) -> GaitModel:
+    """把履帶的「指令 → 實際機身速度」做成 `GaitModel`（導航的反應表），格式和雙足的步態反應表一樣。
 
-    `yaw_eff`、`long_slip` 是**導航以為的**滑移（實機要量）；和 `SlipConfig` 的真值可以不同，用來看估錯的影響。
-    指令集合：前進 = 速度上限、後退預設 −0.06（倒退進座放慢）、原地轉 = 運動學上限的 0.9 倍與一半。
+    `rate_loop=True`（預設，ADR-0027 §2.4）：鴨子本機有轉速內迴路，打滑在本機補掉，所以
+    實際轉速＝指令夾到做得到的上限（`achievable_yaw_rate`，速度上限 `p.v_max`、有效比例 `loop_eff`）；
+    vx 照「轉速優先、vx 讓路」：運動學轉速＝實際轉速 ÷ `loop_eff`，|vx| ≤ v_max − |運動學轉速| × B/2。
+    `rate_loop=False`：2026-12-19 以前的模型（指令直接當運動學轉速，兩邊超速時等比例縮）。
+
+    `yaw_eff`、`long_slip` 是**導航以為的**誤差（實際轉速 ＝ yaw_eff × 上面的值）；內迴路下應該是 1.0
+    （打滑只補一次），和 `SlipConfig` 的真值可以不同，用來看估錯的影響。
+    指令預設：前進 = 速度上限、後退 −0.06、原地轉 = 運動學上限的 0.9 倍與一半（設定檔另外指定，見 profile.py）。
     """
     p = p or load_params()
-    # 格點包含速度上限與原地轉上限本身：夾限是折線，雙線性內插要有折點才不會把上限附近算低。
-    cmd_vx = np.unique(np.concatenate([np.linspace(-p.v_max, p.v_max, 9), [-0.15, 0.15]]))
-    cmd_w = np.unique(np.concatenate([np.linspace(-p.max_pivot_yaw_cmd, p.max_pivot_yaw_cmd, 9), [-1.0, 1.0]]))
+    B, vmax = p.track_width_m, p.v_max
+    cap = min(achievable_yaw_rate(vmax, B, loop_eff), p.max_pivot_yaw_cmd)
+    # 格點包含速度上限、轉速上限本身與讓路的折點：夾限與讓路是折線，雙線性內插要有折點才不會把上限附近算錯。
+    vx_pts = [-0.15, 0.15, -0.11, 0.11, -0.10, 0.10, -0.06, 0.06]
+    cmd_vx = np.unique(np.round(np.concatenate([np.linspace(-vmax, vmax, 9), vx_pts]), 6))
+    w_pts = [-1.0, 1.0, -cap, cap]
+    if rate_loop:
+        for v in cmd_vx:
+            k = (vmax - abs(v)) * 2.0 / B * loop_eff  # 這個 vx 開始讓路的實際轉速
+            if 0 < k < cap:
+                w_pts += [-k, k]
+    cmd_w = np.unique(np.round(np.concatenate([np.linspace(-p.max_pivot_yaw_cmd, p.max_pivot_yaw_cmd, 9), w_pts]), 6))
     shape = (len(cmd_vx), len(cmd_w))
     vx, vy, w, started = (np.zeros(shape) for _ in range(4))
     for i, cv in enumerate(cmd_vx):
         for j, cw in enumerate(cmd_w):
-            vl, vr = track_speeds(float(cv), float(cw), p.track_width_m)
-            vl, vr, _ = limit_pair(vl, vr, p.v_max)
-            v = (1.0 - long_slip) * (vl + vr) / 2
-            ww = yaw_eff * (vr - vl) / p.track_width_m
+            if rate_loop:
+                body = max(-cap, min(cap, float(cw)))
+                kin = body / loop_eff
+                v = (1.0 - long_slip) * yaw_priority_vx(max(-vmax, min(vmax, float(cv))), kin, vmax, B)
+                ww = yaw_eff * body
+            else:
+                vl, vr = track_speeds(float(cv), float(cw), B)
+                vl, vr, _ = limit_pair(vl, vr, vmax)
+                v = (1.0 - long_slip) * (vl + vr) / 2
+                ww = yaw_eff * (vr - vl) / B
             vx[i, j], vy[i, j], w[i, j] = v, -ww * p.icr_x, ww
             started[i, j] = 1.0
-    g = GaitModel(cmd_vx, cmd_w, vx, vy, w, started, simulated=True, tau_s=max(0.05, p.v_max / p.accel / 2))
-    g.FWD_CMD = fwd if fwd is not None else p.v_max
+    g = GaitModel(cmd_vx, cmd_w, vx, vy, w, started, simulated=True, tau_s=max(0.05, vmax / p.accel / 2))
+    g.FWD_CMD = fwd if fwd is not None else vmax
     g.BACK_CMD = back
     g.TURN_CMD = turn if turn is not None else round(0.9 * p.max_pivot_yaw_cmd, 3)
     g.TURN_CMD_FINE = turn_fine if turn_fine is not None else round(0.45 * p.max_pivot_yaw_cmd, 3)

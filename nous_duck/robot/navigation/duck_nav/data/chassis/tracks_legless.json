@@ -4,10 +4,10 @@
  "simulated": true,
  "gait_table": "gait_response.tracks_legless.sim.json",
  "commands": {
-  "fwd": 0.119531,
+  "fwd": 0.1,
   "back": -0.06,
-  "turn": 0.918,
-  "turn_fine": 0.459
+  "turn": 0.572,
+  "turn_fine": 0.286
  },
  "tau_s": 0.119531,
  "nav": {
@@ -17,7 +17,8 @@
   "dock_max_align_retries": 8,
   "dock_back_hold_m": 0.25,
   "dock_back_heading": 0.04,
-  "dock_turn_yaw_tol": 0.09
+  "dock_turn_yaw_tol": 0.09,
+  "require_gyro": true
  },
  "planner": {
   "robot_radius_m": 0.22
@@ -25,10 +26,15 @@
  "localizer": {},
  "assumptions": {
   "yaw_eff": 1.0,
-  "yaw_eff_measured": false,
-  "yaw_eff_note": "滑移轉向的轉角效率（實際轉速 ÷ 運動學轉速）。模擬掃 0.5～1.0；要在台架用陀螺儀量（A 線／J 線）。量到後重產反應表",
+  "yaw_eff_note": "導航反應表的轉角效率維持 1.0：鴨子本機的轉速內迴路用陀螺儀把實際轉速追到指令，打滑只在本機補一次（ADR-0027 §2.4 B），導航不要再乘 0.61",
+  "rate_loop_eff": 0.61,
+  "rate_loop_eff_note": "實機 2026-12-19 木地板、0.5 rad/s 原地轉量的有效比例（開迴路一次、閉迴路左右各一次，約 0.61；duck_tracks.heading.MEASURED_YAW_EFF）。只用來算做得到的最大轉速與讓路，不拿來補償。其他地面、轉速、弧線沒量",
+  "yaw_cap_body": 0.6221,
+  "yaw_cap_note": "本機做得到的最大車身轉速＝0.61 × 2 × 0.1195 ÷ B（本機硬上限 3400 steps/s；duckd 的 drive-status 回報 yaw_max_body，A 線實機回報 0.622）。反應表夾在這裡",
+  "nav_v_cap": 0.11,
+  "nav_v_cap_note": "導航指令的速度頂：2026-12-19 使用者決定最高速維持 0.11 m/s；導航以 0.11 為頂、本機硬上限維持 0.1195 是整合線的判斷。turn＝0.61 × 2 × 0.11 ÷ B，turn_fine 是一半；fwd 從本機硬上限扣掉 0.10 rad/s 的轉向餘量",
   "gyro_z_from_duckd": false,
-  "gyro_note": "duckd 還沒把 IMU 陀螺儀送給導航（使用者同意做，排在台架測試之後，A 線）。在那之前 SensorFrame.gyro_z 是 None，里程的轉角只能用編碼器推，滑移轉向下不可靠；定位要靠標籤",
+  "gyro_note": "duckd 已常駐持有 BNO055（A2a，#245），但給導航的 gyro_z 還沒進 duck-link（要改 schema 升版，C 線與 A 線一起定）。導航設 require_gyro：讀不到陀螺儀超過 0.3 s 就停、超過 3 s 任務失敗（reason lost、data.cause imu_unavailable），是本機 0.3 s 停車之外的第二層",
   "odom_yaw_reliable": false,
   "stepping_meaning": "履帶在轉（編碼器）。空轉卡住時編碼器還在轉，卡住偵測要另外定（A 線）",
   "icr_x_m": -0.0312,
@@ -39,7 +45,9 @@
  "source": "nous_duck/sim/tracks_sim/profile.py 由 hardware/tracks/stl/parts.json 與 robot/tracks DriveConfig 產生：B = 0.2344 m、v_max = 0.1195 m/s、外形 -0.1642～0.1041 m × 半寬 0.1347 m、質心 x -0.0312 m（3.14 kg，估計）",
  "notes": [
   "模擬值，不是實機量測；不要手改，用 tracks_sim.profile 重新產生",
-  "指令：前進 = 履帶速度上限；後退放慢；原地轉 = 運動學上限 v_max ÷ (B/2) 的 0.9 倍與 0.45 倍",
+  "指令（2026-12-19 起）：以 0.11 m/s 為頂。原地轉 = 0.61 × 2 × 0.11 ÷ B ≈ 0.57 rad/s 與一半；前進從本機上限扣轉向餘量（約 0.10 m/s）；後退放慢。之前是原地轉 0.918／0.459、前進 0.1195（沒有內迴路的模型）",
+  "反應表的夾限用本機硬上限 0.1195 m/s（車真的在那裡被夾，轉速上限約 0.62 rad/s）；導航下的指令另外以 0.11 為頂。兩個數字的來源見 assumptions",
+  "2026-12-19 改成內迴路模型後，回座與往返的模擬還沒重跑（要先報量、經使用者同意）；之前的模擬結論是用沒有內迴路的模型跑的",
   "回充收緊原本是為了充電座扶手（車寬 309 mm 時每邊 10.3 mm）；現在每邊 30.3 mm。2026-12-13 用 269.4 mm 寬重跑過，收緊下有扶手與拆扶手結果相同，先維持（見 tracks-narrow-dock-sim-2026-12-13.md）。拆掉扶手時同一組參數也能用（見 tracks-chassis-profile-sim-2026-12-12.md）",
   "定位的過程雜訊（localizer）沿用雙足的值，還沒為履帶調"
  ]
