@@ -53,6 +53,15 @@ HOLD_MAX_ERROR = 30 * DEG  # 偏這麼多就停（撞到東西、卡住或讀值
 PLAUSIBLE_MIN_EXPECTED = 0.1  # rad/s：鏈輪估的轉速小於這個不檢查
 PLAUSIBLE_MIN_RATIO = 0.2
 PLAUSIBLE_WINDOW_S = 1.0
+# 靜止時順便更新零點偏差（`BiasTracker`，ADR-0027 §2.1；初始值，沒有實機調過）
+BIAS_WINDOW_S = 1.0  # 連續靜止滿這麼久才算一次
+BIAS_MAX_ABS = 0.05  # rad/s：讀值（扣偏差前）比這個大就不算靜止（BNO055 零點偏差規格約 ±0.02 rad/s）
+BIAS_MAX_SPREAD = 0.02  # rad/s：這一段讀值的範圍（最大 − 最小）超過就不算靜止（頭在動、車身在晃）
+BIAS_MIN_SAMPLES = 10
+# 轉到角度的一段（控制台、duckd 的 drive-turn；A 線與 J 線 2026-12-19 對齊）
+TURN_MAX_DEG = 720.0  # |角度| 上限
+TURN_HEARTBEAT_S = 0.5  # 這麼久沒收到同一個 turn_id 的心跳就照斜坡停
+TURN_RESULTS = ("reached", "cancelled", "heartbeat_lost", "imu_lost", "safety", "timeout")
 # 轉速追蹤內迴路（初始值，沒有實機調過）
 RATE_KP = 0.5
 RATE_KI = 2.0  # 1/s
@@ -121,6 +130,10 @@ class GyroIntegrator:
     def describe(self) -> str:
         return f"{self.name}（零點偏差 {self.bias:+.4f} rad/s 已扣除，比例係數 {self.scale:g}，正負號 {self.sign:+d}）"
 
+    def set_bias(self, bias: float) -> None:
+        """換零點偏差（`BiasTracker` 靜止時估的）；之後的讀值用新的扣。"""
+        self.bias = float(bias)
+
     def raw_rate(self) -> float | None:
         r = self.read_rate()
         return None if r is None or not math.isfinite(r) else self.sign * float(r)
@@ -171,6 +184,11 @@ class BackgroundGyro:
     def describe(self) -> str:
         return (f"{self.name}（零點偏差 {self.bias:+.4f} rad/s 已扣除，比例係數 {self.scale:g}，正負號 {self.sign:+d}，"
                 f"每 {self.period_s:g} s 讀一次）")
+
+    def set_bias(self, bias: float) -> None:
+        """換零點偏差（`BiasTracker` 靜止時估的）；之後的讀值用新的扣，已經積分的航向不重算。"""
+        with self._lock:
+            self.bias = float(bias)
 
     def start(self) -> None:
         if self._thread is None:
@@ -268,6 +286,57 @@ def estimate_bias(samples: list[float], max_spread: float = 0.05) -> float:
     if spread > max_spread:
         raise ValueError(f"靜止時角速度讀值差到 {spread:.3f} rad/s（> {max_spread}），車子可能在動，先放穩再試")
     return sum(vals) / len(vals)
+
+
+class BiasTracker:
+    """靜止時順便更新零點偏差（ADR-0027 §2.1：「靜止順便更新、出發不等」）。
+
+    每個控制週期餵一筆**扣偏差前**的讀值（`raw_rate()`）和「這一拍是不是靜止」（兩顆回讀速度 0、
+    指令 0、沒有在轉向；由呼叫端判斷）。連續 `window_s` 秒都靜止、每筆 |讀值| ≤ `max_abs`、
+    讀值範圍 ≤ `max_spread`，就用這一段的平均當新的零點偏差，然後重新開始下一段（靜止多久就更新多久）。
+    任何一筆不符合就把這一段丟掉重來。
+
+    `ready`：開機後估過至少一次。呼叫端用它擋「開機後第一次出發」；之後出發不等。
+    頭在動（點頭、轉頭）會讓車身微晃：範圍門檻會把那一段丟掉，但小幅晃動可能讓偏差估偏，
+    實機要量（A 線，整合線 2026-12-19 列進量測）。
+    """
+
+    def __init__(self, window_s: float = BIAS_WINDOW_S, max_abs: float = BIAS_MAX_ABS,
+                 max_spread: float = BIAS_MAX_SPREAD, min_samples: int = BIAS_MIN_SAMPLES):
+        self.window_s, self.max_abs, self.max_spread, self.min_samples = window_s, max_abs, max_spread, min_samples
+        self.bias: float | None = None
+        self.updated_at: float | None = None
+        self.updates = 0
+        self._win: list[float] = []
+        self._win_t0: float | None = None
+
+    @property
+    def ready(self) -> bool:
+        return self.bias is not None
+
+    def _restart(self, raw: float | None = None, now: float | None = None) -> None:
+        self._win = [] if raw is None else [raw]
+        self._win_t0 = None if raw is None else now
+
+    def feed(self, raw: float | None, still: bool, now: float) -> float | None:
+        """回傳新的零點偏差（這一拍剛估完一段）；沒有就回 None。"""
+        if raw is None or not math.isfinite(raw) or not still or abs(raw) > self.max_abs:
+            self._restart()
+            return None
+        if self._win_t0 is None:
+            self._restart(raw, now)
+            return None
+        self._win.append(raw)
+        if max(self._win) - min(self._win) > self.max_spread:
+            self._restart(raw, now)
+            return None
+        if now - self._win_t0 >= self.window_s - 1e-9 and len(self._win) >= self.min_samples:
+            self.bias = sum(self._win) / len(self._win)
+            self.updated_at = now
+            self.updates += 1
+            self._restart()
+            return self.bias
+        return None
 
 
 class HeadingWatchdog:
@@ -482,3 +551,81 @@ class HoldHeading:
             return HeadingCommand(0.0, 0.0, fault=f"航向偏了 {self.error / DEG:+.1f}°（> {self.cfg.max_error / DEG:.0f}°），停車")
         c = self.cfg.max_correction
         return HeadingCommand(self.vx, max(-c, min(c, self.cfg.kp * self.error)))
+
+
+def turn_timeout_s(deg: float) -> float:
+    """轉到角度的總時限（A 線實驗腳本的算法）：max(30, |角度| ÷ 360 × 30 + 10) 秒；720° 是 70 s。"""
+    return max(TURN_TIMEOUT_S, abs(deg) / 360.0 * 30.0 + 10.0)
+
+
+class TurnSession:
+    """一段「轉到角度」：`TurnToAngle`＋turn_id＋心跳＋結果（控制台按鈕、duckd 的 drive-turn）。
+
+    - `deg`：相對於開始時的航向，正值左轉（逆時針），和 yaw 同號；|deg| ≤ 720。0 立刻 reached。
+    - 心跳：同一個 turn_id 再送一次就延長 `duration_s`；過期就結束（heartbeat_lost），呼叫端照斜坡停。
+    - 結果只會設一次：reached／cancelled／heartbeat_lost／imu_lost／safety／timeout（`TURN_RESULTS`）。
+    - `update` 回傳這一拍要的**車身轉速**（rad/s），交給內迴路；結束了回 0。
+    """
+
+    def __init__(self, turn_id: str, deg: float, now: float, *, duration_s: float = TURN_HEARTBEAT_S,
+                 max_rate: float = TURN_MAX_RATE):
+        if not isinstance(turn_id, str) or not turn_id.strip():
+            raise ValueError("turn_id 要是非空字串")
+        if not isinstance(deg, (int, float)) or not math.isfinite(deg) or abs(deg) > TURN_MAX_DEG:
+            raise ValueError(f"deg 要是數字，|deg| ≤ {TURN_MAX_DEG:g}")
+        if not 0 < duration_s <= 3.0:
+            raise ValueError("duration_s 要在 0～3 秒")
+        if not max_rate > 0:
+            raise ValueError("max_rate 要大於 0")
+        self.turn_id = turn_id
+        self.deg = float(deg)
+        self.started = now
+        self.duration_s = float(duration_s)
+        self.heartbeat_until = now + self.duration_s
+        cfg = TurnConfig(max_rate=max_rate, min_rate=min(TURN_MIN_RATE, max_rate), timeout_s=turn_timeout_s(deg))
+        self.ctl = TurnToAngle(self.deg * DEG, cfg)
+        self.result: str | None = None
+        self.detail = ""
+        self.ended_at: float | None = None
+        if self.deg == 0.0:
+            self.finish("reached", now)
+
+    @property
+    def active(self) -> bool:
+        return self.result is None
+
+    def heartbeat(self, now: float, duration_s: float | None = None) -> None:
+        if self.active:
+            if duration_s is not None:
+                if not 0 < duration_s <= 3.0:
+                    raise ValueError("duration_s 要在 0～3 秒")
+                self.duration_s = float(duration_s)
+            self.heartbeat_until = now + self.duration_s
+
+    def finish(self, result: str, now: float, detail: str = "") -> None:
+        if result not in TURN_RESULTS:
+            raise ValueError(f"不認得的結果 {result!r}")
+        if self.result is None:
+            self.result, self.detail, self.ended_at = result, detail, now
+
+    def update(self, reading: HeadingReading | None, now: float) -> float:
+        if not self.active:
+            return 0.0
+        if now > self.heartbeat_until + 1e-9:
+            self.finish("heartbeat_lost", now, f"超過 {self.duration_s:g} s 沒有收到心跳")
+            return 0.0
+        cmd = self.ctl.update(reading, now)
+        if cmd.done:
+            self.finish("reached", now)
+            return 0.0
+        if cmd.fault:
+            self.finish("timeout", now, cmd.fault)
+            return 0.0
+        return cmd.yaw_rate
+
+    def snapshot(self) -> dict:
+        turned = self.ctl.turned / DEG
+        return {"active": self.active, "turn_id": self.turn_id, "target_deg": round(self.deg, 2),
+                "turned_deg": round(turned, 2), "remaining_deg": round(self.deg - turned, 2),
+                "result": self.result, "detail": self.detail,
+                "timeout_s": round(self.ctl.cfg.timeout_s, 1), "max_rate": round(self.ctl.cfg.max_rate, 3)}

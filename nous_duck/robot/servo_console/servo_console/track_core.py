@@ -25,13 +25,28 @@
 - 關扭力：寫速度 0 → 關扭力 → 讀回；讀不到或還開著就照實回報（請直接切舵機電源），不假裝成功。
 - 拆腿版：匯流排上還找得到腿部 ID（12～14、22～24）就拒絕出力：設定是 legless 但腿裝回去了（ADR-0026 §2.5）。
 
+航向回饋（ADR-0027，2026-12-19 J1）：`set_heading(source)` 接上 IMU 航向來源（`duck_tracks.heading.BackgroundGyro`
+之類，來源自己在背景讀 I2C，這裡每圈只拿最新的積分值）之後：
+- 每圈讀航向：超過 0.3 s 讀不到（看門狗）、或鏈輪說在轉而陀螺儀不動或反向 1 s（合理性檢查）→ 照斜坡停車並鎖住。
+- `command_body(vx, yaw)`：yaw 是**車身真的轉速**，轉速內迴路（`YawRateTracker`）用每圈平均轉速追，轉速優先、vx 讓路。
+- `turn_to(deg, turn_id)`：轉到角度（相對開始時的航向、左轉正、|deg| ≤ 720）＋心跳 0.5 s；結果 reached／cancelled／
+  heartbeat_lost／imu_lost／safety／timeout。
+- 靜止滿 1 s 順便估零點偏差（`BiasTracker`，寫回來源）；開機後沒估過才擋第一次出發。扭力關著時呼叫端要每圈 `idle(now)`。
+- `required=True`（單一路徑，使用者「我要鴨子移動都要參考055」）：沒有來源、讀不到、零偏沒估過、IMU 校正檔壞了 →
+  `torque_on` 丟 `TrackCoreError`（`code` 是 imu_unavailable／imu_bias_not_ready／imu_calibration_invalid）。
+- `status_extras(now)`：drive-status 要加的 heading、applied、turn、yaw_max_body、rate_saturated、vx_yielded。
+- 沒接來源而且 `required=False`：和以前一樣（呼叫端直接 `drive.command`），A 線接上 duckd 之前的路徑不變。
+航向回饋的驗證層級：單元測試＋模擬匯流排＋假陀螺儀（mock）；duckd 還沒接上，沒上過實機。
+
 速度單位（steps/s，比值 1.00–1.01）與這台車的左右正負號是 2026-12-19 實機 T3 用**台架 CLI** 量的；
 這個核心（pypot 的輪模式方法）2026-12-19 經控制台「履帶」分頁在實機架空跑過（duckd 這邊還沒）；沒有落地。
 驗證層級：單元測試＋模擬匯流排＋實機架空（控制台）。
 """
 from __future__ import annotations
 
+import math
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -52,7 +67,23 @@ ensure_duck_tracks()
 from duck_tracks import wheel as W  # noqa: E402
 from duck_tracks.calibration import CalibrationStatus  # noqa: E402
 from duck_tracks.calibration import load_calibration as load_tracks_calibration  # noqa: E402,F401
-from duck_tracks.drive import DifferentialDrive, DriveConfig  # noqa: E402
+from duck_tracks.drive import DifferentialDrive, DriveConfig, body_speeds  # noqa: E402
+from duck_tracks.heading import (  # noqa: E402
+    DEG,
+    IMU_TIMEOUT_S,
+    TURN_HEARTBEAT_S,
+    TURN_MAX_RATE,
+    BiasTracker,
+    HeadingReading,
+    HeadingWatchdog,
+    PlausibilityCheck,
+    RateOutput,
+    TurnSession,
+    YawRateTracker,
+    achievable_yaw_rate,
+    yaw_priority_vx,
+)
+from duck_tracks.imu_calibration import ImuCalibrationStatus  # noqa: E402
 from duck_tracks.safety import Limits, SafetyMonitor  # noqa: E402
 
 FAST_EVERY_S = 0.05  # 20 Hz：位置、速度、電流
@@ -65,8 +96,21 @@ SLOW_EVERY_S = 0.25
 STATUS_BIT_OF = {"電壓": 1, "角度感測器": 2, "溫度": 4, "電流": 8, "過載": 32}
 
 
+#: 兩顆回讀速度都小於這個（steps/s）才算「輪子停著」（零點偏差只在停著時更新）
+STILL_STEPS = 2.0
+
+#: 航向相關的錯誤碼（duckd-ctl 本機用；要進 duck-link 另改 schema 升版）
+IMU_UNAVAILABLE = "imu_unavailable"
+IMU_BIAS_NOT_READY = "imu_bias_not_ready"
+IMU_CALIBRATION_INVALID = "imu_calibration_invalid"
+
+
 class TrackCoreError(Exception):
-    """不能出力或匯流排操作失敗。訊息直接給人看。"""
+    """不能出力或匯流排操作失敗。訊息直接給人看；`code` 是給程式判斷的錯誤碼（航向相關的，見上）。"""
+
+    def __init__(self, message: str, code: str | None = None):
+        super().__init__(message)
+        self.code = code
 
 
 #: 寫速度、關扭力都失敗時給人看的話。最常見的原因是 USB 被拔掉或轉接板斷電（2026-12-19 實機 T4b：
@@ -104,6 +148,18 @@ class TrackCore:
         self.telemetry: dict[int, W.Telemetry | None] = {i: None for i in self.ids}
         self.warnings: list[str] = []
         self.last_out = None
+        # 航向回饋（ADR-0027）：`set_heading` 接上之後才有。跨段保留（零點偏差、最新讀值），`reset` 不清。
+        self.heading = None
+        self.heading_required = False
+        self.imu_calibration: ImuCalibrationStatus | None = None
+        self.scale_source = "none"
+        self.bias = BiasTracker()
+        self._h_last: HeadingReading | None = None  # 最近一次讀到的（讀不到不覆蓋）
+        self._h_prev: HeadingReading | None = None
+        self._h_polled_at: float | None = None
+        self._h_ok_now = False  # 最近一次讀有沒有讀到
+        self.rate_avg: float | None = None  # 最近一個週期的平均轉速 Δyaw ÷ Δt（rad/s）
+        self._next_idle = 0.0
         self.reset()
 
     # ------------------------------------------------------------ 設定
@@ -117,14 +173,297 @@ class TrackCore:
     def set_max_mps(self, mps: float | None) -> None:
         self.max_mps = mps
         self.drive.cfg.max_steps = self.config().max_steps
+        self._new_rate_loop()
 
     def reset(self) -> None:
-        """新的一段：斜坡從 0 開始、安全監看清空（鎖住的原因也清掉）。"""
+        """新的一段：斜坡從 0 開始、安全監看清空（鎖住的原因也清掉）。航向來源、零點偏差不清。"""
         self.drive = DifferentialDrive(self.config())
         self.monitor = SafetyMonitor(self.limits)
         self._slow: dict[int, dict] = {}
         self._next_fast = 0.0
         self._next_slow = 0.0
+        self._reset_heading_session()
+
+    # ------------------------------------------------------------ 航向回饋（ADR-0027）
+    def set_heading(self, source, *, calibration: ImuCalibrationStatus | None = None, required: bool = True,
+                    scale_source: str | None = None, bias_known: bool = False) -> None:
+        """接上航向來源（`duck_tracks.heading` 的 `HeadingSource`，例如 `BackgroundGyro`）；None＝拿掉。
+
+        - `required=True`（單一路徑：「我要鴨子移動都要參考055」）：沒有來源、讀不到、零點偏差還沒估過、
+          IMU 校正檔壞了，就不出力（`torque_on` 丟 `TrackCoreError`，`code` 是 imu_*）。
+        - `calibration`：`duck_tracks.imu_calibration.load_imu_calibration()` 的結果。來源自己已經乘過係數，
+          這裡只拿來判斷「壞檔拒絕」和回報 scale／scale_source；**不再乘一次**。
+        - `scale_source`：`"file"`／`"default"`（沒有校正檔，1.0）／`"cli"`（台架 `--gyro-scale`）。
+          不給就從 `calibration` 推。
+        - `bias_known=True`：零點偏差已經量過（台架開始前靜止 1 s），不用等 `BiasTracker`。
+          來源沒有 `set_bias`／`raw_rate`（例如融合方位角）也算已知。
+        """
+        self.heading = source
+        self.heading_required = bool(required)
+        self.imu_calibration = calibration
+        if scale_source is None:
+            if calibration is None:
+                scale_source = "none"
+            elif calibration.error:
+                scale_source = "invalid"
+            else:
+                scale_source = "file" if calibration.calibration else "default"
+        self.scale_source = scale_source
+        self.bias = BiasTracker()
+        self._bias_adjustable = source is not None and hasattr(source, "set_bias") and hasattr(source, "raw_rate")
+        if bias_known or not self._bias_adjustable:
+            self.bias.bias = getattr(source, "bias", 0.0) if source is not None else None
+        self._h_last = self._h_prev = None
+        self._h_ok_now = False
+        self.rate_avg = None
+        self._reset_heading_session()
+
+    def _new_rate_loop(self) -> None:
+        cfg = self.drive.cfg
+        self.max_kin_yaw = 2.0 * cfg.max_track_speed / cfg.track_width_m
+        self.yaw_max_body = min(achievable_yaw_rate(cfg.max_track_speed, cfg.track_width_m), self.max_kin_yaw)
+        self.rate_loop = YawRateTracker(self.yaw_max_body, self.max_kin_yaw)
+
+    def _reset_heading_session(self) -> None:
+        """每一段開車重來的部分：看門狗、合理性檢查、內迴路、車身指令、轉向。"""
+        self.watchdog = HeadingWatchdog(IMU_TIMEOUT_S)
+        self.plausible = PlausibilityCheck()
+        self._new_rate_loop()
+        self.rate_out: RateOutput | None = None
+        self._body: tuple[float, float, float] | None = None  # (vx, 車身轉速, 指令時間)
+        self.turn: TurnSession | None = None
+        self.vx_yielded = False
+        self.vx_requested: float | None = None
+        self._limited = False
+        self.heading_fault: tuple[str, str] | None = None  # (imu_lost／safety, 原因)
+
+    def heading_problem(self, now: float, *, fresh: bool = False) -> tuple[str, str] | None:
+        """不能開車的航向原因（錯誤碼, 給人看的話）；可以就回 None。`fresh=True` 先讀一次來源（出力前用）。"""
+        if self.heading is None:
+            if self.heading_required:
+                return IMU_UNAVAILABLE, "沒有 IMU 航向來源：移動一律要參考 BNO055，不能開車"
+            return None
+        cal = self.imu_calibration
+        if cal is not None and cal.error:
+            return IMU_CALIBRATION_INVALID, f"IMU 校正檔讀不懂，不開車（不退回 1.0）：{cal.error}"
+        if fresh:
+            self._poll_heading(now, still=False)
+        last = self._h_last
+        if not self._h_ok_now or last is None or now - last.t > IMU_TIMEOUT_S + 1e-9:
+            age = "從沒讀到" if last is None else f"{now - last.t:.2f} s 沒有新讀值"
+            return IMU_UNAVAILABLE, f"IMU 讀不到航向（{age}），不能開車"
+        if not self.bias.ready:
+            return IMU_BIAS_NOT_READY, (f"陀螺儀零點偏差還沒估過：鴨子要靜止 {self.bias.window_s:g} s 才能估"
+                                        "（開機後第一次出發要等這個）")
+        return None
+
+    def _poll_heading(self, now: float, still: bool) -> HeadingReading | None:
+        """讀一次航向、算這一段的平均轉速、靜止時順便更新零點偏差。不碰 I2C：來源自己在背景讀。"""
+        src = self.heading
+        if src is None:
+            return None
+        reading = src.read(now)
+        self._h_polled_at = now
+        self._h_ok_now = reading is not None
+        prev = self._h_last
+        self.rate_avg = None
+        if reading is not None:
+            if prev is not None and reading.t > prev.t:
+                self.rate_avg = (reading.yaw - prev.yaw) / (reading.t - prev.t)
+            self._h_prev, self._h_last = prev, reading
+        if self._bias_adjustable:
+            raw = src.raw_rate() if reading is not None else None
+            new = self.bias.feed(raw, still, now)
+            if new is not None:
+                src.set_bias(new)
+        return reading
+
+    def idle(self, now: float) -> None:
+        """沒在開車（扭力關、呼叫端沒在跑 `cycle`）時也要每圈呼叫：讀航向、靜止時更新零點偏差，
+        `drive-start` 才知道 IMU 讀得到、偏差估過了沒有。輪子沒讀，靜止只看陀螺儀（範圍門檻）。"""
+        if self.heading is None or now < self._next_idle:
+            return
+        self._next_idle = now + FAST_EVERY_S
+        self._poll_heading(now, still=self.turn is None and self._body is None)
+
+    def _wheels_still(self) -> bool:
+        ts = [self.telemetry.get(i) for i in self.ids]
+        return all(t is not None and abs(t.speed_steps) < STILL_STEPS for t in ts)
+
+    def _expected_yaw_rate(self) -> float | None:
+        """兩顆回讀速度算的轉速（rad/s，沒算打滑），合理性檢查用。"""
+        tl, tr = self.telemetry.get(self.left_id), self.telemetry.get(self.right_id)
+        if tl is None or tr is None:
+            return None
+        cfg = self.drive.cfg
+        spm = cfg.steps_per_meter
+        return (tr.speed_steps * cfg.right_sign / spm - tl.speed_steps * cfg.left_sign / spm) / cfg.track_width_m
+
+    def command_body(self, vx: float, yaw_rate: float, now: float) -> dict:
+        """車身指令：`vx`（m/s）、`yaw_rate`（rad/s，**車身真的轉速**，逆時針正）。取消進行中的轉向。
+
+        有航向來源：下一圈 `cycle` 用內迴路把實際轉速追到 `yaw_rate`（夾到 `yaw_max_body`），轉速優先、
+        vx 讓路。沒有來源（`required=False` 的舊路徑）：直接當運動學轉速。指令期限照 `DriveConfig.deadman_s`
+        從這一筆算（呼叫端要持續送）。"""
+        if not all(isinstance(v, (int, float)) and math.isfinite(v) for v in (vx, yaw_rate)):
+            raise TrackCoreError("vx、yaw_rate 要是數字", "invalid")
+        if self.heading is None and self.heading_required:
+            raise TrackCoreError(*reversed(self.heading_problem(now)))
+        if self.drive.estop_reason is not None:
+            raise TrackCoreError(f"緊急停止鎖住：{self.drive.estop_reason}", "estop")
+        self._cancel_turn(now)
+        self._body = (float(vx), float(yaw_rate), now)
+        cap = self.yaw_max_body if self.heading is not None else self.max_kin_yaw
+        return {"yaw_clamped": abs(yaw_rate) > cap + 1e-9, "yaw_max_body": round(cap, 4)}
+
+    def stop_command(self, now: float, result: str = "cancelled") -> None:
+        """停止（照減速斜坡）：清掉車身指令與轉向（轉向結果記 `result`）。"""
+        self._cancel_turn(now, result)
+        self._body = None
+        self.rate_loop.reset()
+        self.drive.stop()
+
+    def _cancel_turn(self, now: float, result: str = "cancelled") -> None:
+        if self.turn is not None and self.turn.active:
+            self.turn.finish(result, now)
+
+    def turn_to(self, deg: float, turn_id: str, now: float, *, duration_s: float = TURN_HEARTBEAT_S,
+                max_yaw: float | None = None) -> dict:
+        """轉到角度（相對於開始時的航向，正值左轉）。新的 turn_id＝開始；同一個 turn_id＝心跳。
+
+        要有航向來源（不管 `required`）。結束之後同一個 turn_id 再送只回結果、不重新開始。"""
+        t = self.turn
+        if t is not None and t.turn_id == turn_id:
+            if t.active:
+                try:
+                    t.heartbeat(now, duration_s)
+                except ValueError as exc:
+                    raise TrackCoreError(str(exc), "invalid") from exc
+            return t.snapshot()
+        if self.heading is None:
+            raise TrackCoreError("沒有 IMU 航向來源：轉到角度要用陀螺儀回饋", IMU_UNAVAILABLE)
+        why = self.heading_problem(now)
+        if why is not None:
+            raise TrackCoreError(why[1], why[0])
+        if self.drive.estop_reason is not None:
+            raise TrackCoreError(f"緊急停止鎖住：{self.drive.estop_reason}", "estop")
+        top = min(TURN_MAX_RATE, self.yaw_max_body)
+        if max_yaw is not None:
+            if not isinstance(max_yaw, (int, float)) or not math.isfinite(max_yaw) or max_yaw <= 0:
+                raise TrackCoreError("max_yaw 要是大於 0 的數字", "invalid")
+            top = min(top, float(max_yaw))
+        try:
+            new = TurnSession(turn_id, deg, now, duration_s=duration_s, max_rate=top)
+        except ValueError as exc:
+            raise TrackCoreError(str(exc), "invalid") from exc
+        self._cancel_turn(now)
+        self._body = None
+        self.rate_loop.reset()
+        self.turn = new
+        return new.snapshot()
+
+    def _feedback(self, now: float, write: bool) -> list[str]:
+        """每圈的航向部分：讀航向、看門狗、合理性檢查。回傳這一圈新觸發的停車原因。"""
+        if self.heading is None:
+            if self.heading_required and write and self.drive.estop_reason is None:
+                return [f"{IMU_UNAVAILABLE}：沒有 IMU 航向來源"]
+            return []
+        still = self._wheels_still() and self._body is None and (self.turn is None or not self.turn.active) \
+            and self.drive.stopped
+        reading = self._poll_heading(now, still)
+        problem = self.watchdog.feed(reading, now)
+        if problem is None:
+            rate = self.rate_avg if self.rate_avg is not None else (reading.rate if reading else None)
+            if rate is not None:
+                problem = self.plausible.feed(self._expected_yaw_rate(), rate, now)
+        if problem is not None and self.drive.estop_reason is None:
+            self.heading_fault = ("imu_lost", problem)
+            return [f"IMU：{problem}"]
+        return []
+
+    def _apply_command(self, now: float) -> None:
+        """把車身指令（或轉向）經內迴路、轉速優先換成差速指令，交給斜坡。"""
+        if self.drive.estop_reason is not None:
+            if self.turn is not None and self.turn.active:
+                kind, why = self.heading_fault or ("safety", self.drive.estop_reason)
+                self.turn.finish(kind, now, why)
+            self._body = None
+            return
+        turn = self.turn
+        if turn is not None and turn.active:
+            want = turn.update(self._h_last if self._h_ok_now else None, now)
+            if not turn.active:  # 這一拍結束（到了、心跳斷、逾時）：照斜坡停
+                self.rate_loop.reset()
+                self.rate_out = None
+                self.drive.stop()
+                return
+            vx, yaw, t_cmd = 0.0, want, now
+        elif self._body is not None:
+            vx, yaw, t_cmd = self._body
+            if now - t_cmd > self.drive.cfg.deadman_s:  # 呼叫端沒再送：斜坡的期限會讓車停下，這裡清掉
+                self._body = None
+                self.rate_loop.reset()
+                return
+        else:
+            return
+        if self.heading is not None:
+            self.rate_out = self.rate_loop.update(yaw, self.rate_avg, now, limited=self._limited)
+            kin = self.rate_out.kin_rate
+        else:
+            self.rate_out = None
+            kin = max(-self.max_kin_yaw, min(self.max_kin_yaw, yaw))
+        cfg = self.drive.cfg
+        vx_ok = yaw_priority_vx(vx, kin, cfg.max_track_speed, cfg.track_width_m)
+        self.vx_requested = vx
+        self.vx_yielded = abs(vx_ok - vx) > 1e-9
+        self.drive.command(vx_ok, kin, t_cmd)  # 指令時間用原本那一筆：期限（deadman）照呼叫端送的算
+
+    def applied(self) -> dict | None:
+        """斜坡後實際送出的車身指令（ADR-0027 §2.4 D）：vx＝兩邊平均；yaw＝運動學轉速 ×（車身指令 ÷ 給運動學的轉速），
+        換回「車身真的轉速」的意思。沒有內迴路時 yaw 就是運動學轉速（沒算打滑）。"""
+        out = self.last_out
+        if out is None:
+            return None
+        vx, kin_yaw = body_speeds(out.left_mps, out.right_mps, self.drive.cfg.track_width_m)
+        ro = self.rate_out
+        yaw = kin_yaw * ro.applied / ro.kin_rate if ro is not None and ro.kin_rate else (0.0 if ro is not None else kin_yaw)
+        return {"vx": round(vx, 4), "yaw": round(yaw, 4)}
+
+    def heading_snapshot(self, now: float) -> dict:
+        """給 drive-status／畫面的航向欄位。不讀來源（用最近一次讀到的）。"""
+        last = self._h_last
+        why = self.heading_problem(now)
+        cal = self.imu_calibration
+        src = self.heading
+        return {
+            "ok": why is None and src is not None,
+            "required": self.heading_required,
+            "reason": None if why is None else why[0],
+            "reason_text": None if why is None else why[1],
+            "age_s": None if last is None else round(now - last.t, 3),
+            "yaw_deg": None if last is None else round(last.yaw / DEG, 2),
+            "rate_avg": None if self.rate_avg is None else round(self.rate_avg, 4),
+            "bias_ready": self.bias.ready,
+            "bias": None if self.bias.bias is None else round(self.bias.bias, 5),
+            "bias_updates": self.bias.updates,
+            "scale": None if src is None else getattr(src, "scale", None),
+            "scale_source": self.scale_source,
+            "calibration": None if cal is None else cal.describe(),
+            "source": None if src is None else src.describe(),
+            "errors": getattr(src, "errors", None),
+        }
+
+    def status_extras(self, now: float) -> dict:
+        """drive-status 要加的欄位（A 線與 J 線 2026-12-19 對齊）。"""
+        return {
+            "heading": self.heading_snapshot(now),
+            "applied": self.applied(),
+            "turn": None if self.turn is None else self.turn.snapshot(),
+            "yaw_max_body": round(self.yaw_max_body, 4),
+            "rate_saturated": bool(self.rate_out and self.rate_out.saturated),
+            "vx_yielded": self.vx_yielded,
+            "vx_requested": self.vx_requested,
+        }
 
     def wheel_rows(self) -> list[dict]:
         """兩顆驅動舵機最新讀值（給狀態畫面）：控制台與 duckd 的 drive-status 用同一份欄位。"""
@@ -173,10 +512,15 @@ class TrackCore:
             return f"{'、'.join(bad)} 不是輪模式：不自己改模式，請用 python -m duck_tracks setup 設定"
         return self.calibration.reason  # 方向未校正：讀得到但不出力
 
-    def torque_on(self, bus) -> None:
-        """出力：查電壓溫度 → 寫速度 0 → 開扭力 → 讀回。失敗就關扭力並丟 TrackCoreError。"""
+    def torque_on(self, bus, now: float | None = None) -> None:
+        """出力：查航向（有接或必須接時）→ 查電壓溫度 → 寫速度 0 → 開扭力 → 讀回。失敗就關扭力並丟 TrackCoreError。
+
+        `now` 要和 `cycle` 用同一個時鐘（不給就用 `time.monotonic()`）。"""
         if self.calibration.reason:
             raise TrackCoreError(self.calibration.reason)
+        why = self.heading_problem(time.monotonic() if now is None else now, fresh=True)
+        if why is not None:
+            raise TrackCoreError(why[1], why[0])
         try:
             st = bus.read_status(self.ids)
             low = [f"ID {i} 這一次讀到 {v:.1f} V" for i, v in zip(self.ids, st["voltage"]) if v < self.limits.volt_stop_v]
@@ -263,8 +607,15 @@ class TrackCore:
         if verdict.stop and self.drive.estop_reason is None:
             tripped = list(verdict.reasons)
             self.drive.estop("；".join(tripped))
+        imu = self._feedback(now, write)
+        if imu and self.drive.estop_reason is None:
+            tripped += imu
+            self.drive.estop("；".join(imu))
+        self._apply_command(now)
         out = self.drive.update(now)
         self.last_out = out
+        self._limited = out.clamped or abs(out.left_mps - out.target_left) > 1e-9 \
+            or abs(out.right_mps - out.target_right) > 1e-9
         res = CycleResult(out=out, read_ok=fast is not None, tripped=tripped,
                           outlier_events=self.monitor.pop_finished_events())
         if write:
