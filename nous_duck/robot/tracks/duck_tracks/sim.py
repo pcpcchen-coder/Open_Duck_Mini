@@ -400,7 +400,7 @@ class SimChassis:
 
     每次模擬時間往前走，用兩顆舵機的實際速度算履帶線速度（速度 × 安裝正負號 ÷ steps/m），
     右邊再乘 `right_scale`，車身轉速＝(右 − 左) ÷ 履帶中心距 × (1 − `slip`)。
-    `slip` 0.37 大約是 2026-12-19 木地板原地轉的情況（鏈輪估 356°、陀螺儀 225°，有效約 63 %）。
+    `slip` 0.37 大約是 2026-12-19 木地板原地轉的情況（鏈輪估 356°、陀螺儀 225°，有效約 63 %；陀螺儀乘過比例係數 0.972 後約 61 %，模擬裡的 0.37 只是 fixture）。
     """
 
     def __init__(self, link: SimLink, left_id: int, right_id: int, *, left_sign: int, right_sign: int,

@@ -258,8 +258,8 @@ def test_cli_moving_during_bias_refuses(capsys):
 
 def test_achievable_yaw_rate_matches_c_line_numbers():
     b = DriveConfig().track_width_m
-    assert hdg.achievable_yaw_rate(DriveConfig().max_track_speed, b) == pytest.approx(0.64, abs=0.01)
-    assert hdg.achievable_yaw_rate(0.09, b) == pytest.approx(0.48, abs=0.01)
+    assert hdg.achievable_yaw_rate(DriveConfig().max_track_speed, b) == pytest.approx(0.62, abs=0.005)
+    assert hdg.achievable_yaw_rate(0.09, b) == pytest.approx(0.47, abs=0.005)
 
 
 def _plant(tracker, desired, eff, seconds=3.0, dt=0.05):
@@ -322,8 +322,9 @@ def test_rig_rate_loop_records_applied_body_command():
     rows = [r for r in rig.log.rows if r.get("kin_yaw_cmd")]
     yaws = [r["body_yaw_cmd"] for r in rows]
     assert yaws[0] < 0.2  # 斜坡剛開始：回報斜坡後的值
-    assert max(yaws) == pytest.approx(0.64, abs=0.01)  # 斜坡走完：夾到做得到的上限之後的車身指令，不是鏈輪速度
-    assert all(y <= 0.6426 for y in yaws)
+    cap = hdg.achievable_yaw_rate(rig.drive_cfg.max_track_speed, rig.drive_cfg.track_width_m)
+    assert max(yaws) == pytest.approx(cap, abs=0.001)  # 斜坡走完：夾到做得到的上限之後的車身指令，不是鏈輪速度
+    assert all(y <= cap + 1e-4 for y in yaws)
     assert rows[-1]["rate_saturated"] and rows[-1]["imu_ok"]
 
 
