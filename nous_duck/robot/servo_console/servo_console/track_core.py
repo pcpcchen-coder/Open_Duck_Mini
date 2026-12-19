@@ -98,6 +98,8 @@ STATUS_BIT_OF = {"電壓": 1, "角度感測器": 2, "溫度": 4, "電流": 8, "�
 
 #: 兩顆回讀速度都小於這個（steps/s）才算「輪子停著」（零點偏差只在停著時更新）
 STILL_STEPS = 2.0
+#: measured（量到的有在動）的讀值超過這麼舊就給 null（控制迴圈 20 Hz；0.3 s＝導航的 deadman）
+MEASURED_STALE_S = 0.3
 
 #: 航向相關的錯誤碼（duckd-ctl 本機用；要進 duck-link 另改 schema 升版）
 IMU_UNAVAILABLE = "imu_unavailable"
@@ -146,6 +148,7 @@ class TrackCore:
         self.modes: dict[int, int | None] = {i: None for i in self.ids}
         self.torque: dict[int, bool | None] = {i: None for i in self.ids}
         self.telemetry: dict[int, W.Telemetry | None] = {i: None for i in self.ids}
+        self.telemetry_t: float | None = None  # 最近一次讀到兩顆驅動舵機快速讀值的時間（measured 用）
         self.warnings: list[str] = []
         self.last_out = None
         # 航向回饋（ADR-0027）：`set_heading` 接上之後才有。跨段保留（零點偏差、最新讀值），`reset` 不清。
@@ -441,6 +444,9 @@ class TrackCore:
             "reason": None if why is None else why[0],
             "reason_text": None if why is None else why[1],
             "age_s": None if last is None else round(now - last.t, 3),
+            # yaw_deg 對應的讀值時間（呼叫端的單調時鐘；duckd 是 time.monotonic()）。背景讀取的來源給實際取樣時間，
+            # 其他來源給讀航向那一圈的時間（ADR-0028 §5 第 2 項）
+            "t": None if last is None else round(last.sample_t if last.sample_t is not None else last.t, 4),
             "yaw_deg": None if last is None else round(last.yaw / DEG, 2),
             "rate_avg": None if self.rate_avg is None else round(self.rate_avg, 4),
             "bias_ready": self.bias.ready,
@@ -457,12 +463,33 @@ class TrackCore:
         """drive-status 要加的欄位（A 線與 J 線 2026-12-19 對齊）。"""
         return {
             "heading": self.heading_snapshot(now),
+            "measured": self.measured(now),
             "applied": self.applied(),
             "turn": None if self.turn is None else self.turn.snapshot(),
             "yaw_max_body": round(self.yaw_max_body, 4),
             "rate_saturated": bool(self.rate_out and self.rate_out.saturated),
             "vx_yielded": self.vx_yielded,
             "vx_requested": self.vx_requested,
+        }
+
+    def measured(self, now: float) -> dict:
+        """量到的「有在動」：兩顆驅動舵機的速度回讀（ADR-0028 §5 第 4 項），和指令端的 `drive.stopped` 分開。
+
+        `moving`：任一顆 |速度| ≥ STILL_STEPS（和零點偏差的靜止判斷同一個門檻）就是 true；
+        讀不到、或讀值比 MEASURED_STALE_S 舊（例如扭力關著時不讀輪子）是 null：不推定沒在動。"""
+        t = self.telemetry_t
+        age = None if t is None else now - t
+        tl, tr = self.telemetry.get(self.left_id), self.telemetry.get(self.right_id)
+        fresh = age is not None and age <= MEASURED_STALE_S and tl is not None and tr is not None
+        cfg = self.drive.cfg
+        spm = cfg.steps_per_meter
+        return {
+            "moving": (not self._wheels_still()) if fresh else None,
+            "left_mps": round(cfg.left_sign * tl.speed_steps / spm, 4) if fresh else None,
+            "right_mps": round(cfg.right_sign * tr.speed_steps / spm, 4) if fresh else None,
+            "still_steps": STILL_STEPS,
+            "t": None if t is None else round(t, 4),
+            "age_s": None if age is None else round(age, 3),
         }
 
     def wheel_rows(self) -> list[dict]:
@@ -600,6 +627,8 @@ class TrackCore:
                                        voltage_v=float(slow["voltage"]), temp_c=int(slow["temperature"]), status=bits,
                                        moving=0, current_ma=float(fast["current_ma"][k]))
         self.telemetry = samples
+        if fast is not None:
+            self.telemetry_t = now
         verdict = self.monitor.check(samples, now, fresh=slow_fresh)
         if fast is not None:
             self.warnings = verdict.warnings
