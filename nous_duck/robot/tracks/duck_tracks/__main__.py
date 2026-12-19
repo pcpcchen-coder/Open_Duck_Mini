@@ -1,7 +1,7 @@
 """履帶台架 CLI：`python -m duck_tracks <子指令>`。
 
 在筆電上透過 USB 舵機驅動板控制兩顆輪模式的 STS3215。不在鴨子的 Pi 上跑、不經過 duckd。
-加 `--sim` 用模擬匯流排（mock），不需要硬體。驗證層級：單元測試＋模擬匯流排；**沒有實機**。
+加 `--sim` 用模擬匯流排（mock），不需要硬體。驗證層級：單元測試＋模擬匯流排；實機只有架空（2026-12-19 台架 T1～T4、T4b），**沒有落地**。
 
 左右 ID 與安裝正負號：命令列（`--left`、`--right`、`--left-sign`、`--right-sign`）優先，其次是這台車的校正檔
 （`~/duck/tracks_calibration.json`，見 `calibration.py`），都沒有才用預設值（40／41、+1／−1），並明顯警告方向未校正。
@@ -24,7 +24,7 @@ from . import sim as simmod
 from .drive import DEFAULT_ACCEL, DEFAULT_DEADMAN_S, DEFAULT_DECEL, DriveConfig
 from .rig import Outcome, RecordLog, RigConfig, RigError, TrackRig, run_guarded
 from .safety import Limits
-from .sts import DEFAULT_BAUD, Bus, BusError, PortError, chip_of, list_ports, open_serial
+from .sts import PORT_GONE_ADVICE, DEFAULT_BAUD, Bus, BusError, PortError, PortGone, chip_of, list_ports, open_serial
 from .wheel import (
     ADDR_ACCEL,
     ADDR_ID,
@@ -95,7 +95,10 @@ def connect(args, realtime: bool = False):
     try:
         yield Conn(Bus(link, timeout=args.timeout), simmod.RealClock(), link, False)
     finally:
-        link.close()
+        try:
+            link.close()
+        except OSError:  # USB 已經拔掉時關序列埠也可能失敗；不要蓋掉前面的訊息
+            pass
 
 
 def parse_ids(text: str) -> list[int]:
@@ -795,7 +798,7 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--sim-state", help="模擬舵機的狀態檔，讓不同次執行共用（例如先 setup 再 run）")
     g.add_argument("--sim-ids", help="模擬哪些 ID（預設左右兩顆），例如 1")
     g.add_argument("--sim-fault", action="append",
-                   help="注入故障 KIND[:ID][@秒]，KIND＝noreply／stall／overheat，例如 stall:41@2")
+                   help="注入故障 KIND[:ID][@秒]，KIND＝noreply／stall／overheat／voltblip／unplug（拔 USB，不看 ID），例如 stall:41@2、unplug@1")
 
     motion = argparse.ArgumentParser(add_help=False)
     m = motion.add_argument_group("運動")
@@ -948,6 +951,10 @@ def main(argv=None) -> int:
     except PortError as e:
         print(str(e))
         return EXIT_USAGE
+    except PortGone as e:  # 不在開車流程裡（scan、setup…）也一樣：清楚說，不印 traceback
+        print(f"⛔ {e}")
+        print(f"⛔ {PORT_GONE_ADVICE}")
+        return EXIT_FAIL
     except (BusError, RigError) as e:
         print(f"❌ {e}")
         return EXIT_FAIL

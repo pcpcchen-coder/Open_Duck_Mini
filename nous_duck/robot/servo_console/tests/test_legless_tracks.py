@@ -401,3 +401,32 @@ def test_torque_on_low_voltage_message_says_retry(joints_file, config_file, tmp_
     bus.voltage = 7.6
     app.command("drive_torque", {"on": True})  # 再按一次就好
     assert all(bus.torque[i] for i in (40, 41))
+
+
+def _unplug(bus):
+    """模擬 run 中拔 USB：之後所有讀寫都失敗。
+
+    實機的 FeetechBus._call 把 pypot／pyserial 的例外（SerialException 是 OSError 的子類別）全部包成 BusError，
+    這裡照那個樣子丟。"""
+    from servo_console.bus import BusError
+
+    def gone(*_a, **_k):
+        raise BusError("SerialException: write failed: [Errno 19] No such device（模擬拔 USB）")
+    for name in ("read_positions", "read_drive_fast", "read_status", "write_speeds", "set_torque", "write_goals"):
+        setattr(bus, name, gone)
+
+
+def test_unplugged_bus_says_cut_power_instead_of_claiming_torque_off(joints_file, config_file, tmp_path):  # noqa: F811
+    """2026-12-19 實機 T4b：拔 USB 後輪子照最後的速度繼續轉。控制台不能崩潰，也不能說「已關扭力」。"""
+    app, c, bus, clock = connected(joints_file, config_file, tmp_path)
+    t = app.tracks
+    for _ in range(20):
+        app.command("drive", {"vx": 0.06})
+        run(app, clock, 0.02)
+    _unplug(bus)
+    for _ in range(10):
+        run(app, clock, 0.02)  # 不應該丟例外
+    assert t.drive.estop_reason and "寫速度失敗" in t.drive.estop_reason
+    errors = [e["message"] for e in app.state()["events"] if e["level"] == "error" and "寫速度失敗" in e["message"]]
+    assert errors and "切斷舵機電源" in errors[0] and "已關扭力" not in errors[0]
+    assert all(t.torque[i] is None for i in (40, 41))  # 不知道（沒有讀回），不是 False

@@ -292,3 +292,25 @@ def test_calibration_snapshot_reports_values_and_source(tmp_path):
     snap = t.snapshot()["calibration"]
     assert (snap["left_id"], snap["right_id"], snap["left_sign"], snap["right_sign"]) == (40, 41, -1, 1)
     assert "T3" in snap["source"]
+
+
+def test_unplugged_bus_is_a_fault_that_says_cut_power(tmp_path, caplog):
+    """2026-12-19 實機 T4b：拔 USB 後輪子照最後的速度繼續轉。duckd 不能崩潰，也不能記成「扭力關已確認」。"""
+    t, bus, _ = rig(tmp_path)
+    assert t.start(0.0)["ok"]
+    now = 0.0
+    for _ in range(5):
+        t.command(0.05, 0.0, 0.0, 1.0, now)
+        now = run(t, now, 0.1)
+
+    def gone(*_a, **_k):
+        raise OSError(19, "write failed: No such device（模擬拔 USB）")
+    for name in ("read_drive_fast", "read_status", "write_speeds", "set_torque"):
+        setattr(bus, name, gone)
+    caplog.set_level("INFO")
+    run(t, now, 0.3)  # 不應該丟例外
+    snap = t.snapshot()
+    assert any("寫速度失敗" in f for f in snap["fault"])
+    assert any("切斷舵機電源" in f for f in snap["fault"])
+    assert snap["torque_off"]["confirmed"] is False
+    assert any(r.levelname == "ERROR" and "切斷舵機電源" in r.getMessage() for r in caplog.records)
