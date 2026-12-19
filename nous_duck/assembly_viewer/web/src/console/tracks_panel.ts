@@ -1,4 +1,4 @@
-// 拆腿履帶版的「履帶」面板：驅動舵機 40／41 的狀態與速度控制。
+// 拆腿履帶版的「履帶」面板：驅動舵機（ID 與方向照這台車的校正檔）的狀態與速度控制。
 // 安全規則都在伺服器（servo_console/tracks.py）：速度上限、加減速斜坡、放開就停（deadman）、緊急停止、過熱／低電壓／堵轉。
 // 這裡只負責：按住方向鍵時每 SEND_MS 送一次 drive，放開、離開按鈕、頁面失焦時送 drive_stop。
 import type { ConsoleState, TracksState } from "./types";
@@ -36,6 +36,7 @@ export class TracksPanel {
   private timer = 0;
   private state: TracksState | null = null;
   private readonly status = el("div");
+  private readonly calib = el("div");
   private readonly torqueBtn = el("button", "btn");
   private readonly speed = el("select");
   private readonly pad = el("div", "drive-pad");
@@ -49,7 +50,8 @@ export class TracksPanel {
     private readonly send: Send,
   ) {
     root.replaceChildren();
-    root.appendChild(el("p", "note note-warn", "履帶底盤已經印好、裝到鴨子上（使用者 2026-12-19 自述）。驅動舵機沿用右踝 14、左踝 24，要先改成 41（右）、40（左）、改輪模式、核對方向（台架 T1～T3，還在進行），這頁才控制得到。沒有實機測試：速度單位、方向、左右安裝正負號都是假設值，第一次上電要把車架空。"));
+    root.appendChild(el("p", "note note-warn", "履帶底盤已經印好、裝到鴨子上（使用者 2026-12-19 自述）。驅動舵機 2026-12-19 改成 40（左）、41（右）、輪模式，架空 T3 用台架工具量過速度單位與方向；這一頁的開車流程還沒有在實機上跑過，第一次用要把車架空。"));
+    root.appendChild(this.calib);
     root.appendChild(
       el(
         "p",
@@ -147,12 +149,13 @@ export class TracksPanel {
     const t = s.tracks;
     if (!t) return;
     this.state = t;
+    this.renderCalibration(t);
     const ready = s.connected && t.available;
     this.status.replaceChildren(
       el(
         "p",
         "note " + (ready ? "muted" : "note-warn"),
-        !s.connected ? "還沒連線匯流排：按上方「進入調校模式」。" : t.available ? "驅動舵機 40／41 已連上（輪模式）。" : `履帶不能用：${t.reason ?? "未知原因"}`,
+        !s.connected ? "還沒連線匯流排：按上方「進入調校模式」。" : t.available ? `驅動舵機 ${t.wheels.map((w) => w.id).join("／")} 已連上（輪模式）。` : `履帶不能用：${t.reason ?? "未知原因"}`,
       ),
     );
     const torque = this.allTorque();
@@ -204,5 +207,20 @@ export class TracksPanel {
     }
     table.appendChild(body);
     this.table.replaceChildren(table, el("p", "muted small", t.unverified));
+  }
+
+  // 目前用的左右 ID、安裝正負號與來源（伺服器讀 ~/duck/tracks_calibration.json）。沒有校正就明講，不顯示假的正負號。
+  private renderCalibration(t: TracksState): void {
+    const c = t.calibration;
+    const sign = (v: number | null) => (v === null ? "—" : v > 0 ? "+1" : "−1");
+    if (!c) {
+      this.calib.replaceChildren(el("p", "note note-warn", "伺服器沒有回報方向校正（舊版伺服器）：左右正負號未知，不要開車。"));
+      return;
+    }
+    this.calib.replaceChildren(
+      c.calibrated
+        ? el("p", "small", `方向校正：左 ID ${c.left_id}（${sign(c.left_sign)}）、右 ID ${c.right_id}（${sign(c.right_sign)}）。來源：${c.source ?? "—"}（${c.path}）`)
+        : el("p", "note note-warn", `${c.reason ?? "方向未校正"}。校正前履帶不出力、不開車。`),
+    );
   }
 }

@@ -14,3 +14,11 @@ def _fresh_shared_sim():
     sim.reset_shared()
     yield
     sim.reset_shared()
+
+
+@pytest.fixture(autouse=True)
+def _no_machine_calibration(tmp_path, monkeypatch):
+    """測試不讀這台機器的 ~/duck/tracks_calibration.json：預設指到一個不存在的檔（＝未校正）。"""
+    from duck_tracks import calibration
+
+    monkeypatch.setattr(calibration, "DEFAULT_PATH", tmp_path / "no_tracks_calibration.json")

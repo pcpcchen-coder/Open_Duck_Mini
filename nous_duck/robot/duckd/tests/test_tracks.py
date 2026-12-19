@@ -13,13 +13,17 @@ from duckd.limits import Limits
 from duckd.localctl import handle
 from duckd.tracks import DRIVE_IDS, TrackDrive
 
+from duck_tracks.calibration import CalibrationStatus, TrackCalibration, calibrated
+
 from duck_tracks.wheel import decode_signed
 from servo_console.body_profile import LEGLESS_REMOVED_IDS, LEGLESS_TORQUE_LOCKED_IDS, load_body_profile
 
 DT = 0.05
+#: fixture：數值是 2026-12-19 實機 T3 的校正結果（左 40 −1、右 41 +1），這裡只是測試資料
+T3_CAL = calibrated(TrackCalibration(40, 41, -1, 1, "fixture（數值同 2026-12-19 實機 T3）"))
 
 
-def rig(tmp_path, *, wheel=True, extra_ids=()):
+def rig(tmp_path, *, wheel=True, extra_ids=(), calibration=T3_CAL):
     ids = sorted(HEAD_IDS | LEGLESS_TORQUE_LOCKED_IDS | DRIVE_IDS | set(extra_ids))
     bus = SpyBus(ids)
     bus._wheel_init()
@@ -31,7 +35,7 @@ def rig(tmp_path, *, wheel=True, extra_ids=()):
                     torque_locked_ids=LEGLESS_TORQUE_LOCKED_IDS, drive_ids=DRIVE_IDS, absent_ids=LEGLESS_REMOVED_IDS)
     if not extra_ids:
         body.engage()
-    t = TrackDrive(body.drive_io)
+    t = TrackDrive(body.drive_io, calibration=calibration)
     return t, bus, body
 
 
@@ -94,8 +98,8 @@ def test_forward_ramps_up_then_command_expiry_ramps_down_and_relaxes(tmp_path):
     now = run(t, now, 0.5)
     assert abs(steps_written(bus, 40)[-1]) > first  # 加速斜坡（0.5 m/s²），不是一下跳到目標
     assert t.last["tracks_mps"][0] == pytest.approx(0.1, abs=1e-6)
-    # 左右鏡像安裝：預設右邊反向（猜的，待台架核對）
-    assert steps_written(bus, 40)[-1] > 0 > steps_written(bus, 41)[-1]
+    # 校正值（T3）：左 −1、右 +1 → 前進時左邊寫負速度、右邊寫正速度
+    assert steps_written(bus, 40)[-1] < 0 < steps_written(bus, 41)[-1]
     now = run(t, now, 1.0)  # 指令 1 s 到期 → 照減速斜坡停，扭力保持
     assert t.state == "ready" and t.last["tracks_mps"] == [0.0, 0.0] and steps_written(bus, 40)[-1] == 0
     now = run(t, now, 10.5)  # 停著 10 s 沒指令 → 關扭力
@@ -259,3 +263,32 @@ def test_removed_legs_only_pingable():
         b.read_status([13])
     with pytest.raises(LegAccessBlocked):
         b.set_torque([13], False)
+
+
+# 校正檔 ---------------------------------------------------------------------
+
+
+def test_uncalibrated_refuses_start_and_says_why(tmp_path):
+    t, bus, _ = rig(tmp_path, calibration=CalibrationStatus(str(tmp_path / "none.json")))
+    r = t.start(0.0)
+    assert not r["ok"] and "方向未校正" in r["error"]
+    assert not any(bus.torque[i] for i in DRIVE_IDS) and not bus.speed_writes  # 沒有開扭力、沒有寫速度
+    snap = t.snapshot()["calibration"]
+    assert snap["calibrated"] is False and "方向未校正" in snap["reason"]
+
+
+def test_bad_calibration_file_refuses_start(tmp_path):
+    from duck_tracks.calibration import load_calibration
+
+    f = tmp_path / "cal.json"
+    f.write_text('{"left_id": 40, "right_id": 41, "left_sign": 2, "right_sign": 1, "source": "x"}')
+    t, _, _ = rig(tmp_path, calibration=load_calibration(f))
+    r = t.start(0.0)
+    assert not r["ok"] and "left_sign" in r["error"]
+
+
+def test_calibration_snapshot_reports_values_and_source(tmp_path):
+    t, _, _ = rig(tmp_path)
+    snap = t.snapshot()["calibration"]
+    assert (snap["left_id"], snap["right_id"], snap["left_sign"], snap["right_sign"]) == (40, 41, -1, 1)
+    assert "T3" in snap["source"]

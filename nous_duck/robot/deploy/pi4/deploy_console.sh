@@ -25,7 +25,9 @@
 # 控制台啟動時讀 ~/duck/body_profile.json（和 duckd 同一個檔案，servo_console/body_profile.py）：
 # {"body": "legless"} 就用 duck_console_tracks.html（3D 有履帶底盤，設計 v0／示意）＋「履帶」分頁；沒有檔案就是雙足。
 # 換機體設定：改那個檔案，再 sudo systemctl restart duckd duck-console，不用重新部署。
-# 履帶底盤沒有實機；第一次用之前驅動舵機 40／41 要先用 duck_tracks 設成輪模式（控制台不寫 EEPROM）。
+# 驅動舵機要先用 duck_tracks 設成輪模式（控制台不寫 EEPROM）。左右 ID 與安裝正負號讀 ~/duck/tracks_calibration.json
+# （duckd、台架 CLI 同一份）；這支腳本**不寫**那個檔，沒有它履帶分頁就是「方向未校正」、不開車。
+# 寫法見 nous_duck/robot/tracks/README.md「這台車的校正檔」。
 set -euo pipefail
 
 UNINSTALL=0
@@ -112,6 +114,16 @@ ssh "$HOST" "systemctl is-active --quiet $UNIT" || { ssh "$HOST" "journalctl -u 
 
 case "$HOST" in *.*) WEB_HOST="$HOST" ;; *) WEB_HOST="$HOST.local" ;; esac
 echo
+# 履帶校正檔：只檢查、不寫也不覆蓋（這台車的實機校正值，由人在 Pi 上放；見 nous_duck/robot/tracks/README.md）
+if ssh "$HOST" 'grep -qs "\"legless\"" ~/duck/body_profile.json'; then
+  if ssh "$HOST" 'test -f ~/duck/tracks_calibration.json'; then
+    echo "履帶校正檔：~/duck/tracks_calibration.json 已存在（沒有動它）"
+  else
+    echo "⚠ 方向未校正，履帶不能用：Pi 上沒有 ~/duck/tracks_calibration.json（這支腳本不會自己寫）。"
+    echo "  範例（數值要是這台車實測的；寫法見 nous_duck/robot/tracks/README.md「這台車的校正檔」）："
+    echo "  cd ~/duck/tracks-bench && ~/duck/duckd-venv/bin/python -m duck_tracks calibration --write --left 40 --right 41 --left-sign … --right-sign … --source \"日期、怎麼量的\""
+  fi
+fi
 if [ -n "$AUTH_ARG" ]; then
   TOKEN="$(ssh "$HOST" 'cat ~/.config/nous-duck/console_token')"
   echo "部署完成。用瀏覽器開（網址含 token，不要貼到公開的地方）："

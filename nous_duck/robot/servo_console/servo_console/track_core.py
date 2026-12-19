@@ -1,4 +1,4 @@
-"""拆腿版履帶驅動（ID 40 左、41 右，輪模式）的**共用核心**：duckd（`duckd/tracks.py`）和控制台（`tracks.py`）都用這一份。
+"""拆腿版履帶驅動（預設 ID 40 左、41 右，輪模式）的**共用核心**：duckd（`duckd/tracks.py`）和控制台（`tracks.py`）都用這一份。
 
 兩邊只差在「誰持有匯流排、怎麼下指令」：
 - duckd 平常持有匯流排，本機 `duckd-ctl drive-*` 下一筆最多 3 s 的速度；
@@ -12,6 +12,8 @@
 - `duck_tracks.safety.SafetyMonitor`：溫度、電壓、狀態位元、堵轉電流、連續讀取失敗就停車並鎖住。
 - 門檻一律用 duck_tracks 的預設值（`DriveConfig()`、`safety.Limits()`）；台架修訂 duck_tracks 後兩邊一起變。
   唯一允許的覆寫是把速度上限**往下**夾（控制台讓使用者選檔位）。
+- 左右 ID 與安裝正負號來自這台車的校正檔（`duck_tracks.calibration`，`~/duck/tracks_calibration.json`），
+  台架 CLI 讀同一份。**沒有校正檔或讀不懂：方向未校正，不出力**（`probe` 回報原因、`torque_on` 拒絕）。
 
 規則：
 - 不改模式、不寫 EEPROM：不是輪模式就不出力（用 `python -m duck_tracks setup`）。
@@ -19,8 +21,8 @@
 - 關扭力：寫速度 0 → 關扭力 → 讀回；讀不到或還開著就照實回報（請直接切舵機電源），不假裝成功。
 - 拆腿版：匯流排上還找得到腿部 ID（12～14、22～24）就拒絕出力：設定是 legless 但腿裝回去了（ADR-0026 §2.5）。
 
-**沒有實機**：速度單位、方向位元、左右安裝正負號都是 duck_tracks 的假設；pypot 的輪模式方法沒有在實機上跑過。
-驗證層級：單元測試＋模擬匯流排。
+速度單位（steps/s，比值 1.00–1.01）與這台車的左右正負號是 2026-12-19 實機 T3 用**台架 CLI** 量的；
+這個核心（pypot 的輪模式方法）沒有在實機上跑過。驗證層級：單元測試＋模擬匯流排。
 """
 from __future__ import annotations
 
@@ -29,7 +31,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .body_profile import LEGLESS_REMOVED_IDS, legs_present, legs_present_message  # noqa: F401
-from .tracks_ids import LEFT_ID, RIGHT_ID
 
 
 def ensure_duck_tracks() -> None:
@@ -44,6 +45,8 @@ def ensure_duck_tracks() -> None:
 
 ensure_duck_tracks()
 from duck_tracks import wheel as W  # noqa: E402
+from duck_tracks.calibration import CalibrationStatus  # noqa: E402
+from duck_tracks.calibration import load_calibration as load_tracks_calibration  # noqa: E402,F401
 from duck_tracks.drive import DifferentialDrive, DriveConfig  # noqa: E402
 from duck_tracks.safety import Limits, SafetyMonitor  # noqa: E402
 
@@ -68,10 +71,11 @@ class CycleResult:
 class TrackCore:
     """一組履帶的狀態：斜坡、安全監看、最新讀值。不拿鎖、不持有匯流排：每個方法都由呼叫端傳入 `bus`。"""
 
-    def __init__(self, left_id: int = LEFT_ID, right_id: int = RIGHT_ID, *, max_mps: float | None = None,
+    def __init__(self, calibration: CalibrationStatus, *, max_mps: float | None = None,
                  limits: Limits | None = None, removed_ids=LEGLESS_REMOVED_IDS):
-        self.left_id, self.right_id = left_id, right_id
-        self.ids = [left_id, right_id]
+        self.calibration = calibration
+        self.left_id, self.right_id = calibration.left_id, calibration.right_id
+        self.ids = [self.left_id, self.right_id]
         self.limits = limits or Limits()
         self.removed_ids = frozenset(removed_ids)
         self.max_mps = max_mps
@@ -84,7 +88,8 @@ class TrackCore:
 
     # ------------------------------------------------------------ 設定
     def config(self) -> DriveConfig:
-        cfg = DriveConfig()
+        ls, rs = self.calibration.signs  # 未校正時是預設值，但未校正不會出力
+        cfg = DriveConfig(left_sign=ls, right_sign=rs)
         if self.max_mps is not None:  # 只會往下夾，不會放寬 duck_tracks 的上限
             cfg.max_steps = min(cfg.max_steps, self.max_mps * cfg.steps_per_meter)
         return cfg
@@ -120,10 +125,12 @@ class TrackCore:
         bad = [f"ID {i}（模式 {self.modes[i]}）" for i in self.ids if self.modes[i] != W.MODE_WHEEL]
         if bad:
             return f"{'、'.join(bad)} 不是輪模式：不自己改模式，請用 python -m duck_tracks setup 設定"
-        return None
+        return self.calibration.reason  # 方向未校正：讀得到但不出力
 
     def torque_on(self, bus) -> None:
         """出力：查電壓溫度 → 寫速度 0 → 開扭力 → 讀回。失敗就關扭力並丟 TrackCoreError。"""
+        if self.calibration.reason:
+            raise TrackCoreError(self.calibration.reason)
         try:
             st = bus.read_status(self.ids)
             low = [f"ID {i} {v:.1f} V" for i, v in zip(self.ids, st["voltage"]) if v < self.limits.volt_stop_v]

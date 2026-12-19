@@ -36,8 +36,9 @@ MAX_DT_S = 0.1  # 迴圈卡住時，一步最多只算 0.1 s 的變化（寧可�
 class DriveConfig:
     sprocket_radius_m: float = SPROCKET_RADIUS_M
     track_width_m: float = TRACK_WIDTH_M
-    # 安裝方向：+1 表示「履帶往前」＝正速度暫存器值。左右鏡像安裝，預設猜右邊要反向；
-    # **沒在實機核對**，用 `calibrate` 看履帶實際轉向後再改。
+    # 安裝方向：+1 表示「履帶往前」＝正速度暫存器值。預設是鏡像安裝的猜測（右邊反向）；
+    # 這台車 2026-12-19 實機 T3 兩邊都相反（左 −1、右 +1）。實際值寫在校正檔（calibration.py），
+    # 不改這裡的預設：控制台、duckd 沒有校正檔就不開車，台架 CLI 會警告。
     left_sign: int = +1
     right_sign: int = -1
     max_steps: float = DEFAULT_MAX_STEPS

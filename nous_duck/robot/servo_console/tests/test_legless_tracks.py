@@ -27,8 +27,12 @@ from servo_console.joints import load_joints  # noqa: E402
 from servo_console.server import ConsoleApp  # noqa: E402
 from servo_console.system import Sensors, SoundPlayer  # noqa: E402
 from servo_console.tracks import DECEL_MPS2, DEADMAN_S, TrackDrive  # noqa: E402
-from servo_console.tracks_ids import DRIVE_IDS  # noqa: E402
 from test_controller import config_file, joints_file  # noqa: E402,F401
+
+from duck_tracks.calibration import CalibrationStatus, TrackCalibration, calibrated  # noqa: E402
+
+#: fixture：數值是 2026-12-19 實機 T3 的校正結果（左 40 −1、右 41 +1），這裡只是測試資料
+T3_CAL = calibrated(TrackCalibration(40, 41, -1, 1, "fixture（數值同 2026-12-19 實機 T3）"))
 
 REMOVED = set(LEGLESS_REMOVED_IDS)
 
@@ -44,18 +48,18 @@ class Clock:
         self.t += dt
 
 
-def make_app(joints_file, config_file, tmp_path, profile="legless", wheel_mode=1):  # noqa: F811
+def make_app(joints_file, config_file, tmp_path, profile="legless", wheel_mode=1, calibration=T3_CAL):  # noqa: F811
     prof = make_profile(profile, "測試")
     joints = filter_joints(load_joints(joints_file), prof)
     clock = Clock()
-    wheels = list(DRIVE_IDS) if prof.legless else []
+    wheels = [calibration.left_id, calibration.right_id] if prof.legless else []
     bus = MockBus([j.servo_id for j in joints] + wheels, start_deg={j.servo_id: 0.0 for j in joints})
     bus._wheel_init()
     bus.mode.update({i: wheel_mode for i in wheels})
     bus.drive_dt = 0.05
     c = Controller(joints, lambda: bus, config_file, tmp_path / "poses.json", clock=clock, mock=True,
                    torque_locked=prof.torque_locked, builtin_poses={} if prof.legless else None)
-    tracks = TrackDrive(c, clock=clock, sleep=clock.sleep) if prof.legless else None
+    tracks = TrackDrive(c, calibration, clock=clock, sleep=clock.sleep) if prof.legless else None
     app = ConsoleApp(c, Sensors(mock=True), SoundPlayer(None, mock=True), None, b"<!doctype html>", profile=prof, tracks=tracks)
     return app, c, bus, clock
 
@@ -155,8 +159,8 @@ def test_drive_forward_ramps_and_respects_speed_limit(joints_file, config_file, 
     # 模擬舵機真的在轉，回讀換算回來是往前（同一套假設，不能證明方向是對的）
     snap = app.state()["tracks"]
     assert all(w["speed_mps"] > 0.04 for w in snap["wheels"])
-    # 右邊是鏡像安裝：暫存器方向相反（A 線 MockBus 的速度暫存器）
-    assert signed(bus.speed_reg[40]) > 0 > signed(bus.speed_reg[41])
+    # 校正值（T3）左 −1、右 +1：前進時左邊寫負速度、右邊寫正速度（MockBus 的速度暫存器）
+    assert signed(bus.speed_reg[40]) < 0 < signed(bus.speed_reg[41])
 
 
 def test_spin_in_place(joints_file, config_file, tmp_path):  # noqa: F811
@@ -315,3 +319,35 @@ def test_legless_with_legs_still_on_bus_refuses_tracks(joints_file, config_file,
     assert app.tracks.reason and "設定與實機不符" in app.tracks.reason and "[14, 24]" in app.tracks.reason
     with pytest.raises(CommandError, match="設定與實機不符"):
         app._drive("drive_torque", {"on": True})
+
+
+# 校正檔 ---------------------------------------------------------------------
+
+
+def test_uncalibrated_tracks_unavailable_and_say_why(joints_file, config_file, tmp_path):  # noqa: F811
+    app, c, bus, clock = make_app(joints_file, config_file, tmp_path,
+                                  calibration=CalibrationStatus(str(tmp_path / "none.json")))
+    app.command("connect", {})
+    snap = app.state()["tracks"]
+    assert snap["available"] is False and "方向未校正" in snap["reason"]
+    assert snap["calibration"]["calibrated"] is False
+    with pytest.raises(CommandError, match="方向未校正"):
+        app.command("drive_torque", {"on": True})
+    with pytest.raises(CommandError, match="方向未校正"):
+        app.command("drive", {"vx": 0.06})
+    assert not bus.torque[40] and not bus.torque[41]
+
+
+def test_swapped_ids_from_calibration(joints_file, config_file, tmp_path):  # noqa: F811
+    """左右裝反時改校正檔的 ID（left=41、right=40），不改正負號。"""
+    cal = calibrated(TrackCalibration(41, 40, 1, -1, "fixture：左右對調"))
+    app, c, bus, clock = make_app(joints_file, config_file, tmp_path, calibration=cal)
+    app.command("connect", {})
+    app.command("drive_torque", {"on": True})
+    for _ in range(40):
+        app.command("drive", {"vx": 0.06})
+        run(app, clock, 0.02)
+    snap = app.state()["tracks"]
+    assert [(w["id"], w["side"]) for w in snap["wheels"]] == [(41, "left"), (40, "right")]
+    assert signed(bus.speed_reg[41]) > 0 > signed(bus.speed_reg[40])
+    assert snap["calibration"]["left_id"] == 41 and snap["calibration"]["source"] == "fixture：左右對調"
