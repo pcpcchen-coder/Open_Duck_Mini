@@ -62,7 +62,7 @@ nav = make_navigator(load_map(path), "tracks_legless", mock=True)
 | 設定檔 | 內容 | 狀態 |
 |---|---|---|
 | `biped` | 雙足。**和不給設定檔完全一樣**（`NavConfig()`＋`gait_response.sim.json`），測試會檢查 | 雙足線暫停（2026-12-11），數值不動 |
-| `tracks_legless` | 拆腿版履帶（ADR-0026）：前進 0.1195、後退 −0.06、原地轉 0.784／0.392 rad/s；規劃半徑 0.23 m、停止區半寬 0.18 m；回充校正量 0、對位容許量 6 mm、倒退時 0.25 m 內只維持航向。由 `sim/tracks_sim/profile.py` 從 parts.json 與 `duck_tracks` **產生**，不要手改 | **模擬值**；`yaw_eff` 沒量、duckd 還沒送陀螺儀，所以里程的轉角不可靠（寫在檔案的 `assumptions`） |
+| `tracks_legless` | 拆腿版履帶（ADR-0026）：前進 0.100、後退 −0.06、原地轉 0.572／0.286 rad/s（2026-12-19 起以 0.11 m/s 為頂，見 ADR-0027 §2.4）；`require_gyro`；規劃半徑 0.23 m、停止區半寬 0.18 m；回充校正量 0、對位容許量 6 mm、倒退時 0.25 m 內只維持航向。由 `sim/tracks_sim/profile.py` 從 parts.json 與 `duck_tracks` **產生**，不要手改 | **模擬值**；有效比例 0.61 是實機 2026-12-19 量的（木地板、0.5 rad/s、三次），只用來算上限與讓路；duckd 給導航的 gyro_z 還沒進 duck-link（寫在檔案的 `assumptions`） |
 
 不給設定檔時行為和以前一樣（雙足）。之後由 duckd 回報的機體類型選設定檔；duck-link 現在沒有這個欄位，現在由呼叫端指定。
 模擬結果：[`docs/validation/tracks-chassis-profile-sim-2026-12-12.md`](../../docs/validation/tracks-chassis-profile-sim-2026-12-12.md)（車寬 309.4 mm）；縮窄到 269.4 mm 後重跑：[`tracks-narrow-dock-sim-2026-12-13.md`](../../docs/validation/tracks-narrow-dock-sim-2026-12-13.md)。
@@ -124,7 +124,7 @@ A 線要把走路指令來源做成可換的（操作頁「按住才走」、duc
 | [`duck_nav/data/dock_trim.sim.json`](duck_nav/data/dock_trim.sim.json) | **模擬量測**的回充橫向校正量 |
 | [`duck_nav/chassis.py`](duck_nav/chassis.py) | 底盤設定檔的載入（`load_chassis`、`make_navigator`） |
 | [`duck_nav/data/chassis/`](duck_nav/data/chassis/) | 底盤設定檔：`biped.json`（現況）、`tracks_legless.json`（**模擬值，產生的**） |
-| [`duck_nav/data/gait_response.tracks_legless.sim.json`](duck_nav/data/gait_response.tracks_legless.sim.json) | 履帶的「指令 → 機身速度」表（**運動學＋假設的 yaw_eff = 1.0**，產生的；2026-12-19 實機量到原地轉約 0.61，木地板、0.5 rad/s、三次，還沒重產；反應表照 ADR-0027 維持 1.0，打滑由鴨子本機的轉速內迴路補） |
+| [`duck_nav/data/gait_response.tracks_legless.sim.json`](duck_nav/data/gait_response.tracks_legless.sim.json) | 履帶的「指令 → 機身速度」表（產生的；2026-12-19 起是**運動學＋本機轉速內迴路**：實際轉速＝指令、夾在 0.6221 rad/s，vx 照「轉速優先、vx 讓路」；yaw_eff 維持 1.0，打滑由鴨子本機補，見 ADR-0027 §2.4） |
 | [`duck_nav/mock_sensors.py`](duck_nav/mock_sensors.py) | **mock**：幾何合成的標籤觀測與障礙點、幾何判定的充電訊號 |
 | [`duck_nav/testing.py`](duck_nav/testing.py) | **mock**：運動學假鴨與共用的閉迴路（測試用，不是物理模擬） |
 | [`maps/synthetic_home.duckmap.json`](maps/synthetic_home.duckmap.json) | **合成的家**（fixture）。由 `maps/make_synthetic_home.py` 產生，不是任何真實住家 |
@@ -163,7 +163,7 @@ python maps/make_synthetic_home.py --check     # 合成的家跟產生器一致
 
 ### 履帶實機測試前要注意（2026-12-12）
 
-- **2026-12-19 實機打滑**：2026-12-19 實機量到原地轉有效約 61 %（木地板、0.5 rad/s、拆腿履帶版，三次：開迴路一次，指令 12.6 s、鏈輪估 356°、陀螺儀原始讀值 225°，套陀螺儀比例係數 0.972 後 225 × 0.972 ÷ 356 ≈ 0.614；閉迴路左轉停在 719.8°、鏈輪推算 1177.7° → 0.611；右轉 −719.6°、−1180.5° → 0.610。A 線回報、J 線核算、整合線轉述，C 線沒有另外查證；三次都是沒進 repo 的實驗腳本、沒有內迴路）。**更正**：先前寫的「約 63 %」是 225 ÷ 356，沒有套陀螺儀比例係數 0.972；原始讀值 356°／225° 不變。使用者決定移動一律用 BNO055 當航向回饋、IMU 讀不到要停車，所以「沒陀螺儀」（`gyro_z = None`）是不允許的情況，那幾格只留作對照。導航本來就是「有 `gyro_z` 時轉角用陀螺儀、距離用里程」；IMU 讀不到要停車、設定檔依實測重產，要等 J 線的航向控制 ADR 定好分工再改，現在還沒改。直線打滑沒量（模擬用的是假設的 2 %）、弧線的效率算不出來（陀螺儀的實際角度沒有回報）、舵機負載與電壓下降在模擬裡沒有模型。最高速要不要降低，使用者還沒決定。
+- **2026-12-19 實機打滑**：2026-12-19 實機量到原地轉有效約 61 %（木地板、0.5 rad/s、拆腿履帶版，三次：開迴路一次，指令 12.6 s、鏈輪估 356°、陀螺儀原始讀值 225°，套陀螺儀比例係數 0.972 後 225 × 0.972 ÷ 356 ≈ 0.614；閉迴路左轉停在 719.8°、鏈輪推算 1177.7° → 0.611；右轉 −719.6°、−1180.5° → 0.610。A 線回報、J 線核算、整合線轉述，C 線沒有另外查證；三次都是沒進 repo 的實驗腳本、沒有內迴路）。**更正**：先前寫的「約 63 %」是 225 ÷ 356，沒有套陀螺儀比例係數 0.972；原始讀值 356°／225° 不變。使用者決定移動一律用 BNO055 當航向回饋、IMU 讀不到要停車，所以「沒陀螺儀」（`gyro_z = None`）是不允許的情況，那幾格只留作對照。導航本來就是「有 `gyro_z` 時轉角用陀螺儀、距離用里程」。2026-12-19 依 ADR-0027 §2.4 改了：履帶設定檔打開 `require_gyro`（讀不到 0.3 s 送 0、3 s 任務失敗 `lost`／`cause: imu_unavailable`，本機 0.3 s 停車之外的第二層），反應表與指令改成本機轉速內迴路模型（[記錄](../../docs/validation/tracks-rate-loop-profile-2026-12-19.md)，單元測試＋單趟模擬，回座統計沒重跑）。直線打滑沒量（模擬用的是假設的 2 %）、弧線的效率算不出來（陀螺儀的實際角度沒有回報）、舵機負載與電壓下降在模擬裡沒有模型。2026-12-19 使用者決定最高速維持 0.11 m/s（整合線轉述）。
 - **陀螺儀接進 duckd 之前**：落差只靠地圖禁區（落差感測器使用者決定先不加），而模擬裡沒有陀螺儀時定位誤差曾到 1.49 m（[tracks-chassis-profile-sim §4.1](../../docs/validation/tracks-chassis-profile-sim-2026-12-12.md)）。實機測試範圍要**遠離樓梯和落差，或用實體擋板**；導航建議只做短距離回充。
 - **第一次回充測試裝著充電座扶手**（使用者 2026-12-13 決定，取代 12-12 的「先拆扶手」）。依據只有模擬：車寬縮窄成 269.4 mm 後，有扶手回座 160／160、沒有一趟碰扶手（[tracks-narrow-dock-sim-2026-12-13](../../docs/validation/tracks-narrow-dock-sim-2026-12-13.md)）；扶手最近 5.0 mm、V 形座餘裕約 5.5 mm 都是模擬值，**還沒有實機驗證**。履帶碰扶手時會不會卡住、車尾壓上 V 形座會不會被導正，模擬都沒有涵蓋。實機第一次要有人在旁邊看著，碰到扶手就按開關停、不要讓它自己重試；做法見[給使用者的選擇 §3「第一次回充（裝著扶手）」](../../hardware/tracks/options-2026-12-11.md)。導航用的地圖裡，充電座結構要是有扶手的版本（模擬對應 `tracks_sim` 的 `dock_arms=True`，預設）。
 - 規劃中、還沒做：卡住偵測、被抱起偵測、回充「判斷接上」改成「頂住了＋充電電流」兩段，都排在陀螺儀之後（[路線圖](../../docs/roadmap.md)）。

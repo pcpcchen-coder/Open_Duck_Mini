@@ -36,13 +36,20 @@ def test_tracks_profile_loads_and_is_marked_simulated_with_assumptions():
     # 原地轉的指令不超過運動學上限：反應表在這個指令下沒有被夾限（實際轉速＝指令）
     assert g.response(0.0, g.TURN_CMD)[2] == pytest.approx(g.TURN_CMD, rel=1e-3)
     assert 0 < g.TURN_CMD_FINE < g.TURN_CMD
-    assert g.BACK_CMD < 0 < g.FWD_CMD <= 0.12
+    assert g.BACK_CMD < 0 < g.FWD_CMD <= 0.11
     cfg = prof.nav_config()
     assert cfg.planner.robot_radius_m > NavConfig().planner.robot_radius_m
     assert cfg.dock_lateral_trim_m == 0.0 and cfg.dock_align_tol_m < NavConfig().dock_align_tol_m
     # 還沒量的東西要寫在 assumptions，不能裝成已知
     a = prof.assumptions
-    assert a["yaw_eff_measured"] is False and a["gyro_z_from_duckd"] is False and a["odom_yaw_reliable"] is False
+    assert a["gyro_z_from_duckd"] is False and a["odom_yaw_reliable"] is False
+    # 2026-12-19：反應表維持 yaw_eff 1.0（本機內迴路補打滑）；0.61 只用來算上限，寫明來源
+    assert a["yaw_eff"] == 1.0 and a["rate_loop_eff"] == 0.61 and "2026-12-19" in a["rate_loop_eff_note"]
+    # 導航下的指令以 0.11 為頂；反應表夾在本機做得到的上限（約 0.62）
+    assert g.FWD_CMD <= a["nav_v_cap"] == 0.11
+    assert g.TURN_CMD <= 0.61 * 2 * 0.11 / 0.2344 + 1e-9
+    assert g.response(0.0, 1.0)[2] == pytest.approx(a["yaw_cap_body"], abs=1e-4) and 0.6 < a["yaw_cap_body"] < 0.63
+    assert cfg.require_gyro and not NavConfig().require_gyro
 
 
 def test_nav_config_overrides_win_over_profile():

@@ -89,6 +89,13 @@ class NavConfig:
     dock_max_attempts: int = 3
     dock_max_align_retries: int = 4
     undock_m: float = 0.55
+    #: 讀不到陀螺儀（`frame.gyro_z` 是 None）時停車，是鴨子本機 0.3 s 停車之外的第二層（ADR-0027 §2.4）。
+    #: 雙足預設關（維持原本「退回反應表推偏航」）；履帶設定檔打開（2026-12-19 使用者決定移動一律參考 BNO055）。
+    require_gyro: bool = False
+    #: 連續讀不到超過這麼久就送 0（任務還在、階段不變）；超過 `gyro_fail_s` 任務失敗。
+    #: 失敗原因暫用既有的 `lost`，`data.cause = "imu_unavailable"`；要不要成為獨立原因要改 schema 升版，列為後續。
+    gyro_stop_s: float = 0.3
+    gyro_fail_s: float = 3.0
     localizer: LocalizerConfig = field(default_factory=LocalizerConfig)
     planner: PlannerConfig = field(default_factory=PlannerConfig)
 
@@ -149,6 +156,7 @@ class Navigator:
         self._turning = False
         self._scan: dict | None = None
         self._moving_since: float | None = None
+        self._gyro_missing_since: float | None = None
         self._stopzone_since: float | None = None
         self._phase_t0 = 0.0
         self._events: list[dict] = []
@@ -328,6 +336,10 @@ class Navigator:
                 self._scan = None
                 self._set_phase("planning")
         gyro = frame.gyro_z is not None
+        if gyro:
+            self._gyro_missing_since = None
+        elif self._gyro_missing_since is None:
+            self._gyro_missing_since = self.t
         wz = frame.gyro_z if gyro else self._v_est[2]
         self.loc.predict(frame.dt, self._v_est[0], self._v_est[1], wz, gyro)
         self.loc.update(frame.tags)
@@ -350,6 +362,15 @@ class Navigator:
         if self.t - m.started_t > cfg.mission_timeout_s:
             self._fail("timeout")
             return self._finish(out)
+        if cfg.require_gyro and self._gyro_missing_since is not None:
+            missing = self.t - self._gyro_missing_since
+            if missing >= cfg.gyro_fail_s:
+                self._fail("lost", {"cause": "imu_unavailable", "gyro_missing_s": round(missing, 2)})
+                return self._finish(out)
+            if missing >= cfg.gyro_stop_s:
+                self._moving_since = None
+                self._last_cmd = (0.0, 0.0, 0.0)
+                return self._finish(out)  # 送 0；任務與階段不變，陀螺儀回來就照原本的階段繼續
         pose = self.loc.pose
         if pose is not None and self.loc.initialized:
             guard = cfg.zone_guard_m + cfg.zone_guard_sigma_gain * min(self.loc.pos_sigma, 0.3)

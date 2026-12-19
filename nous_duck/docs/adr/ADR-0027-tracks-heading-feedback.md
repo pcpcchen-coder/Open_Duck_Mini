@@ -196,7 +196,7 @@ C 線讀 v2 7b76bac 後的結論（文字評估，沒跑模擬；整合線轉述
   - **飽和時不累積積分**：兩種情況下，往同一邊推的誤差都不積分，指令一降下來就不會過衝。
     - 運動學轉速已經頂到上限。
     - 上一拍實際送出的速度被夾住，或還在加速斜坡上（`rig.drive_limited`，從 `DriveOutput` 的夾限旗標和「斜坡後≠目標」判斷）。
-  - 現在 `tracks_legless.json` 的原地轉指令 0.918 rad/s 會一直飽和。這個上限先固定在程式常數（台架工具啟動時印出來）；`track_core`、duckd 接上時再決定是寫進設定檔還是回報給 Nous。C 線之後依這個上限重產 turn／turn_fine。
+  - 現在 `tracks_legless.json` 的原地轉指令 0.918 rad/s 會一直飽和。這個上限先固定在程式常數（台架工具啟動時印出來）；`track_core`、duckd 接上時再決定是寫進設定檔還是回報給 Nous。C 線已依這個上限重產 turn／turn_fine（2026-12-19：導航以 0.11 為頂，0.572／0.286）。
   - 0.61 只在木地板、0.5 rad/s 量過（開迴路一次、閉迴路左右各一次），地面和轉速不同，做得到的上限也不同。0.61 是原地轉量的；**弧線沒量**，有效比例一般比原地轉高，所以用 0.61 算上限偏保守。
 - **D. applied_cmd 回報車身指令 (vx, 0, yaw_rate)**：不是鏈輪速度，也不是內迴路給運動學的轉速。導航的距離只來自里程，回報錯了反應表就對不上。
   - **vx**：斜坡與夾限之後、這一拍真的送出去的（包含 C 的讓路）。台架紀錄檔的 `body_vx_cmd`＝斜坡後兩邊履帶速度的平均；`vx_requested` 是讓路前收到的。
@@ -232,7 +232,7 @@ C 線讀 v2 7b76bac 後的結論（文字評估，沒跑模擬；整合線轉述
 | `servo_console/track_core.py` | J 線（duckd 用；控制台不再自己開車） | `set_heading` 接航向來源；每圈讀航向、看門狗、合理性檢查、內迴路、轉速優先 vx 讓路、零偏順便更新、轉到角度（心跳）、`applied`；**不自己開 I2C** | **做了**（J1，單元測試＋模擬匯流排＋假陀螺儀） |
 | 控制台「操控」頁 | J 線（J2） | 搖桿、轉到角度、頭頸、表情，全部經 duckd（§2.5）；維修模式只讀；Sensors 經 `imu-status` | **做了**（J2，單元測試＋假 duckd（mock）＋本機瀏覽器手動預覽）；沒上實機。頭頸、表情要等 A2b |
 | duckd | **A 線**（A2） | 常駐擁有 BNO055，`set_heading` 接進 `track_core`；`drive-turn`、`imu-status`、`drive-status` 新欄位（§2.5） | **做了**（A2，`duckd/imu.py`、`duckd/tracks.py`；單元測試＋模擬匯流排＋假陀螺儀、假 BNO055，**沒上實機**）。給導航的 gyro_z 等 schema 升版 |
-| 導航、模擬（`duck_nav`、`sim/tracks_sim`） | C 線 | 反應表維持 yaw_eff 1.0（B）；依做得到的最大轉速重產 turn／turn_fine（C）；`require_gyro` 第二層 | 不改；C 線等這份 ADR 定好介面再改 |
+| 導航、模擬（`duck_nav`、`sim/tracks_sim`） | C 線 | 反應表維持 yaw_eff 1.0（B）；依做得到的最大轉速重產 turn／turn_fine（C）；`require_gyro` 第二層 | **做了**（2026-12-19，單元測試＋單趟模擬；回座統計沒重跑）：反應表夾在 0.6221、vx 讓路；turn／turn_fine 0.572／0.286、fwd 0.100（導航以 0.11 為頂）；模擬車身加同一套內迴路；`require_gyro` 0.3 s 送 0、3 s 失敗（`lost`＋`cause: imu_unavailable`）。見 [記錄](../validation/tracks-rate-loop-profile-2026-12-19.md) |
 
 ### 2.5 控制台與單一開車路徑（2026-12-19 決定）
 
