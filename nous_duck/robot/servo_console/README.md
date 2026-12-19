@@ -133,7 +133,7 @@ cd nous_duck/robot/servo_console && python3 -m servo_console --mock --bind 127.0
 - 頁面改用 `--html-legless`（`dist/duck_console_tracks.html`，`npm run build:console:tracks`）。雙足時頁面、API、行為和原本一樣。
 - 狀態多 `body`、`tracks` 欄位，多 `drive`、`drive_stop`、`drive_torque`、`drive_speed` 四個動作（雙足回 404）。
 
-狀態：**設計 v0，沒有實機**。履帶底盤還沒印，驅動舵機 40／41 還沒接。驗證層級：單元測試（模擬匯流排）、本機無頭瀏覽器（模擬匯流排）。
+狀態：**設計 v0，沒有實機測試**。履帶底盤已經印好、裝到鴨子上（使用者 2026-12-19 自述，沒有照片核對）。驅動舵機沿用右踝 14、左踝 24，要用 `duck_tracks setid` 改成 41（右）、40（左），再 `setup` 改輪模式、`calibrate` 核對方向（[台架測試](../../hardware/tracks/bench-test.md) T1～T3）；寫這段時（12-19）還沒做完。11、21 鎖在履帶車上；Pi 和舵機還共用電源，只做架空。驗證層級：單元測試（模擬匯流排）、本機無頭瀏覽器（模擬匯流排）。
 
 | | 雙足（`biped`） | 拆腿版（`legless`） |
 |---|---|---|

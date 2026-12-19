@@ -177,7 +177,7 @@ def legless_summary(parts: list[Part]) -> dict:
     cart_g, cart_com = cart_mass_and_com(parts, "legless")
     left_axis = duck.hip_roll_axes[0][0]
     return {
-        "status": "設計 v0：拆掉髖 pitch 以下，骨盆架鎖在髖 roll 舵盤上；未列印、未實機",
+        "status": "設計 v0：拆掉髖 pitch 以下，骨盆架鎖在髖 roll 舵盤上；已印好裝上（使用者 2026-12-19 自述）、未實機測試",
         "lift_mm": P.LEGLESS_LIFT,
         "camera_raise_mm": P.LEGLESS_LIFT,
         "saddle_top_z_mm": round(saddle_top_z(legless=True), 1),

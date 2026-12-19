@@ -13,7 +13,7 @@
 輸出（不進版控）：`dist/build/legless_cart.json`（schema `nous-duck/console-legless-cart@1`）＋`legless_cart.bin`
 （網格格式同 `meshes.bin`）。只有舵機控制台的拆腿履帶版用；組裝檢視器本身不讀這兩個檔案。
 
-這是**設計 v0／示意**：車沒有印、沒有實機。前端要標示清楚。
+這是**設計 v0／示意**：照 CAD 畫的，不是量實物；實車已經印好裝上（使用者 2026-12-19 自述），沒有實機測試。前端要標示清楚。
 
     cd nous_duck/assembly_viewer/pipeline
     python -m viewer_pipeline.legless_cart            # 先跑過 python -m viewer_pipeline
