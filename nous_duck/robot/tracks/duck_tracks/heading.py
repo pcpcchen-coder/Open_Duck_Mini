@@ -1,0 +1,301 @@
+"""航向回饋（ADR-0027）：跟硬體無關的航向來源介面、陀螺儀積分、看門狗、轉到角度、直行保持航向。
+
+使用者 2026-12-19 決定（A 線轉述）：「只要移動，就要參考 055」。轉向、航向用 BNO055 當回饋；
+鏈輪里程只當輔助；IMU 讀不到要停車。
+
+這個模組**不碰 I2C、不 import BNO055 驅動**。航向來源只要符合 `HeadingSource`：
+`read(now)` 回傳 `HeadingReading`，讀不到回傳 None（不要丟例外）。實機的讀法另外接（ADR-0027 §2.1）。
+
+座標：yaw 逆時針（從上面看往左轉）為正，單位 rad，**不包**（轉兩圈就是 4π），從開始讀的那一刻算 0。
+
+控制器只算數字（輸出 vx、yaw_rate 指令），不寫舵機；`rig.py` 每個週期讀一次航向，交給控制器。
+預設參數照 A 線 2026-12-19 實驗腳本 imu_spin.py 的做法（剩 60° 起線性減速、最低 0.15 rad/s、
+剩 1° 停車、IMU 0.3 s 讀不到停車、總時間 30 s），都是**初始值**。
+
+驗證層級：單元測試＋模擬（`sim.SimChassis`）。實機閉迴路目前只有 A 線那支沒進 repo 的實驗腳本
+跑過一次 360°（2026-12-19，實機 24.2 s 轉到 359.7°，使用者目視剛好一圈）；這個模組本身沒上過實機。
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from typing import Callable, Protocol
+
+DEG = math.pi / 180.0
+
+# 初始值（A 線 imu_spin.py 的參數，2026-12-19）
+IMU_TIMEOUT_S = 0.3  # 超過這麼久沒有新的航向讀值就停車
+TURN_MAX_RATE = 0.5  # rad/s；A 線開迴路打滑測試也是 0.5 rad/s
+TURN_MIN_RATE = 0.15  # rad/s；快到時最慢的轉速（太慢履帶可能轉不動）
+TURN_SLOW_ZONE = 60 * DEG  # 剩這麼多開始線性減速
+TURN_TOLERANCE = 1 * DEG  # 剩這麼多就停
+TURN_TIMEOUT_S = 30.0
+# 直行保持航向（初始值，沒有實機調過）
+HOLD_KP = 2.0  # (rad/s) / rad：偏 1° 修 0.035 rad/s
+HOLD_MAX_CORRECTION = 0.3  # rad/s
+HOLD_MAX_ERROR = 30 * DEG  # 偏這麼多就停（撞到東西、卡住或讀值錯）
+# 陀螺儀「有沒有在動」的合理性檢查（初始值）：鏈輪說在轉、陀螺儀卻幾乎沒動或方向相反，停車。
+# 木地板原地轉的有效比例約 63 %（2026-12-19），所以門檻放在 20 %，給打滑留餘地。
+PLAUSIBLE_MIN_EXPECTED = 0.1  # rad/s：鏈輪估的轉速小於這個不檢查
+PLAUSIBLE_MIN_RATIO = 0.2
+PLAUSIBLE_WINDOW_S = 1.0
+
+
+@dataclass(frozen=True)
+class HeadingReading:
+    t: float  # 呼叫端時鐘的時間（s）
+    yaw: float  # 累積航向（rad，逆時針為正，不包）
+    rate: float | None = None  # 航向變化率（rad/s），來源有的話
+
+
+class HeadingSource(Protocol):
+    """航向來源。`read` 讀不到時回傳 None，不丟例外；`describe` 給人看（印在開始前的說明）。"""
+
+    def read(self, now: float) -> HeadingReading | None: ...
+
+    def describe(self) -> str: ...
+
+
+class GyroIntegrator:
+    """把「讀一次 z 軸角速度」的函式包成航向來源：扣掉零點偏差後用梯形積分。
+
+    `read_rate()` 回傳 rad/s（逆時針為正），讀不到回傳 None。`sign` 給裝反時用（−1）。
+    兩次讀值間隔超過 `max_gap_s` 時，那一段不積分（寧可少算也不要亂猜）；看門狗會因為讀不到而停車。
+    """
+
+    def __init__(self, read_rate: Callable[[], float | None], *, bias: float = 0.0, sign: int = 1,
+                 max_gap_s: float = 0.25, name: str = "陀螺儀 z 軸積分"):
+        if sign not in (1, -1):
+            raise ValueError("sign 只能是 +1 或 −1")
+        self.read_rate = read_rate
+        self.bias = bias
+        self.sign = sign
+        self.max_gap_s = max_gap_s
+        self.name = name
+        self.yaw = 0.0
+        self._last: tuple[float, float] | None = None  # (t, rate)
+        self.skipped_gaps = 0
+
+    def describe(self) -> str:
+        return f"{self.name}（零點偏差 {self.bias:+.4f} rad/s 已扣除，正負號 {self.sign:+d}）"
+
+    def raw_rate(self) -> float | None:
+        r = self.read_rate()
+        return None if r is None or not math.isfinite(r) else self.sign * float(r)
+
+    def read(self, now: float) -> HeadingReading | None:
+        r = self.raw_rate()
+        if r is None:
+            return None
+        rate = r - self.bias
+        if self._last is not None:
+            t0, r0 = self._last
+            dt = now - t0
+            if 0 < dt <= self.max_gap_s:
+                self.yaw += 0.5 * (r0 + rate) * dt
+            elif dt > self.max_gap_s:
+                self.skipped_gaps += 1
+        self._last = (now, rate)
+        return HeadingReading(now, self.yaw, rate)
+
+
+class AngleHeading:
+    """把「讀一次絕對方位角」的函式（例如晶片融合的 heading，0～360° 或 −180～180°）包成累積航向。
+
+    `read_angle()` 回傳 rad（逆時針為正），讀不到回傳 None。每次讀值跟上一次的差包到 ±π 之後累加，
+    所以兩次讀值之間不能轉超過半圈（20 Hz 時就是 < 10π rad/s，履帶不可能）。
+    """
+
+    def __init__(self, read_angle: Callable[[], float | None], *, sign: int = 1, name: str = "融合方位角"):
+        if sign not in (1, -1):
+            raise ValueError("sign 只能是 +1 或 −1")
+        self.read_angle = read_angle
+        self.sign = sign
+        self.name = name
+        self.yaw = 0.0
+        self._last: tuple[float, float] | None = None  # (t, angle)
+
+    def describe(self) -> str:
+        return f"{self.name}（正負號 {self.sign:+d}）"
+
+    def read(self, now: float) -> HeadingReading | None:
+        a = self.read_angle()
+        if a is None or not math.isfinite(a):
+            return None
+        a = self.sign * float(a)
+        rate = None
+        if self._last is not None:
+            t0, a0 = self._last
+            d = (a - a0 + math.pi) % (2 * math.pi) - math.pi
+            self.yaw += d
+            if now > t0:
+                rate = d / (now - t0)
+        self._last = (now, a)
+        return HeadingReading(now, self.yaw, rate)
+
+
+def estimate_bias(samples: list[float], max_spread: float = 0.05) -> float:
+    """靜止時的一串角速度讀值（rad/s）→ 零點偏差（平均）。讀值範圍超過 `max_spread` 表示車子在動，拒絕。"""
+    vals = [s for s in samples if s is not None and math.isfinite(s)]
+    if len(vals) < 5:
+        raise ValueError(f"靜止讀值只有 {len(vals)} 筆，不夠估零點偏差（IMU 讀不到？）")
+    spread = max(vals) - min(vals)
+    if spread > max_spread:
+        raise ValueError(f"靜止時角速度讀值差到 {spread:.3f} rad/s（> {max_spread}），車子可能在動，先放穩再試")
+    return sum(vals) / len(vals)
+
+
+class HeadingWatchdog:
+    """超過 `timeout_s` 沒有新的航向讀值就回報錯誤（呼叫端照減速斜坡停車）。"""
+
+    def __init__(self, timeout_s: float = IMU_TIMEOUT_S):
+        self.timeout_s = timeout_s
+        self.last_ok: float | None = None
+        self.started: float | None = None
+        self.misses = 0
+
+    def feed(self, reading: HeadingReading | None, now: float) -> str | None:
+        if self.started is None:
+            self.started = now
+        if reading is not None:
+            self.last_ok = now
+            return None
+        self.misses += 1
+        since = now - (self.last_ok if self.last_ok is not None else self.started)
+        if since > self.timeout_s + 1e-9:
+            return f"IMU 超過 {self.timeout_s:g} s 讀不到航向（{since:.2f} s）"
+        return None
+
+
+class PlausibilityCheck:
+    """鏈輪估的轉速明顯不是 0，陀螺儀卻持續幾乎沒動或方向相反 → 回報錯誤。
+
+    擋的是「陀螺儀卡住、讀到 0、或正負號設錯」：那時轉到角度會一直轉、保持航向會越修越偏。
+    打滑只會讓陀螺儀比鏈輪小，不會反向，所以門檻放在「比鏈輪估的 20 % 還小或反向，持續 1 s」。
+    """
+
+    def __init__(self, min_expected: float = PLAUSIBLE_MIN_EXPECTED, min_ratio: float = PLAUSIBLE_MIN_RATIO,
+                 window_s: float = PLAUSIBLE_WINDOW_S):
+        self.min_expected = min_expected
+        self.min_ratio = min_ratio
+        self.window_s = window_s
+        self._bad_since: float | None = None
+
+    def feed(self, expected_rate: float | None, measured_rate: float | None, now: float) -> str | None:
+        if expected_rate is None or measured_rate is None or abs(expected_rate) < self.min_expected:
+            self._bad_since = None
+            return None
+        ratio = measured_rate / expected_rate  # 負的＝方向相反
+        if ratio >= self.min_ratio:
+            self._bad_since = None
+            return None
+        if self._bad_since is None:
+            self._bad_since = now
+        if now - self._bad_since >= self.window_s - 1e-9:
+            what = "方向相反" if ratio < 0 else f"只有 {ratio * 100:.0f} %"
+            return (f"陀螺儀和鏈輪對不上 {now - self._bad_since:.1f} s：鏈輪估 {expected_rate:+.2f} rad/s，"
+                    f"陀螺儀 {measured_rate:+.2f} rad/s（{what}）。可能是陀螺儀卡住或正負號設錯")
+        return None
+
+
+@dataclass
+class HeadingCommand:
+    vx: float
+    yaw_rate: float
+    done: bool = False
+    fault: str | None = None
+
+
+@dataclass
+class TurnConfig:
+    max_rate: float = TURN_MAX_RATE
+    min_rate: float = TURN_MIN_RATE
+    slow_zone: float = TURN_SLOW_ZONE
+    tolerance: float = TURN_TOLERANCE
+    timeout_s: float = TURN_TIMEOUT_S
+
+    def __post_init__(self):
+        if not 0 < self.min_rate <= self.max_rate:
+            raise ValueError("要 0 < 最低轉速 ≤ 最高轉速")
+        if self.tolerance <= 0 or self.slow_zone <= self.tolerance:
+            raise ValueError("要 0 < 容許誤差 < 減速區")
+        if self.timeout_s <= 0:
+            raise ValueError("逾時要大於 0")
+
+
+class TurnToAngle:
+    """原地轉 `angle`（rad，逆時針為正）。以第一次讀到的航向為起點。
+
+    轉速：剩超過減速區用最高轉速，減速區裡線性降到最低轉速；剩 ≤ 容許誤差，或已經轉過頭，就停。
+    轉過頭不往回修（避免來回振盪），結果照實回報最後的誤差。
+    """
+
+    def __init__(self, angle: float, cfg: TurnConfig | None = None):
+        self.angle = float(angle)
+        self.cfg = cfg or TurnConfig()
+        self.start_yaw: float | None = None
+        self.start_t: float | None = None
+        self.turned = 0.0
+
+    def remaining(self) -> float:
+        return self.angle - self.turned
+
+    def speed_for(self, remaining: float) -> float:
+        c = self.cfg
+        mag = abs(remaining)
+        if mag >= c.slow_zone:
+            rate = c.max_rate
+        else:
+            k = (mag - c.tolerance) / (c.slow_zone - c.tolerance)
+            rate = c.min_rate + max(0.0, k) * (c.max_rate - c.min_rate)
+        return math.copysign(rate, remaining)
+
+    def update(self, reading: HeadingReading | None, now: float) -> HeadingCommand:
+        if self.start_t is None:
+            self.start_t = now
+        if reading is None:  # 讀不到：這一拍維持停在原地的指令；停不停車由看門狗決定
+            return HeadingCommand(0.0, 0.0)
+        if self.start_yaw is None:
+            self.start_yaw = reading.yaw
+        self.turned = reading.yaw - self.start_yaw
+        rem = self.remaining()
+        if abs(rem) <= self.cfg.tolerance or (self.angle != 0 and rem * self.angle < 0):
+            return HeadingCommand(0.0, 0.0, done=True)
+        if now - self.start_t > self.cfg.timeout_s:
+            return HeadingCommand(0.0, 0.0, fault=f"轉向超過 {self.cfg.timeout_s:g} s 還沒到（剩 {rem / DEG:+.1f}°）")
+        return HeadingCommand(0.0, self.speed_for(rem))
+
+
+@dataclass
+class HoldConfig:
+    kp: float = HOLD_KP
+    max_correction: float = HOLD_MAX_CORRECTION
+    max_error: float = HOLD_MAX_ERROR
+
+    def __post_init__(self):
+        if self.kp < 0 or self.max_correction < 0 or self.max_error <= 0:
+            raise ValueError("kp、修正上限不能是負的，最大誤差要大於 0")
+
+
+class HoldHeading:
+    """以 `vx` 前進（或後退），用比例控制把航向保持在起點（第一次讀到的航向＋`offset`）。"""
+
+    def __init__(self, vx: float, offset: float = 0.0, cfg: HoldConfig | None = None):
+        self.vx = float(vx)
+        self.offset = float(offset)
+        self.cfg = cfg or HoldConfig()
+        self.target: float | None = None
+        self.error = 0.0
+        self.max_abs_error = 0.0
+
+    def update(self, reading: HeadingReading | None, now: float) -> HeadingCommand:
+        if reading is None:  # 讀不到：先不修正，維持直行；停不停車由看門狗決定
+            return HeadingCommand(self.vx, 0.0)
+        if self.target is None:
+            self.target = reading.yaw + self.offset
+        self.error = self.target - reading.yaw
+        self.max_abs_error = max(self.max_abs_error, abs(self.error))
+        if abs(self.error) > self.cfg.max_error:
+            return HeadingCommand(0.0, 0.0, fault=f"航向偏了 {self.error / DEG:+.1f}°（> {self.cfg.max_error / DEG:.0f}°），停車")
+        c = self.cfg.max_correction
+        return HeadingCommand(self.vx, max(-c, min(c, self.cfg.kp * self.error)))

@@ -20,6 +20,7 @@ import threading
 from dataclasses import dataclass
 
 from . import calibration as calmod
+from . import heading as hdg
 from . import sim as simmod
 from .drive import DEFAULT_ACCEL, DEFAULT_DEADMAN_S, DEFAULT_DECEL, DriveConfig
 from .rig import Outcome, RecordLog, RigConfig, RigError, TrackRig, run_guarded
@@ -460,9 +461,10 @@ def drive_config(args, signs: tuple[int, int] | None = None, deadman: float | No
 
 
 @contextlib.contextmanager
-def open_rig(args, c: Conn, cfg: DriveConfig):
+def open_rig(args, c: Conn, cfg: DriveConfig, heading=None):
     log = RecordLog(args.log) if args.log else None
-    rig = TrackRig(c.bus, RigConfig(args.left, args.right, args.rate, args.sync_write), cfg, c.clock, log=log)
+    rig = TrackRig(c.bus, RigConfig(args.left, args.right, args.rate, args.sync_write), cfg, c.clock, log=log,
+                   heading=heading, heading_timeout_s=getattr(args, "imu_timeout", None))
     try:
         yield rig
     finally:
@@ -516,31 +518,51 @@ def summarize(rig: TrackRig, outcome: Outcome, show_odom: bool = True) -> int:
         if len(events) > 20:
             print(f"  …另外 {len(events) - 20} 筆（有 --log 時全部寫在 .outliers.jsonl）")
     if show_odom:
-        print(f"里程（鏈輪回讀，打滑不算）：路徑 {p.distance:.3f} m，x {p.x:+.3f} m，y {p.y:+.3f} m，"
-              f"轉角 {math.degrees(p.turned):+.1f}°（由左右差估計，滑移轉向會打滑，不準）")
+        how = ("航向來源（IMU）" if p.yaw_source == "gyro"
+               else "由左右差估計，滑移轉向會打滑，不準")
+        print(f"里程（距離是鏈輪回讀，打滑不算）：路徑 {p.distance:.3f} m，x {p.x:+.3f} m，y {p.y:+.3f} m，"
+              f"轉角 {math.degrees(p.turned):+.1f}°（{how}）")
     if outcome.result == "Ctrl-C 中斷":
         return EXIT_INTERRUPT
     return EXIT_OK if outcome.ok else EXIT_FAIL
 
 
-def with_rig(args, what: list[str], body_factory, signs=None, deadman=None, realtime=False) -> int:
-    """共同流程：連線 → 檢查輪模式 → 說明 → 跑 → 停 → 關扭力 → 摘要。"""
+def with_rig(args, what: list[str], body_factory, signs=None, deadman=None, realtime=False,
+             use_heading: bool = False) -> int:
+    """共同流程：連線 →（航向來源、靜止估零點偏差）→ 檢查輪模式 → 說明 → 跑 → 停 → 關扭力 → 摘要。"""
     if (rc := check_ids(args)) is not None:
         return rc
     cfg = drive_config(args, signs, deadman)
-    with connect(args, realtime=realtime) as c, open_rig(args, c, cfg) as rig:
+    if use_heading:
         try:
-            rig.check_ready()
-        except RigError as e:
+            heading_kind(args)  # 實機航向來源還沒接：連線前就拒絕
+        except HeadingSetupError as e:
             print(f"❌ {e}")
             return EXIT_FAIL
-        announce(args, cfg, what, fixed_signs=signs is not None)
-        body, after = body_factory(rig, cfg)
-        outcome = run_guarded(rig, body)
-        rc = summarize(rig, outcome, show_odom=signs is None)
-        if after:
-            after()
-        return rc
+    with connect(args, realtime=realtime) as c:
+        heading = None
+        if use_heading:
+            try:
+                heading = make_heading(args, c, cfg)
+            except HeadingSetupError as e:
+                print(f"❌ {e}")
+                return EXIT_FAIL
+        with open_rig(args, c, cfg, heading=heading) as rig:
+            try:
+                rig.check_ready()
+            except RigError as e:
+                print(f"❌ {e}")
+                return EXIT_FAIL
+            announce(args, cfg, what, fixed_signs=signs is not None)
+            if heading is not None:
+                print(f"航向來源：{heading.describe()}；超過 {rig.heading_watch.timeout_s:g} s 讀不到就停車，"
+                      "陀螺儀和鏈輪持續對不上也停車（架空時會停：要放在地上）", flush=True)
+            body, after = body_factory(rig, cfg)
+            outcome = run_guarded(rig, body)
+            rc = summarize(rig, outcome, show_odom=signs is None)
+            if after:
+                after()
+            return rc
 
 
 def cmd_run(args) -> int:
@@ -584,6 +606,143 @@ def apply_keys(line: str, vx: float, yaw: float, step_vx: float, step_yaw: float
 
 class _Quit(Exception):
     pass
+
+
+# 航向回饋（ADR-0027）-------------------------------------------------------
+
+
+class HeadingSetupError(Exception):
+    pass
+
+
+def heading_kind(args) -> str:
+    kind = args.imu if args.imu != "auto" else ("sim" if args.sim else "bno055")
+    if kind == "sim" and not args.sim:
+        raise HeadingSetupError("--imu sim 只能和 --sim 一起用")
+    if kind == "bno055":
+        raise HeadingSetupError(
+            "實機的航向來源（BNO055）還沒接進台架工具：讀法要和 A 線的實驗腳本對齊（ADR-0027 §2.1），"
+            "這一版只能用 --sim。")
+    if args.heading_source == "angle" and kind != "sim":
+        raise HeadingSetupError("--heading-source angle 目前只有模擬")
+    return kind
+
+
+def make_heading(args, c: Conn, cfg: DriveConfig):
+    """建立航向來源，並在車子靜止時估陀螺儀零點偏差。失敗丟 HeadingSetupError（不開車）。"""
+    kind = heading_kind(args)
+    if kind == "sim":
+        chassis = simmod.SimChassis(
+            c.link, args.left, args.right, left_sign=cfg.left_sign, right_sign=cfg.right_sign,
+            steps_per_meter=cfg.steps_per_meter, track_width_m=cfg.track_width_m, slip=args.sim_slip,
+            right_scale=args.sim_right_scale, gyro_bias=args.sim_gyro_bias, gyro_noise=args.sim_gyro_noise,
+            dropout_at=None if args.sim_imu_dropout is None else c.clock.now() + args.sim_imu_dropout)
+        args.sim_chassis = chassis
+        print(f"【模擬航向（mock）】打滑比例 {args.sim_slip:g}、右邊有效速度 ×{args.sim_right_scale:g}、"
+              f"陀螺儀零點偏差 {args.sim_gyro_bias:+g} rad/s")
+        if args.heading_source == "angle":
+            return hdg.AngleHeading(chassis.heading_angle, name="模擬融合方位角")
+        source = hdg.GyroIntegrator(chassis.gyro_rate, sign=args.imu_sign, name="模擬陀螺儀 z 軸積分")
+    if args.bias_seconds > 0:
+        source.bias = measure_bias(source, c.clock, args.bias_seconds)
+        print(f"靜止 {args.bias_seconds:g} s 估的陀螺儀零點偏差：{source.bias:+.4f} rad/s（之後扣掉）")
+    return source
+
+
+def measure_bias(source: hdg.GyroIntegrator, clock, seconds: float, hz: float = 50.0) -> float:
+    samples = []
+    end = clock.now() + seconds
+    while clock.now() < end:
+        samples.append(source.raw_rate())
+        clock.sleep(1.0 / hz)
+    try:
+        return hdg.estimate_bias(samples)
+    except ValueError as e:
+        raise HeadingSetupError(str(e)) from e
+
+
+def heading_summary(rig: TrackRig, extra: list[str]) -> None:
+    turned = rig.heading_turned()
+    print("── 航向 ──")
+    if turned is None:
+        print("沒有讀到任何航向。")
+        return
+    tracks = rig.tracks_turned
+    ratio = f"，有效約 {turned / tracks * 100:.0f} %" if abs(tracks) > 0.2 else ""
+    print(f"航向來源量到轉了 {math.degrees(turned):+.1f}°；鏈輪估 {math.degrees(tracks):+.1f}°{ratio}"
+          f"（差的是打滑與鏈輪估計的誤差）；讀不到 {rig.heading_watch.misses} 次")
+    for line in extra:
+        print(line)
+    chassis = getattr(rig, "sim_chassis", None)
+    if chassis is not None:
+        print(f"【模擬】真實轉角 {math.degrees(chassis.yaw):+.1f}°")
+
+
+def _heading_command(rig: TrackRig, ctl, now: float) -> None:
+    """每個週期：拿上一拍讀到的航向給控制器，結果寫成 drive 指令；故障就安全停車，完成就結束迴圈。"""
+    cmd = ctl.update(rig.heading_now, now)
+    if cmd.fault:
+        rig.safety.trip("heading", cmd.fault)
+        rig.out(f"⛔ 安全：{cmd.fault} → 照減速斜坡停下")
+        rig.drive.estop("安全：" + cmd.fault)
+        return
+    if cmd.done:
+        raise _Quit()
+    rig.drive.command(cmd.vx, cmd.yaw_rate, now)
+
+
+def cmd_turn(args) -> int:
+    cfgt = hdg.TurnConfig(max_rate=args.max_yaw, min_rate=args.min_yaw, slow_zone=math.radians(args.slow_deg),
+                          tolerance=math.radians(args.tol_deg), timeout_s=args.turn_timeout)
+    ctl = hdg.TurnToAngle(math.radians(args.deg), cfgt)
+    what = [f"原地轉 {args.deg:+g}°（逆時針為正），用航向來源當回饋：最快 {args.max_yaw:g} rad/s，"
+            f"剩 {args.slow_deg:g}° 起線性減速到 {args.min_yaw:g} rad/s，剩 {args.tol_deg:g}° 停；"
+            f"超過 {args.turn_timeout:g} s 沒到就停。要放在地上（架空時陀螺儀不會動，會停車）。"]
+
+    def factory(rig, cfg):
+        rig.sim_chassis = getattr(args, "sim_chassis", None)
+
+        def body():
+            try:
+                rig.loop(args.turn_timeout + 1.0, command=lambda now: _heading_command(rig, ctl, now), phase="turn")
+            except _Quit:
+                pass
+
+        def after():
+            turned = rig.heading_turned()
+            extra = []
+            if turned is not None:
+                extra.append(f"目標 {args.deg:+g}°，停下後 {math.degrees(turned):+.1f}°，"
+                             f"誤差 {math.degrees(turned) - args.deg:+.1f}°（含停車時的過衝）")
+            heading_summary(rig, extra)
+        return body, after
+
+    return with_rig(args, what, factory, use_heading=True)
+
+
+def cmd_straight(args) -> int:
+    ctl = hdg.HoldHeading(args.vx, cfg=hdg.HoldConfig(kp=args.kp, max_correction=args.max_correction,
+                                                    max_error=math.radians(args.max_error_deg)))
+    what = [f"以 vx={args.vx:+.3f} m/s 直行 {args.seconds:g} s，用航向來源保持起點的航向（kp {args.kp:g}、"
+            f"修正最多 {args.max_correction:g} rad/s、偏超過 {args.max_error_deg:g}° 停車），然後照減速斜坡停下。"
+            "要放在地上。"]
+
+    def factory(rig, cfg):
+        rig.sim_chassis = getattr(args, "sim_chassis", None)
+
+        def body():
+            try:
+                rig.loop(args.seconds, command=lambda now: _heading_command(rig, ctl, now), phase="straight")
+            except _Quit:
+                pass
+
+        def after():
+            extra = [f"直行時航向最大偏差 {math.degrees(ctl.max_abs_error):.1f}°，最後 {math.degrees(-ctl.error):+.1f}°"
+                     "（停車斜坡期間不修正）"]
+            heading_summary(rig, extra)
+        return body, after
+
+    return with_rig(args, what, factory, use_heading=True)
 
 
 def cmd_drive(args) -> int:
@@ -833,7 +992,36 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("restore", parents=[conn], help="兩顆改回位置模式")
     p.add_argument("--yes", action="store_true", help="不問直接寫入（測試用）")
 
-    p = sub.add_parser("run", parents=[conn, motion], help="定速跑一段時間")
+    imu = argparse.ArgumentParser(add_help=False)
+    i = imu.add_argument_group("航向（ADR-0027）")
+    i.add_argument("--imu", choices=("auto", "sim", "bno055"), default="auto",
+                   help="航向來源：auto＝--sim 時用模擬、否則用 BNO055（實機讀法還沒接）")
+    i.add_argument("--heading-source", choices=("gyro", "angle"), default="gyro",
+                   help="gyro＝陀螺儀 z 軸積分（預設）；angle＝融合方位角（只有模擬有）")
+    i.add_argument("--imu-timeout", type=float, default=hdg.IMU_TIMEOUT_S, help=f"超過幾秒讀不到航向就停車（預設 {hdg.IMU_TIMEOUT_S}）")
+    i.add_argument("--imu-sign", type=int, choices=(1, -1), default=1, help="陀螺儀 z 軸正負號（左轉為正時是 +1）")
+    i.add_argument("--bias-seconds", type=float, default=1.0, help="開始前靜止估零點偏差的秒數（0＝不估）")
+    i.add_argument("--sim-slip", type=float, default=0.0, help="模擬：轉向打滑比例（0.37≈12-19 木地板原地轉）")
+    i.add_argument("--sim-right-scale", type=float, default=1.0, help="模擬：右履帶有效速度比例（0.98＝直行會往右偏）")
+    i.add_argument("--sim-gyro-bias", type=float, default=0.0, help="模擬：陀螺儀零點偏差 rad/s")
+    i.add_argument("--sim-gyro-noise", type=float, default=0.0, help="模擬：陀螺儀雜訊標準差 rad/s")
+    i.add_argument("--sim-imu-dropout", type=float, default=None, help="模擬：開始幾秒後 IMU 讀不到")
+
+    p = sub.add_parser("turn", parents=[conn, motion, imu], help="原地轉到指定角度（用航向回饋；要放在地上）")
+    p.add_argument("--deg", type=float, required=True, help="要轉的角度（°，逆時針／左轉為正）")
+    p.add_argument("--max-yaw", type=float, default=hdg.TURN_MAX_RATE, help=f"最快轉速 rad/s（預設 {hdg.TURN_MAX_RATE}）")
+    p.add_argument("--min-yaw", type=float, default=hdg.TURN_MIN_RATE, help=f"最慢轉速 rad/s（預設 {hdg.TURN_MIN_RATE}）")
+    p.add_argument("--slow-deg", type=float, default=60.0, help="剩幾度開始減速（預設 60）")
+    p.add_argument("--tol-deg", type=float, default=1.0, help="剩幾度就停（預設 1）")
+    p.add_argument("--turn-timeout", type=float, default=hdg.TURN_TIMEOUT_S, help=f"總時間上限 s（預設 {hdg.TURN_TIMEOUT_S:g}）")
+    p = sub.add_parser("straight", parents=[conn, motion, imu], help="直行並用航向回饋保持方向（要放在地上）")
+    p.add_argument("--vx", type=float, required=True, help="前進速度 m/s（負的＝後退）")
+    p.add_argument("--seconds", type=float, default=3.0)
+    p.add_argument("--kp", type=float, default=hdg.HOLD_KP, help=f"偏 1 rad 修多少 rad/s（預設 {hdg.HOLD_KP}）")
+    p.add_argument("--max-correction", type=float, default=hdg.HOLD_MAX_CORRECTION, help=f"修正上限 rad/s（預設 {hdg.HOLD_MAX_CORRECTION}）")
+    p.add_argument("--max-error-deg", type=float, default=30.0, help="航向偏超過幾度就停車（預設 30）")
+
+    p = sub.add_parser("run", parents=[conn, motion], help="定速跑一段時間（開迴路，不看航向）")
     p.add_argument("--vx", type=float, default=0.0, help="前進速度 m/s")
     p.add_argument("--yaw", type=float, default=0.0, help="轉向角速度 rad/s（逆時針為正）")
     p.add_argument("--seconds", type=float, default=2.0)
@@ -938,7 +1126,7 @@ def resolve_sides(args) -> int | None:
 HANDLERS = {
     "ports": cmd_ports, "scan": cmd_scan, "setid": cmd_setid, "setup": cmd_setup, "restore": cmd_restore,
     "run": cmd_run, "drive": cmd_drive, "sweep": cmd_sweep, "heat": cmd_heat, "calibrate": cmd_calibrate,
-    "calibration": cmd_calibration,
+    "calibration": cmd_calibration, "turn": cmd_turn, "straight": cmd_straight,
 }
 
 
