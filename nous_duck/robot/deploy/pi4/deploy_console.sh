@@ -21,6 +21,10 @@
 #   要在 duckd 停掉時用控制台：在 Pi 上手動加 --no-duckd-handoff 啟動（不是服務的預設）。
 # - 部署順序：deploy_settings.sh --start → deploy_duckd.sh（含 lend_bus）並啟動 duckd → 這支。
 #
+# 2026-12-19 拆腿版「邊開車邊對話」：CONSOLE_TRACKS_VIA_DUCKD=1 bash deploy_console.sh
+#   履帶分頁改成經 duckd 開車（--tracks-via-duckd），不用進入調校模式、不借匯流排，開車時 duckd 照常處理對話。
+#   duckd 要用 DUCKD_EXTRA_ARGS=--tracks bash deploy_duckd.sh 部署（拆腿版機體設定）。沒設就是原本借匯流排的開法。
+#
 # 2026-12-11 拆腿版（機體設定 legless，履帶）：兩個頁面都建置、都複製，duck_tracks 也複製到 servo_console 旁邊。
 # 控制台啟動時讀 ~/duck/body_profile.json（和 duckd 同一個檔案，servo_console/body_profile.py）：
 # {"body": "legless"} 就用 duck_console_tracks.html（3D 有履帶底盤，設計 v0／示意）＋「履帶」分頁；沒有檔案就是雙足。
@@ -40,6 +44,8 @@ PORT="${CONSOLE_PORT:-8080}"
 SETTINGS_PORT="${SETTINGS_PORT:-8081}"
 AUTH_ARG=""
 [ "${CONSOLE_REQUIRE_TOKEN:-0}" = 1 ] && AUTH_ARG=" --require-token"
+TRACKS_ARG=""
+[ "${CONSOLE_TRACKS_VIA_DUCKD:-0}" = 1 ] && TRACKS_ARG=" --tracks-via-duckd"
 REPO="$(cd "$(dirname "$0")/../../../.." && pwd)"
 AV="$REPO/nous_duck/assembly_viewer"
 SC="$REPO/nous_duck/robot/servo_console"
@@ -94,7 +100,7 @@ Wants=network-online.target
 [Service]
 User=$PI_USER
 WorkingDirectory=$PI_HOME/duck/console
-ExecStart=$PI_HOME/duck/runtime-venv/bin/python -m servo_console --html duck_console.html --html-legless duck_console_tracks.html --joints console_joints.json --port $PORT --redirect-port $SETTINGS_PORT$AUTH_ARG
+ExecStart=$PI_HOME/duck/runtime-venv/bin/python -m servo_console --html duck_console.html --html-legless duck_console_tracks.html --joints console_joints.json --port $PORT --redirect-port $SETTINGS_PORT$AUTH_ARG$TRACKS_ARG
 Restart=on-failure
 RestartSec=3
 # 結束時只釋放硬體，不改扭力狀態（避免懸空時摔下來）

@@ -28,6 +28,20 @@ class HandoffError(RuntimeError):
     pass
 
 
+def duckd_request(path: Path | str, req: dict, timeout: float) -> dict | None:
+    """送一行 JSON 給 duckd 的本機控制介面、讀一行回覆。連不上、逾時、回覆不是物件：回 None。"""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(timeout)
+            s.connect(str(path))
+            s.sendall((json.dumps(req) + "\n").encode("utf-8"))
+            line = s.makefile("r", encoding="utf-8").readline()
+        reply = json.loads(line)
+        return reply if isinstance(reply, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
 class DuckdHandoff:
     """`required=False`：duckd 沒在跑時照舊直接連線（只給本機的 `--no-duckd-handoff` 與模擬用）。"""
 
@@ -40,16 +54,7 @@ class DuckdHandoff:
         self.last: dict = {"step": None, "ok": None, "message": "還沒交接過"}
 
     def _request(self, req: dict) -> dict | None:
-        try:
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-                s.settimeout(self.timeout)
-                s.connect(str(self.path))
-                s.sendall((json.dumps(req) + "\n").encode("utf-8"))
-                line = s.makefile("r", encoding="utf-8").readline()
-            reply = json.loads(line)
-            return reply if isinstance(reply, dict) else None
-        except (OSError, ValueError):
-            return None
+        return duckd_request(self.path, req, self.timeout)
 
     def _note(self, step: str, ok: bool, message: str) -> None:
         self.last = {"step": step, "ok": ok, "message": message}

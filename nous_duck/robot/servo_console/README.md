@@ -94,6 +94,7 @@ ssh duck-pi4 'sudo systemctl stop duck-console'
 | `servo_console/server.py` | HTTP 伺服器（只用標準函式庫）與 API |
 | `servo_console/body_profile.py` | 機體設定 `biped`／`legless`（A 線，和 duckd 共用 `~/duck/body_profile.json`） |
 | `servo_console/tracks.py`、`tracks_ids.py` | 拆腿版的驅動舵機 40／41：控制台這邊的借還匯流排、按住才走、速度檔位、狀態欄位 |
+| `servo_console/tracks_duckd.py` | 拆腿版「經 duckd 開車」（`--tracks-via-duckd`）：履帶分頁的按鍵轉成 duckd 的 `drive-*`，不借匯流排，開車時照常對話 |
 | `servo_console/track_core.py` | 履帶的共用核心（duckd 也用這份）：匯流排讀寫、出力／關扭力、安全判斷、斜坡（沿用 [`robot/tracks/duck_tracks`](../tracks/README.md)）；匯流排上還有腿部 ID 就不能用 |
 | `tests/` | 單元測試（模擬匯流排；`test_body_profile.py`、`test_legless_tracks.py` 是拆腿版） |
 | 頁面原始碼 | [`assembly_viewer/web/src/console/`](../../assembly_viewer/web/src/console/)（沿用檢視器的網格解碼、樣式與打包；`npm run build:console` 產生 `dist/duck_console.html` 與 `dist/console_joints.json`） |
@@ -145,6 +146,25 @@ cd nous_duck/robot/servo_console && python3 -m servo_console --mock --bind 127.0
 | 內建姿勢（站姿、零位） | 有 | 沒有；自訂姿勢存在 `~/duck/console_poses_legless.json`，和雙足的分開 |
 | 偏移 | 14 顆 | 只列頭頸（同一個 `duck_config.json`） |
 | 3D | 整隻鴨子 | 拿掉 `left/right_roll_to_pitch` 以下，鎖在履帶底盤上（標「設計 v0／示意」），髖畫在 0 位 |
+
+### 邊開車邊對話：經 duckd 開車（`--tracks-via-duckd`，2026-12-19）
+
+借匯流排的開法（下一節）開車時 duckd 沒有匯流排，叫醒鴨子頭也不會抬、不會轉向說話的人。加 `--tracks-via-duckd`
+（部署：`CONSOLE_TRACKS_VIA_DUCKD=1 bash deploy_console.sh`；duckd 要用 `DUCKD_EXTRA_ARGS=--tracks` 部署）後，
+「履帶」分頁改由 [`tracks_duckd.py`](servo_console/tracks_duckd.py) 把按鍵轉成 duckd 本機控制介面的指令，**不用進入調校模式**：
+
+| 頁面 | duckd |
+|---|---|
+| 履帶出力 | 頭沒接手時先 `engage` 再 `release`（頭維持目前位置、扭力保持、停放；叫醒時照常抬頭對話），然後 `drive-start` |
+| 按住方向鍵（每 0.15 s） | `drive-cmd`，每筆只管 0.5 s（＝deadman）；速度先在控制台夾住 |
+| 放開／停 | `drive-cmd` 速度 0（照斜坡停下、扭力保持；停著 10 s duckd 自己關扭力） |
+| 履帶放鬆 | `drive-stop` |
+| 緊急停止／解除 | `estop`／`clear-estop`（頭也一起停） |
+
+安全判斷全部在 duckd（同一份 `track_core`）。duckd 這邊配合：履帶在出力時，對話結束的自動放開、停放閒置的放下頭都先等履帶停穩關扭力；
+低電壓、過熱、緊急停止照舊立刻停。duckd 連不上、是舊版、匯流排借給調校模式中：分頁照實寫原因，不能開。
+驗證層級：**單元測試**（假的 duckd，`tests/test_tracks_duckd.py`；duckd 側 `duckd/tests/test_tracks.py`）。**沒有在實機上跑過**。
+這是手動按住開車，沒有用 BNO055 修正方向或角度；要走到指定角度用台架工具的閉迴路腳本（duckd 端的 IMU 回饋是 J 線 ADR-0027 的工作）。
 
 ### 履帶控制（全部在伺服器，`tracks.py`）
 

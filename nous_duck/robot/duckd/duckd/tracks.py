@@ -267,6 +267,13 @@ class TrackDrive:
             "fault": list(self.fault),
             "warnings": list(self.warnings),
             "last": self.last,
+            # 每顆驅動舵機最新讀值（電流、電壓、溫度…，和控制台同一份欄位）；控制台經 duckd 開車時顯示這個
+            "wheels": self.core.wheel_rows(),
+            "drive": {"cmd_vx": round(self.drive.cmd_vx, 4), "cmd_yaw": round(self.drive.cmd_yaw, 4),
+                      "left_mps": round(self.drive.left, 4), "right_mps": round(self.drive.right, 4),
+                      "stopped": self.drive.stopped, "estop": self.drive.estop_reason,
+                      "deadman": bool(self.core.last_out and self.core.last_out.deadman),
+                      "clamped": bool(self.core.last_out and self.core.last_out.clamped)},
             "torque_off": self.torque_off,
             "odometry": {"x_m": round(p.x, 3), "y_m": round(p.y, 3), "theta_rad": round(p.theta, 3),
                          "distance_m": round(p.distance, 3), "left_m": round(self.odom.left_m, 3),

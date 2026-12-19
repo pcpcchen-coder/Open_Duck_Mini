@@ -976,6 +976,11 @@ class Duckd:
                     self.arbiter.local_head_goal(self._release_target)
             return True
 
+    def tracks_active(self) -> bool:
+        """履帶有在出力（ready 或 stopping）。對話結束自動放開、停放閒置放下頭都等它回到 off（停著 10 s 自己關扭力）。
+        低電壓、過熱、緊急停止照舊立刻放（安全優先）。"""
+        return self.tracks is not None and self.tracks.state != "off"
+
     def halt_tracks(self, why: str) -> None:
         """放開匯流排之前：履帶還沒停穩就直接寫 0、關扭力（TrackDrive.halt_now），狀態回 off，
         之後的控制迴圈不會再去要匯流排、也不會記一筆「匯流排不在 duckd 手上」的誤導 fault。"""
@@ -1026,7 +1031,8 @@ class Duckd:
             why = f"estop: {r.estop}"
         elif r.block:
             why = f"{r.block[0]}: {r.block[1]}"
-        elif self.presence.state not in CONVERSATION_STATES and now - self.parked_since >= self.park_idle_s:
+        elif (self.presence.state not in CONVERSATION_STATES and now - self.parked_since >= self.park_idle_s
+              and not self.tracks_active()):  # 履帶在開時不因閒置放下頭（放下會關匯流排、履帶跟著停）
             why = f"idle {int(self.park_idle_s)} s"
         if why:
             log.warning("停放中：%s → 放到休息姿勢、放鬆", why)
@@ -1361,7 +1367,8 @@ class Duckd:
         if self._auto_idle_since is None:
             self._auto_idle_since = now
         if (now - self._auto_idle_since >= self.auto_release_idle_s and self._releasing_until is None
-                and not r.legs_engaged):  # 腿接手中（--legs）不自動放：那是有人在旁邊的試跑
+                and not r.legs_engaged  # 腿接手中（--legs）不自動放：那是有人在旁邊的試跑
+                and not self.tracks_active()):  # 履帶在開：放開頭會讓履帶停下；等履帶停穩、關扭力（off）後再放
             self.begin_release(now)
             st["releases"] += 1
             st.update(state="releasing", reason="idle")

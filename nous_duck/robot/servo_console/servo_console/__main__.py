@@ -78,6 +78,9 @@ def main() -> None:
     p.add_argument("--tracks-calibration", type=Path, default=None,
                    help="拆腿版：履帶校正檔（左右 ID、安裝正負號；台架 CLI、duckd 共用）。預設 ~/duck/tracks_calibration.json；"
                         "沒有就是方向未校正，履帶不出力")
+    p.add_argument("--tracks-via-duckd", action="store_true",
+                   help="拆腿版：履帶分頁經 duckd 開車（duckd 要加 --tracks），不借匯流排；開車時 duckd 照常處理對話（頭會動）。"
+                        "沒加就是原本的做法：進入調校模式、向 duckd 借匯流排才能開車")
     args = p.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -125,9 +128,15 @@ def main() -> None:
     tracks = None
     html = args.html
     if profile.legless:
-        from .tracks import TrackDrive  # noqa: PLC0415  雙足不載入 duck_tracks
+        if args.tracks_via_duckd:
+            from .tracks_duckd import DuckdTrackDrive  # noqa: PLC0415
 
-        tracks = TrackDrive(controller, calibration)
+            tracks = DuckdTrackDrive(controller, calibration, args.duckd_socket or DEFAULT_SOCKET)
+            logging.info("履帶：經 duckd 開車（%s），不借匯流排", args.duckd_socket or DEFAULT_SOCKET)
+        else:
+            from .tracks import TrackDrive  # noqa: PLC0415  雙足不載入 duck_tracks
+
+            tracks = TrackDrive(controller, calibration)
         if args.html_legless is not None:
             html = args.html_legless
         else:

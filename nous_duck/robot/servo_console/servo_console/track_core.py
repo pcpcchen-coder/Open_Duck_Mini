@@ -85,6 +85,9 @@ class CycleResult:
     outlier_events: list = field(default_factory=list)  # 這一圈補齊下一筆的離群事件（safety.OutlierEvent）
 
 
+WHEEL_SIDES_ZH = {"left": "左履帶", "right": "右履帶"}
+
+
 class TrackCore:
     """一組履帶的狀態：斜坡、安全監看、最新讀值。不拿鎖、不持有匯流排：每個方法都由呼叫端傳入 `bus`。"""
 
@@ -122,6 +125,32 @@ class TrackCore:
         self._slow: dict[int, dict] = {}
         self._next_fast = 0.0
         self._next_slow = 0.0
+
+    def wheel_rows(self) -> list[dict]:
+        """兩顆驅動舵機最新讀值（給狀態畫面）：控制台與 duckd 的 drive-status 用同一份欄位。"""
+        cfg = self.drive.cfg
+        spm = cfg.steps_per_meter
+        rows = []
+        for side, sid, sign in (("left", self.left_id, cfg.left_sign), ("right", self.right_id, cfg.right_sign)):
+            t = self.telemetry.get(sid)
+            rows.append({
+                "id": sid,
+                "side": side,
+                "zh": WHEEL_SIDES_ZH[side],
+                "mode": self.modes.get(sid),
+                "torque": self.torque.get(sid),
+                "ok": t is not None,
+                "speed_steps": None if t is None else round(t.speed_steps, 1),
+                # 往前為正（套用校正檔的安裝正負號；未校正時是預設值，見 calibration）
+                "speed_mps": None if t is None else round(sign * t.speed_steps / spm, 4),
+                "rpm": None if t is None else round(W.steps_to_rpm(t.speed_steps), 1),
+                "load_pct": None if t is None else round(t.load_pct, 1),
+                "current_ma": None if t is None else round(t.current_ma, 1),
+                "temperature": None if t is None else t.temp_c,
+                "voltage": None if t is None else t.voltage_v,
+                "status": [] if t is None else t.status_text,
+            })
+        return rows
 
     def reset_monitor(self) -> None:
         """解除緊急停止時：清掉安全監看鎖住的原因（斜坡維持現狀）。"""
