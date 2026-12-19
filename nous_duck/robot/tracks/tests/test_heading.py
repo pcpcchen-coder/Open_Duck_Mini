@@ -258,8 +258,8 @@ def test_cli_moving_during_bias_refuses(capsys):
 
 def test_achievable_yaw_rate_matches_c_line_numbers():
     b = DriveConfig().track_width_m
-    assert hdg.achievable_yaw_rate(DriveConfig().max_track_speed, b) == pytest.approx(0.64, abs=0.01)
-    assert hdg.achievable_yaw_rate(0.09, b) == pytest.approx(0.48, abs=0.01)
+    assert hdg.achievable_yaw_rate(DriveConfig().max_track_speed, b) == pytest.approx(0.62, abs=0.005)
+    assert hdg.achievable_yaw_rate(0.09, b) == pytest.approx(0.47, abs=0.005)
 
 
 def _plant(tracker, desired, eff, seconds=3.0, dt=0.05):
@@ -319,9 +319,13 @@ def test_rig_rate_loop_records_applied_body_command():
             self.rows.append(rec)
     rig.log = Log()
     run_guarded(rig, lambda: rig.loop(1.0, command=lambda now: rig.command_body(0.0, 0.9, now)), out=rig.out)
-    moving = [r for r in rig.log.rows if "body_yaw_cmd" in r]
-    assert moving and moving[-1]["body_yaw_cmd"] == pytest.approx(0.64, abs=0.01)  # 限幅後的車身指令，不是鏈輪速度
-    assert moving[-1]["rate_saturated"] and moving[-1]["imu_ok"]
+    rows = [r for r in rig.log.rows if r.get("kin_yaw_cmd")]
+    yaws = [r["body_yaw_cmd"] for r in rows]
+    assert yaws[0] < 0.2  # 斜坡剛開始：回報斜坡後的值
+    cap = hdg.achievable_yaw_rate(rig.drive_cfg.max_track_speed, rig.drive_cfg.track_width_m)
+    assert max(yaws) == pytest.approx(cap, abs=0.001)  # 斜坡走完：夾到做得到的上限之後的車身指令，不是鏈輪速度
+    assert all(y <= cap + 1e-4 for y in yaws)
+    assert rows[-1]["rate_saturated"] and rows[-1]["imu_ok"]
 
 
 @pytest.mark.parametrize("deg", [90, -90, 360])
@@ -380,3 +384,71 @@ def test_cli_no_rate_loop_still_turns(capsys):
     rc = main(["turn", "--sim", "--deg", "90", "--sim-slip", "0.37", "--no-rate-loop", *CAL])
     out = capsys.readouterr().out
     assert rc == 0 and "沒有內迴路" in out
+
+
+# ---------------------------------------------------------------- 邊走邊轉（C 線核對 ADR-0027 第 1、2、3 點）
+
+
+def test_yaw_priority_vx():
+    vmax, b = 0.1195, 0.2344
+    assert hdg.yaw_priority_vx(0.1195, 0.0, vmax, b) == pytest.approx(0.1195)
+    assert hdg.yaw_priority_vx(0.1195, 0.5, vmax, b) == pytest.approx(0.1195 - 0.5 * b / 2)
+    assert hdg.yaw_priority_vx(-0.1195, -0.5, vmax, b) == pytest.approx(-(0.1195 - 0.5 * b / 2))
+    assert hdg.yaw_priority_vx(0.03, 0.5, vmax, b) == pytest.approx(0.03)  # 夠用就不縮
+    assert hdg.yaw_priority_vx(0.1, 1.02, vmax, b) == pytest.approx(0.0, abs=1e-3)  # 原地轉到上限：vx 讓光
+
+
+def test_rate_tracker_limited_flag_stops_windup():
+    t = hdg.YawRateTracker(0.64, 1.02)
+    for k in range(40):  # 一直被夾（實際只有一半），但運動學轉速還沒碰到 max_kin
+        t.update(0.3, 0.1, k * 0.05, limited=True)
+    assert t.integral == 0.0
+    t2 = hdg.YawRateTracker(0.64, 1.02)
+    t2.update(0.3, 0.5, 0.0, limited=True)
+    t2.update(0.3, 0.5, 0.05, limited=True)
+    assert t2.integral < 0  # 往回的誤差照樣積分（可以退出飽和）
+
+
+def _log_rows(rig):
+    class Log:
+        rows = []
+
+        def write(self, rec):
+            self.rows.append(rec)
+    rig.log = Log()
+    return rig.log.rows
+
+
+def test_full_speed_forward_plus_heading_correction_yields_vx_and_does_not_wind_up():
+    """導航行進中 fwd＝v_max 0.1195 再加航向修正：以前 limit_pair 會把兩邊一起縮，轉速追不上、積分一直累積。"""
+    rig, chassis, _ = _rig(slip=0.37, rate_loop=True)
+    rows = _log_rows(rig)
+    vmax, b = rig.drive_cfg.max_track_speed, rig.drive_cfg.track_width_m
+    run_guarded(rig, lambda: rig.loop(4.0, command=lambda now: rig.command_body(vmax, 0.2, now)), out=rig.out)
+    steady = [r for r in rows if 2.0 < r["t"] < 3.9]
+    assert steady and not any(r["clamped"] for r in steady)  # limit_pair 沒有再縮
+    kin = steady[-1]["kin_yaw_cmd"]
+    assert steady[-1]["body_vx_cmd"] == pytest.approx(vmax - kin * b / 2, abs=1e-3)  # 回報讓路後的 vx
+    assert steady[-1]["vx_requested"] == pytest.approx(vmax, abs=1e-4)
+    assert steady[-1]["body_yaw_cmd"] == pytest.approx(0.2, abs=1e-3)
+    assert abs(rig.rate_loop.integral) < 0.5
+    real = [r["imu_rate_avg"] for r in steady if r.get("imu_rate_avg") is not None]
+    assert sum(real) / len(real) == pytest.approx(0.2, abs=0.01)  # 實際轉速追到 0.2
+
+
+def test_body_vx_cmd_is_after_the_ramp():
+    rig, _, _ = _rig(rate_loop=True)
+    rows = _log_rows(rig)
+    run_guarded(rig, lambda: rig.loop(1.0, command=lambda now: rig.command_body(0.1, 0.0, now)), out=rig.out)
+    assert rows[0]["body_vx_cmd"] < 0.05 and rows[0]["drive_limited"]  # 加速斜坡上：回報斜坡後的值
+    assert max(r["body_vx_cmd"] for r in rows) == pytest.approx(0.1, abs=1e-6)
+
+
+def test_record_has_instant_and_average_rate():
+    rig, _, _ = _rig(slip=0.37, rate_loop=True)
+    rows = _log_rows(rig)
+    run_guarded(rig, lambda: rig.loop(2.0, command=lambda now: rig.command_body(0.0, 0.3, now)), out=rig.out)
+    r = [x for x in rows if x.get("imu_rate_avg") is not None]
+    assert r and all("imu_rate" in x for x in r)
+    early = r[2]  # 加速中：瞬時值比整個週期的平均大
+    assert early["imu_rate"] >= early["imu_rate_avg"]
