@@ -4,7 +4,7 @@
 脖子的動作跟表情也要正常．不要再切開！」「我要鴨子整體可以一起控制，不要再分只控頭 或是只控輪子！通通一起控制！」
 
 所以平常只有這一條路：匯流排、BNO055、眼睛都在 duckd 手上，這個模組只把頁面的操作轉成 duckd 本機控制介面的指令
-（介面是 A 線、J 線 2026-12-19 在共用筆記對齊的；duckd 那一側是 A 線：A2a #245 已合併，A2b 還沒做）：
+（介面是 A 線、J 線 2026-12-19 在共用筆記對齊的；duckd 那一側是 A 線：A2a #245、A2b #248，2026-12-19 都已合併）：
 
 - 搖桿／方向鍵 → `drive-cmd {vx, vy:0, yaw, duration 0.5}`，頁面每 0.15 s 送一次。A2a 之後 yaw 是**車身真的轉速**
   （duckd 的 track_core 用陀螺儀追），上限 `yaw_max_body`；A2a 之前的 duckd 沒有航向回饋，yaw 是運動學轉速，照實寫。
@@ -23,7 +23,8 @@ duckd 是舊版（沒有對應的指令，回 `unknown cmd`；航向、轉到角
 調校（維修）模式（控制台向 duckd 借匯流排）：不能開車、不能從這裡動頭（頭由關節滑桿控制）；履帶狀態改由
 `local`（tracks.TrackDrive，只讀）讀，進來時扭力開著就照規則關掉。
 
-驗證層級：單元測試（假的 duckd：`fake_duckd.py` 與測試裡的回覆）；A2a 已合併但沒有和真的 duckd 接起來測，A2b 還沒做；**沒有在實機上跑過**。
+驗證層級：單元測試（假的 duckd：`fake_duckd.py` 與測試裡的回覆，欄位對齊 #245／#248）；沒有和真的 duckd 程式接起來測。
+實機（整合線轉述）：A 線 2026-12-19 部署後左轉 90° 驗收一次通過；右轉、搖桿、頁面動頭頸、表情音效還沒在實機驗。
 """
 
 from __future__ import annotations
@@ -207,7 +208,7 @@ class DuckdTrackDrive:
                 raise TrackError(f"{OLD}（要 A2b）：不會 look")
             if not reply.get("ok"):
                 raise TrackError(f"duckd look：{reply.get('error') or reply}")
-            self.last_look = {k: reply.get(k) for k in ("goal_deg", "clamped", "bounds_deg", "reach_s", "hold_s")}
+            self.last_look = {k: reply.get(k) for k in ("goal_deg", "clamped", "bounds_deg", "reach_s", "hold_s", "auto_engaged")}
             self._next_status = 0.0
             return {"look": self.last_look}
 
@@ -359,9 +360,11 @@ class DuckdTrackDrive:
         elif _unknown(reply):
             self._imu, self._imu_reason = None, OLD + "（要 A2a）：還沒有 imu-status（duckd 還沒持有 BNO055）"
         elif not reply.get("ok"):
+            # 讀值過期或 duckd 沒持有（code imu_unavailable）：照實寫 error；控制台仍不開 I2C（imu_owned）
             self._imu, self._imu_reason = None, str(reply.get("error") or reply)
         else:
-            self._imu = reply.get("imu") if isinstance(reply.get("imu"), dict) else {k: v for k, v in reply.items() if k != "ok"}
+            # duckd（A2a #245）的欄位放在最上層，ok 也是讀值本身的 ok；舊草案的巢狀 {"imu": {...}} 也收
+            self._imu = dict(reply["imu"]) if isinstance(reply.get("imu"), dict) else dict(reply)
             self._imu_reason = None
 
     def imu_owned(self) -> bool:

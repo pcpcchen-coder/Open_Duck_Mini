@@ -230,7 +230,7 @@ C 線讀 v2 7b76bac 後的結論（文字評估，沒跑模擬；整合線轉述
 | `robot/tracks/duck_tracks/heading.py` | J 線 | 跟硬體無關的部分：航向來源介面（`HeadingSource.read(now)`）、陀螺儀積分（控制迴圈內或背景執行緒）、融合方位角展開、零點偏差、看門狗、合理性檢查、**轉速追蹤內迴路**、轉到角度、直行保持航向 | **做了** |
 | `duck_tracks` 的 rig 與 CLI | J 線 | 每個週期讀一次航向、失效停車、里程用 IMU 轉角、`command_body` 走內迴路；新指令 `turn --deg`、`straight --vx`；模擬車身 `SimChassis`；實機讀法 `imu_bno055.py` | **做了**。模擬測過；實機讀法**沒在實機跑過** |
 | `servo_console/track_core.py` | J 線（duckd 用；控制台不再自己開車） | `set_heading` 接航向來源；每圈讀航向、看門狗、合理性檢查、內迴路、轉速優先 vx 讓路、零偏順便更新、轉到角度（心跳）、`applied`；**不自己開 I2C** | **做了**（J1，單元測試＋模擬匯流排＋假陀螺儀） |
-| 控制台「操控」頁 | J 線（J2） | 搖桿、轉到角度、頭頸、表情，全部經 duckd（§2.5）；維修模式只讀；Sensors 經 `imu-status` | **做了**（J2，單元測試＋假 duckd（mock）＋本機瀏覽器手動預覽）；沒上實機。頭頸、表情要等 A2b |
+| 控制台「操控」頁 | J 線（J2） | 搖桿、轉到角度、頭頸、表情，全部經 duckd（§2.5）；維修模式只讀；Sensors 經 `imu-status` | **做了**（J2 #246；J3 補顯示修正、3D 暫停重繪與自動降畫質）。單元測試＋假 duckd（mock）＋本機瀏覽器手動預覽；實機：部署後左轉 90° 驗收一次（A 線，2026-12-19），其餘還沒驗 |
 | duckd | **A 線**（A2） | 常駐擁有 BNO055，`set_heading` 接進 `track_core`；`drive-turn`、`imu-status`、`drive-status` 新欄位（§2.5） | **做了**（A2，`duckd/imu.py`、`duckd/tracks.py`；單元測試＋模擬匯流排＋假陀螺儀、假 BNO055，**沒上實機**）。給導航的 gyro_z 等 schema 升版 |
 | 導航、模擬（`duck_nav`、`sim/tracks_sim`） | C 線 | 反應表維持 yaw_eff 1.0（B）；依做得到的最大轉速重產 turn／turn_fine（C）；`require_gyro` 第二層 | 不改；C 線等這份 ADR 定好介面再改 |
 
@@ -275,7 +275,9 @@ duckd 本機指令與欄位（A 線、J 線 2026-12-19 對齊；duckd-ctl 本機
 - 調校模式改名「維修」：只做偏移、舵機設定、掃描、單顆測試；履帶只讀，開車回「先結束調校才能開車」。控制台借匯流排開車的程式拿掉了。
 - duckd 持有 BNO055 時（有 `imu-status`）控制台不開 I2C。
 - duckd 還沒有 A2a 的指令時（A2a 部署到 Pi 之前）：開車照舊，但寫明「這版 duckd 還沒有航向回饋：沒有參考 IMU」；其他新功能 disabled 並寫原因。這段過渡期不另外擋掉開車（§2.5 之前的約定）。
-- A2a（#245，航向回饋、`drive-turn`、`imu-status`）已合併；A2b（`look` 自動接手、`status.head`、表情清單、`express` 帶 `sound:true` 與音效回報）還沒做。A2b 之前，頭頸滑桿、表情清單、手動表情音效在頁面上 disabled 並寫原因。
+- A2a（#245，航向回饋、`drive-turn`、`imu-status`）與 A2b（#248，`look` 自動接手、`status.head`、表情清單、`express` 帶 `sound:true` 與音效回報）2026-12-19 都已合併。duckd 比這些舊時，對應的功能在頁面上 disabled 並寫要哪一批。
+- 部署相依（A 線提）：A2a 的 duckd 和 J2 的控制台要一起部署（舊控制台會自己開 I2C）；A2b 的 duckd 和 duck-voice 要一起部署。
+- 頁面心跳留在主執行緒、不搬 Worker（頁面卡住就該停車）；開車／轉向時 3D 暫停重繪，心跳斷過就自動降一級 3D 畫質（使用者 2026-12-19 決定，J3 做了）。
 
 ### 2.6 速度上限（已決定）與不在這份 ADR 裡的
 
@@ -341,3 +343,5 @@ duckd 本機指令與欄位（A 線、J 線 2026-12-19 對齊；duckd-ctl 本機
 | `heading.BiasTracker`、`TurnSession`、來源的 `set_bias` | 5 個測試 | 單元測試（`tests/test_heading.py`） |
 | 控制台「操控」頁（J2）：搖桿 yaw 夾到 `yaw_max_body` 並照檔位縮、轉到 90° 有心跳會到、心跳斷會停、頭頸 look 帶 hold_s 2 且放手交還對話、表情帶 sound 並照實轉回報、表情等回覆時不拿鎖、緊急停止頭和履帶一起停、IMU 斷線拒絕出力、維修模式不能開車也不能動頭、舊版 duckd 每個功能寫原因、duckd 斷線再連上重拿表情清單 | 14 個測試＋調校模式只讀 9 個 | 單元測試＋**假 duckd（mock）**：裡面跑真的 `track_core`，航向是模擬陀螺儀（有效比例 0.61 常數）（`servo_console/tests/test_operate_duckd.py`、`test_legless_tracks.py`） |
 | 「操控」頁畫面 | 轉到 +90° 的進度、拖頭左右滑桿後「頭聽：手動」、按「開心」後眼睛與聲音分兩行（聲音「不知道有沒有出聲（mock）」）、舊版 duckd 時每個功能的原因 | 本機內建瀏覽器**手動預覽**（假 duckd）；沒有自動化的無頭瀏覽器測試；**沒有上過實機** |
+| 「操控」頁 J3：航向 ±180°＋累積、三個轉速分開寫、開車／轉向時 3D 暫停重繪、心跳斷後自動降一級 3D 畫質、音效原因代碼對齊 duck-voice 與 duckd、`imu-status` 最上層欄位（修掉 J2 把 `ok` 丟掉、感測分頁一直顯示沒資料的錯）、`look` 的 `auto_engaged` | 音效代碼核對 5 個測試（直接讀 Python 原始碼）、假 duckd 對齊 #245／#248 的格式 6 個測試；±180° 換算與原因翻譯用一次性腳本核對（沒有前端測試框架） | 單元測試＋假 duckd（mock）＋本機內建瀏覽器手動預覽；3D 暫停與降畫質**沒有在慢的裝置上驗** |
+| 實機：經 duckd 轉到角度 | 左轉 90°：陀螺儀 89.12°，使用者目視剛好 90°（比例係數 0.972 已寫進校正檔） | 實機落地，一次，A 線 2026-12-19 部署 v2 後回報、整合線轉述；右轉、搖桿、頁面頭頸、表情音效還沒驗 |
