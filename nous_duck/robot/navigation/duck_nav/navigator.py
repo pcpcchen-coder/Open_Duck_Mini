@@ -96,6 +96,11 @@ class NavConfig:
     #: 失敗原因暫用既有的 `lost`，`data.cause = "imu_unavailable"`；要不要成為獨立原因要改 schema 升版，列為後續。
     gyro_stop_s: float = 0.3
     gyro_fail_s: float = 3.0
+    #: 純里程模式（ADR-0028 §2.4，家中導航第一階段，沒有標籤）：不停下來掃描找標籤；位置不確定度超過
+    #: 「未定位」門檻，或這個任務累積走超過 `dr_max_distance_m`，就停車、任務失敗
+    #: （reason `lost`，data.cause `dead_reckoning_limit`）。預設關（雙足與模擬行為不變）。
+    dead_reckoning: bool = False
+    dr_max_distance_m: float = 8.0
     localizer: LocalizerConfig = field(default_factory=LocalizerConfig)
     planner: PlannerConfig = field(default_factory=PlannerConfig)
 
@@ -157,6 +162,7 @@ class Navigator:
         self._scan: dict | None = None
         self._moving_since: float | None = None
         self._gyro_missing_since: float | None = None
+        self._dr_distance = 0.0
         self._stopzone_since: float | None = None
         self._phase_t0 = 0.0
         self._events: list[dict] = []
@@ -187,12 +193,18 @@ class Navigator:
         goal = Pose2D(gx, gy, wrap(d.yaw + math.pi))
         return self._start("return_home", self.map.dock.place, goal, goal.yaw, request_id)
 
-    def cancel(self, mission_id: str | None = None) -> dict:
+    def cancel(self, mission_id: str | None = None, detail: dict | None = None) -> dict:
+        """取消任務。`detail` 會放進 mission_failed 事件的 data（例如執行器的 `cause`）。"""
         m = self.mission
         if m is None or (mission_id is not None and mission_id != m.mission_id):
             return {"status": "rejected", "reason": "no_mission"}
-        self._fail("cancelled")
+        self._fail("cancelled", detail)
         return {"status": "accepted", "mission_id": m.mission_id}
+
+    def take_events(self) -> list[dict]:
+        """拿走 step 以外產生的事件（例如 `cancel`）；之後的 `NavOutput.events` 不會再出現它們。"""
+        ev, self._events = self._events, []
+        return ev
 
     def where(self) -> dict:
         """`where` 指令與 `state.location` 的資料：只有地點 ID 與不確定度，不含座標。"""
@@ -261,6 +273,7 @@ class Navigator:
         self._scan = None
         self._moving_since = None
         self._stopzone_since = None
+        self._dr_distance = 0.0
         self._set_phase("undocking" if self.on_dock else "planning")
         return {"status": "accepted", "mission_id": m.mission_id}
 
@@ -342,6 +355,8 @@ class Navigator:
             self._gyro_missing_since = self.t
         wz = frame.gyro_z if gyro else self._v_est[2]
         self.loc.predict(frame.dt, self._v_est[0], self._v_est[1], wz, gyro)
+        if self.mission is not None:
+            self._dr_distance += math.hypot(self._v_est[0], self._v_est[1]) * max(frame.dt, 0.0)
         self.loc.update(frame.tags)
         if frame.charging is True and self.map.dock is not None:
             self.set_docked()
@@ -424,8 +439,15 @@ class Navigator:
         head0 = HeadTarget()
         ph = m.phase
 
+        # 純里程模式：不掃描；未定位或走太遠就停（ADR-0028 §2.4）。
+        if self.cfg.dead_reckoning:
+            too_far = self._dr_distance > self.cfg.dr_max_distance_m
+            if not self.loc.localized or too_far:
+                self._fail("lost", {"cause": "dead_reckoning_limit", "pos_sigma_m": round(self.loc.pos_sigma, 3),
+                                    "distance_m": round(self._dr_distance, 2), "limit": "distance" if too_far else "uncertainty"})
+                return stop, head0
         # 掃描（未定位或不確定度偏高）可以打斷大部分階段。
-        if ph in ("planning", "navigating", "final_turn", "dock_approach", "localizing"):
+        elif ph in ("planning", "navigating", "final_turn", "dock_approach", "localizing"):
             need = not self.loc.localized
             soft = (
                 ph == "navigating"
