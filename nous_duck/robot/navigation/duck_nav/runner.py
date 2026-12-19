@@ -5,12 +5,15 @@
 每拍（20 Hz）：
 
 1. 讀 duckd 的 `drive-status`，組成 `SensorFrame`（ADR-0028 §2.2）：
-   - `gyro_z` ＝ 兩次讀值的 `heading.yaw_deg` 差 ÷ 讀值時間差；讀值時間＝收到回覆的時間 − `heading.age_s`。
+   - `gyro_z` ＝ 兩次讀值的 `heading.yaw_deg` 差 ÷ 讀值時間差。讀值時間用 `heading.t`（duckd 給的實際取樣時間，A 線 #255）；
+     舊版 duckd 沒有這個欄位時，退回「收到回覆的時間 − `heading.age_s`」。
      `heading.ok` 是 false 或讀值太舊就給 None，導航的 `require_gyro` 會停車（ADR-0027 第二層）。
-   - `applied_cmd` ＝ `applied {vx, yaw}`；`stepping` ＝ `not drive.stopped`；沒有標籤、障礙、充電訊號。
+   - `applied_cmd` ＝ `applied {vx, yaw}`；`stepping` ＝ `measured.moving`（輪子回讀量到的，A 線 #255）。
+     `measured.moving` 是 null（讀不到或太舊）或沒有這個欄位時，**不當成沒在動**，退回 `not drive.stopped`。沒有標籤、障礙、充電訊號。
      履帶不在 ready／stopping（扭力關著）時一律當成沒在動（0 指令、`stepping` False），否則導航會以為照自己的指令在走。
-2. 檢查有沒有別人在開車（§2.3 第一階段的偵測）：`vx_requested`（真 duckd 另外看 `last.cmd`）連續 2 拍和自己上一拍送的不一樣，
-   或有別人的「轉到角度」在跑 → 停止送指令（不送 `drive-stop`，不去停人的操作）、任務取消，`cause: console_override`。
+2. 檢查有沒有別人在開車（§2.3 第一階段的偵測）：`vx_requested`（原本要的 vx；duckd 有 `yaw_requested` 時也比轉速）連續 2 拍
+   和自己上一拍送的不一樣，或有別人的「轉到角度」在跑 → 停止送指令（不送 `drive-stop`，不去停人的操作）、任務取消，`cause: console_override`。
+   **不比 `last.cmd`**：那是 track_core 的輸出（讓路、補打滑之後），不是收到的指令。沒有 `yaw_requested` 時，只改轉速、vx 剛好相同的搶車偵測不到。
 3. `Navigator.step(frame)` → `drive-cmd {vx, vy: 0, yaw, duration}`；`yaw` 是車身轉速。duration 0.3 s 每拍重送：
    執行器被殺掉時，duckd 最多 0.3 s 後照斜坡停車。
 4. 看門狗：`drive-status` 連續讀不到超過 0.3 s、duckd 回 estop 或 `imu_*` → 送一次 `drive-stop`，任務取消（cause 照實）。
@@ -104,6 +107,9 @@ class FrameBuilder:
         self._yaw: float | None = None  # rad，累積
         self._read_t: float | None = None
         self._rate: float | None = None
+        self._t_src: str | None = None  # "heading.t"／"age_s"：兩種時間不同時鐘，換來源就重新起算
+        #: 最近一拍用了哪些欄位（測試與記錄用）
+        self.used: dict[str, str | None] = {"time": None, "moving": None}
 
     def build(self, st: dict | None, now: float) -> SensorFrame:
         dt = 0.0 if self._t is None else max(0.0, now - self._t)
@@ -114,7 +120,14 @@ class FrameBuilder:
             age = h.get("age_s")
             if h.get("ok") and h.get("yaw_deg") is not None and age is not None and age <= self.max_age_s:
                 yaw = float(h["yaw_deg"]) * DEG
-                read_t = now - float(age)
+                # 讀值時間：duckd 有 `heading.t`（實際取樣時間，duckd 的單調時鐘）就用它，只拿來算差；
+                # 沒有（舊版 duckd）就退回「收到回覆的時間 − age_s」
+                src = "heading.t" if h.get("t") is not None else "age_s"
+                read_t = float(h["t"]) if src == "heading.t" else now - float(age)
+                if src != self._t_src:  # 不能跨時鐘相減；上一個轉速沿用一拍
+                    self._read_t = self._yaw = None
+                    self._t_src = src
+                self.used["time"] = src
                 if self._read_t is not None and read_t - self._read_t > 1e-4:
                     self._rate = (yaw - self._yaw) / (read_t - self._read_t)
                     self._yaw, self._read_t = yaw, read_t
@@ -123,16 +136,23 @@ class FrameBuilder:
                 gyro = self._rate if self._rate is not None else 0.0
             else:
                 self._read_t = self._yaw = self._rate = None
+                self.used["time"] = None
             ap = st.get("applied")
             drv = st.get("drive") or {}
             if st.get("state") in ("ready", "stopping"):
                 applied = (float(ap["vx"]), 0.0, float(ap["yaw"])) if ap else (0.0, 0.0, 0.0)
-                stepping = None if "stopped" not in drv else not drv["stopped"]
+                moving = (st.get("measured") or {}).get("moving")
+                if moving is not None:  # 量到的（輪子回讀）；null＝讀不到或太舊，不能當成沒在動，退回指令端
+                    stepping, self.used["moving"] = bool(moving), "measured"
+                else:
+                    stepping = None if "stopped" not in drv else not drv["stopped"]
+                    self.used["moving"] = "drive.stopped"
             else:  # 扭力關著（還沒 start、閒置關掉、急停後）：車不會動，不要讓導航以為照自己的指令在走
                 applied, stepping = (0.0, 0.0, 0.0), False
         else:
             self._read_t = self._yaw = self._rate = None
             applied, stepping = None, None
+            self.used = {"time": None, "moving": None}
         return SensorFrame(t=now, dt=dt, gyro_z=gyro, applied_cmd=applied, stepping=stepping)
 
 
@@ -226,8 +246,10 @@ class NavRunner:
             req = st.get("vx_requested")
             if req is not None and abs(float(req) - mine[0]) > 1e-3:
                 diff = True
-            last = (st.get("last") or {}).get("cmd")
-            if last is not None and (abs(float(last[0]) - mine[0]) > 1e-3 or abs(float(last[1]) - mine[1]) > 1e-3):
+            # 不能比 `last.cmd`：真 duckd 那是 track_core 這一圈的輸出（vx 讓路後、轉速內迴路補過打滑），
+            # 只要在轉就對不上（2026-12-19 J 線發現）。`yaw_requested`（原本要的車身轉速）有才比（A 線 PR-1 會加）。
+            yreq = st.get("yaw_requested")
+            if yreq is not None and abs(float(yreq) - mine[1]) > 1e-3:
                 diff = True
         self._mismatch = self._mismatch + 1 if (diff or other_turn) else 0
         return self._mismatch >= self.cfg.override_ticks

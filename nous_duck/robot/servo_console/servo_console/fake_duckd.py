@@ -12,7 +12,13 @@ A 線提案第 1、8 節）回覆，讓頁面不用真的鴨子就能開發與�
 - 表情：`expressions`（從 `duck_eyes.EXPRESSIONS`／`NOUS_ALLOWED` 產生；匯入不了就照實回錯誤）、
   `express {name, duration_s, sound}`。**沒有眼睛、沒有聲音**：有音效的表情 `sound.played` 一律 null、reason 是 `mock`；
   沒有音效的回 `no_sound`（和 duckd 一樣）。
-- `imu-status`：欄位放在最上層（和 duckd/imu.py 一樣），模擬讀值（euler 的 yaw 跟著模擬航向），標 `mock: true`。
+- `drive-status` 的欄位和 duckd/tracks.py 的 `TrackDrive.snapshot` 一樣（ADR-0028 §5 第 6 項，2026-12-19）：
+  `odometry`（鏈輪位置展開取增量，轉角用模擬陀螺儀）、`last`（這一圈 track_core 的輸出：斜坡、內迴路之後給運動學的 vx、yaw，
+  **不是客戶端送的值**）、`limits`、`ids`、`torque_off`、`verification`，另外標 `mock: true`。
+  開車擁有權欄位 `owner`、`preempted_count`、`last_preempted` 有，但**假 duckd 不做來源仲裁**：固定 null／0／null（mock）。
+  `tests/test_fake_duckd_matches_duckd.py` 直接 import 真的 duckd 程式比對欄位名稱。
+- `imu-status`：欄位和 duckd/imu.py 一樣放在最上層；模擬讀值（euler 的 yaw 跟著模擬航向）。`gyro.dead` 之後超過 1 s
+  才 `ok:false`＋「讀值過期」，其他欄位留最後一次的值（和 duckd 一樣）。標 `mock: true`。
 - `status`、`engage`、`release`、`estop`、`clear-estop`、`lend_bus`、`reclaim_bus`（調校模式交接）。
 
 `flags` 可以關掉某些指令，模擬「舊版 duckd」（回 `unknown cmd`），測頁面怎麼顯示不能用的原因。
@@ -28,11 +34,12 @@ import time
 from pathlib import Path
 
 from .bus import MockBus
-from .track_core import DEG, CalibrationStatus, TrackCore, TrackCoreError
+from .track_core import DEG, FAST_EVERY_S, W, CalibrationStatus, TrackCore, TrackCoreError
 
 from duck_tracks.calibration import TrackCalibration, calibrated  # noqa: E402
 from duck_tracks.heading import HeadingReading  # noqa: E402
 from duck_tracks.imu_calibration import ImuCalibration, ImuCalibrationStatus  # noqa: E402
+from duck_tracks.odom import Odometry  # noqa: E402
 
 HEAD_JOINTS = ("neck_pitch", "head_pitch", "head_yaw", "head_roll")
 #: duckd 預設頭部範圍（duckd/limits.default_head_range，2026-12-19 算出來的度數）；這裡是抄的（mock）
@@ -41,6 +48,7 @@ HEAD_SPEED_DEG_S = 30.0
 MOCK_CAL = calibrated(TrackCalibration(40, 41, -1, 1, "mock（假 duckd；數值同 2026-12-19 實機 T3）"))
 COMMAND_MAX_S = 3.0
 READY_IDLE_S = 10.0
+IMU_STALE_S = 1.0  # duckd/imu.py 的 STALE_S
 LOOP_S = 0.05
 ALL_CMDS = frozenset({"status", "engage", "release", "rest", "estop", "clear-estop", "lend_bus", "reclaim_bus",
                       "drive-start", "drive-cmd", "drive-stop", "drive-status", "drive-turn", "imu-status",
@@ -61,6 +69,8 @@ class SimGyro:
         self.true_yaw = 0.0
         self._t: float | None = None
         self.errors = 0
+        self.samples = 0
+        self.last_ok_t: float | None = None  # 最後一次讀到的時間（imu-status 的 age_s）
 
     def describe(self) -> str:
         return "模擬陀螺儀（mock：輪速 × 0.61＋固定零偏）"
@@ -93,6 +103,8 @@ class SimGyro:
             self.errors += 1
             self._t = now
             return None
+        self.samples += 1
+        self.last_ok_t = now
         rate = self.scale * (raw - self.bias)
         if self._t is not None and now > self._t:
             self.yaw += rate * (now - self._t)
@@ -153,6 +165,13 @@ class FakeDuckd:
         self.expr_source = "presence"
         self.expr_until: float | None = None
         self.calls: list[dict] = []
+        # drive-status 的 odometry／last／torque_off（照 duckd/tracks.py 的 TrackDrive；ADR-0028 §5 第 6 項）
+        self.odom = Odometry(self.core.drive.cfg)
+        self.unwrap = {i: W.Unwrapper() for i in self.core.ids}
+        self._odom_t: float | None = None
+        self.last: dict | None = None
+        self.torque_off_info: dict | None = None
+        self._imu_dead_since: float | None = None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._server = None
@@ -188,15 +207,20 @@ class FakeDuckd:
             if res.tripped:
                 self.fault.extend(r for r in res.tripped if r not in self.fault)
                 self.state = "stopping"
+            self._update_odometry(now)
             out = res.out
+            self.last = {"t": round(now, 3), "cmd": [round(out.cmd_vx, 3), round(out.cmd_yaw, 3)],
+                         "tracks_mps": [round(out.left_mps, 3), round(out.right_mps, 3)],
+                         "steps": [round(out.left_steps), round(out.right_steps)], "clamped": out.clamped,
+                         "deadman": out.deadman}
             if self.state == "stopping" and out.stopped:
-                self._torque_off()
+                self._torque_off("safety" if self.fault else "stop")
             elif self.state == "ready":
                 busy = self._cmd_until is not None or (self.core.turn is not None and self.core.turn.active)
                 if out.stopped and not busy:
                     self._idle_since = now if self._idle_since is None else self._idle_since
                     if now - self._idle_since >= READY_IDLE_S:
-                        self._torque_off()
+                        self._torque_off(f"停著超過 {READY_IDLE_S:g} s 沒有指令")
                 else:
                     self._idle_since = None
 
@@ -208,8 +232,27 @@ class FakeDuckd:
         if self.hold_until is not None and now >= self.hold_until:
             self.hold_until = None
 
-    def _torque_off(self) -> None:
-        self.core.torque_off(self.bus)
+    def _update_odometry(self, now: float) -> None:
+        """和 duckd 的 TrackDrive.cycle 一樣：鏈輪位置展開取增量；有航向來源時轉角用陀螺儀的平均轉速。"""
+        pos = self.core.fast_positions()
+        if pos is None:
+            return
+        d = {}
+        for sid in self.core.ids:
+            u = self.unwrap[sid]
+            u.update(pos[sid])
+            d[sid] = u.last_delta
+        rate = self.core.rate_avg if self.core.heading is not None else None
+        dt = None if self._odom_t is None else now - self._odom_t
+        if rate is not None and dt is not None and 0 < dt <= 0.5:
+            self.odom.update(d[self.core.left_id], d[self.core.right_id], rate, dt)
+        else:
+            self.odom.update(d[self.core.left_id], d[self.core.right_id])
+        self._odom_t = now
+
+    def _torque_off(self, why: str = "stop") -> None:
+        ok, err = self.core.torque_off(self.bus)
+        self.torque_off_info = {"why": why, "confirmed": ok, "error": err}
         self.state = "off"
         self._cmd_until = None
         self._idle_since = None
@@ -293,7 +336,7 @@ class FakeDuckd:
     def _c_lend_bus(self, req, now):
         if self.state != "off":
             self.core.stop_command(now)
-            self._torque_off()
+            self._torque_off("匯流排借給控制台")
         was = self.engaged
         self.engaged = self.parked = False
         self.bus_lent = {"holder": req.get("holder", "舵機控制台"), "pid": req.get("pid")}
@@ -313,6 +356,9 @@ class FakeDuckd:
         if self.estop_reason:
             return {"ok": False, "error": "緊急停止中"}
         self.core.torque_on(self.bus, now)
+        # duckd 的 _reset_session：每次 start 重來（里程本身累積、不歸零，和 duckd 一樣）
+        self.unwrap = {i: W.Unwrapper() for i in self.core.ids}
+        self._odom_t = None
         self.fault = []
         self.state = "ready"
         return {"ok": True, "state": "ready"}
@@ -358,25 +404,47 @@ class FakeDuckd:
                "drive": {"cmd_vx": round(d.cmd_vx, 4), "cmd_yaw": round(d.cmd_yaw, 4), "left_mps": round(d.left, 4),
                          "right_mps": round(d.right, 4), "stopped": d.stopped, "estop": d.estop_reason,
                          "deadman": bool(out and out.deadman), "clamped": bool(out and out.clamped)},
-               "odometry": None}
+               "ids": {"left": self.core.left_id, "right": self.core.right_id},
+               "last": self.last,
+               "torque_off": self.torque_off_info,
+               "odometry": self._odometry(),
+               # 開車擁有權（duckd TrackDrive，ADR-0028 §2.3 第 3 點）：假 duckd 不做仲裁，固定「沒人擁有、沒被搶過」（mock）
+               "owner": None, "preempted_count": 0, "last_preempted": None,
+               "limits": {"ready_idle_s": READY_IDLE_S, "max_track_speed_mps": round(d.cfg.max_track_speed, 3),
+                          "accel_mps2": d.cfg.accel, "decel_mps2": d.cfg.decel, "deadman_s": d.cfg.deadman_s,
+                          "command_max_s": COMMAND_MAX_S, "rate_hz": round(1 / FAST_EVERY_S)},
+               "verification": "mock：假 duckd（servo_console/fake_duckd.py），MockBus＋模擬陀螺儀，沒有車"}
         if self.heading_on:
             rep.update(self.core.status_extras(now))
         return rep
+
+    def _odometry(self) -> dict:
+        p = self.odom.pose
+        return {"x_m": round(p.x, 3), "y_m": round(p.y, 3), "theta_rad": round(p.theta, 3),
+                "distance_m": round(p.distance, 3), "left_m": round(self.odom.left_m, 3),
+                "right_m": round(self.odom.right_m, 3), "yaw_source": p.yaw_source, "yaw_reliable": p.yaw_reliable}
 
     def _c_imu_status(self, req, now):
         """欄位照 duckd/imu.py 的 status()（A2a #245）：放在最上層；讀不到時 ok:false 帶 error。"""
         base = {"scale": 1.0, "scale_source": "mock", "calibration_file": "（mock：沒有校正檔）", "owner": "duckd",
                 "bias_ready": self.core.bias.ready, "mock": True,
                 "verification": "mock：假 duckd 的模擬陀螺儀，沒有 BNO055"}
-        if self.gyro.dead:
-            return {"ok": False, "age_s": None, "error": "IMU 讀值過期（mock：模擬 IMU 讀不到）", **base}
-        yaw_deg = (self.gyro.yaw / DEG + 180.0) % 360.0 - 180.0
-        return {"ok": True, "age_s": 0.0, "extra_age_s": 0.0,
-                "euler_deg": [round(-yaw_deg % 360.0, 1), 0.0, 0.0],
-                "accel": [0.0, 0.0, 9.8], "gyro": [0.0, 0.0, round(self.gyro.body_rate(), 3)],
-                "calibration": [3, 3, 3, 0], "temperature_c": 30,
-                "samples": 0, "read_errors": 0, "last_error": None, "extra_errors": 0,
-                "source": "mock：模擬陀螺儀", **base}
+        # 和 duckd 一樣：讀值超過 IMU_STALE_S 沒更新就 ok:false＋error，其他欄位照樣給（最後一次的值）
+        g = self.gyro
+        age = None if g.last_ok_t is None else max(0.0, now - g.last_ok_t)
+        fresh = age is not None and age <= IMU_STALE_S
+        yaw_deg = (g.yaw / DEG + 180.0) % 360.0 - 180.0
+        has = g.last_ok_t is not None
+        out = {"ok": fresh, "age_s": None if age is None else round(age, 3), "extra_age_s": None if age is None else round(age, 3),
+               "euler_deg": [round(-yaw_deg % 360.0, 1), 0.0, 0.0] if has else None,
+               "accel": [0.0, 0.0, 9.8] if has else None,
+               "gyro": [0.0, 0.0, 0.0 if g.dead else round(g.body_rate(), 3)] if has else None,
+               "calibration": [3, 3, 3, 0] if has else None, "temperature_c": 30 if has else None,
+               "samples": g.samples, "read_errors": g.errors, "last_error": "mock：模擬 IMU 讀不到" if g.dead else None,
+               "extra_errors": 0, "source": g.describe(), **base}
+        if not fresh:
+            out["error"] = "IMU 讀值過期（讀取執行緒卡住或 I2C 一直失敗）" if has else "IMU 還沒有讀到值"
+        return out
 
     def _c_look(self, req, now):
         raw = req.get("targets_deg") or {}

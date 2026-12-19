@@ -280,7 +280,7 @@ def test_imu_status_top_level_fields_reach_sensors_tab(rig):
 def test_imu_stale_is_still_owned_by_duckd(rig):
     """讀值過期時 duckd 回 ok:false＋error：控制台照樣當作 duckd 持有（不開 I2C），畫面寫 error。"""
     rig.fake.handle({"cmd": "fake-imu", "dead": True})
-    rig.run(0.6)
+    rig.run(1.3)  # 和 duckd 一樣：超過 1 s 沒更新才算過期
     assert rig.t.imu_owned()
     imu = rig.app.state()["imu"]
     assert not imu["ok"] and "過期" in imu["error"] and imu["via"] == "duckd"
