@@ -8,6 +8,10 @@
 
 座標：yaw 逆時針（從上面看往左轉）為正，單位 rad，**不包**（轉兩圈就是 4π），從開始讀的那一刻算 0。
 
+**比例係數與零點偏差只在來源這一層套一次**（`scale`、`bias`）：`HeadingReading` 的 yaw、rate
+都是「乘過係數、扣過零點偏差」的值（rate＝scale ×（sign × 讀值 − bias））。控制器、里程、之後給導航的
+gyro_z 都直接用，不要再乘（和「打滑只補一次」同一個原則，ADR-0027 §2.4）。
+
 兩層（ADR-0027 §2.4，和 C 線對齊）：
 - **內迴路＝轉速追蹤**（`YawRateTracker`）：收「車身要轉多快」（rad/s，真的轉速），用陀螺儀量到的轉速
   把實際轉速追上去，輸出給差速運動學的轉速指令（會比車身指令大，因為打滑）。導航、控制台按鍵都走這一層。
@@ -87,11 +91,12 @@ class GyroIntegrator:
     """
 
     def __init__(self, read_rate: Callable[[], float | None], *, bias: float = 0.0, sign: int = 1,
-                 max_gap_s: float = 0.25, name: str = "陀螺儀 z 軸積分"):
+                 scale: float = 1.0, max_gap_s: float = 0.25, name: str = "陀螺儀 z 軸積分"):
         if sign not in (1, -1):
             raise ValueError("sign 只能是 +1 或 −1")
         self.read_rate = read_rate
         self.bias = bias
+        self.scale = scale
         self.sign = sign
         self.max_gap_s = max_gap_s
         self.name = name
@@ -100,7 +105,7 @@ class GyroIntegrator:
         self.skipped_gaps = 0
 
     def describe(self) -> str:
-        return f"{self.name}（零點偏差 {self.bias:+.4f} rad/s 已扣除，正負號 {self.sign:+d}）"
+        return f"{self.name}（零點偏差 {self.bias:+.4f} rad/s 已扣除，比例係數 {self.scale:g}，正負號 {self.sign:+d}）"
 
     def raw_rate(self) -> float | None:
         r = self.read_rate()
@@ -110,7 +115,7 @@ class GyroIntegrator:
         r = self.raw_rate()
         if r is None:
             return None
-        rate = r - self.bias
+        rate = self.scale * (r - self.bias)
         if self._last is not None:
             t0, r0 = self._last
             dt = now - t0
@@ -131,13 +136,14 @@ class BackgroundGyro:
     """
 
     def __init__(self, read_rate: Callable[[], float | None], *, period_s: float = 0.02, stale_s: float = 0.1,
-                 bias: float = 0.0, sign: int = 1, max_gap_s: float = 0.25, clock: Callable[[], float] = time.monotonic,
+                 bias: float = 0.0, sign: int = 1, scale: float = 1.0, max_gap_s: float = 0.25,
+                 clock: Callable[[], float] = time.monotonic,
                  name: str = "陀螺儀 z 軸積分（背景讀取）"):
         if sign not in (1, -1):
             raise ValueError("sign 只能是 +1 或 −1")
         self.read_rate = read_rate
         self.period_s, self.stale_s, self.max_gap_s = period_s, stale_s, max_gap_s
-        self.bias, self.sign, self.clock, self.name = bias, sign, clock, name
+        self.bias, self.sign, self.scale, self.clock, self.name = bias, sign, scale, clock, name
         self.yaw = 0.0
         self.samples = 0
         self.errors = 0
@@ -149,7 +155,8 @@ class BackgroundGyro:
         self._thread: threading.Thread | None = None
 
     def describe(self) -> str:
-        return f"{self.name}（零點偏差 {self.bias:+.4f} rad/s 已扣除，正負號 {self.sign:+d}，每 {self.period_s:g} s 讀一次）"
+        return (f"{self.name}（零點偏差 {self.bias:+.4f} rad/s 已扣除，比例係數 {self.scale:g}，正負號 {self.sign:+d}，"
+                f"每 {self.period_s:g} s 讀一次）")
 
     def start(self) -> None:
         if self._thread is None:
@@ -175,7 +182,7 @@ class BackgroundGyro:
                 self.errors += 1
                 return
             raw = self.sign * float(r)
-            rate = raw - self.bias
+            rate = self.scale * (raw - self.bias)
             if self._last is not None:
                 dt = t - self._last[0]
                 if 0 < dt <= self.max_gap_s:
@@ -393,6 +400,7 @@ class TurnToAngle:
         self.start_yaw: float | None = None
         self.start_t: float | None = None
         self.turned = 0.0
+        self.done = False  # 到了（在容許範圍內或轉過頭）
 
     def remaining(self) -> float:
         return self.angle - self.turned
@@ -417,6 +425,7 @@ class TurnToAngle:
         self.turned = reading.yaw - self.start_yaw
         rem = self.remaining()
         if abs(rem) <= self.cfg.tolerance or (self.angle != 0 and rem * self.angle < 0):
+            self.done = True
             return HeadingCommand(0.0, 0.0, done=True)
         if now - self.start_t > self.cfg.timeout_s:
             return HeadingCommand(0.0, 0.0, fault=f"轉向超過 {self.cfg.timeout_s:g} s 還沒到（剩 {rem / DEG:+.1f}°）")

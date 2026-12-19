@@ -405,7 +405,8 @@ class SimChassis:
 
     def __init__(self, link: SimLink, left_id: int, right_id: int, *, left_sign: int, right_sign: int,
                  steps_per_meter: float, track_width_m: float, slip: float = 0.0, right_scale: float = 1.0,
-                 gyro_bias: float = 0.0, gyro_noise: float = 0.0, dropout_at: float | None = None, seed: int = 0):
+                 gyro_bias: float = 0.0, gyro_noise: float = 0.0, dropout_at: float | None = None, seed: int = 0,
+                 gyro_gain: float = 1.0):
         if not 0.0 <= slip < 1.0:
             raise ValueError("打滑比例要在 0～1 之間（不含 1）")
         self.link = link
@@ -416,6 +417,7 @@ class SimChassis:
         self.slip = slip
         self.right_scale = right_scale
         self.gyro_bias = gyro_bias
+        self.gyro_gain = gyro_gain  # 陀螺儀報的＝真的 × gain（晶片比例誤差；12-19 這台約 1/0.972 ≈ 1.029）
         self.gyro_noise = gyro_noise
         self.dropout_at = dropout_at
         self.rng = random.Random(seed)
@@ -441,7 +443,7 @@ class SimChassis:
         if self._dropped():
             return None
         noise = self.rng.gauss(0.0, self.gyro_noise) if self.gyro_noise > 0 else 0.0
-        return self.rate + self.gyro_bias + noise
+        return self.gyro_gain * self.rate + self.gyro_bias + noise
 
     def heading_angle(self) -> float | None:
         """模擬的融合方位角（rad，包在 −π～π，沒有漂移）；IMU 斷線後回傳 None。"""

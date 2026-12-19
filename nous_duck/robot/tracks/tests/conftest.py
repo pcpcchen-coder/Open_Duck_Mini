@@ -22,3 +22,11 @@ def _no_machine_calibration(tmp_path, monkeypatch):
     from duck_tracks import calibration
 
     monkeypatch.setattr(calibration, "DEFAULT_PATH", tmp_path / "no_tracks_calibration.json")
+
+
+@pytest.fixture(autouse=True)
+def _no_machine_imu_calibration(tmp_path, monkeypatch):
+    """測試不讀這台機器的 ~/duck/imu_calibration.json：預設指到一個不存在的檔（＝未校正、係數 1.0）。"""
+    from duck_tracks import imu_calibration
+
+    monkeypatch.setattr(imu_calibration, "DEFAULT_PATH", tmp_path / "no_imu_calibration.json")

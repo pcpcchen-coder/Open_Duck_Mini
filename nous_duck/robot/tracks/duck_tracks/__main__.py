@@ -21,6 +21,7 @@ from dataclasses import dataclass
 
 from . import calibration as calmod
 from . import heading as hdg
+from . import imu_calibration as imucal
 from . import sim as simmod
 from .drive import DEFAULT_ACCEL, DEFAULT_DEADMAN_S, DEFAULT_DECEL, DriveConfig
 from .rig import Outcome, RecordLog, RigConfig, RigError, TrackRig, run_guarded
@@ -536,6 +537,7 @@ def with_rig(args, what: list[str], body_factory, signs=None, deadman=None, real
     real_imu = None
     if use_heading:
         try:
+            resolve_gyro_scale(args)  # IMU 校正檔壞掉：不猜，連線前就拒絕
             if heading_kind(args) == "bno055":
                 real_imu = open_real_imu(args)  # 先開 IMU：打不開就不碰舵機匯流排
         except HeadingSetupError as e:
@@ -642,6 +644,24 @@ def heading_kind(args) -> str:
     return kind
 
 
+def resolve_gyro_scale(args) -> float:
+    """陀螺儀比例係數：命令列 > IMU 校正檔 > 1.0（未校正）。校正檔壞掉丟 HeadingSetupError。"""
+    if getattr(args, "gyro_scale", None) is not None:
+        try:
+            imucal.ImuCalibration(args.gyro_scale, "命令列 --gyro-scale")
+        except imucal.ImuCalibrationError as e:
+            raise HeadingSetupError(str(e)) from e
+        args.gyro_scale_value = args.gyro_scale
+        args.gyro_scale_note = f"陀螺儀比例係數 {args.gyro_scale:g}（命令列 --gyro-scale）"
+        return args.gyro_scale
+    st = imucal.load_imu_calibration(args.imu_calibration)
+    if st.error:
+        raise HeadingSetupError(f"IMU 校正檔讀不懂：{st.error}。修好、刪掉（＝未校正，係數 1.0），或用 --gyro-scale 指定。")
+    args.gyro_scale_value = st.scale
+    args.gyro_scale_note = st.describe()
+    return st.scale
+
+
 def open_real_imu(args) -> hdg.BackgroundGyro:
     from .imu_bno055 import ImuOpenError, open_gyro_z
 
@@ -650,7 +670,7 @@ def open_real_imu(args) -> hdg.BackgroundGyro:
         read_z, close, note = open_gyro_z()
     except ImuOpenError as e:
         raise HeadingSetupError(str(e)) from e
-    gyro = hdg.BackgroundGyro(read_z, sign=args.imu_sign, name=note)
+    gyro = hdg.BackgroundGyro(read_z, sign=args.imu_sign, scale=args.gyro_scale_value, name=note)
     gyro.close_device = close
     gyro.start()
     original_close = gyro.close
@@ -672,13 +692,16 @@ def make_heading(args, c: Conn, cfg: DriveConfig, real_imu=None):
             c.link, args.left, args.right, left_sign=cfg.left_sign, right_sign=cfg.right_sign,
             steps_per_meter=cfg.steps_per_meter, track_width_m=cfg.track_width_m, slip=args.sim_slip,
             right_scale=args.sim_right_scale, gyro_bias=args.sim_gyro_bias, gyro_noise=args.sim_gyro_noise,
-            dropout_at=None if args.sim_imu_dropout is None else c.clock.now() + args.sim_imu_dropout)
+            dropout_at=None if args.sim_imu_dropout is None else c.clock.now() + args.sim_imu_dropout,
+            gyro_gain=args.sim_gyro_gain)
         args.sim_chassis = chassis
         print(f"【模擬航向（mock）】打滑比例 {args.sim_slip:g}、右邊有效速度 ×{args.sim_right_scale:g}、"
-              f"陀螺儀零點偏差 {args.sim_gyro_bias:+g} rad/s")
+              f"陀螺儀零點偏差 {args.sim_gyro_bias:+g} rad/s、陀螺儀比例誤差 ×{args.sim_gyro_gain:g}")
         if args.heading_source == "angle":
             return hdg.AngleHeading(chassis.heading_angle, name="模擬融合方位角")
-        source = hdg.GyroIntegrator(chassis.gyro_rate, sign=args.imu_sign, name="模擬陀螺儀 z 軸積分")
+        source = hdg.GyroIntegrator(chassis.gyro_rate, sign=args.imu_sign, scale=args.gyro_scale_value,
+                                    name="模擬陀螺儀 z 軸積分")
+    print(args.gyro_scale_note)
     if args.bias_seconds > 0:
         source.bias = measure_bias(source, c.clock, args.bias_seconds)
         print(f"靜止 {args.bias_seconds:g} s 估的陀螺儀零點偏差：{source.bias:+.4f} rad/s（之後扣掉）")
@@ -728,19 +751,23 @@ def _heading_command(rig: TrackRig, ctl, now: float) -> None:
 
 
 def cmd_turn(args) -> int:
+    return _turn(args, args.deg, args.turn_timeout)
+
+
+def _turn(args, deg: float, timeout_s: float, holder: dict | None = None, note: str = "") -> int:
     cfgt = hdg.TurnConfig(max_rate=args.max_yaw, min_rate=args.min_yaw, slow_zone=math.radians(args.slow_deg),
-                          tolerance=math.radians(args.tol_deg), timeout_s=args.turn_timeout)
-    ctl = hdg.TurnToAngle(math.radians(args.deg), cfgt)
-    what = [f"原地轉 {args.deg:+g}°（逆時針為正），用航向來源當回饋：最快 {args.max_yaw:g} rad/s，"
+                          tolerance=math.radians(args.tol_deg), timeout_s=timeout_s)
+    ctl = hdg.TurnToAngle(math.radians(deg), cfgt)
+    what = [f"原地轉 {deg:+g}°（逆時針為正），用航向來源當回饋：最快 {args.max_yaw:g} rad/s，"
             f"剩 {args.slow_deg:g}° 起線性減速到 {args.min_yaw:g} rad/s，剩 {args.tol_deg:g}° 停；"
-            f"超過 {args.turn_timeout:g} s 沒到就停。要放在地上（架空時陀螺儀不會動，會停車）。"]
+            f"超過 {timeout_s:g} s 沒到就停。要放在地上（架空時陀螺儀不會動，會停車）。" + note]
 
     def factory(rig, cfg):
         rig.sim_chassis = getattr(args, "sim_chassis", None)
 
         def body():
             try:
-                rig.loop(args.turn_timeout + 1.0, command=lambda now: _heading_command(rig, ctl, now), phase="turn")
+                rig.loop(timeout_s + 1.0, command=lambda now: _heading_command(rig, ctl, now), phase="turn")
             except _Quit:
                 pass
 
@@ -748,12 +775,89 @@ def cmd_turn(args) -> int:
             turned = rig.heading_turned()
             extra = []
             if turned is not None:
-                extra.append(f"目標 {args.deg:+g}°，停下後 {math.degrees(turned):+.1f}°，"
-                             f"誤差 {math.degrees(turned) - args.deg:+.1f}°（含停車時的過衝）")
+                extra.append(f"目標 {deg:+g}°，停下後 {math.degrees(turned):+.1f}°，"
+                             f"誤差 {math.degrees(turned) - deg:+.1f}°（含停車時的過衝）")
+            if holder is not None:
+                holder["turned"] = turned
+                holder["done"] = ctl.done
             heading_summary(rig, extra)
         return body, after
 
     return with_rig(args, what, factory, use_heading=True)
+
+
+def _ask_float(prompt: str) -> float | None:
+    try:
+        text = input(prompt).strip()
+    except EOFError:
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def cmd_gyro_scale(args) -> int:
+    """校正輔助：閉迴路轉 N 圈 → 人對照地面基準輸入還差幾度 → 算新係數並印出。寫檔要 --write 再輸入 yes。"""
+    try:
+        current = resolve_gyro_scale(args)
+    except HeadingSetupError as e:
+        print(f"❌ {e}")
+        return EXIT_FAIL
+    print(f"目前：{args.gyro_scale_note}")
+    if args.measured_deg is not None:
+        measured = math.radians(args.measured_deg)
+        print(f"不轉圈，用給的數字算：航向來源報 {args.measured_deg:+g}°（當時係數 {current:g}）")
+    else:
+        sign = 1 if args.direction == "left" else -1
+        deg = 360.0 * args.turns * sign
+        timeout = args.turn_timeout or (abs(math.radians(deg)) / (0.6 * args.max_yaw) + 20.0)
+        holder: dict = {}
+        rc = _turn(args, deg, timeout, holder,
+                   note=" 開始前先在地上做基準（例如車頭對齊地板接縫），停下後對照它看還差幾度。")
+        if rc != EXIT_OK or not holder.get("done") or holder.get("turned") is None:
+            print("❌ 轉圈沒有正常轉完，不算係數。")
+            return rc if rc != EXIT_OK else EXIT_FAIL
+        measured = holder["turned"]
+    short = args.short_deg
+    if short is None:
+        short = _ask_float("對照地面基準：車頭還要往同一個方向再轉幾度才對齊？（轉過頭填負的，例如 -5）> ")
+        if short is None:
+            print("沒有輸入數字，不算係數。")
+            return EXIT_FAIL
+    try:
+        new = imucal.scale_from_observation(current, measured, math.radians(short))
+    except ValueError as e:
+        print(f"❌ {e}")
+        return EXIT_FAIL
+    actual = math.degrees(measured) - math.copysign(short, measured)
+    print(f"航向來源報 {math.degrees(measured):+.1f}°、目視還差 {short:+g}° → 實際約 {actual:+.1f}°")
+    print(f"新的陀螺儀比例係數：{current:g} × {actual:.1f} ÷ {math.degrees(measured):.1f} = {new:.4f}")
+    print("這是一次、一個方向、一個轉速的結果；換方向、換轉速再量一次，差不多才可信。")
+    try:
+        cal = imucal.ImuCalibration(round(new, 4), args.source or "（未填）")
+    except imucal.ImuCalibrationError as e:
+        print(f"❌ {e}")
+        return EXIT_FAIL
+    if not args.write:
+        print("沒有寫檔（要寫加 --write --source \"日期、怎麼量\"）。")
+        return EXIT_OK
+    if not args.source:
+        print("--write 要給 --source（日期、怎麼量）。")
+        return EXIT_USAGE
+    path = args.imu_calibration or imucal.DEFAULT_PATH
+    print(f"要寫入 {path}：")
+    print(json.dumps(cal.to_json(), ensure_ascii=False, indent=2))
+    if not confirm("確定要寫入嗎？", args.yes):
+        print("已取消，沒有寫入。")
+        return EXIT_FAIL
+    imucal.write_imu_calibration(cal, path)
+    back = imucal.load_imu_calibration(path)
+    if back.calibration != cal:
+        print(f"❌ 寫完讀回不一致：{back.describe()}")
+        return EXIT_FAIL
+    print(f"✅ 已寫入並讀回：{back.describe()}")
+    return EXIT_OK
 
 
 def cmd_straight(args) -> int:
@@ -1039,6 +1143,12 @@ def build_parser() -> argparse.ArgumentParser:
     i.add_argument("--bias-seconds", type=float, default=1.0, help="開始前靜止估零點偏差的秒數（0＝不估）")
     i.add_argument("--no-rate-loop", action="store_true",
                    help="不用轉速追蹤內迴路，角度迴路的輸出直接當運動學轉速（A 線 12-19 實驗的做法）")
+    i.add_argument("--imu-calibration", default=None,
+                   help=f"IMU 校正檔（陀螺儀比例係數；預設 {imucal.DEFAULT_PATH}；不存在＝未校正、係數 1.0）")
+    i.add_argument("--gyro-scale", type=float, default=None,
+                   help="陀螺儀比例係數（實際轉角＝陀螺儀積分 × 係數），蓋過 IMU 校正檔")
+    i.add_argument("--sim-gyro-gain", type=float, default=1.0,
+                   help="模擬：陀螺儀報的＝真的 × 這個值（晶片比例誤差；12-19 這台約 1.029）")
     i.add_argument("--sim-slip", type=float, default=0.0, help="模擬：轉向打滑比例（0.37≈12-19 木地板原地轉）")
     i.add_argument("--sim-right-scale", type=float, default=1.0, help="模擬：右履帶有效速度比例（0.98＝直行會往右偏）")
     i.add_argument("--sim-gyro-bias", type=float, default=0.0, help="模擬：陀螺儀零點偏差 rad/s")
@@ -1052,6 +1162,22 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--slow-deg", type=float, default=60.0, help="剩幾度開始減速（預設 60）")
     p.add_argument("--tol-deg", type=float, default=1.0, help="剩幾度就停（預設 1）")
     p.add_argument("--turn-timeout", type=float, default=hdg.TURN_TIMEOUT_S, help=f"總時間上限 s（預設 {hdg.TURN_TIMEOUT_S:g}）")
+    p = sub.add_parser("gyro-scale", parents=[conn, motion, imu],
+                       help="校正陀螺儀比例係數：閉迴路轉 N 圈、輸入目視還差幾度、算出係數（預設不寫檔）")
+    p.add_argument("--turns", type=int, default=2, help="轉幾圈（預設 2）")
+    p.add_argument("--direction", choices=("left", "right"), default="left")
+    p.add_argument("--short-deg", type=float, default=None,
+                   help="對照地面基準，車頭還要往同方向再轉幾度（轉過頭給負的）；不給就在轉完後問")
+    p.add_argument("--measured-deg", type=float, default=None,
+                   help="不轉圈：直接給航向來源報的角度（°），只算係數")
+    p.add_argument("--max-yaw", type=float, default=hdg.TURN_MAX_RATE)
+    p.add_argument("--min-yaw", type=float, default=hdg.TURN_MIN_RATE)
+    p.add_argument("--slow-deg", type=float, default=60.0)
+    p.add_argument("--tol-deg", type=float, default=1.0)
+    p.add_argument("--turn-timeout", type=float, default=None, help="總時間上限 s（預設依圈數算）")
+    p.add_argument("--write", action="store_true", help="把算出的係數寫進 IMU 校正檔（會先印出內容、問 yes）")
+    p.add_argument("--source", default=None, help="這個係數怎麼來的（--write 時必填）")
+    p.add_argument("--yes", action="store_true", help="不問直接寫入（測試用）")
     p = sub.add_parser("straight", parents=[conn, motion, imu], help="直行並用航向回饋保持方向（要放在地上）")
     p.add_argument("--vx", type=float, required=True, help="前進速度 m/s（負的＝後退）")
     p.add_argument("--seconds", type=float, default=3.0)
@@ -1164,7 +1290,7 @@ def resolve_sides(args) -> int | None:
 HANDLERS = {
     "ports": cmd_ports, "scan": cmd_scan, "setid": cmd_setid, "setup": cmd_setup, "restore": cmd_restore,
     "run": cmd_run, "drive": cmd_drive, "sweep": cmd_sweep, "heat": cmd_heat, "calibrate": cmd_calibrate,
-    "calibration": cmd_calibration, "turn": cmd_turn, "straight": cmd_straight,
+    "calibration": cmd_calibration, "turn": cmd_turn, "straight": cmd_straight, "gyro-scale": cmd_gyro_scale,
 }
 
 
