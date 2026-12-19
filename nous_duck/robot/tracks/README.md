@@ -174,7 +174,7 @@ python -m duck_tracks run   --sim --sim-state /tmp/sim.json --vx 0.1 --seconds 5
 
 - 沒有接進 duckd：鴨子身上的差速驅動後端、`walk` 指令從 `unsupported` 變成可用，是評估的第二階段。
 - 沒有 duck-link：不能從 Nous 控制，也不回報給 Nous。
-- 航向回饋（`turn`、`straight`）只在模擬測過；實機讀法照 A 線實驗腳本寫好，還沒在實機跑過。控制台、duckd 也還沒接（`track_core` 下一批；duckd 歸 A 線）。
+- 航向回饋（`turn`、`straight`）只在模擬測過；實機讀法照 A 線實驗腳本寫好，還沒在實機跑過。`track_core` 這邊接好了（2026-12-19，單元測試＋模擬；`BiasTracker` 靜止順便估零偏、`TurnSession` 轉到角度＋心跳）；duckd 接上歸 A 線，控制台改成只經 duckd 開車（ADR-0027 §2.5）。
 - 沒有傾角保護（快翻倒時停車），要等有 IMU。
 
 ## 測試

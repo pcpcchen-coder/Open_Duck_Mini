@@ -452,3 +452,86 @@ def test_record_has_instant_and_average_rate():
     assert r and all("imu_rate" in x for x in r)
     early = r[2]  # 加速中：瞬時值比整個週期的平均大
     assert early["imu_rate"] >= early["imu_rate_avg"]
+
+
+# ------------------------------------------------------------ 零點偏差追蹤、轉向工作階段（J1，2026-12-19）
+def test_bias_tracker_updates_after_still_window():
+    b = hdg.BiasTracker()
+    t = 0.0
+    out = None
+    for _ in range(21):  # 20 Hz、1 s
+        t += 0.05
+        out = b.feed(0.003, True, t) or out
+    assert b.ready and out == pytest.approx(0.003) and b.updates == 1
+    for _ in range(21):  # 靜止多久就更新多久
+        t += 0.05
+        b.feed(0.004, True, t)
+    assert b.updates == 2 and b.bias == pytest.approx(0.004)
+
+
+def test_bias_tracker_rejects_motion_spread_and_large_values():
+    b = hdg.BiasTracker()
+    t = 0.0
+    for k in range(60):
+        t += 0.05
+        b.feed(0.003, k % 10 != 5, t)  # 每 0.5 s 有一拍不是靜止：一段都湊不滿
+    assert not b.ready
+    for k in range(60):
+        t += 0.05
+        b.feed(0.003 + (0.03 if k % 2 else 0.0), True, t)  # 範圍 0.03 > 0.02
+    assert not b.ready
+    for _ in range(60):
+        t += 0.05
+        b.feed(0.2, True, t)  # 太大：在轉
+    assert not b.ready
+    for _ in range(60):
+        t += 0.05
+        b.feed(None, True, t)  # 讀不到
+    assert not b.ready
+
+
+def test_sources_set_bias():
+    g = hdg.GyroIntegrator(lambda: 0.01)
+    g.set_bias(0.01)
+    assert g.read(0.0).rate == pytest.approx(0.0)
+    clock = [0.0]
+    bg = hdg.BackgroundGyro(lambda: 0.01, clock=lambda: clock[0])
+    bg.set_bias(0.004)
+    bg.sample_once()
+    assert bg.read(0.0).rate == pytest.approx(0.006)
+    assert bg.raw_rate() == pytest.approx(0.01)  # 扣偏差前
+
+
+def test_turn_session_results_and_heartbeat():
+    s = hdg.TurnSession("a", 90, 0.0)
+    assert s.active and s.ctl.cfg.timeout_s == pytest.approx(30.0)
+    assert s.update(hdg.HeadingReading(0.1, 0.0, 0.0), 0.1) > 0  # 左轉＝正
+    assert s.update(None, 0.7) == 0.0 and s.result == "heartbeat_lost"
+    s2 = hdg.TurnSession("b", -30, 0.0)
+    assert s2.update(hdg.HeadingReading(0.1, 0.0, 0.0), 0.1) < 0
+    s2.heartbeat(0.4)
+    assert s2.update(hdg.HeadingReading(0.8, -30 * hdg.DEG, 0.0), 0.8) == 0.0 and s2.result == "reached"
+    s2.finish("cancelled", 1.0)
+    assert s2.result == "reached"  # 結果只設一次
+    assert hdg.TurnSession("z", 0, 0.0).result == "reached"
+    for bad in (721, float("nan"), "90"):
+        with pytest.raises(ValueError):
+            hdg.TurnSession("x", bad, 0.0)
+    with pytest.raises(ValueError):
+        hdg.TurnSession("", 10, 0.0)
+    with pytest.raises(ValueError):
+        s.finish("weird", 0.0)
+
+
+def test_turn_session_timeout_formula():
+    assert hdg.turn_timeout_s(0) == pytest.approx(30.0)
+    assert hdg.turn_timeout_s(360) == pytest.approx(40.0)
+    assert hdg.turn_timeout_s(720) == pytest.approx(70.0)
+    s = hdg.TurnSession("t", 360, 0.0, max_rate=0.1)
+    assert s.ctl.cfg.min_rate == pytest.approx(0.1)  # 最高轉速比預設最低還小：最低跟著降
+    t = 0.0
+    while s.active:
+        t += 0.25
+        s.heartbeat(t)
+        s.update(hdg.HeadingReading(t, 0.0, 0.0), t)  # 一直沒轉
+    assert s.result == "timeout" and t == pytest.approx(40.25, abs=0.3)

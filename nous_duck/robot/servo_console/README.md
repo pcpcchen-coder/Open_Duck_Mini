@@ -95,7 +95,7 @@ ssh duck-pi4 'sudo systemctl stop duck-console'
 | `servo_console/body_profile.py` | 機體設定 `biped`／`legless`（A 線，和 duckd 共用 `~/duck/body_profile.json`） |
 | `servo_console/tracks.py`、`tracks_ids.py` | 拆腿版的驅動舵機 40／41：控制台這邊的借還匯流排、按住才走、速度檔位、狀態欄位 |
 | `servo_console/tracks_duckd.py` | 拆腿版「經 duckd 開車」（`--tracks-via-duckd`）：履帶分頁的按鍵轉成 duckd 的 `drive-*`，不借匯流排，開車時照常對話 |
-| `servo_console/track_core.py` | 履帶的共用核心（duckd 也用這份）：匯流排讀寫、出力／關扭力、安全判斷、斜坡（沿用 [`robot/tracks/duck_tracks`](../tracks/README.md)）；匯流排上還有腿部 ID 就不能用 |
+| `servo_console/track_core.py` | 履帶的共用核心（duckd 也用這份）：匯流排讀寫、出力／關扭力、安全判斷、斜坡（沿用 [`robot/tracks/duck_tracks`](../tracks/README.md)）；匯流排上還有腿部 ID 就不能用。航向回饋（[ADR-0027](../../docs/adr/ADR-0027-tracks-heading-feedback.md) §2.5，2026-12-19）：`set_heading` 接 IMU 航向來源後，車身指令走轉速內迴路、可以「轉到角度」，IMU 讀不到、零偏沒估過、IMU 校正檔壞了就不出力；只測過單元測試與模擬，duckd 還沒接上（A 線） |
 | `tests/` | 單元測試（模擬匯流排；`test_body_profile.py`、`test_legless_tracks.py` 是拆腿版） |
 | 頁面原始碼 | [`assembly_viewer/web/src/console/`](../../assembly_viewer/web/src/console/)（沿用檢視器的網格解碼、樣式與打包；`npm run build:console` 產生 `dist/duck_console.html` 與 `dist/console_joints.json`） |
 
