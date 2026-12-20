@@ -138,7 +138,7 @@ A 線要把走路指令來源做成可換的（操作頁「按住才走」、duc
 | [`duck_nav/homebase.py`](duck_nav/homebase.py) | **鴨子的家**（ADR-0028 §2.7）：充電座貼牆、推起點與家附近的目的地、檢查、地圖旁的覆蓋檔 `<名稱>.home.json`；命令列 `show`／`check`／`set`／`serve`（JSON），給控制台呼叫。只用合成地圖測過 |
 | [`duck_nav/tapgo.py`](duck_nav/tapgo.py) | **點地圖出發**（ADR-0030，第一批）：出發前依序檢查（任務鎖、人正在開車或剛按停、位姿、地圖內、沒掃到、禁區、站得下、已經在這、規劃得通、距離上限），再用定位器沿規劃路線預估終點不確定度，超過 0.30 m 就不出發（回 `code`、中文 `message`、`reach_m`、`reach_at`、站不下時的 `suggest`）；位姿檔 `~/duck/nav/state/pose.json`（記當下 duckd 的里程、航向、boot_id，被開過、搬過、重開機就失效）；任務鎖 `mission.lock`（`flock`，家分頁的 `set` 也查）；命令列 `check`／`serve`（閒置 120 s 自己結束）／`pose show｜set-home｜set`／`run`（JSON 行：`accepted` → 每 0.5 s `progress` → `event` → `result`；任意點目的地 `map_point`、可選終點方向、時間上限＝預估 × 1.5 ＋ 30 s；stdin EOF、SIGTERM、SIGINT 都取消並送 `drive-stop`；完成、失敗、取消都寫位姿檔）。SSH 手動跑的 `duck_nav.runner go` 也拿同一個鎖、寫同一份位姿檔（`--state-dir`）。驗證層級：單元測試＋假 duckd（mock），合成地圖；預估和假 duckd 整趟模擬比對 3/3 一致 |
 | [`duck_nav/front.py`](duck_nav/front.py) | **前方鏡頭的接收**（ADR-0029 §8）：檢查 `front_obstacles` 封包、留最新一包、0.3 s 過期、UDP 接收、近車圖層（看到的點記在地圖座標，90 s、2 m、只在 `coverage` 內清）。navigator 的鏡頭模式（`front_vision`）：停止區看當拍的點＋近車圖層（走廊半寬 0.16 m）、看不清楚不前進（可以原地轉）、停滿 4 s 才把近車圖層併進規劃重新繞、每個障礙各繞兩次（離上次被擋 1 m 歸零）、想前進卻看不清楚連續 10 s 失敗（`lost`＋`vision_unavailable`；中間收到一包看得清楚的就重算）、頭被借走另計 60 s、頭停放直接失敗、繞兩次都失敗是 `blocked`＋`front_obstacle`。離座、靠座、退出充電座往前走時也過同一個判斷（不繞路，被擋就等，連續 20 s 失敗；靠座時充電座本身不算障礙）；倒退沒有鏡頭保護，第一次倒退時記 `mission_progress`（`front_camera_not_covering`）。停止區（機身 x 0.05～0.30）整段在鏡頭盲區，全靠近車圖層的記憶，直接在 0.35 m 內出現的東西看不到。執行器與 `tapgo run` 加 `--front-camera` 才打開；沒給＝第一階段，行為不變。驗證層級：單元測試＋假 duckd＋假鏡頭（mock，照假箱子幾何算點，不是雙目偵測） |
-| `tests/` | 289 項（其中 1 項標 `slow`） |
+| `tests/` | 295 項（其中 1 項標 `slow`） |
 
 真的家的地圖含格局資料，**不進 repo**，只存在 Nous 與鴨子本機（`CLAUDE.md` 隱私規則）。
 
