@@ -12,7 +12,7 @@ tracks_duckd.py；沒加 --tracks-via-duckd 時是 tracks.py，只在調校模�
 `drive_torque`、`drive_speed`、`drive_turn`、`drive_stop_mission`、`look`、`express`、`homebase` 動作；狀態多了 `body`、`tracks`、
 `homebase` 欄位，沒有 `feet`。
 
-「鴨子的家」（homebase.py，2026-12-20）：地圖內容只走 `POST /api/homebase`（body `{op: show|check|set, pose}`）這一個端點，
+「鴨子的家」（homebase.py，2026-12-20）：地圖內容只走 `POST /api/homebase`（body `{op: show|check|set, at: [x, y] 或 [x, y, yaw]}`）這一個端點，
 `/api/state` 只回開關（`homebase.enabled`、`fixture`），沒有地圖。之後要加保護就擋這個端點。
 經 duckd 時 IMU 由 duckd 提供（`imu-status`），控制台不開 I2C（ADR-0027 §2.5）。
 
@@ -328,7 +328,7 @@ class ConsoleApp:
             if block:
                 raise CommandError(block)
         try:
-            result = home.call(op, body.get("pose"))
+            result = home.call(op, body.get("at"))
         except HomebaseError as exc:
             raise CommandError(str(exc)) from exc
         if op == "set":

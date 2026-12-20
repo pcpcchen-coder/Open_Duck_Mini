@@ -366,53 +366,65 @@ export interface TracksCalibration {
 }
 
 // ---------------------------------------------------------------- 鴨子的家（duck_nav.homebase，C 線）
-// 欄位照 J 線 2026-12-20 向 C 線提的草案；C 線定稿後照它改。規則都在 duck_nav，頁面只畫與顯示。
-/** [x, y, yaw]：公尺、公尺、弧度（地圖座標，x 往右、y 往上、yaw 0＝朝 +x） */
+// 欄位照 C 線定稿（共用筆記 C-homebase-interface-2026-12-20.md、PR #267、ADR-0028 §2.7）。規則都在 duck_nav，頁面只畫與顯示。
+/** [x, y, yaw]：公尺、公尺、弧度（地圖座標，x 往右、y 往上、yaw 0＝朝 +x、逆時針） */
 export type Pose = [number, number, number];
 export type Rect = [number, number, number, number];
 
-export interface DuckMapView {
-  bounds: Rect;
-  rooms: { id: string; rect: Rect }[];
-  doors: { id: string; center: [number, number]; width_m: number; axis: "x" | "y" }[];
-  zones: { id: string; kind: string; rect: Rect }[];
-  places: { id: string; room?: string; pose: number[] }[];
-  grid?: { resolution_m: number; origin: [number, number]; width: number; height: number; encoding: string; rows: string[] };
-  /** 沒掃到的區域（如果 C 線用矩形表示） */
-  unknown?: Rect[];
+/** errors／warnings：message 是中文，照顯示 */
+export interface HomeMsg {
+  code: string;
+  message: string;
+  detail?: { place?: string; why?: string } & Record<string, unknown>;
 }
 
-export interface HomeRoute {
-  place: string;
-  ok: boolean;
-  reason: string | null;
+export interface HomeGeometry {
+  map_version?: string;
+  synthetic?: boolean;
+  bounds: Rect;
+  grid?: { resolution_m: number; origin: [number, number]; width: number; height: number; encoding: string; rows: string[] };
+  rooms: { id: string; rect: Rect }[];
+  doors: { id: string; center: [number, number]; width_m: number; axis: "x" | "y" }[];
+  /** 禁區、樓梯；沒掃到的區域也在這裡（kind no_go、id 以 unknown_ 開頭） */
+  zones: { id: string; kind: string; rect: Rect }[];
+  places: { id: string; room?: string; pose: number[] }[];
+  dock_size_m?: { depth: number; half_width: number; start_gap: number };
+}
+
+/** 目前存著的鴨子的家（地圖旁的覆蓋檔） */
+export interface HomeSaved {
+  /** 背板貼牆的那一點與鴨子停好時面向的方向 */
+  dock_wall: Pose;
+  start: Pose;
+  home_spot: Pose;
+  updated_at?: string;
+  dock_outline?: number[][];
 }
 
 export interface HomeShow {
   ok: boolean;
   mock?: boolean;
-  synthetic?: boolean;
-  map_version?: string;
-  map: DuckMapView;
-  dock: { pose: Pose; tag_id?: number };
-  staging?: Pose;
-  living_goal?: number[];
-  routes?: HomeRoute[];
+  geometry: HomeGeometry;
+  home: HomeSaved | null;
+  home_file?: string;
+  warnings?: HomeMsg[];
 }
 
 export interface HomeCheck {
   ok: boolean;
   mock?: boolean;
-  pass: boolean;
-  requested: Pose;
-  snapped?: { pose: Pose; wall?: string | null };
-  staging?: Pose;
-  living_goal?: number[];
-  routes?: HomeRoute[];
-  reasons?: string[];
-  /** set：回讀到的 pose */
-  written?: Pose;
+  dock_wall: Pose | null;
+  dock_outline: number[][];
+  start: Pose | null;
+  home_spot: Pose | null;
+  reachable: Record<string, boolean>;
+  errors: HomeMsg[];
+  warnings: HomeMsg[];
+  /** set：寫完讀回比對一致才是 true */
+  written?: boolean;
+  /** set：和原本的位置不同 */
   changed?: boolean;
+  home_file?: string;
 }
 
 export interface HomeReply<T> {

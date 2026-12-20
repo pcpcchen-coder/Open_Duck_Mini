@@ -181,7 +181,8 @@ def main() -> None:
     if profile.legless:
         from .homebase import Homebase  # noqa: PLC0415
 
-        home = Homebase.from_args(args.nav_map, args.nav_python, args.nav_dir, args.mock)
+        home = Homebase.from_args(args.nav_map, args.nav_python, args.nav_dir, args.mock,
+                                  duckd_socket=args.duckd_socket or DEFAULT_SOCKET)  # set 時 duck_nav 自己也問 duckd
         if home.fixture:
             logging.warning("鴨子的家：用合成地圖（fixture）的暫存複本，存檔不會動 repo 的檔案")
         elif home.enabled:
