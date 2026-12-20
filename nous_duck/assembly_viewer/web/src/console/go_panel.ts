@@ -6,6 +6,8 @@
 // - 啟動前每次都要重新勾三條使用條件；啟動後先抬頭、檢查電壓與降頻，任一項不過就不出發並寫原因。
 // - 任務進行中一直看得到大的紅色「停止」；只在任務進行中、這個分頁開著時每 0.5 s 問一次狀態。
 // - 網頁關掉任務照跑（使用者決定）；到了可以直接點下一個點，誤差接著累積。
+// - 文字裡的「位置誤差」一律是 σ（duck_nav 的 sigma_xy、predicted_sigma_m、上限 0.30 m 都是 σ）；只有地圖上的圈畫 2σ。
+//   整合線試用時發現兩處混用（出發前 σ、到達後 ±2σ），讀起來像「預估 0.16、實際 0.30 剛好踩到上限」。
 import { type MapLabels, PRIO } from "./map_labels";
 import type { ConsoleState, GoCheck, GoMission, GoPose, GoStartPose, GoStatus, HomeReply } from "./types";
 
@@ -137,7 +139,7 @@ export class GoPanel {
     poseRow.append(this.poseHome, this.poseReload);
     this.poseSave.addEventListener("click", () => void this.setPose("pose_set"));
     this.poseSetBox.append(
-      el("p", "small", "在地圖上點鴨子現在的位置，按住往車頭的方向拖出箭頭，再按「確定這個位置」。靠眼睛對地圖不準：位置誤差當作 0.10 m、方向 5°，大多只夠走 2～3 m（例如開回家附近）。"),
+      el("p", "small", "在地圖上點鴨子現在的位置，按住往車頭的方向拖出箭頭，再按「確定這個位置」。靠眼睛對地圖不準：位置誤差（σ）當作 0.10 m、方向 5°，大多只夠走 2～3 m（例如開回家附近）。"),
       this.poseSave,
     );
     this.poseNoteEl.hidden = true;
@@ -202,7 +204,7 @@ export class GoPanel {
   }
 
   legend(): string {
-    return "藍虛線圈＝鴨子大約在圈內（2σ）· 箭頭＝車頭方向 · 藍線＝規劃的路線（紅＝不能去）· 小圈＝你點的目的地 · ✕＝大約走到這裡就估不準 · 綠圈＝建議點 · 紅＝禁區／樓梯 · 灰塊＝沒掃到 · 綠線＝門";
+    return "藍虛線圈＝鴨子大約在圈內（半徑 2σ；文字寫的「位置誤差」都是 σ）· 箭頭＝車頭方向 · 藍線＝規劃的路線（紅＝不能去）· 小圈＝你點的目的地 · ✕＝大約走到這裡就估不準 · 綠圈＝建議點 · 紅＝禁區／樓梯 · 灰塊＝沒掃到 · 綠線＝門";
   }
 
   pointerDown(x: number, y: number, scale: number): void {
@@ -444,7 +446,7 @@ export class GoPanel {
       const g = m.progress;
       this.poseLine.className = "note";
       this.poseLine.textContent = g?.pose
-        ? `鴨子現在（行進中的估計）：${xy(g.pose)}${face(g.pose[2])} · 大約在 ±${num(g.sigma_xy !== null ? 2 * g.sigma_xy : null, 2, " m")} 內`
+        ? `鴨子現在（行進中的估計）：${xy(g.pose)}${face(g.pose[2])} · 位置誤差（σ）約 ${num(g.sigma_xy, 2, " m")}`
         : "鴨子現在：任務準備中，出發後這裡顯示行進中的估計";
       return;
     }
@@ -467,7 +469,7 @@ export class GoPanel {
     this.poseLine.className = "note";
     const when = p.updated_at ? ` · 記錄時間 ${p.updated_at}` : "";
     this.poseLine.textContent =
-      `鴨子現在：${xy(p.pose)}${face(p.pose?.[2])} · 大約在 ±${num(p.sigma_xy !== undefined ? 2 * p.sigma_xy : undefined, 2, " m")} 內 · 來源：${SOURCE_ZH[p.source ?? ""] ?? p.source}${when}` +
+      `鴨子現在：${xy(p.pose)}${face(p.pose?.[2])} · 位置誤差（σ）約 ${num(p.sigma_xy, 2, " m")} · 來源：${SOURCE_ZH[p.source ?? ""] ?? p.source}${when}` +
       (p.source === "mission_end" || p.source === "user_set" ? "。搬過或開過它就要重新指定（用手直直搬走，里程比對抓不到）。" : "");
   }
 
@@ -482,7 +484,7 @@ export class GoPanel {
     row("到了以後", this.cand.yaw === null ? "不另外轉（停在到達時的方向）" : `轉到面向 ${wrap180(deg(this.cand.yaw)).toFixed(0)}°`);
     if (typeof r?.length_m === "number") {
       row("路徑長", num(r?.length_m, 1, " m"));
-      row("預估到達時誤差", `${num(r?.predicted_sigma_m, 2, " m")}（上限 ${num(r?.limit_sigma_m, 2, " m")}）`);
+      row("預估到達時位置誤差（σ）", `${num(r?.predicted_sigma_m, 2, " m")}（上限 ${num(r?.limit_sigma_m, 2, " m")}）`);
       if (r?.predicted_time_s !== undefined) row("預估時間", num(r.predicted_time_s, 0, " s"));
     }
     box.append(el("h3", undefined, "目的地"), dl);
@@ -533,7 +535,7 @@ export class GoPanel {
         m.stage === "running" ? `${PHASE_ZH[m.progress?.phase ?? ""] ?? m.progress?.phase ?? "行進中"}` : (STAGE_ZH[m.stage] ?? m.stage);
       const p = m.progress;
       this.runDetail.textContent = p
-        ? `已走 ${num(p.travel_m, 2, " m")} · 還剩 ${num(p.remaining_m, 2, " m")} · 位置誤差約 ±${num(p.sigma_xy !== null ? 2 * p.sigma_xy : null, 2, " m")} · 已過 ${num(p.t, 0, " s")}${m.accepted ? `／上限 ${num(m.accepted.time_limit_s, 0, " s")}` : ""}`
+        ? `已走 ${num(p.travel_m, 2, " m")} · 還剩 ${num(p.remaining_m, 2, " m")} · 位置誤差（σ）約 ${num(p.sigma_xy, 2, " m")} · 已過 ${num(p.t, 0, " s")}${m.accepted ? `／上限 ${num(m.accepted.time_limit_s, 0, " s")}` : ""}`
         : m.accepted
           ? `路徑 ${num(m.accepted.length_m, 1, " m")} · 預估 ${num(m.accepted.predicted_time_s, 0, " s")}`
           : "";
