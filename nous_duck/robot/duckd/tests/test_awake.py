@@ -162,7 +162,7 @@ def test_docked_but_rest_period_does_not_engage():
 
 
 def test_awake_idle_from_rest_pose_rises_slowly_and_no_window_is_safe():
-    h, body = _harness(neck=-58, head=-33)  # 手動從休息姿勢接手：先同步慢慢抬，不會被視窗卡住
+    h, body = _harness(neck=-58, head=-33)  # 從休息姿勢附近交給 presence：先同步慢慢抬，不會被接手視窗卡住
     h.core.presence_motion = True
     h.run(15.0)
     assert math.degrees(body.head["head_pitch"]) > 8 and math.degrees(body.head["neck_pitch"]) > 0
@@ -170,3 +170,9 @@ def test_awake_idle_from_rest_pose_rises_slowly_and_no_window_is_safe():
     h2.core.awake = AwakeSchedule(wall=wall_at(10), synced=lambda: True)
     h2.core.presence_motion = True
     h2.run(5.0)
+
+
+def test_manual_engage_alone_does_not_move_head():
+    h, body = _harness(neck=-58, head=-33)  # 手動出力當下：presence 還沒接手，頭停在原地（和以前一樣）
+    h.run(10.0)
+    assert math.degrees(body.head["head_pitch"]) < -30
