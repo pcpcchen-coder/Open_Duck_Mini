@@ -302,3 +302,56 @@ def test_real_tapgo_with_synthetic_map(tmp_path):
         g.close()
         fake.close()
         shutil.rmtree(d, ignore_errors=True)
+
+
+@pytest.mark.skipif(not (REAL_TAPGO.exists() and "def run_mission" in REAL_TAPGO.read_text(encoding="utf-8")),
+                    reason="repo 的 duck_nav.tapgo 還沒有 run（C 線 #287）")
+def test_real_tapgo_run_end_to_end(joints_file, config_file, tmp_path):  # noqa: F811
+    """控制台的 start（抬頭、電壓檢查、續約）→ 真的 tapgo run → 假 duckd（mock，有迴圈與 unix socket）開到合成地圖上的點；
+    再跑一趟中途按停止。路徑、里程都是假 duckd 模擬的，不代表實機。"""
+    from servo_console.handoff import duckd_request  # noqa: PLC0415
+
+    d = tempfile.mkdtemp(prefix="dk")
+    sock = str(Path(d) / "duckd.sock")
+    fake = FakeDuckd()
+    fake.serve_unix(sock)
+    fake.start()
+    end = time.monotonic() + 5
+    while not (fake.handle({"cmd": "drive-status"}).get("heading") or {}).get("ok") and time.monotonic() < end:
+        time.sleep(0.05)
+    r = Rig(joints_file, config_file, tmp_path)
+    r.t._request = lambda path, req, timeout: duckd_request(sock, req, timeout)  # 控制台改問有迴圈的假 duckd
+    copy = tmp_path / "home.duckmap.json"
+    copy.write_bytes(SYNTHETIC_MAP.read_bytes())
+    home = Homebase(copy, sys.executable, REAL_NAV, fixture=True, duckd_socket=sock)
+    g = NavGo(home, tmp_path / "state", timeout=30.0, serve_timeout=30.0, settle_s=0.2)
+    g.tracks, g.log = r.t, r.app.controller.log
+    try:
+        assert home.call("set", [0.3, 2.2])["written"]
+        start = g.call("pose_home", {})["pose"]
+        goal = [start[0] + 0.5, start[1]]
+        assert g.call("check", {"at": goal})["ok"]
+        g.call("start", {"at": goal, "confirm": OK})
+        end = time.monotonic() + 90
+        while g.running():
+            assert time.monotonic() < end, g.status()
+            time.sleep(0.2)
+        m = g.status()["mission"]
+        assert m["error"] is None and m["result"]["ok"] is True, m["result"]
+        assert m["head"]["reached"] is True and m["accepted"]["length_m"] > 0.3
+        p = g.call("pose", {})
+        assert p["known"] and p["source"] == "mission_end" and abs(p["pose"][0] - goal[0]) < 0.2
+        # 第二趟：出發後按停止 → 停車、任務結束、位置照樣寫
+        g.call("start", {"at": [start[0] + 1.2, start[1]], "confirm": OK})
+        end = time.monotonic() + 30
+        while (g.status()["mission"]["progress"] is None) and time.monotonic() < end:
+            time.sleep(0.1)
+        assert g.call("stop", {})["stopped"]
+        assert not g.running()
+        m = g.status()["mission"]
+        assert m["result"] is not None and m["result"]["ok"] is False and m["stop_requested"] == "你按了停止"
+    finally:
+        g.close()
+        home.close()
+        fake.close()
+        shutil.rmtree(d, ignore_errors=True)

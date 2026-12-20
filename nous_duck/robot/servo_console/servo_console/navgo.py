@@ -210,7 +210,9 @@ class NavGo:
                  "error": None, "exit_code": None, "stop_requested": None, "_stop": threading.Event()}
             self._m = m
         self.log("info", "點地圖出發：按了啟動，先抬頭、檢查電壓（目的地不記在紀錄裡）")
-        threading.Thread(target=self._mission, args=(m,), name="navgo-mission", daemon=True).start()
+        th = threading.Thread(target=self._mission, args=(m,), name="navgo-mission", daemon=True)
+        m["_thread"] = th
+        th.start()
         return self.status()
 
     def stop(self, why: str) -> dict:
@@ -232,6 +234,9 @@ class NavGo:
             except TrackError as exc:  # 停不了要照實說；子行程那邊照樣關
                 notes.append(f"停車指令沒送到：{exc}")
             self._end_proc(proc)
+        th = m.get("_thread")
+        if th is not None and th is not threading.current_thread():
+            th.join(timeout=3.0)  # 讓任務執行緒讀完最後的 result、收好尾，回覆時狀態就是結束（最多等 3 s）
         msg = "已停止" if stage == "running" else "還沒出發，已取消"
         if notes:
             msg += "；" + "；".join(notes)
