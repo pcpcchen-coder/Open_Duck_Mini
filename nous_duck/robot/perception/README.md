@@ -5,7 +5,7 @@
 **眼睛沒在顯示就不開鏡頭**（問 duckd 眼睛的心跳，串流中每秒再查；不合格就不開或立刻關），鏡頭狀態每秒送給 duckd（[`camera-eyes-gate-2026-11-29.md`](../../docs/validation/camera-eyes-gate-2026-11-29.md)）。
 **還沒有**：眼睛外環的顯示（F 線）、雙目校正與估距。頭跟著臉轉使用者決定先不做（11-29），鏡頭之後主要用在定位導航。面板沒有回讀、硬體指示燈沒裝，所以鏡頭只在使用者知情的測試時開，不是常駐服務。
 **前方障礙偵測程式庫**（ADR-0029 PR 1，2026-12-20）：雙目視差→高出地面的點→機身座標障礙點與 `reason`，只在合成雙目 fixture（mock）上驗證（[`front-obstacles-synthetic-2026-12-20.md`](../../docs/validation/front-obstacles-synthetic-2026-12-20.md)）；**還沒有校正工具、送出服務，沒開鏡頭、沒上 Pi**。
-驗證層級：單元測試（185 項）＋合成資料模擬＋**Pi 4 實機（使用者在場，只看數字；人臉與鏡頭部分）**。內參是名目值、**未校準**。
+驗證層級：單元測試（203 項）＋合成資料模擬＋**Pi 4 實機（使用者在場，只看數字；人臉與鏡頭部分）**。內參是名目值、**未校準**。
 紀錄：[`camera-ar0144-2026-11-29.md`](../../docs/validation/camera-ar0144-2026-11-29.md)（現在的鏡頭）、[`camera-uvc-2026-11-29.md`](../../docs/validation/camera-uvc-2026-11-29.md)（換掉的鏡頭）、[`perception-2026-11-25.md`](../../docs/validation/perception-2026-11-25.md)（合成資料）。
 
 ## 職責
@@ -31,12 +31,12 @@
 | `duck_perception/follow_sim.py` | **純運動學模擬**（差速模型，不是步態模擬） | D3 |
 | `duck_perception/stereo_depth.py` | 臉部區塊的雙目視差→距離；量不到回 `None` 與原因 | D4 |
 | `duck_perception/front_calib.py` | 前方障礙偵測的雙目校正參數：JSON 格式、檢查、讀寫、鏡頭姿勢（含低頭角度修正）、校正重映射 | ADR-0029 |
-| `duck_perception/front_obstacles.py` | 前方障礙偵測：StereoBM 視差→機身座標→高出地面 4 cm 的點→分格分團；走廊裡沒視差的成片「洞」也當成可能有東西→最多 64 點、`coverage`、`reason`；送給 duck-nav 的 JSON 與格式檢查 | ADR-0029 |
+| `duck_perception/front_obstacles.py` | 前方障礙偵測：StereoBM 視差→機身座標→高出地面 4 cm 的點→分格分團；走廊裡沒視差的成片「洞」也當成可能有東西→最多 64 點（標 `point_src`）、停車走廊的 `coverage`、給繞路用的 `seen`（偵測半寬 0.40 m）、`reason`；送給 duck-nav 的 JSON 與格式檢查 | ADR-0029 |
 | `duck_perception/synthetic_floor.py` | **mock**：低頭看地板的合成雙目畫面（光線投射；地板、箱子、細柱、薄板、白牆、全黑）與名目校正參數 | ADR-0029 |
 | `tools/fetch_models.py` | 下載 YuNet 並核對 SHA-256 | D2 |
 | `tools/bench_detector.py` | 量偵測與整條處理的時間、CPU、記憶體（合成畫面） | D2 |
 | `tools/stereo_error_table.py` | 合成雙目估距誤差表 | D4 |
-| `tools/front_obstacle_table.py` | 合成雙目 fixture 的前方障礙偵測數字表（距離誤差、誤報、低頭角度誤差、處理時間） | ADR-0029 |
+| `tools/front_obstacle_table.py` | 合成雙目 fixture 的前方障礙偵測數字表（距離誤差、素色障礙、`seen` 寬度、誤報、低頭角度誤差、處理時間） | ADR-0029 |
 
 ## 怎麼跑
 
@@ -45,7 +45,7 @@ cd nous_duck/robot/perception
 uv venv --python 3.13 .venv
 uv pip install --python .venv/bin/python -r requirements-dev.txt
 .venv/bin/python tools/fetch_models.py     # 沒有它會略過 2 項 YuNet 測試
-.venv/bin/python -m pytest tests -q         # 185 passed（沒有 YuNet 模型時 2 項略過）
+.venv/bin/python -m pytest tests -q         # 203 passed（沒有 YuNet 模型時 2 項略過）
 .venv/bin/python tools/stereo_error_table.py
 .venv/bin/python tools/front_obstacle_table.py
 ```
@@ -110,6 +110,8 @@ msg = front_obstacles_message(r, seq, t_capture, mock)   # ADR-0029 §8.2 的 JS
 
 - `left`／`right` 要是**沒有鏡像**的原始左右眼（`UvcStereoSource` 預設會翻鏡像，接的時候要還原）。
 - 算地面一定用 duckd **讀回**的頭角度：合成畫面上俯角差 2° 就開始誤報或漏報（驗證紀錄 §2.3）。
+- 送出時用緊湊 JSON（`json.dumps(msg, separators=(",", ":"))`），最壞情況 < 2.5 KB。
+- `points` 涵蓋偵測範圍（半寬 0.40 m），停車只看走廊（0.16 m）；`seen`、`point_src` 是給繞路用的可選欄位（ADR-0029 §8.2）。
 - 門檻都是起點值、未校準；合成畫面的誤差不代表真的鏡頭。
 
 ### 視覺連動走路（D3）

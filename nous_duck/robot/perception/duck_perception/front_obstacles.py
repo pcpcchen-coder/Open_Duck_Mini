@@ -8,15 +8,20 @@
 
 1. 依校正參數重映射（合成畫面本來就是校正後的，略過）。
 2. `cv2.StereoBM` 算視差；每個有效像素換成鏡頭座標的 3D 點，再用鏡頭姿勢（含低頭角度修正）換到機身座標。
-3. 機身座標裡離地 ≥ `min_height_m`、≤ `max_height_m`，並且在走廊（|y| ≤ `half_w_m`、x ≤ `max_range_m`）
-   裡的像素算「凸起」。
+3. 機身座標裡離地 ≥ `min_height_m`、≤ `max_height_m`，並且在偵測範圍（|y| ≤ `detect_half_w_m`、x ≤ `max_range_m`）
+   裡的像素算「凸起」。偵測範圍比停車走廊（`half_w_m`）寬，給導航繞路用（C 線 2026-12-20）。
 4. 凸起像素分到 `cell_m` 的格子，像素太少的格子丟掉，再把相連的格子分團，太小的團丟掉（雜訊）。
 5. 每格留一點（格內最近的那幾個像素的 x），照 x 由近到遠排序，最多 `max_points` 點。
 6. **看不到的洞也當成可能有東西**（ADR-0029「看不清楚時停」）：走廊裡照幾何應該看得到地面、卻比對不到視差的
    成片區域（素色的箱子、櫃腳、桶子，也可能是反光或素色地墊），取它在畫面上的下緣換成地面位置，當成障礙點回報。
-   比 `hole_min_width_m` 窄的洞不報（素色細柱可能漏），門檻未校準。
-7. `coverage` 是這一幀地面真的有比對到的那段（從近往遠連續的列）：一列裡有夠大的洞就不算看過；
-   遇到最近的障礙點（含洞）就截止（後面被擋住，不能當成看過）。
+   比 `hole_min_width_m` 窄的洞不報（素色細柱可能漏），門檻未校準。每個點標來源 `point_src`：`bump`（凸起）或
+   `hole`（洞；被擋住、只有一眼看到的地面也是洞，會讓障礙看起來比真的寬）。
+7. `coverage` 是停車走廊裡這一幀地面真的有比對到的那段（從近往遠連續的列）：一列走廊裡有夠大的洞就不算看過；
+   遇到走廊裡最近的障礙點（含洞）就截止（後面被擋住，不能當成看過）。
+8. `seen`（給繞路用）：地面分成 x 每 `seen_bin_m`、y 每 `seen_cell_y_m` 的格子；格子裡照幾何該看到的地面像素，
+   有一半以上比對到「在地面上」（離地 < `min_height_m`）的視差，而且格子裡沒有凸起、沒有洞，才算看過。
+   每一段 x 從中線往兩側找連續看過的格子；中線本身沒看過就不放。障礙後面的影子沒有地面像素，自然不算看過。
+   點被截到 `max_points` 時，`seen` 只留到最後一個保留的點之前（被截掉的點所在的地方不能當成看過）。
 
 `valid` 是 false 時一定帶 `reason`（ADR-0029 §4.1）。門檻都是**起點值，未實機校準**。
 
@@ -60,7 +65,8 @@ class DetectorParams:
 
     min_height_m: float = 0.04  # ADR-0029 暫用建議值（§12.2 第 4 項）
     max_height_m: float = 0.45  # 鴨子身高以內才算（§1.3）
-    half_w_m: float = 0.16  # 車前走廊半寬（ADR-0029 §1）
+    half_w_m: float = 0.16  # 車前停車走廊半寬（ADR-0029 §1）：coverage 與 low_texture 用
+    detect_half_w_m: float = 0.40  # 偵測與 seen 的半寬（C 線繞路用；近處畫面比它窄，照實際看到的）
     max_range_m: float = 1.5  # 機身 x 上限
     cell_m: float = 0.04  # 分格（§8.2：3～4 cm）
     min_cell_pixels: int = 6  # 未校準
@@ -80,6 +86,9 @@ class DetectorParams:
     hole_min_width_m: float = 0.03  # 洞的下緣在地面上至少這麼寬才報（未校準）
     hole_min_rows: int = 3  # 洞至少跨這麼多列（未校準）
     hole_min_px: int = 30  # 洞至少這麼多像素（未校準）
+    seen_bin_m: float = 0.05  # seen 每筆的 x 長度（C 線定）
+    seen_cell_y_m: float = 0.02  # seen 橫向的格子寬
+    seen_ratio: float = 0.5  # 格子裡比對到地面的比例至少這麼多才算看過（未校準）
     head_tol_deg: float = 3.0  # duckd 沒給 at_pose 時自己比的容差
     max_age_s: float = 0.3  # 處理完時離拍攝超過它 → overloaded（§8.3）
 
@@ -93,6 +102,10 @@ class FrontObstacleResult:
     head: HeadReading | None = None
     #: 量測用的數字（不送給導航）：有效比例、平均亮度、凸起像素數、處理毫秒……
     stats: dict = field(default_factory=dict)
+    #: 和 points 一一對應：`bump`（凸起）或 `hole`（沒視差的洞）
+    point_src: list[str] = field(default_factory=list)
+    #: 給繞路用的看過範圍：`[[x, y_right, y_left], ...]`，每筆代表地面 [x, x + seen_bin_m)；invalid 時 None
+    seen: list[list[float]] | None = None
 
 
 def invalid(reason: str, head: HeadReading | None = None, **stats) -> FrontObstacleResult:
@@ -110,9 +123,12 @@ class _Geometry:
     origin: np.ndarray
     ground_x: np.ndarray  # H×W，看不到地面（往上看）是 inf
     ground_y: np.ndarray
-    roi: np.ndarray  # H×W bool：走廊裡的地面、不在自己入鏡的區域
+    roi: np.ndarray  # H×W bool：停車走廊裡的地面、不在自己入鏡的區域
+    roi_wide: np.ndarray  # H×W bool：偵測範圍（|y| ≤ detect_half_w_m）裡的地面，扣掉自己入鏡與 StereoBM 邊緣
     row_x: np.ndarray  # 每列中間那個像素的地面 x
     row_half_w: np.ndarray  # 每列地面在畫面裡的半寬（兩側較窄的那邊）
+    seen_cell: np.ndarray  # H×W int：seen 格子編號（不在偵測範圍是 -1）
+    seen_expect: np.ndarray  # 每個 seen 格子照幾何該看到的像素數
 
 
 class FrontObstacleDetector:
@@ -165,13 +181,29 @@ class FrontObstacleDetector:
             t = np.where(d[..., 2] < -1e-9, -origin[2] / d[..., 2], np.inf)
         gx = np.where(np.isfinite(t), origin[0] + d[..., 0] * t, np.inf)
         gy = np.where(np.isfinite(t), origin[1] + d[..., 1] * t, np.inf)
-        roi = np.isfinite(gx) & (gx <= p.max_range_m) & (np.abs(gy) <= p.half_w_m)
+        ground = np.isfinite(gx) & (gx > 0) & (gx <= p.max_range_m)
         for u0, v0, u1, v1 in c.self_mask:
-            roi[max(v0, 0) : max(v1, 0), max(u0, 0) : max(u1, 0)] = False
+            ground[max(v0, 0) : max(v1, 0), max(u0, 0) : max(u1, 0)] = False
+        roi = ground & (np.abs(gy) <= p.half_w_m)
+        roi_wide = ground & (np.abs(gy) < p.detect_half_w_m) & self._bm_ok
         row_x = gx[:, w // 2]
         row_half_w = np.minimum(np.abs(gy[:, 0]), np.abs(gy[:, -1]))
-        self._geo = _Geometry(pose, R, origin, gx, gy, roi, row_x, row_half_w)
+        nx, ny = self._seen_shape()
+        cell = np.full((h, w), -1, dtype=np.int64)
+        ix = np.floor(gx[roi_wide] / p.seen_bin_m).astype(np.int64)
+        iy = np.floor((gy[roi_wide] + p.detect_half_w_m) / p.seen_cell_y_m).astype(np.int64)
+        inside = (ix < nx) & (iy >= 0) & (iy < ny)
+        idx = np.where(inside, ix * ny + iy, -1)
+        cell[roi_wide] = idx
+        expect = np.bincount(idx[idx >= 0], minlength=nx * ny)
+        self._geo = _Geometry(pose, R, origin, gx, gy, roi, roi_wide, row_x, row_half_w, cell, expect)
         return self._geo
+
+    def _seen_shape(self) -> tuple[int, int]:
+        p = self.params
+        nx = int(math.floor(p.max_range_m / p.seen_bin_m + 1e-9))  # 只放整段都在 max_range 內的
+        ny = int(round(2 * p.detect_half_w_m / p.seen_cell_y_m))
+        return nx, ny
 
     # ---- 主流程 ----
 
@@ -233,20 +265,28 @@ class FrontObstacleDetector:
         cam = np.stack([(uu - ri.cx) * Z / ri.fx, (vv - ri.cy) * Z / ri.fy, Z], axis=1)
         base = cam @ geo.R.T + geo.origin
         x, y, z = base[:, 0], base[:, 1], base[:, 2]
-        bump = (z >= p.min_height_m) & (z <= p.max_height_m) & (np.abs(y) <= p.half_w_m) & (x > 0) & (x <= p.max_range_m)
-        points = self._cluster(x[bump], y[bump])
+        bump = (z >= p.min_height_m) & (z <= p.max_height_m) & (np.abs(y) <= p.detect_half_w_m) & (x > 0) & (x <= p.max_range_m)
+        bump_pts = self._cluster(x[bump], y[bump])
         stats["bump_px"] = int(bump.sum())
-        hole_pts, hole_rows = self._holes(geo, roi, valid_px)
+        hole_pts, hole_mask = self._holes(geo, geo.roi_wide, valid_px)
         stats["hole_points"] = len(hole_pts)
-        if hole_pts:
-            points = sorted(points + hole_pts)[: p.max_points]
+        tagged = sorted([(pt, "bump") for pt in bump_pts] + [(pt, "hole") for pt in hole_pts], key=lambda t: t[0])
+        truncated = len(tagged) > p.max_points
+        tagged = tagged[: p.max_points]
+        points = [pt for pt, _ in tagged]
+        point_src = [src for _, src in tagged]
+        stats["truncated"] = truncated
 
-        coverage = self._coverage(geo, roi, valid_px, points, hole_rows)
+        hole_rows = (hole_mask & roi).any(axis=1)
+        corridor_pts = [pt for pt in points if abs(pt[1]) <= p.half_w_m]
+        coverage = self._coverage(geo, roi, valid_px, corridor_pts, hole_rows)
+        on_ground = np.abs(z) < p.min_height_m
+        seen = self._seen(geo, (x[on_ground], y[on_ground]), (x[bump], y[bump]), hole_mask, points[-1][0] if truncated else None)
         if t_capture is not None and now is not None and now - t_capture > p.max_age_s:
             stats["age_s"] = round(now - t_capture, 3)
             return invalid("overloaded", head, **stats)
         stats["ms"] = round((time.perf_counter() - t0) * 1000, 1)
-        return FrontObstacleResult(True, "ok", points, coverage, head, stats)
+        return FrontObstacleResult(True, "ok", points, coverage, head, stats, point_src, seen)
 
     def _cluster(self, x: np.ndarray, y: np.ndarray) -> list[tuple[float, float]]:
         import cv2
@@ -255,9 +295,9 @@ class FrontObstacleDetector:
         if len(x) == 0:
             return []
         nx = int(math.ceil(p.max_range_m / p.cell_m)) + 1
-        ny = int(math.ceil(2 * p.half_w_m / p.cell_m)) + 1
+        ny = int(math.ceil(2 * p.detect_half_w_m / p.cell_m)) + 1
         ix = np.clip(np.floor(x / p.cell_m).astype(np.int64), 0, nx - 1)
-        iy = np.clip(np.floor((y + p.half_w_m) / p.cell_m).astype(np.int64), 0, ny - 1)
+        iy = np.clip(np.floor((y + p.detect_half_w_m) / p.cell_m).astype(np.int64), 0, ny - 1)
         counts = np.zeros((nx, ny), dtype=np.int64)
         np.add.at(counts, (ix, iy), 1)
         occ = (counts >= p.min_cell_pixels).astype(np.uint8)
@@ -283,15 +323,14 @@ class FrontObstacleDetector:
         return out[: p.max_points]
 
     def _holes(self, geo: _Geometry, roi: np.ndarray, valid_px: np.ndarray) -> tuple[list[tuple[float, float]], np.ndarray]:
-        """走廊裡該看到地面卻沒有視差的成片區域 → 下緣的地面位置當成障礙點；回傳 (點, 被洞佔到的列)。"""
+        """偵測範圍裡該看到地面卻沒有視差的成片區域 → 下緣的地面位置當成障礙點；回傳 (點, 算數的洞像素)。"""
         import cv2
 
         p = self.params
-        h = roi.shape[0]
-        hole_rows = np.zeros(h, dtype=bool)
+        hole_mask = np.zeros(roi.shape, dtype=bool)
         hole = (roi & ~valid_px).astype(np.uint8)
         if not hole.any():
-            return [], hole_rows
+            return [], hole_mask
         hole = cv2.morphologyEx(hole, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))  # 去掉零星的點
         n, labels, st, _ = cv2.connectedComponentsWithStats(hole, connectivity=8)
         xs, ys = [], []
@@ -310,17 +349,65 @@ class FrontObstacleDetector:
                 continue
             xs.append(gx[ok])
             ys.append(gy[ok])
-            hole_rows[v0 : v0 + hh] = True
+            hole_mask[v0 : v0 + hh, u0 : u0 + ww] |= sub
         if not xs:
-            return [], hole_rows
+            return [], hole_mask
         x, y = np.concatenate(xs), np.concatenate(ys)
-        cell = (np.floor(x / p.cell_m).astype(np.int64), np.floor((y + p.half_w_m) / p.cell_m).astype(np.int64))
+        cell = (np.floor(x / p.cell_m).astype(np.int64), np.floor((y + p.detect_half_w_m) / p.cell_m).astype(np.int64))
         best: dict[tuple[int, int], tuple[float, float]] = {}
         for cx, cy, xv, yv in zip(cell[0], cell[1], x, y):
             key = (int(cx), int(cy))
             if key not in best or xv < best[key][0]:
                 best[key] = (round(float(xv), 3), round(float(yv), 3))
-        return sorted(best.values()), hole_rows
+        return sorted(best.values()), hole_mask
+
+    def _seen(
+        self,
+        geo: _Geometry,
+        ground_xy: tuple[np.ndarray, np.ndarray],
+        bump_xy: tuple[np.ndarray, np.ndarray],
+        hole_mask: np.ndarray,
+        cut_x: float | None,
+    ) -> list[list[float]]:
+        """給繞路用的看過範圍（C 線 2026-12-20 定的格式）。"""
+        p = self.params
+        nx, ny = self._seen_shape()
+        cell = geo.seen_cell
+
+        def cells_of(xa: np.ndarray, ya: np.ndarray) -> np.ndarray:
+            ix = np.floor(xa / p.seen_bin_m).astype(np.int64)
+            iy = np.floor((ya + p.detect_half_w_m) / p.seen_cell_y_m).astype(np.int64)
+            ok = (xa >= 0) & (ix < nx) & (iy >= 0) & (iy < ny)
+            return ix[ok] * ny + iy[ok]
+
+        # 用比對到的 3D 位置算（不是照幾何的位置）：擋住地面的東西最下面那一小段（離地 < 門檻）落在它自己的位置，
+        # 不會被算成它後面的地面
+        got = np.bincount(cells_of(*ground_xy), minlength=nx * ny)
+        good = (geo.seen_expect > 0) & (got >= p.seen_ratio * np.maximum(geo.seen_expect, 1))
+        bad = np.zeros(nx * ny, dtype=bool)
+        bad[cells_of(*bump_xy)] = True
+        hc = cell[hole_mask & (cell >= 0)]
+        bad[hc] = True
+        good = (good & ~bad).reshape(nx, ny)
+        mid = ny // 2  # 中線在格子 mid−1 和 mid 中間
+        out = []
+        for i in range(nx):
+            x0 = i * p.seen_bin_m
+            if cut_x is not None and x0 + p.seen_bin_m > cut_x:
+                break
+            row = good[i]
+            if not (row[mid - 1] and row[mid]):
+                continue
+            jl = mid
+            while jl + 1 < ny and row[jl + 1]:
+                jl += 1
+            jr = mid - 1
+            while jr - 1 >= 0 and row[jr - 1]:
+                jr -= 1
+            y_left = (jl + 1) * p.seen_cell_y_m - p.detect_half_w_m
+            y_right = jr * p.seen_cell_y_m - p.detect_half_w_m
+            out.append([round(x0, 3), round(y_right, 3), round(y_left, 3)])
+        return out
 
     def _coverage(
         self, geo: _Geometry, roi: np.ndarray, valid_px: np.ndarray, points: list[tuple[float, float]], hole_rows: np.ndarray
@@ -376,6 +463,8 @@ def front_obstacles_message(result: FrontObstacleResult, seq: int, t_capture: fl
         "frame": "base",
         "points": [[x, y] for x, y in result.points] if result.valid else [],
         "coverage": result.coverage if result.valid else None,
+        "seen": [list(s) for s in result.seen] if result.valid and result.seen is not None else None,
+        "point_src": list(result.point_src) if result.valid else [],
         "head": _head_dict(result.head),
         "mock": bool(mock),
     }
@@ -386,8 +475,9 @@ def check_message(m) -> str | None:
     if not isinstance(m, dict):
         return "not an object"
     need = {"v", "type", "seq", "t_capture", "valid", "reason", "frame", "points", "coverage", "head", "mock"}
-    if set(m) != need:
-        return f"keys must be {sorted(need)}"
+    optional = {"seen", "point_src"}  # C 線 2026-12-20：可選欄位、不升版；沒給時導航只信 coverage、點全當 bump
+    if not need <= set(m) <= need | optional:
+        return f"keys must be {sorted(need)} plus optional {sorted(optional)}"
     if m["v"] != MESSAGE_VERSION or m["type"] != MESSAGE_TYPE or m["frame"] != "base":
         return "wrong v, type or frame"
     if not isinstance(m["seq"], int) or isinstance(m["seq"], bool) or m["seq"] < 0:
@@ -414,4 +504,24 @@ def check_message(m) -> str | None:
             return "coverage must have x_min, x_max, half_w"
         if not cov["x_min"] <= cov["x_max"]:
             return "coverage x_min > x_max"
+    if "point_src" in m:
+        src = m["point_src"]
+        if not isinstance(src, list) or len(src) != len(pts) or any(s not in ("bump", "hole") for s in src):
+            return "point_src must match points, each bump or hole"
+    if "seen" in m:
+        seen = m["seen"]
+        if not m["valid"]:
+            if seen is not None:
+                return "invalid results carry seen null"
+        elif seen is not None:
+            if not isinstance(seen, list) or len(seen) > 64:
+                return "seen must be a list"
+            for row in seen:
+                if not (isinstance(row, list) and len(row) == 3 and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in row)):
+                    return "each seen row must be [x, y_right, y_left]"
+                if not row[1] <= 0 <= row[2]:
+                    return "seen needs y_right <= 0 <= y_left"
+            xs = [row[0] for row in seen]
+            if any(b <= a for a, b in zip(xs, xs[1:])):
+                return "seen must be sorted by x"
     return None
