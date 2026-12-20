@@ -500,7 +500,7 @@ class FakeDuckd:
                "ids": {"left": self.core.left_id, "right": self.core.right_id},
                "last": self.last,
                "torque_off": self.torque_off_info,
-               "odometry": self._odometry(),
+               "odometry": self._odometry(now),
                # 開車擁有權（ADR-0028 §2.3 第 3 點）：和 duckd 的 TrackDrive 同規則（drive_owner.py）
                "owner": self.own.view(now), "preempted_count": self.own.preempted_count,
                "last_preempted": self.own.last_preempted,
@@ -515,11 +515,14 @@ class FakeDuckd:
             rep.update(self.core.status_extras(now))
         return rep
 
-    def _odometry(self) -> dict:
+    def _odometry(self, now: float) -> dict:
         p = self.odom.pose
         return {"x_m": round(p.x, 3), "y_m": round(p.y, 3), "theta_rad": round(p.theta, 3),
                 "distance_m": round(p.distance, 3), "left_m": round(self.odom.left_m, 3),
-                "right_m": round(self.odom.right_m, 3), "yaw_source": p.yaw_source, "yaw_reliable": p.yaw_reliable}
+                "right_m": round(self.odom.right_m, 3), "yaw_source": p.yaw_source, "yaw_reliable": p.yaw_reliable,
+                # 和 duckd 一樣：最後一次更新里程的時間（假 duckd 的時鐘）與距今秒數；從沒更新過是 null
+                "t": None if self._odom_t is None else round(self._odom_t, 4),
+                "age_s": None if self._odom_t is None else round(now - self._odom_t, 3)}
 
     def _c_imu_status(self, req, now):
         """欄位照 duckd/imu.py 的 status()（A2a #245）：放在最上層；讀不到時 ok:false 帶 error。"""

@@ -82,7 +82,7 @@
 
 **沒用到、但有的東西**：
 
-- `drive-status.odometry` 有累積的 `distance_m`、`left_m`、`right_m`、`theta_rad`。
+- `drive-status.odometry` 有累積的 `distance_m`、`left_m`、`right_m`、`theta_rad`；2026-12-20 起另有讀值時間 `t`（和 `heading.t` 同一個時鐘）與 `age_s`。累計值不會在 `drive-start` 歸零，要用增量。
 - 導航現在的做法是 `applied_cmd` 經反應表推速度，和模擬一致。
 - 改成直接用鏈輪里程的增量會更準，但要先看段 2 的直走距離實測。第一階段先不改，列為待辦。
 
