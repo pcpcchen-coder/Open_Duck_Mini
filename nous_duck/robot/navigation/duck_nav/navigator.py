@@ -1009,7 +1009,8 @@ class Navigator:
             return stop
         e = wrap(m.goal_yaw - pose.yaw)
         cfg = self.cfg
-        if cfg.final_yaw_fixes <= 0:  # 舊行為（雙足）
+        # 停下再檢查只用在 go_to 的終點（ADR-0028 §2.10）；回充（到充電座前那一點）與等門的站位照舊行為
+        if cfg.final_yaw_fixes <= 0 or m.kind != "go_to" or m.door_fail is not None:  # 舊行為（雙足、回充、等門）
             if abs(e) < cfg.final_yaw_tol or self.t - self._phase_t0 > 25.0:
                 self._arrived()
                 return stop

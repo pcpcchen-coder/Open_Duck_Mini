@@ -218,7 +218,7 @@ def test_chassis_biped_reproduces_biped_nav():
 
 def test_chassis_tracks_is_tracks_dock_plus_nav_commands_and_require_gyro():
     """設定檔 = tracks_dock 的設定，只差 2026-12-19 的導航指令（以 0.11 為頂）、require_gyro，
-    與 2026-12-20 的 go_to 終點轉向（FINAL_YAW_NAV，ADR-0028 §2.10；回充不走終點轉向，不影響這裡的模擬）。
+    與 2026-12-20 的 go_to 終點轉向（FINAL_YAW_NAV，ADR-0028 §2.10；只用在 go_to，return_home 的終點轉向照舊行為，不影響這裡的回充模擬）。
     （2026-12-19 以前這裡逐步比對整趟閉迴路；指令改了之後兩者本來就不同。）"""
     from dataclasses import asdict
 

@@ -175,3 +175,31 @@ def test_docking_success_rate_kinematic(home):
         d = loop.result.last("mission_done")
         ok += bool(d and d["data"]["kind"] == "return_home")
     assert ok >= 18, ok
+
+
+def test_final_yaw_recheck_only_on_go_to_not_return_home(home):
+    """終點轉向的「停下再檢查」（ADR-0028 §2.10）只用在 go_to：回充到充電座前那一點的轉向照舊行為
+    （不進 final_settle、不帶 final_yaw），照樣進座。運動學假鴨＋mock 感測器。"""
+    cfg = NavConfig(final_yaw_tol=0.0087, final_yaw_fixes=3)
+    loop = make_kinematic_loop(home, seed=0, config=cfg)
+    phases = []
+    orig = loop.nav._set_phase
+
+    def rec(ph):
+        phases.append((loop.nav.mission.kind if loop.nav.mission else None, ph))
+        orig(ph)
+
+    loop.nav._set_phase = rec
+    _, events = _go(loop, "brother_bedside")
+    assert home.places["brother_bedside"].yaw is not None
+    assert ("go_to", "final_settle") in phases  # go_to：新流程
+    assert "final_yaw" in events[-1]["data"]
+    loop.dock.reset()
+    assert loop.nav.return_home()["status"] == "accepted"
+    n0 = len(loop.result.events)
+    loop.run_until_idle()
+    names = [e["event"] for e in loop.result.events[n0:]]
+    assert names[-1] == "mission_done" and "docked" in names
+    rh = [ph for k, ph in phases if k == "return_home"]
+    assert "final_turn" in rh and "final_settle" not in rh  # 回充：照舊行為
+    assert "final_yaw" not in loop.result.events[-1]["data"]
