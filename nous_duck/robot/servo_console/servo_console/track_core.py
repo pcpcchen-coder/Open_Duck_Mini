@@ -129,6 +129,7 @@ class CycleResult:
     write_error: str = ""
     torque_off_error: str = ""  # 寫速度失敗後關扭力也沒確認（空的＝關扭力讀回確認了，或沒寫失敗）
     outlier_events: list = field(default_factory=list)  # 這一圈補齊下一筆的離群事件（safety.OutlierEvent）
+    slow_read: bool = False  # 這一圈有新讀到溫度、電壓（每 SLOW_EVERY_S 一次）；「連續幾筆」的判斷只算這種
 
 
 WHEEL_SIDES_ZH = {"left": "左履帶", "right": "右履帶"}
@@ -651,7 +652,7 @@ class TrackCore:
         self._limited = out.clamped or abs(out.left_mps - out.target_left) > 1e-9 \
             or abs(out.right_mps - out.target_right) > 1e-9
         res = CycleResult(out=out, read_ok=fast is not None, tripped=tripped,
-                          outlier_events=self.monitor.pop_finished_events())
+                          outlier_events=self.monitor.pop_finished_events(), slow_read=bool(slow_fresh) and fast is not None)
         if write:
             cap = self.drive.cfg.max_steps
             regs = {self.left_id: W.steps_to_reg(W.clamp_steps(out.left_steps, cap)),

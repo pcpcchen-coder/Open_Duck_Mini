@@ -105,6 +105,22 @@ STOP_HOLD_S = 3.0
 #: 停著（速度 0、沒有指令）超過這麼久就關扭力回到 off，要再 drive-start（不讓扭力一直開著沒人管）
 READY_IDLE_S = 10.0
 
+#: 行駛中低電壓停車（使用者 2026-12-20 同意做進 duckd：「都照建議」，整合線轉述）。
+#: 讀值：兩顆驅動舵機（校正檔的左右 ID，預設 40、41）自己回報的電壓（Present Voltage，0.1 V 解析度），
+#: 和安全監看同一筆、每 SLOW_EVERY_S（0.25 s）讀一次；只在扭力開著（ready）時算。
+#: 同一次讀值裡任一顆 < 門檻算一筆「低」；**連續兩筆**低就停車（約 0.25～0.5 s），中間有一筆不低就歸零。
+#: 這和 2026-12-20 台架 guard.sh 的去抖動一樣（單筆 6.9 V 雜訊曾把 nav5 停下）。
+#: 門檻預設 7.3 V，duckd 啟動參數 `--drive-low-voltage-stop-v` 可改（夾在 LOW_V_RANGE_V）。
+#: 不放設定頁：安全門檻不上設定頁（ADR-0019 §2.6）。
+#: 這比 duck_tracks 安全監看的電壓門檻（舵機保護，鎖住）高：這是「電池快撐不住大電流」的早期停車，不鎖住。
+LOW_V_STOP_DEFAULT_V = 7.3
+LOW_V_RANGE_V = (6.8, 7.8)
+LOW_V_CONFIRM = 2
+#: 低電壓停車後這麼久之內，任何來源的 drive-start／drive-cmd／drive-turn 都回 `reason: low_voltage`。
+#: 過了照常可以再出發；電壓還是撐不住就會再停一次。10 s：讓過濾後的電池電壓（10 s 中位數）反映停車後的狀態，
+#: 也讓人看得到停車原因，不會被導航或搖桿馬上蓋掉。
+LOW_V_HOLD_S = 10.0
+
 
 
 def odom_time(odom_t: float | None, now: float) -> dict:
@@ -118,7 +134,8 @@ class TrackDrive:
 
     def __init__(self, io: Callable[[], tuple | None], *, calibration: CalibrationStatus,
                  limits: Limits | None = None, heading=None, imu_calibration=None,
-                 heading_required: bool = False, scale_source: str | None = None):
+                 heading_required: bool = False, scale_source: str | None = None,
+                 low_voltage_stop_v: float = LOW_V_STOP_DEFAULT_V):
         self.io = io
         self.calibration = calibration
         self.core = TrackCore(calibration, limits=limits)
@@ -134,6 +151,11 @@ class TrackDrive:
         self.last: dict | None = None
         self.torque_off: dict | None = None
         self.last_stop: dict | None = None  # {source, why, t}：上一次停止是誰、為什麼（drive-stop 與緊急停止）
+        self.low_v_stop_v = LOW_V_STOP_DEFAULT_V
+        self.set_low_voltage_stop_v(low_voltage_stop_v)
+        self._low_n = 0  # 連續幾筆低（扭力開著時才算）
+        self.low_v_trip: dict | None = None  # 上一次低電壓停車：{t, threshold_v, consecutive, readings}
+        self._low_v_hold_until: float | None = None
         self.odom = Odometry(self.cfg)
         self._reset_session()
 
@@ -158,9 +180,30 @@ class TrackDrive:
         self.last_preempted: dict | None = None
 
     # ------------------------------------------------------------ 指令
+    def set_low_voltage_stop_v(self, v: float) -> float:
+        self.low_v_stop_v = min(max(float(v), LOW_V_RANGE_V[0]), LOW_V_RANGE_V[1])
+        return self.low_v_stop_v
+
+    def _low_v_held(self, now: float) -> dict | None:
+        """低電壓停車後的保留期：任何來源都不能出發，回 `low_voltage`（導航以這個原因結束任務）。"""
+        if self._low_v_hold_until is None or now >= self._low_v_hold_until:
+            return None
+        return {"ok": False, "reason": "low_voltage", "retry_after_s": round(self._low_v_hold_until - now, 1),
+                "error": f"行駛中電壓過低停車，{self._low_v_hold_until - now:.0f} s 內不能再出發"
+                         + (f"（{self.low_v_trip['why']}）" if self.low_v_trip else ""),
+                "low_voltage": self.low_v_view(now)}
+
+    def low_v_view(self, now: float) -> dict:
+        hold = None if self._low_v_hold_until is None else max(0.0, self._low_v_hold_until - now)
+        return {"stop_v": self.low_v_stop_v, "confirm": LOW_V_CONFIRM, "hold_s": LOW_V_HOLD_S,
+                "consecutive": self._low_n, "hold_remaining_s": None if not hold else round(hold, 1),
+                "last_trip": self.low_v_trip}
+
     def start(self, now: float, source: str = DEFAULT_SOURCE) -> dict:
         if (err := self._check_source(source)) is not None:
             return {"ok": False, "reason": "invalid", "error": err}
+        if (held := self._low_v_held(now)) is not None:
+            return held
         if (pre := self._outranked(source, now)) is not None:
             # 人在開車，或人剛按停止（STOP_HOLD_S 保留期）：導航不能重新開扭力
             return pre
@@ -185,6 +228,7 @@ class TrackDrive:
             return {"ok": False, "error": f"開始失敗：{exc}"}
         self._reset_session()
         self.fault = []
+        self._low_n = 0
         self.state = "ready"
         log.info("履帶開始：ID %s 輪模式、扭力開（讀回確認）", self.ids)
         return {"ok": True, "state": self.state}
@@ -250,6 +294,8 @@ class TrackDrive:
             return {"ok": False, "reason": "unsupported", "error": "履帶不能側移：vy 不支援（只能 vx、yaw_rate）"}
         if not 0 < duration_s <= COMMAND_MAX_S:
             return {"ok": False, "reason": "invalid", "error": f"duration_s 要在 0～{COMMAND_MAX_S:g} 秒"}
+        if (held := self._low_v_held(now)) is not None:
+            return held
         if (pre := self._outranked(source, now)) is not None:  # 先看擁有權：人停的時候導航看得到 preempted，不只是 not_ready
             return pre
         if self.state != "ready":
@@ -278,6 +324,8 @@ class TrackDrive:
             return {"ok": False, "reason": "invalid", "error": "deg、duration、max_yaw 要是數字"}
         t = self.core.turn
         heartbeat = t is not None and t.turn_id == turn_id
+        if not heartbeat and (held := self._low_v_held(now)) is not None:
+            return held
         if not heartbeat and (pre := self._outranked(source, now)) is not None:
             return pre
         if not heartbeat and self.state != "ready":
@@ -376,6 +424,8 @@ class TrackDrive:
             self.state = "stopping"
             self._stop_why = "safety"
             log.warning("履帶安全停車：%s", "；".join(res.tripped))
+        elif self.state == "ready" and res.slow_read:
+            self._check_low_voltage(now)
         if res.write_error:
             self.fault.append(res.write_error)
             if res.torque_off_error:  # 例如 USB 被拔掉：寫不進去、也關不掉，只能切電
@@ -413,6 +463,32 @@ class TrackDrive:
                 self._idle_since = None
 
     # ------------------------------------------------------------ 內部
+    def _check_low_voltage(self, now: float) -> None:
+        rows = [(sid, t.voltage_v) for sid, t in self.core.telemetry.items() if t is not None]
+        if len(rows) != len(self.ids):
+            return  # 讀不到（安全監看另外管連續讀取失敗）：不算低、也不歸零
+        low = [(sid, v) for sid, v in rows if v < self.low_v_stop_v]
+        self._low_n = self._low_n + 1 if low else 0
+        if self._low_n < LOW_V_CONFIRM:
+            return
+        readings = [{"id": sid, "voltage": round(v, 2)} for sid, v in rows]
+        why = (f"low_voltage：驅動舵機電壓連續 {self._low_n} 筆低於 {self.low_v_stop_v:g} V（"
+               + "、".join(f"ID {sid} {v:.1f} V" for sid, v in low) + "）")
+        self.low_v_trip = {"t": round(now, 3), "threshold_v": self.low_v_stop_v, "consecutive": self._low_n,
+                           "readings": readings, "why": why}
+        self._low_v_hold_until = now + LOW_V_HOLD_S
+        self._low_n = 0
+        # 不看來源、不看擁有權：人（搖桿、duckd-ctl）和導航一樣停；擁有權清掉，導航看到的是 low_voltage，不是被人接手
+        self.owner = None
+        self.last_stop = {"source": None, "why": why, "t": round(now, 3), "cause": "low_voltage"}
+        if why not in self.fault:
+            self.fault.append(why)
+        self._cmd = None
+        self.core.stop_command(now, "low_voltage")  # 照減速斜坡停（不直接寫 0）；轉向結果記 low_voltage
+        self.state = "stopping"
+        self._stop_why = why
+        log.warning("履帶低電壓停車：%s", why)
+
     def _torque_off(self, why: str, now: float | None = None) -> None:
         got = self.io()
         self.state = "off"
@@ -447,6 +523,8 @@ class TrackDrive:
             "preempted_count": self.preempted_count,
             "last_preempted": self.last_preempted,
             "last_stop": self.last_stop,
+            # 行駛中低電壓停車（門檻、連續筆數、保留期、上一次停車的讀值）；導航看 last_trip／last_stop.cause
+            "low_voltage": self.low_v_view(now),
             "ids": {"left": self.left_id, "right": self.right_id},
             "calibration": self.calibration.snapshot(),
             "fault": list(self.fault),

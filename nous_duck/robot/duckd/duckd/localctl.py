@@ -15,6 +15,7 @@ import threading
 import time
 from pathlib import Path
 
+from .walk_session import read_throttled
 from .body import EngageError
 
 
@@ -214,6 +215,30 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
             return core.try_move(request, now)
         if cmd == "try_move_stop":
             return core.try_move_stop(now)
+        if cmd == "rise":
+            # 本機：頭抬到對話姿勢（叫醒時同一條路）。開始抬就等它抬完（最多 12 秒）再回，回覆帶 rise_last。
+            # auto：頭沒出力時照自動接手的方式接手；hold_s：停留期限，再送一次＝續約（ADR-0030）
+            hold = request.get("hold_s")
+            r = core.local_rise(now, auto=bool(request.get("auto", False)), hold_s=hold)
+            r["reached"] = None
+            if r.get("ok") and r.get("rising") and not r.get("already"):
+                end = time.monotonic() + 12.0
+                while core._rise is not None and time.monotonic() < end:
+                    time.sleep(0.05)
+                r["rise_last"] = core.rise_last
+                r["reached"] = bool(core.rise_last and core.rise_last.get("reached"))
+                r["ok"] = r["reached"]
+                if not r["ok"]:
+                    r["reason"] = "timeout"
+            t = time.monotonic()
+            h = core.head_hold
+            r["hold_until_s"] = (None if h is None or h.get("kind") != "rise"
+                                 else (None if h["until"] == math.inf else round(max(h["until"] - t, 0.0), 2)))
+            r["actual_deg"] = core.head_view(t).get("actual_deg")
+            b = core.battery.status(t) if hasattr(core, "battery") else {}
+            r["filtered_v"], r["filtered_v_age_s"] = b.get("filtered_v"), b.get("reading_age_s")
+            r["throttled"] = getattr(core, "read_throttled", read_throttled)()  # 讀不到（不是 Pi）是 null
+            return r
         if cmd == "look":
             raw = request.get("targets_deg") or {}
             try:

@@ -507,6 +507,9 @@ class FakeDuckd:
                "owner": self.own.view(now), "preempted_count": self.own.preempted_count,
                "last_preempted": self.own.last_preempted,
                "last_stop": self.own.last_stop,
+               # 行駛中低電壓停車（duckd/tracks.py）：欄位形狀和真的一樣；假 duckd 的模擬電壓固定，不會觸發（mock）
+               "low_voltage": {"stop_v": 7.3, "confirm": 2, "hold_s": 10.0, "consecutive": 0,
+                               "hold_remaining_s": None, "last_trip": None},
                # 模擬導航任務（mock，真 duckd 沒有這個欄位）
                "mock_mission": self._mission_view(now),
                "limits": {"ready_idle_s": READY_IDLE_S, "max_track_speed_mps": round(d.cfg.max_track_speed, 3),
