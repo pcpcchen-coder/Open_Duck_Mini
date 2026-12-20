@@ -21,7 +21,8 @@
 8. `seen`（給繞路用）：地面分成 x 每 `seen_bin_m`、y 每 `seen_cell_y_m` 的格子；格子裡照幾何該看到的地面像素，
    有一半以上比對到「在地面上」（離地 < `min_height_m`）的視差，而且格子裡沒有凸起、沒有洞，才算看過。
    每一段 x 從中線往兩側找連續看過的格子；中線本身沒看過就不放。障礙後面的影子沒有地面像素，自然不算看過。
-   點被截到 `max_points` 時，`seen` 只留到最後一個保留的點之前（被截掉的點所在的地方不能當成看過）。
+   點超過 `max_points` 時，先留停車走廊裡的點（由近到遠），剩下的名額再給走廊外的（由近到遠），輸出仍照 x 排序；
+   `coverage` 用截斷前的走廊點截止；`seen` 只留到第一個被丟掉的點之前（被丟掉的點所在的地方不能當成看過）。
 
 `valid` 是 false 時一定帶 `reason`（ADR-0029 §4.1）。門檻都是**起點值，未實機校準**。
 
@@ -271,17 +272,24 @@ class FrontObstacleDetector:
         hole_pts, hole_mask = self._holes(geo, geo.roi_wide, valid_px)
         stats["hole_points"] = len(hole_pts)
         tagged = sorted([(pt, "bump") for pt in bump_pts] + [(pt, "hole") for pt in hole_pts], key=lambda t: t[0])
-        truncated = len(tagged) > p.max_points
-        tagged = tagged[: p.max_points]
-        points = [pt for pt, _ in tagged]
-        point_src = [src for _, src in tagged]
-        stats["truncated"] = truncated
+        # 截斷時停車走廊裡的點優先（整合線 2026-12-20）：走廊外近處的雜物不能把走廊裡較遠的障礙擠掉
+        in_c = [t for t in tagged if abs(t[0][1]) <= p.half_w_m]
+        out_c = [t for t in tagged if abs(t[0][1]) > p.half_w_m]
+        keep_c = in_c[: p.max_points]
+        n_out = p.max_points - len(keep_c)
+        dropped = in_c[p.max_points :] + out_c[n_out:]
+        kept = sorted(keep_c + out_c[:n_out], key=lambda t: t[0])
+        points = [pt for pt, _ in kept]
+        point_src = [src for _, src in kept]
+        cut_x = min(t[0][0] for t in dropped) if dropped else None
+        stats["truncated"] = bool(dropped)
 
         hole_rows = (hole_mask & roi).any(axis=1)
-        corridor_pts = [pt for pt in points if abs(pt[1]) <= p.half_w_m]
-        coverage = self._coverage(geo, roi, valid_px, corridor_pts, hole_rows)
+        # coverage 用截斷前的走廊點截止（最近的走廊點一定 ≤ 第一個被丟掉的走廊點）
+        coverage = self._coverage(geo, roi, valid_px, [t[0] for t in in_c], hole_rows)
         on_ground = np.abs(z) < p.min_height_m
-        seen = self._seen(geo, (x[on_ground], y[on_ground]), (x[bump], y[bump]), hole_mask, points[-1][0] if truncated else None)
+        # seen 只留到第一個被丟掉的點（不分走廊內外）之前
+        seen = self._seen(geo, (x[on_ground], y[on_ground]), (x[bump], y[bump]), hole_mask, cut_x)
         if t_capture is not None and now is not None and now - t_capture > p.max_age_s:
             stats["age_s"] = round(now - t_capture, 3)
             return invalid("overloaded", head, **stats)

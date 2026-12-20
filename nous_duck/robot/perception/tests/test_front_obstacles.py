@@ -332,7 +332,7 @@ def test_seen_cut_at_last_kept_point_when_truncated(det):
     boxes = [SceneBox(x, x + 0.05, y - 0.02, y + 0.02, 0, 0.35) for x in (0.45, 0.6, 0.75, 0.9, 1.05, 1.2) for y in (-0.12, -0.04, 0.04, 0.12)]
     r = run(det, FloorScene(boxes=boxes))
     assert r.stats["truncated"] and len(r.points) == 64
-    assert all(x0 + 0.05 <= r.points[-1][0] for x0, _, _ in r.seen)
+    assert all(x0 + 0.05 <= r.points[-1][0] for x0, _, _ in r.seen)  # 全在走廊裡：第一個被丟掉的點在最後保留點之後
 
 
 def test_point_src_matches_points(det):
@@ -401,3 +401,27 @@ def test_check_message_invalid_needs_null_seen(det):
     m = front_obstacles_message(run(det, FloorScene(brightness=0.03)), 2, 1.0, True)
     m["seen"] = []
     assert check_message(m) is not None
+
+
+# ---- 截斷時走廊裡的點優先（整合線 2026-12-20 指出：走廊外近處雜物會把走廊裡較遠的障礙擠掉） ----
+
+_CLUTTER = [SceneBox(x, x + 0.03, s * y - 0.015, s * y + 0.015, 0, 0.3) for x in (0.42, 0.5, 0.58, 0.66, 0.74, 0.82) for y in (0.2, 0.26, 0.32, 0.38) for s in (1, -1)]
+
+
+@pytest.mark.parametrize("textured", [True, False])
+def test_corridor_obstacle_not_crowded_out_by_side_clutter(det, textured):
+    """走廊外近處 48 根小柱子（點數遠超過 64）＋走廊正中 0.95 m 的箱子：箱子一定要報，coverage 截在它前面。"""
+    r = run(det, FloorScene(boxes=_CLUTTER + [SceneBox(0.95, 1.25, -0.08, 0.08, 0, 0.2, textured=textured, albedo=128)]))
+    assert r.valid and r.stats["truncated"] and len(r.points) == 64
+    corridor = [pt for pt in r.points if abs(pt[1]) <= 0.16]
+    assert corridor and abs(corridor[0][0] - 0.95) < 0.03
+    assert r.coverage["x_max"] <= 0.96
+    assert all(x0 + 0.05 <= 0.95 for x0, _, _ in r.seen)  # 箱子的位置不算看過
+    assert [pt[0] for pt in r.points] == sorted(pt[0] for pt in r.points)
+    assert len(r.point_src) == 64
+
+
+def test_side_points_fill_remaining_slots_nearest_first(det):
+    r = run(det, FloorScene(boxes=_CLUTTER + [SceneBox(0.95, 1.25, -0.08, 0.08, 0, 0.2)]))
+    side = [pt[0] for pt in r.points if abs(pt[1]) > 0.16]
+    assert side and min(side) < 0.45  # 剩下的名額給走廊外最近的
