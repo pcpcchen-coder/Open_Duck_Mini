@@ -131,7 +131,7 @@ A 線要把走路指令來源做成可換的（操作頁「按住才走」、duc
 | [`duck_nav/vacuum_import.py`](duck_nav/vacuum_import.py) | 掃地機的房間向量圖（`duck_space.json`：`bbox_mm`、`rooms[].outline_mm／floor_mm`、`doors[].center_mm／width_mm`、`unknown_rects[].mm`，公釐；也接受合成 fixture 的 `outline／floor` 等寫法）→ `duck-map`。公釐→公尺、Y 翻轉、旋轉、平移；房間 ID 用代號（來源的名稱不寫進輸出）；沒掃到的區域預設當禁區；地點與起點由另一份本機設定檔補。2026-12-19 在本機唯讀核對過真實檔案的欄位名與形狀，內容沒進 repo（驗證層級：單元測試＋合成 fixture） |
 | [`tests/fixtures/vacuum_space.synthetic.json`](tests/fixtures/vacuum_space.synthetic.json) | **合成的** 掃地機房間圖 fixture（三個房間，含 L 形、Y 軸顛倒）與它的設定檔，不是任何真實住家 |
 | [`maps/synthetic_home.duckmap.json`](maps/synthetic_home.duckmap.json) | **合成的家**（fixture）。由 `maps/make_synthetic_home.py` 產生，不是任何真實住家 |
-| `tests/` | 113 項（其中 1 項標 `slow`） |
+| `tests/` | 117 項（其中 1 項標 `slow`） |
 
 真的家的地圖含格局資料，**不進 repo**，只存在 Nous 與鴨子本機（`CLAUDE.md` 隱私規則）。
 
@@ -166,7 +166,11 @@ python -m duck_nav.runner --map ~/duck/nav/maps/home.duckmap.json --pose 0.6,0.6
     - duckd 有來源仲裁時（自己的 `drive-cmd` 回覆帶 `owner.source == "mission"` 之後）以 duckd 為準：任何一筆回 `reason: "preempted"`，
       或 `drive-status` 的 `owner` 是別的來源 → 任務 `cancelled`，`cause: operator_preempted`；`RunResult.preempted` 記下當時的回覆。
     - `drive-start` 回 `{ok: true, already: true}` 當成功；任務結束送的 `drive-stop` 被回 `preempted` 是預期的（人在開車），不改任務結果。
-    - 舊版 duckd（`owner` 一直是 null 或沒有）：退回第一階段的偵測，`cause: console_override`。偵測只比 `vx_requested`（duckd 有 `yaw_requested` 時也比轉速）與別人的「轉到角度」，**不比 `last.cmd`**（那是 track_core 的輸出）；
+    - 舊版 duckd（`owner` 一直是 null 或沒有）：退回第一階段的偵測，`cause: console_override`。
+    - 外部停止（人按停止、安全條件、匯流排被借走）：送出過指令之後 `state` 變成 `stopping`／`off` → 任務 `cancelled`，
+      `cause: stopped_externally`，**不再 `drive-start`**、不送指令（人的 `drive-stop` 會清掉擁有權，只看 `owner` 抓不到；
+      2026-12-20 整合線審 #262 時發現）。重新 `drive-start` 只在任務一開始、還沒送出過指令時做（等零偏）。
+      `drive-start` 回 `preempted`（A 線預定讓 start 也看擁有權）也當 `operator_preempted`。偵測只比 `vx_requested`（duckd 有 `yaw_requested` 時也比轉速）與別人的「轉到角度」，**不比 `last.cmd`**（那是 track_core 的輸出）；
     沒有 `yaw_requested` 時，只改轉速的搶車偵測不到。
 - 使用條件（ADR-0028 §2.5）：有人看著、路上淨空、門開著、沒有樓梯。
 
@@ -178,7 +182,8 @@ python -m duck_nav.runner --map ~/duck/nav/maps/home.duckmap.json --pose 0.6,0.6
 - 讀值欄位（A 線 #255）：`heading.t` 有就拿來算轉速的時間差，沒有就退回「收到時間 − `age_s`」；`measured.moving` 有值就當「有在動」，是 null 或沒有這個欄位時不當成沒在動，退回 `not drive.stopped`。兩種情況（新版、拿掉這些欄位的舊版假 duckd）都測過。
 - 來源仲裁：假 duckd 本身**還不做仲裁**（`owner` 固定 null）。測試用 `ArbiterRig` 在假 duckd 外面包一層照 `duckd/duckd/tracks.py` 的 `TrackDrive` 寫的
   **模擬仲裁（mock）**，測了：人從 `drive-cmd` 回覆搶走、從 `drive-status` 的 `owner` 看到、任務開始前人已經在開、結束的 `drive-stop` 被擋、
-  `already: true`，以及沒有仲裁時的後備偵測。J 線讓假 duckd 真的做仲裁之後，再補一項直接對它的整趟測試。沒有上過實機。
+  `already: true`、沒有仲裁時的後備偵測、任務中途人按停止（有／沒有仲裁兩種都測，之後不再有任何 drive-start／drive-cmd）、
+  `drive-start` 被回 `preempted`（mock 回覆）。J 線讓假 duckd 真的做仲裁之後，再補一項直接對它的整趟測試。沒有上過實機。
 
 | 情況 | 結果（假 duckd） |
 |---|---|

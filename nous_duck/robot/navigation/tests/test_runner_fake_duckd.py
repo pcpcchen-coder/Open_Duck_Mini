@@ -518,3 +518,61 @@ def test_fallback_detection_only_without_arbitration(home):
     a.handle = handle
     a.run(1.0)
     assert not a.runner.result.done
+
+
+@pytest.mark.parametrize("rig", [Rig, ArbiterRig])
+def test_operator_stop_mid_mission_ends_mission_and_never_restarts(home, rig):
+    """人在控制台按停止（operator 的 drive-stop）：duckd 清掉擁有權、ready → stopping → off。
+    導航不能因為 owner 是 null 就自己重新 drive-start 繼續走（2026-12-20 整合線審 #262 發現的洞）。"""
+    r = rig(home)
+    r.runner.begin("hallway", START)
+    r.run(3.0)
+    assert r.speeds() > 0
+    if rig is ArbiterRig:
+        assert r.runner.arbitrated
+        assert r.handle({"cmd": "drive-stop", "source": "operator"})["ok"]
+    else:
+        assert r.fake.handle({"cmd": "drive-stop"})["ok"]
+    n = len(_runner_cmds(r))
+    r.run(5.0)
+    res = r.runner.result
+    assert res.done and not res.ok and res.reason == "cancelled" and res.cause == "stopped_externally"
+    assert res.stopped["state"] in ("stopping", "off")
+    for _ in range(int(15 / 0.05)):  # 再過 15 s：執行器照 tick，不能有任何 drive-start／drive-cmd／drive-stop
+        r._advance(0.05)
+        r.runner.tick()
+    assert len(_runner_cmds(r)) == n
+    assert r.fake.state == "off" and r.speeds() == 0.0
+
+
+def test_imu_fault_stop_also_ends_mission_without_restart(home):
+    """安全條件讓 duckd 停車（這裡用 IMU 斷線）：任務結束、不重新 start。"""
+    r = Rig(home)
+    r.runner.begin("hallway", START)
+    r.run(3.0)
+    r.fake.gyro.dead = True
+    r.run(5.0)
+    assert r.runner.result.done and not r.runner.result.ok
+    n = len(_runner_cmds(r, "drive-start"))
+    for _ in range(200):
+        r._advance(0.05)
+        r.runner.tick()
+    assert len(_runner_cmds(r, "drive-start")) == n
+
+
+def test_drive_start_preempted_is_operator_preempted(home):
+    """A 線預定讓 drive-start 也看擁有權：人擁有時 mission 的 start 回 preempted（mock 回覆）。"""
+    r = ArbiterRig(home)
+    orig = r.handle
+
+    def handle(req):
+        if req.get("cmd") == "drive-start" and req.get("source") == "mission":
+            return {"ok": False, "reason": "preempted", "owner": {"source": "operator", "until_s": 0.4, "turn_id": None}}
+        return orig(req)
+
+    r.handle = handle
+    r.runner.begin("hallway", START)
+    res = r.runner.result
+    assert res.done and res.cause == "operator_preempted" and res.preempted["from"] == "drive-start"
+    r.run(2.0)
+    assert not _runner_cmds(r, "drive-cmd")

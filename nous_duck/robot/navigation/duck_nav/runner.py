@@ -24,8 +24,11 @@
    **不比 `last.cmd`**：那是 track_core 的輸出（讓路、補打滑之後），不是收到的指令。沒有 `yaw_requested` 時，只改轉速、vx 剛好相同的搶車偵測不到。
 3. `Navigator.step(frame)` → `drive-cmd {vx, vy: 0, yaw, duration}`；`yaw` 是車身轉速。duration 0.3 s 每拍重送：
    執行器被殺掉時，duckd 最多 0.3 s 後照斜坡停車。
-4. 看門狗：`drive-status` 連續讀不到超過 0.3 s、duckd 回 estop 或 `imu_*` → 送一次 `drive-stop`，任務取消（cause 照實）。
-5. 任務結束（成功、失敗、取消）→ `drive-stop`。
+4. 外部停止：送出過指令之後，`drive-status` 的 `state` 變成 `stopping`／`off`（不是自己送的停止）→ 任務取消，
+   `cause: stopped_externally`，不再 `drive-start`、不送指令、不送 `drive-stop`。重新 `drive-start` 只在任務一開始、
+   還沒送出過指令時做（例如等零偏）。
+5. 看門狗：`drive-status` 連續讀不到超過 0.3 s、duckd 回 estop 或 `imu_*` → 送一次 `drive-stop`，任務取消（cause 照實）。
+6. 任務結束（成功、失敗、看門狗取消）→ `drive-stop`；讓給人或外部停止的取消不送。
 
 本機控制介面：unix socket（預設 `DUCKD_SOCKET` 或 `/run/duckd/duckd.sock`），一行 JSON 進、一行出，一個連線一個請求。
 
@@ -108,6 +111,8 @@ class RunResult:
     sent: int = 0
     #: 被 duckd 擋下時的回覆（`reason: preempted`，含當時的 `owner`）；結束時 drive-stop 被擋也記在這裡，不當錯誤
     preempted: dict | None = None
+    #: 外部停止時 duckd 當時的狀態（`state`、`fault`）
+    stopped: dict | None = None
 
 
 class FrameBuilder:
@@ -207,6 +212,10 @@ class NavRunner:
         if r and r.get("ok"):  # 包括 {ok: true, already: true}：已經可以開
             self._started = True
             return True
+        if r and r.get("reason") == "preempted":  # 人擁有開車權（A 線預定讓 start 也看擁有權）
+            self.result.preempted = {"from": "drive-start", "owner": r.get("owner")}
+            self._abort("operator_preempted", send_stop=False)
+            return False
         if r and str(r.get("reason", "")) in ("imu_unavailable", "imu_calibration_invalid"):
             self._abort(str(r["reason"]), send_stop=False)  # imu_bias_not_ready 是暫時的：靜止 1 s 後再試
         return False
@@ -237,6 +246,13 @@ class NavRunner:
         if st and st.get("ok") and st.get("drive", {}).get("estop"):
             self._abort("estop")
             return self.result
+        if st and st.get("ok") and self.result.sent > 0 and st.get("state") in ("stopping", "off"):
+            # 任務進行中每拍都在送指令，duckd 不會閒置關扭力：送過指令之後變成 stopping／off 一定是外面停的
+            # （人按停止、安全條件、匯流排被借走）。讓：任務取消，不再 drive-start、不送指令（人的 drive-stop 會清掉擁有權，
+            # 只看 owner 抓不到）。
+            self.result.stopped = {"state": st.get("state"), "fault": list(st.get("fault") or [])}
+            self._abort("stopped_externally", send_stop=False)
+            return self.result
 
         out = self.nav.step(frame)
         self.result.events += out.events
@@ -246,8 +262,9 @@ class NavRunner:
             self._send_stop()
             return self.result
 
-        if st and st.get("ok") and st.get("state") == "off" and now - self._last_start_try >= self.cfg.restart_every_s:
-            self._drive_start(now)  # duckd 閒置關了扭力（或還沒 start 成功）
+        if (st and st.get("ok") and self.result.sent == 0 and st.get("state") == "off"
+                and now - self._last_start_try >= self.cfg.restart_every_s):
+            self._drive_start(now)  # 只在任務一開始、還沒送出過指令時重試（例如等零偏）
             if self.result.done:
                 return self.result
         r = self._drive("drive-cmd", vx=round(out.vx, 4), vy=0.0, yaw=round(out.yaw_rate, 4), duration=self.cfg.command_s)

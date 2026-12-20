@@ -132,6 +132,8 @@
    - 自己的 `drive-cmd` 回覆帶 `owner.source == "mission"`，就認定 duckd 有仲裁，之後以它為準：任何一筆回 `preempted`，或 `drive-status` 的 `owner` 是別的來源 → 停止送指令、任務 `cancelled`，`cause: operator_preempted`；不重試、不搶回來、不送 `drive-stop`。
    - 任務結束送的 `drive-stop` 被回 `preempted` 是預期的（人在開車，duckd 不讓導航停掉人的操作），照實記下，不改任務結果。`drive-start` 回 `already: true` 當成功。
    - 舊版 duckd（`owner` 一直是 null 或沒有這個欄位）：保留第 1 點的偵測當後備（`console_override`）。
+   - 外部停止：人的 `drive-stop` 會把擁有權清成 null、狀態 ready → stopping → off，只看 `owner` 抓不到；若導航照舊「off 就重新 start」，人按了停止，鴨子停一兩秒後會自己再走（2026-12-20 整合線審 #262 發現）。所以：送出過指令之後看到 `state` 變成 `stopping`／`off`（不是自己送的停止），一律當外部停止（人按停、安全條件、匯流排被借走），任務 `cancelled`，`cause: stopped_externally`，不再 `drive-start`、不送指令。任務進行中每拍都在送指令，duckd 的 10 s 閒置關扭力不會發生；重新 start 只在任務一開始、還沒送出過指令時做（等零偏）。
+   - `drive-start` 回 `preempted`（A 線預定在 duckd 端也補：人的停止之後保留一段擁有權、人擁有時 mission 的 start 回 preempted）也當 `operator_preempted`。兩邊各自擋，不互相依賴。
    - 驗證層級：單元測試＋假 duckd 外包一層照 `TrackDrive` 寫的模擬仲裁（mock）；假 duckd 本身還不做仲裁（J 線另一個 PR）。沒有上過實機。
 
 **誰可以啟動任務**：
