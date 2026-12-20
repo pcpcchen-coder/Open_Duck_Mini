@@ -6,7 +6,7 @@
 // - 頭頸滑桿：拖動時每 LOOK_MS 送 look（duckd 停留 2 s），放手 2 s 交還對話；最後一個指令贏，Nous 也可以蓋過。
 // - 表情按鈕：送 express（5 s、要音效），眼睛和聲音的結果分兩行照實寫。表情請求和心跳分開送，互不等待。
 // 每個功能能不能用由伺服器判斷（features），不能用就 disabled 並寫原因（例如 duckd 是舊版）。
-import type { ConsoleState, ExpressResult, Feature, HeadJoint, TracksState } from "./types";
+import type { AwakeState, ConsoleState, ExpressResult, Feature, HeadJoint, TracksState } from "./types";
 
 const SEND_MS = 150; // duckd 指令期限 0.5 s，要比它短很多
 const LOOK_MS = 200;
@@ -85,6 +85,19 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
   if (cls) e.className = cls;
   if (text !== undefined) e.textContent = text;
   return e;
+}
+
+/** duckd status.awake → 一句話（ADR-0031）。舊版 duckd 沒有這個欄位。充電沒有量測時照實說「不知道」。 */
+export function awakeText(a: AwakeState | null | undefined): string {
+  if (!a) return "這版 duckd 沒有醒著時段（頭閒置時照舊）";
+  const win = `${a.window[0]}～${a.window[1]}`;
+  let s: string;
+  if (!a.enabled) s = `功能關閉（設定頁 features.awake_head_up）：頭閒置時照舊，不抬頭`;
+  else if (a.period === "awake") s = `醒著（時段 ${win}）：頭閒置時抬到對話姿勢、東張西望`;
+  else if (a.reason === "clock_unsynced") s = "休息：Pi 的時鐘還沒對時，不知道幾點，先當成休息";
+  else s = `休息時段（醒著時段是 ${win}）`;
+  const charge = a.docked_charging === null ? "不知道有沒有在充電（還沒有充電量測）" : a.docked_charging ? "在充電座上充電中" : "沒在充電";
+  return `${s} · ${charge}${a.mock ? " · mock" : ""}`;
 }
 
 const fmt = (v: number | null | undefined, digits = 1, unit = "") => (v === null || v === undefined ? "—" : `${v.toFixed(digits)}${unit}`);
@@ -328,7 +341,7 @@ export class OperatePanel {
       this.startLook(false);
     });
     head.appendChild(this.centerBtn);
-    head.appendChild(el("p", "muted small", "最後一個指令贏：拖動時頭聽這裡；放手 2 秒交還對話（叫醒、轉向說話的人照常）。Nous 的轉頭、動作可以蓋過手動，再拖一下就蓋回來。範圍、速度、低電壓、過熱、緊急停止都由 duckd 判斷，超出範圍會被夾住。"));
+    head.appendChild(el("p", "muted small", "最後一個指令贏：拖動時頭聽這裡；放手 2 秒交還對話（叫醒、轉向說話的人照常）。醒著時段（預設 06:00～23:00）交還後，頭會自己回到對話姿勢、每 20～40 秒東張西望一下，不會停在你拖到的角度，這是正常的。Nous 的轉頭、動作可以蓋過手動，再拖一下就蓋回來。範圍、速度、低電壓、過熱、緊急停止都由 duckd 判斷，超出範圍會被夾住。"));
     root.appendChild(head);
 
     // ---- 表情
@@ -714,6 +727,15 @@ export class OperatePanel {
     return `${SOURCE_ZH[o.source] ?? o.source}${o.turn_id ? `（轉向 ${o.turn_id}）` : ""}`;
   }
 
+  /** 頭由誰控制；醒著閒置時標出來源，頭自己在動不是故障（ADR-0031） */
+  private headOwnerText(t: TracksState): string {
+    const head = t.head!;
+    const hold = head.hold_until_s ? `（手動再 ${head.hold_until_s.toFixed(1)} s）` : "";
+    if (head.owner === "conversation" && t.awake?.idle_pose === "talk")
+      return "醒著閒置：對話姿勢＋東張西望（頭自己在動是正常的）";
+    return `${OWNER[head.owner] ?? head.owner}${hold}`;
+  }
+
   private renderStatus(t: TracksState): void {
     const h = t.heading;
     const dk = t.duckd;
@@ -723,7 +745,8 @@ export class OperatePanel {
     const items: [string, string, boolean?][] = [
       ["duckd", t.reason && !t.available && /連不上/.test(t.reason) ? "連不上" : `履帶 ${dk?.state ?? "—"}`, !!t.reason && /連不上/.test(t.reason)],
       ["對話", `${PRESENCE[t.presence ?? ""] ?? t.presence ?? "—"} · 自動接手 ${dk?.auto_engage ?? "—"}`],
-      ["頭", head ? `${OWNER[head.owner] ?? head.owner}${head.hold_until_s ? `（手動再 ${head.hold_until_s.toFixed(1)} s）` : ""}` : dk ? (dk.engaged ? "出力中" : dk.parked ? "停放" : "沒出力") : "—"],
+      ["頭", head ? this.headOwnerText(t) : dk ? (dk.engaged ? "出力中" : dk.parked ? "停放" : "沒出力") : "—"],
+      ["醒著／休息", awakeText(t.awake)],
       [
         "航向（IMU）",
         h

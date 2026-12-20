@@ -307,3 +307,21 @@ def test_fake_mission_repeats_and_its_stop_does_not_stop_the_operator():
     assert fake.handle({"cmd": "drive-status"})["mock_mission"]["running"]
     assert fake.handle({"cmd": "fake-mission", "action": "stop"})["mission"]["running"] is False
     assert fake.handle({"cmd": "fake-mission", "action": "jump"})["reason"] == "invalid"
+
+
+def test_awake_fields_match_real_duckd():
+    """假 duckd 的 status `awake`（A 線 #301，ADR-0031）欄位和真的 duckd 的 awake_view 一樣。"""
+    pytest.importorskip("jsonschema")  # 真的 duckd 的 protocol 要用；CI 的控制台工作沒裝就略過
+    import importlib.util  # noqa: PLC0415
+
+    spec = importlib.util.spec_from_file_location("duckd_tests_conftest", ROBOT / "duckd" / "tests" / "conftest.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    h = mod.make_harness()
+    real = h.core.awake_view(h.t)
+    fake = FakeDuckd(clock=Clock()).handle({"cmd": "status"})["awake"]
+    assert set(real) <= set(fake) and set(fake) - set(real) == {"mock"}
+    assert set(real["glance"]) == set(fake["glance"]) and set(real["glance"]["now_deg"]) == set(fake["glance"]["now_deg"])
+    assert set(real["dock_all_day"]) == set(fake["dock_all_day"])
+    assert real["docked_charging"] is None and fake["docked_charging"] is None
+    assert real["window"] == fake["window"] == ["06:00", "23:00"]

@@ -304,6 +304,8 @@ export interface TracksState {
   vx_requested?: number | null;
   head?: HeadState | null;
   presence?: string | null;
+  /** 醒著時段（duckd status.awake，A 線 #301，ADR-0031）；舊版 duckd 沒有 → null */
+  awake?: AwakeState | null;
   eyes?: { expression: string | null; expression_source?: string | null; expression_until_s?: number | null; panel?: string | null; fps_actual?: number | null } | null;
   expressions?: ExpressionItem[];
   last_express?: ExpressResult | null;
@@ -530,4 +532,21 @@ export interface GoStatus {
   mission: GoMission | null;
   stopped?: boolean;
   message?: string;
+}
+
+/** duckd status.awake（ADR-0031）：醒著時段頭閒置時抬到對話姿勢並東張西望 */
+export interface AwakeState {
+  enabled: boolean;
+  period: "awake" | "rest";
+  /** schedule＝照時段；clock_unsynced＝Pi 時鐘沒對時，當成休息 */
+  reason: string;
+  clock_synced: boolean | null;
+  window: [string, string];
+  /** talk＝醒著閒置（對話姿勢＋東張西望）；level＝照舊 */
+  idle_pose: "talk" | "level";
+  glance: { yaw_max_deg: number; pitch_max_deg: number; now_deg: { head_pitch: number; head_yaw: number } };
+  /** 有沒有在充電座上充電；目前沒有量測，一律 null */
+  docked_charging: boolean | null;
+  dock_all_day: { wants: boolean; veto: string | null; engaged_s: number | null; break_remaining_s: number | null; last_rest: { at: number; why: string } | null };
+  mock?: boolean;
 }
