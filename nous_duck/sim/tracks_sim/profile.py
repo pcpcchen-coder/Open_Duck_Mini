@@ -39,10 +39,10 @@ DOCK_NAV = {
 #: 但模擬裡收緊到 0.035／0.02 回座反而變差（多轉幾次反而累積誤差），所以維持 0.09。
 #: 比較見 docs/validation/tracks-chassis-profile-sim-2026-12-12.md §3。
 DOCK_TURN_YAW_TOL = 0.09
-#: go_to 終點轉向（ADR-0028 §2.10）：容差 0.0087 rad（0.5°），停下 1 s 再量，最多細轉補 3 次。
+#: go_to 終點轉向（ADR-0028 §2.10）：容差 final_yaw_fix_tol 0.0087 rad（0.5°；舊流程用的 final_yaw_tol 不動，回充與等門站位照舊 0.20），停下 1 s 再量，最多細轉補 3 次。
 #: 2026-12-20 使用者決定「不要有度差（0度）才算到位，補三次」；完全 0° 做不到（會一直來回補），
 #: 用 A 線建議的硬體做得到的最小值 0.5°（duckd drive-turn 實機停在差 0.53°、陀螺儀解析度約 0.06°）。待實機驗證。
-FINAL_YAW_NAV = {"final_yaw_tol": 0.0087, "final_yaw_fixes": 3, "final_yaw_settle_s": 1.0}
+FINAL_YAW_NAV = {"final_yaw_fix_tol": 0.0087, "final_yaw_fixes": 3, "final_yaw_settle_s": 1.0}
 #: 倒退進座的速度（m/s）：比上限慢，留時間修航向。
 BACK_CMD = -0.06
 #: 導航下的指令以這個速度為頂（m/s）。2026-12-19 使用者決定最高速「維持 0.11」（不降到 A 線建議的 0.09）；

@@ -293,7 +293,7 @@
 起因：合成 L 形實機（直走、左轉 90°、再直走），舊容差 `final_yaw_tol` 0.20 rad（約 11.5°，雙足沿用的值）讓第一段停在約 79°；模擬也是 79°。整合線排定先收到 3°；**使用者隨後決定**（A 線轉述原話）：「改成不要有度差（0度）才算到位，補三次，不用模擬了現在很準」。完全 0° 做不到（會一直來回補），所以用硬體做得到的最小值 0.5°（A 線建議：duckd `drive-turn` 實機停在差 0.53°，陀螺儀解析度約 0.06°）。
 
 1. **適用範圍**：只有 `go_to` 的**終點**轉向（目的地有 yaw 時），程式以 `mission.kind == "go_to"` 而且不是等門的站位（`door_fail`）為條件。以下照舊行為（轉到 `final_yaw_tol` 內就算到、不停下複查）：`return_home` 到充電座前那一點的轉向、等門的站位。中途路點照舊（路徑跟隨用 `turn_enter`／`turn_exit`，不停下）；回充的轉身照 §2 原本的 `dock_turn_yaw_tol`。測試：`test_mission.py` 的 `test_final_yaw_recheck_only_on_go_to_not_return_home`（運動學假鴨，mock）。
-2. **參數**（履帶設定檔，`sim/tracks_sim/profile.py` 的 `FINAL_YAW_NAV` 產生）：`final_yaw_tol` 0.0087 rad（0.5°）、`final_yaw_fixes` 3、`final_yaw_settle_s` 1.0。待實機驗證。雙足維持 0.20、`final_yaw_fixes` 0＝舊行為。
+2. **參數**（履帶設定檔，`sim/tracks_sim/profile.py` 的 `FINAL_YAW_NAV` 產生）：新流程用獨立的 `final_yaw_fix_tol` 0.0087 rad（0.5°）、`final_yaw_fixes` 3、`final_yaw_settle_s` 1.0，待實機驗證。舊流程的 `final_yaw_tol` 在履帶設定檔**不改**，維持 0.20：回充到充電座前那一點、等門站位的數值與流程都和以前一樣（測試 `test_return_home_final_turn_keeps_old_tolerance`：進 dock_approach 時誤差大於 0.5°、小於 0.20；把舊流程改用 0.5° 時這項會失敗）。雙足 `final_yaw_fixes` 0＝舊行為。
 3. **做法**：
    - 轉到「預估滑轉後落在容差中間」就放掉指令（滑轉＝陀螺儀角速度 × 滑轉時間，預設 `final_yaw_coast_s` 0.10 s；轉過頭＝誤差變號也立刻放掉）。
    - 停 1 s，用陀螺儀的偏航再量。在容差內就到；不在就補。

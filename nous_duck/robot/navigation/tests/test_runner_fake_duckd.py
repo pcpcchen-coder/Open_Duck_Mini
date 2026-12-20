@@ -1108,7 +1108,8 @@ def test_tracks_profile_final_yaw_settings_and_biped_unchanged():
 
     t = load_chassis("tracks_legless").nav_config()
     # 2026-12-20 使用者決定「0 度才算到位，補三次」；0° 做不到，用硬體做得到的最小值 0.5°
-    assert (t.final_yaw_tol, t.final_yaw_fixes, t.final_yaw_settle_s) == (0.0087, 3, 1.0)
+    assert (t.final_yaw_fix_tol, t.final_yaw_fixes, t.final_yaw_settle_s) == (0.0087, 3, 1.0)
+    assert t.final_yaw_tol == 0.20  # 舊流程（回充到充電座前那一點、等門站位）的容差不動
     b = load_chassis("biped").nav_config()
     assert (b.final_yaw_tol, b.final_yaw_fixes) == (0.20, 0)  # 雙足照舊：轉到容差內就算到、不停下複查
 

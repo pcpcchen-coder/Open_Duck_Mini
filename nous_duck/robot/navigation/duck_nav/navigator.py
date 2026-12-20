@@ -45,6 +45,9 @@ class NavConfig:
     #: 但 `final_yaw.ok` 是 false、帶最後差幾度（位置到了；duck-link 沒有「角度不準」的失敗原因，不拿別的原因充數）。
     #: 雙足維持 0；履帶設定檔打開（暫定，待實機驗證）。
     final_yaw_fixes: int = 0
+    #: 停下再檢查這個流程用的容差（rad）。和 `final_yaw_tol` 分開：回充到充電座前那一點、等門站位走舊流程，
+    #: 照舊用 `final_yaw_tol`（履帶設定檔不改它，維持 0.20），數值與流程都不變。
+    final_yaw_fix_tol: float = 0.05
     final_yaw_settle_s: float = 1.0
     #: 放掉轉向指令後還會多轉多久（s × 陀螺儀量到的角速度）；同回充的 `dock_turn_coast_s`。
     final_yaw_coast_s: float = 0.10
@@ -1021,7 +1024,7 @@ class Navigator:
             f["sign"] = math.copysign(1.0, e) if abs(e) > 1e-9 else 1.0
         coast = abs(self._wz) * f.get("coast_s", cfg.final_yaw_coast_s)
         limit = 25.0 if f["fixes"] == 0 else cfg.final_yaw_fix_timeout_s
-        if abs(e) <= coast + 0.25 * cfg.final_yaw_tol or e * f["sign"] < 0 or self.t - self._phase_t0 > limit:
+        if abs(e) <= coast + 0.25 * cfg.final_yaw_fix_tol or e * f["sign"] < 0 or self.t - self._phase_t0 > limit:
             f["rel"] = (e, abs(self._wz))  # 放掉時的誤差與角速度：停下後量實際滑了多少，學下一次的滑轉時間
             self._set_phase("final_settle")
             return stop
@@ -1044,15 +1047,15 @@ class Navigator:
         # 最小可轉角：用最低補轉速轉一次，至少會多滑 coast_s × final_yaw_min_rate。比「誤差＋容差」還大，補了只會轉過頭來回擺，不補。
         min_turn = f.get("coast_s", cfg.final_yaw_coast_s) * min(cfg.final_yaw_min_rate, self.gait.TURN_CMD_FINE)
         stop_why = None
-        if abs(e) < cfg.final_yaw_tol:
+        if abs(e) < cfg.final_yaw_fix_tol:
             stop_why = "within_tol"
         elif f["fixes"] >= cfg.final_yaw_fixes:
             stop_why = "max_fixes"
-        elif min_turn > abs(e) + cfg.final_yaw_tol:
+        elif min_turn > abs(e) + cfg.final_yaw_fix_tol:
             stop_why = "min_turn"
         if stop_why is not None:
             self._final_yaw = {"ok": stop_why == "within_tol", "err_deg": round(math.degrees(e), 1),
-                               "tol_deg": round(math.degrees(cfg.final_yaw_tol), 1), "fixes": f["fixes"], "stop": stop_why}
+                               "tol_deg": round(math.degrees(cfg.final_yaw_fix_tol), 1), "fixes": f["fixes"], "stop": stop_why}
             self._arrived()
             return (0.0, 0.0, 0.0)
         f["fixes"] += 1
