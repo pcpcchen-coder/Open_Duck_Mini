@@ -184,3 +184,7 @@ body.go-running { padding-bottom: 150px; }
 .go-poseset[hidden] { display: none; }
 .btn.go-start { font-size: 15px; padding: 8px 22px; }
 .home-body [hidden] { display: none !important; } /* .row-actions 的 display:flex 會蓋過 hidden */
+/* 放大地圖（家分頁）：蓋在頁面上、從頂列下面開始；頂列（緊急停止）z-index 5 在上面，點地圖出發的停止列 z-index 6 也在上面 */
+.home-body.expanded { position: fixed; left: 0; right: 0; bottom: 0; z-index: 4; overflow: auto; background: var(--bg); padding: 10px 16px 24px; }
+body.go-running .home-body.expanded { padding-bottom: 160px; }
+.home-mapbar { margin: 4px 0 0; justify-content: flex-end; }

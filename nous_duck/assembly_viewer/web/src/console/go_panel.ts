@@ -6,6 +6,7 @@
 // - 啟動前每次都要重新勾三條使用條件；啟動後先抬頭、檢查電壓與降頻，任一項不過就不出發並寫原因。
 // - 任務進行中一直看得到大的紅色「停止」；只在任務進行中、這個分頁開著時每 0.5 s 問一次狀態。
 // - 網頁關掉任務照跑（使用者決定）；到了可以直接點下一個點，誤差接著累積。
+import { type MapLabels, PRIO } from "./map_labels";
 import type { ConsoleState, GoCheck, GoMission, GoPose, GoStartPose, GoStatus, HomeReply } from "./types";
 
 export type GoCall = <T>(body: Record<string, unknown>) => Promise<HomeReply<T>>;
@@ -347,6 +348,7 @@ export class GoPanel {
     try {
       this.status = (await this.call<GoStatus>({ op: "start", at: c.yaw === null ? [c.x, c.y] : [c.x, c.y, c.yaw], confirm: this.confirm() })).result;
       for (const b of this.checks) b.checked = false; // 每次都要重新勾
+      this.poseNote = null; // 「已記下…」是出發前的事，任務開始就清掉
     } catch (err) {
       this.actionErr = `沒有啟動：${msgOf(err)}`;
     } finally {
@@ -381,8 +383,10 @@ export class GoPanel {
       // 問不到就下次再問；畫面保留上一次的
     }
     const m = this.status?.mission;
+    if (m && m.stage !== "done") this.poseNote = null; // 例如重新整理頁面時任務正在跑
     if (m && m.stage === "done" && this.seenDone !== m.id) {
       this.seenDone = m.id;
+      this.poseNote = null;
       void this.loadPose(); // 結束後位置換成終點（或不知道）
     }
     this.renderAll();
@@ -432,6 +436,16 @@ export class GoPanel {
 
   private renderPose(): void {
     const p = this.pose;
+    const m = this.status?.mission;
+    if (this.running() && m) {
+      // 任務進行中：位姿檔是出發前的值，改顯示導航回報的行進中估計（地圖上的圈也是這個）
+      const g = m.progress;
+      this.poseLine.className = "note";
+      this.poseLine.textContent = g?.pose
+        ? `鴨子現在（行進中的估計）：${xy(g.pose)}${face(g.pose[2])} · 大約在 ±${num(g.sigma_xy !== null ? 2 * g.sigma_xy : null, 2, " m")} 內`
+        : "鴨子現在：任務準備中，出發後這裡顯示行進中的估計";
+      return;
+    }
     if (this.poseErr) {
       this.poseLine.className = "note note-warn";
       this.poseLine.textContent = `讀不到鴨子的位置：${this.poseErr}`;
@@ -444,7 +458,8 @@ export class GoPanel {
     }
     if (!p.known) {
       this.poseLine.className = "note note-warn";
-      this.poseLine.textContent = `不知道鴨子現在在哪：${p.message ?? p.code ?? ""}。把鴨子擺回家按「鴨子在家」，或用「告訴它現在在哪」在地圖上指定。`;
+      // duck_nav 的訊息已經是完整的一句（含「不知道鴨子現在在哪」與原因），不再加前綴或重講
+      this.poseLine.textContent = p.message || "不知道鴨子現在在哪：把鴨子擺回家按「鴨子在家」，或用「告訴它現在在哪」在地圖上指定。";
       return;
     }
     this.poseLine.className = "note";
@@ -475,6 +490,7 @@ export class GoPanel {
       note.className = "note note-warn";
       note.textContent = `檢查失敗：${err}`;
     } else if (!r) note.textContent = this.drag ? "放手後檢查" : "檢查中…";
+    else if (r.code === "pose_unknown") note.textContent = "先告訴它鴨子現在在哪（見上面），才能檢查這個點。";
     else {
       note.className = r.ok ? "note" : "note note-warn";
       note.textContent = r.message;
@@ -531,7 +547,8 @@ export class GoPanel {
   private finalYawText(res: { final_yaw?: { ok: boolean; err_deg: number; tol_deg: number } | null }): string {
     const f = res.final_yaw;
     if (!f) return "";
-    return f.ok ? `方向對好了（差 ${f.err_deg.toFixed(1)}°）。` : `方向沒對準：還差 ${f.err_deg.toFixed(1)}°（容差 ${f.tol_deg}°）。`;
+    const e = Math.abs(f.err_deg).toFixed(1);
+    return f.ok ? `方向對好了（差 ${e}°）。` : `方向沒對準：還差 ${e}°（容差 ${f.tol_deg}°）。`;
   }
 
   private missionNotes(m: GoMission): HTMLElement[] {
@@ -549,7 +566,10 @@ export class GoPanel {
   }
 
   // ------------------------------------------------------------ 地圖
-  draw(ctx: CanvasRenderingContext2D, toPx: ToPx, scale: number, col: GoColors): void {
+  private labels: MapLabels | null = null;
+
+  draw(ctx: CanvasRenderingContext2D, toPx: ToPx, scale: number, col: GoColors, labels: MapLabels): void {
+    this.labels = labels;
     const m = this.status?.mission ?? null;
     const run = this.running() && m !== null;
     if (run && m.accepted?.path) this.path(ctx, toPx, m.accepted.path, col.accent, false);
@@ -599,8 +619,8 @@ export class GoPanel {
     ctx.stroke();
     ctx.setLineDash([]);
     this.arrow(ctx, x, y, d.pose[2] ?? 0, 20, color);
-    ctx.fillStyle = color;
-    ctx.fillText("鴨子", x + 8, y + r + 12);
+    this.labels?.block(x, y, 7);
+    this.labels?.add("鴨子", x, y, color, PRIO.must, { gap: 9 });
   }
 
   private point(ctx: CanvasRenderingContext2D, toPx: ToPx, p: Pt, color: string, label: string): void {
@@ -612,7 +632,8 @@ export class GoPanel {
     ctx.arc(x, y, 6, 0, Math.PI * 2);
     ctx.stroke();
     if (p.yaw !== null) this.arrow(ctx, x, y, p.yaw, 26, color);
-    ctx.fillText(label, x + 9, y - 8);
+    this.labels?.block(x, y, 8);
+    this.labels?.add(label, x, y, color, PRIO.must, { gap: 9 });
   }
 
   private arrow(ctx: CanvasRenderingContext2D, x: number, y: number, yaw: number, len: number, color: string): void {
@@ -643,8 +664,8 @@ export class GoPanel {
     ctx.moveTo(x + 6, y - 6);
     ctx.lineTo(x - 6, y + 6);
     ctx.stroke();
-    ctx.fillStyle = color;
-    ctx.fillText(label, x + 9, y + 4);
+    this.labels?.block(x, y, 7);
+    this.labels?.add(label, x, y, color, PRIO.high, { gap: 8 });
   }
 
   private ring(ctx: CanvasRenderingContext2D, toPx: ToPx, p: number[], color: string, label: string): void {
@@ -654,7 +675,7 @@ export class GoPanel {
     ctx.beginPath();
     ctx.arc(x, y, 8, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.fillStyle = color;
-    ctx.fillText(label, x + 10, y + 4);
+    this.labels?.block(x, y, 9);
+    this.labels?.add(label, x, y, color, PRIO.high, { gap: 10 });
   }
 }
