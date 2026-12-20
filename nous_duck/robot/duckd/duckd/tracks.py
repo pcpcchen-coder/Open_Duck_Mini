@@ -89,7 +89,7 @@ def drive_ids(calibration: CalibrationStatus) -> frozenset[int]:
     """匯流排允許清單要放的驅動 ID：照校正檔（未校正時是預設 40、41，只讀不出力）。"""
     return frozenset({calibration.left_id, calibration.right_id})
 COMMAND_MAX_S = 3.0
-#: 開車指令的來源與優先序（ADR-0028 §2.3、§5 第 1 項；「人優先、導航讓」是 §6 第 2 項待使用者確認的規則）。
+#: 開車指令的來源與優先序（ADR-0028 §2.3、§5 第 1 項；「人優先、導航讓」是 §6 第 2 項，使用者 2026-12-20 已確認）。
 #: operator＝人在操作（控制台、duckd-ctl）；mission＝任務（導航）。沒帶 source 的舊客戶端當 operator（現有的客戶端都是人）。
 SOURCES = {"operator": 2, "mission": 1}
 DEFAULT_SOURCE = "operator"
