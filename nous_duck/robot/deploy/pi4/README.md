@@ -194,6 +194,7 @@ ssh duck-pi4 'sudo systemctl start duckd'                # 最後才啟動 duckd
 
 [`deploy_nav.sh`](deploy_nav.sh) 把 [`navigation/duck_nav`](../../navigation/README.md) 複製到 `~/duck/nav/`，建獨立的 `~/duck/nav-venv`（numpy 鎖版本），放手動執行用的 `~/duck/nav/duck-nav`，並安裝 systemd 單元 `duck-nav`（`After=duckd.service`，**不 enable、不啟動**；第一階段用 SSH 手動跑）。
 
+- 狀態目錄 `~/duck/nav/state`（ADR-0030：位姿檔 `pose.json`、任務鎖 `mission.lock`）同樣 0700、部署不清、不寫；控制台與導航都用 `duck` 帳號，寫得進去。
 - 地圖目錄 `~/duck/nav/maps` 權限 0700，**部署不清、不寫**；真實地圖用 scp 手動放（不進 repo，[ADR-0028 §2.6](../../../docs/adr/ADR-0028-home-nav-tracks-stage1.md)）。
 - 不啟動導航、不開車、不碰匯流排。導航是 duckd 本機控制介面的客戶端，開車前 duckd 要在跑（拆腿版 `--tracks`）。
 - 驗證層級：只在 Mac 上做過 `bash -n`，**沒有在 Pi 上跑過**。
