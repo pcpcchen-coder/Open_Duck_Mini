@@ -725,8 +725,9 @@ class StuckRig(Rig):
     """從 `stuck_at`（假時鐘）起，履帶卡住（mock）：假 duckd 照樣說 applied 在走、鏈輪里程卻不動；
     「真實位置」也不再前進。`slow` 給比例：鏈輪只轉指令的這麼多（沒出力、吃力）。"""
 
-    def __init__(self, home, stuck_at=None, slow=None, **kw):
+    def __init__(self, home, stuck_at=None, slow=None, realistic=True, **kw):
         self.stuck_at, self.slow, self._frozen, self._d0 = stuck_at, slow, None, None
+        self.realistic = realistic
         super().__init__(home, **kw)
 
     def _stuck(self):
@@ -750,6 +751,11 @@ class StuckRig(Rig):
                     od["distance_m"] = self._frozen
                 else:
                     od["distance_m"] = round(self._d0 + (od["distance_m"] - self._d0) * self.slow, 4)
+            if self.slow is None and self.realistic:
+                # 實機卡住的樣子：鏈輪、轉速回讀、有沒有在動，都來自同一組舵機，一起是 0／False
+                rep.setdefault("measured", {})["moving"] = False
+                drv = rep.get("drive") or {}
+                drv["left_mps"] = drv["right_mps"] = 0.0
         return rep
 
 
@@ -757,19 +763,25 @@ def _fail_data(r):
     return [e for e in r.runner.result.events if e.get("event") == "mission_failed"][-1]
 
 
-def test_tracks_stuck_mid_mission_stops_with_drive_mismatch():
+@pytest.mark.parametrize("realistic", [True, False])
+def test_tracks_stuck_mid_mission_stops_with_drive_mismatch(realistic):
     """直線走到一半履帶卡住（鏈輪不轉、指令照送）：約 1 s 後任務失敗 blocked／drive_mismatch，車停下。
     修之前：導航照指令一直往前推算，最後以為到了（或碰到純里程上限）。"""
     from duck_nav.mapfile import load_map
 
     m = load_map(FIRSTRUN_MAP)
     start = Pose2D(0.0, 0.0, 0.0)
-    r = StuckRig(m, start=start, stuck_at=CLOCK_T0 + 1.5 + 15.0, speed=0.06, turn_rate=0.29, dr_max_distance_m=4.0)
+    # realistic：measured.moving=False、left/right_mps 0、里程不動（實機卡住的特徵；整合線審 #275 指出
+    # 原本 stepping False 會讓檢查整個跳過，只剩約 12 s 的「沒起步」偵測）。False：只凍結里程。
+    r = StuckRig(m, start=start, stuck_at=CLOCK_T0 + 1.5 + 15.0, realistic=realistic, speed=0.06, turn_rate=0.29,
+                 dr_max_distance_m=4.0)
     r.runner.begin("line_3m", start)
     r.run(200)
     res = r.runner.result
     assert res.done and not res.ok and res.reason == "blocked", (res.reason, res.cause)
     ev = _fail_data(r)
+    tr = ev["data"]["travel"]  # 停在半路：帶相對起點的估計位移
+    assert 0.5 < tr["forward_m"] < 1.5
     # 完全卡住時 2 s 視窗的比例約 1 s 就掉到 0.6 以下，通常比「卡住 1 s」先觸發；哪個先都算
     assert ev["data"]["cause"] == "drive_mismatch" and ev["data"]["mode"] in ("stalled", "ratio")
     assert r.clock.t - r.stuck_at < 1.5  # 卡住後 1.5 s 內就停
@@ -910,3 +922,31 @@ def test_drive_check_unit_modes():
     nav._reset_drive_check(seen=True)
     for i in range(100):  # 正常：比例 0.95～1.04（實機範圍）
         assert feed(i * 0.05, 0.06 * (0.95 if i % 2 else 1.04)) is None
+    nav._reset_drive_check(seen=True)
+    for i in range(100):  # 倒退（回充倒車）：兩邊都取絕對值，正常不誤判
+        assert feed(i * 0.05, 0.06, vx=-0.06) is None
+    nav._reset_drive_check(seen=True)
+    out, t = None, 0.0
+    while out is None and t < 5:  # 倒退卡住照樣抓
+        out = feed(t, 0.0, vx=-0.06)
+        t += 0.05
+    assert out is not None and out["cause"] == "drive_mismatch"
+    nav._reset_drive_check(seen=True)
+    for i in range(100):  # 停著（off／停車中：applied 0、stepping False）：不檢查
+        nav.t = i * 0.05
+        assert nav._drive_check(SensorFrame(t=nav.t, dt=0.05, applied_cmd=(0.0, 0.0, 0.0), track_speed=0.0, stepping=False)) is None
+
+
+def test_slow_walk_at_check_threshold_does_not_trip():
+    """0.03 m/s（drive_check_min_vx 邊界）：duckd 的 distance_m 只到 1 mm，20 Hz 每拍增量約 1.5 mm，單筆速率會跳；
+    「連續 1 s」與 2 s 視窗都不能因此誤停。"""
+    from duck_nav.mapfile import load_map
+
+    m = load_map(FIRSTRUN_MAP)
+    start = Pose2D(0.0, 0.0, 0.0)
+    r = Rig(m, start=start, speed=0.03, turn_rate=0.29, dr_max_distance_m=4.0)
+    r.runner.begin("line_2m", start)
+    r.run(200)
+    res = r.runner.result
+    assert res.done and res.ok, (res.reason, res.cause)
+    assert r.runner.frames.used["odom"] == "odometry.t"

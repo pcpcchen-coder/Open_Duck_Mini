@@ -346,7 +346,8 @@ class Navigator:
             return
         m.status, m.reason = "failed", reason
         w = self.where()
-        self._emit("mission_failed", reason, {"kind": m.kind, "place": m.place, "phase": m.phase, "near": w["place"], **(detail or {})})
+        self._emit("mission_failed", reason, {"kind": m.kind, "place": m.place, "phase": m.phase, "near": w["place"], **self._travel(),
+                                              **(detail or {})})
         self.last_mission, self.mission = m, None
         self._scan = None
 
@@ -365,8 +366,9 @@ class Navigator:
         if ts is not None:
             self._dc_seen = True
         cmd = frame.applied_cmd
-        straight = (cmd is not None and abs(cmd[0]) >= cfg.drive_check_min_vx and abs(cmd[2]) <= cfg.drive_check_max_yaw
-                    and frame.stepping is not False)
+        # 不看 `stepping`（duckd 的 `measured.moving`）：履帶真的卡住時它就是 False，正是要抓的情況。
+        # 扭力關著（off）時 FrameBuilder 已把 applied 設成 0，本來就進不來。
+        straight = cmd is not None and abs(cmd[0]) >= cfg.drive_check_min_vx and abs(cmd[2]) <= cfg.drive_check_max_yaw
         if not straight or not self._dc_seen:
             self._reset_drive_check()
             return None
