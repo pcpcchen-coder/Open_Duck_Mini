@@ -20,7 +20,7 @@
     - 真實地圖放哪（§2.6）
     - 控制台的家分頁（§2.7）
     - 終點轉向（§2.10）
-  - ADR-0029（草案，D 線 [#279](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/279)，還沒合併）：前方有東西就停。這個功能做好以後，「路上要淨空」這條才能放寬（§7）。
+  - [ADR-0029](ADR-0029-front-obstacle-stop.md)（D 線 #279）：前方有東西就停。這個功能做好以後，「路上要淨空」這條才能放寬（§7）。
   - [`robot/navigation/`](../../robot/navigation/README.md)、[`robot/servo_console/`](../../robot/servo_console/README.md)。
 
 ## 1. 背景

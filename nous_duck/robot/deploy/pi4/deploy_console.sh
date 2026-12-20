@@ -33,6 +33,11 @@
 # 驅動舵機要先用 duck_tracks 設成輪模式（控制台不寫 EEPROM）。左右 ID 與安裝正負號讀 ~/duck/tracks_calibration.json
 # （duckd、台架 CLI 同一份）；這支腳本**不寫**那個檔，沒有它履帶分頁就是「方向未校正」、不開車。
 # 寫法見 nous_duck/robot/tracks/README.md「這台車的校正檔」。
+#
+# 2026-12-20 拆腿版「家」分頁：**預設關閉**。要開：CONSOLE_NAV_MAP=<檔名> bash deploy_console.sh
+#   <檔名> 是 Pi 上 ~/duck/nav/maps/ 裡的地圖（例如 home.duckmap.json；真實地圖不進 repo，用 scp 自己放）。
+#   會加 --nav-map、--nav-python ~/duck/nav-venv/bin/python、--nav-dir ~/duck/nav（先跑過 deploy_nav.sh）。
+#   部署前檢查 Pi 上有那個檔案、有 nav-venv；沒有就不部署。地圖路徑只出現在 systemd 單元，不印地圖內容。
 set -euo pipefail
 
 UNINSTALL=0
@@ -59,6 +64,10 @@ fi
 . "$(dirname "$0")/deploy_args.sh"
 LEGLESS="$(pi_is_legless "$HOST")"
 TRACKS_ARG="$(console_tracks_arg "$LEGLESS")" || exit 1
+NAV_MAP="${CONSOLE_NAV_MAP:-}"
+case "$NAV_MAP" in
+  */*|.*) echo "CONSOLE_NAV_MAP 只給 ~/duck/nav/maps/ 裡的檔名（收到 $NAV_MAP）" >&2; exit 1 ;;
+esac
 echo "機體設定：$([ "$LEGLESS" = 1 ] && echo 拆腿版 || echo 雙足)；履帶：$([ -n "$TRACKS_ARG" ] && echo "經 duckd 開車（--tracks-via-duckd）" || echo "借匯流排／沒有履帶")"
 
 echo "== 1/4 產生 3D 模型資料（assembly_viewer pipeline）"
@@ -83,6 +92,15 @@ echo "== 2/4 打包頁面（雙足版與拆腿版）"
 
 echo "== 3/4 複製到 $HOST:~/duck/console"
 PI_HOME="$(ssh "$HOST" 'echo $HOME')"
+NAV_ARG=""
+if [ -n "$NAV_MAP" ]; then
+  ssh "$HOST" "test -f ~/duck/nav/maps/$NAV_MAP && test -x ~/duck/nav-venv/bin/python && test -d ~/duck/nav/duck_nav" || {
+    echo "「家」分頁：Pi 上找不到 ~/duck/nav/maps/$NAV_MAP 或 nav-venv／duck_nav（先 scp 地圖、跑 deploy_nav.sh）" >&2; exit 1; }
+  NAV_ARG=" --nav-map $PI_HOME/duck/nav/maps/$NAV_MAP --nav-python $PI_HOME/duck/nav-venv/bin/python --nav-dir $PI_HOME/duck/nav"
+  echo "「家」分頁：開（地圖 ~/duck/nav/maps/$NAV_MAP）"
+else
+  echo "「家」分頁：關（沒給 CONSOLE_NAV_MAP）"
+fi
 ssh "$HOST" 'test -x ~/duck/runtime-venv/bin/python' || { echo "Pi 上沒有 ~/duck/runtime-venv，先跑 setup_runtime.sh"; exit 1; }
 ssh "$HOST" 'mkdir -p ~/duck/console && rm -rf ~/duck/console/servo_console ~/duck/console/duck_tracks'
 # macOS 的 tar 會帶 xattr（Linux 的 tar 會警告），關掉
@@ -104,7 +122,7 @@ Wants=network-online.target
 [Service]
 User=$PI_USER
 WorkingDirectory=$PI_HOME/duck/console
-ExecStart=$PI_HOME/duck/runtime-venv/bin/python -m servo_console --html duck_console.html --html-legless duck_console_tracks.html --joints console_joints.json --port $PORT --redirect-port $SETTINGS_PORT$AUTH_ARG$TRACKS_ARG
+ExecStart=$PI_HOME/duck/runtime-venv/bin/python -m servo_console --html duck_console.html --html-legless duck_console_tracks.html --joints console_joints.json --port $PORT --redirect-port $SETTINGS_PORT$AUTH_ARG$TRACKS_ARG$NAV_ARG
 Restart=on-failure
 RestartSec=3
 # 結束時只釋放硬體，不改扭力狀態（避免懸空時摔下來）
