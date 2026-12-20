@@ -5,7 +5,7 @@
 **眼睛沒在顯示就不開鏡頭**（問 duckd 眼睛的心跳，串流中每秒再查；不合格就不開或立刻關），鏡頭狀態每秒送給 duckd（[`camera-eyes-gate-2026-11-29.md`](../../docs/validation/camera-eyes-gate-2026-11-29.md)）。
 **還沒有**：眼睛外環的顯示（F 線）、雙目校正與估距。頭跟著臉轉使用者決定先不做（11-29），鏡頭之後主要用在定位導航。面板沒有回讀、硬體指示燈沒裝，所以鏡頭只在使用者知情的測試時開，不是常駐服務。
 **前方障礙偵測程式庫**（ADR-0029 PR 1，2026-12-20）：雙目視差→高出地面的點→機身座標障礙點與 `reason`，只在合成雙目 fixture（mock）上驗證（[`front-obstacles-synthetic-2026-12-20.md`](../../docs/validation/front-obstacles-synthetic-2026-12-20.md)）；校正流程（PR 2）只在合成棋盤格（mock）上驗證（[`front-calib-synthetic-2026-12-20.md`](../../docs/validation/front-calib-synthetic-2026-12-20.md)）；**還沒有開鏡頭的互動校正程式、送出服務，沒開鏡頭、沒上 Pi**。
-驗證層級：單元測試（218 項）＋合成資料模擬＋**Pi 4 實機（使用者在場，只看數字；人臉與鏡頭部分）**。內參是名目值、**未校準**。
+驗證層級：單元測試（249 項）＋合成資料模擬＋**Pi 4 實機（使用者在場，只看數字；人臉與鏡頭部分）**。內參是名目值、**未校準**。
 紀錄：[`camera-ar0144-2026-11-29.md`](../../docs/validation/camera-ar0144-2026-11-29.md)（現在的鏡頭）、[`camera-uvc-2026-11-29.md`](../../docs/validation/camera-uvc-2026-11-29.md)（換掉的鏡頭）、[`perception-2026-11-25.md`](../../docs/validation/perception-2026-11-25.md)（合成資料）。
 
 ## 職責
@@ -32,6 +32,7 @@
 | `duck_perception/stereo_depth.py` | 臉部區塊的雙目視差→距離；量不到回 `None` 與原因 | D4 |
 | `duck_perception/front_calib.py` | 前方障礙偵測的雙目校正參數：JSON 格式、檢查、讀寫、鏡頭姿勢（含低頭角度修正）、校正重映射 | ADR-0029 |
 | `duck_perception/front_obstacles.py` | 前方障礙偵測：StereoBM 視差→機身座標→高出地面 4 cm 的點→分格分團；走廊裡沒視差的成片「洞」也當成可能有東西→最多 64 點（標 `point_src`）、停車走廊的 `coverage`、給繞路用的 `seen`（偵測半寬 0.40 m）、`reason`；送給 duck-nav 的 JSON 與格式檢查 | ADR-0029 |
+| `duck_perception/front_service.py` | 前方障礙送出服務：導航的看路請求有效時才開鏡頭、讀 duckd 的頭角度、送 `front_obstacles` 到 UDP `127.0.0.1:8796`（單元測試，沒接真的鏡頭跑） | ADR-0029 |
 | `duck_perception/synthetic_floor.py` | **mock**：低頭看地板的合成雙目畫面（光線投射；地板、箱子、細柱、薄板、白牆、全黑）與名目校正參數 | ADR-0029 |
 | `duck_perception/front_calibrate.py` | 雙目校正流程：在記憶體找角點、`stereoCalibrate`（剔除誤差大的姿勢）、地上棋盤格→鏡頭離地高度與俯角、自己入鏡區域、覆蓋與提示；只存參數 | ADR-0029 |
 | `duck_perception/synthetic_board.py` | **mock**：已知內參與兩眼位置的合成棋盤格雙目畫面 | ADR-0029 |
@@ -41,6 +42,7 @@
 | `tools/front_calib_board.py` | 產生印的棋盤格（SVG，A4，9×6 內角點、25 mm） | ADR-0029 |
 | `tools/front_calib_table.py` | 合成棋盤格的校正數字表 | ADR-0029 |
 | `tools/front_obstacle_table.py` | 合成雙目 fixture 的前方障礙偵測數字表（距離誤差、素色障礙、`seen` 寬度、誤報、低頭角度誤差、處理時間） | ADR-0029 |
+| `tools/front_obstacle_samples.py` | 產生和導航共用的 `front_obstacles` 樣本（mock）：`tests/fixtures/front_obstacles_samples.json` | ADR-0029 |
 
 ## 怎麼跑
 
@@ -49,7 +51,7 @@ cd nous_duck/robot/perception
 uv venv --python 3.13 .venv
 uv pip install --python .venv/bin/python -r requirements-dev.txt
 .venv/bin/python tools/fetch_models.py     # 沒有它會略過 2 項 YuNet 測試
-.venv/bin/python -m pytest tests -q         # 218 passed（沒有 YuNet 模型時 2 項略過）
+.venv/bin/python -m pytest tests -q         # 249 passed（沒有 YuNet 模型時 2 項略過）
 .venv/bin/python tools/stereo_error_table.py
 .venv/bin/python tools/front_obstacle_table.py
 ```
@@ -101,7 +103,7 @@ ssh duck-pi4 'cd ~/duck/d-line/perception && ~/duck/perception-venv/bin/python -
 - `t_ms` 是拍攝時間（來源的單調時鐘，毫秒）。接收端若要換算延遲，雙方要用同一個時鐘（實機來源會用 `time.monotonic()`）。
 - 合成來源一律 `mock:true`。
 
-### 前方障礙偵測（ADR-0029，程式庫；送出服務是 PR 3）
+### 前方障礙偵測（ADR-0029，程式庫與送出服務）
 
 ```python
 from duck_perception.front_calib import load_calib
@@ -112,11 +114,23 @@ r = det.detect(left, right, HeadReading(pitch_deg, yaw_deg, at_pose, owner, bloc
 msg = front_obstacles_message(r, seq, t_capture, mock)   # ADR-0029 §8.2 的 JSON
 ```
 
-- `left`／`right` 要是**沒有鏡像**的原始左右眼（`UvcStereoSource` 預設會翻鏡像，接的時候要還原）。
+- `left`／`right` 要是**沒有鏡像**的左右眼：鏡頭的原始畫面是整張左右鏡像的（2026-11-29 實機量到）；`uvc.UvcStereoSource` 預設 `mirror=True` 已整張翻回，`Frame.left` 就是鴨子的左眼。校正與偵測一律用**同一個取幀設定**，左右眼再由校正結果 T.x 的正負號確認（放反就報錯），不靠假設。
 - 算地面一定用 duckd **讀回**的頭角度：合成畫面上俯角差 2° 就開始誤報或漏報（驗證紀錄 §2.3）。
 - 送出時用緊湊 JSON（`json.dumps(msg, separators=(",", ":"))`），最壞情況 < 2.5 KB。
 - `points` 涵蓋偵測範圍（半寬 0.40 m），停車只看走廊（0.16 m）；`seen`、`point_src` 是給繞路用的可選欄位（ADR-0029 §8.2）。
 - 門檻都是起點值、未校準；合成畫面的誤差不代表真的鏡頭。
+
+送出服務（ADR-0029 PR 3，§8.9）：
+
+```bash
+.venv/bin/python -m duck_perception.front_service --calib ~/duck/d-line/front_stereo_calib.json
+```
+
+- 只在導航的看路請求有效時開鏡頭（duckd status `head.look.requested`），請求過期 5 s 後關；沒有校正檔不開鏡頭。
+- 頭的角度用讀回的 `neck_pitch + head_pitch`；頭被借走、不在位、讀回太舊都回 `head_pose`。
+- 送緊湊 JSON 到 UDP `127.0.0.1:8796`（只准 loopback）。
+- 和導航共用的樣本：`tests/fixtures/front_obstacles_samples.json`（mock，`tools/front_obstacle_samples.py` 產生）。
+- 驗證層級：**單元測試（假 duckd、合成畫面 mock、假 UDP）**；沒接真的鏡頭跑、沒上 Pi、沒部署成常駐服務（要使用者同意、A 線部署）。
 
 ### 視覺連動走路（D3）
 

@@ -11,7 +11,7 @@
 - 鏡頭座標（OpenCV）：X 右、Y 下、Z 前（光軸）。左眼是基準，右眼在左眼的 +X 方向 `baseline_m` 處。
 - 機身座標（duck_nav 的 `base`）：x 前、y 左、z 上（地面 z = 0），原點是「鴨子軀幹位置」（ADR-0029 §8.2）。
 
-**低頭角度的修正**：`camera_pose` 是在 `head_pitch_ref_deg`（校正時頭的讀回角度，duckd 負值＝往下）量的。
+**低頭角度的修正**：`camera_pose` 是在 `head_pitch_ref_deg`（校正時頭的讀回角度 `neck_pitch + head_pitch`，duckd 負值＝往下）量的。
 執行時頭的讀回和它差 Δ 度，就把鏡頭俯角加上 −Δ（頭往下多 2°，鏡頭就多朝下 2°）。
 簡化：只轉角度，忽略頭繞關節轉時鏡頭的平移（關節到鏡頭幾公分，2° 只差 1～2 mm）。這個近似**沒有實機驗證**。
 """
@@ -63,7 +63,7 @@ class CameraPose:
     pitch_down_deg: float  # 光軸往下的角度（正值＝朝地）
     roll_deg: float = 0.0  # 繞光軸，往右傾為正
     yaw_deg: float = 0.0  # 往左為正
-    #: 量這組姿勢時 duckd 讀回的頭俯仰（看路姿勢用的那個關節或關節和，duckd 負值＝往下）。
+    #: 量這組姿勢時 duckd 讀回的 `neck_pitch + head_pitch`（度，duckd 負值＝往下；`front_service` 用同樣的和）。
     head_pitch_ref_deg: float = 0.0
 
 
