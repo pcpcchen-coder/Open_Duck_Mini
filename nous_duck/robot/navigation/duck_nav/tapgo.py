@@ -62,6 +62,7 @@ PREDICT_DT = 0.05
 
 MESSAGES = {
     "busy": "已經有任務在跑",
+    "operator_driving": "有人正在用控制台開車（或剛按停止，3 秒內）：等一下再啟動",
     "duckd_unreachable": "連不上鴨子的身體程式（duckd），不知道鴨子現在在哪",
     "pose_unknown": "不知道鴨子現在在哪：請先把鴨子擺回家按「鴨子在家」，或在地圖上指定",
     "outside_map": "點在地圖外",
@@ -97,11 +98,25 @@ def _r(v, n: int = 3):
 
 
 def boot_id() -> str | None:
-    """這次開機的 id（Linux）；沒有的平台回 None（Mac 上跑測試）。"""
+    """這次開機的識別：Linux 讀 `/proc/sys/kernel/random/boot_id`；macOS（本機預覽）用 `sysctl kern.boottime`；
+    都沒有就回 None（兩邊都是 None 時視為同一次開機，重開機偵測失效，只剩里程比對）。"""
     try:
         return Path("/proc/sys/kernel/random/boot_id").read_text().strip() or None
     except OSError:
+        pass
+    try:
+        import subprocess
+
+        out = subprocess.run(["sysctl", "-n", "kern.boottime"], capture_output=True, text=True, timeout=2).stdout.strip()
+        return f"darwin:{out}" if out else None
+    except (OSError, subprocess.SubprocessError):
         return None
+
+
+def operator_driving(status: dict | None) -> bool:
+    """人正在開車或剛按停（保留期）：duckd 的擁有者是操作者。這時任務一送 drive-cmd 就會被擋（ADR-0028 §2.3）。"""
+    o = (status or {}).get("owner") if status and status.get("ok") else None
+    return isinstance(o, dict) and o.get("source") == "operator"
 
 
 def duckd_marks(status: dict | None) -> dict | None:
@@ -280,6 +295,18 @@ def predict(duck_map: DuckMap, loc_cfg, start: Pose2D, sigma_xy: float, sigma_ya
     return Prediction(loc.pos_sigma, reach, t)
 
 
+def point_along(path: list, dist: float) -> tuple[float, float]:
+    """沿折線走 `dist` 公尺的那一點（超過就是終點）。"""
+    left = dist
+    for a, b in zip(path, path[1:]):
+        seg = math.hypot(b[0] - a[0], b[1] - a[1])
+        if seg >= left and seg > 0:
+            f = left / seg
+            return a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1])
+        left -= seg
+    return tuple(path[-1])
+
+
 # ------------------------------------------------------------------ 檢查（ADR-0030 §2.1）
 
 
@@ -312,10 +339,10 @@ class Checker:
         return None
 
     def check(self, start: PoseState | None, x: float, y: float, yaw: float | None = None, busy: bool = False,
-              pose_why: str | None = None, suggest: bool = True) -> dict:
+              pose_why: str | None = None, suggest: bool = True, operator: bool = False) -> dict:
         out = {"ok": False, "code": None, "message": None, "goal": {"at": [_r(x, 4), _r(y, 4)], "yaw": _r(yaw, 4)},
                "start": None, "path": None, "length_m": None, "doors": [], "predicted_sigma_m": None, "reach_m": None,
-               "predicted_time_s": None, "limit_sigma_m": self.limit, "suggest": None, "mock": self.map.synthetic}
+               "predicted_time_s": None, "limit_sigma_m": self.limit, "suggest": None, "reach_at": None, "mock": self.map.synthetic}
 
         def fail(code: str, **kw) -> dict:
             out["code"], out["message"] = code, _msg(code, **kw)
@@ -326,6 +353,8 @@ class Checker:
 
         if busy:
             return fail("busy")
+        if operator:
+            return fail("operator_driving")
         if start is None:
             return fail("duckd_unreachable" if pose_why == "duckd_unreachable" else "pose_unknown")
         out["start"] = start.to_json()
@@ -347,6 +376,8 @@ class Checker:
         pr = predict(self.map, self.cfg.localizer, start.pose, start.sigma_xy, start.sigma_yaw, plan.points,
                      self.speed, self.turn_rate, goal_yaw=yaw)
         out["predicted_sigma_m"], out["reach_m"], out["predicted_time_s"] = _r(pr.sigma_m), _r(pr.reach_m, 2), _r(pr.time_s, 1)
+        if pr.reach_m is not None:
+            out["reach_at"] = [_r(v, 4) for v in point_along(plan.points, pr.reach_m)]
         if pr.reach_m is not None or pr.sigma_m >= self.limit:
             return fail("too_far_uncertain", reach=pr.reach_m if pr.reach_m is not None else plan.length_m, limit=self.limit)
         out["ok"] = True
@@ -391,19 +422,20 @@ def _parse_at(s: str, need_yaw: bool = False) -> tuple[float, float, float | Non
     return v[0], v[1], (v[2] if len(v) == 3 else None)
 
 
-def current_pose(duck_map: DuckMap, state_dir: Path, request, boot: str | None) -> tuple[PoseState | None, str | None, dict | None]:
-    """問 duckd、讀位姿檔。回傳 (位姿, 不能用的原因, duckd 的比對值)。"""
-    marks = duckd_marks(request({"cmd": "drive-status"}))
+def current_pose(duck_map: DuckMap, state_dir: Path, request, boot: str | None) -> tuple[PoseState | None, str | None, dict | None, bool]:
+    """問 duckd、讀位姿檔（每次都重讀，不快取）。回傳 (位姿, 不能用的原因, duckd 的比對值, 人是不是正在開車)。"""
+    status = request({"cmd": "drive-status"})
+    marks = duckd_marks(status)
     if marks is None:
-        return None, "duckd_unreachable", None
+        return None, "duckd_unreachable", None, False
     st, why = read_pose(state_dir, duck_map.map_version, marks, boot)
-    return st, why, marks
+    return st, why, marks, operator_driving(status)
 
 
 def _check_one(chk: Checker, state_dir: Path, request, boot, x, y, yaw) -> dict:
     busy = mission_locked(state_dir)
-    st, why, _ = (None, None, None) if busy else current_pose(chk.map, state_dir, request, boot)
-    return chk.check(st, x, y, yaw, busy=busy, pose_why=why)
+    st, why, _, op = (None, None, None, False) if busy else current_pose(chk.map, state_dir, request, boot)
+    return chk.check(st, x, y, yaw, busy=busy, pose_why=why, operator=op)
 
 
 def _serve(chk: Checker, state_dir: Path, request, boot, stdin=None, stdout=None) -> int:
@@ -423,18 +455,20 @@ def _serve(chk: Checker, state_dir: Path, request, boot, stdin=None, stdout=None
             if "id" in req:
                 out["id"] = req["id"]
         except (ValueError, KeyError, TypeError) as exc:
-            out = {"ok": False, "error": {"code": "bad_input", "message": str(exc)}}
+            out = {"ok": False, "error": {"code": "bad_input", "message": str(exc)}, "mock": chk.map.synthetic}
         _out(out, stdout)
     return 0
 
 
 def _pose(op: str, duck_map: DuckMap, state_dir: Path, request, boot, at, sigma_xy: float, sigma_yaw: float) -> tuple[int, dict]:
     if op == "show":
-        st, why, _ = current_pose(duck_map, state_dir, request, boot)
-        out = {"ok": st is not None, "pose": None if st is None else st.to_json(), "busy": mission_locked(state_dir)}
+        st, why, _, _ = current_pose(duck_map, state_dir, request, boot)
+        out = {"ok": st is not None, "known": st is not None, "busy": mission_locked(state_dir)}
         if st is None:
             code = "duckd_unreachable" if why == "duckd_unreachable" else "pose_unknown"
             out.update(code=code, pose_why=why, message=_msg(code) + ("" if why == "duckd_unreachable" else f"（{POSE_WHY.get(why, why)}）"))
+        else:
+            out.update(st.to_json(), message={"home": "在家", "mission_end": "上一趟的終點", "user_set": "你在地圖上指定的"}.get(st.source, st.source))
         return (0 if st is not None else 1), out
     if mission_locked(state_dir):
         return 1, {"ok": False, "code": "busy", "message": _msg("busy")}
@@ -457,7 +491,7 @@ def _pose(op: str, duck_map: DuckMap, state_dir: Path, request, boot, at, sigma_
     back, bwhy = read_pose(state_dir, duck_map.map_version, marks, boot)
     if back is None:
         return 1, {"ok": False, "code": "write_verify_failed", "message": f"位置寫入後讀回失敗（{bwhy}）"}
-    return 0, {"ok": True, "pose": back.to_json(), "written": True}
+    return 0, {"ok": True, "known": True, **back.to_json(), "written": True}
 
 
 def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, stdout=None) -> int:
@@ -490,16 +524,17 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
             raise ValueError("--sigma-xy 要在 0～1 m、--sigma-yaw-deg 要在 0～45 度")
         duck_map, _ = load_map_with_home(a.map, a.home)
     except (OSError, ValueError, MapError) as exc:
-        _out({"ok": False, "error": {"code": "usage", "message": str(exc)}}, stdout)
+        _out({"ok": False, "error": {"code": "usage", "message": str(exc)}, "mock": None}, stdout)
         return 2
     if a.action == "pose":
         code, out = _pose(a.pose_op, duck_map, a.state_dir, request, boot, at, a.sigma_xy, math.radians(a.sigma_yaw_deg))
+        out.setdefault("mock", duck_map.synthetic)
         _out(out, stdout)
         return code
     try:
         chk = Checker(duck_map, speed=a.speed, turn_rate=a.turn_rate, max_distance=a.max_distance)
     except ValueError as exc:
-        _out({"ok": False, "error": {"code": "usage", "message": str(exc)}}, stdout)
+        _out({"ok": False, "error": {"code": "usage", "message": str(exc)}, "mock": duck_map.synthetic}, stdout)
         return 2
     if a.action == "serve":
         return _serve(chk, a.state_dir, request, boot, stdin, stdout)

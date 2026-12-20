@@ -1,6 +1,7 @@
 """點地圖出發（ADR-0030）：出發前檢查、預估、位姿檔、任務鎖、命令列。合成地圖（fixture）＋假 duckd（mock）。"""
 
 import io
+import sys
 import json
 import math
 import os
@@ -29,14 +30,14 @@ def _status(dist=1.0, yaw=10.0, ok=True):
 
 
 class Duckd:
-    """只回 drive-status 的假 duckd（mock）；`down` 時連不上。"""
+    """只回 drive-status 的假 duckd（mock）；`down` 時連不上；`owner` 是 duckd 的開車擁有者。"""
 
     def __init__(self, dist=1.0, yaw=10.0):
-        self.dist, self.yaw, self.down = dist, yaw, False
+        self.dist, self.yaw, self.down, self.owner = dist, yaw, False, None
 
     def __call__(self, req):
         assert req == {"cmd": "drive-status"}
-        return None if self.down else _status(self.dist, self.yaw)
+        return None if self.down else {**_status(self.dist, self.yaw), "owner": self.owner}
 
 
 # ------------------------------------------------------------------ 預估和假 duckd 整趟模擬一致（ADR-0030 §2.2）
@@ -239,8 +240,10 @@ def test_cli_flow(tmp_path, home):
     code, (r,) = _cli(["pose", "set-home", *base], duckd)
     assert code == 2 and r["error"]["code"] == "no_start"
     code, (r,) = _cli(["pose", "set", *base, "--at", f"{LIVING.x},{LIVING.y},0"], duckd)
-    assert code == 0 and r["written"] and r["pose"]["source"] == "user_set"
-    assert r["pose"]["sigma_xy"] == pytest.approx(T.SET_SIGMA_XY)
+    assert code == 0 and r["written"] and r["known"] and r["source"] == "user_set"
+    assert r["sigma_xy"] == pytest.approx(T.SET_SIGMA_XY) and len(r["pose"]) == 3
+    code, (r,) = _cli(["pose", "show", *base], duckd)
+    assert code == 0 and r["known"] and r["source"] == "user_set" and r["message"] == "你在地圖上指定的" and r["mock"] is True
     # 在地圖上指定，到走廊就太遠；改成在家的不確定度就到得了
     code, (r,) = _cli(["check", *base, "--at", f"{p.x},{p.y}"], duckd)
     assert code == 1 and r["code"] == "too_far_uncertain"
@@ -303,3 +306,54 @@ def test_cli_does_not_write_to_stderr(tmp_path, home, capsys):
     _cli(["pose", "set", "--map", str(MAP_PATH), "--state-dir", str(tmp_path), "--at", f"{LIVING.x},{LIVING.y},0"], Duckd())
     _cli(["check", "--map", str(MAP_PATH), "--state-dir", str(tmp_path), "--at", f"{p.x},{p.y}"], Duckd())
     assert capsys.readouterr().err == ""
+
+
+def test_reach_at_is_on_path(home, chk):
+    p = home.places["study_room"]
+    r = chk.check(HOME_ST, p.x, p.y)
+    assert r["code"] == "too_far_uncertain"
+    ra = r["reach_at"]
+    walked = 0.0
+    pts = r["path"]
+    for a, b in zip(pts, pts[1:]):
+        seg = math.hypot(b[0] - a[0], b[1] - a[1])
+        if walked + seg >= r["reach_m"]:
+            f = (r["reach_m"] - walked) / seg
+            assert ra == pytest.approx([a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1])], abs=0.01)
+            break
+        walked += seg
+    h = home.places["hallway"]
+    assert chk.check(HOME_ST, h.x, h.y)["reach_at"] is None
+
+
+@pytest.mark.parametrize("owner,code", [({"source": "operator"}, "operator_driving"),
+                                        ({"source": "operator", "hold": "stop"}, "operator_driving"),
+                                        ({"source": "mission"}, None), (None, None)])
+def test_check_operator_driving(tmp_path, home, owner, code):
+    """人正在開車或剛按停的保留期：check 事先說不能啟動（不然一送 drive-cmd 就會被擋）。"""
+    duckd = Duckd()
+    base = ["--map", str(MAP_PATH), "--state-dir", str(tmp_path)]
+    _cli(["pose", "set", *base, "--at", f"{LIVING.x},{LIVING.y},0", "--sigma-xy", "0.02", "--sigma-yaw-deg", "2.8"], duckd)
+    duckd.owner = owner
+    p = home.places["hallway"]
+    _, (r,) = _cli(["check", *base, "--at", f"{p.x},{p.y}"], duckd)
+    assert r["code"] == code and r["ok"] is (code is None)
+
+
+def test_every_output_line_has_mock(tmp_path):
+    base = ["--map", str(MAP_PATH), "--state-dir", str(tmp_path)]
+    stdin = io.StringIO('{"at": [3.2, 3.5]}\n{bad\n')
+    lines = []
+    for argv, si in ((["check", *base, "--at", "3.2,3.5"], None), (["serve", *base], stdin), (["pose", "show", *base], None),
+                     (["pose", "set", *base, "--at", "1.6,1.5,0"], None), (["check", *base], None)):
+        lines += _cli(argv, Duckd(), stdin=si)[1]
+    assert len(lines) == 6 and all("mock" in x for x in lines)
+    assert all(x["mock"] is True for x in lines[:-1])
+
+
+def test_boot_id_on_this_machine():
+    """Linux 有 /proc 的 boot_id；macOS 用 kern.boottime。兩次呼叫一樣。"""
+    a, b = T.boot_id(), T.boot_id()
+    assert a == b
+    if sys.platform in ("linux", "darwin"):
+        assert a
