@@ -340,9 +340,45 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
   - `drive-status` 多了 `heading`、`applied`（ADR-0027 §2.4 D）、`turn`、`yaw_max_body`、`rate_saturated`、`vx_yielded`、`vx_requested`；里程轉角改用陀螺儀（`yaw_source: gyro`）。
   - 2026-12-19 為導航加（ADR-0028 §5 第 2、4 項）：`heading.t` 是 `yaw_deg` 對應的讀值時間（`time.monotonic()`，陀螺儀實際取樣時間）；`measured {moving, left_mps, right_mps, still_steps, t, age_s}` 是驅動舵機速度回讀的「有在動」，和指令端 `drive.stopped` 分開，讀值超過 0.3 s 或讀不到時 `moving` 是 null。驗證層級：單元測試（MockBus，mock），速度回讀在實機上的雜訊還沒量。
   - `yaw_requested`（和 `vx_requested` 並排）：最後一筆指令原本要的車身轉速（讓路、內迴路之前），還沒有指令過是 null。**注意 `last.cmd` 是這一圈給運動學的輸出**（vx 讓路後、轉速是補過打滑的運動學轉速），不是收到的指令；要比對自己送的值用 `vx_requested`／`yaw_requested`（2026-12-19 導航執行器曾誤用 `last.cmd`）。
+  - 2026-12-19 開車擁有權（ADR-0028 §2.3 第 3 點；「人優先、導航讓」使用者 2026-12-20 已確認）：`drive-start`／`drive-cmd`／`drive-turn`／`drive-stop` 可帶 `source`（`operator`＝控制台、`duckd-ctl`；`mission`＝導航；沒帶＝`operator`）。人在開車時導航的指令回 `reason: preempted`、沒有效果；人接手時導航的轉向以 `preempted` 結束；`drive-status` 多 `owner`、`preempted_count`、`last_preempted`；已經 ready 時 `drive-start` 回 `already: true`。驗證層級：單元測試（mock）；假 duckd 的仲裁已做（J 線 #264）；導航已送 `source: "mission"`（C 線 #262）；控制台已顯示 `owner`（J 線 #264）。
+  - 2026-12-20 里程讀值時間（C 線提案，導航要拿鏈輪里程做交叉檢查）：`drive-status.odometry` 多 `t`（最後一次讀到鏈輪位置、更新里程的時間；duckd 的單調時鐘，和 `heading.t` 同一個，只拿來算差）與 `age_s`（距今秒數）。讀位置失敗那圈里程不更新，`t` 停在上一次、`age_s` 變大；從沒更新過兩個都是 `null`。`distance_m`、`left_m`、`right_m` 是 duckd 啟動以來的累計值，`drive-start` 不歸零，要用增量。假 duckd 同步。驗證層級：單元測試（mock），**沒有實機**。
+  - 2026-12-20 本機抬到對話姿勢 `duckd-ctl rise`（使用者：「之後做移動測試時，都要把頭抬起來！現在都低頭，不好看！」）：頭先 `engage`，再 `rise`，脖子、頭同步慢慢抬（15°/s）到對話姿勢（設定頁 `head.talk_neck_pitch_deg`／`head.talk_pitch_deg`，照一般頭部範圍夾，head_pitch 上限 17.2°），和叫醒時同一條路，所以不受「接手位置 ± 視窗」限制（一般 `look` 從休息姿勢接手只抬得到脖子 −18°、頭 −10°，12-20 實機）。左右、側傾不動。抬完停在那裡（status `head.owner` = `local`，沒有期限），閒置的 presence 小動作不接手。**對話一開始停留就結束、交給 presence**，說話點頭、聽的姿勢照常（對話姿勢和 rise 是同一個，交接不會跳）；對話結束後頭回閒置姿勢（head_pitch 0），要再抬回去就再下一次 `rise`。手勢會取代停留，播完交給 presence。`rest`／`release`／`stop`／急停時結束。**注意**：手動 `engage` 加 `rise` 沒有時間上限，也不會自動放開（既有行為：手動接手不算自動接手），所以用它的測試腳本不管正常結束、電壓守門停車還是 SSH 斷線，都要保證最後下 `rest`（trap／finally）。頭沒出力、停放、急停、跌倒時拒絕，不自己接手頭部。抬不到照叫醒的規則放回休息姿勢、關扭力。`duckd-ctl rise` 等抬完（最多 12 秒）才回，回覆帶 `rise_last`。驗證層級：單元測試（MockBody），**沒有實機**。
+  - 2026-12-20 `rise` 的兩個參數（ADR-0030：從控制台頁面啟動任務前，由控制台抬頭）：
+    - `auto`（`duckd-ctl rise --auto`）：頭沒出力或停放中，照「對話時讓頭出力」的自動接手方式接手（和操控頁 look 同一條路；開關關著回 `auto_engage_off`）。自動接手的頭在停留結束、閒置後照既有規則放開、停放、回休息姿勢，控制台當掉也不會一直出力。手動（沒有 `auto`）照舊要先 `engage`。
+    - `hold_s`（`--rise-hold`，0～60 s）：停留期限，到期交給 presence。同一個指令再送一次＝續約：已經是 rise 的停留就只延長、不動（`renewed`）。有 `hold_s` 時，別人正在控制頭（look 停留、手勢、追蹤）不動、回 `superseded`（呼叫端停止續約，不搶回來）。
+    - 對話中不動，回 `conversation`；對話結束後再送一次會重新抬頭。
+    - 回覆固定欄位：`{ok, reached, reason, rising, already, hold_until_s, goal_deg, actual_deg, filtered_v, filtered_v_age_s, throttled}`。`reached` 沒動時是 null；`reason` 見 `core.local_rise` 說明；`throttled` 是 `vcgencmd get_throttled` 的整數（讀不到 null）；`filtered_v` 是 10 s 中位數，抬完要等約 6 s、`filtered_v_age_s` < 2 才反映頭的負載。
+    - 驗證層級：單元測試（MockBody），**沒有實機**。
+  - 2026-12-21 醒著時段（[ADR-0031](../../docs/adr/ADR-0031-awake-head-up.md)，草案；單元測試，沒上 Pi）：
+    - 醒著時段（設定 `head.awake_start`／`head.awake_end`，預設 06:00～23:00；**Pi 沒對時就當休息時段**）presence 閒置時，頭的目標是對話姿勢＋東張西望（`head.glance_pitch_deg` ±5°、`head.glance_yaw_deg` ±10°，每 20～40 s 換方向），不是平視。開關 `features.awake_head_up`（預設開）。
+    - 在充電座上而且確認在充電（`docked_charging`，**目前沒有來源，一律不知道**）時，醒著時段自己接手抬頭、閒置不放；過熱 55 °C（45 °C 才再抬）、電池預警、連續出力 2 小時（休 10 分）放到休息姿勢。不在座上照舊放開。
+    - status 多了 `awake`。
+  - 2026-12-21 看路請求 `head-look`（ADR-0029 §2.1 的 PR 5；使用者：移動時「低頭看路」，到點後「抬頭進入對話模式」）：
+    - `{"cmd":"head-look","source":"mission","ttl_s":1.0}`（`duckd-ctl head-look`）：導航想前進時每 0.5 s 送一次，`ttl_s` 上限 1 s，不再送就過期（deadman）。**不帶角度**：看路姿勢只在 duckd 定（脖子、左右、側傾 0，`head_pitch` 預設 −38°，啟動參數 `--nav-look-head-pitch-deg`，夾在 −45～0）。
+    - 頭同步慢慢（15°/s）低到看路姿勢，和 rise 同一條路，不受接手視窗限制；到了一直送這個姿勢。
+    - 優先序：放開／休息 → 抬頭或低頭的移動 → 手勢 → 追蹤 → 本機 look 停留 →（對話中：抬回對話姿勢）→ **看路** → presence。對話時頭抬回對話姿勢、對話動作照常；對話結束、請求還在就再低頭。
+    - **不會讓頭出力、不解除停放或急停**：頭放鬆、停放、休息、急停時請求照收，`head.look.blocked` 照實回報（relaxed／parked／rest／estop），導航照 ADR-0029 直接失敗。
+    - 請求有效時：不算閒置（不會自動放開頭）；不開始追臉（已在追臉就結束）；`rise` 回 `superseded`；rise 的停留被取代。
+    - 結束：`{"release":true}` 或過期 → 頭抬回對話姿勢並停留 60 s（`RISE_HOLD_MAX_S`），之後交給 presence、照既有規則放開。`{"release":true,"rise":false}`（安全條件失敗時）不抬、交給 presence。**duckd 自己也擋**（過期時 runner 帶不了 rise:false）：行駛低電壓停車保持期、履帶安全停車的 fault（IMU、堵轉…）、頭部的電壓或溫度保護、電池預警或危險時不抬，`look.last.rise_veto` 寫原因。`rise` 回 `superseded` 時帶 `owner`（`nav_look`／`gesture`／`tracking`／`local`）。
+    - status `head` 加 `actual_t`（讀回時間，`time.monotonic()`）、owner 新值 `nav_look`、`look{requested, active, source, target_deg, at_pose, tol_deg, blocked, expires_in_s, last}`；`at_pose` 容差 ±5°（暫定，重力下垂待實機量）。
+    - 驗證層級：單元測試（MockBody，`tests/test_nav_look.py` 11 項），**沒有實機**；看路姿勢的線束與眼睛螢幕要使用者同意後做靜態檢查。
+  - 2026-12-20 人停車後的保留期（ADR-0028 §2.3 第 3 點）：
+    - 人的 `drive-stop` 之後，擁有權留在人身上 3 s（`STOP_HOLD_S`；停穩關扭力時重算），`owner.hold` 是 `"stop"`。
+    - 這段時間導航的 `drive-start`／`drive-cmd`／`drive-turn` 回 `preempted`、車維持 off；導航收尾的 `drive-stop` 照樣成功。
+    - `drive-start` 也看 `source` 與擁有權。
+    - `drive-status` 加 `last_stop {source, why, t}`（緊急停止的 source 是 null）。
+    - 驗證層級：單元測試（mock），沒有上機。
   - `imu-status`：`{ok, age_s, euler_deg, accel, gyro, calibration, temperature_c, scale, scale_source, bias_ready, …}`（控制台畫面用）。
   - 驗證層級：單元測試＋模擬匯流排＋假陀螺儀、假 BNO055（mock），**沒有上過實機**。實機讀法（z 軸、單位、正負號）只有台架工具與 A 線實驗腳本驗過。
   - 還沒做：給導航的 gyro_z（ADR-0027 §2.4 E）要等 duck-link schema 升版那一批，duckd 現在沒有送 SensorFrame。
+- **行駛中低電壓停車**（2026-12-20，使用者同意做進 duckd，取代台架腳本 guard.sh 的電壓部分）：
+  - 讀值：兩顆驅動舵機（校正檔的左右 ID，預設 40、41）自己回報的電壓，和安全監看同一筆，每 0.25 s 一次；只在扭力開著（`ready`）時算。
+  - 同一次讀值任一顆 < 門檻算一筆低；**連續兩筆**低就照減速斜坡停車（約 0.25～0.5 s）。中間有一筆不低就歸零（單筆雜訊不停，12-20 nav5 就是單筆 6.9 V）。
+  - 門檻預設 7.3 V，duckd 啟動參數 `--drive-low-voltage-stop-v` 可改（夾在 6.8～7.8 V）。不放設定頁（ADR-0019 §2.6：安全門檻不上設定頁）。
+  - **不看來源、不看擁有權**：搖桿、`duckd-ctl`、導航任務都一樣停；擁有權清掉。停車後 **10 s** 內任何來源的 `drive-start`／`drive-cmd`／`drive-turn`（新的）都回 `{ok:false, reason:"low_voltage", retry_after_s, low_voltage}`，過了照常可以再出發（電壓還撐不住就會再停一次）。
+  - 分得出原因：`drive-status.last_stop` 是 `{source:null, cause:"low_voltage", why, t}`；`fault` 有一條 `low_voltage：…`；正在跑的 `drive-turn` 結果是 `low_voltage`（不是 safety）；`drive-status.low_voltage` 是 `{stop_v, confirm, hold_s, consecutive, hold_remaining_s, last_trip{t, threshold_v, consecutive, readings[{id, voltage}], why}}`。
+  - 這是電池撐不住大電流的早期停車，不鎖住；duck_tracks 安全監看的電壓門檻（6.6 V，舵機保護，鎖住）、duckd 的 6.6 V 電池門檻照舊。Pi 的 throttled 不在這裡（台架腳本照舊「非 0x0 就停」）。
+  - 驗證層級：單元測試（SpyBus 模擬匯流排＋假陀螺儀，mock，`tests/test_tracks_low_voltage.py`）。假 duckd 只有欄位形狀、不會觸發。**沒有實機**。
 - **還沒有**：翻倒（傾角）保護（duckd 有 BNO055 了，但只用 z 軸當航向）。
 - **控制端消失時輪子不會停**：輪模式（模式 1）的舵機照最後寫進去的速度一直轉，直到收到新指令或斷電。三種情況：
   1. **Pi 斷電或當機、舵機電源還在**（12-11 的斷電就是這樣，腿還硬著）：duckd、systemd 都不在了，軟體完全救不到。**最需要處理。**

@@ -61,7 +61,7 @@ BIAS_MIN_SAMPLES = 10
 # 轉到角度的一段（控制台、duckd 的 drive-turn；A 線與 J 線 2026-12-19 對齊）
 TURN_MAX_DEG = 720.0  # |角度| 上限
 TURN_HEARTBEAT_S = 0.5  # 這麼久沒收到同一個 turn_id 的心跳就照斜坡停
-TURN_RESULTS = ("reached", "cancelled", "heartbeat_lost", "imu_lost", "safety", "timeout")
+TURN_RESULTS = ("reached", "cancelled", "heartbeat_lost", "imu_lost", "safety", "timeout", "preempted", "low_voltage")
 # 轉速追蹤內迴路（初始值，沒有實機調過）
 RATE_KP = 0.5
 RATE_KI = 2.0  # 1/s
@@ -564,7 +564,8 @@ class TurnSession:
 
     - `deg`：相對於開始時的航向，正值左轉（逆時針），和 yaw 同號；|deg| ≤ 720。0 立刻 reached。
     - 心跳：同一個 turn_id 再送一次就延長 `duration_s`；過期就結束（heartbeat_lost），呼叫端照斜坡停。
-    - 結果只會設一次：reached／cancelled／heartbeat_lost／imu_lost／safety／timeout（`TURN_RESULTS`）。
+    - 結果只會設一次：reached／cancelled／heartbeat_lost／imu_lost／safety／timeout／preempted（`TURN_RESULTS`；
+      preempted＝優先序高的來源接手，duckd 的開車擁有權，ADR-0028 §2.3）。
     - `update` 回傳這一拍要的**車身轉速**（rad/s），交給內迴路；結束了回 0。
     """
 

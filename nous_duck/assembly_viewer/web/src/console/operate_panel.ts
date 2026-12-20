@@ -25,7 +25,10 @@ const TURN_RESULT: Record<string, string> = {
   imu_lost: "IMU 讀不到，照斜坡停下",
   safety: "安全停止",
   timeout: "逾時，停下",
+  preempted: "被人接手：這是導航發起的轉向，有人推搖桿、按方向鍵或轉到角度時導航就讓出（duckd 規則：人優先、導航讓）",
 };
+const SOURCE_ZH: Record<string, string> = { operator: "人（控制台或 duckd-ctl）", mission: "導航任務" };
+const MOCK_MISSION_RESULT: Record<string, string> = { done: "跑完", preempted: "被人接手、讓出", stopped: "被人按停止、結束", failed: "下一筆開車指令沒被接受（例如人按了停、車在停），任務結束" };
 const OWNER: Record<string, string> = {
   conversation: "對話",
   local: "手動（這個頁面）",
@@ -142,6 +145,13 @@ export class OperatePanel {
   private lastExpr: ExpressResult | null = null;
   // 元素
   private readonly banner = el("div");
+  /** 「導航任務進行中」與停止按鈕（owner 是 mission 時才顯示；元素固定，不在每次 render 重建，按鈕才按得到） */
+  private readonly missionBox = el("div", "note note-warn op-mission");
+  private readonly missionText = el("span");
+  private readonly missionStop = el("button", "btn estop", "停止導航");
+  private readonly missionNote = el("p", "small");
+  private prevOwner: string | null = null;
+  private ownerChange: { text: string; until: number } | null = null;
   private readonly statusBox = el("div", "op-status");
   private readonly featureBox = el("div");
   private readonly torqueBtn = el("button", "btn");
@@ -174,6 +184,17 @@ export class OperatePanel {
   ) {
     root.replaceChildren();
     root.appendChild(this.banner);
+    this.missionStop.type = "button";
+    this.missionStop.title = "送 operator 的 drive-stop：車照減速斜坡停下後放鬆，導航之後送的指令會被擋";
+    this.missionStop.addEventListener("click", () => {
+      this.releaseDrive();
+      this.stopTurn();
+      void this.send("drive_stop_mission", {});
+    });
+    this.missionBox.append(this.missionText, this.missionStop);
+    this.missionBox.hidden = true;
+    root.appendChild(this.missionBox);
+    root.appendChild(this.missionNote);
     root.appendChild(this.statusBox);
     root.appendChild(this.featureBox);
 
@@ -583,6 +604,7 @@ export class OperatePanel {
           : []),
       ...(mock ? [el("p", "note note-warn", `這是預覽${mock}。`)] : []),
     );
+    this.renderMission(t);
     this.renderStatus(t);
     this.renderFeatures(t);
 
@@ -645,6 +667,53 @@ export class OperatePanel {
     this.renderWheels(t);
   }
 
+  /** 誰在開車（ADR-0028 §2.3 第 3 點）。舊版 duckd 沒有 owner 欄位（owner_known false）：全部不顯示、不報錯。 */
+  private renderMission(t: TracksState): void {
+    const known = !!t.owner_known && t.via === "duckd";
+    const held = t.owner?.hold === "stop"; // 人按停之後的保留期：沒有在開車（duckd #263）
+    const src = known ? (held ? "stop" : (t.owner?.source ?? null)) : null;
+    const mission = src === "mission";
+    this.missionBox.hidden = !mission;
+    if (mission) {
+      this.missionText.textContent =
+        "導航任務進行中：duckd 回報現在開車的是導航（mission）。推搖桿、按方向鍵或轉到角度會直接接手，導航會讓出並結束任務。" +
+        (t.owner?.turn_id ? ` 導航正在轉向（${t.owner.turn_id}）。` : "");
+    }
+    // 擁有者換手的提示（頁面自己比對前後兩次狀態；duckd 的 last_preempted 時間是 duckd 的時鐘，不拿來和頁面比）
+    const now = Date.now();
+    // 行駛中低電壓停車（A 線 #288）：不看來源都停，不是被別人接手；停車後一段時間任何來源都不能出發
+    const lv = t.last_stop?.cause === "low_voltage" ? t.low_voltage : null;
+    const lvLeft = lv?.hold_remaining_s ?? 0;
+    const lowText =
+      lv && lvLeft > 0
+        ? `驅動電壓太低，鴨子自己停車了（${lv.last_trip?.why?.replace(/^low_voltage[：:]\s*/, "") ?? `低於 ${lv.stop_v} V`}）：約 ${Math.ceil(lvLeft)} 秒後才能再出發。不是被別人接手；電壓還撐不住會再停一次。`
+        : "";
+    if (known && this.prevOwner !== src) {
+      if (this.prevOwner === "mission" && src === null && t.last_stop?.cause === "low_voltage")
+        this.ownerChange = { text: "導航任務因為驅動電壓太低停車而結束（不是被別人接手）。", until: now + 10000 };
+      else if (this.prevOwner === "mission" && src === "operator") this.ownerChange = { text: "人接手了：導航已讓出（preempted），導航任務會結束，不會搶回來。", until: now + 8000 };
+      else if (this.prevOwner === "mission" && src === "stop") this.ownerChange = { text: "人按了停止：導航已結束，車照斜坡停下後放鬆。", until: now + 8000 };
+      else if (this.prevOwner === "mission" && src === null) this.ownerChange = { text: "導航沒有在開車了（任務結束或被停止）。", until: now + 5000 };
+      else if (src !== null) this.ownerChange = null;
+    }
+    if (known) this.prevOwner = src;
+    const m = t.mock_mission;
+    const mockText = m
+      ? `假 duckd 的模擬導航（mock，沒有地圖與路徑規劃）：${m.running ? `開車中，剩 ${fmt(m.remaining_s, 0, " s")}` : m.restart_in_s !== null ? `${fmt(m.restart_in_s, 0, " s")} 後再開始` : "沒有在跑"}` +
+        (m.last ? ` · 上一次：${MOCK_MISSION_RESULT[m.last.result] ?? m.last.result}` : "")
+      : "";
+    const change = this.ownerChange && this.ownerChange.until > now ? this.ownerChange.text : "";
+    this.missionNote.textContent = [lowText, change, mockText].filter(Boolean).join(" ");
+    this.missionNote.hidden = !this.missionNote.textContent;
+  }
+
+  private ownerText(t: TracksState): string {
+    const o = t.owner;
+    if (!o) return "沒有人";
+    if (o.hold === "stop") return `已停止（人按停；${fmt(o.until_s, 1, " s")} 內導航不能重新開車）`;
+    return `${SOURCE_ZH[o.source] ?? o.source}${o.turn_id ? `（轉向 ${o.turn_id}）` : ""}`;
+  }
+
   private renderStatus(t: TracksState): void {
     const h = t.heading;
     const dk = t.duckd;
@@ -665,6 +734,9 @@ export class OperatePanel {
           : "這版 duckd 沒有航向回饋",
         !h || !h.ok,
       ],
+      ...(t.owner_known && t.via === "duckd"
+        ? ([["開車", this.ownerText(t), t.owner?.source === "mission" && t.owner?.hold !== "stop"]] as [string, string, boolean][])
+        : []),
       ["電壓／溫度", `${volts.length ? Math.min(...volts).toFixed(1) + " V" : "—"} · ${temps.length ? Math.max(...temps) + " °C" : "—"}（驅動舵機）`],
     ];
     const dl = el("dl", "kv");

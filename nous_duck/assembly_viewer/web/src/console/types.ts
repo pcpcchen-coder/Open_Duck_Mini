@@ -175,6 +175,10 @@ export interface ConsoleState {
   body?: { key: string; zh: string; removed_ids: number[] };
   /** 拆腿履帶版：驅動舵機 40／41 */
   tracks?: TracksState;
+  /** 拆腿版「鴨子的家」的開關（2026-12-20）：只有開關，地圖內容只走 POST api/homebase。舊版伺服器、雙足沒有這一塊 */
+  homebase?: { enabled: boolean; fixture: boolean; reason: string | null };
+  /** 拆腿版「點地圖出發」（ADR-0030）：只有開關、在不在跑、階段，沒有座標 */
+  navgo?: { enabled: boolean; running: boolean; phase: string | null };
   /** 和 duckd 交接匯流排（調校模式，2026-12-03）。舊版伺服器沒有這一塊 */
   handoff?: { enabled: boolean; required?: boolean; lent: boolean; last?: { step: string | null; ok: boolean | null; message: string } };
 }
@@ -274,6 +278,16 @@ export interface ExpressResult {
   sound: { requested: boolean; sound?: string | null; cue_sent?: boolean; played: boolean | null; reason: string | null; waited_ms?: number | null };
 }
 
+/** 開車擁有權（duckd #258，ADR-0028 §2.3 第 3 點）：operator＝人（控制台、duckd-ctl），mission＝導航 */
+export interface DriveOwner {
+  source: "operator" | "mission" | string;
+  since_s: number;
+  until_s: number;
+  turn_id: string | null;
+  /** "stop"＝人按停之後的保留期（duckd #263）：沒有在開車，導航這段時間不能重新開 */
+  hold?: string | null;
+}
+
 export interface TracksState {
   /** "duckd"：經 duckd 操控（--tracks-via-duckd）；"service"：沒有經 duckd，只在調校模式讀履帶狀態 */
   via?: "duckd" | "service";
@@ -296,6 +310,25 @@ export interface TracksState {
   /** auto_engaged：這一次頭本來沒出力或停放，duckd 照對話的方式自動接手（A2b） */
   last_look?: { goal_deg: Record<string, number>; clamped: boolean; reach_s: number; hold_s: number; auto_engaged?: boolean | null } | null;
   mock_duckd?: boolean;
+  /** 現在誰在開車；null＝沒有人。owner_known＝false：舊版 duckd 沒有這個欄位，頁面不顯示 */
+  owner?: DriveOwner | null;
+  owner_known?: boolean;
+  preempted_count?: number | null;
+  last_preempted?: { source: string; by: string | null; t: number } | null;
+  /** 上一次停止是誰（source null＝緊急停止） */
+  /** cause：行駛中低電壓停車時是 "low_voltage"（A 線 #288；source 是 null） */
+  last_stop?: { source: string | null; why: string; t: number; cause?: string | null } | null;
+  /** 行駛中低電壓停車（A 線 #288）：停車後 hold_s 內任何來源都不能出發 */
+  low_voltage?: {
+    stop_v: number;
+    confirm: number;
+    hold_s: number;
+    consecutive: number;
+    hold_remaining_s: number | null;
+    last_trip: { t: number; threshold_v: number; consecutive: number; readings: { id: number; voltage: number }[]; why: string } | null;
+  } | null;
+  /** 假 duckd 的模擬導航（mock，真的 duckd 沒有） */
+  mock_mission?: { running: boolean; remaining_s: number | null; restart_in_s: number | null; last: { result: string; detail?: string | null } | null; note: string } | null;
   /** 經 duckd 時：duckd 的履帶與頭部狀態 */
   duckd?: { state: string | null; engaged: boolean | null; parked: boolean | null; auto_engage: string | null; bus_lent: boolean };
   available: boolean;
@@ -342,4 +375,159 @@ export interface TracksCalibration {
   source: string | null;
   /** 不能開車的原因；已校正是 null */
   reason: string | null;
+}
+
+// ---------------------------------------------------------------- 鴨子的家（duck_nav.homebase，C 線）
+// 欄位照 C 線定稿（共用筆記 C-homebase-interface-2026-12-20.md、PR #267、ADR-0028 §2.7）。規則都在 duck_nav，頁面只畫與顯示。
+/** [x, y, yaw]：公尺、公尺、弧度（地圖座標，x 往右、y 往上、yaw 0＝朝 +x、逆時針） */
+export type Pose = [number, number, number];
+export type Rect = [number, number, number, number];
+
+/** errors／warnings：message 是中文，照顯示 */
+export interface HomeMsg {
+  code: string;
+  message: string;
+  detail?: { place?: string; why?: string } & Record<string, unknown>;
+}
+
+export interface HomeGeometry {
+  map_version?: string;
+  synthetic?: boolean;
+  bounds: Rect;
+  grid?: { resolution_m: number; origin: [number, number]; width: number; height: number; encoding: string; rows: string[] };
+  rooms: { id: string; rect: Rect }[];
+  doors: { id: string; center: [number, number]; width_m: number; axis: "x" | "y" }[];
+  /** 禁區、樓梯；沒掃到的區域也在這裡（kind no_go、id 以 unknown_ 開頭） */
+  zones: { id: string; kind: string; rect: Rect }[];
+  places: { id: string; room?: string; pose: number[] }[];
+  dock_size_m?: { depth: number; half_width: number; start_gap: number };
+}
+
+/** 目前存著的鴨子的家（地圖旁的覆蓋檔） */
+export interface HomeSaved {
+  /** 背板貼牆的那一點與鴨子停好時面向的方向 */
+  dock_wall: Pose;
+  start: Pose;
+  home_spot: Pose;
+  updated_at?: string;
+  dock_outline?: number[][];
+}
+
+export interface HomeShow {
+  ok: boolean;
+  mock?: boolean;
+  geometry: HomeGeometry;
+  home: HomeSaved | null;
+  home_file?: string;
+  warnings?: HomeMsg[];
+}
+
+export interface HomeCheck {
+  ok: boolean;
+  mock?: boolean;
+  dock_wall: Pose | null;
+  dock_outline: number[][];
+  start: Pose | null;
+  home_spot: Pose | null;
+  reachable: Record<string, boolean>;
+  errors: HomeMsg[];
+  warnings: HomeMsg[];
+  /** set：寫完讀回比對一致才是 true */
+  written?: boolean;
+  /** set：和原本的位置不同 */
+  changed?: boolean;
+  home_file?: string;
+}
+
+export interface HomeReply<T> {
+  ok: boolean;
+  op: string;
+  fixture: boolean;
+  result: T;
+}
+
+// ---------------------------------------------------------------- 點地圖出發（ADR-0030 §6，duck_nav.tapgo 的格式）
+/** 位姿：pose [x, y, yaw]、不確定度（m、rad）、來源 home｜mission_end｜user_set */
+export interface GoStartPose {
+  pose: number[];
+  sigma_xy: number;
+  sigma_yaw: number;
+  source: string;
+  updated_at?: string;
+}
+export interface GoCheck {
+  ok: boolean;
+  code: string | null;
+  message: string;
+  start?: GoStartPose | null;
+  goal?: { at: number[]; yaw: number | null };
+  path?: number[][];
+  length_m?: number;
+  doors?: string[];
+  predicted_sigma_m?: number;
+  predicted_time_s?: number;
+  reach_m?: number | null;
+  reach_at?: number[] | null;
+  limit_sigma_m?: number;
+  suggest?: number[] | null;
+  pose_why?: string;
+  mock?: boolean | null;
+}
+export interface GoPose {
+  ok: boolean;
+  known: boolean;
+  pose?: number[];
+  sigma_xy?: number;
+  sigma_yaw?: number;
+  source?: string;
+  updated_at?: string;
+  message?: string;
+  code?: string;
+  pose_why?: string;
+  busy?: boolean;
+  written?: boolean;
+  mock?: boolean | null;
+}
+export interface GoProgress {
+  phase: string | null;
+  pose: number[] | null;
+  sigma_xy: number | null;
+  sigma_yaw: number | null;
+  travel_m: number;
+  remaining_m: number | null;
+  t: number;
+}
+export interface GoResult {
+  ok: boolean;
+  code: string | null;
+  reason?: string | null;
+  cause?: string | null;
+  message: string;
+  pose: GoStartPose | null;
+  travel_m?: number | null;
+  final_yaw?: { ok: boolean; err_deg: number; tol_deg: number; fixes: number } | null;
+  pose_written?: boolean | null;
+  mission_id?: string | null;
+}
+export interface GoMission {
+  id: number;
+  at: number[];
+  stage: "head_up" | "power" | "starting" | "running" | "done";
+  started_at: number;
+  head: { reason: string; reached: boolean | null; already?: boolean } | null;
+  head_note: string | null;
+  power: { filtered_v: number | null; filtered_v_age_s: number | null; throttled: number | null; min_v: number; throttled_history: boolean } | null;
+  accepted: (GoCheck & { time_limit_s: number }) | null;
+  progress: GoProgress | null;
+  events: Record<string, unknown>[];
+  result: GoResult | null;
+  error: string | null;
+  exit_code: number | null;
+  stop_requested: string | null;
+}
+export interface GoStatus {
+  running: boolean;
+  mission: GoMission | null;
+  stopped?: boolean;
+  message?: string;
 }

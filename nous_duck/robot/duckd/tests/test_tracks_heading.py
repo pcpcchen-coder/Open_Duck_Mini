@@ -371,3 +371,23 @@ def test_local_imu_status(tmp_path):
     h.core.imu = imu
     r = handle(h.core, None, {"cmd": "imu-status"}, now=clock.t)
     assert r["ok"] and r["gyro"][2] == 0.5 and r["bias_ready"] is None
+
+
+def test_odometry_read_time_and_age(tmp_path):
+    """odometry.t／age_s（C 線 2026-12-20 提案）：最後一次更新里程的時間；讀位置失敗那幾圈 t 不動、age_s 變大。"""
+    t, bus, g, now = started(tmp_path)
+    od = t.snapshot(now)["odometry"]
+    assert od["t"] is None and od["age_s"] is None  # off 時只讀陀螺儀，還沒更新過里程
+    assert t.command(0.05, 0.0, 0.0, 1.0, now)["ok"]
+    now = run(t, now, 0.5)
+    od = t.snapshot(now)["odometry"]
+    assert od["t"] == round(now, 4) and od["age_s"] == 0.0
+    t_ok = od["t"]
+    t.core.fast_positions = lambda: None  # 模擬讀不到鏈輪位置：里程不更新
+    later = run(t, now, 0.3)
+    od = t.snapshot(later)["odometry"]
+    assert od["t"] == t_ok
+    assert abs(od["age_s"] - (later - now)) < 1e-3
+    # 和 heading.t 同一個時鐘（duckd 的 monotonic；這裡是測試時鐘）
+    h = t.snapshot(later)["heading"]
+    assert h["t"] is not None and abs(h["t"] - od["t"]) < 1.0

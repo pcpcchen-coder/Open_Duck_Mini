@@ -311,3 +311,75 @@ def test_express_sound_fields_match_duckd(rig):
 def test_expressions_reply_has_current_expression(rig):
     rep = rig.fake.handle({"cmd": "expressions"})
     assert {"expression", "expression_source", "expression_until_s"} <= set(rep)
+
+
+# ---------------------------------------------------------------- 誰在開車（ADR-0028 §2.3 第 3 點、§5 第 7 項；duckd #258）
+def test_console_drive_commands_say_operator(rig):
+    rig.app.command("drive_torque", {"on": True})
+    rig.run(0.2)
+    rig.app.command("drive", {"vx": 0.03, "yaw": 0.0})
+    rig.app.command("drive_turn", {"deg": 30, "turn_id": "page-1"})
+    rig.app.command("drive_torque", {"on": False})
+    for cmd in ("drive-start", "drive-cmd", "drive-turn", "drive-stop"):
+        assert rig.last(cmd)["source"] == "operator", cmd
+
+
+def test_mission_owner_shown_and_operator_takes_over(rig):
+    assert rig.fake.handle({"cmd": "fake-mission", "action": "start", "vx": 0.04, "yaw": 0.1, "seconds": 30})["ok"]
+    rig.run(0.6)
+    tr = rig.app.state()["tracks"]
+    assert tr["owner_known"] and tr["owner"]["source"] == "mission" and tr["mock_mission"]["running"]
+    assert tr["features"]["drive"]["ok"]  # 導航在開時人照樣可以操作（人優先）
+    rig.app.command("drive", {"vx": 0.0, "yaw": 0.0})  # 推搖桿＝接手
+    rig.run(0.3)
+    rig.t.tick(force=True)
+    tr = rig.app.state()["tracks"]
+    assert tr["owner"]["source"] == "operator"
+    assert tr["last_preempted"]["source"] == "mission" and tr["last_preempted"]["by"] == "operator"
+    assert tr["mock_mission"]["last"]["result"] == "preempted"
+
+
+def test_operator_takes_over_a_mission_turn_result_is_preempted(rig):
+    rig.fake.handle({"cmd": "fake-mission", "action": "start", "seconds": 30})
+    rig.run(0.3)
+    assert rig.fake.handle({"cmd": "drive-turn", "deg": 90, "turn_id": "nav-7", "duration": 0.5, "source": "mission"})["ok"]
+    rig.run(0.2)
+    rig.app.command("drive_turn", {"deg": 10, "turn_id": "page-2"})  # 人按「轉到角度」：導航的轉向讓出
+    assert rig.fake.core.turn.turn_id == "page-2"
+    assert any(c.get("turn_id") == "nav-7" for c in rig.fake.calls)
+    # 導航再送 nav-7：已經不是目前的轉向，算新的轉向，被人的轉向擋下（preempted），不會搶回來
+    hb = rig.fake.handle({"cmd": "drive-turn", "deg": 90, "turn_id": "nav-7", "duration": 0.5, "source": "mission"})
+    assert hb["reason"] == "preempted" and rig.fake.core.turn.turn_id == "page-2"
+
+
+def test_stop_mission_button_sends_operator_stop(rig):
+    rig.fake.handle({"cmd": "fake-mission", "action": "start", "vx": 0.05, "seconds": 30})
+    rig.run(0.6)
+    out = rig.app.command("drive_stop_mission", {})
+    assert "停下" in out["message"]
+    sent = rig.last("drive-stop")
+    assert sent["source"] == "operator"
+    rig.run(0.5)
+    rig.t.tick(force=True)
+    tr = rig.app.state()["tracks"]
+    # 人的停止：擁有權留在人身上（保留期 hold "stop"，duckd #263），導航下一筆回 preempted → 任務結束
+    assert tr["owner"]["source"] == "operator" and tr["owner"]["hold"] == "stop"
+    assert tr["last_stop"]["source"] == "operator" and tr["mock_mission"]["running"] is False
+    assert tr["mock_mission"]["last"]["result"] == "stopped"  # 保留期被擋：寫「被停止」，不是「被人接手」
+    rig.run(2.0)
+    assert rig.fake.state == "off"  # 照斜坡停下後放鬆，導航沒有再開
+
+
+def test_old_duckd_without_owner_field_shows_nothing(joints_file, config_file, tmp_path):  # noqa: F811
+    r = Rig(joints_file, config_file, tmp_path, cmds=PRE_A2_CMDS)
+    orig = r.fake.handle
+
+    def strip(req):  # #258 之前的 duckd：drive-status 沒有 owner 這幾個欄位
+        rep = orig(req)
+        for k in ("owner", "preempted_count", "last_preempted", "last_stop", "mock_mission"):
+            rep.pop(k, None)
+        return rep
+    r.fake.handle = strip
+    r.run(0.5)
+    tr = r.app.state()["tracks"]
+    assert tr["owner_known"] is False and tr["owner"] is None and tr["last_preempted"] is None and tr["last_stop"] is None

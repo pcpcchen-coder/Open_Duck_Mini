@@ -31,6 +31,8 @@ class PlannerConfig:
     dynamic_ttl_s: float = 30.0
     #: 障礙點離地圖上的牆多近就當成那面牆（要小於 robot_radius_m：這個範圍本來就不能走）。
     wall_match_m: float = 0.12
+    #: 鏡頭看過、卻沒看到地面的格子（遮蔽、影子、洞；ADR-0029 §8.7）：只膨脹機身半寬，讓車身不壓上去（暫定）。
+    unknown_radius_m: float = 0.14
 
 
 class PlanError(Exception):
@@ -79,6 +81,8 @@ class CostMap:
         # 深度看到、落在牆附近的點當成牆本身（定位與量測誤差），不算動態障礙。
         self.near_static = _dilate(g.occ, self.cfg.wall_match_m / res)
         self.dynamic: dict[tuple[int, int], float] = {}  # cell → 到期時間
+        #: 鏡頭看過、卻沒看到地面的格子（只在鏡頭模式停下重新規劃時放）；cell → 到期時間
+        self.unknown: dict[tuple[int, int], float] = {}
         self._dyn_mask = np.zeros_like(g.occ)
 
     # ---------------------------------------------------------------- 動態障礙
@@ -104,18 +108,38 @@ class CostMap:
         if changed:
             self._rebuild()
 
+    def clear_unknown(self, cells) -> None:
+        """後來看到是地面的格子：不再當成不能走。"""
+        changed = False
+        for rc in cells:
+            if rc in self.unknown:
+                del self.unknown[rc]
+                changed = True
+        if changed:
+            self._rebuild()
+
     def expire(self, now: float) -> None:
         dead = [k for k, t in self.dynamic.items() if t < now]
-        if dead:
+        dead_u = [k for k, t in self.unknown.items() if t < now]
+        if dead or dead_u:
             for k in dead:
                 del self.dynamic[k]
+            for k in dead_u:
+                del self.unknown[k]
             self._rebuild()
 
     def _rebuild(self) -> None:
+        res = self.grid.resolution
         m = np.zeros_like(self.grid.occ)
         for r, c in self.dynamic:
             m[r, c] = True
-        self._dyn_mask = _dilate(m, self.cfg.dynamic_radius_m / self.grid.resolution) if self.dynamic else m
+        mask = _dilate(m, self.cfg.dynamic_radius_m / res) if self.dynamic else m
+        if self.unknown:
+            u = np.zeros_like(self.grid.occ)
+            for r, c in self.unknown:
+                u[r, c] = True
+            mask = mask | _dilate(u, self.cfg.unknown_radius_m / res)
+        self._dyn_mask = mask
 
     # ---------------------------------------------------------------- 查詢
     def blocked(self, r: int, c: int) -> bool:

@@ -17,6 +17,7 @@
         --html-legless ../../assembly_viewer/dist/duck_console_tracks.html \
         --joints ../../assembly_viewer/dist/console_joints.json
 加 `--fake-duckd-old` 模擬 A2a 之前的 duckd（沒有航向回饋、表情清單、imu-status、頭部狀態），看頁面怎麼說明不能用的原因。
+加 `--fake-mission` 讓假 duckd 模擬「導航在開車」（mock，source mission），看「導航任務進行中」橫幅與搶車。
 """
 from __future__ import annotations
 
@@ -93,6 +94,18 @@ def main() -> None:
                    help="只配 --mock：在電腦上起一個**假的 duckd**（mock，fake_duckd.py）給「操控」頁預覽；"
                         "自動加 --tracks-via-duckd、機體設定 legless")
     p.add_argument("--fake-duckd-old", action="store_true", help="配 --fake-duckd：假 duckd 只有 A2a 之前的指令")
+    p.add_argument("--fake-mission", action="store_true",
+                   help="配 --fake-duckd：假 duckd 模擬「導航在開車」（mock，沒有地圖與路徑規劃）：啟動 8 s 後用 source mission "
+                        "慢慢繞圈 30 s，結束或被人接手後 20 s 再來一次，給預覽頁看導航任務橫幅與搶車")
+    p.add_argument("--nav-map", type=Path, default=None,
+                   help="拆腿版「鴨子的家」：地圖檔（例如 ~/duck/nav/maps/home.duckmap.json）。要和 --nav-python 一起給才會開；"
+                        "沒給就關閉（頁面寫「沒有設定地圖」，API 不回地圖內容）。--mock 沒給時用 repo 的合成地圖（fixture）暫存複本")
+    p.add_argument("--nav-python", default=None,
+                   help="拆腿版「鴨子的家」：nav-venv 的 python（例如 ~/duck/nav-venv/bin/python），用來跑 python -m duck_nav.homebase")
+    p.add_argument("--nav-state-dir", type=Path, default=None,
+                   help="拆腿版「點地圖出發」：位姿檔與任務鎖的目錄（預設 duck_nav 的 ~/duck/nav/state；--mock 時用暫存資料夾）")
+    p.add_argument("--nav-dir", type=Path, default=None,
+                   help="拆腿版「鴨子的家」：duck_nav 所在的資料夾（子行程的工作目錄與 PYTHONPATH，例如 ~/duck/nav）")
     args = p.parse_args()
     fake = None
     if args.fake_duckd or args.fake_duckd_old:
@@ -166,6 +179,23 @@ def main() -> None:
             html = args.html_legless
         else:
             logging.warning("拆腿版沒有給 --html-legless：頁面用 %s（3D 照舊畫腿）", args.html)
+    home = None
+    if profile.legless:
+        from .homebase import Homebase  # noqa: PLC0415
+
+        home = Homebase.from_args(args.nav_map, args.nav_python, args.nav_dir, args.mock,
+                                  duckd_socket=args.duckd_socket or DEFAULT_SOCKET)  # set 時 duck_nav 自己也問 duckd
+        if home.fixture:
+            logging.warning("鴨子的家：用合成地圖（fixture）的暫存複本，存檔不會動 repo 的檔案")
+        elif home.enabled:
+            logging.info("鴨子的家：開啟（地圖與 nav python 已設定；地圖內容只在頁面打開「家」分頁時經 API 給出）")
+        else:
+            logging.info("鴨子的家：關閉（沒有給 --nav-map 與 --nav-python）")
+    navgo = None
+    if home is not None and home.enabled:
+        from .navgo import NavGo  # noqa: PLC0415
+
+        navgo = NavGo.from_home(home, args.nav_state_dir)  # 點地圖出發：同一張地圖、同一個開關（ADR-0030）
     app = ConsoleApp(
         controller,
         Sensors(mock=args.mock, feet=not profile.legless),
@@ -176,6 +206,8 @@ def main() -> None:
         redirect_port=args.redirect_port,
         profile=profile,
         tracks=tracks,
+        home=home,
+        navgo=navgo,
     )
     if args.connect:
         app.command("connect", {})  # 一樣先請 duckd 讓出
@@ -187,8 +219,12 @@ def main() -> None:
     def shutdown(*_):
         app.stop()
         httpd.shutdown()
+        if navgo is not None:
+            navgo.close()  # 任務在跑：照停止的順序停掉（ADR-0030 §4.3）
         if fake is not None:
             fake.close()
+        if home is not None:
+            home.close()
 
     signal.signal(signal.SIGTERM, lambda *_: __import__("threading").Thread(target=shutdown).start())
     try:
@@ -199,6 +235,10 @@ def main() -> None:
         app.stop()
         # 結束時不改扭力狀態（避免懸空時摔下來），只釋放硬體，再還給 duckd
         app.release()
+        if navgo is not None:
+            navgo.close()
+        if home is not None:
+            home.close()
 
 
 def start_fake_duckd(args):
@@ -211,6 +251,9 @@ def start_fake_duckd(args):
     sock = Path(tempfile.mkdtemp(prefix="fdk")) / "d.sock"  # macOS 的 UNIX socket 路徑最長 104 字
     fake.serve_unix(sock)
     fake.start()
+    if getattr(args, "fake_mission", False) and not args.fake_duckd_old:
+        r = fake.handle({"cmd": "fake-mission", "action": "start", "seconds": 30.0, "repeat_s": 20.0, "delay_s": 8.0})
+        logging.warning("假 duckd 的模擬導航（mock）：%s", r)
     args.duckd_socket = sock
     args.tracks_via_duckd = True
     args.body_profile = args.body_profile or "legless"

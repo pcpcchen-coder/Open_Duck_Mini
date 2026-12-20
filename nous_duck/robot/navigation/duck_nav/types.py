@@ -55,12 +55,18 @@ class SensorFrame:
     lifted: bool = False
     #: 兩腳是否有在交替離地（由足底開關判斷）；None 表示不知道。
     stepping: bool | None = None
+    #: 鏈輪量到的車身中心速率（m/s，不分正負；履帶的 duckd `odometry` 增量 ÷ 讀值時間差）。
+    #: None 表示沒有或太舊（雙足、模擬、舊版 duckd、讀不到舵機）。只拿來和指令速度交叉檢查（ADR-0028 §2.8）。
+    track_speed: float | None = None
     #: 電氣上的充電訊號（充電板或電流感測）；None 表示沒有這個感測器。
     charging: bool | None = None
     #: 充電訊號是不是 mock（模擬裡一定是 True）。
     charging_mock: bool = False
     #: 頭部偏航的回讀（rad），用來判斷轉頭掃描有沒有到位；None 表示不知道。
     head_yaw: float | None = None
+    #: 前方鏡頭的最新一包（`duck_nav.front.FrontObs`，沒過期的）；None＝沒收到或過期。
+    #: 只有 `NavConfig.front_vision` 打開時 navigator 才看它（ADR-0029 §8）。
+    front: object | None = None
 
 
 @dataclass

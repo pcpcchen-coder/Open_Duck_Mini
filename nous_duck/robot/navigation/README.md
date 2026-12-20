@@ -30,10 +30,12 @@ out = nav.step(frame)                    # 每個控制週期（20 ms）呼叫�
 | `tags` | `TagObservation` 清單：標籤 ID、在**機身座標**的位置與朝向、誤差估計 | perception（AprilTag 偵測，再用頭頸關節角換到機身座標） |
 | `gyro_z` | 偏航角速度（rad/s）；沒有就 `None` | duckd（IMU） |
 | `applied_cmd` | 上一個週期**實際送給步態**的 (vx, vy, yaw_rate)，也就是 safety 夾限與加速度限制之後的值 | duckd（仲裁器） |
-| `obstacles`、`obstacles_valid` | 前方障礙點（機身座標，m） | perception（雙目深度） |
+| `obstacles`、`obstacles_valid` | 前方障礙點（機身座標，m） | perception（雙目深度）；模擬的 mock 深度 |
+| `front` | 前方鏡頭的最新一包（`duck_nav.front.FrontObs`；過期或沒收到是 None）。只有 `NavConfig.front_vision` 打開時才看（ADR-0029） | 執行器收 UDP `127.0.0.1:8796` |
 | `fallen` | safety 判定跌倒 | duckd |
 | `lifted` | 被抱起來（對應 duck-link 的 `picked_up`）；收到就丟掉目前的定位 | duckd（足底開關＋IMU） |
 | `stepping` | 有沒有在踏步；`None` 表示不知道 | duckd（足底開關） |
+| `track_speed` | 鏈輪量到的車身中心速率（m/s）；`None` 表示沒有或太舊。履帶（`odom_source`）：前進速度用它 × k（`--odom-cal` 本機校正檔，沒給＝1.0 未校正；ADR-0028 §2.9）；也和指令交叉檢查：直行中卡住或沒出力就停車（`blocked`／`drive_mismatch`，§2.8） | duckd（履帶 `odometry` 增量，讀值時間 `odometry.t`） |
 | `charging`、`charging_mock` | 電氣上的充電訊號；`None` 表示沒有這個感測器 | duckd（充電板或電流感測） |
 | `head_yaw` | 頭部偏航回讀 | duckd |
 
@@ -43,7 +45,8 @@ out = nav.step(frame)                    # 每個控制週期（20 ms）呼叫�
 |---|---|
 | `vx`、`vy`、`yaw_rate` | 速度指令目標（m/s、rad/s）。**沒有做加速度限制**，那是身體端 safety 的事 |
 | `head` | 頭部目標（rad）。走路時一律回正，停下找標籤時才轉 ±0.3 rad（2026-12-04 從 ±0.5 縮小） |
-| `events` | duck-link v0 `event` 訊息形狀的清單：`mission_progress`、`mission_done`、`mission_failed`、`undocked`、`docked`、`charging_started` |
+| `events` | duck-link v0 `event` 訊息形狀的清單：`mission_progress`、`mission_done`、`mission_failed`、`undocked`、`docked`、`charging_started`。`go_to` 的 `mission_done` 與所有 `mission_failed` 另帶 `travel`：以任務開始時的估計姿態為原點的 `forward_m`（前）、`left_m`（左）、`turn_deg`，和估計路徑長 `path_m`，給實機量誤差時直接和捲尺比；只有相對量，不帶地圖座標。履帶的 `go_to` 目的地有 yaw 時，`mission_done` 另帶 `final_yaw`：`{ok, err_deg, tol_deg, fixes, stop}`，終點轉向停下再量的真實結果（`stop`：`within_tol`／`max_fixes`／`min_turn`；容差 `final_yaw_fix_tol` 0.5°、最多補 3 次；回充與等門站位照舊用 `final_yaw_tol`；補不到也照實回報 `ok: false`，ADR-0028 §2.10） |
+| `yaw_check` | 診斷用：第一個有航向的 frame（`start`）和任務結束那一拍（`end`，完成、失敗、取消都記）的 duckd `heading.yaw_deg`／`heading.t`、執行器時間 `runner_t`、導航自己的偏航 `nav_yaw_deg`。命令列結束時印一行 `{"diag": "yaw_check", …}` 到 stdout，含 `duckd_turn_deg`、`nav_turn_deg`、`diff_deg`。起因：2026-12-20 L 形實機，導航 turn_deg 和任務後 duckd yaw 差約 0.9°，原因未知。不進事件、不改 schema |
 | `active` | `False` 表示導航不要求控制權（速度一定是 0）。`True` 時 duckd 的 `control_source` 是 `mission` |
 
 給 duckd（A 線）的接法：把導航當成仲裁器的一個指令來源。每圈組一個 `SensorFrame` → `step()` → 把 `NavOutput` 的速度與頭部目標交給仲裁器夾限 → 把事件送上 duck-link。手把接管、緊急停止、租約失效時，仲裁器不採用導航的輸出即可；導航會從 `applied_cmd` 知道指令沒有被執行。
@@ -131,7 +134,12 @@ A 線要把走路指令來源做成可換的（操作頁「按住才走」、duc
 | [`duck_nav/vacuum_import.py`](duck_nav/vacuum_import.py) | 掃地機的房間向量圖（`duck_space.json`：`bbox_mm`、`rooms[].outline_mm／floor_mm`、`doors[].center_mm／width_mm`、`unknown_rects[].mm`，公釐；也接受合成 fixture 的 `outline／floor` 等寫法）→ `duck-map`。公釐→公尺、Y 翻轉、旋轉、平移；房間 ID 用代號（來源的名稱不寫進輸出）；沒掃到的區域預設當禁區；地點與起點由另一份本機設定檔補。2026-12-19 在本機唯讀核對過真實檔案的欄位名與形狀，內容沒進 repo（驗證層級：單元測試＋合成 fixture） |
 | [`tests/fixtures/vacuum_space.synthetic.json`](tests/fixtures/vacuum_space.synthetic.json) | **合成的** 掃地機房間圖 fixture（三個房間，含 L 形、Y 軸顛倒）與它的設定檔，不是任何真實住家 |
 | [`maps/synthetic_home.duckmap.json`](maps/synthetic_home.duckmap.json) | **合成的家**（fixture）。由 `maps/make_synthetic_home.py` 產生，不是任何真實住家 |
-| `tests/` | 106 項（其中 1 項標 `slow`） |
+| [`maps/firstrun_line.duckmap.json`](maps/firstrun_line.duckmap.json) | **合成的直線空地**（fixture，ADR-0028 §6 首跑量誤差用）。由 `maps/make_firstrun_line.py` 產生：起點 (0, 0) 朝 +x，`line_1m`…`line_4m`，沒有任何障礙；現場淨空由人確認 |
+| [`duck_nav/homebase.py`](duck_nav/homebase.py) | **鴨子的家**（ADR-0028 §2.7）：充電座貼牆、推起點與家附近的目的地、檢查、地圖旁的覆蓋檔 `<名稱>.home.json`；命令列 `show`／`check`／`set`／`serve`（JSON），給控制台呼叫。只用合成地圖測過 |
+| [`duck_nav/tapgo.py`](duck_nav/tapgo.py) | **點地圖出發**（ADR-0030，第一批）：出發前依序檢查（任務鎖、人正在開車或剛按停、位姿、地圖內、沒掃到、禁區、站得下、已經在這、規劃得通、距離上限），再用定位器沿規劃路線預估終點不確定度，超過 0.30 m 就不出發（回 `code`、中文 `message`、`reach_m`、`reach_at`、站不下時的 `suggest`）；位姿檔 `~/duck/nav/state/pose.json`（記當下 duckd 的里程、航向、boot_id，被開過、搬過、重開機就失效）；任務鎖 `mission.lock`（`flock`，家分頁的 `set` 也查）；命令列 `check`／`serve`（閒置 120 s 自己結束）／`pose show｜set-home｜set`／`run`（JSON 行：`accepted` → 每 0.5 s `progress` → `event` → `result`；任意點目的地 `map_point`、可選終點方向、時間上限＝預估 × 1.5 ＋ 30 s；stdin EOF、SIGTERM、SIGINT 都取消並送 `drive-stop`；完成、失敗、取消都寫位姿檔）。SSH 手動跑的 `duck_nav.runner go` 也拿同一個鎖、寫同一份位姿檔（`--state-dir`）。驗證層級：單元測試＋假 duckd（mock），合成地圖；預估和假 duckd 整趟模擬比對 3/3 一致 |
+| [`duck_nav/front.py`](duck_nav/front.py) | **前方鏡頭的接收**（ADR-0029 §8）：檢查 `front_obstacles` 封包、留最新一包、0.3 s 過期、UDP 接收、近車圖層（看到的點記在地圖座標，90 s、2 m、只在 `coverage` 內清）。navigator 的鏡頭模式（`front_vision`）：停止區看當拍的點＋近車圖層（走廊半寬 0.16 m）、看不清楚不前進（可以原地轉）、停滿 4 s 才把近車圖層併進規劃重新繞（障礙後方被擋住、`seen` 沒記到是地面的 0.30 m 當成延伸）、每個障礙各繞兩次（離上次被擋 1 m 歸零）、想前進卻看不清楚連續 10 s 失敗（`lost`＋`vision_unavailable`；中間收到一包看得清楚的就重算）、頭被借走另計 60 s、頭停放直接失敗、繞兩次都失敗是 `blocked`＋`front_obstacle`。離座、靠座、退出充電座往前走時也過同一個判斷（不繞路，被擋就等，連續 20 s 失敗；靠座時充電座本身不算障礙）；倒退沒有鏡頭保護，第一次倒退時記 `mission_progress`（`front_camera_not_covering`）。停止區（機身 x 0.05～0.30）整段在鏡頭盲區，全靠近車圖層的記憶，直接在 0.35 m 內出現的東西看不到。執行器與 `tapgo run` 加 `--front-camera` 才打開；沒給＝第一階段，行為不變。驗證層級：單元測試＋假 duckd＋假鏡頭（mock，照假箱子幾何算點，不是雙目偵測） |
+| 看路請求（[`duck_nav/runner.py`](duck_nav/runner.py)，2026-12-21） | **移動時低頭看路、到點抬頭**（使用者 2026-12-21；介面是 A 線 #295 的 `head-look`）：執行器（`runner go` 與 `tapgo run`）從任務開始到結束每 0.5 s 送 `{"cmd":"head-look","source":"mission","ttl_s":1.0}`，有沒有鏡頭都送，停下、原地轉、重新規劃、離座靠座、倒退也照送。結束時先停車再放開：到點 `release`＋`rise: true`（抬到對話姿勢待命，不自己講話）；失敗時低電壓、緊急停止、`imu_*`、連不上 duckd、履帶卡住、讀不到里程帶 `rise: false`，其他（被停下、被擋、看不清楚、迷路）帶 `rise: true`（`release_rise`）。duckd 自己也擋抬頭（`look.last.rise_veto`），runner 當掉過期時也擋得到。目的地是鴨子的家（`start`／`home_spot` 0.15 m 內）時看 `--rise-at-home auto｜yes｜no`：`auto` 是 23:00–06:00 不抬（**暫定**，之後改讀 A 線醒著時段 ADR-0031）。頭不能用（`look.blocked`）只記一筆 `mission_progress`（`detail: head_unavailable`）、照樣走（沒有鏡頭時頭的姿勢不影響導航；有鏡頭時照 ADR-0029 從鏡頭資料的 `head` 判斷）。舊版 duckd 回 unknown cmd 也照樣走。`tapgo run` 的 `result` 與 `runner go` 的 `{"diag":"head_look"}` 帶紀錄。驗證層級：單元測試＋假 duckd＋假頭（mock） |
+| `tests/` | 336 項（其中 1 項標 `slow`） |
 
 真的家的地圖含格局資料，**不進 repo**，只存在 Nous 與鴨子本機（`CLAUDE.md` 隱私規則）。
 
@@ -156,13 +164,23 @@ python -m duck_nav.runner --map ~/duck/nav/maps/home.duckmap.json --pose 0.6,0.6
 
 - 每個任務都從人擺好的起點出發（`--start` 是地圖裡帶 yaw 的地點，或用 `--pose`）。
 - 純里程模式（`NavConfig.dead_reckoning`）：不停下來找標籤。位置不確定度超過 0.30 m，或累積走超過 8 m（`--max-distance`），就停車、任務失敗（`lost`，`cause: dead_reckoning_limit`）。定位的 `vel_frac` 用 0.05。
+- 時間基準：執行器用 `time.monotonic()`（Pi 上是開機秒數，不從 0 起算）。執行器在第一拍之前就 `go_to`，任務的時間起點（`started_t`、階段起點）一律在任務開始後的下一個 frame 補上（之後常駐的呼叫端閒置很久再開任務也不會一開始就逾時）。2026-12-20 Pi 首跑曾因為起點用了初值 0 而一開始就 `timeout`（沒有送出任何 `drive-cmd`）；測試的假時鐘改成從 10000 s 起算，並另外測 0、100、800、1e6。
+- 慢速跑（ADR-0028 §6，首跑用慢速）：`--speed`（前進 m/s）、`--turn-rate`（原地轉 rad/s）只能比設定檔慢，大於設定檔就拒絕、不連 duckd；小角度轉用一半，邊走邊修方向的轉向也不超過原地轉速。走得慢會讓里程不確定度更快到 0.30 m（底噪隨時間累積），不要比 0.06 m/s 更慢。驗證層級：單元測試＋假 duckd（mock），沒上實機。
 - 停車的情況：
   - 陀螺儀讀不到：`require_gyro`；
   - duckd 連不上超過 0.3 s：`cause: duckd_unreachable`；
   - 急停、IMU 錯誤；
   - 執行器被殺掉：最多 0.3 s 後 duckd 自己照斜坡停；
-  - 別人（控制台）在開車：導航停止送指令、不去停人的操作，`cause: console_override`。
-    偵測只比 `vx_requested`（duckd 有 `yaw_requested` 時也比轉速）與別人的「轉到角度」，**不比 `last.cmd`**（那是 track_core 的輸出）；
+  - 人（控制台）在開車：導航讓，停止送指令、不重試、不搶回來、不去停人的操作。
+    - 導航送的 `drive-start`／`drive-cmd`／`drive-stop` 都帶 `source: "mission"`（ADR-0028 §2.3 第 3 點，A 線 #258）；導航不用 `drive-turn`。
+    - duckd 有來源仲裁時（自己的 `drive-cmd` 回覆帶 `owner.source == "mission"` 之後）以 duckd 為準：任何一筆回 `reason: "preempted"`，
+      或 `drive-status` 的 `owner` 是別的來源 → 任務 `cancelled`，`cause: operator_preempted`；`RunResult.preempted` 記下當時的回覆。
+    - `drive-start` 回 `{ok: true, already: true}` 當成功；任務結束送的 `drive-stop` 被回 `preempted` 是預期的（人在開車），不改任務結果。
+    - 舊版 duckd（`owner` 一直是 null 或沒有）：退回第一階段的偵測，`cause: console_override`。
+    - 外部停止（人按停止、安全條件、匯流排被借走）：送出過指令之後 `state` 變成 `stopping`／`off` → 任務 `cancelled`，
+      `cause: stopped_externally`，**不再 `drive-start`**、不送指令（人的 `drive-stop` 會清掉擁有權，只看 `owner` 抓不到；
+      2026-12-20 整合線審 #262 時發現）。重新 `drive-start` 只在任務一開始、還沒送出過指令時做（等零偏）。
+      `drive-start` 回 `preempted`（A 線預定讓 start 也看擁有權）也當 `operator_preempted`。偵測只比 `vx_requested`（duckd 有 `yaw_requested` 時也比轉速）與別人的「轉到角度」，**不比 `last.cmd`**（那是 track_core 的輸出）；
     沒有 `yaw_requested` 時，只改轉速的搶車偵測不到。
 - 使用條件（ADR-0028 §2.5）：有人看著、路上淨空、門開著、沒有樓梯。
 
@@ -172,6 +190,12 @@ python -m duck_nav.runner --map ~/duck/nav/maps/home.duckmap.json --pose 0.6,0.6
 - 「真實位置」是測試自己用送出的履帶速度與模擬航向積出來的。假 duckd 的 `odometry` 是鏈輪里程（和真 duckd 同一種算法），不是真實位置。
 - 假 duckd 的 `drive-status` 欄位已和真的對齊（J 線 #257，ADR-0028 §5 第 6 項）：有 `odometry`、`last`、`limits`、`ids`、`torque_off`，另標 `mock: true`。`last.cmd` 和真的一樣是 track_core 這一圈的輸出，不是客戶端送的值。
 - 讀值欄位（A 線 #255）：`heading.t` 有就拿來算轉速的時間差，沒有就退回「收到時間 − `age_s`」；`measured.moving` 有值就當「有在動」，是 null 或沒有這個欄位時不當成沒在動，退回 `not drive.stopped`。兩種情況（新版、拿掉這些欄位的舊版假 duckd）都測過。
+- 來源仲裁：直接對假 duckd 的仲裁（J 線 #264 的 `servo_console/drive_owner.py`，mock；規則照 duckd 的 `TrackDrive`）跑整趟：
+  人從 `drive-cmd` 回覆搶走、從 `drive-status` 的 `owner` 看到、任務開始前人已經在開（`drive-start` 被擋）、結束的 `drive-stop` 被擋、
+  `already: true`、人按停止後不再起步、保留期內開新任務被擋與保留期過了可以開。
+  以前自己包的 `ArbiterRig`（模擬仲裁）已拿掉，避免和假 duckd 的仲裁變成兩份。
+- 舊版 duckd／後備偵測的測試一律用 `LegacyRig`（mock）：送給假 duckd 前拿掉 `source`、回覆拿掉 `owner` 等仲裁欄位。
+- 驗證層級：單元測試＋假 duckd（mock）。沒有上過實機，也沒有和真的 `duck-nav` 在 Pi 上一起跑過。
 
 | 情況 | 結果（假 duckd） |
 |---|---|
@@ -185,6 +209,26 @@ python -m duck_nav.runner --map ~/duck/nav/maps/home.duckmap.json --pose 0.6,0.6
 | 補上真 duckd 式的 `last.cmd`（track_core 輸出，mock）：有／沒有 `yaw_requested` | 都走到走廊，不會誤判搶車（2026-12-19 回歸） |
 | 只改轉速的搶車 | 有 `yaw_requested` 才偵測得到；沒有時偵測不到（已知限制） |
 
+## 鴨子的家（控制台改充電座位置，2026-12-20）
+
+規則與介面見 ADR-0028 §2.7。控制台用 nav-venv 的 python 以子行程呼叫，stdout 一個 JSON（`serve` 一行一個）：
+
+```
+python -m duck_nav.homebase show  --map M.duckmap.json
+python -m duck_nav.homebase check --map M.duckmap.json --at 0.3,2.2          # 沒給面向：找最近的牆、背牆
+python -m duck_nav.homebase check --map M.duckmap.json --at 2.0,0.3,1.5708   # 給面向（鴨子停好時面向，rad）
+python -m duck_nav.homebase set   --map M.duckmap.json --at 0.3,2.2          # 通過才寫；先問 duckd 有沒有任務在跑
+echo '{"at": [0.3, 2.2], "id": 1}' | python -m duck_nav.homebase serve --map M.duckmap.json
+```
+
+- 結束碼：0 通過（set：已寫入）、1 檢查沒過（set：沒寫）、2 用法或地圖讀不了。
+- 原因代碼：`outside_map`、`on_obstacle`、`no_wall`、`dock_overlaps_obstacle`、`dock_in_zone`、`start_blocked`、`no_home_spot`、`unreachable`（`detail.place`）、`mission_running`、`duckd_unreachable`、`write_verify_failed`、`map_version_mismatch`；`start_in_zone_margin` 與 `home_file_unreadable` 是警告。中文說明在 `message`，頁面照顯示。
+- 執行器載入地圖時，旁邊有 `<名稱>.home.json` 就套上去：`--start start` 出發、`go home_spot` 回家。
+- 覆蓋檔壞掉（0 byte、JSON 壞、欄位不對）：`show` 照樣給地圖、`home` 是 null、警告 `home_file_unreadable`；`check`／`serve` 不讀它；`set` 先備份壞檔再蓋掉。**執行器拒絕啟動**（結束碼 2），不悄悄退回地圖本體的 `start`。
+- `set` 寫完會讀回比對，一致才回 `written: true`（不一致是 `write_verify_failed`）；另回 `changed`（和原本的位置不同）。改名後對目錄 fsync（斷電考量）。
+- 耗時（合成的家，Mac）：`check` 單次約 0.10 s；`serve` 每筆約 36 ms。Pi 4 還沒量；拖曳時建議用 `serve`，或放手才查。
+- 驗證層級：單元測試（合成地圖）。沒在真實地圖、Pi、控制台頁面上跑過。
+
 ## 執行測試
 
 ```bash
@@ -193,6 +237,7 @@ uv venv --python 3.11 .venv && uv pip install --python .venv/bin/python -r requi
 .venv/bin/python -m pytest tests -q            # 65 通過、1 跳過，約 13 秒
 .venv/bin/python -m pytest tests -q --runslow  # 66 通過，約 21 秒
 python maps/make_synthetic_home.py --check     # 合成的家跟產生器一致
+python maps/make_firstrun_line.py --check      # 直線空地跟產生器一致
 ```
 
 物理層級（MuJoCo＋上游步態策略）的端到端在 [`sim/nav_sim`](../../sim/README.md)。
@@ -212,6 +257,11 @@ python maps/make_synthetic_home.py --check     # 合成的家跟產生器一致
 - 短程里程是「指令 → 步態反應表」＋陀螺儀的替身，還不是視覺慣性里程。
 - 標籤觀測與障礙點在這個目錄裡只有 mock；真的偵測器屬於 `robot/perception/`。
 - 沒有做：太暗就不走、落差偵測、跨樓層、建圖工具、`find_person`、`follow_me`、`wait_here`。
+- 前方鏡頭模式（ADR-0029，2026-12-21 第一批）還沒做的：
+  - **失敗時講一聲**（`express dizzy`＋`dizzy_wobble`，ADR-0029 §8.8）還沒接，另開 PR。
+  - `seen`（2026-12-21 接上，做法比原本講的窄）：只用來判斷**障礙後方被擋住、看不到的部分**。停滿 4 s 重新規劃時，近車圖層每個點從鏡頭看過去的後方 0.30 m 內、沒記到是地面的格子，當成障礙的延伸（只膨脹機身半寬 0.14 m，記 30 s，之後看到是地面就清掉）。**沒有**把整個視野裡沒看過的地方都擋掉：`seen` 的格式是「從中線往兩側連續」，中線被擋住的整列不給，照那樣擋的話，門前放一個箱子，整個門口都會過不去（合成地圖模擬）。視野外（兩側、盲區）照舊當成空的，繞路時側面仍可能擦到完全沒看過的東西。數值都是暫定。
+  - 洞點（`point_src: hole`）和凸起點一樣膨脹（偏保守），還沒放小。
+  - D 線的鏡頭送出服務（#297）已合併、duckd 的看路請求（A 線 #295）已合併、導航已接（上面「看路請求」），三者還沒在 Pi 上一起跑過；導航這邊只用假鏡頭（mock）測過。假鏡頭 2026-12-21 改成只看得到箱子朝向鏡頭的那一面（照實有遮蔽），也會送 `seen`。
 - 還沒跟 duckd 實際接起來。
 
 ### 履帶實機測試前要注意（2026-12-12）

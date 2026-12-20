@@ -89,9 +89,44 @@ def drive_ids(calibration: CalibrationStatus) -> frozenset[int]:
     """匯流排允許清單要放的驅動 ID：照校正檔（未校正時是預設 40、41，只讀不出力）。"""
     return frozenset({calibration.left_id, calibration.right_id})
 COMMAND_MAX_S = 3.0
+#: 開車指令的來源與優先序（ADR-0028 §2.3、§5 第 1 項；「人優先、導航讓」是 §6 第 2 項，使用者 2026-12-20 已確認）。
+#: operator＝人在操作（控制台、duckd-ctl）；mission＝任務（導航）。沒帶 source 的舊客戶端當 operator（現有的客戶端都是人）。
+SOURCES = {"operator": 2, "mission": 1}
+DEFAULT_SOURCE = "operator"
+#: 擁有權（租約）在指令期限之後再留這麼久：同一個來源的下一筆指令接得上，別的低優先來源不會在兩筆之間插進來
+LEASE_GRACE_S = 0.5
+#: 人（高優先來源）按停止之後，擁有權再留在人身上這麼久：從停止那一刻算，停穩關扭力時再從關扭力那一刻重算。
+#: 這段時間低優先來源（導航）的 drive-start／drive-cmd／drive-turn 都回 preempted、沒有效果。
+#: 為什麼 3 s：導航遇到錯誤通常在 1 s 內重試，3 s 足夠讓「重送 start 繼續開」的重試一定撞到 preempted，
+#: 客戶端看得到是人停的；又不會長到讓人困惑（人自己的指令不受影響，任何時候都能再開）。
+#: 這只是 duckd 本機的保底：導航收到 preempted 應該結束任務，不是等保留期過了再開（ADR-0028 §2.3）。
+STOP_HOLD_S = 3.0
+
 #: 停著（速度 0、沒有指令）超過這麼久就關扭力回到 off，要再 drive-start（不讓扭力一直開著沒人管）
 READY_IDLE_S = 10.0
 
+#: 行駛中低電壓停車（使用者 2026-12-20 同意做進 duckd：「都照建議」，整合線轉述）。
+#: 讀值：兩顆驅動舵機（校正檔的左右 ID，預設 40、41）自己回報的電壓（Present Voltage，0.1 V 解析度），
+#: 和安全監看同一筆、每 SLOW_EVERY_S（0.25 s）讀一次；只在扭力開著（ready）時算。
+#: 同一次讀值裡任一顆 < 門檻算一筆「低」；**連續兩筆**低就停車（約 0.25～0.5 s），中間有一筆不低就歸零。
+#: 這和 2026-12-20 台架 guard.sh 的去抖動一樣（單筆 6.9 V 雜訊曾把 nav5 停下）。
+#: 門檻預設 7.3 V，duckd 啟動參數 `--drive-low-voltage-stop-v` 可改（夾在 LOW_V_RANGE_V）。
+#: 不放設定頁：安全門檻不上設定頁（ADR-0019 §2.6）。
+#: 這比 duck_tracks 安全監看的電壓門檻（舵機保護，鎖住）高：這是「電池快撐不住大電流」的早期停車，不鎖住。
+LOW_V_STOP_DEFAULT_V = 7.3
+LOW_V_RANGE_V = (6.8, 7.8)
+LOW_V_CONFIRM = 2
+#: 低電壓停車後這麼久之內，任何來源的 drive-start／drive-cmd／drive-turn 都回 `reason: low_voltage`。
+#: 過了照常可以再出發；電壓還是撐不住就會再停一次。10 s：讓過濾後的電池電壓（10 s 中位數）反映停車後的狀態，
+#: 也讓人看得到停車原因，不會被導航或搖桿馬上蓋掉。
+LOW_V_HOLD_S = 10.0
+
+
+
+def odom_time(odom_t: float | None, now: float) -> dict:
+    """drive-status odometry 的讀值時間欄位（C 線 2026-12-20 提案；導航用增量 ÷ 時間差算鏈輪速度）。"""
+    return {"t": None if odom_t is None else round(odom_t, 4),
+            "age_s": None if odom_t is None else round(now - odom_t, 3)}
 
 class TrackDrive:
     """狀態：off（扭力關）→ start → ready（扭力開、接受指令）→ stop／緊急停止 → stopping（斜坡）→ off。
@@ -99,7 +134,8 @@ class TrackDrive:
 
     def __init__(self, io: Callable[[], tuple | None], *, calibration: CalibrationStatus,
                  limits: Limits | None = None, heading=None, imu_calibration=None,
-                 heading_required: bool = False, scale_source: str | None = None):
+                 heading_required: bool = False, scale_source: str | None = None,
+                 low_voltage_stop_v: float = LOW_V_STOP_DEFAULT_V):
         self.io = io
         self.calibration = calibration
         self.core = TrackCore(calibration, limits=limits)
@@ -114,6 +150,12 @@ class TrackDrive:
         self.fault: list[str] = []
         self.last: dict | None = None
         self.torque_off: dict | None = None
+        self.last_stop: dict | None = None  # {source, why, t}：上一次停止是誰、為什麼（drive-stop 與緊急停止）
+        self.low_v_stop_v = LOW_V_STOP_DEFAULT_V
+        self.set_low_voltage_stop_v(low_voltage_stop_v)
+        self._low_n = 0  # 連續幾筆低（扭力開著時才算）
+        self.low_v_trip: dict | None = None  # 上一次低電壓停車：{t, threshold_v, consecutive, readings}
+        self._low_v_hold_until: float | None = None
         self.odom = Odometry(self.cfg)
         self._reset_session()
 
@@ -133,10 +175,41 @@ class TrackDrive:
         self._estops = 0
         self._idle_since: float | None = None
         self._stop_why = "stop"
+        self.owner: dict | None = None  # {source, since, until}；until 之後沒有擁有者
+        self.preempted_count = 0
+        self.last_preempted: dict | None = None
 
     # ------------------------------------------------------------ 指令
-    def start(self, now: float) -> dict:
-        if self.state in ("ready", "stopping"):
+    def set_low_voltage_stop_v(self, v: float) -> float:
+        self.low_v_stop_v = min(max(float(v), LOW_V_RANGE_V[0]), LOW_V_RANGE_V[1])
+        return self.low_v_stop_v
+
+    def _low_v_held(self, now: float) -> dict | None:
+        """低電壓停車後的保留期：任何來源都不能出發，回 `low_voltage`（導航以這個原因結束任務）。"""
+        if self._low_v_hold_until is None or now >= self._low_v_hold_until:
+            return None
+        return {"ok": False, "reason": "low_voltage", "retry_after_s": round(self._low_v_hold_until - now, 1),
+                "error": f"行駛中電壓過低停車，{self._low_v_hold_until - now:.0f} s 內不能再出發"
+                         + (f"（{self.low_v_trip['why']}）" if self.low_v_trip else ""),
+                "low_voltage": self.low_v_view(now)}
+
+    def low_v_view(self, now: float) -> dict:
+        hold = None if self._low_v_hold_until is None else max(0.0, self._low_v_hold_until - now)
+        return {"stop_v": self.low_v_stop_v, "confirm": LOW_V_CONFIRM, "hold_s": LOW_V_HOLD_S,
+                "consecutive": self._low_n, "hold_remaining_s": None if not hold else round(hold, 1),
+                "last_trip": self.low_v_trip}
+
+    def start(self, now: float, source: str = DEFAULT_SOURCE) -> dict:
+        if (err := self._check_source(source)) is not None:
+            return {"ok": False, "reason": "invalid", "error": err}
+        if (held := self._low_v_held(now)) is not None:
+            return held
+        if (pre := self._outranked(source, now)) is not None:
+            # 人在開車，或人剛按停止（STOP_HOLD_S 保留期）：導航不能重新開扭力
+            return pre
+        if self.state == "ready":  # 導航每個任務開始都送一次：已經可以開就照實說，不當錯誤（ADR-0028 §2.2）
+            return {"ok": True, "state": self.state, "already": True, "owner": self.owner_view(now)}
+        if self.state == "stopping":
             return {"ok": False, "error": f"履帶已經在 {self.state} 狀態"}
         got = self.io()
         if got is None:
@@ -155,11 +228,65 @@ class TrackDrive:
             return {"ok": False, "error": f"開始失敗：{exc}"}
         self._reset_session()
         self.fault = []
+        self._low_n = 0
         self.state = "ready"
         log.info("履帶開始：ID %s 輪模式、扭力開（讀回確認）", self.ids)
         return {"ok": True, "state": self.state}
 
-    def command(self, vx: float, vy: float, yaw_rate: float, duration_s: float, now: float) -> dict:
+    # ------------------------------------------------------------ 擁有權（ADR-0028 §2.3）
+    def _active_owner(self, now: float) -> dict | None:
+        o = self.owner
+        if o is None:
+            return None
+        t = self.core.turn
+        if now < o["until"] or (o.get("turn_id") and t is not None and t.active and t.turn_id == o["turn_id"]):
+            return o
+        return None
+
+    def owner_view(self, now: float) -> dict | None:
+        o = self._active_owner(now)
+        if o is None:
+            return None
+        return {"source": o["source"], "since_s": round(now - o["since"], 3),
+                "until_s": round(max(0.0, o["until"] - now), 3), "turn_id": o.get("turn_id"),
+                "hold": o.get("hold")}  # "stop"＝停止後的保留期（STOP_HOLD_S），沒有在開車
+
+    def _preempted(self, source: str, now: float) -> dict:
+        o = self._active_owner(now)
+        self.last_preempted = {"source": source, "by": o["source"] if o else None, "t": round(now, 3)}
+        self.preempted_count += 1
+        return {"ok": False, "reason": "preempted", "owner": self.owner_view(now),
+                "error": f"{o['source'] if o else '?'} 正在開車（優先序比 {source} 高），這筆指令沒有效果"}
+
+    def _outranked(self, source: str, now: float) -> dict | None:
+        """有比 source 優先的擁有者（包括停止後的保留期）：回 preempted（會記一次），否則 None。"""
+        o = self._active_owner(now)
+        if o is not None and SOURCES[o["source"]] > SOURCES[source]:
+            return self._preempted(source, now)
+        return None
+
+    def _check_source(self, source) -> str | None:
+        return None if source in SOURCES else f"source 要是 {'／'.join(SOURCES)}（沒帶當 {DEFAULT_SOURCE}）"
+
+    def _claim(self, source: str, now: float, until: float, turn_id: str | None = None) -> dict | None:
+        """取得或延長開車擁有權。低優先來源碰到高優先的擁有者：回 preempted（呼叫端照回，不動車）。
+        高優先來源接手低優先的：低優先的轉向以 preempted 結束（車身指令直接被新指令取代）。"""
+        o = self._active_owner(now)
+        if o is not None and SOURCES[o["source"]] > SOURCES[source]:
+            return self._preempted(source, now)
+        if o is not None and o["source"] != source:
+            t = self.core.turn
+            if t is not None and t.active and o.get("turn_id") == t.turn_id:
+                self.core.stop_command(now, "preempted")
+            log.info("履帶擁有權：%s 接手 %s", source, o["source"])
+        since = o["since"] if o is not None and o["source"] == source else now
+        self.owner = {"source": source, "since": since, "until": until, "turn_id": turn_id}
+        return None
+
+    def command(self, vx: float, vy: float, yaw_rate: float, duration_s: float, now: float,
+                source: str = DEFAULT_SOURCE) -> dict:
+        if (err := self._check_source(source)) is not None:
+            return {"ok": False, "reason": "invalid", "error": err}
         vals = (vx, vy, yaw_rate, duration_s)
         if not all(isinstance(v, (int, float)) and math.isfinite(v) for v in vals):
             return {"ok": False, "reason": "invalid", "error": "vx、vy、yaw_rate、duration_s 要是數字"}
@@ -167,9 +294,15 @@ class TrackDrive:
             return {"ok": False, "reason": "unsupported", "error": "履帶不能側移：vy 不支援（只能 vx、yaw_rate）"}
         if not 0 < duration_s <= COMMAND_MAX_S:
             return {"ok": False, "reason": "invalid", "error": f"duration_s 要在 0～{COMMAND_MAX_S:g} 秒"}
+        if (held := self._low_v_held(now)) is not None:
+            return held
+        if (pre := self._outranked(source, now)) is not None:  # 先看擁有權：人停的時候導航看得到 preempted，不只是 not_ready
+            return pre
         if self.state != "ready":
             return {"ok": False, "reason": "not_ready", "error": f"履帶是 {self.state}（先 drive-start）" +
                     (f"；停車原因：{'；'.join(self.fault)}" if self.fault else "")}
+        if (pre := self._claim(source, now, now + float(duration_s) + LEASE_GRACE_S)) is not None:
+            return pre
         try:
             info = self.core.command_body(float(vx), float(yaw_rate), now)
         except TrackCoreError as exc:
@@ -177,10 +310,13 @@ class TrackDrive:
         self._cmd = (float(vx), float(yaw_rate), now + float(duration_s))
         # yaw 是車身真的轉速：下一圈由內迴路（有航向來源時）換成給運動學的轉速，這裡還不知道兩邊履帶速度
         return {"ok": True, "max_track_speed": round(self.cfg.max_track_speed, 3),
-                "clamped": info["yaw_clamped"], **info}
+                "clamped": info["yaw_clamped"], "owner": self.owner_view(now), **info}
 
-    def turn(self, deg, turn_id, duration_s, max_yaw, now: float) -> dict:
-        """轉到角度（ADR-0027 §2.5）：新的 turn_id＝開始，同一個＝心跳。要先 drive-start（ready）。"""
+    def turn(self, deg, turn_id, duration_s, max_yaw, now: float, source: str = DEFAULT_SOURCE) -> dict:
+        """轉到角度（ADR-0027 §2.5）：新的 turn_id＝開始，同一個＝心跳。要先 drive-start（ready）。
+        擁有權：轉向進行中一直屬於發起的來源；心跳也要帶同一個 source。"""
+        if (err := self._check_source(source)) is not None:
+            return {"ok": False, "reason": "invalid", "error": err}
         if not isinstance(turn_id, str) or not turn_id or len(turn_id) > 64:
             return {"ok": False, "reason": "invalid", "error": "turn_id 要是 1～64 字的字串"}
         nums = (deg, duration_s) + (() if max_yaw is None else (max_yaw,))
@@ -188,9 +324,18 @@ class TrackDrive:
             return {"ok": False, "reason": "invalid", "error": "deg、duration、max_yaw 要是數字"}
         t = self.core.turn
         heartbeat = t is not None and t.turn_id == turn_id
+        if not heartbeat and (held := self._low_v_held(now)) is not None:
+            return held
+        if not heartbeat and (pre := self._outranked(source, now)) is not None:
+            return pre
         if not heartbeat and self.state != "ready":
             return {"ok": False, "reason": "not_ready", "error": f"履帶是 {self.state}（先 drive-start）" +
                     (f"；停車原因：{'；'.join(self.fault)}" if self.fault else "")}
+        if heartbeat and (not t.active or self.owner is None or self.owner.get("turn_id") != turn_id):
+            # 已經結束（包括被別的來源接手，結果 preempted）：只回結果，心跳不能把它搶回來或重新開始
+            return {"ok": True, "turn": t.snapshot(), "owner": self.owner_view(now)}
+        if (pre := self._claim(source, now, now + float(duration_s) + LEASE_GRACE_S, turn_id=turn_id)) is not None:
+            return pre
         try:
             snap = self.core.turn_to(float(deg), turn_id, now, duration_s=float(duration_s),
                                      max_yaw=None if max_yaw is None else float(max_yaw))
@@ -199,10 +344,23 @@ class TrackDrive:
         if not heartbeat:
             self._cmd = None
             self._idle_since = None
-        return {"ok": True, "turn": snap}
+        return {"ok": True, "turn": snap, "owner": self.owner_view(now)}
 
-    def stop(self, now: float, why: str = "stop") -> dict:
-        """一般停止：照減速斜坡停下，停穩後關扭力。"""
+    def stop(self, now: float, why: str = "stop", source: str = DEFAULT_SOURCE) -> dict:
+        """一般停止：照減速斜坡停下，停穩後關扭力。
+        低優先來源（導航）在高優先來源（人）開車時送的停止沒有效果，回 preempted：導航結束任務時不會把人的操作停掉。
+        人的停止一律有效。緊急停止（estop）不看來源。"""
+        if (err := self._check_source(source)) is not None:
+            return {"ok": False, "reason": "invalid", "error": err}
+        o = self._active_owner(now)
+        if o is not None and SOURCES[o["source"]] > SOURCES[source]:
+            if o.get("hold") == "stop":  # 人已經停了：導航收尾送的停止照樣成功（不動保留期，車本來就在停）
+                return {"ok": True, "state": self.state, "owner": self.owner_view(now)}
+            return self._preempted(source, now)
+        # 高優先來源停車：擁有權留在它身上一段時間（STOP_HOLD_S），低優先來源不能馬上重新 start 繼續開
+        self.owner = ({"source": source, "since": now, "until": now + STOP_HOLD_S, "turn_id": None, "hold": "stop"}
+                      if SOURCES[source] == max(SOURCES.values()) else None)
+        self.last_stop = {"source": source, "why": why, "t": round(now, 3)}
         self._cmd = None
         if self.state == "ready":
             self.core.stop_command(now)
@@ -211,8 +369,10 @@ class TrackDrive:
         return {"ok": True, "state": self.state}
 
     def estop(self, reason: str, now: float) -> None:
-        """緊急停止：照減速斜坡停下並鎖住；斜坡途中再一次就直接關扭力（滑行）。"""
+        """緊急停止：照減速斜坡停下並鎖住；斜坡途中再一次就直接關扭力（滑行）。不看來源、不看擁有權。"""
         self._cmd = None
+        self.owner = None
+        self.last_stop = {"source": None, "why": f"estop: {reason}", "t": round(now, 3)}
         if self.state == "off":
             return
         self._estops += 1
@@ -264,6 +424,8 @@ class TrackDrive:
             self.state = "stopping"
             self._stop_why = "safety"
             log.warning("履帶安全停車：%s", "；".join(res.tripped))
+        elif self.state == "ready" and res.slow_read:
+            self._check_low_voltage(now)
         if res.write_error:
             self.fault.append(res.write_error)
             if res.torque_off_error:  # 例如 USB 被拔掉：寫不進去、也關不掉，只能切電
@@ -290,7 +452,7 @@ class TrackDrive:
                      "tracks_mps": [round(out.left_mps, 3), round(out.right_mps, 3)],
                      "steps": [round(out.left_steps), round(out.right_steps)], "clamped": out.clamped, "deadman": out.deadman}
         if self.state == "stopping" and out.stopped:
-            self._torque_off(self._stop_why)
+            self._torque_off(self._stop_why, now)
         elif self.state == "ready":
             turning = self.core.turn is not None and self.core.turn.active
             if out.stopped and self._cmd is None and not turning:
@@ -301,10 +463,42 @@ class TrackDrive:
                 self._idle_since = None
 
     # ------------------------------------------------------------ 內部
-    def _torque_off(self, why: str) -> None:
+    def _check_low_voltage(self, now: float) -> None:
+        rows = [(sid, t.voltage_v) for sid, t in self.core.telemetry.items() if t is not None]
+        if len(rows) != len(self.ids):
+            return  # 讀不到（安全監看另外管連續讀取失敗）：不算低、也不歸零
+        low = [(sid, v) for sid, v in rows if v < self.low_v_stop_v]
+        self._low_n = self._low_n + 1 if low else 0
+        if self._low_n < LOW_V_CONFIRM:
+            return
+        readings = [{"id": sid, "voltage": round(v, 2)} for sid, v in rows]
+        why = (f"low_voltage：驅動舵機電壓連續 {self._low_n} 筆低於 {self.low_v_stop_v:g} V（"
+               + "、".join(f"ID {sid} {v:.1f} V" for sid, v in low) + "）")
+        self.low_v_trip = {"t": round(now, 3), "threshold_v": self.low_v_stop_v, "consecutive": self._low_n,
+                           "readings": readings, "why": why}
+        self._low_v_hold_until = now + LOW_V_HOLD_S
+        self._low_n = 0
+        # 不看來源、不看擁有權：人（搖桿、duckd-ctl）和導航一樣停；擁有權清掉，導航看到的是 low_voltage，不是被人接手
+        self.owner = None
+        self.last_stop = {"source": None, "why": why, "t": round(now, 3), "cause": "low_voltage"}
+        if why not in self.fault:
+            self.fault.append(why)
+        self._cmd = None
+        self.core.stop_command(now, "low_voltage")  # 照減速斜坡停（不直接寫 0）；轉向結果記 low_voltage
+        self.state = "stopping"
+        self._stop_why = why
+        log.warning("履帶低電壓停車：%s", why)
+
+    def _torque_off(self, why: str, now: float | None = None) -> None:
         got = self.io()
         self.state = "off"
         self._cmd = None
+        o = self.owner
+        if o is not None and o.get("hold") == "stop":  # 人停的：保留期從停穩關扭力這一刻重算
+            if now is not None:
+                o["until"] = max(o["until"], now + STOP_HOLD_S)
+        else:
+            self.owner = None
         t = self.core.turn
         if t is not None and t.active:  # 扭力關了就不會再跑 cycle：轉向在這裡結束
             t.finish("safety" if self.fault else "cancelled", time.monotonic(), why)
@@ -325,6 +519,12 @@ class TrackDrive:
         return {
             **self.core.status_extras(now),
             "state": self.state,
+            "owner": self.owner_view(now),
+            "preempted_count": self.preempted_count,
+            "last_preempted": self.last_preempted,
+            "last_stop": self.last_stop,
+            # 行駛中低電壓停車（門檻、連續筆數、保留期、上一次停車的讀值）；導航看 last_trip／last_stop.cause
+            "low_voltage": self.low_v_view(now),
             "ids": {"left": self.left_id, "right": self.right_id},
             "calibration": self.calibration.snapshot(),
             "fault": list(self.fault),
@@ -340,7 +540,10 @@ class TrackDrive:
             "torque_off": self.torque_off,
             "odometry": {"x_m": round(p.x, 3), "y_m": round(p.y, 3), "theta_rad": round(p.theta, 3),
                          "distance_m": round(p.distance, 3), "left_m": round(self.odom.left_m, 3),
-                         "right_m": round(self.odom.right_m, 3), "yaw_source": p.yaw_source, "yaw_reliable": p.yaw_reliable},
+                         "right_m": round(self.odom.right_m, 3), "yaw_source": p.yaw_source, "yaw_reliable": p.yaw_reliable,
+                         # 最後一次讀到鏈輪位置、更新里程的時間（duckd 的單調時鐘，和 heading.t 同一個；只拿來算差）。
+                         # 讀位置失敗（fast_positions 回 None）那圈不更新，t 就停在上一次；從沒更新過是 null。
+                         **odom_time(self._odom_t, now)},
             "limits": {"ready_idle_s": READY_IDLE_S, "max_track_speed_mps": round(self.cfg.max_track_speed, 3),
                        "accel_mps2": self.cfg.accel, "decel_mps2": self.cfg.decel, "deadman_s": self.cfg.deadman_s,
                        "command_max_s": COMMAND_MAX_S, "rate_hz": round(1 / FAST_EVERY_S)},

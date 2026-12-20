@@ -15,6 +15,7 @@ import threading
 import time
 from pathlib import Path
 
+from .walk_session import read_throttled
 from .body import EngageError
 
 
@@ -81,6 +82,7 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
                 "rise_last": getattr(core, "rise_last", None),
                 "try_move": core.try_view() if hasattr(core, "try_view") else None,
                 "hello_resends": getattr(core, "hello_resends", None),
+                "awake": core.awake_view(now) if hasattr(core, "awake_view") else None,
                 "battery_alert": {**core.battery.status(now), "alerts": getattr(core, "battery_alerts", None)} if hasattr(core, "battery") else None,
                 "wake_silence_s": {"sent": getattr(core, "wake_silence_s", None),
                                    "nous": (getattr(core, "peer", None) or {}).get("wake_silence_s")},
@@ -174,29 +176,30 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
                 legless = getattr(getattr(core, "body_profile", None), "legless", False)
                 return {"ok": False, "error": "這個 duckd 沒有啟用履帶驅動（拆腿版加 --tracks）" if legless
                         else "履帶驅動只在拆腿版（body_profile=legless）加 --tracks 時可用"}
+            source = request.get("source", "operator")  # 沒帶＝operator（現有客戶端都是人，ADR-0028 §2.3）
             with core.lock:
                 if cmd == "drive-status":
                     return {"ok": True, **t.snapshot(now)}
                 if cmd == "drive-stop":
-                    return t.stop(now, "local drive-stop")
+                    return t.stop(now, f"local drive-stop（{source}）", source=source)
                 if cmd == "drive-start":
                     if core.bus_lent is not None:
                         return {"ok": False, "error": f"匯流排借給{core.bus_lent['holder']}中"}
                     if core.arbiter.estop_reason:
                         return {"ok": False, "error": f"緊急停止鎖定中：{core.arbiter.estop_reason}"}
-                    return t.start(now)
+                    return t.start(now, source=source)
                 if cmd == "drive-turn":
                     if core.arbiter.estop_reason:
                         return {"ok": False, "reason": "estop", "error": f"緊急停止鎖定中：{core.arbiter.estop_reason}"}
                     return t.turn(request.get("deg"), request.get("turn_id"), request.get("duration", 0.5),
-                                  request.get("max_yaw"), now)
+                                  request.get("max_yaw"), now, source=source)
                 try:
                     vals = [float(request.get(k, 0.0)) for k in ("vx", "vy", "yaw")] + [float(request.get("duration", 1.0))]
                 except (TypeError, ValueError):
                     return {"ok": False, "error": "vx、vy、yaw、duration 要是數字"}
                 if core.arbiter.estop_reason:
                     return {"ok": False, "error": f"緊急停止鎖定中：{core.arbiter.estop_reason}"}
-                return t.command(vals[0], vals[1], vals[2], vals[3], now)
+                return t.command(vals[0], vals[1], vals[2], vals[3], now, source=source)
         if cmd == "engage-legs":
             return {"ok": True, **core.engage_legs(now)}
         if cmd == "posture":
@@ -213,6 +216,34 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
             return core.try_move(request, now)
         if cmd == "try_move_stop":
             return core.try_move_stop(now)
+        if cmd == "rise":
+            # 本機：頭抬到對話姿勢（叫醒時同一條路）。開始抬就等它抬完（最多 12 秒）再回，回覆帶 rise_last。
+            # auto：頭沒出力時照自動接手的方式接手；hold_s：停留期限，再送一次＝續約（ADR-0030）
+            hold = request.get("hold_s")
+            r = core.local_rise(now, auto=bool(request.get("auto", False)), hold_s=hold)
+            r["reached"] = None
+            if r.get("ok") and r.get("rising") and not r.get("already"):
+                end = time.monotonic() + 12.0
+                while core._rise is not None and time.monotonic() < end:
+                    time.sleep(0.05)
+                r["rise_last"] = core.rise_last
+                r["reached"] = bool(core.rise_last and core.rise_last.get("reached"))
+                r["ok"] = r["reached"]
+                if not r["ok"]:
+                    r["reason"] = "timeout"
+            t = time.monotonic()
+            h = core.head_hold
+            r["hold_until_s"] = (None if h is None or h.get("kind") != "rise"
+                                 else (None if h["until"] == math.inf else round(max(h["until"] - t, 0.0), 2)))
+            r["actual_deg"] = core.head_view(t).get("actual_deg")
+            b = core.battery.status(t) if hasattr(core, "battery") else {}
+            r["filtered_v"], r["filtered_v_age_s"] = b.get("filtered_v"), b.get("reading_age_s")
+            r["throttled"] = getattr(core, "read_throttled", read_throttled)()  # 讀不到（不是 Pi）是 null
+            return r
+        if cmd == "head-look":
+            # 看路請求（ADR-0029 §2.1）：導航想前進時每 0.5 s 送一次，ttl ≤ 1 s；release 立刻放開（rise:false 不抬頭）
+            return core.local_head_look(now, ttl_s=request.get("ttl_s", 1.0), release=bool(request.get("release", False)),
+                                        rise=bool(request.get("rise", True)), source=request.get("source", "mission"))
         if cmd == "look":
             raw = request.get("targets_deg") or {}
             try:

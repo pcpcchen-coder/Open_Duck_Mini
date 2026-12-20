@@ -194,6 +194,7 @@ ssh duck-pi4 'sudo systemctl start duckd'                # 最後才啟動 duckd
 
 [`deploy_nav.sh`](deploy_nav.sh) 把 [`navigation/duck_nav`](../../navigation/README.md) 複製到 `~/duck/nav/`，建獨立的 `~/duck/nav-venv`（numpy 鎖版本），放手動執行用的 `~/duck/nav/duck-nav`，並安裝 systemd 單元 `duck-nav`（`After=duckd.service`，**不 enable、不啟動**；第一階段用 SSH 手動跑）。
 
+- 狀態目錄 `~/duck/nav/state`（ADR-0030：位姿檔 `pose.json`、任務鎖 `mission.lock`）同樣 0700、部署不清、不寫；控制台與導航都用 `duck` 帳號，寫得進去。
 - 地圖目錄 `~/duck/nav/maps` 權限 0700，**部署不清、不寫**；真實地圖用 scp 手動放（不進 repo，[ADR-0028 §2.6](../../../docs/adr/ADR-0028-home-nav-tracks-stage1.md)）。
 - 不啟動導航、不開車、不碰匯流排。導航是 duckd 本機控制介面的客戶端，開車前 duckd 要在跑（拆腿版 `--tracks`）。
 - 驗證層級：只在 Mac 上做過 `bash -n`，**沒有在 Pi 上跑過**。
@@ -212,6 +213,7 @@ bash nous_duck/robot/deploy/pi4/deploy_settings.sh --start   # 設定頁（含 /
 bash nous_duck/robot/deploy/pi4/deploy_duckd.sh              # duckd（含 lend_bus／reclaim_bus）；會停掉 duckd：頭在出力時先扶著
 ssh duck-pi4 'sudo systemctl start duckd'
 bash nous_duck/robot/deploy/pi4/deploy_console.sh            # 控制台（交接、舊網址導向）；會重啟 duck-console
+CONSOLE_NAV_MAP=home.duckmap.json bash nous_duck/robot/deploy/pi4/deploy_console.sh  # 拆腿版：同時打開「家」分頁（地圖要先 scp 到 ~/duck/nav/maps/；預設關）
 ```
 
 **拆腿版（履帶）的預設（2026-12-19）**：兩支腳本部署前先讀 Pi 上的 `~/duck/body_profile.json`（共用函式 [`deploy_args.sh`](deploy_args.sh)）。
@@ -230,6 +232,8 @@ bash nous_duck/robot/deploy/pi4/deploy_console.sh            # 控制台（交�
 跑上游腳本前，在頁面按「結束調校」或 `ssh duck-pi4 'sudo systemctl stop duck-console'`，並停掉 duckd（`sudo systemctl stop duckd`）。移除：`--uninstall`。驗證紀錄：[servo-console-2026-11-25.md](../../../docs/validation/servo-console-2026-11-25.md)。
 
 ## 常見問題
+
+- **換電池前先關機**：Pi 和舵機共用電池時，先 `ssh duck-pi4 'sync; sudo systemctl poweroff'`，等 Pi 的綠燈不再閃才拔電池。2026-12-20 直接斷電換電池，`/etc/netplan/` 的網路設定檔被寫成 0 byte，開機後連不上 Wi-Fi，要接螢幕用 `nmcli` 重新連線（使用者自己輸入密碼）。
 
 - **`ssh duck-pi4` 找不到主機**：先 `ping duck-pi4.local`；不行就到路由器的 DHCP 清單找 `duck-pi4` 的 IP，用 `ssh duck@<IP> -i ~/.ssh/nous_duck_pi4`。
 - **Wi-Fi 沒連上**：接網路線（`eth0` 會自動 DHCP）登入後用 `nmcli` 檢查；SSID 大小寫要完全一致。只支援 WPA2-PSK（WPA2/WPA3 混合模式可以；純 WPA3 的路由器要另外設定）。

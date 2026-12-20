@@ -52,7 +52,7 @@ def turn_loop(args) -> int:
     import uuid  # noqa: PLC0415
 
     turn_id = f"ctl-{uuid.uuid4().hex[:8]}"
-    fields = {"deg": args.deg, "turn_id": turn_id, "duration": 0.5}
+    fields = {"deg": args.deg, "turn_id": turn_id, "duration": 0.5, "source": "operator"}
     if args.max_yaw is not None:
         fields["max_yaw"] = args.max_yaw
     reply = {}
@@ -65,7 +65,7 @@ def turn_loop(args) -> int:
             print(f"已轉 {turn.get('turned_deg')}°／目標 {turn.get('target_deg')}°", file=sys.stderr)
             time.sleep(0.15)
     except KeyboardInterrupt:
-        reply = request("drive-stop", args.socket)
+        reply = request("drive-stop", args.socket, source="operator")
         print("中斷：已送 drive-stop", file=sys.stderr)
     except OSError as exc:
         print(f"連不到 duckd（服務有在跑嗎？）：{exc}", file=sys.stderr)
@@ -80,7 +80,7 @@ def main() -> int:
     p.add_argument(
         "cmd",
         choices=["status", "engage", "release", "estop", "clear-estop", "reset-fallen", "engage-legs", "posture", "posture-stop",
-                 "look", "eyes-reinit", "rest",
+                 "look", "rise", "head-look", "eyes-reinit", "rest",
                  "walk-start", "walk-cmd", "walk-resume", "walk-pause", "walk-stop", "walk-status", "walk-hold", "walk-release", "walk-recover",
                  "drive-start", "drive-cmd", "drive-stop", "drive-status", "drive-turn", "imu-status", "expressions"],
     )
@@ -89,6 +89,11 @@ def main() -> int:
     for j in ("neck_pitch", "head_pitch", "head_yaw", "head_roll"):
         p.add_argument("--" + j.replace("_", "-"), type=float, default=None, help=f"look：{j}（度）")
     p.add_argument("--hold", type=float, default=3.0, help="look：到位後停留秒數（0.5～30）")
+    p.add_argument("--release", action="store_true", help="head-look：立刻放開看路請求")
+    p.add_argument("--no-rise", action="store_true", help="head-look --release：放開後不抬回對話姿勢")
+    p.add_argument("--ttl", type=float, default=1.0, help="head-look：請求有效秒數（≤1）")
+    p.add_argument("--auto", action="store_true", help="rise：頭沒出力時照「對話時讓頭出力」的方式自動接手")
+    p.add_argument("--rise-hold", type=float, default=None, help="rise：停留期限（秒，≤60；再送一次＝續約）；不給＝沒有期限")
     p.add_argument("--soft", action="store_true", help="eyes-reinit 不拉 RES（不會黑一下；控制器真的被重置時可能不夠）")
     p.add_argument("--suspended", action="store_true", help="walk-start：鴨子架高（腳不著地），不檢查站姿")
     p.add_argument("--fake", action="store_true", help="walk-start：步態 host 用假硬體（不碰舵機），只驗證交接")
@@ -112,6 +117,15 @@ def main() -> int:
         if not fields["targets_deg"]:
             p.error("look 至少要給一個角度，例如 --head-pitch 10")
         fields["hold_s"] = args.hold
+    elif args.cmd == "head-look":
+        fields.update(source="mission", ttl_s=args.ttl)
+        if args.release:
+            fields.update(release=True, rise=not args.no_rise)
+    elif args.cmd == "rise":
+        if args.auto:
+            fields["auto"] = True
+        if args.rise_hold is not None:
+            fields["hold_s"] = args.rise_hold
     elif args.cmd == "walk-start":
         fields["suspended"] = args.suspended
         fields["fake"] = args.fake

@@ -10,6 +10,7 @@
 | [`eye_display_fit.py`](eye_display_fit.py) | GC9A01 圓形螢幕當眼睛：從上游 `print/*.stl` 唯讀量眼孔、螺絲孔、頭殼內高，推算看得到的像素與 Pi 4 SPI 頻寬；[眼睛設計](../hardware/expression_mods/gc9a01_eyes.md)的數字來源（只用標準函式庫） | 可用（STL 量測＋推算，非實物量測） |
 | [`stereo_geometry.py`](stereo_geometry.py) | AR0144 雙目鏡頭裝在鴨子頭上的名目幾何推算（深度解析度、低頭看得到的地面、看人臉的仰角、物體像素大小）；[雙目視覺規劃](../docs/stereo_vision_plan.md)的數字來源（只用標準函式庫） | 可用（推算，非量測） |
 | [`follow_geometry.py`](follow_geometry.py) | 「跟著我來」的名目推算（人與鴨子的速度落差、多久跟丟、跟隨時看得到人的哪一段、抬頭時腳前看不到的地面）；[ADR-0007](../docs/adr/ADR-0007-follow-me-and-wait-here.md) 的數字來源（只用標準函式庫，沿用 `stereo_geometry.py` 的鏡頭幾何） | 可用（推算，非量測） |
+| [`front_stop_geometry.py`](front_stop_geometry.py) | 「前方有東西就停」的名目推算（低頭多少看得到多近、停車距離與延遲、視差搜尋範圍、高度誤差、區塊比對運算量）；[ADR-0029](../docs/adr/ADR-0029-front-obstacle-stop.md) 的數字來源（只用標準函式庫） | 可用（推算，非量測） |
 | [`battery_budget.py`](battery_budget.py) | 低電量回充的名目推算（回家要多少電、L1～L4 電量等級的門檻、各等級站著還能撐多久）；[ADR-0012](../docs/adr/ADR-0012-low-battery-return-interaction.md) 的數字來源（只用標準函式庫） | 可用（推算，非量測） |
 | [`tracks_feasibility.py`](tracks_feasibility.py) | 履帶底盤的名目推算（拿掉腿後的質量與質心、靜態翻倒角與要多大的底盤、急停與過門檻、驅動扭力與速度、STS3215 輪模式、續航）；[履帶底盤評估](../hardware/tracks/README.md)的數字來源（只用標準函式庫，`--check` 會重新讀上游 `robot.xml` 核對質量） | 可用（推算，非量測） |
 | [`servo_bench.py`](servo_bench.py) | 舵機工作台：STS3215 逐顆設定 ID 與零位（參數同上游 `configure_motor.py`）、掃描、14 軸檢查、限速回零位、放鬆、即時看位置；不用先裝 Runtime，Mac／Pi 都能跑（需要 pyserial；`selftest` 不需要） | 可用（模擬匯流排檢查通過；實機已設定 14 顆） |
@@ -41,6 +42,9 @@ python3 -I nous_duck/tools/stereo_geometry.py
 
 # 「跟著我來」的速度落差與視野推算（--check 只跑內建檢查）
 python3 -I nous_duck/tools/follow_geometry.py
+
+# 「前方有東西就停」的盲區、停車距離、視差範圍推算（--check 只跑內建檢查；ADR-0029）
+python3 -I nous_duck/tools/front_stop_geometry.py
 
 # 履帶底盤的質量、翻倒角、扭力、續航推算（--check 只跑內建檢查）
 python3 -I nous_duck/tools/tracks_feasibility.py

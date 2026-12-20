@@ -196,6 +196,7 @@ const $ = (id) => document.getElementById(id);
 const token = (location.hash.match(/[#&]t=([^&]+)/) || [])[1] || "";
 let state = null, dirty = {}, errors = {}, expressions = null, confirmCal = false, lastRev = "", saving = false, stale = false, needsRender = false;
 let moveDrafts = {}, moveErrors = {}, tries = {}, moveBusy = false;
+let advOpen = new Set();  // 使用者打開的「進階」區（區的 id）：重畫時照舊打開，不會自己收起來
 let voiceDrafts = {}, voiceErrors = {}, voiceBusy = false;  // 語音辨識詞：編輯中的文字（key＝"<設定>.<方向>" 或 "expr.<表情>"）、錯誤  // 語音動作：編輯中的草稿（key＝id，新的是 "__new__"）、錯誤、試播狀態
 
 function h(tag, attrs, ...kids) {
@@ -333,7 +334,7 @@ function sectionEl(sec) {
     h("span", {}, "我確定要改量測值。這些值應該用量的（校正工具），改錯了鴨子會轉向錯的方向。"))));
   const normal = items.filter((s) => !s.advanced), adv = items.filter((s) => s.advanced);
   normal.forEach((s) => el.append(card(s)));
-  if (adv.length) el.append(h("details", { open: adv.some((s) => s.key in dirty || errors[s.key]) }, h("summary", {}, "進階（" + adv.length + " 項）"), adv.map(card)));
+  if (adv.length) el.append(h("details", { "data-adv": sec.id, open: advOpen.has(sec.id) || adv.some((s) => s.key in dirty || errors[s.key]) }, h("summary", {}, "進階（" + adv.length + " 項）"), adv.map(card)));
   if (sec.id === "eyes") el.append(exprVoiceCard(), reinitCard(), galleryEl());
   if (sec.id === "servos") el.append(restCard());
   if (sec.id === "privacy") el.append(h("div", { class: "card blocked" }, h("div", { class: "label" }, "固定規則（沒有開關）"),
@@ -475,6 +476,7 @@ function headStateEl(full) {  // 頭現在出力、停放、正在放下、休�
 }
 function render() {
   const y = window.scrollY;
+  advOpen = new Set([...document.querySelectorAll("main details[data-adv]")].filter((d) => d.open).map((d) => d.dataset.adv));
   const main = $("main"); main.textContent = "";
   (state.alerts || []).forEach((a) => main.append(h("div", { class: "banner bad", role: "alert" }, h("div", { class: "label" }, a.label), a.text)));
   if (stale) main.append(h("div", { class: "banner warn" }, "設定被別的地方改過了（另一支手機，或本機指令）。你還沒儲存的修改是照舊的值做的。 ", h("button", { class: "small", onclick: () => { dirty = {}; errors = {}; stale = false; render(); refreshSavebar(); } }, "放棄我的修改並重新載入")));
@@ -954,12 +956,24 @@ function checkDraft(key, d) {  // 和鴨子上的規則一樣先檢查一次；�
   if (tot > R.total_max_s) out.push("總長 " + tot + " 秒超過上限 " + R.total_max_s + " 秒（各步的到位時間＋停留時間加總" + (d.steps.some((s) => s.kind === "gesture") ? "，還沒算動作庫動作的長度" : "") + "）");
   return { id, out, move: { id, label, phrases: d.phrases.map((p) => p.trim()), enabled: d.enabled, steps: d.steps } };
 }
+// 語音動作的寫入一筆一筆送：後一筆等前一筆的回應回來、用它帶回的新版本號當 base_revision。
+// 不這樣的話，停用一筆之後、頁面重新載入之前就按刪除，會送出舊版本號，被當成「別人改過」拒絕。
+// 版本號取「頁面手上的」和「自己上一筆寫完拿到的」較大的那個：寫入前就送出的輪詢晚回來，也不會把版本號蓋回舊的。
+let movesWriting = Promise.resolve(), movesRevMine = 0;
+function movesWrite(url, body) {
+  const p = movesWriting.then(async () => {
+    const r = await api(url, Object.assign({}, body, { base_revision: Math.max(M().revision, movesRevMine) }));
+    movesRevMine = r.revision; M().revision = Math.max(M().revision, r.revision); return r;
+  });
+  movesWriting = p.catch(() => {});
+  return p;
+}
 async function moveSave(key) {
   const d = moveDrafts[key], c = checkDraft(key, d);
   if (c.out.length) { moveErrors[key] = c.out; refreshMove(key); toast("沒有儲存：" + c.out[0], true); return; }
   moveBusy = true;
   try {
-    const r = await api("/api/moves_save", { move: c.move, base_revision: M().revision });
+    const r = await movesWrite("/api/moves_save", { move: c.move });
     moveBusy = false;
     delete moveDrafts[key]; delete moveErrors[key]; delete tries[key];
     await load(true);
@@ -975,13 +989,13 @@ async function moveSave(key) {
 }
 async function moveEnable(m, on) {
   moveBusy = true;
-  try { await api("/api/moves_enable", { id: m.id, enabled: on, base_revision: M().revision }); moveBusy = false; await load(true); toast((on ? "已啟用" : "已停用") + "「" + m.label + "」。"); }
+  try { await movesWrite("/api/moves_enable", { id: m.id, enabled: on }); moveBusy = false; await load(true); toast((on ? "已啟用" : "已停用") + "「" + m.label + "」。"); }
   catch (e) { moveErrors[m.id] = Object.values(e.errors || {}).length ? Object.values(e.errors) : [e.error || "原因不明"]; moveBusy = false; await load(true); toast("沒有改：" + moveErrors[m.id][0], true); }
   moveBusy = false;
 }
 async function moveDelete(m) {
   if (!confirm("刪除語音動作「" + m.label + "」嗎？（可以用「還原上一版」救回來）")) return;
-  try { await api("/api/moves_delete", { id: m.id, base_revision: M().revision }); await load(true); toast("已刪除「" + m.label + "」。"); }
+  try { await movesWrite("/api/moves_delete", { id: m.id }); await load(true); toast("已刪除「" + m.label + "」。"); }
   catch (e) { toast("沒有刪除：" + (e.error || "原因不明"), true); }
 }
 async function movesRestore() {

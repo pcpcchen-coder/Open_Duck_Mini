@@ -2,8 +2,9 @@
 import { readMeshBin } from "../data";
 import { drawChart } from "./charts";
 import { type CameraView, PoseViewer } from "./pose_viewer";
+import { HomePanel } from "./home_panel";
 import { OperatePanel } from "./operate_panel";
-import type { ConsoleBundle, ConsoleState, HistorySample, JointState } from "./types";
+import type { ConsoleBundle, ConsoleState, HistorySample, HomeReply, JointState } from "./types";
 
 const TOKEN_KEY = "nous-duck-console:token";
 const POLL_MS = 200;
@@ -35,6 +36,8 @@ const sideOf = (name: string) => (name.startsWith("left_") ? "left" : name.start
 /** 拆腿版（機體設定 legless）：伺服器狀態有 body，或頁面是 build_console.mjs --variant tracks 建的（有履帶底盤資料）。 */
 let legless = false;
 let operatePanel: OperatePanel | null = null;
+/** 拆腿版「家」分頁（鴨子的家）；雙足頁面沒有 */
+let homePanel: HomePanel | null = null;
 /** 被車鎖住、要保持關扭力的關節（伺服器的 torque_locked；雙足是空的清單） */
 const locked = (s: ConsoleState | null, name: string) => !!s?.torque_locked?.includes(name);
 
@@ -258,6 +261,7 @@ function select(name: string): void {
 function selectTab(tab: string): void {
   document.querySelectorAll<HTMLButtonElement>(".tabbar [data-tab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === tab)));
   document.querySelectorAll<HTMLElement>("[data-pane]").forEach((p) => (p.hidden = p.dataset.pane !== tab));
+  homePanel?.setVisible(tab === "home"); // 地圖只在打開「家」分頁時才向控制台要
 }
 
 function kv(pairs: [string, string][]): HTMLDListElement {
@@ -675,6 +679,7 @@ function render(s: ConsoleState): void {
   renderPower(s);
   renderSounds(s);
   renderLog(s);
+  homePanel?.render(s);
   if (s.tracks) {
     if (!operatePanel) {
       const op = new OperatePanel($("#tracks-pane"), send, sendQuiet);
@@ -825,6 +830,16 @@ function setupLegless(bundle: ConsoleBundle | null): void {
   $("h1").textContent = "Nous Duck 舵機控制台（拆腿版・履帶）";
   document.body.classList.add("is-legless");
   $<HTMLButtonElement>('[data-tab="tracks"]').hidden = false;
+  $<HTMLButtonElement>('[data-tab="home"]').hidden = false;
+  const caller = (path: string) => async <T>(body: Record<string, unknown>) => {
+    try {
+      return await request<HomeReply<T>>(path, body);
+    } catch (err) {
+      if (err instanceof HttpError && err.status === 401) askToken();
+      throw err;
+    }
+  };
+  homePanel = new HomePanel($("#home-pane"), caller("api/homebase"), caller("api/navgo"));
   $("#feet-section").hidden = true;
   $("#legless-notice").hidden = false;
   selectTab("tracks"); // 拆腿版預設是「操控」

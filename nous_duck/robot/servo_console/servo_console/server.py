@@ -9,7 +9,12 @@
 
 機體設定（body_profile.py）：雙足（預設）時沒有任何改變。拆腿版（legless）多了 `tracks`（經 duckd 操控整隻鴨子：
 tracks_duckd.py；沒加 --tracks-via-duckd 時是 tracks.py，只在調校模式讀履帶狀態、不開車）與 `drive`、`drive_stop`、
-`drive_torque`、`drive_speed`、`drive_turn`、`look`、`express` 動作；狀態多了 `body`、`tracks` 欄位，沒有 `feet`。
+`drive_torque`、`drive_speed`、`drive_turn`、`drive_stop_mission`、`look`、`express`、`homebase` 動作；狀態多了 `body`、`tracks`、
+`homebase` 欄位，沒有 `feet`。
+
+「鴨子的家」（homebase.py，2026-12-20）：地圖內容只走 `POST /api/homebase`（body `{op: show|check|set, at: [x, y] 或 [x, y, yaw]}`）這一個端點，
+`/api/state` 只回開關（`homebase.enabled`、`fixture`），沒有地圖。使用者 2026-12-20 決定不加保護（同一個 Wi-Fi 的人
+看得到格局、改得到位置）；之後若要加，擋這個端點即可。
 經 duckd 時 IMU 由 duckd 提供（`imu-status`），控制台不開 I2C（ADR-0027 §2.5）。
 
 預設**不需要 token**（使用者在家裡區網使用，2026-11-25 決定）：同一個網路裡任何人都能操作。
@@ -44,13 +49,20 @@ class ConsoleApp:
     """把控制核心、感測器、音效、Pi 狀態包在一起，給 HTTP handler 用。"""
 
     def __init__(self, controller: Controller, sensors: Sensors, sound: SoundPlayer, token: str | None, html: bytes,
-                 handoff=None, redirect_port: int | None = None, profile=None, tracks=None):
+                 handoff=None, redirect_port: int | None = None, profile=None, tracks=None, home=None, navgo=None):
         self.controller = controller
         #: 機體設定（body_profile.BodyProfile）；None＝雙足（原本的行為）
         self.profile = profile
         #: 拆腿履帶版的驅動舵機（tracks.TrackDrive）；雙足是 None
         self.tracks = tracks
         self.handoff = handoff or NoHandoff()
+        #: 拆腿版「鴨子的家」（homebase.Homebase）；None 或沒設定地圖＝關閉
+        self.home = home
+        #: 拆腿版「點地圖出發」（navgo.NavGo，ADR-0030）；None 或沒設定地圖＝關閉
+        self.navgo = navgo
+        if navgo is not None:
+            navgo.tracks = tracks
+            navgo.log = controller.log
         self.redirect_port = redirect_port
         self.sensors = sensors
         self.sound = sound
@@ -136,6 +148,9 @@ class ConsoleApp:
 
             data["body"] = {"key": self.profile.name, "zh": "拆腿版（履帶）", "source": self.profile.source,
                             "removed_ids": sorted(LEGLESS_REMOVED_IDS)}
+            data["homebase"] = self._home().view()  # 只有開關，沒有地圖內容
+            data["navgo"] = (self.navgo.view() if self.navgo is not None
+                             else {"enabled": False, "running": False, "phase": None})  # 沒有座標
         if self.tracks is not None:
             data["tracks"] = self.tracks.snapshot()
         if self._imu_via_duckd():
@@ -191,10 +206,14 @@ class ConsoleApp:
     def command(self, action: str, body: dict) -> dict:
         c = self.controller
         names = lambda: _names(c, body.get("joints"))  # noqa: E731
-        if action in ("drive", "drive_stop", "drive_torque", "drive_speed"):
+        if action in ("drive", "drive_stop", "drive_torque", "drive_speed", "drive_stop_mission"):
             return self._drive(action, body)
         if action in ("drive_turn", "look", "express"):
             return self._operate(action, body)
+        if action == "homebase":
+            return self.homebase(body)
+        if action == "navgo":
+            return self.navgo_call(body)
         if action == "connect":
             return self.connect()
         elif action == "release":
@@ -257,6 +276,10 @@ class ConsoleApp:
                 if action == "drive_stop":
                     t.stop()
                     return {}
+                if action == "drive_stop_mission":
+                    if getattr(t, "via", None) != "duckd":
+                        raise TrackError("這個控制台沒有經 duckd 操控，沒有導航任務可以停")
+                    return {"message": t.stop_mission()}
                 if action == "drive_torque":
                     on = bool(body.get("on"))
                     if on and self.controller.estop_reason:
@@ -290,6 +313,58 @@ class ConsoleApp:
             return t.express(body.get("name"))
         except TrackError as exc:
             raise CommandError(str(exc)) from exc
+
+
+    def _home(self):
+        from .homebase import Homebase  # noqa: PLC0415
+
+        return self.home if self.home is not None else Homebase()
+
+    def homebase(self, body: dict) -> dict:
+        """拆腿版「鴨子的家」：唯一會給出地圖內容、會改地圖的端點（之後要加保護就擋這裡）。規則都在 duck_nav（C 線），
+        這裡只擋「功能關著」「導航在開車時存檔」，其餘照 duck_nav 回的結果交給頁面。雙足沒有這個動作（404）。"""
+        from .homebase import OFF, HomebaseError  # noqa: PLC0415
+
+        if self.profile is None or not self.profile.legless:
+            raise KeyError("homebase")
+        home = self._home()
+        if not home.enabled:
+            raise CommandError(OFF)
+        op = str(body.get("op") or "")
+        if op == "set":
+            if self.navgo is not None and self.navgo.running():
+                raise CommandError("點地圖出發的任務正在跑，不能改鴨子的家：先停止，或等任務結束")
+            t = self.tracks
+            block = t.homebase_block() if getattr(t, "via", None) == "duckd" else \
+                "這個控制台沒有經 duckd 操控，確認不了導航沒有在開車，先不存"
+            if block:
+                raise CommandError(block)
+        try:
+            result = home.call(op, body.get("at"))
+        except HomebaseError as exc:
+            raise CommandError(str(exc)) from exc
+        if op == "set":
+            self.controller.log("info", "鴨子的家：已存新的充電座位置（內容不記在紀錄裡）")
+        return {"op": op, "fixture": home.fixture, "result": result}
+
+    def navgo_call(self, body: dict) -> dict:
+        """拆腿版「點地圖出發」（ADR-0030 §4.3）：座標只經這個端點。op＝check｜start｜stop｜status｜pose｜pose_home｜pose_set。
+        規則在 duck_nav.tapgo（C 線）；這裡擋「功能關著」，其餘交給 navgo.NavGo。雙足沒有這個動作（404）。"""
+        from .homebase import OFF, HomebaseError  # noqa: PLC0415
+
+        if self.profile is None or not self.profile.legless:
+            raise KeyError("navgo")
+        g = self.navgo
+        if g is None or not g.enabled:
+            raise CommandError(OFF)
+        op = str(body.get("op") or "")
+        try:
+            result = g.call(op, body)
+        except HomebaseError as exc:
+            raise CommandError(str(exc)) from exc
+        if op in ("pose_home", "pose_set") and result.get("written"):
+            self.controller.log("info", "點地圖出發：記下鴨子現在的位置（內容不記在紀錄裡）")
+        return {"op": op, "fixture": self._home().fixture, "result": result}
 
 
 def _num(value) -> float:

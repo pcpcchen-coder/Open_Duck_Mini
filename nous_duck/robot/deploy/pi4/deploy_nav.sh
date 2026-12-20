@@ -8,6 +8,8 @@
 # 做的事：
 #   1. 複製 nous_duck/robot/navigation/duck_nav 到 ~/duck/nav/duck_nav（只換這個子目錄）。
 #   2. 地圖目錄 ~/duck/nav/maps：沒有就建，權限一律設 0700。**部署不會清掉、也不會寫入這個目錄**
+#      狀態目錄 ~/duck/nav/state（ADR-0030 §11：位姿檔 pose.json 0600、任務鎖 mission.lock）：同樣沒有就建、0700，
+#      部署不清、不寫、不讀內容（位姿是真實地圖座標，只在 Pi 本機）。tapgo 自己也會建（0700），這裡先建好、權限一致
 #      （真實地圖不進 repo，由使用者或 A 線用 scp 手動放，ADR-0028 §2.6）。
 #   3. ~/duck/nav-venv（獨立的 venv，不動 runtime-venv、duckd-venv）：照 navigation/requirements.txt 裝 numpy（鎖版本）。
 #   4. ~/duck/nav/duck-nav：手動執行的包裝（第一階段用 SSH 手動跑，ADR-0028 §6 第 7 項）。
@@ -33,14 +35,14 @@ UNIT=duck-nav
 
 if [ "$MODE" = uninstall ]; then
   ssh "$HOST" "sudo systemctl disable --now $UNIT 2>/dev/null || true; sudo rm -f /etc/systemd/system/$UNIT.service; sudo systemctl daemon-reload; rm -rf ~/duck/nav/duck_nav ~/duck/nav/duck-nav"
-  echo "已移除 $UNIT 服務單元與程式（~/duck/nav/maps、~/duck/nav/duck-nav.env、~/duck/nav-venv 保留）"
+  echo "已移除 $UNIT 服務單元與程式（~/duck/nav/maps、~/duck/nav/state、~/duck/nav/duck-nav.env、~/duck/nav-venv 保留）"
   exit 0
 fi
 
 [ -d "$NAV/duck_nav" ] || { echo "找不到 $NAV/duck_nav"; exit 1; }
 
 echo "== 1/4 複製 duck_nav 到 $HOST:~/duck/nav（地圖目錄不動）"
-# 只刪程式子目錄；maps/ 與 duck-nav.env 不在刪除範圍
+# 只刪程式子目錄；maps/、state/ 與 duck-nav.env 不在刪除範圍
 ssh "$HOST" 'mkdir -p ~/duck/nav && rm -rf ~/duck/nav/duck_nav'
 TAR_OPTS=()
 [ "$(uname)" = Darwin ] && TAR_OPTS=(--no-xattrs --no-mac-metadata)
@@ -49,6 +51,8 @@ COPYFILE_DISABLE=1 tar "${TAR_OPTS[@]}" -C "$NAV" --exclude '__pycache__' --excl
 
 echo "== 2/4 地圖目錄 ~/duck/nav/maps（0700；部署不清、不寫）"
 ssh "$HOST" 'mkdir -p ~/duck/nav/maps && chmod 700 ~/duck/nav/maps && stat -c "   %A %n" ~/duck/nav/maps && echo "   裡面有 $(find ~/duck/nav/maps -maxdepth 1 -name "*.duckmap.json" | wc -l) 個 .duckmap.json"'
+echo "   狀態目錄 ~/duck/nav/state（0700；部署不清、不寫）"
+ssh "$HOST" 'mkdir -p ~/duck/nav/state && chmod 700 ~/duck/nav/state && stat -c "   %A %U %n" ~/duck/nav/state'
 
 echo "== 3/4 venv ~/duck/nav-venv（不動 runtime-venv、duckd-venv）"
 ssh "$HOST" 'bash -s' <<'REMOTE'

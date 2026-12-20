@@ -15,10 +15,25 @@ A 線提案第 1、8 節）回覆，讓頁面不用真的鴨子就能開發與�
 - `drive-status` 的欄位和 duckd/tracks.py 的 `TrackDrive.snapshot` 一樣（ADR-0028 §5 第 6 項，2026-12-19）：
   `odometry`（鏈輪位置展開取增量，轉角用模擬陀螺儀）、`last`（這一圈 track_core 的輸出：斜坡、內迴路之後給運動學的 vx、yaw，
   **不是客戶端送的值**）、`limits`、`ids`、`torque_off`、`verification`，另外標 `mock: true`。
+- 開車擁有權（ADR-0028 §2.3 第 3 點，duckd #258）：drive-* 帶 `source`（operator＞mission，沒帶＝operator），
+  仲裁用 `drive_owner.DriveOwnership`，規則和 duckd 的 TrackDrive 一樣（含 #263 人停車後的保留期）；`drive-status` 回
+  `owner`（多 `hold`）、`preempted_count`、`last_preempted`、`last_stop`。`tests/test_fake_duckd_matches_duckd.py` 用同一串指令餵兩邊比對回覆。
+- **模擬導航任務（mock）**：`fake-mission {action: start|stop, vx, yaw, seconds}`，或控制台加 `--fake-mission`。
+  假 duckd 自己用 `source: "mission"` 每 0.2 s 送 drive-cmd（任務開始先送 drive-start）；收到 `preempted`
+  就結束任務（照 ADR-0028 §2.3：導航被人接手就結束，不搶回來）。**沒有地圖、沒有路徑規劃，不是 duck-nav**，只是讓
+  預覽頁看得到「導航在開車」與搶車的效果。
   `tests/test_fake_duckd_matches_duckd.py` 直接 import 真的 duckd 程式比對欄位名稱。
 - `imu-status`：欄位和 duckd/imu.py 一樣放在最上層；模擬讀值（euler 的 yaw 跟著模擬航向）。`gyro.dead` 之後超過 1 s
   才 `ok:false`＋「讀值過期」，其他欄位留最後一次的值（和 duckd 一樣）。標 `mock: true`。
 - `status`、`engage`、`release`、`estop`、`clear-estop`、`lend_bus`、`reclaim_bus`（調校模式交接）。
+- 抬頭 `rise {auto, hold_s}`（A 線 #282、#289 的格式；ADR-0030 §7「頭」）：頭照 15°/s 抬到「對話姿勢」（**姿勢角度是 mock**），
+  等抬好才回（最多 12 s）；回覆 `{ok, reached, reason, rising, already, hold_until_s, goal_deg, actual_deg, filtered_v,
+  filtered_v_age_s, throttled}`。再送一次＝續約（`renewed`）；別人在控制頭回 `superseded`；對話中回 `conversation`；
+  「對話時讓頭出力」關著回 `auto_engage_off`。**假 duckd 預設這個開關是開的**（真的 duckd 預設關），`fake-head` 可以改。
+- 電壓與降頻（mock）：`filtered_v`、`throttled` 是固定的模擬值，用 `fake-power {pack_v, throttled, drive_v}` 改。
+- 行駛中低電壓停車（A 線 #288 的規則與欄位）：`fake-power {drive_v}` 調低之後，扭力開著時每 0.25 s 讀一次，
+  連續兩筆 < 7.3 V 就停車；`drive-status.last_stop.cause` 是 `low_voltage`，10 s 內 drive-start／drive-cmd／新的 drive-turn
+  回 `{ok:false, reason:"low_voltage", retry_after_s}`。**電壓是假的**，只為了在預覽示範頁面怎麼顯示。
 
 `flags` 可以關掉某些指令，模擬「舊版 duckd」（回 `unknown cmd`），測頁面怎麼顯示不能用的原因。
 """
@@ -33,6 +48,7 @@ import time
 from pathlib import Path
 
 from .bus import MockBus
+from .drive_owner import DEFAULT_SOURCE, LEASE_GRACE_S, DriveOwnership
 from .track_core import DEG, FAST_EVERY_S, W, CalibrationStatus, TrackCore, TrackCoreError
 
 from duck_tracks.calibration import TrackCalibration, calibrated  # noqa: E402
@@ -44,6 +60,16 @@ HEAD_JOINTS = ("neck_pitch", "head_pitch", "head_yaw", "head_roll")
 #: duckd 預設頭部範圍（duckd/limits.default_head_range，2026-12-19 算出來的度數）；這裡是抄的（mock）
 HEAD_BOUNDS_DEG = {"neck_pitch": (-18.0, 63.0), "head_pitch": (-43.0, 17.2), "head_yaw": (-45.0, 45.0), "head_roll": (-28.0, 28.0)}
 HEAD_SPEED_DEG_S = 30.0
+#: rise（duckd #282、#289）：抬頭速度與「對話姿勢」。姿勢角度是 mock（真的看 duckd 的 _talk_pose）
+RISE_SPEED_DEG_S = 15.0
+TALK_POSE_DEG = {"neck_pitch": 0.0, "head_pitch": 0.0}
+RISE_MIN_DEG = 3.0
+RISE_EXTRA_S = 2.0
+RISE_HOLD_MAX_S = 60.0
+RISE_WAIT_S = 12.0
+CONVERSATION_STATES = frozenset({"conversation", "listening", "thinking", "speaking"})
+#: 行駛中低電壓停車（duckd/tracks.py，A 線 #288）：門檻、連續幾筆、停車後擋多久、多久讀一次
+LOW_V_STOP_V, LOW_V_CONFIRM, LOW_V_HOLD_S, LOW_V_EVERY_S = 7.3, 2, 10.0, 0.25
 MOCK_CAL = calibrated(TrackCalibration(40, 41, -1, 1, "mock（假 duckd；數值同 2026-12-19 實機 T3）"))
 COMMAND_MAX_S = 3.0
 READY_IDLE_S = 10.0
@@ -51,7 +77,8 @@ IMU_STALE_S = 1.0  # duckd/imu.py 的 STALE_S
 LOOP_S = 0.05
 ALL_CMDS = frozenset({"status", "engage", "release", "rest", "estop", "clear-estop", "lend_bus", "reclaim_bus",
                       "drive-start", "drive-cmd", "drive-stop", "drive-status", "drive-turn", "imu-status",
-                      "look", "express", "expressions", "fake-presence", "fake-imu"})
+                      "look", "express", "expressions", "rise", "fake-presence", "fake-imu", "fake-mission",
+                      "fake-power", "fake-head"})
 #: A2a 之前的 duckd（#241 合併後、A2a 部署到 Pi 之前的版本）有的指令
 PRE_A2_CMDS = frozenset({"status", "engage", "release", "rest", "estop", "clear-estop", "lend_bus", "reclaim_bus",
                          "drive-start", "drive-cmd", "drive-stop", "drive-status", "look", "express"})
@@ -155,6 +182,17 @@ class FakeDuckd:
         self.head_actual = {"neck_pitch": 20.0, "head_pitch": -30.0, "head_yaw": 0.0, "head_roll": 0.0}  # 休息姿勢附近（mock）
         self.head_goal = dict(self.head_actual)
         self.hold_until: float | None = None
+        self.hold_kind: str | None = None  # 停留是誰的："look"／"rise"
+        self.head_speed = HEAD_SPEED_DEG_S
+        self._rise: dict | None = None  # 正在抬：{until}
+        self.rise_last: dict | None = None
+        self.head_auto_engage = True  # mock：真的 duckd 預設關（設定頁「對話時讓頭出力」）；fake-head 改
+        self.rise_stuck = False  # fake-head：抬不到（mock）
+        # 電壓與降頻（mock，fake-power 改）
+        self.pack_v = 8.1
+        self.throttled: int | None = 0
+        self.drive_v = 8.0
+        self.lowv = {"consecutive": 0, "hold_until": None, "last_trip": None, "next_read": 0.0}
         if expressions is None:
             expressions, self.expr_error = load_expressions()
         else:
@@ -171,6 +209,9 @@ class FakeDuckd:
         self.last: dict | None = None
         self.torque_off_info: dict | None = None
         self._imu_dead_since: float | None = None
+        self.own = DriveOwnership(self.core)  # 開車擁有權（和 duckd 的 TrackDrive 同規則）
+        self.mission: dict | None = None  # 模擬導航任務（mock；fake-mission）
+        self.mission_last: dict | None = None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._server = None
@@ -193,7 +234,9 @@ class FakeDuckd:
 
     def step(self, now: float) -> None:
         with self.lock:
+            self._step_mission(now)
             self._step_head(now)
+            self._step_low_voltage(now)
             if self.expr_until is not None and now >= self.expr_until:
                 self.expression, self.expr_source, self.expr_until = "idle", "presence", None
             if self.state == "off":
@@ -213,7 +256,7 @@ class FakeDuckd:
                          "steps": [round(out.left_steps), round(out.right_steps)], "clamped": out.clamped,
                          "deadman": out.deadman}
             if self.state == "stopping" and out.stopped:
-                self._torque_off("safety" if self.fault else "stop")
+                self._torque_off("safety" if self.fault else "stop", now)  # 人停車的保留期從這一刻重算
             elif self.state == "ready":
                 busy = self._cmd_until is not None or (self.core.turn is not None and self.core.turn.active)
                 if out.stopped and not busy:
@@ -224,12 +267,66 @@ class FakeDuckd:
                     self._idle_since = None
 
     def _step_head(self, now: float) -> None:
-        step = HEAD_SPEED_DEG_S * LOOP_S
+        step = self.head_speed * LOOP_S
         for n in HEAD_JOINTS:
             d = self.head_goal[n] - self.head_actual[n]
             self.head_actual[n] += max(-step, min(step, d))
+        r = self._rise
+        if r is not None:
+            if all(abs(self.head_actual[n] - v) < 0.5 for n, v in TALK_POSE_DEG.items()):
+                self._end_rise(now, True)
+            elif now >= r["until"]:
+                self._end_rise(now, False)
         if self.hold_until is not None and now >= self.hold_until:
-            self.hold_until = None
+            self.hold_until = self.hold_kind = None
+
+    def _end_rise(self, now: float, reached: bool) -> None:
+        self._rise = None
+        self.head_speed = HEAD_SPEED_DEG_S
+        self.rise_last = {"reached": reached, "t": round(now, 3), "mock": True}
+        if not reached:  # 和 duckd 一樣：抬不到就放回休息姿勢、關扭力
+            self.hold_until = self.hold_kind = None
+            self.head_goal = {**self.head_goal, "neck_pitch": 20.0, "head_pitch": -30.0}
+            self.engaged, self.parked = False, False
+
+    def _step_low_voltage(self, now: float) -> None:
+        """行駛中低電壓停車（A 線 #288 的規則）：扭力開著時每 0.25 s 讀一次，連續兩筆低就停車（mock 的電壓）。"""
+        lv = self.lowv
+        if self.state != "ready" or now < lv["next_read"]:
+            return
+        lv["next_read"] = now + LOW_V_EVERY_S
+        lv["consecutive"] = lv["consecutive"] + 1 if self.drive_v < LOW_V_STOP_V else 0
+        if lv["consecutive"] < LOW_V_CONFIRM:
+            return
+        # 句子格式照真的 duckd（#288 的 _check_low_voltage）：以 "low_voltage：" 開頭，fault 也放這句
+        why = (f"low_voltage：驅動舵機電壓連續 {LOW_V_CONFIRM} 筆低於 {LOW_V_STOP_V:g} V（"
+               + "、".join(f"ID {i} {self.drive_v:.1f} V" for i in self.core.ids) + "，mock）")
+        lv.update(consecutive=0, hold_until=now + LOW_V_HOLD_S,
+                  last_trip={"t": round(now, 3), "threshold_v": LOW_V_STOP_V, "consecutive": LOW_V_CONFIRM,
+                             "readings": [{"id": i, "voltage": round(self.drive_v, 2)} for i in self.core.ids], "why": why})
+        self.core.stop_command(now)
+        t = self.core.turn
+        if t is not None and t.active:
+            t.finish("low_voltage", now, why)
+        self._cmd_until = None
+        self.state = "stopping"
+        self.own.clear()
+        self.own.last_stop = {"source": None, "cause": "low_voltage", "why": why, "t": round(now, 3)}
+        if why not in self.fault:
+            self.fault.append(why)
+
+    def _lowv_view(self, now: float) -> dict:
+        h = self.lowv["hold_until"]
+        return {"stop_v": LOW_V_STOP_V, "confirm": LOW_V_CONFIRM, "hold_s": LOW_V_HOLD_S,
+                "consecutive": self.lowv["consecutive"],
+                "hold_remaining_s": None if h is None or now >= h else round(h - now, 2), "last_trip": self.lowv["last_trip"]}
+
+    def _lowv_block(self, now: float) -> dict | None:
+        h = self.lowv["hold_until"]
+        if h is None or now >= h:
+            return None
+        return {"ok": False, "reason": "low_voltage", "retry_after_s": round(h - now, 1), "low_voltage": self._lowv_view(now),
+                "error": f"驅動電壓太低剛停車，{h - now:.0f} 秒後才能再出發"}
 
     def _update_odometry(self, now: float) -> None:
         """和 duckd 的 TrackDrive.cycle 一樣：鏈輪位置展開取增量；有航向來源時轉角用陀螺儀的平均轉速。"""
@@ -249,12 +346,60 @@ class FakeDuckd:
             self.odom.update(d[self.core.left_id], d[self.core.right_id])
         self._odom_t = now
 
-    def _torque_off(self, why: str = "stop") -> None:
+    def _torque_off(self, why: str = "stop", now: float | None = None) -> None:
         ok, err = self.core.torque_off(self.bus)
         self.torque_off_info = {"why": why, "confirmed": ok, "error": err}
         self.state = "off"
         self._cmd_until = None
         self._idle_since = None
+        self.own.torque_off(now)
+        t = self.core.turn
+        if t is not None and t.active:  # 和 duckd 一樣：扭力關了轉向就在這裡結束
+            t.finish("safety" if self.fault else "cancelled", self.clock(), why)
+
+    # ------------------------------------------------------------ 模擬導航任務（mock）
+    MISSION_EVERY_S = 0.2
+
+    def _step_mission(self, now: float) -> None:
+        m = self.mission
+        if m is None:
+            return
+        if m["restart_at"] is not None:  # 自動重複（--fake-mission）：上一個任務結束後等一下再開
+            if now >= m["restart_at"]:
+                m.update(restart_at=None, end_at=now + m["seconds"], next_t=now)
+                self._mission_send({"cmd": "drive-start", "source": "mission"})
+            return
+        if now >= m["end_at"]:
+            self._mission_end("done", now, send_stop=True)
+            return
+        if now < m["next_t"]:
+            return
+        m["next_t"] = now + self.MISSION_EVERY_S
+        r = self._mission_send({"cmd": "drive-cmd", "vx": m["vx"], "vy": 0.0, "yaw": m["yaw"], "duration": 0.5,
+                                "source": "mission"})
+        if r.get("reason") == "preempted":
+            # 人按停之後的保留期（owner.hold "stop"）被擋＝被人停止；其他＝人接手。兩種都結束任務、不搶回來（ADR-0028 §2.3）
+            held = ((r.get("owner") or {}).get("hold")) == "stop"
+            self._mission_end("stopped" if held else "preempted", now)
+        elif not r.get("ok"):
+            self._mission_end("failed", now, detail=r.get("error"))
+
+    def _mission_send(self, req: dict) -> dict:
+        self.calls.append(dict(req))
+        try:
+            return getattr(self, "_c_" + req["cmd"].replace("-", "_"))(req, self.clock())
+        except (TrackCoreError, TypeError, ValueError) as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def _mission_end(self, result: str, now: float, *, send_stop: bool = False, detail: str | None = None) -> None:
+        m = self.mission
+        if send_stop:
+            self._mission_send({"cmd": "drive-stop", "source": "mission"})
+        self.mission_last = {"result": result, "t": round(now, 3), "detail": detail}
+        if m is not None and m["repeat_s"] is not None:
+            m["restart_at"] = now + m["repeat_s"]
+        else:
+            self.mission = None
 
     # ------------------------------------------------------------ 指令
     def handle(self, req: dict) -> dict:
@@ -265,11 +410,38 @@ class FakeDuckd:
         with self.lock:
             self.calls.append(dict(req))
             try:
-                return getattr(self, "_c_" + cmd.replace("-", "_"))(req, now)
+                rep = getattr(self, "_c_" + cmd.replace("-", "_"))(req, now)
             except TrackCoreError as exc:
                 return {"ok": False, "reason": exc.code, "error": str(exc)}
             except (TypeError, ValueError) as exc:
                 return {"ok": False, "reason": "invalid", "error": str(exc)}
+        return self._finish_rise(rep) if cmd == "rise" else rep
+
+    def _finish_rise(self, r: dict) -> dict:
+        """和 duckd 的 localctl 一樣：開始抬就等它抬完（最多 12 s）再回，補上停留、角度、電壓、降頻。"""
+        r["reached"] = None
+        if r.get("ok") and r.get("rising") and not r.get("already"):
+            if self._thread is None:  # 測試沒開迴圈：直接走到（卡住就是抬不到）
+                with self.lock:
+                    if not self.rise_stuck:
+                        self.head_actual.update(TALK_POSE_DEG)
+                    self._end_rise(self.clock(), not self.rise_stuck)
+            end = time.monotonic() + RISE_WAIT_S
+            while self._rise is not None and time.monotonic() < end:
+                time.sleep(0.05)
+            r["rise_last"] = self.rise_last
+            r["reached"] = bool(self.rise_last and self.rise_last.get("reached"))
+            r["ok"] = r["reached"]
+            if not r["ok"]:
+                r["reason"] = "timeout"
+        now = self.clock()
+        with self.lock:
+            r["hold_until_s"] = (None if self.hold_kind != "rise" or self.hold_until is None
+                                 else round(max(self.hold_until - now, 0.0), 2))
+            r["actual_deg"] = {n: round(v, 1) for n, v in self.head_actual.items()}
+            r["filtered_v"], r["filtered_v_age_s"], r["throttled"] = self.pack_v, 0.4, self.throttled
+        r["mock"] = True
+        return r
 
     def _owner(self, now: float) -> str:
         if self.estop_reason:
@@ -301,6 +473,8 @@ class FakeDuckd:
                 "max_speed_deg_s": HEAD_SPEED_DEG_S,
                 "auto_engage": "waiting" if not self.engaged else "engaged",
             } if "look" in self.cmds and "drive-turn" in self.cmds else None,
+            "rise_last": self.rise_last,
+            "battery_alert": {"filtered_v": self.pack_v, "reading_age_s": 0.4, "mock": True},
             "eyes": {"panel": "mock", "expression": self.expression,
                      **({"expression_source": self.expr_source,
                          "expression_until_s": None if self.expr_until is None else round(max(0.0, self.expr_until - now), 2)}
@@ -321,6 +495,7 @@ class FakeDuckd:
 
     def _c_estop(self, req, now):
         self.estop_reason = "local estop"
+        self.own.estop("local estop", now)
         if self.state != "off":
             self.core.drive.estop("local estop")
             self.state = "stopping"
@@ -348,47 +523,88 @@ class FakeDuckd:
     def _c_drive_start(self, req, now):
         if self.bus_lent:
             return {"ok": False, "error": "匯流排借給舵機控制台中"}
-        if self.state in ("ready", "stopping"):
+        if self.estop_reason:
+            return {"ok": False, "error": "緊急停止中"}
+        if (lv := self._lowv_block(now)) is not None:
+            return lv
+        source = req.get("source", DEFAULT_SOURCE)
+        if (err := self.own.check_source(source)) is not None:
+            return {"ok": False, "reason": "invalid", "error": err}
+        if (pre := self.own.outranked(source, now)) is not None:  # 人在開，或人剛按停（保留期）：導航不能重新開
+            return pre
+        if self.state == "ready":  # duckd #258：已經可以開就照實說，不當錯誤
+            return {"ok": True, "state": self.state, "already": True, "owner": self.own.view(now)}
+        if self.state == "stopping":
             return {"ok": False, "error": f"履帶已經在 {self.state} 狀態"}
         if not (self.engaged or self.parked):
             return {"ok": False, "error": "duckd 沒有接手匯流排（先 duckd-ctl engage），或沒有設定履帶驅動"}
-        if self.estop_reason:
-            return {"ok": False, "error": "緊急停止中"}
         self.core.torque_on(self.bus, now)
         # duckd 的 _reset_session：每次 start 重來（里程本身累積、不歸零，和 duckd 一樣）
         self.unwrap = {i: W.Unwrapper() for i in self.core.ids}
         self._odom_t = None
+        self.own.reset()
         self.fault = []
         self.state = "ready"
         return {"ok": True, "state": "ready"}
 
     def _c_drive_cmd(self, req, now):
+        source = req.get("source", DEFAULT_SOURCE)
+        if (err := self.own.check_source(source)) is not None:
+            return {"ok": False, "reason": "invalid", "error": err}
         vx, vy, yaw, dur = (float(req.get(k, 0.0)) for k in ("vx", "vy", "yaw", "duration"))
         if vy:
             return {"ok": False, "reason": "unsupported", "error": "履帶不能側移"}
         if not 0 < dur <= COMMAND_MAX_S:
             return {"ok": False, "reason": "invalid", "error": f"duration 要在 0～{COMMAND_MAX_S:g} 秒"}
+        if (lv := self._lowv_block(now)) is not None:
+            return lv
+        if (pre := self.own.outranked(source, now)) is not None:  # 先看擁有權再看 ready（duckd #263）
+            return pre
         if self.state != "ready":
             return {"ok": False, "reason": "not_ready", "error": f"履帶是 {self.state}（先 drive-start）"}
+        if (pre := self.own.claim(source, now, now + dur + LEASE_GRACE_S)) is not None:
+            return pre
         if self.heading_on:
             r = self.core.command_body(vx, yaw, now)
         else:  # A2a 之前：直接當運動學轉速
             self.core.drive.command(vx, yaw, now)
             r = {}
         self._cmd_until = now + dur
-        return {"ok": True, "clamped": bool(r.get("yaw_clamped")), **r}
+        return {"ok": True, "clamped": bool(r.get("yaw_clamped")), "owner": self.own.view(now), **r}
 
     def _c_drive_turn(self, req, now):
-        if self.state != "ready":
+        source = req.get("source", DEFAULT_SOURCE)
+        if (err := self.own.check_source(source)) is not None:
+            return {"ok": False, "reason": "invalid", "error": err}
+        turn_id = req.get("turn_id")
+        if not isinstance(turn_id, str) or not turn_id or len(turn_id) > 64:
+            return {"ok": False, "reason": "invalid", "error": "turn_id 要是 1～64 字的字串"}
+        deg, dur, max_yaw = float(req["deg"]), float(req.get("duration", 0.5)), req.get("max_yaw")
+        t = self.core.turn
+        heartbeat = t is not None and t.turn_id == turn_id
+        if not heartbeat and (lv := self._lowv_block(now)) is not None:
+            return lv
+        if not heartbeat and (pre := self.own.outranked(source, now)) is not None:
+            return pre
+        if not heartbeat and self.state != "ready":
             return {"ok": False, "reason": "not_ready", "error": f"履帶是 {self.state}（先 drive-start）"}
-        max_yaw = req.get("max_yaw")
-        turn = self.core.turn_to(float(req["deg"]), str(req["turn_id"]), now,
-                                 duration_s=float(req.get("duration", 0.5)),
-                                 max_yaw=None if max_yaw is None else float(max_yaw))
-        self._cmd_until = None
-        return {"ok": True, "turn": turn}
+        if heartbeat and self.own.heartbeat_ended(turn_id):
+            # 已經結束（包括被別的來源接手，結果 preempted）：只回結果，心跳不能把它搶回來（和 duckd 一樣）
+            return {"ok": True, "turn": t.snapshot(), "owner": self.own.view(now)}
+        if (pre := self.own.claim(source, now, now + dur + LEASE_GRACE_S, turn_id=turn_id)) is not None:
+            return pre
+        turn = self.core.turn_to(deg, turn_id, now, duration_s=dur, max_yaw=None if max_yaw is None else float(max_yaw))
+        if not heartbeat:
+            self._cmd_until = None
+        return {"ok": True, "turn": turn, "owner": self.own.view(now)}
 
     def _c_drive_stop(self, req, now):
+        source = req.get("source", DEFAULT_SOURCE)
+        if (err := self.own.check_source(source)) is not None:
+            return {"ok": False, "reason": "invalid", "error": err}
+        # 導航的停止不能停掉人的操作；人已經停了的保留期裡導航收尾的停止回 ok；人的停止一律有效、留保留期
+        if (r := self.own.stop(source, f"local drive-stop（{source}）", now)) is not None:
+            return {**r, "state": self.state} if r.get("ok") else r
         self._cmd_until = None
         if self.state == "ready":
             self.core.stop_command(now)
@@ -406,7 +622,15 @@ class FakeDuckd:
                "ids": {"left": self.core.left_id, "right": self.core.right_id},
                "last": self.last,
                "torque_off": self.torque_off_info,
-               "odometry": self._odometry(),
+               "odometry": self._odometry(now),
+               # 開車擁有權（ADR-0028 §2.3 第 3 點）：和 duckd 的 TrackDrive 同規則（drive_owner.py）
+               "owner": self.own.view(now), "preempted_count": self.own.preempted_count,
+               "last_preempted": self.own.last_preempted,
+               "last_stop": self.own.last_stop,
+               # 行駛中低電壓停車（A 線 #288 的欄位；電壓是 mock）
+               "low_voltage": self._lowv_view(now),
+               # 模擬導航任務（mock，真 duckd 沒有這個欄位）
+               "mock_mission": self._mission_view(now),
                "limits": {"ready_idle_s": READY_IDLE_S, "max_track_speed_mps": round(d.cfg.max_track_speed, 3),
                           "accel_mps2": d.cfg.accel, "decel_mps2": d.cfg.decel, "deadman_s": d.cfg.deadman_s,
                           "command_max_s": COMMAND_MAX_S, "rate_hz": round(1 / FAST_EVERY_S)},
@@ -415,11 +639,14 @@ class FakeDuckd:
             rep.update(self.core.status_extras(now))
         return rep
 
-    def _odometry(self) -> dict:
+    def _odometry(self, now: float) -> dict:
         p = self.odom.pose
         return {"x_m": round(p.x, 3), "y_m": round(p.y, 3), "theta_rad": round(p.theta, 3),
                 "distance_m": round(p.distance, 3), "left_m": round(self.odom.left_m, 3),
-                "right_m": round(self.odom.right_m, 3), "yaw_source": p.yaw_source, "yaw_reliable": p.yaw_reliable}
+                "right_m": round(self.odom.right_m, 3), "yaw_source": p.yaw_source, "yaw_reliable": p.yaw_reliable,
+                # 和 duckd 一樣：最後一次更新里程的時間（假 duckd 的時鐘）與距今秒數；從沒更新過是 null
+                "t": None if self._odom_t is None else round(self._odom_t, 4),
+                "age_s": None if self._odom_t is None else round(now - self._odom_t, 3)}
 
     def _c_imu_status(self, req, now):
         """欄位照 duckd/imu.py 的 status()（A2a #245）：放在最上層；讀不到時 ok:false 帶 error。"""
@@ -462,9 +689,12 @@ class FakeDuckd:
             clamped |= g != float(v)
             goal[n] = g
         self.engaged, self.parked = True, False
+        if self._rise is not None:  # look 取代正在抬的頭（和 duckd 一樣）
+            self._rise = None
+            self.head_speed = HEAD_SPEED_DEG_S
         self.head_goal.update(goal)
         reach = max(abs(goal[n] - self.head_actual[n]) for n in goal) / HEAD_SPEED_DEG_S
-        self.hold_until = now + reach + hold
+        self.hold_until, self.hold_kind = now + reach + hold, "look"
         return {"ok": True, "goal_deg": {n: round(v, 1) for n, v in goal.items()}, "clamped": clamped,
                 "bounds_deg": {n: list(HEAD_BOUNDS_DEG[n]) for n in goal}, "reach_s": round(reach, 2), "hold_s": hold,
                 "auto_engaged": auto}
@@ -491,6 +721,69 @@ class FakeDuckd:
                             if snd else {"requested": True, "sound": None, "cue_sent": False, "played": False, "reason": "no_sound"})
         return rep
 
+    def _c_rise(self, req, now):
+        """頭抬到對話姿勢（duckd 的 local_rise 的規則，簡化；mock）。等抬好的部分在 _finish_rise（鎖外面）。"""
+        def fail(reason: str, msg: str) -> dict:
+            return {"ok": False, "reason": reason, "error": msg}
+
+        auto, hold = bool(req.get("auto", False)), req.get("hold_s")
+        if hold is not None and (isinstance(hold, bool) or not isinstance(hold, (int, float)) or not 0 < hold <= RISE_HOLD_MAX_S):
+            return fail("invalid", f"hold_s 要是 0～{RISE_HOLD_MAX_S:g} 秒")
+        until = now + 1e9 if hold is None else now + float(hold)
+        if self.estop_reason:
+            return fail("estop", f"estop: {self.estop_reason}")
+        if self.bus_lent:
+            return fail("not_engaged", "匯流排借給舵機控制台中")
+        holding = self.hold_until is not None and now < self.hold_until
+        if self.engaged and not self.parked:
+            if hold is not None and holding and self.hold_kind != "rise":
+                return {"ok": True, "reason": "superseded", "rising": False, "already": False,
+                        "detail": "頭正由別的來源控制（look、手勢或追蹤），不搶回來"}
+            if self.presence in CONVERSATION_STATES:
+                return {"ok": True, "reason": "conversation", "rising": False, "already": False,
+                        "detail": "對話中，頭給對話用；對話結束後再送一次會重新抬頭"}
+        if self.parked or not self.engaged:
+            if not auto:
+                return fail("parked" if self.parked else "not_engaged", "頭沒出力（先 duckd-ctl engage）")
+            if not self.head_auto_engage:
+                return fail("auto_engage_off", "「對話時讓頭出力」關著，不自動接手（先 duckd-ctl engage 或打開這個開關）")
+            self.engaged, self.parked = True, False
+        goal = {n: round(v, 1) for n, v in TALK_POSE_DEG.items()}
+        if self._rise is not None:
+            if self.hold_kind == "rise":
+                self.hold_until = until
+            return {"ok": True, "reason": "renewed" if hold is not None else "already", "rising": True, "already": True,
+                    "goal_deg": goal}
+        far = max(abs(v - self.head_actual[n]) for n, v in TALK_POSE_DEG.items())
+        if far < RISE_MIN_DEG:
+            renewed = holding and self.hold_kind == "rise"
+            self.hold_until, self.hold_kind = until, "rise"
+            return {"ok": True, "reason": "renewed" if renewed else "already", "rising": False, "already": True, "goal_deg": goal}
+        if not self.rise_stuck:
+            self.head_goal.update(TALK_POSE_DEG)
+        self.head_speed = RISE_SPEED_DEG_S
+        self._rise = {"until": now + far / RISE_SPEED_DEG_S + RISE_EXTRA_S}
+        self.hold_until, self.hold_kind = until, "rise"
+        return {"ok": True, "reason": "", "rising": True, "already": False, "goal_deg": goal}
+
+    def _c_fake_power(self, req, now):
+        """mock：改模擬的電池電壓（filtered_v）、Pi 的 throttled、驅動舵機電壓（行駛中低電壓停車用）。"""
+        if "pack_v" in req:
+            self.pack_v = float(req["pack_v"])
+        if "throttled" in req:
+            self.throttled = None if req["throttled"] is None else int(req["throttled"])
+        if "drive_v" in req:
+            self.drive_v = float(req["drive_v"])
+        return {"ok": True, "mock": True, "pack_v": self.pack_v, "throttled": self.throttled, "drive_v": self.drive_v}
+
+    def _c_fake_head(self, req, now):
+        """mock：「對話時讓頭出力」開關、抬頭會不會卡住。"""
+        if "auto_engage" in req:
+            self.head_auto_engage = bool(req["auto_engage"])
+        if "rise_stuck" in req:
+            self.rise_stuck = bool(req["rise_stuck"])
+        return {"ok": True, "mock": True, "auto_engage": self.head_auto_engage, "rise_stuck": self.rise_stuck}
+
     def _c_fake_presence(self, req, now):
         self.presence = str(req.get("state", "idle"))
         return {"ok": True}
@@ -498,6 +791,40 @@ class FakeDuckd:
     def _c_fake_imu(self, req, now):
         self.gyro.dead = bool(req.get("dead"))
         return {"ok": True}
+
+    def _c_fake_mission(self, req, now):
+        """模擬導航任務（mock）：start 開始用 source mission 開車；stop 結束；沒帶 action 只回狀態。"""
+        action = req.get("action")
+        if action == "start":
+            vx, yaw, seconds = float(req.get("vx", 0.04)), float(req.get("yaw", 0.15)), float(req.get("seconds", 30.0))
+            repeat, delay = req.get("repeat_s"), float(req.get("delay_s", 0.0))
+            if not (0 < seconds <= 600 and abs(vx) <= 0.1 and abs(yaw) <= 0.5 and 0 <= delay <= 600):
+                return {"ok": False, "reason": "invalid", "error": "seconds 0～600、|vx| ≤ 0.1、|yaw| ≤ 0.5、delay_s 0～600"}
+            self.mission = {"vx": vx, "yaw": yaw, "seconds": seconds, "end_at": now + seconds, "next_t": now,
+                            "restart_at": now + delay if delay > 0 else None,
+                            "repeat_s": None if repeat is None else float(repeat)}
+            if delay > 0:  # 等一下才開始（例如控制台剛啟動、零偏還沒好）
+                return {"ok": True, "mock": True, "mission": self._mission_view(now)}
+            r = self._mission_send({"cmd": "drive-start", "source": "mission"})
+            if not r.get("ok"):
+                self.mission = None
+                return {"ok": False, "error": f"模擬導航開不了車：{r.get('error')}", "mock": True}
+        elif action == "stop":
+            if self.mission is not None:
+                self.mission["repeat_s"] = None
+                self._mission_end("stopped", now, send_stop=True)
+        elif action is not None:
+            return {"ok": False, "reason": "invalid", "error": "action 要是 start／stop"}
+        return {"ok": True, "mock": True, "mission": self._mission_view(now)}
+
+    def _mission_view(self, now: float) -> dict | None:
+        m = self.mission
+        running = m is not None and m["restart_at"] is None
+        if m is None and self.mission_last is None:
+            return None
+        return {"running": running, "remaining_s": round(m["end_at"] - now, 1) if running else None,
+                "restart_in_s": round(m["restart_at"] - now, 1) if m is not None and not running else None,
+                "last": self.mission_last, "note": "mock：假 duckd 的模擬導航，沒有地圖與路徑規劃"}
 
     # ------------------------------------------------------------ socket
     def request(self, path, req: dict, timeout: float) -> dict | None:

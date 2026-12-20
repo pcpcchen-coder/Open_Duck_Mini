@@ -273,12 +273,20 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
     return e && e.state === "inactive" && /實體眼睛螢幕沒有在用/.test(e.label);
   }, 8000), (await api("/api/state")).settings.find((s) => s.key === "eyes.panel.hard_refresh_s"));
   ok("超過 600 秒被拒絕", (await page.evaluate(async () => (await fetch("/api/save", { method: "POST", headers: { "Content-Type": "application/json", "X-Duck-Settings": "1" }, body: JSON.stringify({ changes: { "eyes.panel.hard_refresh_s": 601 } }) })).status)) === 400);
+  // CI 偶發（run 50501152121，讀到 ""）：重新載入後表情預覽圖比較晚到，到了會整頁重畫，
+  // 以前重畫會把使用者打開的「進階」收起來，裡面的卡片就讀不到字。這裡故意讓預覽圖在打開進階之後才到。
+  let releaseExpr; const exprGate = new Promise((z) => (releaseExpr = z));
+  await page.route("**/api/expressions", async (r) => { await exprGate; await r.continue().catch(() => {}); }, { times: 1 });
   await page.reload();  // 上面繞過頁面存過，頁面手上的版本已經舊了
   await page.waitForSelector('[id="card-hearing.min_speech_energy"]');
   await openAdv();
   await scrollTo(card(page, "eyes.panel.hard_refresh_s"));
-  ok("兩項間隔在進階區顯示目前的值", /目前 300/.test(await card(page, "eyes.panel.hard_refresh_s").innerText()) && /目前 120/.test(await card(page, "eyes.panel.refresh_s").innerText()),
-    await card(page, "eyes.panel.hard_refresh_s").innerText());
+  releaseExpr();
+  await page.waitForFunction(() => { const g = document.getElementById("gallery"); return g && !/正在畫預覽圖/.test(g.textContent); });
+  ok("預覽圖晚到、整頁重畫之後，打開的進階區還開著", await page.evaluate(() => !!(document.querySelector("#sec-eyes details") || {}).open));
+  const refreshText = async () => (await card(page, "eyes.panel.hard_refresh_s").innerText()) + "｜" + (await card(page, "eyes.panel.refresh_s").innerText());
+  ok("兩項間隔在進階區顯示目前的值", await until(async () => { const t = await refreshText(); return /目前 300/.test(t.split("｜")[0]) && /目前 120/.test(t.split("｜")[1]); }, 8000),
+    await refreshText());
   await page.screenshot({ path: path.join(outDir, "settings-desktop-eyes-refresh.png") });
   // 「現在就重新初始化眼睛螢幕」：模擬的 duckd 只有虛擬面板 → 兩個按鈕停用並說明原因
   await scrollTo(page.locator("#reinit-card"));
@@ -542,6 +550,10 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   await shot(mcard("look_left"), { path: path.join(outDir, "moves-desktop-bounds-now.png") });
   await mcard("look_left").locator("button", { hasText: "取消" }).click();
   setMode("ok");
+  // CI 偶發（run 50500844014，刪除沒做、變更紀錄也沒有）：停用之後、頁面重新載入回來之前就按刪除，
+  // 以前會送出舊版本號、被當成「別人改過」拒絕。這裡故意把重新載入擋到刪除之後，確定刪除照樣成功。
+  let releaseState; const stateGate = new Promise((z) => (releaseState = z));
+  await mp.route("**/api/state", async (r) => { await stateGate; await r.continue().catch(() => {}); });
   // 停用內建
   await mcard("tilt").locator('input[role="switch"]').uncheck({ force: true });
   ok("停用內建動作：存進 moves.json", await until(() => moves2().find((m) => m.id === "tilt").enabled === false, 5000));
@@ -549,7 +561,8 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   // 刪除自訂
   mp.once("dialog", (d) => d.accept());
   await mcard("wave_hi").locator("button", { hasText: "刪除" }).click();
-  ok("刪除自訂的一筆", await until(() => !moves2().some((m) => m.id === "wave_hi"), 5000));
+  ok("刪除自訂的一筆", await until(() => !moves2().some((m) => m.id === "wave_hi"), 5000), await mp.locator("#toast").textContent());
+  releaseState(); await mp.unroute("**/api/state");
   ok("變更紀錄寫成看得懂的話", await until(async () => /語音動作「打招呼」（wave_hi）刪除/.test(await mp.locator("#sec-system").innerText()), 5000));
   // 手機寬度：編輯中也沒有水平捲動
   const mphone = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: "zh-TW" });

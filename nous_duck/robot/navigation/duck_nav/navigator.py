@@ -20,6 +20,7 @@ import math
 import time
 from dataclasses import dataclass, field
 
+from .front import STALE, NearLayer, SeenLayer
 from .gait import GaitModel
 from .geometry import Pose2D, rect_distance, to_body, to_map, wrap
 from .localization import Localizer, LocalizerConfig
@@ -39,6 +40,23 @@ BASE_TO_CONTACT_M = 0.162
 class NavConfig:
     arrive_tol_m: float = 0.12
     final_yaw_tol: float = 0.20
+    #: 終點轉向（go_to 的目的地有 yaw 時；中途路點不用）停下再檢查（ADR-0028 §2.10）。0＝舊行為：轉到容差內就算到、不停下複查。
+    #: 大於 0：轉到「預估滑轉後落在容差中間」就放掉指令 → 停 `final_yaw_settle_s` → 用陀螺儀的偏航再量；
+    #: 還在容差外就用細轉速（`TURN_CMD_FINE`）補，最多補這麼多次。補完還不到：照樣 mission_done，
+    #: 但 `final_yaw.ok` 是 false、帶最後差幾度（位置到了；duck-link 沒有「角度不準」的失敗原因，不拿別的原因充數）。
+    #: 雙足維持 0；履帶設定檔打開（暫定，待實機驗證）。
+    final_yaw_fixes: int = 0
+    #: 停下再檢查這個流程用的容差（rad）。和 `final_yaw_tol` 分開：回充到充電座前那一點、等門站位走舊流程，
+    #: 照舊用 `final_yaw_tol`（履帶設定檔不改它，維持 0.20），數值與流程都不變。
+    final_yaw_fix_tol: float = 0.05
+    final_yaw_settle_s: float = 1.0
+    #: 放掉轉向指令後還會多轉多久（s × 陀螺儀量到的角速度）；同回充的 `dock_turn_coast_s`。
+    final_yaw_coast_s: float = 0.10
+    #: 每一次補轉的時間上限（s）：轉不動（低於最小可轉速）時不會一直耗著，直接進下一次複查。
+    final_yaw_fix_timeout_s: float = 6.0
+    #: 補轉的最低車身轉速（rad/s）：補轉速度照「誤差 ÷（2 × 學到的滑轉時間）」放慢，誤差小就轉得慢、滑得少，
+    #: 但不低於這個值（太慢履帶可能轉不動；實機的最小可轉速未實測，暫定）。
+    final_yaw_min_rate: float = 0.05
     lookahead_m: float = 0.35
     turn_enter: float = 0.70
     turn_exit: float = 0.22
@@ -63,6 +81,32 @@ class NavConfig:
     stop_zone_x: tuple[float, float] = (0.05, 0.30)
     stop_zone_half_w: float = 0.13
     stop_zone_wait_s: float = 4.0
+    #: 前方鏡頭模式（ADR-0029）。False＝第一階段（沒有鏡頭、有人看著），下面這些都不用，行為完全不變。
+    #: True：停止區看鏡頭的點＋近車圖層；看不清楚不前進；停滿 4 s 才繞，近車圖層併進規劃；每個障礙各繞兩次。
+    front_vision: bool = False
+    #: 停車走廊半寬（m）：感知的走廊 0.16 m（ADR-0029 §0 第 3 點），比 `stop_zone_half_w` 寬
+    front_corridor_half_w: float = 0.16
+    #: 同一個障礙繞幾次（使用者決定「繞兩次都失敗就任務失敗」：第 3 次被擋就失敗）
+    front_max_replans: int = 2
+    #: 離上次被擋的位置超過這麼遠，這個障礙的次數歸零（C 線提，暫定）
+    front_strike_reset_m: float = 1.0
+    #: 想前進卻看不清楚，連續這麼久就失敗（使用者決定「超過 10 秒」；收到一包看得清楚的就歸零）
+    front_blind_fail_s: float = 10.0
+    #: 頭被更高優先序的來源借走（對話等）時另計的上限（整合線定，暫定）
+    front_borrowed_fail_s: float = 60.0
+    #: navigating 以外的階段（離座、靠座、退出充電座）不繞路：前方有東西就停著等，連續這麼久就失敗（暫定）
+    front_phase_block_fail_s: float = 20.0
+    #: 靠座（dock_approach）時，落在地圖上充電座結構（外擴這麼多）裡的點不算障礙：面向充電座走，一定看得到它
+    front_dock_ignore_m: float = 0.10
+    #: 繞路時障礙往後看不到的部分（ADR-0029 §8.7；數值暫定）：停下重新規劃時，近車圖層每個點從鏡頭看過去的後方
+    #: 這麼深、而且沒記到是地面（`seen`）的格子，當成障礙的延伸（只膨脹機身半寬）。鏡頭只看得到障礙的正面，
+    #: 箱子有多深看不到；不延伸的話，繞過去時車身側面可能擦到它的後半段。感知沒給 `seen`（舊版）時不延伸。
+    front_shadow_replan: bool = True
+    front_shadow_depth_m: float = 0.30
+    #: 離車中心這麼近的格子不標（車身自己站的地方，標了會規劃不出去）
+    front_shadow_keep_clear_m: float = 0.30
+    #: 標成不能走的格子記多久（s）；之後看到是地面就提早清掉
+    front_shadow_ttl_s: float = 30.0
     progress_interval_s: float = 5.0
     #: 送出移動指令後多久還沒踏步就算沒起步。
     stall_s: float = 3.0
@@ -96,11 +140,40 @@ class NavConfig:
     #: 失敗原因暫用既有的 `lost`，`data.cause = "imu_unavailable"`；要不要成為獨立原因要改 schema 升版，列為後續。
     gyro_stop_s: float = 0.3
     gyro_fail_s: float = 3.0
+    #: 鏈輪里程和指令速度交叉檢查（ADR-0028 §2.8）：補「履帶卡住、舵機沒出力，導航還以為照指令在走」的缺口。
+    #: 只有 frame 帶 `track_speed`（履帶 duckd 的鏈輪里程）時才會檢查。履帶設定檔由 `stage1_navigator` 打開。
+    #: 失敗原因用既有的 `blocked`，`data.cause = "drive_mismatch"`（不改 duck-link schema）。
+    drive_check: bool = False
+    #: 只在直行時比：|applied vx| ≥ 這個值、|applied yaw| ≤ `drive_check_max_yaw`，而且已經維持 `drive_check_settle_s`（避開加減速）。
+    drive_check_min_vx: float = 0.03
+    drive_check_max_yaw: float = 0.3
+    drive_check_settle_s: float = 0.5
+    #: 視窗內「鏈輪路徑 ÷ 指令路徑」超出範圍就停。2026-12-20 實機三趟（木地板、0.06 m/s、等速）是 0.95～1.04，邊界留寬。
+    drive_check_window_s: float = 2.0
+    drive_check_ratio: tuple[float, float] = (0.6, 1.4)
+    #: 卡住：鏈輪速率 < 指令的這個比例，連續這麼久就停（比視窗快）。
+    drive_stall_frac: float = 0.2
+    drive_stall_s: float = 1.0
+    #: 這個任務讀到過鏈輪里程、之後在直行中連續這麼久讀不到：停（`cause = "odometry_lost"`）。
+    #: 從來沒讀到過（舊版 duckd、雙足、模擬）不檢查。
+    drive_odom_lost_s: float = 1.0
+    #: 距離主來源（ADR-0028 §2.9）：有 `frame.track_speed`（履帶鏈輪里程）就用「鏈輪速率 × `odom_scale`」當前進速度，
+    #: 沒有才用 applied 指令＋步態反應表。方向（正負）照 applied 指令。航向照舊只用陀螺儀。
+    #: 預設關（雙足、模擬沒有鏈輪）；履帶設定檔由 `stage1_navigator` 打開。
+    odom_source: bool = False
+    #: 鏈輪里程的比例 k（實際 ÷ 鏈輪）。預設 1.0＝**未校正**；校正值放本機校正檔（執行器 `--odom-cal`）。
+    odom_scale: float = 1.0
+    odom_scale_calibrated: bool = False
+    #: 這個任務讀到過鏈輪里程、之後暫時讀不到而退回指令速度時，速度雜訊放大的倍數（從沒讀到過＝舊行為，不放大）。
+    odom_fallback_noise: float = 2.0
     #: 純里程模式（ADR-0028 §2.4，家中導航第一階段，沒有標籤）：不停下來掃描找標籤；位置不確定度超過
     #: 「未定位」門檻，或這個任務累積走超過 `dr_max_distance_m`，就停車、任務失敗
     #: （reason `lost`，data.cause `dead_reckoning_limit`）。預設關（雙足與模擬行為不變）。
     dead_reckoning: bool = False
     dr_max_distance_m: float = 8.0
+    #: 路線追蹤（邊走邊修方向）的轉向指令上限。預設 1.0（原本寫死的值，雙足與模擬行為不變）；
+    #: 第一階段慢速首跑（`stage1_navigator(turn_rate=...)`）設成原地轉的轉速，邊走邊轉不會比原地轉快。
+    steer_yaw_max: float = 1.0
     localizer: LocalizerConfig = field(default_factory=LocalizerConfig)
     planner: PlannerConfig = field(default_factory=PlannerConfig)
 
@@ -123,6 +196,8 @@ class Mission:
     replans_here: int = 0
     replan_at: tuple[float, float] | None = None
     door_fail: str | None = None
+    #: 前方鏡頭模式：上次被障礙擋住時的估計位置（每個障礙分開算次數，ADR-0029 §8.7 第 3 點）
+    block_at: tuple[float, float] | None = None
     stalls: int = 0
     last_progress_t: float = -1e9
     request_id: str | None = None
@@ -153,7 +228,11 @@ class Navigator:
         self.last_mission: Mission | None = None
         self.closed_doors: set[str] = set()
         self.on_dock: bool | None = None
+        #: 目前時間（秒）＝最後一個 `SensorFrame.t`。時間基準由呼叫端決定（模擬從 0、Pi 上是 time.monotonic()，開機秒數）。
+        #: 任務的時間起點（`started_t`、階段起點）一律在任務開始後的下一個 frame 補上（`_mission_t_pending`）：
+        #: 開始任務時的 self.t 可能是初值 0，或很久以前最後一個 frame 的時間（常駐的呼叫端閒置很久）。
         self.t = 0.0
+        self._mission_t_pending = False
         self._n_mission = 0
         self._n_event = 0
         self._last_cmd = (0.0, 0.0, 0.0)
@@ -163,7 +242,20 @@ class Navigator:
         self._moving_since: float | None = None
         self._gyro_missing_since: float | None = None
         self._dr_distance = 0.0
+        self._reset_drive_check(seen=False)
+        self._start_pose: Pose2D | None = None
+        self._wz = 0.0
+        #: 終點轉向的結果（停下複查打開時才有）：mission_done 帶出去，誠實回報最後差幾度。
+        self._final_yaw: dict | None = None
+        self._final = {"fixes": 0, "sign": 0.0}
+        self._odom_sign = 1.0
+        self._src_time = {"odometry": 0.0, "applied": 0.0}  # 這個任務移動中用了哪個距離來源（秒）
         self._stopzone_since: float | None = None
+        #: 前方鏡頭模式（ADR-0029）：近車圖層、停止區累積秒數（看不清楚時暫停）、看不清楚與頭被借走的連續秒數
+        self._near = NearLayer()
+        self._seen = SeenLayer()
+        self._seen_given = False  # 最近一包看得清楚的資料有沒有帶 `seen`
+        self._front_reset()
         self._phase_t0 = 0.0
         self._events: list[dict] = []
         self._soft_skip_sigma = 0.0
@@ -182,6 +274,19 @@ class Navigator:
             return self.return_home(request_id)
         goal = Pose2D(p.x, p.y, p.yaw if p.yaw is not None else 0.0)
         return self._start("go_to", place, goal, p.yaw, request_id)
+
+    #: 任意點目的地的地點代號（ADR-0030 §4.2）：只出現在本機事件裡，不是 duck-link 的地點名稱
+    MAP_POINT = "map_point"
+
+    def go_to_point(self, x: float, y: float, yaw: float | None = None, request_id: str | None = None) -> dict:
+        """走到地圖上的任意一點（控制台點地圖出發，ADR-0030）。`yaw` 是到了以後要面向的方向，None＝不另外轉。
+        只給本機呼叫（`duck_nav.tapgo run`），duck-link 的 `go_to` 照舊只收地點名稱。檢查由呼叫的人先做。"""
+        if self.mission is not None:
+            return {"status": "rejected", "reason": "busy_mission", "mission_id": self.mission.mission_id}
+        if not all(math.isfinite(v) for v in (x, y) + (() if yaw is None else (yaw,))):
+            return {"status": "rejected", "reason": "bad_goal"}
+        goal = Pose2D(float(x), float(y), wrap(yaw) if yaw is not None else 0.0)
+        return self._start("go_to", self.MAP_POINT, goal, None if yaw is None else wrap(yaw), request_id)
 
     def return_home(self, request_id: str | None = None) -> dict:
         if self.mission is not None:
@@ -273,8 +378,19 @@ class Navigator:
         self._scan = None
         self._moving_since = None
         self._stopzone_since = None
+        self._near.clear()
+        self._seen.clear()
+        self._front_reset()
         self._dr_distance = 0.0
+        self._reset_drive_check(seen=False)
+        self._src_time = {"odometry": 0.0, "applied": 0.0}
+        self._final, self._final_yaw = {"fixes": 0, "sign": 0.0}, None
+        self._start_pose = self.loc.pose  # 任務開始時的估計姿態：完成時回報「相對起點」的位移（不給地圖座標）
         self._set_phase("undocking" if self.on_dock else "planning")
+        # self.t 不一定是「現在」：還沒收到過 frame 時是初值 0（2026-12-20 Pi 首跑：runner 在第一拍之前 go_to，
+        # started_t = 0，第一拍 t ≈ 開機秒數 > 600 s，立刻 timeout）；常駐的呼叫端閒置很久時是很久以前的 frame 時間。
+        # 所以 started_t 與階段起點一律在下一個 frame 改成 frame.t。
+        self._mission_t_pending = True
         return {"status": "accepted", "mission_id": m.mission_id}
 
     def _set_phase(self, phase: str) -> None:
@@ -307,6 +423,14 @@ class Navigator:
             msg["data"] = d
         self._events.append(msg)
 
+    def note(self, detail: str, data: dict | None = None) -> None:
+        """執行器記一筆進度事件（例如頭不能用），任務沒在跑就不記。事件下一次 `step` 一起送出。"""
+        m = self.mission
+        if m is None:
+            return
+        self._emit("mission_progress", None, {"kind": m.kind, "phase": m.phase, "detail": detail,
+                                              "progress": round(m.progress, 3), **(data or {})})
+
     def _fail(self, reason: str, detail: dict | None = None) -> None:
         assert reason in FAIL_REASONS, reason
         m = self.mission
@@ -314,9 +438,80 @@ class Navigator:
             return
         m.status, m.reason = "failed", reason
         w = self.where()
-        self._emit("mission_failed", reason, {"kind": m.kind, "place": m.place, "phase": m.phase, "near": w["place"], **(detail or {})})
+        self._emit("mission_failed", reason, {"kind": m.kind, "place": m.place, "phase": m.phase, "near": w["place"], **self._travel(),
+                                              **(detail or {})})
         self.last_mission, self.mission = m, None
         self._scan = None
+
+    def _reset_drive_check(self, seen: bool | None = None) -> None:
+        self._dc_since: float | None = None  # 直行條件從何時開始成立
+        self._dc_win: list[tuple[float, float, float]] = []  # (t, 鏈輪路徑, 指令路徑)
+        self._dc_stall_since: float | None = None
+        self._dc_lost_since: float | None = None
+        if seen is not None:
+            self._dc_seen = seen  # 這個任務讀到過鏈輪里程
+
+    def _drive_check(self, frame: SensorFrame) -> dict | None:
+        """鏈輪里程 vs 指令速度（ADR-0028 §2.8）。有問題回失敗的 data，否則 None。"""
+        cfg = self.cfg
+        ts = frame.track_speed
+        if ts is not None:
+            self._dc_seen = True
+        cmd = frame.applied_cmd
+        # 不看 `stepping`（duckd 的 `measured.moving`）：履帶真的卡住時它就是 False，正是要抓的情況。
+        # 扭力關著（off）時 FrameBuilder 已把 applied 設成 0，本來就進不來。
+        straight = cmd is not None and abs(cmd[0]) >= cfg.drive_check_min_vx and abs(cmd[2]) <= cfg.drive_check_max_yaw
+        if not straight or not self._dc_seen:
+            self._reset_drive_check()
+            return None
+        if self._dc_since is None:
+            self._dc_since = self.t
+        if self.t - self._dc_since < cfg.drive_check_settle_s:
+            return None
+        vx = abs(cmd[0])
+        if ts is None:
+            self._dc_win.clear()
+            self._dc_stall_since = None
+            if self._dc_lost_since is None:
+                self._dc_lost_since = self.t
+            if self.t - self._dc_lost_since >= cfg.drive_odom_lost_s:
+                return {"cause": "odometry_lost", "odometry_missing_s": round(self.t - self._dc_lost_since, 2)}
+            return None
+        self._dc_lost_since = None
+        if ts < cfg.drive_stall_frac * vx:
+            if self._dc_stall_since is None:
+                self._dc_stall_since = self.t
+            if self.t - self._dc_stall_since >= cfg.drive_stall_s:
+                return {"cause": "drive_mismatch", "mode": "stalled", "track_mps": round(ts, 3), "cmd_vx": round(vx, 3),
+                        "stalled_s": round(self.t - self._dc_stall_since, 2)}
+        else:
+            self._dc_stall_since = None
+        dt = max(frame.dt, 0.0)
+        self._dc_win.append((self.t, ts * dt, vx * dt))
+        while self._dc_win and self.t - self._dc_win[0][0] > cfg.drive_check_window_s:
+            self._dc_win.pop(0)
+        span = self._dc_win[-1][0] - self._dc_win[0][0]
+        if span >= cfg.drive_check_window_s - 0.1:
+            want = sum(w[2] for w in self._dc_win)
+            ratio = sum(w[1] for w in self._dc_win) / want if want > 0 else 1.0
+            lo, hi = cfg.drive_check_ratio
+            if not lo <= ratio <= hi:
+                return {"cause": "drive_mismatch", "mode": "ratio", "ratio": round(ratio, 3), "window_s": round(span, 2)}
+        return None
+
+    def _travel(self) -> dict:
+        """這趟的估計位移，以任務開始時的姿態為原點（前方 +x、左方 +y）：給實機量誤差用（實測停點直接和它比）。
+        只有相對量，沒有地圖座標（真實地圖的座標不外流，ADR-0028 §2.7）。"""
+        a, b = self._start_pose, self.loc.pose
+        if a is None or b is None:
+            return {}
+        fx, ly = to_body(a, b.x, b.y)
+        tr = {"path_m": round(self._dr_distance, 3), "forward_m": round(fx, 3), "left_m": round(ly, 3),
+              "turn_deg": round(math.degrees(wrap(b.yaw - a.yaw)), 1)}
+        if self.cfg.odom_source:  # 距離來源：鏈輪里程（× k，是否校正）與退回指令速度各用了幾秒
+            tr["distance_source"] = {"odometry_s": round(self._src_time["odometry"], 1), "applied_s": round(self._src_time["applied"], 1),
+                                     "odom_k": self.cfg.odom_scale, "odom_k_calibrated": self.cfg.odom_scale_calibrated}
+        return {"travel": tr}
 
     def _done(self, data: dict | None = None) -> None:
         m = self.mission
@@ -327,6 +522,11 @@ class Navigator:
     # ================================================================ 主迴圈
     def step(self, frame: SensorFrame) -> NavOutput:
         self.t = frame.t
+        if self._mission_t_pending:
+            self._mission_t_pending = False
+            if self.mission is not None:
+                self.mission.started_t = self.t
+                self._phase_t0 = self.t
         cfg = self.cfg
         # ---- 1. 定位：預測＋更新 ----
         cmd = frame.applied_cmd if frame.applied_cmd is not None else self._last_cmd
@@ -341,7 +541,10 @@ class Navigator:
             # 被抱起來：位置不可信。丟掉定位與用舊位置記下的障礙，之後重新找標籤。
             self.loc.reset()
             self.cm.dynamic.clear()
+            self.cm.unknown.clear()
             self.cm._rebuild()
+            self._near.clear()
+            self._seen.clear()
             self.closed_doors.clear()
             self.on_dock = False
             self._v_est = [0.0, 0.0, 0.0]
@@ -354,9 +557,23 @@ class Navigator:
         elif self._gyro_missing_since is None:
             self._gyro_missing_since = self.t
         wz = frame.gyro_z if gyro else self._v_est[2]
-        self.loc.predict(frame.dt, self._v_est[0], self._v_est[1], wz, gyro)
+        self._wz = wz
+        vx, vy, noise = self._v_est[0], self._v_est[1], 1.0
+        if cfg.odom_source:
+            if abs(cmd[0]) > 1e-3:
+                self._odom_sign = 1.0 if cmd[0] > 0 else -1.0
+            if frame.track_speed is not None:
+                self._dc_seen = True
+                vx, vy = self._odom_sign * cfg.odom_scale * frame.track_speed, 0.0
+                self._src_time["odometry"] += max(frame.dt, 0.0) if abs(vx) > 1e-3 else 0.0
+            elif self._dc_seen:
+                noise = cfg.odom_fallback_noise  # 讀到過、暫時讀不到：退回指令速度並放大不確定度
+                self._src_time["applied"] += max(frame.dt, 0.0) if abs(vx) > 1e-3 else 0.0
+            else:
+                self._src_time["applied"] += max(frame.dt, 0.0) if abs(vx) > 1e-3 else 0.0
+        self.loc.predict(frame.dt, vx, vy, wz, gyro, vel_sigma_scale=noise)
         if self.mission is not None:
-            self._dr_distance += math.hypot(self._v_est[0], self._v_est[1]) * max(frame.dt, 0.0)
+            self._dr_distance += math.hypot(vx, vy) * max(frame.dt, 0.0)
         self.loc.update(frame.tags)
         if frame.charging is True and self.map.dock is not None:
             self.set_docked()
@@ -377,6 +594,11 @@ class Navigator:
         if self.t - m.started_t > cfg.mission_timeout_s:
             self._fail("timeout")
             return self._finish(out)
+        if cfg.drive_check:
+            bad = self._drive_check(frame)
+            if bad is not None:
+                self._fail("blocked", bad)
+                return self._finish(out)
         if cfg.require_gyro and self._gyro_missing_since is not None:
             missing = self.t - self._gyro_missing_since
             if missing >= cfg.gyro_fail_s:
@@ -398,6 +620,11 @@ class Navigator:
         cmd_out, head = self._phase_step(frame)
         if self.mission is None:  # 這一步結束了任務
             return self._finish(out)
+        if cfg.front_vision and self.mission.phase != "navigating":
+            # 鏡頭模式的共用閘：navigating 以外會往前走的階段（離座、靠座、退出充電座）也要過同一個判斷
+            cmd_out = self._front_gate(frame, cmd_out)
+            if self.mission is None:
+                return self._finish(out)
         # 沒起步的偵測（有足底訊號才做）。
         moving_cmd = abs(cmd_out[0]) > 1e-6 or abs(cmd_out[2]) > 1e-6
         if moving_cmd and frame.stepping is not None:
@@ -447,7 +674,7 @@ class Navigator:
                                     "distance_m": round(self._dr_distance, 2), "limit": "distance" if too_far else "uncertainty"})
                 return stop, head0
         # 掃描（未定位或不確定度偏高）可以打斷大部分階段。
-        elif ph in ("planning", "navigating", "final_turn", "dock_approach", "localizing"):
+        elif ph in ("planning", "navigating", "final_turn", "final_settle", "dock_approach", "localizing"):
             need = not self.loc.localized
             soft = (
                 ph == "navigating"
@@ -474,6 +701,8 @@ class Navigator:
             return self._navigate_step(frame), head0
         if ph == "final_turn":
             return self._final_turn_step(), head0
+        if ph == "final_settle":
+            return self._final_settle_step(), head0
         if ph == "dock_approach":
             return self._dock_approach_step(frame), head0
         if ph == "dock_settle":
@@ -598,8 +827,8 @@ class Navigator:
                 return stop
             # 柵格上找不到路：可能是暫時的障礙。等一下再試，次數有上限。
             m.strikes += 1
-            if m.strikes > self.cfg.max_replans:
-                self._fail("blocked", {"replans": m.replans})
+            if m.strikes > self._strike_limit():
+                self._fail("blocked", {"replans": m.replans, **self._front_cause()})
                 return stop
             self._replan_wait_until = self.t + 2.0
             return stop
@@ -768,7 +997,8 @@ class Navigator:
             return (0.0, 0.0, math.copysign(mag, e))
         if not allow_forward:
             return (0.0, 0.0, 0.0)
-        return (g.FWD_CMD, 0.0, max(-1.0, min(1.0, cfg.k_heading * e)))
+        lim = cfg.steer_yaw_max
+        return (g.FWD_CMD, 0.0, max(-lim, min(lim, cfg.k_heading * e)))
 
     def _replan(self, why: str) -> None:
         """路被新看到的障礙擋住：重新規劃。
@@ -785,13 +1015,19 @@ class Navigator:
             m.replans_here = 1
             m.replan_at = (pose.x, pose.y)
         if why == "stop_zone":
+            if cfg.front_vision:
+                # 每個障礙分開算：離上次被擋的地方夠遠，就是新的障礙，次數歸零（ADR-0029 §8.7 第 3 點）
+                if m.block_at is not None and math.hypot(pose.x - m.block_at[0], pose.y - m.block_at[1]) > cfg.front_strike_reset_m:
+                    m.strikes = 0
+                m.block_at = (pose.x, pose.y)
+                self._near_to_costmap()
             m.strikes += 1
-        if m.replans_here > cfg.max_replans_same_spot or m.strikes > cfg.max_replans:
+        if m.replans_here > cfg.max_replans_same_spot or m.strikes > self._strike_limit():
             door = self._door_blocked_on_route()
             if door is not None:
                 self._door_closed(door)
             else:
-                self._fail("blocked", {"replans": m.replans, "detail": why})
+                self._fail("blocked", {"replans": m.replans, "detail": why, **self._front_cause()})
             return
         self._replan_wait_until = self.t + 0.6
         self._set_phase("planning")
@@ -803,20 +1039,28 @@ class Navigator:
         if self.loc.reinit_count != self._reinit_seen:
             # 剛重新定位（被搬動過）：之前用錯的位置記下的障礙與關門判斷都不可信。
             self._reinit_seen = self.loc.reinit_count
+            self._near.clear()
+            self._seen.clear()
             self.cm.dynamic.clear()
+            self.cm.unknown.clear()
             self.cm._rebuild()
             self.closed_doors.clear()
             m.strikes, m.replan_at, m.door_fail = 0, None, m.door_fail
             self._set_phase("planning")
             return stop
-        new_obs, in_zone = self._ingest_obstacles(frame)
-        if new_obs:
-            self._path_dirty = True
-        if self._path_dirty and self.t >= self._replan_wait_until:
-            self._path_dirty = False
-            if self._path_blocked():
-                self._replan("path_blocked")
-                return stop
+        front = cfg.front_vision
+        if front:
+            # 鏡頭模式：點不進動態圖層、不觸發 `_path_blocked` 的立即重新規劃，只在停滿 4 s 後用（整合線定 A）
+            can_see, in_zone = self._front_ingest(frame)
+        else:
+            new_obs, in_zone = self._ingest_obstacles(frame)
+            if new_obs:
+                self._path_dirty = True
+            if self._path_dirty and self.t >= self._replan_wait_until:
+                self._path_dirty = False
+                if self._path_blocked():
+                    self._replan("path_blocked")
+                    return stop
         target, remaining = self._carrot(pose)
         total = max(m.total_m, 1e-6)
         frac = 1.0 - remaining / total
@@ -824,7 +1068,10 @@ class Navigator:
         d_goal = math.hypot(m.goal.x - pose.x, m.goal.y - pose.y)
         if m.seg >= len(m.plan.points) - 2 and d_goal < cfg.arrive_tol_m:
             self._set_phase("final_turn")
+            self._final = {"fixes": 0, "sign": 0.0}
             return stop
+        if front:
+            return self._front_drive(frame, pose, target, can_see, in_zone)
         cmd = self._steer(pose, target, allow_forward=not in_zone)
         # 緊急停止區有東西：不前進（可以原地轉）；等太久就重新規劃。
         if in_zone and cmd[0] == 0.0 and cmd[2] == 0.0:
@@ -838,6 +1085,163 @@ class Navigator:
             self._stopzone_since = None
         return cmd
 
+    # ---------------------------------------------------------------- 前方鏡頭（ADR-0029）
+    def _front_reset(self) -> None:
+        self._gate_block_s = 0.0
+        self._unprotected_noted: set[str] = set()
+        self._sz_acc = 0.0
+        self._blind_s = 0.0
+        self._borrow_s = 0.0
+
+    def _strike_limit(self) -> int:
+        m = self.mission
+        if self.cfg.front_vision and m is not None and m.block_at is not None:
+            return self.cfg.front_max_replans
+        return self.cfg.max_replans
+
+    def _front_cause(self) -> dict:
+        m = self.mission
+        return {"cause": "front_obstacle"} if self.cfg.front_vision and m is not None and m.block_at is not None else {}
+
+    def _front_ingest(self, frame: SensorFrame, ignore_dock: bool = False) -> tuple[bool, bool]:
+        """回傳（看得清楚嗎, 停止區有沒有東西）。停止區看當拍的點＋近車圖層（盲區裡的記憶），不靠定位可不可信。
+        `ignore_dock`：落在地圖上充電座結構裡的點不算（靠座時）。"""
+        cfg, pose, f = self.cfg, self.loc.pose, frame.front
+        self._near.prune(self.t, pose)
+        self._seen.prune(self.t, pose)
+        if f is None or not getattr(f, "valid", False):
+            return False, False
+        self._blind_s = 0.0
+        self._borrow_s = 0.0
+        self._near.observe(f, pose, self.t)
+        self._seen_given = getattr(f, "seen", None) is not None
+        new_free = self._seen.observe(f, pose, self.t, self.cm.grid)
+        if new_free and self.cm.unknown:
+            self.cm.clear_unknown(new_free)  # 後來看到是地面：不再擋
+        x0, x1 = cfg.stop_zone_x
+        hw = cfg.front_corridor_half_w
+        pts = list(f.points) + self._near.body_points(pose)
+        zone = [(bx, by) for bx, by in pts if x0 <= bx <= x1 and abs(by) <= hw]
+        if ignore_dock and zone:
+            zone = [b for b in zone if not self._on_dock_structure(*to_map(pose, *b))]
+        return True, bool(zone)
+
+    def _on_dock_structure(self, x: float, y: float) -> bool:
+        g = self.cfg.front_dock_ignore_m
+        for st in self.map.structures:
+            if st.kind == "dock":
+                x0, y0, x1, y1 = st.rect
+                if x0 - g <= x <= x1 + g and y0 - g <= y <= y1 + g:
+                    return True
+        return False
+
+    def _front_gate(self, frame: SensorFrame, cmd):
+        """navigating 以外的階段（ADR-0029 §8.6，整合線 2026-12-21）：往前走就要看得清楚、停止區沒東西。
+        不繞路：被擋就停著等（階段原本的逾時照舊），連續 `front_phase_block_fail_s` 就失敗。往後退與原地轉不看鏡頭。"""
+        cfg, m = self.cfg, self.mission
+        stop = (0.0, 0.0, 0.0)
+        can_see, in_zone = self._front_ingest(frame, ignore_dock=m.phase == "dock_approach")
+        if cmd[0] < 0.0 and m.phase not in self._unprotected_noted:
+            # 倒退（倒退進座、退出時背對外面）：鏡頭朝前，看不到後面——照第一階段要有人看著。記一筆讓頁面與紀錄看得到
+            self._unprotected_noted.add(m.phase)
+            self._emit("mission_progress", None, {"kind": m.kind, "phase": m.phase, "detail": "front_camera_not_covering",
+                                                  "progress": round(m.progress, 3)})
+        if cmd[0] <= 0.0:
+            self._gate_block_s = 0.0
+            return cmd
+        if not can_see:
+            self._front_blind(frame)
+            return stop
+        if in_zone:
+            self._gate_block_s += max(frame.dt, 0.0)
+            if self._gate_block_s > cfg.front_phase_block_fail_s:
+                self._fail("blocked", {"cause": "front_obstacle", "detail": m.phase, "duration_s": round(self._gate_block_s, 1)})
+            return stop
+        self._gate_block_s = 0.0
+        return cmd
+
+    def _front_drive(self, frame: SensorFrame, pose: Pose2D, target, can_see: bool, in_zone: bool):
+        cfg = self.cfg
+        stop = (0.0, 0.0, 0.0)
+        cmd = self._steer(pose, target, allow_forward=True)
+        if cmd[0] <= 0.0:  # 原地轉（看不清楚時也可以，使用者決定）或不動
+            self._sz_acc = 0.0
+            return cmd
+        if not can_see:  # 想前進卻看不清楚：不前進；停止區的 4 s 計時暫停、不繞（整合線定）
+            self._front_blind(frame)
+            return stop
+        if in_zone:
+            self._sz_acc += max(frame.dt, 0.0)
+            if self._sz_acc > cfg.stop_zone_wait_s:
+                self._sz_acc = 0.0
+                self._replan("stop_zone")
+            return stop
+        self._sz_acc = 0.0
+        return cmd
+
+    def _front_blind(self, frame: SensorFrame) -> None:
+        """想前進卻看不清楚：連續計時（收到一包看得清楚的就歸零），到了就任務失敗（`lost`＋`vision_unavailable`，不升 schema，整合線定 F）。"""
+        cfg, f = self.cfg, frame.front
+        reason = STALE if f is None else getattr(f, "reason", STALE)
+        head = None if f is None else getattr(f, "head", None)
+        blocked = head.get("blocked") if isinstance(head, dict) else None
+        detail = {"cause": "vision_unavailable", "sensor_reason": reason}
+        if blocked:  # 頭停放、放鬆、休息：等不到，直接失敗（導航不叫醒頭的舵機，整合線定）
+            self._fail("lost", {**detail, "blocked": blocked, "duration_s": 0.0})
+            return
+        dt = max(frame.dt, 0.0)
+        owner = head.get("owner") if isinstance(head, dict) else None
+        if reason == "head_pose" and owner not in (None, "nav_look"):
+            # 頭被更高優先序的來源借走（對話、表情、手勢）：不算進 10 s，另計上限
+            self._borrow_s += dt
+            if self._borrow_s > cfg.front_borrowed_fail_s:
+                self._fail("lost", {**detail, "head_owner": owner, "duration_s": round(self._borrow_s, 1)})
+            return
+        self._blind_s += dt
+        if self._blind_s > cfg.front_blind_fail_s:
+            self._fail("lost", {**detail, "duration_s": round(self._blind_s, 1)})
+
+    def _near_to_costmap(self) -> None:
+        """停滿 4 s 要重新規劃：近車圖層併進規劃柵格（照樣膨脹），地圖的牆與禁區照舊是硬限制（§8.7 第 2 點 4）。"""
+        cm, g = self.cm, self.cm.grid
+        cm.dynamic.clear()
+        cm.unknown.clear()
+        until = self.t + self._near.ttl_s
+        for p in self._near.pts.values():
+            r, c = g.cell(p.x, p.y)
+            if g.inside(r, c) and not g.occ[r, c] and not cm.near_static[r, c]:
+                cm.dynamic[(r, c)] = until
+        if self.cfg.front_shadow_replan and self._seen_given:
+            for k in self._hidden_behind():
+                cm.unknown[k] = self.t + self.cfg.front_shadow_ttl_s
+        cm._rebuild()
+
+    def _hidden_behind(self) -> set[tuple[int, int]]:
+        """近車圖層每個點，從鏡頭（機身原點，現在的位姿）看過去後方 `front_shadow_depth_m` 內、沒記到是地面的格子。
+
+        只用在鏡頭模式停滿 4 s 後的重新規劃。用 `seen` 判斷「看過是地面」：從別的角度看過、確定是地面的格子不標。
+        不把整個視野裡沒看過的地方都擋掉：`seen` 的格式是「從中線往兩側連續」，中線被擋住的那一列整列不給，
+        照那樣擋的話，門前放一個箱子就整個門口都過不去（合成地圖模擬，2026-12-21）。"""
+        cfg, pose, g = self.cfg, self.loc.pose, self.cm.grid
+        out: set[tuple[int, int]] = set()
+        step = g.resolution / 2
+        n = max(1, int(math.ceil(cfg.front_shadow_depth_m / step)))
+        for p in self._near.pts.values():
+            dx, dy = p.x - pose.x, p.y - pose.y
+            d = math.hypot(dx, dy)
+            if d < 1e-6:
+                continue
+            ux, uy = dx / d, dy / d
+            for i in range(1, n + 1):
+                for w in (-step / 2, 0.0, step / 2):  # 旁邊各補半格，斜線上不留縫
+                    qx, qy = p.x + ux * step * i - uy * w, p.y + uy * step * i + ux * w
+                    rc = g.cell(qx, qy)
+                    if (not g.inside(*rc) or g.occ[rc] or self.cm.static[rc] or rc in self._seen
+                            or math.hypot(qx - pose.x, qy - pose.y) < cfg.front_shadow_keep_clear_m):
+                        continue
+                    out.add(rc)
+        return out
+
     def _final_turn_step(self):
         m = self.mission
         pose = self.loc.pose
@@ -846,18 +1250,65 @@ class Navigator:
             self._arrived()
             return stop
         e = wrap(m.goal_yaw - pose.yaw)
-        if abs(e) < self.cfg.final_yaw_tol or self.t - self._phase_t0 > 25.0:
-            self._arrived()
+        cfg = self.cfg
+        # 停下再檢查只用在 go_to 的終點（ADR-0028 §2.10）；回充（到充電座前那一點）與等門的站位照舊行為
+        if cfg.final_yaw_fixes <= 0 or m.kind != "go_to" or m.door_fail is not None:  # 舊行為（雙足、回充、等門）
+            if abs(e) < cfg.final_yaw_tol or self.t - self._phase_t0 > 25.0:
+                self._arrived()
+                return stop
+            mag = self.gait.TURN_CMD if abs(e) > 0.6 else self.gait.TURN_CMD_FINE
+            return (0.0, 0.0, math.copysign(mag, e))
+        f = self._final
+        if f["sign"] == 0.0:  # 這一次轉向開始：記方向（轉過頭＝誤差變號，立刻放掉）
+            f["sign"] = math.copysign(1.0, e) if abs(e) > 1e-9 else 1.0
+        coast = abs(self._wz) * f.get("coast_s", cfg.final_yaw_coast_s)
+        limit = 25.0 if f["fixes"] == 0 else cfg.final_yaw_fix_timeout_s
+        if abs(e) <= coast + 0.25 * cfg.final_yaw_fix_tol or e * f["sign"] < 0 or self.t - self._phase_t0 > limit:
+            f["rel"] = (e, abs(self._wz))  # 放掉時的誤差與角速度：停下後量實際滑了多少，學下一次的滑轉時間
+            self._set_phase("final_settle")
             return stop
-        mag = self.gait.TURN_CMD if abs(e) > 0.6 else self.gait.TURN_CMD_FINE
+        if f["fixes"] > 0:  # 補轉：誤差小就轉慢，滑轉跟著變小（滑轉 ≈ 轉速 × 滑轉時間）
+            cs = max(f.get("coast_s", cfg.final_yaw_coast_s), 1e-3)
+            mag = min(self.gait.TURN_CMD_FINE, max(cfg.final_yaw_min_rate, abs(e) / (2.0 * cs)))
+        else:
+            mag = self.gait.TURN_CMD_FINE if abs(e) <= 0.6 else self.gait.TURN_CMD
         return (0.0, 0.0, math.copysign(mag, e))
+
+    def _final_settle_step(self):
+        """終點轉向後停下、等滑轉結束，再用陀螺儀的偏航量一次：夠準就到，不夠就細轉補（有次數上限）。"""
+        cfg, m, f = self.cfg, self.mission, self._final
+        if self.t - self._phase_t0 < cfg.final_yaw_settle_s:
+            return (0.0, 0.0, 0.0)
+        e = wrap(m.goal_yaw - self.loc.pose.yaw)
+        rel = f.pop("rel", None)
+        if rel is not None and rel[1] > 0.02:  # 這次實際滑了多少（往原方向為正）→ 下一次提早放掉
+            f["coast_s"] = min(3.0, max(0.0, (rel[0] - e) * f["sign"] / rel[1]))
+        # 最小可轉角：用最低補轉速轉一次，至少會多滑 coast_s × final_yaw_min_rate。比「誤差＋容差」還大，補了只會轉過頭來回擺，不補。
+        min_turn = f.get("coast_s", cfg.final_yaw_coast_s) * min(cfg.final_yaw_min_rate, self.gait.TURN_CMD_FINE)
+        stop_why = None
+        if abs(e) < cfg.final_yaw_fix_tol:
+            stop_why = "within_tol"
+        elif f["fixes"] >= cfg.final_yaw_fixes:
+            stop_why = "max_fixes"
+        elif min_turn > abs(e) + cfg.final_yaw_fix_tol:
+            stop_why = "min_turn"
+        if stop_why is not None:
+            self._final_yaw = {"ok": stop_why == "within_tol", "err_deg": round(math.degrees(e), 1),
+                               "tol_deg": round(math.degrees(cfg.final_yaw_fix_tol), 1), "fixes": f["fixes"], "stop": stop_why}
+            self._arrived()
+            return (0.0, 0.0, 0.0)
+        f["fixes"] += 1
+        f["sign"] = 0.0
+        self._set_phase("final_turn")
+        return (0.0, 0.0, 0.0)
 
     def _arrived(self) -> None:
         m = self.mission
         if m.door_fail is not None:
             self._fail("door_closed", {"door": m.door_fail})
         elif m.kind == "go_to":
-            self._done({"uncertainty_m": round(self.loc.pos_sigma, 3)})
+            extra = {"final_yaw": self._final_yaw} if self._final_yaw is not None else {}
+            self._done({"uncertainty_m": round(self.loc.pos_sigma, 3), **self._travel(), **extra})
         else:
             self._set_phase("dock_approach")
 
