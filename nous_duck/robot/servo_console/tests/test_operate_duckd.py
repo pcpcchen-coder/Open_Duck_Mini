@@ -413,3 +413,11 @@ def test_awake_idle_moves_head_only_when_idle_and_engaged(rig):
     rig.fake.handle({"cmd": "fake-presence", "state": "listening"})  # 對話中：頭給對話用
     rig.t.tick(force=True)
     assert rig.app.state()["tracks"]["awake"]["idle_pose"] == "level"
+
+
+def test_nav_look_wins_over_awake_idle(rig):
+    """醒著閒置（ADR-0031）和看路請求（ADR-0029 §2.1）同時：看路優先，頭低著不東張西望（假 duckd，mock）。"""
+    rig.fake.handle({"cmd": "engage"})
+    rig.run(3.0)
+    rig.run(3.0, every=lambda i: rig.fake.handle({"cmd": "head-look", "source": "mission"}))
+    assert rig.fake.head_actual["head_pitch"] == pytest.approx(-38.0, abs=1) and rig.fake.head_actual["head_yaw"] == pytest.approx(0.0, abs=1)

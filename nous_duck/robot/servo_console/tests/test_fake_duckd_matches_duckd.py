@@ -309,15 +309,50 @@ def test_fake_mission_repeats_and_its_stop_does_not_stop_the_operator():
     assert fake.handle({"cmd": "fake-mission", "action": "jump"})["reason"] == "invalid"
 
 
-def test_awake_fields_match_real_duckd():
-    """假 duckd 的 status `awake`（A 線 #301，ADR-0031）欄位和真的 duckd 的 awake_view 一樣。"""
-    pytest.importorskip("jsonschema")  # 真的 duckd 的 protocol 要用；CI 的控制台工作沒裝就略過
+# ------------------------------------------------------------ 看路請求 head-look（A 線 #295；ADR-0029 §2.1）
+def _duckd_harness():
+    """載入真的 duckd 的測試工具（duckd/tests/conftest.py 的 make_harness；MockBody，不開硬體）。"""
     import importlib.util  # noqa: PLC0415
 
     spec = importlib.util.spec_from_file_location("duckd_tests_conftest", ROBOT / "duckd" / "tests" / "conftest.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    h = mod.make_harness()
+    return mod.make_harness()
+
+
+def test_head_look_fields_match_real_duckd():
+    """假 duckd 的看路請求：回覆、status head.look、look.last、rise 的 superseded 欄位和真的 duckd 一樣。"""
+    pytest.importorskip("jsonschema")  # 真的 duckd 的 protocol 要用；CI 的控制台工作沒裝就略過
+    h = _duckd_harness()
+    real_look = h.core.local_head_look(h.t)
+    h.run(0.5)
+    real_rise = h.core.local_rise(h.t, auto=True, hold_s=30.0)
+    real_view = h.core.head_view(h.t)
+    h.core.local_head_look(h.t, release=True)
+    real_last = h.core.head_view(h.t)["look"]["last"]
+
+    clock = Clock()
+    fake = FakeDuckd(clock=clock)
+    fake.handle({"cmd": "engage"})
+    fake_look = fake.handle({"cmd": "head-look", "source": "mission", "ttl_s": 1.0})
+    clock.t += 0.5
+    fake.step(clock.t)
+    fake_rise = fake.handle({"cmd": "rise", "auto": True, "hold_s": 30.0})
+    fake_view = fake.handle({"cmd": "status"})["head"]
+    fake.handle({"cmd": "head-look", "source": "mission", "release": True})
+    fake_last = fake.handle({"cmd": "status"})["head"]["look"]["last"]
+
+    assert set(real_look) <= set(fake_look) and set(real_look["look"]) == set(fake_look["look"])
+    assert real_rise["reason"] == fake_rise["reason"] == "superseded" and real_rise["owner"] == fake_rise["owner"] == "nav_look"
+    assert real_view["owner"] == fake_view["owner"] == "nav_look"
+    assert set(real_view["look"]) == set(fake_view["look"])
+    assert set(real_last) == set(fake_last) and real_last["why"] == fake_last["why"] == "release"
+
+
+def test_awake_fields_match_real_duckd():
+    """假 duckd 的 status `awake`（A 線 #301，ADR-0031）欄位和真的 duckd 的 awake_view 一樣。"""
+    pytest.importorskip("jsonschema")  # 真的 duckd 的 protocol 要用；CI 的控制台工作沒裝就略過
+    h = _duckd_harness()
     real = h.core.awake_view(h.t)
     fake = FakeDuckd(clock=Clock()).handle({"cmd": "status"})["awake"]
     assert set(real) <= set(fake) and set(fake) - set(real) == {"mock"}

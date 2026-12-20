@@ -35,6 +35,13 @@ A 線提案第 1、8 節）回覆，讓頁面不用真的鴨子就能開發與�
   （**簡化**：每 30 s 換一個固定的方向，真的 duckd 是 20～40 s 隨機、平滑）。`docked_charging` 和真的 duckd 一樣是 null（沒有充電量測）。
   `fake-awake {present, enabled, period: awake|rest, reason: schedule|clock_unsynced}` 改；`present: false` 拿掉這個欄位，
   模擬 #301 之前的 duckd。**時段不看時鐘**，預設「醒著」。
+- 看路請求 `head-look {source: "mission", ttl_s ≤ 1, release, rise}`（A 線 #295；ADR-0029 §2.1）：請求有效時頭低到看路姿勢
+  （head_pitch −38°，**角度照 duckd 預設，mock**），`rise` 回 `superseded`（`owner: "nav_look"`），status `head.owner` 是
+  `nav_look`、`head.look` 有 `requested／active／blocked／at_pose／last`。請求結束（`release` 或過期）就抬回對話姿勢並停 60 s；
+  行駛低電壓停車保持期、履帶停車（fault）時不抬，原因寫在 `look.last.rise_veto`。**簡化**：沒有接手視窗、頭部保護、電池等級。
+- 模擬導航程式送看路請求（mock）：`fake-head {sim_nav_look: true}`，或控制台加 `--fake-nav-look`。開著時，只要開車的是導航
+  （`source: "mission"`），假 duckd 自己每個週期續送看路請求，模擬 C 線之後的導航程式。關著（預設）就是導航程式還沒送看路
+  請求時的行為（頭整趟停在對話姿勢）。
 - 電壓與降頻（mock）：`filtered_v`、`throttled` 是固定的模擬值，用 `fake-power {pack_v, throttled, drive_v}` 改。
 - 行駛中低電壓停車（A 線 #288 的規則與欄位）：`fake-power {drive_v}` 調低之後，扭力開著時每 0.25 s 讀一次，
   連續兩筆 < 7.3 V 就停車；`drive-status.last_stop.cause` 是 `low_voltage`，10 s 內 drive-start／drive-cmd／新的 drive-turn
@@ -77,6 +84,10 @@ AWAKE_WINDOW = ["06:00", "23:00"]
 GLANCE_PITCH_MAX_DEG, GLANCE_YAW_MAX_DEG = 5.0, 10.0
 GLANCE_EVERY_S = 30.0
 GLANCE_SEQ_DEG = ((0.0, 0.0), (3.0, -8.0), (-2.0, 6.0), (4.0, 9.0), (-4.0, -5.0))  # (head_pitch, head_yaw) 偏移
+#: 看路請求（duckd/core.py，A 線 #295）：姿勢、請求有效秒數上限、到位容差。角度是 duckd 預設（mock）
+NAV_LOOK_POSE_DEG = {"neck_pitch": 0.0, "head_pitch": -38.0, "head_yaw": 0.0, "head_roll": 0.0}  # duckd 的 nav_look_pose 四軸都有
+NAV_LOOK_TTL_MAX_S = 1.0
+NAV_LOOK_TOL_DEG = 5.0
 CONVERSATION_STATES = frozenset({"conversation", "listening", "thinking", "speaking"})
 #: 行駛中低電壓停車（duckd/tracks.py，A 線 #288）：門檻、連續幾筆、停車後擋多久、多久讀一次
 LOW_V_STOP_V, LOW_V_CONFIRM, LOW_V_HOLD_S, LOW_V_EVERY_S = 7.3, 2, 10.0, 0.25
@@ -88,7 +99,7 @@ LOOP_S = 0.05
 ALL_CMDS = frozenset({"status", "engage", "release", "rest", "estop", "clear-estop", "lend_bus", "reclaim_bus",
                       "drive-start", "drive-cmd", "drive-stop", "drive-status", "drive-turn", "imu-status",
                       "look", "express", "expressions", "rise", "fake-presence", "fake-imu", "fake-mission",
-                      "fake-power", "fake-head", "fake-awake"})
+                      "fake-power", "fake-head", "head-look", "fake-awake"})
 #: A2a 之前的 duckd（#241 合併後、A2a 部署到 Pi 之前的版本）有的指令
 PRE_A2_CMDS = frozenset({"status", "engage", "release", "rest", "estop", "clear-estop", "lend_bus", "reclaim_bus",
                          "drive-start", "drive-cmd", "drive-stop", "drive-status", "look", "express"})
@@ -200,6 +211,10 @@ class FakeDuckd:
         self.rise_stuck = False  # fake-head：抬不到（mock）
         # 醒著時段（mock，fake-awake 改）：present=False 模擬沒有 awake 欄位的舊版 duckd
         self.awake = {"present": True, "enabled": True, "period": "awake", "reason": "schedule", "clock_synced": True}
+        self._nav_look: dict | None = None  # 看路請求：{until, since, source}（A 線 #295）
+        self._nav_pose_held = False  # 頭往看路姿勢走過了（結束時才抬回對話姿勢）
+        self.nav_look_last: dict | None = None
+        self.sim_nav_look = False  # fake-head：模擬導航程式送看路請求（mock）
         # 電壓與降頻（mock，fake-power 改）
         self.pack_v = 8.1
         self.throttled: int | None = 0
@@ -247,6 +262,7 @@ class FakeDuckd:
     def step(self, now: float) -> None:
         with self.lock:
             self._step_mission(now)
+            self._step_nav_look(now)
             self._step_head(now)
             self._step_low_voltage(now)
             if self.expr_until is not None and now >= self.expr_until:
@@ -292,7 +308,7 @@ class FakeDuckd:
         if self.hold_until is not None and now >= self.hold_until:
             self.hold_until = self.hold_kind = None
         if (self._awake_idle() and self.engaged and not self.parked and not self.estop_reason and not self.bus_lent
-                and self.hold_until is None and self._rise is None):
+                and self.hold_until is None and self._rise is None and not self._nav_requested(now)):
             p, y = self._glance(now)  # 醒著閒置：對話姿勢＋東張西望（ADR-0031）
             self.head_goal.update(neck_pitch=TALK_POSE_DEG["neck_pitch"], head_pitch=TALK_POSE_DEG["head_pitch"] + p, head_yaw=y)
 
@@ -337,6 +353,98 @@ class FakeDuckd:
             if not a["clock_synced"]:
                 a["period"] = "rest"  # 和 duckd 一樣：不知道幾點就當成休息
         return {"ok": True, "mock": True, "awake": self._awake_view(now)}
+
+    # ------------------------------------------------------------ 看路請求（A 線 #295 的規則，簡化；mock）
+    def _nav_requested(self, now: float) -> bool:
+        return self._nav_look is not None and now < self._nav_look["until"]
+
+    def _nav_blocked(self) -> str | None:
+        if self.estop_reason:
+            return "estop"
+        if self.parked:
+            return "parked"
+        if not self.engaged or self.bus_lent:
+            return "relaxed"
+        if self.presence in CONVERSATION_STATES:
+            return "conversation"
+        if self.hold_until is not None and self.hold_kind not in (None, "rise"):
+            return "local"
+        return None
+
+    def _step_nav_look(self, now: float) -> None:
+        if self.sim_nav_look:  # 模擬導航程式：導航在開車就續送（mock）
+            o = self.own.active(now)
+            if o is not None and o.get("source") == "mission" and o.get("hold") != "stop":
+                self._c_head_look({"source": "mission", "ttl_s": NAV_LOOK_TTL_MAX_S}, now)
+        if self._nav_look is None:
+            return
+        if not self._nav_requested(now):
+            self._end_nav_look(now, "expired", rise=True)  # 導航不再續送（像 deadman）：抬回對話姿勢
+            return
+        if self._nav_blocked() is None:
+            if not self._nav_pose_held:
+                self._nav_pose_held = True
+                self._rise = None
+                self.head_speed = HEAD_SPEED_DEG_S
+            self.head_goal.update(NAV_LOOK_POSE_DEG)
+
+    def _nav_rise_veto(self, now: float) -> str | None:
+        """看路結束時不抬頭的安全原因（duckd 的 _nav_rise_veto，只做行駛低電壓與履帶停車；mock）。"""
+        h = self.lowv["hold_until"]
+        if h is not None and now < h:
+            return "low_voltage"
+        if self.fault:
+            return "drive_fault"
+        return None
+
+    def _end_nav_look(self, now: float, why: str, rise: bool) -> None:
+        req = self._nav_look
+        if req is None:
+            return
+        self._nav_look = None
+        held, self._nav_pose_held = self._nav_pose_held, False
+        can = self.engaged and not self.parked and not self.estop_reason and not self.bus_lent
+        veto = self._nav_rise_veto(now)
+        raised = False
+        if rise and held and can and veto is None:
+            raised = True
+            if not self.rise_stuck:
+                self.head_goal.update(TALK_POSE_DEG)
+            self.head_speed = RISE_SPEED_DEG_S
+            far = max(abs(v - self.head_actual[n]) for n, v in TALK_POSE_DEG.items())
+            self._rise = {"until": now + far / RISE_SPEED_DEG_S + RISE_EXTRA_S}
+            if self.presence not in CONVERSATION_STATES:
+                self.hold_until, self.hold_kind = now + RISE_HOLD_MAX_S, "rise"
+        self.nav_look_last = {"at": round(now, 2), "why": why, "rise": raised,
+                              "rise_veto": veto if rise and held else None, "seconds": round(now - req["since"], 2)}
+
+    def _look_view(self, now: float) -> dict:
+        req = self._nav_requested(now)
+        at = all(abs(self.head_actual[n] - v) <= NAV_LOOK_TOL_DEG for n, v in NAV_LOOK_POSE_DEG.items())
+        blocked = self._nav_blocked() if req else None
+        return {"requested": req, "active": req and blocked is None, "source": self._nav_look["source"] if req else None,
+                "target_deg": dict(NAV_LOOK_POSE_DEG), "at_pose": at, "tol_deg": NAV_LOOK_TOL_DEG, "blocked": blocked,
+                "expires_in_s": round(self._nav_look["until"] - now, 2) if req else None, "last": self.nav_look_last}
+
+    def _c_head_look(self, req, now):
+        """看路請求（duckd 的 local_head_look 的規則，簡化；mock）。不讓頭出力、不解除停放或急停，擋住就照實回報。"""
+        source = req.get("source", "mission")
+        if source != "mission":
+            return {"ok": False, "reason": "invalid", "error": "source 只能是 mission"}
+        if req.get("release"):
+            self._end_nav_look(now, "release", rise=bool(req.get("rise", True)))
+            return {"ok": True, "released": True, "look": self._look_view(now)}
+        ttl = req.get("ttl_s", NAV_LOOK_TTL_MAX_S)
+        if isinstance(ttl, bool) or not isinstance(ttl, (int, float)) or not 0 < ttl <= NAV_LOOK_TTL_MAX_S:
+            return {"ok": False, "reason": "invalid", "error": f"ttl_s 要是 0～{NAV_LOOK_TTL_MAX_S:g} 秒"}
+        new = not self._nav_requested(now)
+        if new and self._nav_look is not None:
+            self._end_nav_look(now, "expired", rise=False)  # 上一個過期了還沒收：不抬，馬上接著看路
+        since = now if new else self._nav_look["since"]
+        self._nav_look = {"until": now + float(ttl), "since": since, "source": source}
+        if self.hold_kind == "rise":
+            self.hold_until = self.hold_kind = None  # 看路優先於 rise 的停留
+        return {"ok": True, "look": self._look_view(now)}
 
     def _end_rise(self, now: float, reached: bool) -> None:
         self._rise = None
@@ -506,8 +614,10 @@ class FakeDuckd:
             return "estop"
         if self.bus_lent:
             return "relaxed"
-        if self.hold_until is not None and now < self.hold_until:
+        if self.hold_until is not None and now < self.hold_until and self.hold_kind != "rise":
             return "local"
+        if self._nav_requested(now) and self.presence not in CONVERSATION_STATES:
+            return "nav_look"
         if self.engaged:
             return "conversation"
         return "parked" if self.parked else "relaxed"
@@ -530,6 +640,7 @@ class FakeDuckd:
                 "bounds_deg": {n: list(b) for n, b in HEAD_BOUNDS_DEG.items()},
                 "max_speed_deg_s": HEAD_SPEED_DEG_S,
                 "auto_engage": "waiting" if not self.engaged else "engaged",
+                **({"look": self._look_view(now)} if "head-look" in self.cmds else {}),
             } if "look" in self.cmds and "drive-turn" in self.cmds else None,
             "rise_last": self.rise_last,
             "battery_alert": {"filtered_v": self.pack_v, "reading_age_s": 0.4, "mock": True},
@@ -794,9 +905,12 @@ class FakeDuckd:
         if self.bus_lent:
             return fail("not_engaged", "匯流排借給舵機控制台中")
         holding = self.hold_until is not None and now < self.hold_until
+        if self._nav_requested(now):
+            return {"ok": True, "reason": "superseded", "owner": "nav_look", "rising": False, "already": False,
+                    "detail": "導航任務在看路（nav_look）：任務中頭低著看路，到點後 duckd 自己抬回對話姿勢"}
         if self.engaged and not self.parked:
             if hold is not None and holding and self.hold_kind != "rise":
-                return {"ok": True, "reason": "superseded", "rising": False, "already": False,
+                return {"ok": True, "reason": "superseded", "rising": False, "already": False, "owner": "local",
                         "detail": "頭正由別的來源控制（look、手勢或追蹤），不搶回來"}
             if self.presence in CONVERSATION_STATES:
                 return {"ok": True, "reason": "conversation", "rising": False, "already": False,
@@ -841,7 +955,10 @@ class FakeDuckd:
             self.head_auto_engage = bool(req["auto_engage"])
         if "rise_stuck" in req:
             self.rise_stuck = bool(req["rise_stuck"])
-        return {"ok": True, "mock": True, "auto_engage": self.head_auto_engage, "rise_stuck": self.rise_stuck}
+        if "sim_nav_look" in req:
+            self.sim_nav_look = bool(req["sim_nav_look"])
+        return {"ok": True, "mock": True, "auto_engage": self.head_auto_engage, "rise_stuck": self.rise_stuck,
+                "sim_nav_look": self.sim_nav_look}
 
     def _c_fake_presence(self, req, now):
         self.presence = str(req.get("state", "idle"))
