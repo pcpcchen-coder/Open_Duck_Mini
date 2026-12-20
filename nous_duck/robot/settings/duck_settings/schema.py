@@ -188,6 +188,11 @@ def _build() -> tuple[Setting, ...]:
     add = s.append
 
     # ------------------------------------------------------------ 功能開關
+    add(Setting("features.awake_head_up", "features", "醒著時段頭抬著", "bool", True,
+                "開著：醒著時段（頭部動作的「醒著時段開始／結束」）沒事時頭在對話姿勢、偶爾東張西望（不是平視）；"
+                "在充電座上而且確認在充電時整天抬頭（目前還量不到充電，所以還不會發生）。過熱、低電壓照樣自動放下休息。"
+                "頭自己出力還要「對話時讓頭出力」也開著。關著：和以前一樣，沒事時平視、對話後照時間放下。",
+                consumer=DUCKD, basis="ADR-0031（草案）；使用者 2026-12-21「可以，直接做」（整合線轉述）；只有單元測試，沒有實機"))
     add(Setting("features.head_auto_engage", "features", "對話時讓頭出力", "bool", False,
                 "開著：對話開始（被叫醒、在聽、在想、在說）時 duckd 接手頭頸 4 顆舵機，頭才會跟著對話動；"
                 "對話結束 2 分鐘後放開：頭回到接手時的位置，扭力保持、duckd 繼續看電壓與溫度；再 10 分鐘沒有對話（或低電壓、過熱）就慢慢放到「休息姿勢」（機體量測值）再放鬆。只碰頭部，腿不動。"
@@ -357,6 +362,22 @@ def _build() -> tuple[Setting, ...]:
                         f"{zh}（{joint}）能轉到的範圍。舵機控制台與 duckd 的蹲低／起立都照這個夾限；上游的走路程式不讀這裡。"
                         "範圍一定要包含站姿，不然舵機控制台不採用這一軸（設定頁會說明）。最小要比最大小。改了要重啟舵機控制台（duck-console）。",
                         consumer=CONSOLE, apply="restart", min=lo, max=hi, step=0.1, unit="°", basis=_LEG_BASIS))
+    _awake_basis = "ADR-0031（草案）；使用者 2026-12-21「可以，直接做」（整合線轉述）；只有單元測試，沒有實機"
+    add(Setting("head.awake_start", "head", "醒著時段開始", "time", "06:00",
+                "醒著時段：沒事時頭在對話姿勢、偶爾東張西望；在充電座上（確認在充電）時整天抬頭。其餘時間是休息時段，"
+                "照「沒有對話多久後頭放到休息姿勢」放下，被叫醒時照樣抬頭回應。用鴨子（Pi）的本地時間；"
+                "**Pi 沒對時（不知道幾點）時一律當成休息時段**。開始和結束設成一樣＝沒有醒著時段。",
+                consumer=DUCKD, basis=_awake_basis))
+    add(Setting("head.awake_end", "head", "醒著時段結束", "time", "23:00",
+                "醒著時段結束的時間（可以跨午夜）。使用者原話「1100-0600」休息，整合線讀成 23:00～06:00。",
+                consumer=DUCKD, basis=_awake_basis))
+    add(Setting("head.glance_yaw_deg", "head", "東張西望：左右幅度", "number", 10.0,
+                "醒著閒置時頭左右看的最大角度（每 20～40 秒隨機換一個方向，慢慢轉過去）。先保守：12-19 頭往左轉時眼睛螢幕花過，"
+                "實機看過再放大。設 0＝不左右看。",
+                consumer=DUCKD, min=0.0, max=30.0, step=1.0, unit="°", basis=_awake_basis))
+    add(Setting("head.glance_pitch_deg", "head", "東張西望：上下幅度", "number", 5.0,
+                "醒著閒置時頭在對話姿勢上下看的最大角度。設 0＝不上下看。",
+                consumer=DUCKD, min=0.0, max=10.0, step=1.0, unit="°", basis=_awake_basis))
     add(Setting("head.rest_after_min", "head", "沒有對話多久後頭放到休息姿勢", "number", 12.0,
                 "最後一次對話結束後，過這麼久頭就慢慢放到休息姿勢、關掉頭部扭力。前 2 分鐘頭還出力、等你接著講；"
                 "之後頭停在對話姿勢（扭力保持，duckd 監看電壓與溫度），時間到才放下。設 1～2 分鐘時，時間一到就直接放下。"

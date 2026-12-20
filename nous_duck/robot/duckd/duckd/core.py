@@ -23,6 +23,7 @@ from pathlib import Path
 
 from . import SOFTWARE
 from ._paths import ensure_sibling_packages
+from .awake import AwakeSchedule, Glance
 from .arbiter import Decision, SafetyArbiter
 from .battery_watch import BatteryWatch
 from .body import BodyReading, EngageError
@@ -105,6 +106,12 @@ RISE_HOLD_MAX_S = 60.0
 #: 看路請求（ADR-0029 §2.1、ADR-0030；A 線 PR 5）：導航想前進時每 0.5 s 送一次 `head-look`，有效 ≤ 1 s（deadman）。
 #: 看路姿勢只在這裡定（請求不帶角度）：脖子、左右、側傾 0，只低頭。左右固定 0：12-19 head_yaw 往左轉時眼睛螢幕花過。
 NAV_LOOK_TTL_MAX_S = 1.0
+#: 醒著時段在充電座上整天抬頭（ADR-0031，草案）的保護。安全門檻不上設定頁（ADR-0019 §2.6）；數值都是暫定，待實機量。
+AWAKE_TEMP_REST_C = 55  # 頭部任一顆 ≥ 這個溫度：放到休息姿勢
+AWAKE_TEMP_RESUME_C = 45  # 降到這個溫度以下才再抬（遲滯）
+AWAKE_TEMP_COOL_S = 15 * 60.0  # 頭放鬆後匯流排關著、讀不到溫度：過熱休息至少這麼久才再試；再接手時仍 > 45 °C 就再休息
+AWAKE_MAX_ENGAGED_S = 2 * 3600.0  # 座上連續出力這麼久：休息一次
+AWAKE_BREAK_S = 10 * 60.0  # 休息多久才再抬
 NAV_LOOK_HEAD_PITCH_DEFAULT_DEG = -38.0  # 暫定（ADR-0029 §2.1；鏡頭實際俯角待實機量）
 NAV_LOOK_HEAD_PITCH_RANGE_DEG = (-45.0, 0.0)
 NAV_LOOK_TOL = math.radians(5.0)  # 到位容差（重力下垂，暫定 ±5°，待實機量；容差只在這裡定）  # 本機 rise 的 hold_s 上限（ADR-0030：控制台任務期間每 20 s 續一次）
@@ -170,9 +177,23 @@ class Duckd:
         self.features = {"track_sound": True, "gestures": True, "presence_head_motion": True, "speaking_bob": True,
                          # 對話時讓頭出力（ADR-0014 補充 §A）：預設關；關著時 duckd 只有本機 engage 才會接手頭部
                          "head_auto_engage": False,
+                         # 醒著時段（ADR-0031，使用者 2026-12-21「可以，直接做」）：醒著閒置時頭在對話姿勢＋東張西望；
+                         # 在充電座上（確認在充電）整天抬頭。休息時段照舊。要「對話時讓頭出力」也開著才會自己出力
+                         "awake_head_up": True,
                          # 快沒電時眼睛警示（2026-12-05）：預設開；音效照表情音效的規則（ADR-0024），那邊預設關
                          "low_battery_alert": True}
         self.battery = BatteryWatch()
+        self.awake = AwakeSchedule()
+        self.glance = Glance()
+        #: 在充電座上而且確認在充電（ADR-0018、ADR-0004 §3：INA219 量到充電電流）。**目前沒有來源**（INA219 沒裝、
+        #: 充電座沒實機回充過），一律 None＝不知道＝當成不在座上。之後由量到充電電流的程式設定
+        self.docked_charging: bool | None = None
+        self._awake_temp_hot = False
+        self._awake_hot_since: float | None = None
+        self._awake_temp_recheck = False
+        self._awake_engaged_since: float | None = None
+        self._awake_break_until: float | None = None
+        self.awake_last_rest: dict | None = None
         self._battery_next = -math.inf  # 下一次可以插播的時間
         self._battery_shown_level = "ok"  # 最近一次插播（並提示音效）時的等級：等級升高才再提示音效
         self.battery_alerts = 0  # 插播了幾次
@@ -1425,6 +1446,17 @@ class Duckd:
             bw = values.get("eyes.low_battery_warn_v")
             if isinstance(bw, (int, float)) and not isinstance(bw, bool) and math.isfinite(bw):
                 self.battery.set_warn_v(bw)
+            for key, fn in (("head.awake_start", lambda v: self.awake.set_window(start=v)),
+                            ("head.awake_end", lambda v: self.awake.set_window(end=v))):
+                v = values.get(key)
+                if isinstance(v, str):
+                    try:
+                        fn(v)
+                    except ValueError:
+                        log.warning("設定 %s 格式不對：%r（維持原本的值）", key, v)
+            num = lambda v: v if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None  # noqa: E731
+            self.glance.set_amplitude(yaw_deg=num(values.get("head.glance_yaw_deg")),
+                                      pitch_deg=num(values.get("head.glance_pitch_deg")))
             ws = values.get("audio.wake_silence_s")
             if isinstance(ws, (int, float)) and not isinstance(ws, bool) and math.isfinite(ws):
                 self.wake_silence_s = int(min(max(round(ws), WAKE_SILENCE_RANGE_S[0]), WAKE_SILENCE_RANGE_S[1]))
@@ -1481,6 +1513,10 @@ class Duckd:
             "head.rest_after_min": round((self.auto_release_idle_s + self.park_idle_s) / 60.0, 2),
             "audio.wake_silence_s": self.wake_silence_s,
             "eyes.low_battery_warn_v": round(self.battery.warn_v, 2),
+            "head.awake_start": self.awake.window_text()[0],
+            "head.awake_end": self.awake.window_text()[1],
+            "head.glance_yaw_deg": round(math.degrees(self.glance.yaw_max), 1),
+            "head.glance_pitch_deg": round(math.degrees(self.glance.pitch_max), 1),
             "hearing.deadzone_deg": round(math.degrees(cfg.deadzone), 6),
             "hearing.settle_s": cfg.settle_s,
             "hearing.recenter_s": cfg.recenter_s,
@@ -1630,6 +1666,69 @@ class Duckd:
         else:
             log.info("叫醒後抬到對話姿勢：%s", "到位" if reached else why)
 
+    # ---------------------------------------------------------------- 醒著時段（ADR-0031，草案）
+    def _awake_idle(self, now: float) -> bool:
+        """醒著閒置：醒著時段、開關開著、presence 閒置。這時閒置的頭部目標是對話姿勢＋東張西望（不是平視）。"""
+        return (self.features["awake_head_up"] and self.presence.state == "idle"
+                and self.awake.period(now)[0] == "awake")
+
+    def _awake_dock_wants(self, now: float) -> bool:
+        """在充電座上整天抬頭：醒著時段、開關開著、確認在充電（目前沒有來源，一律不成立）。"""
+        return (self.features["awake_head_up"] and self.docked_charging is True
+                and self.awake.period(now)[0] == "awake")
+
+    def _awake_veto(self, now: float, r: BodyReading) -> str | None:
+        """座上整天抬頭的保護（安全保護一律保留）：過熱（55 °C 放下、45 °C 才再抬）、電池預警或危險、頭部保護、
+        連續出力上限後的休息時間。"""
+        t = r.servo_temp_max_c if r.engaged else None  # 頭放鬆時匯流排關著，讀值不新
+        if t is not None:
+            if t >= AWAKE_TEMP_REST_C or (self._awake_temp_recheck and t > AWAKE_TEMP_RESUME_C):
+                if not self._awake_temp_hot:
+                    self._awake_hot_since = now
+                self._awake_temp_hot = True
+            elif t <= AWAKE_TEMP_RESUME_C:
+                self._awake_temp_hot = False
+            self._awake_temp_recheck = False
+        elif self._awake_temp_hot and self._awake_hot_since is not None and now - self._awake_hot_since >= AWAKE_TEMP_COOL_S:
+            self._awake_temp_hot = False  # 讀不到溫度：時間到了再試一次，接手後第一筆 > 45 °C 就再休息
+            self._awake_temp_recheck = True
+        if self._awake_temp_hot:
+            return "temperature"
+        if self.battery.level != "ok":
+            return f"battery_{self.battery.level}"
+        if r.block:
+            return f"head_block:{r.block[0]}"
+        if self._awake_break_until is not None and now < self._awake_break_until:
+            return "break"
+        return None
+
+    def _awake_rest(self, now: float, why: str) -> None:
+        self.awake_last_rest = {"at": round(now, 2), "why": why}
+        self._awake_engaged_since = None
+        if why == "max_engaged":
+            self._awake_break_until = now + AWAKE_BREAK_S
+        log.info("醒著時段（座上）：%s → 放到休息姿勢", why)
+        self.begin_release(now, relax=True, why=f"awake: {why}")
+
+    def awake_view(self, now: float) -> dict:
+        period, reason = self.awake.period(now)
+        r = self.reading
+        veto = self._awake_veto(now, r) if r is not None else None
+        p, y = (self.glance._current(now) if self._awake_idle(now) else (0.0, 0.0))
+        return {"enabled": self.features["awake_head_up"], "period": period, "reason": reason,
+                "clock_synced": self.awake.synced(now), "window": self.awake.window_text(),
+                "idle_pose": "talk" if self._awake_idle(now) else "level",
+                "glance": {"yaw_max_deg": round(math.degrees(self.glance.yaw_max), 1),
+                           "pitch_max_deg": round(math.degrees(self.glance.pitch_max), 1),
+                           "now_deg": {"head_pitch": round(math.degrees(p), 1), "head_yaw": round(math.degrees(y), 1)}},
+                "docked_charging": self.docked_charging,
+                "dock_all_day": {"wants": self._awake_dock_wants(now), "veto": veto,
+                                 "engaged_s": None if self._awake_engaged_since is None
+                                 else round(now - self._awake_engaged_since, 1),
+                                 "break_remaining_s": None if self._awake_break_until is None
+                                 else round(max(0.0, self._awake_break_until - now), 1),
+                                 "last_rest": self.awake_last_rest}}
+
     def _auto_engage_step(self, now: float, r: BodyReading) -> None:
         """「對話時讓頭出力」：對話開始（presence 進入 wake／listening／thinking／speaking）時接手頭部，
         對話結束 AUTO_RELEASE_IDLE_S 秒後放開。只接手頭部（和本機 engage 一樣），腿的規則不變。"""
@@ -1647,9 +1746,13 @@ class Duckd:
             self._auto_engaged = False
             st.update(state="blocked", reason=f"匯流排借給{self.bus_lent['holder']}（調校模式）")
             return
+        dock = self._awake_dock_wants(now)
         if not engaged:
             self._auto_engaged = False
             self._auto_idle_since = None
+            self._awake_engaged_since = None
+            if dock and not active and self._awake_veto(now, r) is None:
+                active = True  # 座上醒著：照對話的方式接手、抬到對話姿勢（ADR-0031 §3）
             if not active:
                 if st["state"] != "blocked" or now >= self._auto_next_try:
                     st.update(state="waiting", reason="")
@@ -1673,6 +1776,7 @@ class Duckd:
                 log.warning("對話時讓頭出力：接手失敗（%s），%d 秒後再試", why, AUTO_RETRY_S)
                 return
             self._auto_engaged = True
+            self._awake_engaged_since = now if dock else None
             st["engages"] += 1
             st.update(state="engaged", reason="")
             log.info("對話時讓頭出力：已接手頭部（presence=%s）", self.presence.state)
@@ -1687,6 +1791,21 @@ class Duckd:
             self._auto_next_try = now + AUTO_RETRY_S
             st.update(state="blocked", reason=f"{r.block[0]}: {r.block[1]}"[:160])
             return
+        if dock and self._releasing_until is None:
+            veto = self._awake_veto(now, r)
+            if self._awake_engaged_since is None:
+                self._awake_engaged_since = now
+            if veto is None and now - self._awake_engaged_since >= AWAKE_MAX_ENGAGED_S and not active \
+                    and not self._nav_requested(now) and not self.tracks_active():
+                veto = "max_engaged"
+            if veto is not None and not active and not self._nav_requested(now) and not self.tracks_active():
+                self._awake_rest(now, veto)
+                st["releases"] += 1
+                st.update(state="releasing", reason=f"awake: {veto}")
+                return
+            if veto is None:
+                self._auto_idle_since = None  # 座上醒著：閒置不放開（整天抬頭）
+                return
         if active or self.head_hold is not None or self._nav_requested(now):  # 對話中、本機 look／動作停留中、看路中：不算閒置
             self._auto_idle_since = None
             if self._releasing_until is None and active:  # 正在放（例如抬不起來、放回休息姿勢）時保留 blocked 的原因
@@ -2106,10 +2225,28 @@ class Duckd:
                     self._nav_step(now)
                 elif self.presence_motion:  # 停留結束、或 presence 狀態改變時打開
                     self._follow_voice(now)
-                    a.stream_head(head_target(
+                    tgt = head_target(
                         self.presence, now, amplitude=self.presence_amplitude,
                         motion=self.features["presence_head_motion"], speaking_bob=self.features["speaking_bob"], look_up=self.talk_pitch, neck=self.talk_neck,
-                    ), now)
+                    )
+                    awake_idle = self._awake_idle(now)
+                    win = a.limits.head_window
+                    if awake_idle and win is not None:
+                        lo_hi = a.limits.head_range
+                        talk = {k: min(max(v, lo_hi[k][0]), lo_hi[k][1]) for k, v in self._talk_pose().items()}
+                        far = max(abs(talk[k] - a.head_cmd[k]) for k in talk)
+                    else:
+                        far = 0.0
+                    if far > (win or 0.0) + self.glance.pitch_max:
+                        self._begin_rise(now)  # 接手位置離對話姿勢太遠（例如從休息姿勢手動接手）：先同步慢慢抬上去
+                    if awake_idle:
+                        # 醒著閒置（ADR-0031）：對話姿勢＋東張西望，不是平視；本機產生，不需要 Nous 的租約
+                        dp, dy = self.glance.offset(now) if self.features["presence_head_motion"] else (0.0, 0.0)
+                        tgt["head_pitch"] += self.talk_pitch + dp
+                        tgt["head_yaw"] += dy
+                    else:
+                        self.glance.reset()
+                    a.stream_head(tgt, now, local=awake_idle)
 
             self._try_step(now)
             self._maybe_resend_hello(now)

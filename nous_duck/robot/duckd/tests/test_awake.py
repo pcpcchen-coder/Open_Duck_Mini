@@ -1,0 +1,172 @@
+"""醒著時段（ADR-0031，草案）：時段與對時、醒著閒置＝對話姿勢＋東張西望、座上整天抬頭的保護。MockBody，單元測試，沒有實機。"""
+import math
+import random
+import time
+
+import pytest
+from conftest import make_harness
+
+from duckd.awake import AwakeSchedule, Glance, in_window, parse_hhmm
+from duckd.body import MockBody
+from duckd.core import AWAKE_BREAK_S, AWAKE_MAX_ENGAGED_S, AWAKE_TEMP_COOL_S
+from duckd.limits import Limits
+
+
+def wall_at(hh, mm=0):
+    lt = time.localtime()
+    return lambda: time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, hh, mm, 0, 0, 0, -1))
+
+
+def test_window_and_parse():
+    assert parse_hhmm("06:00") == 360 and parse_hhmm("23:30") == 1410
+    for bad in ("24:00", "6", "aa:bb"):
+        with pytest.raises(ValueError):
+            parse_hhmm(bad)
+    assert in_window(600, 360, 1380) and not in_window(1385, 360, 1380)
+    assert in_window(30, 1380, 360) and not in_window(600, 1380, 360)  # 跨午夜
+    assert not in_window(600, 600, 600)  # 一樣＝沒有醒著時段
+
+
+def test_schedule_and_unsynced_clock_is_rest():
+    s = AwakeSchedule(wall=wall_at(10), synced=lambda: True)
+    assert s.period(0.0) == ("awake", "schedule")
+    s = AwakeSchedule(wall=wall_at(23, 30), synced=lambda: True)
+    assert s.period(0.0) == ("rest", "schedule")
+    for unknown in (False, None):  # 不知道幾點：當成休息時段（保守）
+        s = AwakeSchedule(wall=wall_at(10), synced=lambda u=unknown: u)
+        assert s.period(0.0) == ("rest", "clock_unsynced")
+
+
+def test_glance_is_small_smooth_and_bounded():
+    g = Glance(random.Random(1))
+    t, prev, seen = 0.0, None, []
+    while t < 600:
+        p, y = g.offset(t)
+        assert abs(math.degrees(y)) <= 10 + 1e-6 and abs(math.degrees(p)) <= 5 + 1e-6
+        if prev is not None:  # 平滑：每 0.05 s 變化不到 0.5°
+            assert abs(math.degrees(y - prev[1])) < 0.7 and abs(math.degrees(p - prev[0])) < 0.7  # ≤ 約 13°/s
+        prev = (p, y)
+        seen.append(y)
+        t += 0.05
+    assert max(seen) - min(seen) > math.radians(5)  # 真的有在看
+    g.set_amplitude(yaw_deg=0, pitch_deg=0)
+    assert g.offset(t) == (0.0, 0.0)
+
+
+def _harness(hour=10, synced=True, neck=5.0, head=17.0, engage=True):
+    body = MockBody(start={"neck_pitch": math.radians(neck), "head_pitch": math.radians(head)})
+    h = make_harness(body=body, engage=engage, limits=Limits(head_window=math.radians(15)))
+    h.core.apply_settings({"head.talk_neck_pitch_deg": 5, "head.talk_pitch_deg": 20,
+                           "features.head_auto_engage": True})
+    h.core.awake = AwakeSchedule(wall=wall_at(hour), synced=lambda: synced)
+    h.core.glance = Glance(random.Random(2))
+    return h, body
+
+
+def test_awake_idle_holds_talk_pose_with_glances():
+    h, body = _harness()
+    h.core.presence_motion = True
+    pitches, yaws = [], []
+    for _ in range(int(120 / 0.5)):
+        h.run(0.5)
+        pitches.append(math.degrees(body.head["head_pitch"]))
+        yaws.append(math.degrees(body.head["head_yaw"]))
+    hi = math.degrees(h.core.arbiter.limits.head_range["head_pitch"][1])
+    assert min(pitches) > hi - 5 - 3  # 對話姿勢（17.2°）上下 5° 以內，不是平視 0°
+    assert max(abs(y) for y in yaws) <= 10 + 1 and max(yaws) - min(yaws) > 3
+    v = h.core.awake_view(h.t)
+    assert v["period"] == "awake" and v["idle_pose"] == "talk"
+
+
+def test_rest_period_idle_is_level_as_before():
+    h, body = _harness(hour=2)
+    h.core.presence_motion = True
+    h.run(30.0)
+    assert abs(math.degrees(body.head["head_pitch"])) < 3  # 休息時段：和以前一樣平視
+    assert h.core.awake_view(h.t)["idle_pose"] == "level"
+
+
+def test_feature_off_is_old_behaviour():
+    h, body = _harness()
+    h.core.apply_settings({"features.awake_head_up": False})
+    h.core.presence_motion = True
+    h.run(30.0)
+    assert abs(math.degrees(body.head["head_pitch"])) < 3
+
+
+def test_not_docked_still_releases_after_idle():
+    h, _ = _harness(neck=-58, head=-33, engage=False)
+    h.core.auto_release_idle_s = 5.0
+    h.cmd("presence", {"state": "listening"})
+    h.run(8.0)
+    h.cmd("presence", {"state": "idle"})
+    h.run(10.0)
+    assert h.core.parked  # 不在座上（目前一律不知道）：照舊放開，不整天出力
+
+
+def test_docked_all_day_engages_and_stays():
+    h, body = _harness(neck=-58, head=-33, engage=False)
+    h.core.auto_release_idle_s = 5.0
+    h.core.docked_charging = True
+    h.run(15.0)
+    assert h.core.arbiter.head_enabled and not h.core.parked  # 沒對話也自己接手、抬頭
+    h.run(60.0)
+    assert h.core.arbiter.head_enabled and not h.core.parked  # 閒置也不放開
+    assert math.degrees(body.head["head_pitch"]) > 8
+
+
+def test_docked_rests_when_hot_and_resumes_after_cooling():
+    h, body = _harness(engage=False)
+    h.core.docked_charging = True
+    h.run(10.0)
+    assert h.core.arbiter.head_enabled
+    body.temp_c = 56
+    h.run(15.0)
+    assert not h.core.arbiter.head_enabled and h.core.awake_last_rest["why"] == "temperature"
+    # 頭放鬆後讀不到溫度：等 AWAKE_TEMP_COOL_S 才再試；再接手時還 > 45 °C 就再休息
+    body.temp_c = 50
+    h.core._awake_hot_since = h.t - AWAKE_TEMP_COOL_S
+    h.run(15.0)
+    assert not h.core.arbiter.head_enabled and h.core._awake_temp_hot  # 50 °C：遲滯，再休息
+    body.temp_c = 40
+    h.core._awake_hot_since = h.t - AWAKE_TEMP_COOL_S
+    h.run(15.0)
+    assert h.core.arbiter.head_enabled and not h.core._awake_temp_hot
+
+
+def test_docked_rests_on_battery_warn_and_break_after_max():
+    h, _ = _harness(engage=False)
+    h.core.docked_charging = True
+    h.run(10.0)
+    h.core.battery._warn.on = True
+    h.run(15.0)
+    assert not h.core.arbiter.head_enabled and h.core.awake_last_rest["why"] == "battery_warn"
+    h.core.battery._warn.on = False
+    h.run(10.0)
+    assert h.core.arbiter.head_enabled
+    h.core._awake_engaged_since = h.t - AWAKE_MAX_ENGAGED_S - 1
+    h.run(15.0)
+    assert not h.core.arbiter.head_enabled and h.core.awake_last_rest["why"] == "max_engaged"
+    h.run(30.0)
+    assert not h.core.arbiter.head_enabled  # 休息 AWAKE_BREAK_S 內不抬
+    h.core._awake_break_until = h.t
+    h.run(15.0)
+    assert h.core.arbiter.head_enabled and AWAKE_BREAK_S == 600
+
+
+def test_docked_but_rest_period_does_not_engage():
+    h, _ = _harness(hour=2, engage=False)
+    h.core.docked_charging = True
+    h.run(20.0)
+    assert not h.core.arbiter.head_enabled
+
+
+def test_awake_idle_from_rest_pose_rises_slowly_and_no_window_is_safe():
+    h, body = _harness(neck=-58, head=-33)  # 手動從休息姿勢接手：先同步慢慢抬，不會被視窗卡住
+    h.core.presence_motion = True
+    h.run(15.0)
+    assert math.degrees(body.head["head_pitch"]) > 8 and math.degrees(body.head["neck_pitch"]) > 0
+    h2 = make_harness(body=MockBody(), engage=True)  # 沒有接手視窗（沒有設定來源）也不會出錯
+    h2.core.awake = AwakeSchedule(wall=wall_at(10), synced=lambda: True)
+    h2.core.presence_motion = True
+    h2.run(5.0)
