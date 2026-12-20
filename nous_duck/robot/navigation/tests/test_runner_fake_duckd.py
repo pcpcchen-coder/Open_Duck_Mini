@@ -660,6 +660,12 @@ def test_firstrun_line_slow_mission_on_fake_duckd(place):
     cmds = _runner_cmds(r, "drive-cmd")
     assert max(c["vx"] for c in cmds) <= 0.06 + 1e-9
     assert max(abs(c["yaw"]) for c in cmds) < 0.2  # 只有小修正，沒有原地轉
+    # 完成事件帶相對起點的估計位移（實機量誤差時直接和捲尺比），沒有地圖座標
+    done = [e for e in res.events if e.get("event") == "mission_done"][-1]["data"]
+    tr = done["travel"]
+    assert set(tr) == {"path_m", "forward_m", "left_m", "turn_deg"} and "x" not in done and "pose" not in done
+    assert abs(tr["forward_m"] - goal.x) < 0.13 and abs(tr["left_m"]) < 0.05 and abs(tr["turn_deg"]) < 5
+    assert tr["path_m"] >= tr["forward_m"] - 1e-6
 
 
 # ---------------------------------------------------------------- 時間起點（2026-12-20 Pi 首跑 timeout）

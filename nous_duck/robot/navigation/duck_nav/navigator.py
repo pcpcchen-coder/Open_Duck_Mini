@@ -170,6 +170,7 @@ class Navigator:
         self._moving_since: float | None = None
         self._gyro_missing_since: float | None = None
         self._dr_distance = 0.0
+        self._start_pose: Pose2D | None = None
         self._stopzone_since: float | None = None
         self._phase_t0 = 0.0
         self._events: list[dict] = []
@@ -281,6 +282,7 @@ class Navigator:
         self._moving_since = None
         self._stopzone_since = None
         self._dr_distance = 0.0
+        self._start_pose = self.loc.pose  # 任務開始時的估計姿態：完成時回報「相對起點」的位移（不給地圖座標）
         self._set_phase("undocking" if self.on_dock else "planning")
         # self.t 不一定是「現在」：還沒收到過 frame 時是初值 0（2026-12-20 Pi 首跑：runner 在第一拍之前 go_to，
         # started_t = 0，第一拍 t ≈ 開機秒數 > 600 s，立刻 timeout）；常駐的呼叫端閒置很久時是很久以前的 frame 時間。
@@ -328,6 +330,16 @@ class Navigator:
         self._emit("mission_failed", reason, {"kind": m.kind, "place": m.place, "phase": m.phase, "near": w["place"], **(detail or {})})
         self.last_mission, self.mission = m, None
         self._scan = None
+
+    def _travel(self) -> dict:
+        """這趟的估計位移，以任務開始時的姿態為原點（前方 +x、左方 +y）：給實機量誤差用（實測停點直接和它比）。
+        只有相對量，沒有地圖座標（真實地圖的座標不外流，ADR-0028 §2.7）。"""
+        a, b = self._start_pose, self.loc.pose
+        if a is None or b is None:
+            return {}
+        fx, ly = to_body(a, b.x, b.y)
+        return {"travel": {"path_m": round(self._dr_distance, 3), "forward_m": round(fx, 3), "left_m": round(ly, 3),
+                           "turn_deg": round(math.degrees(wrap(b.yaw - a.yaw)), 1)}}
 
     def _done(self, data: dict | None = None) -> None:
         m = self.mission
@@ -874,7 +886,7 @@ class Navigator:
         if m.door_fail is not None:
             self._fail("door_closed", {"door": m.door_fail})
         elif m.kind == "go_to":
-            self._done({"uncertainty_m": round(self.loc.pos_sigma, 3)})
+            self._done({"uncertainty_m": round(self.loc.pos_sigma, 3), **self._travel()})
         else:
             self._set_phase("dock_approach")
 
