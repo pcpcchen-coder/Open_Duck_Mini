@@ -147,8 +147,10 @@ class FakeCamera:
     看得到：機身 x 0.37～1.43（低頭 35°：車頭前 0.26～1.32 m），半寬從 0.24 m（近）線性到 0.40 m；
     截斷照 §8.1：走廊點優先、照 x 排、64 點；coverage 截在最近的走廊點。"""
 
-    def __init__(self, rig, boxes=(), period=0.1, latency=0.06, with_seen=True):
+    def __init__(self, rig, boxes=(), period=0.1, latency=0.06, with_seen=True, hole_boxes=()):
         self.rig, self.boxes, self.period, self.latency = rig, list(boxes), period, latency
+        #: 平的、沒視差的區域（素色地墊、陰影；mock）：邊上給 hole 點，不擋視線、不算看過的地面
+        self.hole_boxes = list(hole_boxes)
         self.with_seen = with_seen  # False：舊版感知，不給 seen
         self.latest = F.FrontLatest()
         self.last_cap = -1e9
@@ -167,7 +169,9 @@ class FakeCamera:
             return {**base, "valid": False, "reason": self.mode, "points": [], "point_src": [], "coverage": None, "seen": None}
         pose = self.pose()
         pts = []
-        for x0, y0, x1, y1 in self.boxes:
+        src = {}
+        for x0, y0, x1, y1 in self.boxes + self.hole_boxes:
+            kind = "hole" if (x0, y0, x1, y1) in self.hole_boxes and (x0, y0, x1, y1) not in self.boxes else "bump"
             nx, ny = max(2, math.ceil((x1 - x0) / 0.03)), max(2, math.ceil((y1 - y0) / 0.03))  # 每 3 cm 一點
             for px, py in ([(x0 + (x1 - x0) * i / nx, y) for i in range(nx + 1) for y in (y0, y1)]
                            + [(x, y0 + (y1 - y0) * i / ny) for i in range(ny + 1) for x in (x0, x1)]):
@@ -175,14 +179,17 @@ class FakeCamera:
                     bx, by = to_body(pose, px, py)
                     hw = min(0.40, 0.24 + (bx - 0.37) * 0.16 / 0.4)
                     if 0.37 <= bx <= 1.43 and abs(by) <= hw and not self._occluded(pose, bx, by):
-                        pts.append((round(bx, 3), round(by, 3)))
+                        q = (round(bx, 3), round(by, 3))
+                        pts.append(q)
+                        if src.get(q) != "bump":
+                            src[q] = kind
         corr = sorted(p for p in pts if abs(p[1]) <= 0.16)
         rest = sorted(p for p in pts if abs(p[1]) > 0.16)
         keep = sorted((corr + rest)[:64])
         x_max = corr[0][0] if corr else 1.43
         dropped = sorted(set(pts) - set(keep))
         seen = self._seen(pose, dropped[0][0] if dropped else None) if self.with_seen else None
-        return {**base, "valid": True, "reason": "ok", "points": [list(p) for p in keep], "point_src": ["bump"] * len(keep),
+        return {**base, "valid": True, "reason": "ok", "points": [list(p) for p in keep], "point_src": [src[p] for p in keep],
                 "coverage": {"x_min": 0.37, "x_max": max(0.37, x_max), "half_w": 0.16}, "seen": seen}
 
     def _occluded(self, pose, bx, by):
@@ -200,6 +207,10 @@ class FakeCamera:
                 return True
         return False
 
+    def _in_hole(self, pose, bx, by):
+        mx, my = to_map(pose, bx, by)
+        return any(x0 <= mx <= x1 and y0 <= my <= y1 for x0, y0, x1, y1 in self.hole_boxes)
+
     def _seen(self, pose, cut_x):
         """§8.2 的 seen：每 5 cm 一列，從中線往兩側連續看到地面的範圍；中線看不到就不給那一列；截斷時只留到第一個被丟掉的點之前。"""
         out = []
@@ -207,11 +218,12 @@ class FakeCamera:
         while x < 1.40 - 1e-9:
             xc = x + 0.025
             hw = min(0.40, 0.24 + (xc - 0.37) * 0.16 / 0.4)
-            if xc >= 0.37 and (cut_x is None or x + 0.05 <= cut_x) and not self._blocked(pose, xc, 0.0):
+            if xc >= 0.37 and (cut_x is None or x + 0.05 <= cut_x) and not self._blocked(pose, xc, 0.0) and not self._in_hole(pose, xc, 0.0):
                 side = []
                 for sgn in (-1, 1):
                     y = 0.0
-                    while abs(y) + 0.02 <= hw + 1e-9 and not self._blocked(pose, xc, y + sgn * 0.02):
+                    while (abs(y) + 0.02 <= hw + 1e-9 and not self._blocked(pose, xc, y + sgn * 0.02)
+                           and not self._in_hole(pose, xc, y + sgn * 0.02)):
                         y += sgn * 0.02
                     side.append(round(y, 3))
                 out.append([round(x, 3), side[0], side[1]])
@@ -620,3 +632,43 @@ def test_costmap_unknown_only_inflates_half_width_and_expires(home):
     cm._rebuild()
     cm.expire(11.0)
     assert not cm.unknown and not cm.blocked_xy(1.6, 1.5)
+
+
+# ---------------------------------------------------------------- 洞點（point_src: hole）繞路時的膨脹（ADR-0029 §8.2，2026-12-21）
+MAT = BOX  # 0.2 × 0.2 m 的素色地墊（mock）：平的、沒視差，只給 hole 點，不擋視線
+
+
+def test_hole_points_from_fake_camera(home):
+    """假鏡頭的地墊（mock）只給 hole 點，而且地墊上不算看過的地面。"""
+    r, cam = _front_rig(home, [])
+    cx, cy = to_map(cam.pose(), 0.65, 0.0)
+    cam.hole_boxes = [(cx - 0.08, cy - 0.08, cx + 0.08, cy + 0.08)]
+    m = cam.message(0.0)
+    assert m["points"] and set(m["point_src"]) == {"hole"}
+    assert len(m["point_src"]) == len(m["points"])
+    rows = [x for x, _, _ in m["seen"]]
+    assert not [x for x in rows if 0.57 <= x + 0.025 <= 0.73]  # 中線落在地墊上的列不給（沒看到地面）
+    assert any(x + 0.025 > 0.73 for x in rows)  # 地墊是平的、不擋視線：後面的地面看得到
+
+
+def test_mat_of_holes_goes_around_with_same_inflation_as_bump(home):
+    """洞點和 bump 用同一個膨脹（0.28 m）繞過去（mock）。
+
+    試過把洞點膨脹放小（0.16～0.24 m）：停止區（半寬 0.16 m）對洞點照樣停車（§8.2「停車兩種都算」），
+    放小後新路線擦著停止區過去，又被同一塊地墊擋下，繞三次失敗。所以不放小（合成地圖模擬，2026-12-21）。"""
+    r, cam = _front_rig(home, [])
+    cam.hole_boxes = [MAT]
+    r.runner.begin("hallway", cam.pose())
+    clear = []
+    srcs = set()
+
+    def watch(i):
+        clear.append(rect_dist(r.true, MAT))
+        srcs.update(p.src for p in r.nav._near.pts.values())
+
+    r.run(250, after_tick=watch)
+    res = r.runner.result
+    assert res.ok, (res.reason, res.cause)
+    assert srcs == {"hole"}  # 近車圖層記的都是洞點
+    assert r.nav.last_mission.replans == 1
+    assert min(clear) > 0.135
