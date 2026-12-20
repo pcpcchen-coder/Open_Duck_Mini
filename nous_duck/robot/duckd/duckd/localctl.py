@@ -214,6 +214,16 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
             return core.try_move(request, now)
         if cmd == "try_move_stop":
             return core.try_move_stop(now)
+        if cmd == "rise":
+            # 本機：頭抬到對話姿勢（叫醒時同一條路；頭要先出力）。等它抬完（最多 12 秒）再回，回覆帶 rise_last
+            r = core.local_rise(now)
+            if r.get("ok") and r.get("rising") and not r.get("already"):
+                end = time.monotonic() + 12.0
+                while core._rise is not None and time.monotonic() < end:
+                    time.sleep(0.05)
+                r["rise_last"] = core.rise_last
+                r["ok"] = bool(core.rise_last and core.rise_last.get("reached"))
+            return r
         if cmd == "look":
             raw = request.get("targets_deg") or {}
             try:
