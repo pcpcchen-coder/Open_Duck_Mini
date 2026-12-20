@@ -318,3 +318,15 @@ def test_atomic_write_fsyncs_directory(tmp_path, monkeypatch):
     monkeypatch.setattr(H.os, "fsync", lambda fd: (seen.append(fd), real(fd)))
     H._atomic_write(tmp_path / "x.json", "{}\n")
     assert len(seen) == 2  # 檔案一次、目錄一次
+
+
+def test_set_refuses_while_mission_lock_held(tmp_map, capsys, tmp_path):
+    """任務拿著鎖（ADR-0030 §4.4）：就算還沒送出第一筆 drive-cmd（duckd 的 owner 還是空的），set 也不寫。"""
+    from duck_nav.tapgo import mission_lock
+
+    state = tmp_path / "state"
+    with mission_lock(state):
+        code, out = _run(["set", "--map", str(tmp_map), "--at", "0.3,2.2", "--no-duckd-check", "--state-dir", str(state)], capsys)
+    assert code == 1 and out["errors"][-1]["code"] == "mission_running" and not H.home_path(tmp_map).exists()
+    code, out = _run(["set", "--map", str(tmp_map), "--at", "0.3,2.2", "--no-duckd-check", "--state-dir", str(state)], capsys)
+    assert code == 0 and out["written"]
