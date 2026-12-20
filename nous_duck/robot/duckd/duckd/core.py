@@ -946,6 +946,46 @@ class Duckd:
                     "clamped": clamped, "bounds_deg": bounds, "reach_s": round(need, 2), "hold_s": hold,
                     "auto_engaged": auto}
 
+    def local_rise(self, now: float) -> dict:
+        """本機「抬到對話姿勢」（`duckd-ctl rise`；使用者 2026-12-20：移動測試時頭要抬起來，不要垂著）。
+
+        和叫醒時一樣（`_begin_rise`）：脖子、頭同步慢慢抬（15°/s），不受接手視窗限制，接手視窗改以對話姿勢為中心；
+        抬不到就放回休息姿勢、關扭力。左右與側傾不動。頭要先出力（`duckd-ctl engage`）：這個指令不自己接手頭部、
+        不解除停放。已經在對話姿勢附近（< 3°）就不動，回 `already`。抬完後停留在對話姿勢（沒有期限），
+        閒置的 presence 小動作不接手；`rest`、`release`、`stop`、急停時結束。
+        """
+        with self.lock:
+            a = self.arbiter
+            if self._releasing_until is not None:
+                return {"ok": False, "error": "head is being released（放回中，等放完再送）"}
+            if self.parked:
+                return {"ok": False, "error": "head is parked（停放中；先 duckd-ctl engage）"}
+            if not a.head_enabled:
+                return {"ok": False, "error": "head is not engaged（先 duckd-ctl engage）"}
+            if a.estop_reason:
+                return {"ok": False, "error": f"estop: {a.estop_reason}"}
+            if a.fallen:
+                return {"ok": False, "error": "fallen"}
+            goal = {n: min(max(v, a.limits.head_range[n][0]), a.limits.head_range[n][1]) for n, v in self._talk_pose().items()}
+            deg = lambda d: {n: round(math.degrees(v), 1) for n, v in d.items()}  # noqa: E731
+            if self._rise is not None:
+                return {"ok": True, "rising": True, "already": True, "goal_deg": deg(self._rise["goal"])}
+            far = max(abs(goal[n] - a.head_cmd[n]) for n in goal)
+            if far < RISE_MIN:
+                return {"ok": True, "rising": False, "already": True, "goal_deg": deg(goal)}
+            self._cancel_gesture("interrupted")
+            self._end_tracking()
+            self._clear_hold("rise")
+            self._begin_rise(now)
+            if self._rise is None:
+                return {"ok": False, "error": "仲裁器沒有接受抬頭（急停、跌倒或頭沒出力）"}
+            # 抬完停在對話姿勢，不讓閒置的 presence 小動作把頭拉回平視（idle 時 head_pitch 目標是 0）；
+            # 停留沒有期限，rest／release／stop／急停時照舊清掉。owner 顯示 local。
+            self._set_hold("rise", math.inf, "local")
+            log.info("本機 rise：抬到對話姿勢並停在那裡（到 rest／release 為止）")
+            return {"ok": True, "rising": True, "already": False, "goal_deg": deg(self._rise["goal"]),
+                    "reach_s": round(self._rise["until"] - now - RISE_EXTRA_S, 2)}
+
     def _engage_for_local(self, now: float) -> str | None:
         """本機 look 要動頭但頭沒出力／停放中：照自動接手的方式接手。回傳錯誤原因（None＝接手了）。呼叫端拿著鎖。"""
         if not self.features["head_auto_engage"]:
