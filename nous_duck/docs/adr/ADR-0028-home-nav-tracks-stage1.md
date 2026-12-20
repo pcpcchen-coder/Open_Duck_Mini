@@ -126,7 +126,17 @@
    - 高優先接手低優先：低優先的轉向以 `preempted` 結束（`turn.result`），車身指令直接被新指令取代。人的擁有權到期後導航可以再取得，但照上面第 1 點，導航收到 `preempted` 就該讓任務以 `cancelled` 結束，不自己搶回來。
    - 人的 `drive-stop` 一律有效；緊急停止不看來源。
    - `drive-start` 在已經 `ready` 時回 `{ok: true, already: true}`（以前回錯誤）。
-   - `drive-status` 加 `owner {source, since_s, until_s, turn_id}`（沒有擁有者是 null）、`preempted_count`、`last_preempted`。
+   - `drive-status` 加 `owner {source, since_s, until_s, turn_id, hold}`（沒有擁有者是 null）、`preempted_count`、`last_preempted`。
+   - **人停車後的保留期（2026-12-20 補，修「人按停止後導航重送 `drive-start` 就能繼續開」的洞）**：
+     - 人的 `drive-stop` 之後，擁有權留在人身上 `STOP_HOLD_S = 3 s`（`owner.hold = "stop"`）。從按停止那一刻算，停穩關扭力時從關扭力那一刻重算。
+     - 這段時間導航的 `drive-start`、`drive-cmd`、`drive-turn` 都回 `preempted`，沒有效果，車維持 off。導航收尾送的 `drive-stop` 照樣回成功，不動保留期。
+     - `drive-start` 也帶 `source`、檢查擁有權：人在開車時，導航的 `drive-start` 回 `preempted`。
+     - 對 `drive-cmd`、`drive-turn`，擁有權先於 `ready` 檢查，所以車已經 off 時導航看到的是 `preempted`，不只是 `not_ready`。
+     - 為什麼 3 s：導航遇到錯誤通常 1 s 內重試，3 s 讓「重送 start」一定撞到 `preempted`。人自己的指令不受保留期影響。
+     - 這只是 duckd 本機的保底：導航收到 `preempted` 要結束任務（上面第 1 點），不是等保留期過了再開。
+     - 導航自己的 `drive-stop` 不留保留期。緊急停止照舊，不看來源。
+     - `drive-status` 加 `last_stop {source, why, t}`：上一次 `drive-stop` 或緊急停止是誰、為什麼，緊急停止的 `source` 是 null。安全條件停車照舊看 `torque_off.why` 與 `fault`。
+     - 驗證層級：duckd 單元測試（mock）；假 duckd 只補欄位、不做仲裁；沒有上機。
 
 **誰可以啟動任務**：
 
