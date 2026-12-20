@@ -102,7 +102,7 @@ RISE_SPEED = math.radians(15.0)  # 叫醒時從休息姿勢抬到對話姿勢的
 RISE_MIN = math.radians(3.0)  # 離對話姿勢不到這麼多就不另外抬
 RISE_TOL = math.radians(6.0)  # 回讀和目標差這麼多以內算抬到了
 RISE_EXTRA_S = 3.0  # 最多等「距離／速度＋這麼多秒」；到時沒抬到就放棄：放回休息姿勢、關扭力
-RISE_HOLD_MAX_S = 60.0
+RISE_HOLD_MAX_S = 60.0  # 本機 rise 的 hold_s 上限（ADR-0030：控制台任務期間每 20 s 續一次）
 #: 看路請求（ADR-0029 §2.1、ADR-0030；A 線 PR 5）：導航想前進時每 0.5 s 送一次 `head-look`，有效 ≤ 1 s（deadman）。
 #: 看路姿勢只在這裡定（請求不帶角度）：脖子、左右、側傾 0，只低頭。左右固定 0：12-19 head_yaw 往左轉時眼睛螢幕花過。
 NAV_LOOK_TTL_MAX_S = 1.0
@@ -114,7 +114,7 @@ AWAKE_MAX_ENGAGED_S = 2 * 3600.0  # 座上連續出力這麼久：休息一次
 AWAKE_BREAK_S = 10 * 60.0  # 休息多久才再抬
 NAV_LOOK_HEAD_PITCH_DEFAULT_DEG = -38.0  # 暫定（ADR-0029 §2.1；鏡頭實際俯角待實機量）
 NAV_LOOK_HEAD_PITCH_RANGE_DEG = (-45.0, 0.0)
-NAV_LOOK_TOL = math.radians(5.0)  # 到位容差（重力下垂，暫定 ±5°，待實機量；容差只在這裡定）  # 本機 rise 的 hold_s 上限（ADR-0030：控制台任務期間每 20 s 續一次）
+NAV_LOOK_TOL = math.radians(5.0)  # 到位容差（重力下垂，暫定 ±5°，待實機量；容差只在這裡定）
 RISE_RETRY_S = 120.0  # 抬不起來之後，這麼久之內不再自動接手（不在對話中一直抬、一直失敗）
 REST_TIMEOUT_S = 10.0  # 放到休息姿勢最多等這麼久（systemd 的 TimeoutStopSec 是 15 s）
 MISSION_ACTIONS = ("where", "places", "go_to", "find_person", "return_home", "follow_me", "wait_here")
