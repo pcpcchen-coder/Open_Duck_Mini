@@ -53,3 +53,11 @@ def validate_event():
         assert not errors, [e.message for e in errors]
 
     return check
+
+
+@pytest.fixture(autouse=True)
+def _no_real_state_dir(tmp_path_factory, monkeypatch):
+    """測試不能寫到 ~/duck/nav/state（真的位姿檔與任務鎖）：預設目錄一律換成暫存資料夾。"""
+    from duck_nav import tapgo
+
+    monkeypatch.setattr(tapgo, "DEFAULT_STATE_DIR", tmp_path_factory.mktemp("nav_state"))

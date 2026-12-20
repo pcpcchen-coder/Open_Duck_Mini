@@ -149,7 +149,8 @@ def test_runner_cli_uses_overlay_start(tmp_map, capsys):
 
     _run(["set", "--map", str(tmp_map), "--at", "0.3,2.2", "--no-duckd-check"], capsys)
     # duckd 不存在：執行器會在 begin 之後的第一拍失敗，但要先成功載入覆蓋檔、印出套用訊息
-    rc = runner_main(["--map", str(tmp_map), "--socket", str(tmp_map.parent / "no.sock"), "--start", "start", "go", "home_spot"])
+    rc = runner_main(["--map", str(tmp_map), "--socket", str(tmp_map.parent / "no.sock"), "--start", "start",
+                      "--state-dir", str(tmp_map.parent / "state"), "go", "home_spot"])
     err = capsys.readouterr().err
     assert "套用鴨子的家" in err and rc != 2
 

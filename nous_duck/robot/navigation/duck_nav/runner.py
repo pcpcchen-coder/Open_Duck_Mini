@@ -25,7 +25,8 @@
 3. `Navigator.step(frame)` → `drive-cmd {vx, vy: 0, yaw, duration}`；`yaw` 是車身轉速。duration 0.3 s 每拍重送：
    執行器被殺掉時，duckd 最多 0.3 s 後照斜坡停車。
 4. 外部停止：送出過指令之後，`drive-status` 的 `state` 變成 `stopping`／`off`（不是自己送的停止）→ 任務取消，
-   `cause: stopped_externally`，不再 `drive-start`、不送指令、不送 `drive-stop`。重新 `drive-start` 只在任務一開始、
+   `cause: stopped_externally`（這一趟發生的行駛中低電壓停車——`fault` 有 `low_voltage` 開頭的一條或 `low_voltage.hold_remaining_s` > 0——改成 `cause: low_voltage`，A 線 #288；
+   `drive-start`／`drive-cmd` 回 `reason: low_voltage` 也一樣），不再 `drive-start`、不送指令、不送 `drive-stop`。重新 `drive-start` 只在任務一開始、
    還沒送出過指令時做（例如等零偏）。
 5. 看門狗：`drive-status` 連續讀不到超過 0.3 s、duckd 回 estop 或 `imu_*` → 送一次 `drive-stop`，任務取消（cause 照實）。
 6. 任務結束（成功、失敗、看門狗取消）→ `drive-stop`；讓給人或外部停止的取消不送。
@@ -218,6 +219,22 @@ class FrameBuilder:
         return self._od_speed
 
 
+def low_voltage_stop(st: dict | None) -> bool:
+    """duckd 是不是**這一趟**因為行駛中低電壓停車（A 線 #288）。只認有新鮮度的訊號：
+    `fault` 裡有 `low_voltage` 開頭的一條（fault 在 drive-start 時清掉），或 `low_voltage.hold_remaining_s` > 0
+    （保留期內不能出發，任務中途看到一定是這一趟剛觸發）。
+    不看 `last_stop.cause`：安全監看的停車（過熱、堵轉……）不更新 last_stop，上一趟的低電壓會留著，會回報錯原因（整合線 2026-12-20）。"""
+    if not st:
+        return False
+    if any(str(f).startswith("low_voltage") for f in (st.get("fault") or [])):
+        return True
+    lv = st.get("low_voltage")
+    try:
+        return isinstance(lv, dict) and float(lv.get("hold_remaining_s") or 0) > 0
+    except (TypeError, ValueError):
+        return False
+
+
 class NavRunner:
     """一個任務的執行器。`request(req) -> dict | None` 是 duckd 本機控制介面（測試時換成假 duckd）。"""
 
@@ -252,6 +269,19 @@ class NavRunner:
         self._drive_start(self.clock())
         return r
 
+    def begin_point(self, x: float, y: float, yaw: float | None, start_pose: Pose2D, sigma_xy: float = 0.02,
+                    sigma_yaw: float = 0.05) -> dict:
+        """從給定的位姿與不確定度出發，走到地圖上的任意一點（ADR-0030）。"""
+        self.nav.on_dock = False
+        self.nav.loc.set_pose(start_pose, sigma_xy, sigma_yaw)
+        r = self.nav.go_to_point(x, y, yaw)
+        if r.get("status") != "accepted":
+            self._finish(False, r.get("reason"), "rejected")
+            return r
+        self._status_ok_t = self.clock()
+        self._drive_start(self.clock())
+        return r
+
     def _drive_start(self, now: float) -> bool:
         self._last_start_try = now
         r = self._drive("drive-start")
@@ -262,8 +292,9 @@ class NavRunner:
             self.result.preempted = {"from": "drive-start", "owner": r.get("owner")}
             self._abort("operator_preempted", send_stop=False)
             return False
-        if r and str(r.get("reason", "")) in ("imu_unavailable", "imu_calibration_invalid"):
-            self._abort(str(r["reason"]), send_stop=False)  # imu_bias_not_ready 是暫時的：靜止 1 s 後再試
+        if r and str(r.get("reason", "")) in ("imu_unavailable", "imu_calibration_invalid", "low_voltage"):
+            # imu_bias_not_ready 是暫時的：靜止 1 s 後再試。low_voltage：duckd 剛因行駛中低電壓停車、保留期內（A 線 #288）
+            self._abort(str(r["reason"]), send_stop=False)
         return False
 
     # ------------------------------------------------------------ 每拍
@@ -302,7 +333,7 @@ class NavRunner:
             # （人按停止、安全條件、匯流排被借走）。讓：任務取消，不再 drive-start、不送指令（人的 drive-stop 會清掉擁有權，
             # 只看 owner 抓不到）。
             self.result.stopped = {"state": st.get("state"), "fault": list(st.get("fault") or [])}
-            self._abort("stopped_externally", send_stop=False)
+            self._abort("low_voltage" if low_voltage_stop(st) else "stopped_externally", send_stop=False)
             return self.result
 
         out = self.nav.step(frame)
@@ -330,6 +361,8 @@ class NavRunner:
             if reason == "preempted":  # 人在開車：讓，不重試、不搶回來（§2.3 第 1 點）
                 self.result.preempted = {"from": "drive-cmd", "owner": r.get("owner")}
                 self._abort("operator_preempted", send_stop=False)
+            elif reason == "low_voltage":  # duckd 已照斜坡停車（A 線 #288）：不送 drive-stop，任務失敗
+                self._abort("low_voltage", send_stop=False)
             elif reason.startswith("imu_") or reason == "estop" or "estop" in str(r.get("error", "")).lower() or "緊急停止" in str(r.get("error", "")):
                 self._abort(reason or "estop")
         return self.result
@@ -467,6 +500,8 @@ def main(argv=None) -> int:
     ap.add_argument("--speed", type=float, help="前進速度（m/s），只能比設定檔慢；沒給照設定檔（ADR-0028 §6 首跑用慢速）")
     ap.add_argument("--turn-rate", type=float, help="原地轉的車身轉速（rad/s），只能比設定檔慢；邊走邊轉也不超過它")
     ap.add_argument("--odom-cal", type=Path, help="鏈輪里程比例的本機校正檔（duck-odom-cal；沒給＝k 1.0、未校正；ADR-0028 §2.9）")
+    ap.add_argument("--state-dir", type=Path, default=None,
+                    help="任務鎖與位姿檔的目錄（預設 ~/duck/nav/state；和控制台點地圖出發共用，ADR-0030 §4.4）")
     ap.add_argument("action", choices=["go"])
     ap.add_argument("place")
     a = ap.parse_args(argv)
@@ -496,7 +531,30 @@ def main(argv=None) -> int:
     print(f"前進 {g.FWD_CMD:.3f} m/s、原地轉 {g.TURN_CMD:.3f} rad/s、邊走邊轉上限 {nav.cfg.steer_yaw_max:.3f} rad/s、"
           f"距離上限 {a.max_distance:.1f} m、鏈輪里程比例 k {k:.4f}（{'校正檔 ' + a.odom_cal.name if k_cal else '未校正'}）",
           file=sys.stderr)
-    runner = NavRunner(nav, unix_request(a.socket))
+    from . import tapgo  # 延後 import：tapgo 也 import 這個模組
+
+    state_dir = a.state_dir or tapgo.DEFAULT_STATE_DIR
+    # 拿鎖和跑任務分開接：任務中途的 OSError 不能被當成「拿不到鎖」（整合線 2026-12-20）
+    lock = tapgo.mission_lock(state_dir)
+    try:
+        lock.__enter__()
+    except BlockingIOError:
+        print("已經有任務在跑（任務鎖被拿著，例如控制台點地圖出發），這次不開始", file=sys.stderr)
+        return 1
+    except OSError as exc:
+        print(f"拿不到任務鎖（{exc}），這次不開始", file=sys.stderr)
+        return 1
+    try:
+        return _go(a, m, nav, pose, state_dir)
+    finally:
+        lock.__exit__(None, None, None)
+
+
+def _go(a, m, nav, pose, state_dir) -> int:
+    from . import tapgo
+
+    request = unix_request(a.socket)
+    runner = NavRunner(nav, request)
     r = runner.begin(a.place, pose)
     if r.get("status") != "accepted":
         print(f"任務沒有開始：{r}", file=sys.stderr)
@@ -509,8 +567,22 @@ def main(argv=None) -> int:
             nxt += period
             time.sleep(max(0.0, nxt - time.monotonic()))
     except KeyboardInterrupt:
-        runner._abort("interrupted")
+        tapgo._safe_abort(runner, "interrupted")
+    except Exception as exc:  # noqa: BLE001  任務中途出錯：先停車，再照樣寫位姿、印結果
+        print(f"任務迴圈出錯，停車：{exc!r}", file=sys.stderr)
+        tapgo._safe_abort(runner, "internal_error")
     res = runner.result
+    # 位姿檔：和控制台點地圖出發共用（ADR-0030 §5.1），完成、失敗、取消都寫終點的估計；讀不到 duckd 就不寫
+    try:
+        marks = tapgo.duckd_marks(request({"cmd": "drive-status"}))
+        if nav.loc.pose is not None and marks and marks.get("distance_m") is not None and marks.get("yaw_deg") is not None:
+            tapgo.write_pose(state_dir, m.map_version,
+                             tapgo.PoseState(nav.loc.pose, nav.loc.pos_sigma, nav.loc.yaw_sigma, "mission_end"), marks, tapgo.boot_id())
+            print("已記下終點位置（位姿檔）", file=sys.stderr)
+        else:
+            print("讀不到 duckd 的里程或航向：沒有記終點位置，下一趟要先回家或在地圖上指定", file=sys.stderr)
+    except Exception as exc:  # noqa: BLE001
+        print(f"位姿檔寫不了（{exc!r}）：下一趟要先回家或在地圖上指定", file=sys.stderr)
     for e in res.events:
         if e.get("event") in ("mission_done", "mission_failed"):
             print(json.dumps(e, ensure_ascii=False))
