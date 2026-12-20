@@ -61,7 +61,7 @@ BIAS_MIN_SAMPLES = 10
 # 轉到角度的一段（控制台、duckd 的 drive-turn；A 線與 J 線 2026-12-19 對齊）
 TURN_MAX_DEG = 720.0  # |角度| 上限
 TURN_HEARTBEAT_S = 0.5  # 這麼久沒收到同一個 turn_id 的心跳就照斜坡停
-TURN_RESULTS = ("reached", "cancelled", "heartbeat_lost", "imu_lost", "safety", "timeout", "preempted")
+TURN_RESULTS = ("reached", "cancelled", "heartbeat_lost", "imu_lost", "safety", "timeout", "preempted", "low_voltage")
 # 轉速追蹤內迴路（初始值，沒有實機調過）
 RATE_KP = 0.5
 RATE_KI = 2.0  # 1/s

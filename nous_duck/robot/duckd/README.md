@@ -351,6 +351,14 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
   - `imu-status`：`{ok, age_s, euler_deg, accel, gyro, calibration, temperature_c, scale, scale_source, bias_ready, …}`（控制台畫面用）。
   - 驗證層級：單元測試＋模擬匯流排＋假陀螺儀、假 BNO055（mock），**沒有上過實機**。實機讀法（z 軸、單位、正負號）只有台架工具與 A 線實驗腳本驗過。
   - 還沒做：給導航的 gyro_z（ADR-0027 §2.4 E）要等 duck-link schema 升版那一批，duckd 現在沒有送 SensorFrame。
+- **行駛中低電壓停車**（2026-12-20，使用者同意做進 duckd，取代台架腳本 guard.sh 的電壓部分）：
+  - 讀值：兩顆驅動舵機（校正檔的左右 ID，預設 40、41）自己回報的電壓，和安全監看同一筆，每 0.25 s 一次；只在扭力開著（`ready`）時算。
+  - 同一次讀值任一顆 < 門檻算一筆低；**連續兩筆**低就照減速斜坡停車（約 0.25～0.5 s）。中間有一筆不低就歸零（單筆雜訊不停，12-20 nav5 就是單筆 6.9 V）。
+  - 門檻預設 7.3 V，duckd 啟動參數 `--drive-low-voltage-stop-v` 可改（夾在 6.8～7.8 V）。不放設定頁（ADR-0019 §2.6：安全門檻不上設定頁）。
+  - **不看來源、不看擁有權**：搖桿、`duckd-ctl`、導航任務都一樣停；擁有權清掉。停車後 **10 s** 內任何來源的 `drive-start`／`drive-cmd`／`drive-turn`（新的）都回 `{ok:false, reason:"low_voltage", retry_after_s, low_voltage}`，過了照常可以再出發（電壓還撐不住就會再停一次）。
+  - 分得出原因：`drive-status.last_stop` 是 `{source:null, cause:"low_voltage", why, t}`；`fault` 有一條 `low_voltage：…`；正在跑的 `drive-turn` 結果是 `low_voltage`（不是 safety）；`drive-status.low_voltage` 是 `{stop_v, confirm, hold_s, consecutive, hold_remaining_s, last_trip{t, threshold_v, consecutive, readings[{id, voltage}], why}}`。
+  - 這是電池撐不住大電流的早期停車，不鎖住；duck_tracks 安全監看的電壓門檻（6.6 V，舵機保護，鎖住）、duckd 的 6.6 V 電池門檻照舊。Pi 的 throttled 不在這裡（台架腳本照舊「非 0x0 就停」）。
+  - 驗證層級：單元測試（SpyBus 模擬匯流排＋假陀螺儀，mock，`tests/test_tracks_low_voltage.py`）。假 duckd 只有欄位形狀、不會觸發。**沒有實機**。
 - **還沒有**：翻倒（傾角）保護（duckd 有 BNO055 了，但只用 z 軸當航向）。
 - **控制端消失時輪子不會停**：輪模式（模式 1）的舵機照最後寫進去的速度一直轉，直到收到新指令或斷電。三種情況：
   1. **Pi 斷電或當機、舵機電源還在**（12-11 的斷電就是這樣，腿還硬著）：duckd、systemd 都不在了，軟體完全救不到。**最需要處理。**
