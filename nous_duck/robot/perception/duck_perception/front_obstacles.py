@@ -155,6 +155,11 @@ class FrontObstacleDetector:
         bm.setSpeckleRange(p.speckle_range)
         bm.setMinDisparity(0)
         self._bm = bm
+        #: 校正程式找「自己入鏡的區域」用：設成 True 時 `detect` 會把這一幀高出地面的像素留在 `last_bump_mask`、
+        #: 比對不到視差的像素（扣掉 StereoBM 永遠算不到的邊緣）留在 `last_unseen_mask`。都是布林圖，不是影像。
+        self.keep_bump_mask = False
+        self.last_bump_mask: np.ndarray | None = None
+        self.last_unseen_mask: np.ndarray | None = None
         self._geo: _Geometry | None = None
         self._bm_ok = None
         if calib is not None:
@@ -252,6 +257,9 @@ class FrontObstacleDetector:
         valid_px = disp > 0.5
         for u0, v0, u1, v1 in c.self_mask:
             valid_px[max(v0, 0) : max(v1, 0), max(u0, 0) : max(u1, 0)] = False
+        if self.keep_bump_mask:
+            self.last_unseen_mask = ~valid_px & self._bm_ok
+            self.last_bump_mask = None
         roi = geo.roi & self._bm_ok
         valid_ratio = float(valid_px[roi].mean()) if roi.any() else 0.0
         stats = {"mean_luma": round(mean_luma, 1), "valid_ratio": round(valid_ratio, 3)}
@@ -267,6 +275,10 @@ class FrontObstacleDetector:
         base = cam @ geo.R.T + geo.origin
         x, y, z = base[:, 0], base[:, 1], base[:, 2]
         bump = (z >= p.min_height_m) & (z <= p.max_height_m) & (np.abs(y) <= p.detect_half_w_m) & (x > 0) & (x <= p.max_range_m)
+        if self.keep_bump_mask:
+            m = np.zeros(valid_px.shape, dtype=bool)
+            m[vv[bump], uu[bump]] = True
+            self.last_bump_mask = m
         bump_pts = self._cluster(x[bump], y[bump])
         stats["bump_px"] = int(bump.sum())
         hole_pts, hole_mask = self._holes(geo, geo.roi_wide, valid_px)
