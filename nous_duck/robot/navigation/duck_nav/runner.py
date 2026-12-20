@@ -372,6 +372,25 @@ class NavRunner:
         r.cause = cause
 
 
+ODOM_CAL_FORMAT = "duck-odom-cal"
+#: 校正值的合理範圍：超出多半是量錯或填錯（木地板三趟約 1.009，ADR-0028 §2.9）
+ODOM_K_RANGE = (0.8, 1.2)
+
+
+def read_odom_cal(path: Path | None) -> tuple[float, bool]:
+    """本機的鏈輪里程比例校正檔 → (k, 有沒有校正)。沒給檔案：(1.0, False)。
+    格式：`{"format": "duck-odom-cal", "format_version": 1, "k": 1.009, ...}`（其他欄位如地面、量測日期只供人看）。"""
+    if path is None:
+        return 1.0, False
+    d = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(d, dict) or d.get("format") != ODOM_CAL_FORMAT or d.get("format_version") != 1:
+        raise ValueError(f"{Path(path).name} 不是 {ODOM_CAL_FORMAT} 第 1 版")
+    k = d.get("k")
+    if isinstance(k, bool) or not isinstance(k, (int, float)) or not ODOM_K_RANGE[0] <= k <= ODOM_K_RANGE[1]:
+        raise ValueError(f"{Path(path).name} 的 k 要是 {ODOM_K_RANGE[0]}～{ODOM_K_RANGE[1]} 的數字，收到 {k!r}")
+    return float(k), True
+
+
 def stage1_navigator(duck_map: DuckMap, chassis: str = "tracks_legless", speed: float | None = None,
                      turn_rate: float | None = None, **nav_overrides) -> Navigator:
     """第一階段（純里程）的導航器：設定檔＋`dead_reckoning`、`require_gyro`、`vel_frac` 0.05（ADR-0028 §2.4）。
@@ -394,7 +413,7 @@ def stage1_navigator(duck_map: DuckMap, chassis: str = "tracks_legless", speed: 
         gait.TURN_CMD = float(turn_rate)
         gait.TURN_CMD_FINE = float(turn_rate) / 2
         nav_overrides.setdefault("steer_yaw_max", float(turn_rate))
-    cfg = prof.nav_config(dead_reckoning=True, require_gyro=True, **{"drive_check": True, **nav_overrides})
+    cfg = prof.nav_config(dead_reckoning=True, require_gyro=True, **{"drive_check": True, "odom_source": True, **nav_overrides})
     cfg = replace(cfg, localizer=replace(cfg.localizer, vel_frac=0.05))
     return Navigator(duck_map, config=cfg, gait=gait, mock=False)
 
@@ -415,6 +434,7 @@ def main(argv=None) -> int:
     ap.add_argument("--max-distance", type=float, default=8.0, help="純里程模式的距離上限（m）")
     ap.add_argument("--speed", type=float, help="前進速度（m/s），只能比設定檔慢；沒給照設定檔（ADR-0028 §6 首跑用慢速）")
     ap.add_argument("--turn-rate", type=float, help="原地轉的車身轉速（rad/s），只能比設定檔慢；邊走邊轉也不超過它")
+    ap.add_argument("--odom-cal", type=Path, help="鏈輪里程比例的本機校正檔（duck-odom-cal；沒給＝k 1.0、未校正；ADR-0028 §2.9）")
     ap.add_argument("action", choices=["go"])
     ap.add_argument("place")
     a = ap.parse_args(argv)
@@ -434,13 +454,16 @@ def main(argv=None) -> int:
     else:
         pose = _parse_pose(a.pose)
     try:
-        nav = stage1_navigator(m, speed=a.speed, turn_rate=a.turn_rate, dr_max_distance_m=a.max_distance)
-    except ValueError as exc:
+        k, k_cal = read_odom_cal(a.odom_cal)
+        nav = stage1_navigator(m, speed=a.speed, turn_rate=a.turn_rate, dr_max_distance_m=a.max_distance,
+                               odom_scale=k, odom_scale_calibrated=k_cal)
+    except (OSError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
     g = nav.gait
     print(f"前進 {g.FWD_CMD:.3f} m/s、原地轉 {g.TURN_CMD:.3f} rad/s、邊走邊轉上限 {nav.cfg.steer_yaw_max:.3f} rad/s、"
-          f"距離上限 {a.max_distance:.1f} m", file=sys.stderr)
+          f"距離上限 {a.max_distance:.1f} m、鏈輪里程比例 k {k:.4f}（{'校正檔 ' + a.odom_cal.name if k_cal else '未校正'}）",
+          file=sys.stderr)
     runner = NavRunner(nav, unix_request(a.socket))
     r = runner.begin(a.place, pose)
     if r.get("status") != "accepted":

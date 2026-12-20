@@ -113,6 +113,15 @@ class NavConfig:
     #: 這個任務讀到過鏈輪里程、之後在直行中連續這麼久讀不到：停（`cause = "odometry_lost"`）。
     #: 從來沒讀到過（舊版 duckd、雙足、模擬）不檢查。
     drive_odom_lost_s: float = 1.0
+    #: 距離主來源（ADR-0028 §2.9）：有 `frame.track_speed`（履帶鏈輪里程）就用「鏈輪速率 × `odom_scale`」當前進速度，
+    #: 沒有才用 applied 指令＋步態反應表。方向（正負）照 applied 指令。航向照舊只用陀螺儀。
+    #: 預設關（雙足、模擬沒有鏈輪）；履帶設定檔由 `stage1_navigator` 打開。
+    odom_source: bool = False
+    #: 鏈輪里程的比例 k（實際 ÷ 鏈輪）。預設 1.0＝**未校正**；校正值放本機校正檔（執行器 `--odom-cal`）。
+    odom_scale: float = 1.0
+    odom_scale_calibrated: bool = False
+    #: 這個任務讀到過鏈輪里程、之後暫時讀不到而退回指令速度時，速度雜訊放大的倍數（從沒讀到過＝舊行為，不放大）。
+    odom_fallback_noise: float = 2.0
     #: 純里程模式（ADR-0028 §2.4，家中導航第一階段，沒有標籤）：不停下來掃描找標籤；位置不確定度超過
     #: 「未定位」門檻，或這個任務累積走超過 `dr_max_distance_m`，就停車、任務失敗
     #: （reason `lost`，data.cause `dead_reckoning_limit`）。預設關（雙足與模擬行為不變）。
@@ -189,6 +198,8 @@ class Navigator:
         self._dr_distance = 0.0
         self._reset_drive_check(seen=False)
         self._start_pose: Pose2D | None = None
+        self._odom_sign = 1.0
+        self._src_time = {"odometry": 0.0, "applied": 0.0}  # 這個任務移動中用了哪個距離來源（秒）
         self._stopzone_since: float | None = None
         self._phase_t0 = 0.0
         self._events: list[dict] = []
@@ -301,6 +312,7 @@ class Navigator:
         self._stopzone_since = None
         self._dr_distance = 0.0
         self._reset_drive_check(seen=False)
+        self._src_time = {"odometry": 0.0, "applied": 0.0}
         self._start_pose = self.loc.pose  # 任務開始時的估計姿態：完成時回報「相對起點」的位移（不給地圖座標）
         self._set_phase("undocking" if self.on_dock else "planning")
         # self.t 不一定是「現在」：還沒收到過 frame 時是初值 0（2026-12-20 Pi 首跑：runner 在第一拍之前 go_to，
@@ -414,8 +426,12 @@ class Navigator:
         if a is None or b is None:
             return {}
         fx, ly = to_body(a, b.x, b.y)
-        return {"travel": {"path_m": round(self._dr_distance, 3), "forward_m": round(fx, 3), "left_m": round(ly, 3),
-                           "turn_deg": round(math.degrees(wrap(b.yaw - a.yaw)), 1)}}
+        tr = {"path_m": round(self._dr_distance, 3), "forward_m": round(fx, 3), "left_m": round(ly, 3),
+              "turn_deg": round(math.degrees(wrap(b.yaw - a.yaw)), 1)}
+        if self.cfg.odom_source:  # 距離來源：鏈輪里程（× k，是否校正）與退回指令速度各用了幾秒
+            tr["distance_source"] = {"odometry_s": round(self._src_time["odometry"], 1), "applied_s": round(self._src_time["applied"], 1),
+                                     "odom_k": self.cfg.odom_scale, "odom_k_calibrated": self.cfg.odom_scale_calibrated}
+        return {"travel": tr}
 
     def _done(self, data: dict | None = None) -> None:
         m = self.mission
@@ -458,9 +474,22 @@ class Navigator:
         elif self._gyro_missing_since is None:
             self._gyro_missing_since = self.t
         wz = frame.gyro_z if gyro else self._v_est[2]
-        self.loc.predict(frame.dt, self._v_est[0], self._v_est[1], wz, gyro)
+        vx, vy, noise = self._v_est[0], self._v_est[1], 1.0
+        if cfg.odom_source:
+            if abs(cmd[0]) > 1e-3:
+                self._odom_sign = 1.0 if cmd[0] > 0 else -1.0
+            if frame.track_speed is not None:
+                self._dc_seen = True
+                vx, vy = self._odom_sign * cfg.odom_scale * frame.track_speed, 0.0
+                self._src_time["odometry"] += max(frame.dt, 0.0) if abs(vx) > 1e-3 else 0.0
+            elif self._dc_seen:
+                noise = cfg.odom_fallback_noise  # 讀到過、暫時讀不到：退回指令速度並放大不確定度
+                self._src_time["applied"] += max(frame.dt, 0.0) if abs(vx) > 1e-3 else 0.0
+            else:
+                self._src_time["applied"] += max(frame.dt, 0.0) if abs(vx) > 1e-3 else 0.0
+        self.loc.predict(frame.dt, vx, vy, wz, gyro, vel_sigma_scale=noise)
         if self.mission is not None:
-            self._dr_distance += math.hypot(self._v_est[0], self._v_est[1]) * max(frame.dt, 0.0)
+            self._dr_distance += math.hypot(vx, vy) * max(frame.dt, 0.0)
         self.loc.update(frame.tags)
         if frame.charging is True and self.map.dock is not None:
             self.set_docked()

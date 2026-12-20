@@ -15,7 +15,7 @@ from duck_nav.types import SensorFrame, TagObservation
 def test_no_step_count_anywhere():
     """定位的輸入只有速度、陀螺儀與標籤觀測；沒有步數。"""
     params = set(inspect.signature(Localizer.predict).parameters)
-    assert params == {"self", "dt", "vx", "vy", "yaw_rate", "gyro"}
+    assert params == {"self", "dt", "vx", "vy", "yaw_rate", "gyro", "vel_sigma_scale"}  # 雜訊倍數（§2.9），不是步數
     assert not any("step_count" in f or "steps" in f for f in SensorFrame.__dataclass_fields__)
 
 
