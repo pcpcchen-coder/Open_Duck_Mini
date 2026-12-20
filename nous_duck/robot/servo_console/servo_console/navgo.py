@@ -258,7 +258,7 @@ class NavGo:
     def _fail(self, m: dict, why: str) -> None:
         with self._lock:
             m.update(stage="done", error=why)
-        self.log("warning", f"點地圖出發：沒有出發（{why}）")
+        self.log("warning", f"點地圖出發：{why}")  # why 本身已是「沒有出發：…」或「還沒出發，已取消」
 
     def _mission(self, m: dict) -> None:
         """任務執行緒。外面一層兜底：任何沒預料到的例外都停車、結束子行程、把任務標成結束，不會卡在「進行中」。"""

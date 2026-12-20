@@ -122,11 +122,9 @@ export class HomePanel {
     this.modeGo.addEventListener("click", () => this.setMode("go"));
     this.modeRow.append(el("span", "small", "地圖上要做的事："), this.modeHome, this.modeGo);
     this.expandBtn.type = "button";
-    this.expandBtn.title = "地圖放大到整個畫面寬（頂列與緊急停止照樣看得到）；Esc 縮回";
+    // Esc 在控制台只有「緊急停止」一個意思（main.ts），放大時也一樣；縮回只用這個按鈕（整合線 #292 審查）
+    this.expandBtn.title = "地圖放大到整個畫面寬（頂列與緊急停止照樣看得到）；再按一次縮回";
     this.expandBtn.addEventListener("click", () => this.setExpanded(!this.expanded));
-    window.addEventListener("keydown", (ev) => {
-      if (ev.key === "Escape" && this.expanded) this.setExpanded(false);
-    });
     const intro = el("p", "small muted");
     intro.textContent =
       "在地圖上靠牆的地方點一下或拖曳，放鴨子的家（充電座）。朝向是鴨子停好時面向的方向，預設自動背對最近的牆。貼齊牆面、推出起點與家附近的目的地、每個地點到不到得了，都由鴨子上的導航程式（duck_nav）判斷，這裡照它回的結果顯示。檢查通過才能儲存。";
@@ -202,6 +200,7 @@ export class HomePanel {
     if (!this.goEnabled && this.mode === "go") this.setMode("home");
     else if (s.navgo?.running && this.mode === "home") this.setMode("go"); // 任務在跑（例如重新整理頁面）：直接顯示任務與停止鈕
     this.go?.render(s);
+    if (this.expanded) this.placeExpanded(); // 緊急停止橫幅出現或消失時跟著讓位
     if (this.visible && this.enabled && !this.loaded && !this.loading && !this.loadError) void this.load();
     this.renderAll();
   }
@@ -227,8 +226,16 @@ export class HomePanel {
     requestAnimationFrame(() => this.draw());
   }
 
+  /** 放大時從頂列下面開始；緊急停止、警示橫幅（在頂列正下方）出現時也讓開，不蓋住「解除緊急停止」 */
   private placeExpanded(): void {
-    this.body.style.top = `${(document.querySelector(".console-top") as HTMLElement | null)?.offsetHeight ?? 0}px`;
+    let top = (document.querySelector(".console-top") as HTMLElement | null)?.getBoundingClientRect().bottom ?? 0;
+    document.querySelectorAll<HTMLElement>(".estop-bar, .alarm-bar").forEach((e) => {
+      if (e.hidden) return;
+      const r = e.getBoundingClientRect();
+      if (r.height > 0 && r.top <= top + 1) top = Math.max(top, r.bottom);
+    });
+    const px = `${Math.round(top)}px`;
+    if (this.body.style.top !== px) this.body.style.top = px;
   }
 
   private setMode(m: "home" | "go"): void {

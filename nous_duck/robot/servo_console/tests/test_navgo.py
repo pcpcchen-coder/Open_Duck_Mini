@@ -146,6 +146,8 @@ def test_does_not_depart(rig, setup, why):
     m = wait_done(rig)
     assert m["error"].startswith("沒有出發") and why in m["error"] and m["accepted"] is None
     assert rig.app.navgo._proc is None
+    msgs = [e["message"] for e in rig.app.state()["events"] if e["message"].startswith("點地圖出發：沒有出發")]
+    assert msgs and not any("沒有出發（沒有出發" in t for t in msgs)  # 紀錄不重複前綴
 
 
 def test_history_throttle_does_not_block_but_is_flagged(rig):
