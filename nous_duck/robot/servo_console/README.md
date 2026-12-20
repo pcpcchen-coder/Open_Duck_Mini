@@ -281,7 +281,7 @@ cd nous_duck/robot/servo_console && python3 -m servo_console --mock --fake-duckd
 - **預設關閉**：
   - 啟動時要**同時**給 `--nav-map`（地圖檔）與 `--nav-python`（例如 `~/duck/nav-venv/bin/python`）才會開；`--nav-dir` 是 duck_nav 所在的資料夾，例如 `~/duck/nav`。
   - 沒給時頁面寫「沒有設定地圖」，API 不回任何地圖內容。
-  - 部署腳本（`deploy_console.sh`）目前沒有加這些參數，部署新版不會自動把地圖露出來。
+  - 部署腳本（`deploy_console.sh`）預設不加這些參數，部署新版不會自動把地圖露出來。要開：`CONSOLE_NAV_MAP=<~/duck/nav/maps 裡的檔名> bash deploy_console.sh`（2026-12-20），腳本會先檢查 Pi 上有地圖和 nav-venv。
 - **隱私**：
   - 地圖內容只走 `POST /api/homebase {op, at}` 這一個端點，而且只在打開「家」分頁時才要；`/api/state` 只回開關（`homebase.enabled`、`fixture`）。
   - 地圖內容不進建置出來的 HTML、不寫 log。控制台紀錄只寫「已存新的充電座位置」，不寫座標。
