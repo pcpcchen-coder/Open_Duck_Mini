@@ -355,7 +355,7 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
     - 優先序：放開／休息 → 抬頭或低頭的移動 → 手勢 → 追蹤 → 本機 look 停留 →（對話中：抬回對話姿勢）→ **看路** → presence。對話時頭抬回對話姿勢、對話動作照常；對話結束、請求還在就再低頭。
     - **不會讓頭出力、不解除停放或急停**：頭放鬆、停放、休息、急停時請求照收，`head.look.blocked` 照實回報（relaxed／parked／rest／estop），導航照 ADR-0029 直接失敗。
     - 請求有效時：不算閒置（不會自動放開頭）；不開始追臉（已在追臉就結束）；`rise` 回 `superseded`；rise 的停留被取代。
-    - 結束：`{"release":true}` 或過期 → 頭抬回對話姿勢並停留 60 s（`RISE_HOLD_MAX_S`），之後交給 presence、照既有規則放開。`{"release":true,"rise":false}`（安全條件失敗時）不抬、交給 presence。
+    - 結束：`{"release":true}` 或過期 → 頭抬回對話姿勢並停留 60 s（`RISE_HOLD_MAX_S`），之後交給 presence、照既有規則放開。`{"release":true,"rise":false}`（安全條件失敗時）不抬、交給 presence。**duckd 自己也擋**（過期時 runner 帶不了 rise:false）：行駛低電壓停車保持期、履帶安全停車的 fault（IMU、堵轉…）、頭部的電壓或溫度保護、電池預警或危險時不抬，`look.last.rise_veto` 寫原因。`rise` 回 `superseded` 時帶 `owner`（`nav_look`／`gesture`／`tracking`／`local`）。
     - status `head` 加 `actual_t`（讀回時間，`time.monotonic()`）、owner 新值 `nav_look`、`look{requested, active, source, target_deg, at_pose, tol_deg, blocked, expires_in_s, last}`；`at_pose` 容差 ±5°（暫定，重力下垂待實機量）。
     - 驗證層級：單元測試（MockBody，`tests/test_nav_look.py` 11 項），**沒有實機**；看路姿勢的線束與眼睛螢幕要使用者同意後做靜態檢查。
   - 2026-12-20 人停車後的保留期（ADR-0028 §2.3 第 3 點）：

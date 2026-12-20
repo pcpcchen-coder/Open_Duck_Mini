@@ -998,13 +998,15 @@ class Duckd:
             if a.fallen:
                 return fail("fallen", "fallen")
             if self._nav_requested(now):
-                return {"ok": True, "reason": "superseded", "rising": False, "already": False,
+                return {"ok": True, "reason": "superseded", "owner": "nav_look", "rising": False, "already": False,
                         "detail": "導航任務在看路（nav_look）：任務中頭低著看路，到點後 duckd 自己抬回對話姿勢"}
             h = self.head_hold
             if a.head_enabled and not self.parked:
                 if hold_s is not None and (self.player.active or self.tracking != "none"
                                            or (h is not None and h["kind"] != "rise")):
                     return {"ok": True, "reason": "superseded", "rising": False, "already": False,
+                            "owner": ("gesture" if self.player.active or h is not None and h["kind"] == "gesture"
+                                      else "tracking" if self.tracking != "none" else "local"),
                             "detail": "頭正由別的來源控制（look、手勢或追蹤），不搶回來"}
                 if self.presence.state in CONVERSATION_STATES:
                     return {"ok": True, "reason": "conversation", "rising": False, "already": False,
@@ -1114,8 +1116,9 @@ class Duckd:
         a = self.arbiter
         can = (a.head_enabled and not self.parked and self._releasing_until is None
                and not a.estop_reason and not a.fallen)
+        safety = self._nav_rise_veto(now)  # 過期（runner 當掉）也擋得到：不靠 runner 記得帶 rise:false
         raised = False
-        if rise and held and can:
+        if rise and held and can and safety is None:
             self._begin_rise(now)
             if self._rise is not None:
                 raised = True
@@ -1124,9 +1127,28 @@ class Duckd:
                     self._set_hold("rise", now + RISE_HOLD_MAX_S, "local")
         if not raised and self.head_hold is None:
             self.presence_motion = True
-        self.nav_look_last = {"at": round(now, 2), "why": why, "rise": raised,
+        self.nav_look_last = {"at": round(now, 2), "why": why, "rise": raised, "rise_veto": safety if rise and held else None,
                               "seconds": round(now - req["since"], 2)}
         log.info("看路請求結束（%s）：%s", why, "抬回對話姿勢" if raised else "交給 presence")
+
+    def _nav_rise_veto(self, now: float) -> str | None:
+        """看路結束時不抬頭的安全原因（duckd 自己判斷；C 線、J 線、整合線 2026-12-21）。None＝可以抬。
+
+        行駛低電壓停車保持期、履帶安全停車（IMU、堵轉、過熱…，下次 drive-start 前都在 fault）、頭部的電壓或溫度保護、
+        電池預警或危險：不再多出一次抬頭出力，交給 presence（之後照既有規則放開）。急停、跌倒另外在呼叫端擋。"""
+        t = self.tracks
+        if t is not None:
+            if hasattr(t, "_low_v_held") and t._low_v_held(now) is not None:
+                return "low_voltage"
+            if t.fault:
+                return "drive_fault"
+        r = self.reading
+        if r is not None and r.block:
+            return f"head_block:{r.block[0]}"
+        b = getattr(self, "battery", None)
+        if b is not None and b.level != "ok":
+            return f"battery_{b.level}"
+        return None
 
     def _nav_step(self, now: float) -> None:
         """頭部仲裁鏈的看路層：還沒低頭就同步慢慢低到看路姿勢（不受接手視窗限制，視窗改以看路姿勢為中心）；

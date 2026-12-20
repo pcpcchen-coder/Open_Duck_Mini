@@ -146,3 +146,54 @@ def test_pitch_setting_clamped():
     h, _ = _harness()
     assert h.core.set_nav_look_head_pitch(-60) == -45.0
     assert h.core.set_nav_look_head_pitch(10) == 0.0
+
+
+def _stub_tracks(h, held=False, fault=()):
+    class T:
+        def __init__(self):
+            self.fault = list(fault)
+            self.state = "off"
+
+        def _low_v_held(self, now):
+            return {"reason": "low_voltage"} if held else None
+
+        def step(self, now):
+            pass
+
+        def stop(self, now, why=""):
+            pass
+
+        def halt_now(self, why):
+            pass
+    h.core.tracks = T()
+
+
+@pytest.mark.parametrize("kind,expect", [("low_voltage", "low_voltage"), ("fault", "drive_fault"),
+                                         ("battery", "battery_warn")])
+def test_expiry_does_not_rise_under_safety_conditions(kind, expect):
+    h, body = _harness()
+    look_for(h, 8.0)
+    if kind == "low_voltage":
+        _stub_tracks(h, held=True)
+    elif kind == "fault":
+        _stub_tracks(h, fault=["IMU 讀不到"])
+    else:
+        h.core.battery._warn.on = True
+    h.run(1.5)  # runner 當掉：過期（視同 rise:true），但 duckd 自己擋
+    last = h.core.nav_look_last
+    assert last["why"] == "expired" and last["rise"] is False and last["rise_veto"] == expect
+    assert h.core.head_hold is None and h.core.presence_motion
+
+
+def test_release_rise_true_also_vetoed():
+    h, _ = _harness()
+    look_for(h, 8.0)
+    _stub_tracks(h, held=True)
+    h.core.local_head_look(h.t, release=True, rise=True)
+    assert h.core.nav_look_last["rise"] is False and h.core.nav_look_last["rise_veto"] == "low_voltage"
+
+
+def test_superseded_says_owner():
+    h, _ = _harness()
+    look_for(h, 3.0)
+    assert h.core.local_rise(h.t, hold_s=20)["owner"] == "nav_look"
