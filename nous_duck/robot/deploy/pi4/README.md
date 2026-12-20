@@ -231,6 +231,8 @@ bash nous_duck/robot/deploy/pi4/deploy_console.sh            # 控制台（交�
 
 ## 常見問題
 
+- **換電池前先關機**：Pi 和舵機共用電池時，先 `ssh duck-pi4 'sync; sudo systemctl poweroff'`，等 Pi 的綠燈不再閃才拔電池。2026-12-20 直接斷電換電池，`/etc/netplan/` 的網路設定檔被寫成 0 byte，開機後連不上 Wi-Fi，要接螢幕用 `nmcli` 重新連線（使用者自己輸入密碼）。
+
 - **`ssh duck-pi4` 找不到主機**：先 `ping duck-pi4.local`；不行就到路由器的 DHCP 清單找 `duck-pi4` 的 IP，用 `ssh duck@<IP> -i ~/.ssh/nous_duck_pi4`。
 - **Wi-Fi 沒連上**：接網路線（`eth0` 會自動 DHCP）登入後用 `nmcli` 檢查；SSID 大小寫要完全一致。只支援 WPA2-PSK（WPA2/WPA3 混合模式可以；純 WPA3 的路由器要另外設定）。
 - **想重來**：重新執行腳本即可；每次會產生新的 cloud-init `instance-id`。重燒後 Pi 的主機金鑰會變，`ssh` 會警告 `REMOTE HOST IDENTIFICATION HAS CHANGED`，先執行 `ssh-keygen -R duck-pi4.local`。

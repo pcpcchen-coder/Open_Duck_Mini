@@ -25,9 +25,14 @@ from duck_nav.runner import FrameBuilder, NavRunner, stage1_navigator, unix_requ
 START = Pose2D(1.6, 1.5, math.pi / 2)  # 客廳，面朝北（合成的家）
 
 
+#: 假時鐘的起點。Pi 上執行器用 time.monotonic()（開機秒數），不是從 0 起算；起點故意給大的數字，
+#: 「把 0 當時間起點」的錯在這裡就會抓到（2026-12-20 Pi 首跑：開機約 800 s，任務一開始就 timeout）。
+CLOCK_T0 = 10_000.0
+
+
 class Clock:
-    def __init__(self):
-        self.t = 100.0
+    def __init__(self, t0=CLOCK_T0):
+        self.t = t0
 
     def __call__(self):
         return self.t
@@ -36,8 +41,8 @@ class Clock:
 class Rig:
     """假 duckd＋執行器，時間由測試推進；同時積出車的「真實位置」（mock）。"""
 
-    def __init__(self, home, start=START, warm=1.5, **nav_kw):
-        self.clock = Clock()
+    def __init__(self, home, start=START, warm=1.5, t0=CLOCK_T0, **nav_kw):
+        self.clock = Clock(t0)
         self.fake = FakeDuckd(expressions=[], clock=self.clock)
         self.down = False  # True：duckd 連不上
         self.sent: list[dict] = []
@@ -655,3 +660,56 @@ def test_firstrun_line_slow_mission_on_fake_duckd(place):
     cmds = _runner_cmds(r, "drive-cmd")
     assert max(c["vx"] for c in cmds) <= 0.06 + 1e-9
     assert max(abs(c["yaw"]) for c in cmds) < 0.2  # 只有小修正，沒有原地轉
+    # 完成事件帶相對起點的估計位移（實機量誤差時直接和捲尺比），沒有地圖座標
+    done = [e for e in res.events if e.get("event") == "mission_done"][-1]["data"]
+    tr = done["travel"]
+    assert set(tr) == {"path_m", "forward_m", "left_m", "turn_deg"} and "x" not in done and "pose" not in done
+    assert abs(tr["forward_m"] - goal.x) < 0.13 and abs(tr["left_m"]) < 0.05 and abs(tr["turn_deg"]) < 5
+    assert tr["path_m"] >= tr["forward_m"] - 1e-6
+
+
+# ---------------------------------------------------------------- 時間起點（2026-12-20 Pi 首跑 timeout）
+
+
+@pytest.mark.parametrize("t0", [0.0, 100.0, 800.0, 1e6])
+def test_mission_works_whatever_the_clock_origin(home, t0):
+    """執行器在第一拍之前就 go_to；任務的時間起點要用第一個 frame 的時間，不是導航器的初值 0。
+    修之前：t0 = 800、1e6 時第一拍就 mission_failed（timeout、phase planning），一筆 drive-cmd 都沒送。"""
+    r = Rig(home, t0=t0)
+    assert r.runner.begin("hallway", START)["status"] == "accepted"
+    r.run(120)
+    res = r.runner.result
+    assert res.done and res.ok, (res.reason, res.cause)
+    assert r.nav.last_mission.started_t >= t0
+
+
+def test_mission_timeout_still_counts_from_first_frame(home):
+    """修正不能讓逾時失效：從第一個 frame 起算，超過 mission_timeout_s 照樣 timeout。"""
+    r = Rig(home, t0=800.0, mission_timeout_s=5.0)
+    r.runner.begin("hallway", START)
+    r.run(30)
+    res = r.runner.result
+    assert res.done and not res.ok and res.reason == "timeout"
+    t_fail = r.clock.t
+    assert 800.0 + 1.5 + 5.0 <= t_fail <= 800.0 + 1.5 + 5.0 + 0.2  # warm 1.5 s 之後開始，約 5 s 後失敗
+    assert len(_runner_cmds(r, "drive-cmd")) > 0  # 有走一段（不是一開始就失敗）
+
+
+def test_second_mission_after_long_idle_without_frames(home):
+    """常駐的呼叫端：兩個任務之間很久沒送 frame（時鐘跳 1000 s），新任務的時間起點仍要用下一個 frame 的時間，
+    不能用很久以前最後一個 frame 的時間（否則閒置超過 mission_timeout_s 就一開始 timeout）。"""
+    r = Rig(home)
+    r.runner.begin("hallway", START)
+    r.run(120)
+    assert r.runner.result.ok
+    r.clock.t += 1000.0  # 閒置：沒有任何 frame
+    r.run_fake(1.5)
+    end = home.places["hallway"]
+    back = Pose2D(end.x, end.y, end.yaw if end.yaw is not None else 0.0)
+    r.runner = NavRunner(r.nav, r.request, clock=r.clock)  # 同一個導航器（常駐），新的一趟
+    r.sent.clear()
+    assert r.runner.begin("living_room", back)["status"] == "accepted"
+    r.run(120)
+    res = r.runner.result
+    assert res.done and res.ok, (res.reason, res.cause)
+    assert r.nav.last_mission.started_t > r.clock.t - 120

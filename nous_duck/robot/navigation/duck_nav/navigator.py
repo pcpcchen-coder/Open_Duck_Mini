@@ -156,7 +156,11 @@ class Navigator:
         self.last_mission: Mission | None = None
         self.closed_doors: set[str] = set()
         self.on_dock: bool | None = None
+        #: 目前時間（秒）＝最後一個 `SensorFrame.t`。時間基準由呼叫端決定（模擬從 0、Pi 上是 time.monotonic()，開機秒數）。
+        #: 任務的時間起點（`started_t`、階段起點）一律在任務開始後的下一個 frame 補上（`_mission_t_pending`）：
+        #: 開始任務時的 self.t 可能是初值 0，或很久以前最後一個 frame 的時間（常駐的呼叫端閒置很久）。
         self.t = 0.0
+        self._mission_t_pending = False
         self._n_mission = 0
         self._n_event = 0
         self._last_cmd = (0.0, 0.0, 0.0)
@@ -166,6 +170,7 @@ class Navigator:
         self._moving_since: float | None = None
         self._gyro_missing_since: float | None = None
         self._dr_distance = 0.0
+        self._start_pose: Pose2D | None = None
         self._stopzone_since: float | None = None
         self._phase_t0 = 0.0
         self._events: list[dict] = []
@@ -277,7 +282,12 @@ class Navigator:
         self._moving_since = None
         self._stopzone_since = None
         self._dr_distance = 0.0
+        self._start_pose = self.loc.pose  # 任務開始時的估計姿態：完成時回報「相對起點」的位移（不給地圖座標）
         self._set_phase("undocking" if self.on_dock else "planning")
+        # self.t 不一定是「現在」：還沒收到過 frame 時是初值 0（2026-12-20 Pi 首跑：runner 在第一拍之前 go_to，
+        # started_t = 0，第一拍 t ≈ 開機秒數 > 600 s，立刻 timeout）；常駐的呼叫端閒置很久時是很久以前的 frame 時間。
+        # 所以 started_t 與階段起點一律在下一個 frame 改成 frame.t。
+        self._mission_t_pending = True
         return {"status": "accepted", "mission_id": m.mission_id}
 
     def _set_phase(self, phase: str) -> None:
@@ -321,6 +331,16 @@ class Navigator:
         self.last_mission, self.mission = m, None
         self._scan = None
 
+    def _travel(self) -> dict:
+        """這趟的估計位移，以任務開始時的姿態為原點（前方 +x、左方 +y）：給實機量誤差用（實測停點直接和它比）。
+        只有相對量，沒有地圖座標（真實地圖的座標不外流，ADR-0028 §2.7）。"""
+        a, b = self._start_pose, self.loc.pose
+        if a is None or b is None:
+            return {}
+        fx, ly = to_body(a, b.x, b.y)
+        return {"travel": {"path_m": round(self._dr_distance, 3), "forward_m": round(fx, 3), "left_m": round(ly, 3),
+                           "turn_deg": round(math.degrees(wrap(b.yaw - a.yaw)), 1)}}
+
     def _done(self, data: dict | None = None) -> None:
         m = self.mission
         m.status, m.progress = "done", 1.0
@@ -330,6 +350,11 @@ class Navigator:
     # ================================================================ 主迴圈
     def step(self, frame: SensorFrame) -> NavOutput:
         self.t = frame.t
+        if self._mission_t_pending:
+            self._mission_t_pending = False
+            if self.mission is not None:
+                self.mission.started_t = self.t
+                self._phase_t0 = self.t
         cfg = self.cfg
         # ---- 1. 定位：預測＋更新 ----
         cmd = frame.applied_cmd if frame.applied_cmd is not None else self._last_cmd
@@ -861,7 +886,7 @@ class Navigator:
         if m.door_fail is not None:
             self._fail("door_closed", {"door": m.door_fail})
         elif m.kind == "go_to":
-            self._done({"uncertainty_m": round(self.loc.pos_sigma, 3)})
+            self._done({"uncertainty_m": round(self.loc.pos_sigma, 3), **self._travel()})
         else:
             self._set_phase("dock_approach")
 

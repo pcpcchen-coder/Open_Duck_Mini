@@ -106,6 +106,12 @@ STOP_HOLD_S = 3.0
 READY_IDLE_S = 10.0
 
 
+
+def odom_time(odom_t: float | None, now: float) -> dict:
+    """drive-status odometry 的讀值時間欄位（C 線 2026-12-20 提案；導航用增量 ÷ 時間差算鏈輪速度）。"""
+    return {"t": None if odom_t is None else round(odom_t, 4),
+            "age_s": None if odom_t is None else round(now - odom_t, 3)}
+
 class TrackDrive:
     """狀態：off（扭力關）→ start → ready（扭力開、接受指令）→ stop／緊急停止 → stopping（斜坡）→ off。
     安全條件觸發或寫入失敗：stopping 並鎖住，停穩後 off，`fault` 記原因；要再 start 才能開。"""
@@ -456,7 +462,10 @@ class TrackDrive:
             "torque_off": self.torque_off,
             "odometry": {"x_m": round(p.x, 3), "y_m": round(p.y, 3), "theta_rad": round(p.theta, 3),
                          "distance_m": round(p.distance, 3), "left_m": round(self.odom.left_m, 3),
-                         "right_m": round(self.odom.right_m, 3), "yaw_source": p.yaw_source, "yaw_reliable": p.yaw_reliable},
+                         "right_m": round(self.odom.right_m, 3), "yaw_source": p.yaw_source, "yaw_reliable": p.yaw_reliable,
+                         # 最後一次讀到鏈輪位置、更新里程的時間（duckd 的單調時鐘，和 heading.t 同一個；只拿來算差）。
+                         # 讀位置失敗（fast_positions 回 None）那圈不更新，t 就停在上一次；從沒更新過是 null。
+                         **odom_time(self._odom_t, now)},
             "limits": {"ready_idle_s": READY_IDLE_S, "max_track_speed_mps": round(self.cfg.max_track_speed, 3),
                        "accel_mps2": self.cfg.accel, "decel_mps2": self.cfg.decel, "deadman_s": self.cfg.deadman_s,
                        "command_max_s": COMMAND_MAX_S, "rate_hz": round(1 / FAST_EVERY_S)},
