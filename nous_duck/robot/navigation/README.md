@@ -131,7 +131,7 @@ A 線要把走路指令來源做成可換的（操作頁「按住才走」、duc
 | [`duck_nav/vacuum_import.py`](duck_nav/vacuum_import.py) | 掃地機的房間向量圖（`duck_space.json`：`bbox_mm`、`rooms[].outline_mm／floor_mm`、`doors[].center_mm／width_mm`、`unknown_rects[].mm`，公釐；也接受合成 fixture 的 `outline／floor` 等寫法）→ `duck-map`。公釐→公尺、Y 翻轉、旋轉、平移；房間 ID 用代號（來源的名稱不寫進輸出）；沒掃到的區域預設當禁區；地點與起點由另一份本機設定檔補。2026-12-19 在本機唯讀核對過真實檔案的欄位名與形狀，內容沒進 repo（驗證層級：單元測試＋合成 fixture） |
 | [`tests/fixtures/vacuum_space.synthetic.json`](tests/fixtures/vacuum_space.synthetic.json) | **合成的** 掃地機房間圖 fixture（三個房間，含 L 形、Y 軸顛倒）與它的設定檔，不是任何真實住家 |
 | [`maps/synthetic_home.duckmap.json`](maps/synthetic_home.duckmap.json) | **合成的家**（fixture）。由 `maps/make_synthetic_home.py` 產生，不是任何真實住家 |
-| `tests/` | 106 項（其中 1 項標 `slow`） |
+| `tests/` | 113 項（其中 1 項標 `slow`） |
 
 真的家的地圖含格局資料，**不進 repo**，只存在 Nous 與鴨子本機（`CLAUDE.md` 隱私規則）。
 
@@ -161,8 +161,12 @@ python -m duck_nav.runner --map ~/duck/nav/maps/home.duckmap.json --pose 0.6,0.6
   - duckd 連不上超過 0.3 s：`cause: duckd_unreachable`；
   - 急停、IMU 錯誤；
   - 執行器被殺掉：最多 0.3 s 後 duckd 自己照斜坡停；
-  - 別人（控制台）在開車：導航停止送指令、不去停人的操作，`cause: console_override`。
-    偵測只比 `vx_requested`（duckd 有 `yaw_requested` 時也比轉速）與別人的「轉到角度」，**不比 `last.cmd`**（那是 track_core 的輸出）；
+  - 人（控制台）在開車：導航讓，停止送指令、不重試、不搶回來、不去停人的操作。
+    - 導航送的 `drive-start`／`drive-cmd`／`drive-stop` 都帶 `source: "mission"`（ADR-0028 §2.3 第 3 點，A 線 #258）；導航不用 `drive-turn`。
+    - duckd 有來源仲裁時（自己的 `drive-cmd` 回覆帶 `owner.source == "mission"` 之後）以 duckd 為準：任何一筆回 `reason: "preempted"`，
+      或 `drive-status` 的 `owner` 是別的來源 → 任務 `cancelled`，`cause: operator_preempted`；`RunResult.preempted` 記下當時的回覆。
+    - `drive-start` 回 `{ok: true, already: true}` 當成功；任務結束送的 `drive-stop` 被回 `preempted` 是預期的（人在開車），不改任務結果。
+    - 舊版 duckd（`owner` 一直是 null 或沒有）：退回第一階段的偵測，`cause: console_override`。偵測只比 `vx_requested`（duckd 有 `yaw_requested` 時也比轉速）與別人的「轉到角度」，**不比 `last.cmd`**（那是 track_core 的輸出）；
     沒有 `yaw_requested` 時，只改轉速的搶車偵測不到。
 - 使用條件（ADR-0028 §2.5）：有人看著、路上淨空、門開著、沒有樓梯。
 
@@ -172,6 +176,9 @@ python -m duck_nav.runner --map ~/duck/nav/maps/home.duckmap.json --pose 0.6,0.6
 - 「真實位置」是測試自己用送出的履帶速度與模擬航向積出來的。假 duckd 的 `odometry` 是鏈輪里程（和真 duckd 同一種算法），不是真實位置。
 - 假 duckd 的 `drive-status` 欄位已和真的對齊（J 線 #257，ADR-0028 §5 第 6 項）：有 `odometry`、`last`、`limits`、`ids`、`torque_off`，另標 `mock: true`。`last.cmd` 和真的一樣是 track_core 這一圈的輸出，不是客戶端送的值。
 - 讀值欄位（A 線 #255）：`heading.t` 有就拿來算轉速的時間差，沒有就退回「收到時間 − `age_s`」；`measured.moving` 有值就當「有在動」，是 null 或沒有這個欄位時不當成沒在動，退回 `not drive.stopped`。兩種情況（新版、拿掉這些欄位的舊版假 duckd）都測過。
+- 來源仲裁：假 duckd 本身**還不做仲裁**（`owner` 固定 null）。測試用 `ArbiterRig` 在假 duckd 外面包一層照 `duckd/duckd/tracks.py` 的 `TrackDrive` 寫的
+  **模擬仲裁（mock）**，測了：人從 `drive-cmd` 回覆搶走、從 `drive-status` 的 `owner` 看到、任務開始前人已經在開、結束的 `drive-stop` 被擋、
+  `already: true`，以及沒有仲裁時的後備偵測。J 線讓假 duckd 真的做仲裁之後，再補一項直接對它的整趟測試。沒有上過實機。
 
 | 情況 | 結果（假 duckd） |
 |---|---|

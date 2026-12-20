@@ -11,7 +11,15 @@
    - `applied_cmd` ＝ `applied {vx, yaw}`；`stepping` ＝ `measured.moving`（輪子回讀量到的，A 線 #255）。
      `measured.moving` 是 null（讀不到或太舊）或沒有這個欄位時，**不當成沒在動**，退回 `not drive.stopped`。沒有標籤、障礙、充電訊號。
      履帶不在 ready／stopping（扭力關著）時一律當成沒在動（0 指令、`stepping` False），否則導航會以為照自己的指令在走。
-2. 檢查有沒有別人在開車（§2.3 第一階段的偵測）：`vx_requested`（原本要的 vx；duckd 有 `yaw_requested` 時也比轉速）連續 2 拍
+2. 檢查有沒有別人在開車（ADR-0028 §2.3）。送給 duckd 的 `drive-start`／`drive-cmd`／`drive-stop` 都帶 `source: "mission"`
+   （導航不用 `drive-turn`）。「人優先、導航讓」：
+   - **duckd 有仲裁**（A 線 #258 之後：`drive-cmd` 成功的回覆帶 `owner.source == "mission"`，之後就以 duckd 為準）：
+     任何一筆回 `{ok: false, reason: "preempted"}`，或 `drive-status` 的 `owner.source` 不是 mission → 立刻停止送指令、
+     任務取消，`cause: operator_preempted`。不重試、不搶回來、不送 `drive-stop`。
+   - **舊版 duckd**（沒有仲裁、`owner` 一直是 null 或沒有這個欄位）：退回下面第一階段的偵測。
+   - `drive-start` 回 `{ok: true, already: true}`（已經可以開）當成功；任務結束送的 `drive-stop` 被回 `preempted` 是預期的
+     （人正在開車，duckd 不讓導航停掉人的操作），不當錯誤。
+   第一階段的偵測（後備）：`vx_requested`（原本要的 vx；duckd 有 `yaw_requested` 時也比轉速）連續 2 拍
    和自己上一拍送的不一樣，或有別人的「轉到角度」在跑 → 停止送指令（不送 `drive-stop`，不去停人的操作）、任務取消，`cause: console_override`。
    **不比 `last.cmd`**：那是 track_core 的輸出（讓路、補打滑之後），不是收到的指令。沒有 `yaw_requested` 時，只改轉速、vx 剛好相同的搶車偵測不到。
 3. `Navigator.step(frame)` → `drive-cmd {vx, vy: 0, yaw, duration}`；`yaw` 是車身轉速。duration 0.3 s 每拍重送：
@@ -44,6 +52,8 @@ from .navigator import Navigator
 from .types import SensorFrame
 
 DEG = math.pi / 180.0
+#: 導航送給 duckd 的指令來源（ADR-0028 §2.3；duckd 的優先序 operator > mission，沒帶 source 當 operator）
+SOURCE = "mission"
 DEFAULT_SOCKET = "/run/duckd/duckd.sock"
 
 
@@ -82,7 +92,7 @@ class RunnerConfig:
     status_timeout_s: float = 0.3
     #: 航向讀值超過這麼舊就當沒有陀螺儀（s；和 duckd 本機的 0.3 s 一樣）。
     heading_max_age_s: float = 0.3
-    #: 連續幾拍看到別人的指令就讓（§2.3）。
+    #: 連續幾拍看到別人的指令就讓（§2.3；只在 duckd 沒有仲裁時用）。
     override_ticks: int = 2
     #: drive-start 失敗後多久再試（s）；ready 閒置 10 s 被 duckd 關扭力時要重新 start。
     restart_every_s: float = 1.0
@@ -96,6 +106,8 @@ class RunResult:
     cause: str | None = None
     events: list[dict] = field(default_factory=list)
     sent: int = 0
+    #: 被 duckd 擋下時的回覆（`reason: preempted`，含當時的 `owner`）；結束時 drive-stop 被擋也記在這裡，不當錯誤
+    preempted: dict | None = None
 
 
 class FrameBuilder:
@@ -170,6 +182,11 @@ class NavRunner:
         self._started = False
         self._last_start_try = -math.inf
         self._stopped_sent = False
+        #: duckd 有沒有做來源仲裁（看到自己的 drive-cmd 回覆帶 owner.source == mission 才算；之前用後備的偵測）
+        self.arbitrated = False
+
+    def _drive(self, cmd: str, **fields) -> dict | None:
+        return self.request({"cmd": cmd, **fields, "source": SOURCE})
 
     # ------------------------------------------------------------ 開始
     def begin(self, place: str, start_pose: Pose2D, sigma_xy: float = 0.02, sigma_yaw: float = 0.05) -> dict:
@@ -186,8 +203,8 @@ class NavRunner:
 
     def _drive_start(self, now: float) -> bool:
         self._last_start_try = now
-        r = self.request({"cmd": "drive-start"})
-        if r and r.get("ok"):
+        r = self._drive("drive-start")
+        if r and r.get("ok"):  # 包括 {ok: true, already: true}：已經可以開
             self._started = True
             return True
         if r and str(r.get("reason", "")) in ("imu_unavailable", "imu_calibration_invalid"):
@@ -207,9 +224,16 @@ class NavRunner:
             return self.result
         frame = self.frames.build(st, now)
 
-        if st and st.get("ok") and self._override_seen(st):
-            self._abort("console_override", send_stop=False)
-            return self.result
+        if st and st.get("ok"):
+            if self.arbitrated:
+                o = st.get("owner")
+                if isinstance(o, dict) and o.get("source") not in (None, SOURCE):
+                    self.result.preempted = {"from": "drive-status", "owner": o}
+                    self._abort("operator_preempted", send_stop=False)
+                    return self.result
+            elif self._override_seen(st):
+                self._abort("console_override", send_stop=False)
+                return self.result
         if st and st.get("ok") and st.get("drive", {}).get("estop"):
             self._abort("estop")
             return self.result
@@ -226,13 +250,19 @@ class NavRunner:
             self._drive_start(now)  # duckd 閒置關了扭力（或還沒 start 成功）
             if self.result.done:
                 return self.result
-        r = self.request({"cmd": "drive-cmd", "vx": round(out.vx, 4), "vy": 0.0, "yaw": round(out.yaw_rate, 4), "duration": self.cfg.command_s})
+        r = self._drive("drive-cmd", vx=round(out.vx, 4), vy=0.0, yaw=round(out.yaw_rate, 4), duration=self.cfg.command_s)
         if r and r.get("ok"):
             self._last_sent = (round(out.vx, 4), round(out.yaw_rate, 4))
             self.result.sent += 1
+            o = r.get("owner")
+            if isinstance(o, dict) and o.get("source") == SOURCE:
+                self.arbitrated = True  # duckd 有仲裁：之後以它為準，不用後備的偵測
         elif r is not None:
             reason = str(r.get("reason") or "")
-            if reason.startswith("imu_") or reason == "estop" or "estop" in str(r.get("error", "")).lower() or "緊急停止" in str(r.get("error", "")):
+            if reason == "preempted":  # 人在開車：讓，不重試、不搶回來（§2.3 第 1 點）
+                self.result.preempted = {"from": "drive-cmd", "owner": r.get("owner")}
+                self._abort("operator_preempted", send_stop=False)
+            elif reason.startswith("imu_") or reason == "estop" or "estop" in str(r.get("error", "")).lower() or "緊急停止" in str(r.get("error", "")):
                 self._abort(reason or "estop")
         return self.result
 
@@ -266,7 +296,10 @@ class NavRunner:
     def _send_stop(self) -> None:
         if not self._stopped_sent:
             self._stopped_sent = True
-            self.request({"cmd": "drive-stop"})
+            r = self._drive("drive-stop")
+            if r and r.get("reason") == "preempted" and self.result.preempted is None:
+                # 預期的：人正在開車，duckd 不讓導航停掉人的操作。照實記下，不改任務結果
+                self.result.preempted = {"from": "drive-stop", "owner": r.get("owner")}
 
     def _finish(self, ok: bool, reason: str | None, cause: str | None) -> None:
         r = self.result
