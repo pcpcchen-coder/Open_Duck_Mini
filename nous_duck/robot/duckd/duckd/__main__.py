@@ -181,6 +181,8 @@ def build(args) -> tuple[Duckd, LinkRunner]:
     if getattr(args, "park_idle_s", None) is not None:
         core.park_idle_s = max(30.0, float(args.park_idle_s))
     core.body_profile = profile
+    if getattr(args, "nav_look_head_pitch_deg", None) is not None:
+        core.set_nav_look_head_pitch(args.nav_look_head_pitch_deg)
     if getattr(args, "tracks", False):
         if args.body == "mock":
             raise SystemExit("--tracks 要 --body head（模擬身體沒有履帶）")
@@ -236,6 +238,8 @@ def main() -> int:
     p.add_argument("--tracks", action="store_true",
                    help="拆腿版的履帶驅動（輪模式；duckd-ctl drive-*）。只有拆腿版、--body head 才能用；"
                    "沒有實機驗證，人要在旁邊、手邊能切舵機電源")
+    p.add_argument("--nav-look-head-pitch-deg", type=float, default=None,
+                   help="看路姿勢的低頭角度（度，預設 -38，夾在 -45～0；ADR-0029 §2.1）。脖子、左右、側傾固定 0")
     p.add_argument("--drive-low-voltage-stop-v", type=float, default=7.3,
                    help="履帶行駛中低電壓停車門檻（V，預設 7.3，夾在 6.8～7.8）：扭力開著時兩顆驅動舵機電壓"
                    "連續兩筆有任一顆低於它就照斜坡停車，10 s 內不能再出發（使用者 2026-12-20 同意）")

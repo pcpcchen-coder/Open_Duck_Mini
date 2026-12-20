@@ -101,7 +101,13 @@ RISE_SPEED = math.radians(15.0)  # 叫醒時從休息姿勢抬到對話姿勢的
 RISE_MIN = math.radians(3.0)  # 離對話姿勢不到這麼多就不另外抬
 RISE_TOL = math.radians(6.0)  # 回讀和目標差這麼多以內算抬到了
 RISE_EXTRA_S = 3.0  # 最多等「距離／速度＋這麼多秒」；到時沒抬到就放棄：放回休息姿勢、關扭力
-RISE_HOLD_MAX_S = 60.0  # 本機 rise 的 hold_s 上限（ADR-0030：控制台任務期間每 20 s 續一次）
+RISE_HOLD_MAX_S = 60.0
+#: 看路請求（ADR-0029 §2.1、ADR-0030；A 線 PR 5）：導航想前進時每 0.5 s 送一次 `head-look`，有效 ≤ 1 s（deadman）。
+#: 看路姿勢只在這裡定（請求不帶角度）：脖子、左右、側傾 0，只低頭。左右固定 0：12-19 head_yaw 往左轉時眼睛螢幕花過。
+NAV_LOOK_TTL_MAX_S = 1.0
+NAV_LOOK_HEAD_PITCH_DEFAULT_DEG = -38.0  # 暫定（ADR-0029 §2.1；鏡頭實際俯角待實機量）
+NAV_LOOK_HEAD_PITCH_RANGE_DEG = (-45.0, 0.0)
+NAV_LOOK_TOL = math.radians(5.0)  # 到位容差（重力下垂，暫定 ±5°，待實機量；容差只在這裡定）  # 本機 rise 的 hold_s 上限（ADR-0030：控制台任務期間每 20 s 續一次）
 RISE_RETRY_S = 120.0  # 抬不起來之後，這麼久之內不再自動接手（不在對話中一直抬、一直失敗）
 REST_TIMEOUT_S = 10.0  # 放到休息姿勢最多等這麼久（systemd 的 TimeoutStopSec 是 15 s）
 MISSION_ACTIONS = ("where", "places", "go_to", "find_person", "return_home", "follow_me", "wait_here")
@@ -177,7 +183,14 @@ class Duckd:
         self.talk_neck = math.radians(TALK_NECK_DEFAULT_DEG)
         #: 喚醒後等人開口幾秒（只是轉給 Nous；Nous 在自己的 hello 回報它在用的值才算生效）
         self.wake_silence_s = WAKE_SILENCE_DEFAULT_S
-        self._rise: dict | None = None  # 叫醒後正在抬到對話姿勢：{goal, until, t0}
+        self._rise: dict | None = None  # 叫醒後正在抬到對話姿勢：{goal, until, t0, kind}；kind=nav 是低頭到看路姿勢
+        self._nav_look: dict | None = None  # 看路請求：{until, since, source}（ADR-0029 §2.1）
+        self._nav_pose_held = False  # 頭已經往看路姿勢走（接手視窗改以看路姿勢為中心）；結束或對話時要抬回對話姿勢
+        self.nav_look_pose = {"neck_pitch": 0.0, "head_pitch": math.radians(NAV_LOOK_HEAD_PITCH_DEFAULT_DEG),
+                              "head_yaw": 0.0, "head_roll": 0.0}
+        self.nav_look_last: dict | None = None  # 上一次看路請求結束：{at, why, rise, seconds}
+        self.nav_move_last: dict | None = None  # 上一次低頭到看路姿勢的結果（和 rise_last 同格式）
+        self._reading_t: float | None = None
         self.rise_last: dict | None = None  # 最近一次抬起的結果（duckd-ctl status）
         self.expression_map = dict(EXPRESSION)
         self.tracking = "none"
@@ -697,6 +710,8 @@ class Duckd:
             return Decision(True, applied={"target": "none"})
         if target == "sound" and not self.features["track_sound"]:
             return Decision(False, "unsupported", "tracking_sound: disabled in duck settings")
+        if target == "face" and self._nav_requested(now):
+            return Decision(False, "unsupported", "tracking_face: navigation is looking at the road (nav_look)")
         busy = self._busy_head()
         if busy:
             return busy
@@ -982,6 +997,9 @@ class Duckd:
                 return fail("estop", f"estop: {a.estop_reason}")
             if a.fallen:
                 return fail("fallen", "fallen")
+            if self._nav_requested(now):
+                return {"ok": True, "reason": "superseded", "rising": False, "already": False,
+                        "detail": "導航任務在看路（nav_look）：任務中頭低著看路，到點後 duckd 自己抬回對話姿勢"}
             h = self.head_hold
             if a.head_enabled and not self.parked:
                 if hold_s is not None and (self.player.active or self.tracking != "none"
@@ -1031,6 +1049,131 @@ class Duckd:
             return {"ok": True, "reason": "", "rising": True, "already": False, "goal_deg": deg(self._rise["goal"]),
                     "reach_s": round(self._rise["until"] - now - RISE_EXTRA_S, 2)}
 
+    # ---------------------------------------------------------------- 看路請求（ADR-0029 §2.1，A 線 PR 5）
+    def set_nav_look_head_pitch(self, deg: float) -> float:
+        lo, hi = NAV_LOOK_HEAD_PITCH_RANGE_DEG
+        v = min(max(float(deg), lo), hi)
+        self.nav_look_pose["head_pitch"] = math.radians(v)
+        return v
+
+    def _nav_goal(self) -> dict[str, float]:
+        rng = self.arbiter.limits.head_range
+        return {n: min(max(v, rng[n][0]), rng[n][1]) for n, v in self.nav_look_pose.items()}
+
+    def _nav_requested(self, now: float) -> bool:
+        r = self._nav_look
+        return r is not None and now < r["until"]
+
+    def local_head_look(self, now: float, ttl_s=NAV_LOOK_TTL_MAX_S, release: bool = False, rise: bool = True,
+                        source: str = "mission") -> dict:
+        """看路請求（`duckd-ctl head-look`，本機 unix socket；ADR-0029 §2.1）。
+
+        - 導航想前進時每 0.5 s 送一次，`ttl_s` 上限 1.0（超過就夾）；不再送就在 ttl 後過期（像 drive-cmd 的 deadman）。
+        - 不帶角度：看路姿勢只在 duckd 定（`nav_look_pose`，`--nav-look-head-pitch-deg`）。
+        - **不會讓頭出力、不解除停放、不解除急停**：頭放鬆、停放、休息、急停時請求照收，`look.blocked` 照實回報
+          （parked／relaxed／rest／estop），導航照 ADR-0029 直接失敗。
+        - 優先序在本機 look 停留之下、presence 閒置動作之上；對話（wake／listening／thinking／speaking）、手勢、追蹤、
+          本機 look 都在它前面。對話時頭抬回對話姿勢（對話動作照常），對話結束、請求還有效就再低頭。
+        - 請求有效時：不算閒置（不會自動放開頭）、不開始追臉、rise 回 superseded（看路優先於 rise 的停留）。
+        - 結束（`release: true` 或過期）：頭從看路姿勢抬回對話姿勢並停留 RISE_HOLD_MAX_S（到點後進入對話模式；
+          ADR-0030 改版）。`rise: false`（導航因安全條件失敗時）不抬，交給 presence。
+        """
+        with self.lock:
+            if source != "mission":
+                return {"ok": False, "reason": "invalid", "error": "source 只能是 mission"}
+            if release:
+                self._end_nav_look(now, "release", rise=bool(rise))
+                return {"ok": True, "released": True, "look": self._look_view(now)}
+            if isinstance(ttl_s, bool) or not isinstance(ttl_s, (int, float)) or not math.isfinite(ttl_s) or ttl_s <= 0:
+                return {"ok": False, "reason": "invalid", "error": f"ttl_s 要是 0～{NAV_LOOK_TTL_MAX_S:g} 秒"}
+            ttl = min(float(ttl_s), NAV_LOOK_TTL_MAX_S)
+            new = not self._nav_requested(now)
+            if new and self._nav_look is not None:
+                self._end_nav_look(now, "expired", rise=False)  # 上一個已過期（tick 還沒收）：不抬，馬上接著看路
+            since = now if new else self._nav_look["since"]
+            self._nav_look = {"until": now + ttl, "since": since, "source": source}
+            if new:
+                if self.tracking == "face":
+                    self._end_tracking()  # 導航任務中追臉不搶頭（ADR-0029 §2.1，整合線定）
+                h = self.head_hold
+                if h is not None and h["kind"] == "rise":
+                    self._clear_hold("nav_look")  # 看路優先於 rise 的停留（ADR-0029 §2.1）
+                log.info("看路請求開始（%s）：頭低到看路姿勢 head_pitch %.0f°", source,
+                         math.degrees(self._nav_goal()["head_pitch"]))
+            return {"ok": True, "look": self._look_view(now)}
+
+    def _end_nav_look(self, now: float, why: str, rise: bool) -> None:
+        """看路請求結束。頭往看路姿勢走過（接手視窗改到看路姿勢）就抬回對話姿勢並停留；否則交給 presence。呼叫端拿著鎖。"""
+        req = self._nav_look
+        if req is None:
+            return
+        self._nav_look = None
+        held, self._nav_pose_held = self._nav_pose_held, False
+        if self._rise is not None and self._rise.get("kind") == "nav":
+            self._end_rise(now, None, "nav_look_end")
+        a = self.arbiter
+        can = (a.head_enabled and not self.parked and self._releasing_until is None
+               and not a.estop_reason and not a.fallen)
+        raised = False
+        if rise and held and can:
+            self._begin_rise(now)
+            if self._rise is not None:
+                raised = True
+                if self.presence.state not in CONVERSATION_STATES and self.head_hold is None:
+                    # 到點後抬頭進入對話模式（使用者 2026-12-21）；停多久照 rise 的上限，之後交給 presence、照既有規則放開
+                    self._set_hold("rise", now + RISE_HOLD_MAX_S, "local")
+        if not raised and self.head_hold is None:
+            self.presence_motion = True
+        self.nav_look_last = {"at": round(now, 2), "why": why, "rise": raised,
+                              "seconds": round(now - req["since"], 2)}
+        log.info("看路請求結束（%s）：%s", why, "抬回對話姿勢" if raised else "交給 presence")
+
+    def _nav_step(self, now: float) -> None:
+        """頭部仲裁鏈的看路層：還沒低頭就同步慢慢低到看路姿勢（不受接手視窗限制，視窗改以看路姿勢為中心）；
+        到了就一直送看路姿勢（本機，不需要 Nous 租約）。"""
+        a = self.arbiter
+        goal = self._nav_goal()
+        if not self._nav_pose_held:
+            self._nav_pose_held = True
+            far = max(abs(goal[n] - a.head_cmd[n]) for n in goal)
+            if far >= RISE_MIN:
+                self._begin_rise(now, goal=goal, kind="nav")
+                if self._rise is not None:
+                    return
+        a.stream_head(goal, now, local=True)
+
+    def _look_view(self, now: float) -> dict:
+        """status `head.look`（ADR-0029 §2.1）：看路請求的狀態。`at_pose` 由 duckd 判斷（容差只在這裡）。"""
+        a, r, h = self.arbiter, self.reading, self.head_hold
+        req = self._nav_requested(now)
+        goal = self._nav_goal()
+        at = None
+        if r is not None and r.head is not None:
+            at = all(abs(r.head[n] - goal[n]) <= NAV_LOOK_TOL for n in goal if n in r.head)
+        blocked = None
+        if req:
+            if a.estop_reason:
+                blocked = "estop"
+            elif self._releasing_until is not None:
+                blocked = "rest"
+            elif self.parked:
+                blocked = "parked"
+            elif not a.head_enabled:
+                blocked = "relaxed"
+            elif self.presence.state in CONVERSATION_STATES:
+                blocked = "conversation"
+            elif self.player.active or (h is not None and h["kind"] == "gesture"):
+                blocked = "gesture"
+            elif self.tracking != "none":
+                blocked = "tracking"
+            elif h is not None:
+                blocked = "local"
+        return {"requested": req, "active": req and blocked is None, "source": self._nav_look["source"] if req else None,
+                "target_deg": {n: round(math.degrees(v), 1) for n, v in goal.items()},
+                "at_pose": at, "tol_deg": round(math.degrees(NAV_LOOK_TOL), 1), "blocked": blocked,
+                "expires_in_s": round(self._nav_look["until"] - now, 2) if req else None,
+                "last": self.nav_look_last}
+
     def _engage_for_local(self, now: float) -> str | None:
         """本機 look 要動頭但頭沒出力／停放中：照自動接手的方式接手。回傳錯誤原因（None＝接手了）。呼叫端拿著鎖。"""
         if not self.features["head_auto_engage"]:
@@ -1069,6 +1212,8 @@ class Duckd:
             owner = "gesture"
         elif h is not None and h.get("request_id") == "local":
             owner = "local"
+        elif self._nav_requested(now) and self.presence.state not in CONVERSATION_STATES and self.tracking == "none":
+            owner = "nav_look"
         else:
             owner = "conversation"
         until = None if h is None or h.get("until") in (None, math.inf) else round(max(h["until"] - now, 0.0), 2)
@@ -1076,11 +1221,15 @@ class Duckd:
         return {
             "owner": owner,
             "actual_deg": deg(r.head) if r is not None and r.head is not None else None,
+            # 讀回時間（time.monotonic() 時鐘，和 drive-status 的 heading.t 同一個；ADR-0029 §2.1）
+            "actual_t": (None if r is None or r.head is None or self._reading_t is None
+                         else round(self._reading_t - (r.head_age_ms or 0) / 1000.0, 3)),
             "goal_deg": deg(a.head_goal) if a.head_enabled else None,
             "hold_until_s": until,
             "bounds_deg": {n: [round(math.degrees(x), 1) for x in a.head_bounds(n)] for n in HEAD_JOINTS},
             "max_speed_deg_s": round(math.degrees(a.limits.head_max_speed), 1),
             "auto_engage": self.auto_engage["state"],
+            "look": self._look_view(now),
         }
 
     def begin_release(self, now: float, relax: bool = False, why: str = "") -> bool:
@@ -1097,6 +1246,7 @@ class Duckd:
                 self.tracks.stop(now, f"release: {why}")  # 頭回位期間履帶照減速斜坡停下（通常 0.2 s 內停穩、關扭力）
             if not self.reading.engaged and not getattr(self.body, "engaged", False):
                 return False
+            self._nav_pose_held = False  # 頭要回位／休息：之後請求還在就重新低頭
             if self.parked and not relax:
                 return False  # 已經停放
             if self._releasing_until is not None and (self._release_relax or not relax):
@@ -1404,19 +1554,20 @@ class Duckd:
     def _talk_pose(self) -> dict[str, float]:
         return {"neck_pitch": self.talk_neck, "head_pitch": self.talk_pitch}
 
-    def _begin_rise(self, now: float) -> None:
+    def _begin_rise(self, now: float, goal: dict[str, float] | None = None, kind: str = "talk") -> None:
         """叫醒時頭在低處（例如休息姿勢）：各軸同步慢慢抬到對話姿勢，接手視窗改以對話姿勢為中心（ADR-0014 補充 §H）。
         停放的位置也改成對話姿勢，對話結束後停在這裡，閒置久了才放到休息姿勢。"""
         a = self.arbiter
-        goal = {n: min(max(v, a.limits.head_range[n][0]), a.limits.head_range[n][1]) for n, v in self._talk_pose().items()}
+        if goal is None:
+            goal = {n: min(max(v, a.limits.head_range[n][0]), a.limits.head_range[n][1]) for n, v in self._talk_pose().items()}
         start = {n: a.head_cmd[n] for n in goal}
         far = max(abs(goal[n] - start[n]) for n in goal)
         if far < RISE_MIN or not a.rise_goal(goal, RISE_SPEED):
             return
-        if self._home is not None:
-            self._home.update(goal)
+        if self._home is not None and kind == "talk":  # 看路姿勢不當停放位置
+            self._home.update({n: goal[n] for n in goal if n in self._home})
         self._rise = {"goal": goal, "t0": now, "until": now + far / min(RISE_SPEED, a.limits.head_max_speed) + RISE_EXTRA_S,
-                      "from": start}
+                      "from": start, "kind": kind}
         log.info("叫醒後抬到對話姿勢：脖子 %.0f° → %.0f°、頭 %.0f° → %.0f°",
                  math.degrees(start["neck_pitch"]), math.degrees(goal["neck_pitch"]),
                  math.degrees(start["head_pitch"]), math.degrees(goal["head_pitch"]))
@@ -1442,6 +1593,13 @@ class Duckd:
     def _end_rise(self, now: float, reached: bool | None, why: str) -> None:
         rise, self._rise = self._rise, None
         head = self.reading.head or {}
+        if rise.get("kind") == "nav":
+            self.nav_move_last = {"at": round(now, 2), "reached": reached, "reason": why, "seconds": round(now - rise["t0"], 2),
+                                  "goal_deg": {n: round(math.degrees(v), 1) for n, v in rise["goal"].items()},
+                                  "actual_deg": {n: round(math.degrees(head[n]), 1) for n in rise["goal"] if n in head}}
+            if reached is False:
+                log.warning("低頭到看路姿勢沒到位（%s）：%s，放回休息姿勢、關扭力", why, self.nav_move_last["actual_deg"])
+            return
         self.rise_last = {"at": round(now, 2), "reached": reached, "reason": why, "seconds": round(now - rise["t0"], 2),
                           "goal_deg": {n: round(math.degrees(v), 1) for n, v in rise["goal"].items()},
                           "actual_deg": {n: round(math.degrees(head[n]), 1) for n in rise["goal"] if n in head}}
@@ -1507,7 +1665,7 @@ class Duckd:
             self._auto_next_try = now + AUTO_RETRY_S
             st.update(state="blocked", reason=f"{r.block[0]}: {r.block[1]}"[:160])
             return
-        if active or self.head_hold is not None:  # 對話中，或本機 look／動作停留中（控制台在操控頭）：不算閒置
+        if active or self.head_hold is not None or self._nav_requested(now):  # 對話中、本機 look／動作停留中、看路中：不算閒置
             self._auto_idle_since = None
             if self._releasing_until is None and active:  # 正在放（例如抬不起來、放回休息姿勢）時保留 blocked 的原因
                 st.update(state="engaged", reason="")
@@ -1865,6 +2023,7 @@ class Duckd:
             self._last_tick = now
             a = self.arbiter
             self.reading = r = self.body.read(now)
+            self._reading_t = now
             if r.estop and not a.estop_reason:
                 a.estop(r.estop, now)
                 self._cancel_gesture("estop")
@@ -1880,6 +2039,8 @@ class Duckd:
                 self.tracks.step(now)
             self._auto_engage_step(now, r)
             r = self.reading  # 接手或放開後重讀過
+            if self._nav_look is not None and not self._nav_requested(now):
+                self._end_nav_look(now, "expired", rise=True)  # 導航當掉（不再續送）：像 deadman，頭抬回對話姿勢
 
             if r.engaged and a.head_enabled:
                 if self._releasing_until is not None:
@@ -1914,6 +2075,13 @@ class Duckd:
                             a.stream_head(targets, now)
                 elif self._hold_active(now):
                     pass  # look 停留中：仲裁器自己走向 look 的目標，presence 不接手（ADR-0014 補充 §F）
+                elif self._nav_pose_held and self.presence.state in CONVERSATION_STATES:
+                    # 看路中開始對話：頭抬回對話姿勢（接手視窗跟著回來），對話動作照常；對話結束、請求還在就再低頭
+                    self._nav_pose_held = False
+                    self.presence_motion = True
+                    self._begin_rise(now)
+                elif self._nav_requested(now) and self.presence.state not in CONVERSATION_STATES:
+                    self._nav_step(now)
                 elif self.presence_motion:  # 停留結束、或 presence 狀態改變時打開
                     self._follow_voice(now)
                     a.stream_head(head_target(

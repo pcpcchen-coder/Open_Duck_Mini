@@ -349,6 +349,15 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
     - 對話中不動，回 `conversation`；對話結束後再送一次會重新抬頭。
     - 回覆固定欄位：`{ok, reached, reason, rising, already, hold_until_s, goal_deg, actual_deg, filtered_v, filtered_v_age_s, throttled}`。`reached` 沒動時是 null；`reason` 見 `core.local_rise` 說明；`throttled` 是 `vcgencmd get_throttled` 的整數（讀不到 null）；`filtered_v` 是 10 s 中位數，抬完要等約 6 s、`filtered_v_age_s` < 2 才反映頭的負載。
     - 驗證層級：單元測試（MockBody），**沒有實機**。
+  - 2026-12-21 看路請求 `head-look`（ADR-0029 §2.1 的 PR 5；使用者：移動時「低頭看路」，到點後「抬頭進入對話模式」）：
+    - `{"cmd":"head-look","source":"mission","ttl_s":1.0}`（`duckd-ctl head-look`）：導航想前進時每 0.5 s 送一次，`ttl_s` 上限 1 s，不再送就過期（deadman）。**不帶角度**：看路姿勢只在 duckd 定（脖子、左右、側傾 0，`head_pitch` 預設 −38°，啟動參數 `--nav-look-head-pitch-deg`，夾在 −45～0）。
+    - 頭同步慢慢（15°/s）低到看路姿勢，和 rise 同一條路，不受接手視窗限制；到了一直送這個姿勢。
+    - 優先序：放開／休息 → 抬頭或低頭的移動 → 手勢 → 追蹤 → 本機 look 停留 →（對話中：抬回對話姿勢）→ **看路** → presence。對話時頭抬回對話姿勢、對話動作照常；對話結束、請求還在就再低頭。
+    - **不會讓頭出力、不解除停放或急停**：頭放鬆、停放、休息、急停時請求照收，`head.look.blocked` 照實回報（relaxed／parked／rest／estop），導航照 ADR-0029 直接失敗。
+    - 請求有效時：不算閒置（不會自動放開頭）；不開始追臉（已在追臉就結束）；`rise` 回 `superseded`；rise 的停留被取代。
+    - 結束：`{"release":true}` 或過期 → 頭抬回對話姿勢並停留 60 s（`RISE_HOLD_MAX_S`），之後交給 presence、照既有規則放開。`{"release":true,"rise":false}`（安全條件失敗時）不抬、交給 presence。
+    - status `head` 加 `actual_t`（讀回時間，`time.monotonic()`）、owner 新值 `nav_look`、`look{requested, active, source, target_deg, at_pose, tol_deg, blocked, expires_in_s, last}`；`at_pose` 容差 ±5°（暫定，重力下垂待實機量）。
+    - 驗證層級：單元測試（MockBody，`tests/test_nav_look.py` 11 項），**沒有實機**；看路姿勢的線束與眼睛螢幕要使用者同意後做靜態檢查。
   - 2026-12-20 人停車後的保留期（ADR-0028 §2.3 第 3 點）：
     - 人的 `drive-stop` 之後，擁有權留在人身上 3 s（`STOP_HOLD_S`；停穩關扭力時重算），`owner.hold` 是 `"stop"`。
     - 這段時間導航的 `drive-start`／`drive-cmd`／`drive-turn` 回 `preempted`、車維持 off；導航收尾的 `drive-stop` 照樣成功。
