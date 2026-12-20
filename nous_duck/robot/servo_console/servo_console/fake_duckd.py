@@ -293,7 +293,9 @@ class FakeDuckd:
         r = self._mission_send({"cmd": "drive-cmd", "vx": m["vx"], "vy": 0.0, "yaw": m["yaw"], "duration": 0.5,
                                 "source": "mission"})
         if r.get("reason") == "preempted":
-            self._mission_end("preempted", now)  # 人接手：導航結束任務、不搶回來（ADR-0028 §2.3）
+            # 人按停之後的保留期（owner.hold "stop"）被擋＝被人停止；其他＝人接手。兩種都結束任務、不搶回來（ADR-0028 §2.3）
+            held = ((r.get("owner") or {}).get("hold")) == "stop"
+            self._mission_end("stopped" if held else "preempted", now)
         elif not r.get("ok"):
             self._mission_end("failed", now, detail=r.get("error"))
 

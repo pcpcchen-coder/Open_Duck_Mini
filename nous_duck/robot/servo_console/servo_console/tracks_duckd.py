@@ -293,6 +293,19 @@ class DuckdTrackDrive:
             self.log("info", f"按了「停止導航」：送 operator 的 drive-stop（當時開車的是 {who}），車照減速斜坡停下後放鬆")
             return "已送停止：車照減速斜坡停下後放鬆"
 
+    def homebase_block(self) -> str | None:
+        """「鴨子的家」存檔前**當下**問 duckd 誰在開車（不用快取的 drive-status）。None＝可以存；否則是不能存的原因。
+        問不到、舊版 duckd 不回報 owner 時也不存：確認不了導航沒在開車，就不改它要用的地圖。"""
+        try:
+            ds = self._ok("drive-status")
+        except TrackError as exc:
+            return f"問不到 duckd 現在誰在開車（{exc}），先不存"
+        if "owner" not in ds:
+            return f"{OLD}，不回報誰在開車，確認不了導航沒有在開車，先不存"
+        if ((ds.get("owner") or {}).get("source")) == "mission":
+            return "導航任務正在開車，不能改鴨子的家：先在「操控」按「停止導航」，或等任務結束"
+        return None
+
     def estop(self, reason: str) -> None:
         with self.lock:
             if self.local is not None and self.service:

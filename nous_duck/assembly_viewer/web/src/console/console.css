@@ -161,3 +161,13 @@ details ul { padding-left: 18px; margin: 6px 0; }
 .op-mission { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-weight: 600; margin: 6px 0; }
 .op-mission[hidden] { display: none; }
 .op-mission > span { flex: 1 1 260px; }
+
+/* 拆腿版「家」分頁（鴨子的家） */
+.home-map { display: block; width: 100%; border: 1px solid var(--line); border-radius: 8px; cursor: crosshair; touch-action: none; user-select: none; margin: 6px 0 2px; }
+.home-map:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.home-legend { margin: 0 0 6px; }
+.home-yaw { align-items: center; flex-wrap: wrap; gap: 4px; }
+.home-yaw-input { width: 64px; }
+.home-result h3 { margin: 8px 0 4px; }
+.home-result .ptable th, .home-result .ptable td { text-align: left; }
+.home-result .home-reason { white-space: normal; }

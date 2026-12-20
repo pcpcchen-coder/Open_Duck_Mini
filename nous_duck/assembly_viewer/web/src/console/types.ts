@@ -175,6 +175,8 @@ export interface ConsoleState {
   body?: { key: string; zh: string; removed_ids: number[] };
   /** 拆腿履帶版：驅動舵機 40／41 */
   tracks?: TracksState;
+  /** 拆腿版「鴨子的家」的開關（2026-12-20）：只有開關，地圖內容只走 POST api/homebase。舊版伺服器、雙足沒有這一塊 */
+  homebase?: { enabled: boolean; fixture: boolean; reason: string | null };
   /** 和 duckd 交接匯流排（調校模式，2026-12-03）。舊版伺服器沒有這一塊 */
   handoff?: { enabled: boolean; required?: boolean; lent: boolean; last?: { step: string | null; ok: boolean | null; message: string } };
 }
@@ -361,4 +363,73 @@ export interface TracksCalibration {
   source: string | null;
   /** 不能開車的原因；已校正是 null */
   reason: string | null;
+}
+
+// ---------------------------------------------------------------- 鴨子的家（duck_nav.homebase，C 線）
+// 欄位照 C 線定稿（共用筆記 C-homebase-interface-2026-12-20.md、PR #267、ADR-0028 §2.7）。規則都在 duck_nav，頁面只畫與顯示。
+/** [x, y, yaw]：公尺、公尺、弧度（地圖座標，x 往右、y 往上、yaw 0＝朝 +x、逆時針） */
+export type Pose = [number, number, number];
+export type Rect = [number, number, number, number];
+
+/** errors／warnings：message 是中文，照顯示 */
+export interface HomeMsg {
+  code: string;
+  message: string;
+  detail?: { place?: string; why?: string } & Record<string, unknown>;
+}
+
+export interface HomeGeometry {
+  map_version?: string;
+  synthetic?: boolean;
+  bounds: Rect;
+  grid?: { resolution_m: number; origin: [number, number]; width: number; height: number; encoding: string; rows: string[] };
+  rooms: { id: string; rect: Rect }[];
+  doors: { id: string; center: [number, number]; width_m: number; axis: "x" | "y" }[];
+  /** 禁區、樓梯；沒掃到的區域也在這裡（kind no_go、id 以 unknown_ 開頭） */
+  zones: { id: string; kind: string; rect: Rect }[];
+  places: { id: string; room?: string; pose: number[] }[];
+  dock_size_m?: { depth: number; half_width: number; start_gap: number };
+}
+
+/** 目前存著的鴨子的家（地圖旁的覆蓋檔） */
+export interface HomeSaved {
+  /** 背板貼牆的那一點與鴨子停好時面向的方向 */
+  dock_wall: Pose;
+  start: Pose;
+  home_spot: Pose;
+  updated_at?: string;
+  dock_outline?: number[][];
+}
+
+export interface HomeShow {
+  ok: boolean;
+  mock?: boolean;
+  geometry: HomeGeometry;
+  home: HomeSaved | null;
+  home_file?: string;
+  warnings?: HomeMsg[];
+}
+
+export interface HomeCheck {
+  ok: boolean;
+  mock?: boolean;
+  dock_wall: Pose | null;
+  dock_outline: number[][];
+  start: Pose | null;
+  home_spot: Pose | null;
+  reachable: Record<string, boolean>;
+  errors: HomeMsg[];
+  warnings: HomeMsg[];
+  /** set：寫完讀回比對一致才是 true */
+  written?: boolean;
+  /** set：和原本的位置不同 */
+  changed?: boolean;
+  home_file?: string;
+}
+
+export interface HomeReply<T> {
+  ok: boolean;
+  op: string;
+  fixture: boolean;
+  result: T;
 }

@@ -28,7 +28,7 @@ const TURN_RESULT: Record<string, string> = {
   preempted: "被人接手：這是導航發起的轉向，有人推搖桿、按方向鍵或轉到角度時導航就讓出（duckd 規則：人優先、導航讓）",
 };
 const SOURCE_ZH: Record<string, string> = { operator: "人（控制台或 duckd-ctl）", mission: "導航任務" };
-const MOCK_MISSION_RESULT: Record<string, string> = { done: "跑完", preempted: "被人接手、讓出", stopped: "被停止", failed: "下一筆開車指令沒被接受（例如人按了停、車在停），任務結束" };
+const MOCK_MISSION_RESULT: Record<string, string> = { done: "跑完", preempted: "被人接手、讓出", stopped: "被人按停止、結束", failed: "下一筆開車指令沒被接受（例如人按了停、車在停），任務結束" };
 const OWNER: Record<string, string> = {
   conversation: "對話",
   local: "手動（這個頁面）",

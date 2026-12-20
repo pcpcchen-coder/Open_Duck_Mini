@@ -97,6 +97,13 @@ def main() -> None:
     p.add_argument("--fake-mission", action="store_true",
                    help="配 --fake-duckd：假 duckd 模擬「導航在開車」（mock，沒有地圖與路徑規劃）：啟動 8 s 後用 source mission "
                         "慢慢繞圈 30 s，結束或被人接手後 20 s 再來一次，給預覽頁看導航任務橫幅與搶車")
+    p.add_argument("--nav-map", type=Path, default=None,
+                   help="拆腿版「鴨子的家」：地圖檔（例如 ~/duck/nav/maps/home.duckmap.json）。要和 --nav-python 一起給才會開；"
+                        "沒給就關閉（頁面寫「沒有設定地圖」，API 不回地圖內容）。--mock 沒給時用 repo 的合成地圖（fixture）暫存複本")
+    p.add_argument("--nav-python", default=None,
+                   help="拆腿版「鴨子的家」：nav-venv 的 python（例如 ~/duck/nav-venv/bin/python），用來跑 python -m duck_nav.homebase")
+    p.add_argument("--nav-dir", type=Path, default=None,
+                   help="拆腿版「鴨子的家」：duck_nav 所在的資料夾（子行程的工作目錄與 PYTHONPATH，例如 ~/duck/nav）")
     args = p.parse_args()
     fake = None
     if args.fake_duckd or args.fake_duckd_old:
@@ -170,6 +177,18 @@ def main() -> None:
             html = args.html_legless
         else:
             logging.warning("拆腿版沒有給 --html-legless：頁面用 %s（3D 照舊畫腿）", args.html)
+    home = None
+    if profile.legless:
+        from .homebase import Homebase  # noqa: PLC0415
+
+        home = Homebase.from_args(args.nav_map, args.nav_python, args.nav_dir, args.mock,
+                                  duckd_socket=args.duckd_socket or DEFAULT_SOCKET)  # set 時 duck_nav 自己也問 duckd
+        if home.fixture:
+            logging.warning("鴨子的家：用合成地圖（fixture）的暫存複本，存檔不會動 repo 的檔案")
+        elif home.enabled:
+            logging.info("鴨子的家：開啟（地圖與 nav python 已設定；地圖內容只在頁面打開「家」分頁時經 API 給出）")
+        else:
+            logging.info("鴨子的家：關閉（沒有給 --nav-map 與 --nav-python）")
     app = ConsoleApp(
         controller,
         Sensors(mock=args.mock, feet=not profile.legless),
@@ -180,6 +199,7 @@ def main() -> None:
         redirect_port=args.redirect_port,
         profile=profile,
         tracks=tracks,
+        home=home,
     )
     if args.connect:
         app.command("connect", {})  # 一樣先請 duckd 讓出
@@ -193,6 +213,8 @@ def main() -> None:
         httpd.shutdown()
         if fake is not None:
             fake.close()
+        if home is not None:
+            home.close()
 
     signal.signal(signal.SIGTERM, lambda *_: __import__("threading").Thread(target=shutdown).start())
     try:
@@ -203,6 +225,8 @@ def main() -> None:
         app.stop()
         # 結束時不改扭力狀態（避免懸空時摔下來），只釋放硬體，再還給 duckd
         app.release()
+        if home is not None:
+            home.close()
 
 
 def start_fake_duckd(args):
