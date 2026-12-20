@@ -4,8 +4,8 @@
 之前那台「微控」（`1bcf:2d4f`）換給 Nous；它的量測（[`camera-uvc-2026-11-29.md`](../../docs/validation/camera-uvc-2026-11-29.md)）只適用於它，`find_camera` 也不再認它。
 **眼睛沒在顯示就不開鏡頭**（問 duckd 眼睛的心跳，串流中每秒再查；不合格就不開或立刻關），鏡頭狀態每秒送給 duckd（[`camera-eyes-gate-2026-11-29.md`](../../docs/validation/camera-eyes-gate-2026-11-29.md)）。
 **還沒有**：眼睛外環的顯示（F 線）、雙目校正與估距。頭跟著臉轉使用者決定先不做（11-29），鏡頭之後主要用在定位導航。面板沒有回讀、硬體指示燈沒裝，所以鏡頭只在使用者知情的測試時開，不是常駐服務。
-**前方障礙偵測程式庫**（ADR-0029 PR 1，2026-12-20）：雙目視差→高出地面的點→機身座標障礙點與 `reason`，只在合成雙目 fixture（mock）上驗證（[`front-obstacles-synthetic-2026-12-20.md`](../../docs/validation/front-obstacles-synthetic-2026-12-20.md)）；校正流程（PR 2）只在合成棋盤格（mock）上驗證（[`front-calib-synthetic-2026-12-20.md`](../../docs/validation/front-calib-synthetic-2026-12-20.md)）；**還沒有開鏡頭的互動校正程式、送出服務，沒開鏡頭、沒上 Pi**。
-驗證層級：單元測試（249 項）＋合成資料模擬＋**Pi 4 實機（使用者在場，只看數字；人臉與鏡頭部分）**。內參是名目值、**未校準**。
+**前方障礙偵測程式庫**（ADR-0029 PR 1，2026-12-20）：雙目視差→高出地面的點→機身座標障礙點與 `reason`，只在合成雙目 fixture（mock）上驗證（[`front-obstacles-synthetic-2026-12-20.md`](../../docs/validation/front-obstacles-synthetic-2026-12-20.md)）；校正流程（PR 2）只在合成棋盤格（mock）上驗證（[`front-calib-synthetic-2026-12-20.md`](../../docs/validation/front-calib-synthetic-2026-12-20.md)）；開鏡頭的互動校正程式（2026-12-21）只在合成棋盤格＋假 duckd 上測過（[`front-calib-run-synthetic-2026-12-21.md`](../../docs/validation/front-calib-run-synthetic-2026-12-21.md)）；送出服務（PR 3）只有單元測試；**還沒用真的鏡頭校正過、沒上 Pi**。
+驗證層級：單元測試（268 項）＋合成資料模擬＋**Pi 4 實機（使用者在場，只看數字；人臉與鏡頭部分）**。內參是名目值、**未校準**。
 紀錄：[`camera-ar0144-2026-11-29.md`](../../docs/validation/camera-ar0144-2026-11-29.md)（現在的鏡頭）、[`camera-uvc-2026-11-29.md`](../../docs/validation/camera-uvc-2026-11-29.md)（換掉的鏡頭）、[`perception-2026-11-25.md`](../../docs/validation/perception-2026-11-25.md)（合成資料）。
 
 ## 職責
@@ -35,6 +35,7 @@
 | `duck_perception/front_service.py` | 前方障礙送出服務：導航的看路請求有效時才開鏡頭、讀 duckd 的頭角度、送 `front_obstacles` 到 UDP `127.0.0.1:8796`（單元測試，沒接真的鏡頭跑） | ADR-0029 |
 | `duck_perception/synthetic_floor.py` | **mock**：低頭看地板的合成雙目畫面（光線投射；地板、箱子、細柱、薄板、白牆、全黑）與名目校正參數 | ADR-0029 |
 | `duck_perception/front_calibrate.py` | 雙目校正流程：在記憶體找角點、`stereoCalibrate`（剔除誤差大的姿勢）、地上棋盤格→鏡頭離地高度與俯角、自己入鏡區域、覆蓋與提示；只存參數 | ADR-0029 |
+| `duck_perception/front_calib_run.py` | 開鏡頭的互動雙目校正（終端機）：請 duckd 低頭（`head-look`）並確認到位、遮左鏡頭檢查、收棋盤格姿勢（停好、夠不一樣才收、嗶一聲、提示往哪擺）、地面、自己入鏡區域；檢查合格才只寫參數 JSON | ADR-0029 |
 | `duck_perception/synthetic_board.py` | **mock**：已知內參與兩眼位置的合成棋盤格雙目畫面 | ADR-0029 |
 | `tools/fetch_models.py` | 下載 YuNet 並核對 SHA-256 | D2 |
 | `tools/bench_detector.py` | 量偵測與整條處理的時間、CPU、記憶體（合成畫面） | D2 |
@@ -51,7 +52,7 @@ cd nous_duck/robot/perception
 uv venv --python 3.13 .venv
 uv pip install --python .venv/bin/python -r requirements-dev.txt
 .venv/bin/python tools/fetch_models.py     # 沒有它會略過 2 項 YuNet 測試
-.venv/bin/python -m pytest tests -q         # 249 passed（沒有 YuNet 模型時 2 項略過）
+.venv/bin/python -m pytest tests -q         # 268 passed（沒有 YuNet 模型時 2 項略過）
 .venv/bin/python tools/stereo_error_table.py
 .venv/bin/python tools/front_obstacle_table.py
 ```
@@ -146,6 +147,41 @@ cmd = ctrl.step(t, FollowObservation(t_capture, bearing_yaw, bearing_pitch, dist
 - 遺失／過期／信心低 → 立刻 0；距離未知或超過 3 m → 不前進；預設不後退；沒面向人之前不前進。
 - 輸出是**請求**：A 線的 safety 仍要夾限。這個控制器不看障礙、落差、禁區，**不能單獨拿來讓鴨子走路**；C 線導航要在外面包一層。
 - `yaw_rate` 正值＝往左轉；上游 runtime 的 `ang_vel` 正負號還沒實機確認（`look_at.py` 也有同樣的註記）。
+
+## 前方障礙偵測的雙目校正（給使用者看的步驟）
+
+狀態：程式只在合成棋盤格（mock）＋假 duckd 上測過，**還沒用真的鏡頭跑過**。第一次要 A 線在旁邊（讓頭出力、執行程式），約 10～15 分鐘。
+
+**事前準備**
+
+1. 產生棋盤格圖檔（一行）：
+
+   ```bash
+   .venv/bin/python tools/front_calib_board.py -o front_calib_board.svg
+   ```
+
+   圖檔不要放進 repo。用 A4 橫式、**印 100%**（不要勾「符合頁面」），印完用尺量一格，要是 25.0 mm。
+2. 貼在平的硬板上（珍珠板或厚紙板），不能翹；霧面紙，不要反光。
+3. 地上清出鴨子前方 1 公尺、左右各半公尺的空間，光線要夠（開燈）。
+
+**過程**（程式在終端機一步一步提示）
+
+1. 程式請鴨子低頭到看路姿勢。頭沒出力（停放、放鬆、休息、急停）時程式會停下，請 A 線先讓頭出力再重跑；程式不會自己叫醒頭。
+2. 鏡頭打開，眼睛外環亮青色。
+3. **遮左鏡頭檢查**：照提示先不擋，按 Enter；再用手或紙整個遮住**鴨子左邊**的鏡頭（面對鴨子時是你的右手邊那顆），按 Enter。這一步確認左右眼沒接反，沒過就不會往下做。
+4. **擺姿勢**：蹲在鴨子前面，拿著板子在 30 公分到 1 公尺之間移動。每個姿勢停 1 秒，聽到「嗶」就換下一個。照提示把板子擺到畫面各區（提示用你的方向講，例如「往你的右手邊（鴨子的左邊）、高一點或遠一點」），也要有斜 20～30° 的、近的、遠的。共 20～30 個。
+5. 程式算雙目參數，印出重投影誤差與基線（應該接近 52 mm）；不合格會說原因並停下。
+6. **地面**：按 Enter 後把板子平放在鴨子前方地上 30～60 公分，手拿開；嗶一聲後換個地方（移 10 公分以上），共 3 個位置。
+7. **自己入鏡的區域**：把板子拿走、車前清空、人離開鏡頭前，按 Enter，程式看 10 秒。
+8. 完成：參數存在 Pi 的 `~/duck/d-line/front_stereo_calib.json`（只有數字）。頭回到對話姿勢、鏡頭關掉。
+
+**隱私**：整個過程不存任何影像，畫面不顯示、不進紀錄、不外傳；終端機只印數字與提示。任何一步失敗或中途按 Ctrl-C，**什麼都不寫**，重跑就好。
+
+執行（A 線在 Pi 上）：
+
+```bash
+cd ~/duck/d-line/perception && ~/duck/perception-venv/bin/python -m duck_perception.front_calib_run --report
+```
 
 ## 等硬體
 
