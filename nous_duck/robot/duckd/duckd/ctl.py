@@ -80,7 +80,7 @@ def main() -> int:
     p.add_argument(
         "cmd",
         choices=["status", "engage", "release", "estop", "clear-estop", "reset-fallen", "engage-legs", "posture", "posture-stop",
-                 "look", "eyes-reinit", "rest",
+                 "look", "rise", "eyes-reinit", "rest",
                  "walk-start", "walk-cmd", "walk-resume", "walk-pause", "walk-stop", "walk-status", "walk-hold", "walk-release", "walk-recover",
                  "drive-start", "drive-cmd", "drive-stop", "drive-status", "drive-turn", "imu-status", "expressions"],
     )
