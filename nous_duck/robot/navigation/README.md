@@ -132,7 +132,7 @@ A 線要把走路指令來源做成可換的（操作頁「按住才走」、duc
 | [`tests/fixtures/vacuum_space.synthetic.json`](tests/fixtures/vacuum_space.synthetic.json) | **合成的** 掃地機房間圖 fixture（三個房間，含 L 形、Y 軸顛倒）與它的設定檔，不是任何真實住家 |
 | [`maps/synthetic_home.duckmap.json`](maps/synthetic_home.duckmap.json) | **合成的家**（fixture）。由 `maps/make_synthetic_home.py` 產生，不是任何真實住家 |
 | [`maps/firstrun_line.duckmap.json`](maps/firstrun_line.duckmap.json) | **合成的直線空地**（fixture，ADR-0028 §6 首跑量誤差用）。由 `maps/make_firstrun_line.py` 產生：起點 (0, 0) 朝 +x，`line_1m`…`line_4m`，沒有任何障礙；現場淨空由人確認 |
-| `tests/` | 129 項（其中 1 項標 `slow`） |
+| `tests/` | 130 項（其中 1 項標 `slow`） |
 
 真的家的地圖含格局資料，**不進 repo**，只存在 Nous 與鴨子本機（`CLAUDE.md` 隱私規則）。
 
@@ -157,7 +157,7 @@ python -m duck_nav.runner --map ~/duck/nav/maps/home.duckmap.json --pose 0.6,0.6
 
 - 每個任務都從人擺好的起點出發（`--start` 是地圖裡帶 yaw 的地點，或用 `--pose`）。
 - 純里程模式（`NavConfig.dead_reckoning`）：不停下來找標籤。位置不確定度超過 0.30 m，或累積走超過 8 m（`--max-distance`），就停車、任務失敗（`lost`，`cause: dead_reckoning_limit`）。定位的 `vel_frac` 用 0.05。
-- 時間基準：執行器用 `time.monotonic()`（Pi 上是開機秒數，不從 0 起算）。執行器在第一拍之前就 `go_to`，任務的時間起點（`started_t`、階段起點）在第一個 frame 補上。2026-12-20 Pi 首跑曾因為起點用了初值 0 而一開始就 `timeout`（沒有送出任何 `drive-cmd`）；測試的假時鐘改成從 10000 s 起算，並另外測 0、100、800、1e6。
+- 時間基準：執行器用 `time.monotonic()`（Pi 上是開機秒數，不從 0 起算）。執行器在第一拍之前就 `go_to`，任務的時間起點（`started_t`、階段起點）一律在任務開始後的下一個 frame 補上（之後常駐的呼叫端閒置很久再開任務也不會一開始就逾時）。2026-12-20 Pi 首跑曾因為起點用了初值 0 而一開始就 `timeout`（沒有送出任何 `drive-cmd`）；測試的假時鐘改成從 10000 s 起算，並另外測 0、100、800、1e6。
 - 慢速跑（ADR-0028 §6，首跑用慢速）：`--speed`（前進 m/s）、`--turn-rate`（原地轉 rad/s）只能比設定檔慢，大於設定檔就拒絕、不連 duckd；小角度轉用一半，邊走邊修方向的轉向也不超過原地轉速。走得慢會讓里程不確定度更快到 0.30 m（底噪隨時間累積），不要比 0.06 m/s 更慢。驗證層級：單元測試＋假 duckd（mock），沒上實機。
 - 停車的情況：
   - 陀螺儀讀不到：`require_gyro`；
