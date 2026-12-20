@@ -34,6 +34,7 @@ out = nav.step(frame)                    # 每個控制週期（20 ms）呼叫�
 | `fallen` | safety 判定跌倒 | duckd |
 | `lifted` | 被抱起來（對應 duck-link 的 `picked_up`）；收到就丟掉目前的定位 | duckd（足底開關＋IMU） |
 | `stepping` | 有沒有在踏步；`None` 表示不知道 | duckd（足底開關） |
+| `track_speed` | 鏈輪量到的車身中心速率（m/s）；`None` 表示沒有或太舊。只拿來和指令交叉檢查：直行中卡住或沒出力就停車（`blocked`／`drive_mismatch`，ADR-0028 §2.8） | duckd（履帶 `odometry` 增量，讀值時間 `odometry.t`） |
 | `charging`、`charging_mock` | 電氣上的充電訊號；`None` 表示沒有這個感測器 | duckd（充電板或電流感測） |
 | `head_yaw` | 頭部偏航回讀 | duckd |
 
@@ -43,7 +44,7 @@ out = nav.step(frame)                    # 每個控制週期（20 ms）呼叫�
 |---|---|
 | `vx`、`vy`、`yaw_rate` | 速度指令目標（m/s、rad/s）。**沒有做加速度限制**，那是身體端 safety 的事 |
 | `head` | 頭部目標（rad）。走路時一律回正，停下找標籤時才轉 ±0.3 rad（2026-12-04 從 ±0.5 縮小） |
-| `events` | duck-link v0 `event` 訊息形狀的清單：`mission_progress`、`mission_done`、`mission_failed`、`undocked`、`docked`、`charging_started`。`go_to` 的 `mission_done` 另帶 `travel`：以任務開始時的估計姿態為原點的 `forward_m`（前）、`left_m`（左）、`turn_deg`，和估計路徑長 `path_m`，給實機量誤差時直接和捲尺比；只有相對量，不帶地圖座標 |
+| `events` | duck-link v0 `event` 訊息形狀的清單：`mission_progress`、`mission_done`、`mission_failed`、`undocked`、`docked`、`charging_started`。`go_to` 的 `mission_done` 與所有 `mission_failed` 另帶 `travel`：以任務開始時的估計姿態為原點的 `forward_m`（前）、`left_m`（左）、`turn_deg`，和估計路徑長 `path_m`，給實機量誤差時直接和捲尺比；只有相對量，不帶地圖座標 |
 | `active` | `False` 表示導航不要求控制權（速度一定是 0）。`True` 時 duckd 的 `control_source` 是 `mission` |
 
 給 duckd（A 線）的接法：把導航當成仲裁器的一個指令來源。每圈組一個 `SensorFrame` → `step()` → 把 `NavOutput` 的速度與頭部目標交給仲裁器夾限 → 把事件送上 duck-link。手把接管、緊急停止、租約失效時，仲裁器不採用導航的輸出即可；導航會從 `applied_cmd` 知道指令沒有被執行。
@@ -133,7 +134,7 @@ A 線要把走路指令來源做成可換的（操作頁「按住才走」、duc
 | [`maps/synthetic_home.duckmap.json`](maps/synthetic_home.duckmap.json) | **合成的家**（fixture）。由 `maps/make_synthetic_home.py` 產生，不是任何真實住家 |
 | [`maps/firstrun_line.duckmap.json`](maps/firstrun_line.duckmap.json) | **合成的直線空地**（fixture，ADR-0028 §6 首跑量誤差用）。由 `maps/make_firstrun_line.py` 產生：起點 (0, 0) 朝 +x，`line_1m`…`line_4m`，沒有任何障礙；現場淨空由人確認 |
 | [`duck_nav/homebase.py`](duck_nav/homebase.py) | **鴨子的家**（ADR-0028 §2.7）：充電座貼牆、推起點與家附近的目的地、檢查、地圖旁的覆蓋檔 `<名稱>.home.json`；命令列 `show`／`check`／`set`／`serve`（JSON），給控制台呼叫。只用合成地圖測過 |
-| `tests/` | 171 項（其中 1 項標 `slow`） |
+| `tests/` | 181 項（其中 1 項標 `slow`） |
 
 真的家的地圖含格局資料，**不進 repo**，只存在 Nous 與鴨子本機（`CLAUDE.md` 隱私規則）。
 

@@ -250,6 +250,25 @@
 
 驗證層級：單元測試（合成地圖）。沒在真實地圖、Pi、控制台頁面上跑過。
 
+### 2.8 鏈輪里程和指令速度交叉檢查（2026-12-20）
+
+缺口：導航的距離是「applied 指令速度 × 時間」。履帶卡住不轉、舵機沒出力、扭力被關時，導航仍照指令往前推算（`measured.moving` 只在指令也是 0 時才拿來把速度歸零）。
+
+1. **資料來源**：duckd `drive-status` 的 `odometry.distance_m`（車身中心累積路徑長，**累計值，`drive-start` 不歸零**，只用增量）。讀值時間優先用 `odometry.t`（A 線 #273，和 `heading.t` 同一個時鐘）；沒有就用「收到回覆的時間 − `age_s`」；兩個都沒有（#273 之前的 duckd）用收到回覆的時間。`age_s` 超過 0.5 s 當成讀不到。duckd 在 off 狀態不讀鏈輪，那時不算故障。
+2. **只在直行時比**：|applied vx| ≥ 0.03 m/s、|applied yaw| ≤ 0.3 rad/s，而且已經維持 0.5 s（避開加減速；duckd 加速 0.5、減速 1.0 m/s²）。原地轉不比（實測原地轉打滑嚴重，有效約 61%）。倒退兩邊都取絕對值。**不看 `measured.moving`**：履帶真的卡住時它就是 false，正是要抓的情況（第一版帶了這個條件，整合線審查時指出卡住會整個跳過）；扭力關著時 applied 已是 0，本來就不比。
+3. **判定**（任一個就停車、任務失敗）：
+   - 2 s 視窗內「鏈輪路徑 ÷ 指令路徑」超出 0.6～1.4（`mode: ratio`）。
+   - 鏈輪速率 < 指令的 20%，連續 1 s（`mode: stalled`）。完全卡住時通常是視窗的比例先觸發，約 1 s。
+   - 這個任務讀到過鏈輪里程，之後在直行中連續 1 s 讀不到（`cause: odometry_lost`）。
+   - 從來沒讀到過鏈輪里程（雙足、模擬、沒有 `odometry` 的 duckd）不檢查。
+4. **失敗原因**：用既有的 `blocked`（`mission_failed` 的 data 帶 `travel`，停在半路時知道走到哪），`data.cause` 是 `drive_mismatch` 或 `odometry_lost`。不改 duck-link schema（event 的 `reason` 是名稱格式，不是封閉列舉；但導航內部的失敗原因清單和 Nous 端的對應不動）。
+5. **抓不到打滑**：鏈輪照轉、車沒走（或走得比較少）時，鏈輪和指令一致，這個檢查看不出來；那仍只靠不確定度上限與純里程的距離上限。
+6. **範圍的依據**：2026-12-20 實機三趟（木地板、0.06 m/s、`go line_3m`；A 線讀 drivelog，只讀）等速段「鏈輪 ÷ applied」0.95～1.04。那裡的鏈輪速度是舵機回報的 `sp`，不是 `odometry` 增量；起步、減速段沒取到樣本；「指令有、鏈輪不轉」0 筆（[驗證紀錄](../validation/nav-firstrun-line-2026-12-20.md)）。邊界故意留寬：只抓卡住、沒出力這類大錯，不抓打滑。
+7. **設定**：`NavConfig.drive_check`（預設關；`stage1_navigator` 打開）與 `drive_check_*`、`drive_stall_*`、`drive_odom_lost_s`。
+8. **還沒做**：距離主來源改成鏈輪里程 × k（另一個 PR，k 預設 1.0；木地板三趟約 1.009）。
+
+驗證層級：單元測試＋假 duckd（mock）：卡住（含實機特徵：`measured.moving` false、左右轉速 0、里程不動，1.5 s 內停）、只轉一半、讀不到、完全沒有 `odometry`、正常（有 `odometry.t` 與沒有讀值時間的舊版；0.03 m/s 邊界；倒退）。**沒有實機**：起步段的反應延遲、地毯、0.10 m/s 都沒量過。要部署到 Pi 並在真實地圖的門口任務之前用上，部署要使用者同意。
+
 ## 3. 後果
 
 - 新增一個 Pi 上的服務 `duck-nav`：程式放 `~/duck/nav/`，systemd 單元設 `After=duckd.service`。
