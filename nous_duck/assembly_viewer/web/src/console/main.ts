@@ -4,7 +4,7 @@ import { drawChart } from "./charts";
 import { type CameraView, PoseViewer } from "./pose_viewer";
 import { HomePanel } from "./home_panel";
 import { OperatePanel } from "./operate_panel";
-import type { ConsoleBundle, ConsoleState, HistorySample, JointState } from "./types";
+import type { ConsoleBundle, ConsoleState, HistorySample, HomeReply, JointState } from "./types";
 
 const TOKEN_KEY = "nous-duck-console:token";
 const POLL_MS = 200;
@@ -831,14 +831,15 @@ function setupLegless(bundle: ConsoleBundle | null): void {
   document.body.classList.add("is-legless");
   $<HTMLButtonElement>('[data-tab="tracks"]').hidden = false;
   $<HTMLButtonElement>('[data-tab="home"]').hidden = false;
-  homePanel = new HomePanel($("#home-pane"), async (body) => {
+  const caller = (path: string) => async <T>(body: Record<string, unknown>) => {
     try {
-      return await request("api/homebase", body);
+      return await request<HomeReply<T>>(path, body);
     } catch (err) {
       if (err instanceof HttpError && err.status === 401) askToken();
       throw err;
     }
-  });
+  };
+  homePanel = new HomePanel($("#home-pane"), caller("api/homebase"), caller("api/navgo"));
   $("#feet-section").hidden = true;
   $("#legless-notice").hidden = false;
   selectTab("tracks"); // 拆腿版預設是「操控」

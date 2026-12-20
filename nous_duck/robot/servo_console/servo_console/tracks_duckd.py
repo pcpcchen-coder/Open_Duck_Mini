@@ -56,6 +56,13 @@ IMU_EVERY_S = 0.5
 EXPR_EVERY_S = 30.0
 HEAD_JOINTS = ("neck_pitch", "head_pitch", "head_yaw", "head_roll")
 OLD = "執行中的 duckd 是舊版"
+RISE_TIMEOUT_S = 15.0  # duckd 的 rise 最多等約 12 s
+
+
+def low_voltage_text(retry_after_s) -> str:
+    """行駛中低電壓停車（A 線 #288）之後被擋的原因：不是被別人接手。"""
+    left = f"，約 {float(retry_after_s):.0f} 秒後才能再出發" if isinstance(retry_after_s, (int, float)) else "，等一下才能再出發"
+    return f"驅動電壓太低，鴨子剛自己停車{left}（電壓還撐不住會再停一次）"
 
 
 def _unknown(reply: dict | None) -> bool:
@@ -109,6 +116,8 @@ class DuckdTrackDrive:
         reply = self._call(cmd, timeout, **fields)
         if not reply.get("ok"):
             err = str(reply.get("error") or reply)
+            if reply.get("reason") == "low_voltage":  # 行駛中低電壓停車之後的 10 s（A 線 #288）
+                err = low_voltage_text(reply.get("retry_after_s"))
             if "unknown cmd" in err:
                 err = "執行中的 duckd 是舊版，還不會開履帶；請更新 duckd 並加 --tracks"
             raise TrackError(f"duckd {cmd}：{err}")
@@ -293,6 +302,12 @@ class DuckdTrackDrive:
             self.log("info", f"按了「停止導航」：送 operator 的 drive-stop（當時開車的是 {who}），車照減速斜坡停下後放鬆")
             return "已送停止：車照減速斜坡停下後放鬆"
 
+    def rise(self, hold_s: float) -> dict:
+        """頭抬到對話姿勢並停留 `hold_s`（A 線 #289：`rise {auto: true, hold_s}`；ADR-0030 §7「頭」）。
+        再送一次＝續約。duckd 等抬好才回（最多約 12 s）。回覆照原樣交給呼叫的人判斷（`ok: false` 不丟例外）；
+        連不上 duckd 丟 TrackError。"""
+        return self._call("rise", RISE_TIMEOUT_S, auto=True, hold_s=float(hold_s))
+
     def homebase_block(self) -> str | None:
         """「鴨子的家」存檔前**當下**問 duckd 誰在開車（不用快取的 drive-status）。None＝可以存；否則是不能存的原因。
         問不到、舊版 duckd 不回報 owner 時也不存：確認不了導航沒在開車，就不改它要用的地圖。"""
@@ -464,7 +479,7 @@ class DuckdTrackDrive:
             snap["service"] = self.service
             snap["features"] = self._features(ds, st)
             for k in ("heading", "applied", "turn", "yaw_max_body", "rate_saturated", "vx_yielded", "vx_requested",
-                      "owner", "preempted_count", "last_preempted", "last_stop", "mock_mission"):
+                      "owner", "preempted_count", "last_preempted", "last_stop", "low_voltage", "mock_mission"):
                 snap[k] = ds.get(k)
             # 舊版 duckd（#258 之前）沒有 owner 欄位：頁面不顯示「誰在開車」，也不報錯
             snap["owner_known"] = "owner" in ds

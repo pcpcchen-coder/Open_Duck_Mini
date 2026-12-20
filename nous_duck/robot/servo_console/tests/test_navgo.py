@@ -1,0 +1,304 @@
+"""拆腿版「點地圖出發」（navgo.py＋server，ADR-0030 §4.3）。
+
+兩組：
+- 假的 duck_nav.tapgo（tests/fixtures/fake_nav，mock）＋假 duckd（mock）：開關、state 沒有座標、位姿、點選、出發前抬頭與
+  電壓／降頻檢查、續約、停止的順序、子行程沒回結果、同時只能一個任務、log 沒有座標；假 duckd 的抬頭與行駛中低電壓停車。
+- 真的 duck_nav.tapgo（C 線）＋合成地圖＋假 duckd 的 unix socket：repo 的 navigation 有 `duck_nav/tapgo.py` 才跑。
+"""
+import json
+import logging
+import os
+import shutil
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from servo_console.controller import CommandError  # noqa: E402
+from servo_console.fake_duckd import FakeDuckd  # noqa: E402
+from servo_console.homebase import OFF, SYNTHETIC_MAP, Homebase, HomebaseError  # noqa: E402
+from servo_console.navgo import NavGo, power_check, rise_text  # noqa: E402
+from servo_console.server import ConsoleApp  # noqa: E402
+from servo_console.system import Sensors, SoundPlayer  # noqa: E402
+from test_controller import config_file, joints_file  # noqa: E402,F401
+from test_homebase import FAKE_NAV, MAP_WORDS, REAL_NAV  # noqa: E402
+from test_operate_duckd import Rig  # noqa: E402
+
+OK = {"watching": True, "clear": True, "doors": True}
+
+
+def make_navgo(tmp_path, nav=FAKE_NAV, **kw) -> NavGo:
+    copy = tmp_path / "home.duckmap.json"
+    copy.write_bytes(SYNTHETIC_MAP.read_bytes())
+    home = Homebase(copy, sys.executable, nav, fixture=True, duckd_socket="/fake/duckd.sock")
+    state = tmp_path / "state"
+    return NavGo(home, state, **{"settle_s": 0.01, "renew_s": 0.05, "stop_wait_s": 1.0, **kw})
+
+
+@pytest.fixture
+def rig(joints_file, config_file, tmp_path):  # noqa: F811
+    r = Rig(joints_file, config_file, tmp_path)
+    g = make_navgo(tmp_path)
+    r.app.navgo = g
+    r.app.home = g.home
+    g.tracks, g.log = r.t, r.app.controller.log
+    r.run(1.5)
+    yield r
+    g.close()
+    g.home.close()
+
+
+def ng(rig, op, **body):
+    return rig.app.command("navgo", {"op": op, **body})["result"]
+
+
+def wait_done(rig, timeout=10.0):
+    end = time.monotonic() + timeout
+    while rig.app.navgo.running():
+        assert time.monotonic() < end, "任務沒有結束"
+        time.sleep(0.02)
+    return rig.app.navgo.status()["mission"]
+
+
+def test_off_by_default_and_biped(joints_file, config_file, tmp_path):  # noqa: F811
+    r = Rig(joints_file, config_file, tmp_path)  # 沒有給 navgo
+    assert r.app.state()["navgo"] == {"enabled": False, "running": False, "phase": None}
+    with pytest.raises(CommandError, match="沒有設定地圖"):
+        r.app.command("navgo", {"op": "pose"})
+    app = ConsoleApp(r.app.controller, Sensors(mock=True), SoundPlayer(None, mock=True), None, b"x", navgo=make_navgo(tmp_path))
+    assert "navgo" not in app.state()
+    with pytest.raises(KeyError):
+        app.command("navgo", {"op": "pose"})
+    assert OFF
+
+
+def test_pose_and_check(rig, tmp_path, caplog):
+    caplog.set_level(logging.DEBUG)
+    p = ng(rig, "pose")
+    assert p["known"] is False and p["code"] == "pose_unknown" and p["mock"]
+    with pytest.raises(CommandError, match="要有方向"):
+        ng(rig, "pose_set", at=[0.5, 0.5])
+    w = ng(rig, "pose_set", at=[0.5, 0.5, 0.0])
+    assert w["written"] and w["source"] == "user_set"
+    assert (tmp_path / "state" / "pose.json").exists()  # --state-dir 照給的目錄（mock 不寫 ~/duck/nav/state）
+    assert ng(rig, "pose")["known"]
+    c = ng(rig, "check", at=[1.0, 1.0])
+    assert c["ok"] and c["path"][-1] == [1.0, 1.0] and "id" not in c
+    proc = rig.app.navgo._serve.proc
+    far = ng(rig, "check", at=[-1.0, 1.0])  # 負數開頭也行；走常駐的 serve
+    assert far["code"] == "too_far_uncertain" and far["reach_at"] == [0.1, 1.0] and rig.app.navgo._serve.proc is proc
+    assert ng(rig, "pose_home")["source"] == "home"
+    with pytest.raises(HomebaseError, match="地圖讀不了"):  # serve 壞掉時改用的一次性 check：用法錯照實回
+        rig.app.navgo._invoke(["check"], [97.0, 1.0])
+    # state 只有開關與階段，沒有座標；log 與紀錄裡也沒有
+    s = rig.app.state()
+    assert s["navgo"] == {"enabled": True, "running": False, "phase": None}
+    text = json.dumps(s, ensure_ascii=False)
+    assert not any(w in text for w in MAP_WORDS) and "pose.json" not in text
+    assert "0.5" not in caplog.text and not any(w in caplog.text for w in MAP_WORDS)
+
+
+def test_start_needs_all_three_conditions(rig):
+    ng(rig, "pose_home")
+    for bad in (None, {}, {"watching": True, "clear": True}, {**OK, "doors": "yes"}):
+        with pytest.raises(CommandError, match="三條使用條件"):
+            ng(rig, "start", at=[1.0, 1.0], confirm=bad)
+    assert not rig.app.navgo.running()
+
+
+def test_full_trip(rig, caplog):
+    caplog.set_level(logging.DEBUG)
+    ng(rig, "pose_home")
+    st = ng(rig, "start", at=[1.0, 1.2], confirm=OK)
+    assert st["running"] and st["mission"]["stage"] in ("head_up", "power", "starting", "running")
+    with pytest.raises(CommandError, match="已經有任務在跑"):
+        ng(rig, "start", at=[1.0, 1.2], confirm=OK)
+    m = wait_done(rig)
+    assert m["error"] is None and m["result"]["ok"] and m["accepted"]["time_limit_s"] == 60.0
+    assert m["progress"]["phase"] == "navigating" and m["events"][-1]["event"] == "mission_done"
+    assert m["head"]["reached"] is True and m["power"]["filtered_v"] == 8.1 and m["exit_code"] == 0
+    rises = [r for r in rig.sent if r["cmd"] == "rise"]
+    assert rises[0] == {"cmd": "rise", "auto": True, "hold_s": 60.0} and len(rises) >= 2  # 抬頭＋讀電壓的續約
+    assert not any(r["cmd"] == "drive-stop" for r in rig.sent)  # 正常到達：控制台不送停止
+    msgs = " ".join(e["message"] for e in rig.app.state()["events"])
+    assert "點地圖出發" in msgs and "1.2" not in msgs and "1.2" not in caplog.text
+
+
+@pytest.mark.parametrize("setup, why", [
+    ({"cmd": "fake-head", "auto_engage": False}, "對話時讓頭出力"),
+    ({"cmd": "fake-head", "rise_stuck": True}, "抬不到"),
+    ({"cmd": "fake-power", "pack_v": 7.6}, "低於 7.8 V"),
+    ({"cmd": "fake-power", "throttled": 0x4}, "欠壓或降頻"),
+    ({"cmd": "fake-power", "throttled": None}, "讀不到 Pi"),
+    ({"cmd": "fake-presence", "state": "conversation"}, "對話"),
+])
+def test_does_not_depart(rig, setup, why):
+    ng(rig, "pose_home")
+    if setup["cmd"] == "fake-presence":
+        rig.fake.handle({"cmd": "engage"})  # 頭出力中、在對話
+    rig.fake.handle(setup)
+    ng(rig, "start", at=[1.0, 1.0], confirm=OK)
+    m = wait_done(rig)
+    assert m["error"].startswith("沒有出發") and why in m["error"] and m["accepted"] is None
+    assert rig.app.navgo._proc is None
+
+
+def test_history_throttle_does_not_block_but_is_flagged(rig):
+    ng(rig, "pose_home")
+    rig.fake.handle({"cmd": "fake-power", "throttled": 0x50000})  # 今天欠壓重開過一次的樣子
+    ng(rig, "start", at=[1.0, 1.0], confirm=OK)
+    m = wait_done(rig)
+    assert m["result"]["ok"] and m["power"]["throttled_history"] is True
+
+
+def test_head_taken_before_departure(rig):
+    ng(rig, "pose_home")
+    rig.fake.handle({"cmd": "look", "targets_deg": {"head_yaw": 10}, "hold_s": 30})  # 有人在操控頁動頭
+    ng(rig, "start", at=[1.0, 1.0], confirm=OK)
+    m = wait_done(rig)
+    assert "沒有搶回來" in m["error"]
+
+
+def test_stop_order_and_cancel(rig):
+    ng(rig, "pose_home")
+    ng(rig, "start", at=[99.0, 1.0], confirm=OK)  # 假 tapgo：一直跑到 stdin 關掉
+    end = time.monotonic() + 5
+    while (rig.app.navgo.status()["mission"]["progress"] is None) and time.monotonic() < end:
+        time.sleep(0.02)
+    n = len(rig.sent)
+    out = ng(rig, "stop")
+    assert out["stopped"] and out["message"] == "已停止"
+    m = wait_done(rig)
+    stops = [r for r in rig.sent[n:] if r["cmd"] == "drive-stop"]
+    assert stops and stops[0]["source"] == "operator"  # 先用操作者身分停車，再關 stdin
+    assert m["result"]["cause"] == "console_gone" and m["stop_requested"] == "你按了停止"
+    assert ng(rig, "stop")["stopped"] is False
+
+
+def test_cancel_before_departure(rig):
+    rig.app.navgo.settle_s = 5.0
+    ng(rig, "pose_home")
+    ng(rig, "start", at=[1.0, 1.0], confirm=OK)
+    end = time.monotonic() + 5
+    while rig.app.navgo.status()["mission"]["stage"] != "power" and time.monotonic() < end:
+        time.sleep(0.02)
+    assert ng(rig, "stop")["message"] == "還沒出發，已取消"
+    m = wait_done(rig)
+    assert m["error"] == "還沒出發，已取消" and m["accepted"] is None
+
+
+def test_no_result_is_reported_and_stopped(rig):
+    ng(rig, "pose_home")
+    ng(rig, "start", at=[98.0, 1.0], confirm=OK)  # 假 tapgo：印了 accepted 就結束
+    m = wait_done(rig)
+    assert m["result"] is None and m["exit_code"] == 3 and "沒有回結果（結束碼 3）" in m["error"] and "已補送停止" in m["error"]
+    assert rig.last("drive-stop")["source"] == "operator"
+
+
+def test_prestart_failure_from_tapgo(rig):
+    ng(rig, "pose_home")
+    ng(rig, "start", at=[96.0, 1.0], confirm=OK)
+    m = wait_done(rig)
+    assert m["result"]["code"] == "busy" and m["accepted"] is None and m["error"] is None
+
+
+def test_running_blocks_pose_and_home(rig):
+    ng(rig, "pose_home")
+    ng(rig, "start", at=[99.0, 1.0], confirm=OK)
+    try:
+        with pytest.raises(CommandError, match="任務進行中"):
+            ng(rig, "pose_home")
+        with pytest.raises(CommandError, match="點地圖出發的任務正在跑"):
+            rig.app.command("homebase", {"op": "set", "at": [0.1, 2.0]})
+        assert rig.app.state()["navgo"]["running"] is True
+    finally:
+        ng(rig, "stop")
+        wait_done(rig)
+
+
+def test_renew_superseded_keeps_mission(rig):
+    ng(rig, "pose_home")
+    ng(rig, "start", at=[99.0, 1.0], confirm=OK)
+    end = time.monotonic() + 5
+    while rig.app.navgo.status()["mission"]["stage"] != "running" and time.monotonic() < end:
+        time.sleep(0.02)
+    rig.fake.handle({"cmd": "look", "targets_deg": {"head_yaw": 10}, "hold_s": 30})
+    end = time.monotonic() + 5
+    while not rig.app.navgo.status()["mission"]["head_note"] and time.monotonic() < end:
+        time.sleep(0.02)
+    m = rig.app.navgo.status()["mission"]
+    assert m["head_note"].startswith("頭已由你接手") and m["stage"] == "running"
+    ng(rig, "stop")
+    wait_done(rig)
+
+
+def test_rise_and_power_texts():
+    assert "設定頁" in rise_text({"ok": False, "reason": "auto_engage_off"})
+    assert "接手失敗（busy）" in rise_text({"ok": False, "reason": "engage_failed:busy"})
+    assert power_check({"filtered_v": 8.0, "filtered_v_age_s": 3.0, "throttled": 0})[0].startswith("讀不到夠新的")
+    assert power_check({"filtered_v": 8.0, "filtered_v_age_s": 0.5, "throttled": 0})[0] is None
+
+
+def test_fake_duckd_low_voltage_stop(rig):
+    """假 duckd 的行駛中低電壓停車（A 線 #288 的規則；電壓是 mock）：操控頁顯示原因，不是「被人接手」。"""
+    rig.app.command("drive_torque", {"on": True})
+    rig.app.command("drive", {"vx": 0.05, "yaw": 0.0})
+    rig.fake.handle({"cmd": "fake-power", "drive_v": 7.0})
+    rig.run(0.6)
+    ds = rig.fake.handle({"cmd": "drive-status"})
+    assert ds["last_stop"]["cause"] == "low_voltage" and ds["low_voltage"]["hold_remaining_s"] > 0
+    assert ds["owner"] is None and any(f.startswith("low_voltage") for f in ds["fault"])
+    r = rig.fake.handle({"cmd": "drive-start", "source": "mission"})
+    assert r["reason"] == "low_voltage" and r["retry_after_s"] > 0
+    rig.run(0.3)
+    with pytest.raises(CommandError, match="驅動電壓太低"):
+        rig.app.command("drive_torque", {"on": True})
+    assert rig.app.state()["tracks"]["low_voltage"]["last_trip"]["threshold_v"] == 7.3
+    rig.fake.handle({"cmd": "fake-power", "drive_v": 8.0})
+    rig.run(10.5)
+    assert rig.fake.handle({"cmd": "drive-start"})["ok"]
+
+
+# ------------------------------------------------------------ 真的 duck_nav.tapgo（C 線）
+REAL_TAPGO = REAL_NAV / "duck_nav" / "tapgo.py"
+
+
+@pytest.mark.skipif(not REAL_TAPGO.exists(), reason="repo 的 navigation 還沒有 duck_nav/tapgo.py")
+def test_real_tapgo_with_synthetic_map(tmp_path):
+    d = tempfile.mkdtemp(prefix="dk")  # unix socket 路徑不能太長
+    fake = FakeDuckd()
+    fake.serve_unix(Path(d) / "duckd.sock")
+    fake.start()
+    end = time.monotonic() + 5  # 假 duckd 的陀螺儀零偏要靜止約 1 s 才估好；之前 heading.ok 是 false，tapgo 記不了位置
+    while not (fake.handle({"cmd": "drive-status"}).get("heading") or {}).get("ok") and time.monotonic() < end:
+        time.sleep(0.05)
+    copy = tmp_path / "home.duckmap.json"
+    copy.write_bytes(SYNTHETIC_MAP.read_bytes())
+    home = Homebase(copy, sys.executable, REAL_NAV, fixture=True, duckd_socket=str(Path(d) / "duckd.sock"))
+    g = NavGo(home, tmp_path / "state", timeout=30.0, serve_timeout=30.0)
+    try:
+        p = g.call("pose", {})
+        assert p["known"] is False and p["mock"] is True
+        c = g.call("check", {"at": [1.0, 1.0]})
+        assert c["ok"] is False and c["code"] == "pose_unknown"
+        with pytest.raises(HomebaseError, match="起點"):  # 合成地圖本身沒有起點：要先放鴨子的家
+            g.call("pose_home", {})
+        assert home.call("set", [0.3, 2.2])["written"]
+        w = g.call("pose_home", {})
+        assert w["written"] and w["source"] == "home"
+        assert os.stat(tmp_path / "state").st_mode & 0o777 == 0o700
+        assert g.call("pose", {})["known"]
+        start = w["pose"]
+        c = g.call("check", {"at": [start[0] + 0.6, start[1]]})
+        assert c["ok"] is True and c["path"] and c["predicted_sigma_m"] <= c["limit_sigma_m"], c.get("message")
+        far = g.call("check", {"at": [5.5, 1.5]})
+        assert far["ok"] is False and far["message"]
+    finally:
+        g.close()
+        fake.close()
+        shutil.rmtree(d, ignore_errors=True)

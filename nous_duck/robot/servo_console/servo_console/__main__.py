@@ -102,6 +102,8 @@ def main() -> None:
                         "沒給就關閉（頁面寫「沒有設定地圖」，API 不回地圖內容）。--mock 沒給時用 repo 的合成地圖（fixture）暫存複本")
     p.add_argument("--nav-python", default=None,
                    help="拆腿版「鴨子的家」：nav-venv 的 python（例如 ~/duck/nav-venv/bin/python），用來跑 python -m duck_nav.homebase")
+    p.add_argument("--nav-state-dir", type=Path, default=None,
+                   help="拆腿版「點地圖出發」：位姿檔與任務鎖的目錄（預設 duck_nav 的 ~/duck/nav/state；--mock 時用暫存資料夾）")
     p.add_argument("--nav-dir", type=Path, default=None,
                    help="拆腿版「鴨子的家」：duck_nav 所在的資料夾（子行程的工作目錄與 PYTHONPATH，例如 ~/duck/nav）")
     args = p.parse_args()
@@ -189,6 +191,11 @@ def main() -> None:
             logging.info("鴨子的家：開啟（地圖與 nav python 已設定；地圖內容只在頁面打開「家」分頁時經 API 給出）")
         else:
             logging.info("鴨子的家：關閉（沒有給 --nav-map 與 --nav-python）")
+    navgo = None
+    if home is not None and home.enabled:
+        from .navgo import NavGo  # noqa: PLC0415
+
+        navgo = NavGo.from_home(home, args.nav_state_dir)  # 點地圖出發：同一張地圖、同一個開關（ADR-0030）
     app = ConsoleApp(
         controller,
         Sensors(mock=args.mock, feet=not profile.legless),
@@ -200,6 +207,7 @@ def main() -> None:
         profile=profile,
         tracks=tracks,
         home=home,
+        navgo=navgo,
     )
     if args.connect:
         app.command("connect", {})  # 一樣先請 duckd 讓出
@@ -211,6 +219,8 @@ def main() -> None:
     def shutdown(*_):
         app.stop()
         httpd.shutdown()
+        if navgo is not None:
+            navgo.close()  # 任務在跑：照停止的順序停掉（ADR-0030 §4.3）
         if fake is not None:
             fake.close()
         if home is not None:
@@ -225,6 +235,8 @@ def main() -> None:
         app.stop()
         # 結束時不改扭力狀態（避免懸空時摔下來），只釋放硬體，再還給 duckd
         app.release()
+        if navgo is not None:
+            navgo.close()
         if home is not None:
             home.close()
 

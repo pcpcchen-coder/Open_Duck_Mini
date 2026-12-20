@@ -177,6 +177,8 @@ export interface ConsoleState {
   tracks?: TracksState;
   /** 拆腿版「鴨子的家」的開關（2026-12-20）：只有開關，地圖內容只走 POST api/homebase。舊版伺服器、雙足沒有這一塊 */
   homebase?: { enabled: boolean; fixture: boolean; reason: string | null };
+  /** 拆腿版「點地圖出發」（ADR-0030）：只有開關、在不在跑、階段，沒有座標 */
+  navgo?: { enabled: boolean; running: boolean; phase: string | null };
   /** 和 duckd 交接匯流排（調校模式，2026-12-03）。舊版伺服器沒有這一塊 */
   handoff?: { enabled: boolean; required?: boolean; lent: boolean; last?: { step: string | null; ok: boolean | null; message: string } };
 }
@@ -314,7 +316,17 @@ export interface TracksState {
   preempted_count?: number | null;
   last_preempted?: { source: string; by: string | null; t: number } | null;
   /** 上一次停止是誰（source null＝緊急停止） */
-  last_stop?: { source: string | null; why: string; t: number } | null;
+  /** cause：行駛中低電壓停車時是 "low_voltage"（A 線 #288；source 是 null） */
+  last_stop?: { source: string | null; why: string; t: number; cause?: string | null } | null;
+  /** 行駛中低電壓停車（A 線 #288）：停車後 hold_s 內任何來源都不能出發 */
+  low_voltage?: {
+    stop_v: number;
+    confirm: number;
+    hold_s: number;
+    consecutive: number;
+    hold_remaining_s: number | null;
+    last_trip: { t: number; threshold_v: number; consecutive: number; readings: { id: number; voltage: number }[]; why: string } | null;
+  } | null;
   /** 假 duckd 的模擬導航（mock，真的 duckd 沒有） */
   mock_mission?: { running: boolean; remaining_s: number | null; restart_in_s: number | null; last: { result: string; detail?: string | null } | null; note: string } | null;
   /** 經 duckd 時：duckd 的履帶與頭部狀態 */
@@ -432,4 +444,90 @@ export interface HomeReply<T> {
   op: string;
   fixture: boolean;
   result: T;
+}
+
+// ---------------------------------------------------------------- 點地圖出發（ADR-0030 §6，duck_nav.tapgo 的格式）
+/** 位姿：pose [x, y, yaw]、不確定度（m、rad）、來源 home｜mission_end｜user_set */
+export interface GoStartPose {
+  pose: number[];
+  sigma_xy: number;
+  sigma_yaw: number;
+  source: string;
+  updated_at?: string;
+}
+export interface GoCheck {
+  ok: boolean;
+  code: string | null;
+  message: string;
+  start?: GoStartPose | null;
+  goal?: { at: number[]; yaw: number | null };
+  path?: number[][];
+  length_m?: number;
+  doors?: string[];
+  predicted_sigma_m?: number;
+  predicted_time_s?: number;
+  reach_m?: number | null;
+  reach_at?: number[] | null;
+  limit_sigma_m?: number;
+  suggest?: number[] | null;
+  pose_why?: string;
+  mock?: boolean | null;
+}
+export interface GoPose {
+  ok: boolean;
+  known: boolean;
+  pose?: number[];
+  sigma_xy?: number;
+  sigma_yaw?: number;
+  source?: string;
+  updated_at?: string;
+  message?: string;
+  code?: string;
+  pose_why?: string;
+  busy?: boolean;
+  written?: boolean;
+  mock?: boolean | null;
+}
+export interface GoProgress {
+  phase: string | null;
+  pose: number[] | null;
+  sigma_xy: number | null;
+  sigma_yaw: number | null;
+  travel_m: number;
+  remaining_m: number | null;
+  t: number;
+}
+export interface GoResult {
+  ok: boolean;
+  code: string | null;
+  reason?: string | null;
+  cause?: string | null;
+  message: string;
+  pose: GoStartPose | null;
+  travel_m?: number | null;
+  final_yaw?: { ok: boolean; err_deg: number; tol_deg: number; fixes: number } | null;
+  pose_written?: boolean | null;
+  mission_id?: string | null;
+}
+export interface GoMission {
+  id: number;
+  at: number[];
+  stage: "head_up" | "power" | "starting" | "running" | "done";
+  started_at: number;
+  head: { reason: string; reached: boolean | null; already?: boolean } | null;
+  head_note: string | null;
+  power: { filtered_v: number | null; filtered_v_age_s: number | null; throttled: number | null; min_v: number; throttled_history: boolean } | null;
+  accepted: (GoCheck & { time_limit_s: number }) | null;
+  progress: GoProgress | null;
+  events: Record<string, unknown>[];
+  result: GoResult | null;
+  error: string | null;
+  exit_code: number | null;
+  stop_requested: string | null;
+}
+export interface GoStatus {
+  running: boolean;
+  mission: GoMission | null;
+  stopped?: boolean;
+  message?: string;
 }

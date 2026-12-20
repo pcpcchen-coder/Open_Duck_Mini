@@ -49,7 +49,7 @@ class ConsoleApp:
     """把控制核心、感測器、音效、Pi 狀態包在一起，給 HTTP handler 用。"""
 
     def __init__(self, controller: Controller, sensors: Sensors, sound: SoundPlayer, token: str | None, html: bytes,
-                 handoff=None, redirect_port: int | None = None, profile=None, tracks=None, home=None):
+                 handoff=None, redirect_port: int | None = None, profile=None, tracks=None, home=None, navgo=None):
         self.controller = controller
         #: 機體設定（body_profile.BodyProfile）；None＝雙足（原本的行為）
         self.profile = profile
@@ -58,6 +58,11 @@ class ConsoleApp:
         self.handoff = handoff or NoHandoff()
         #: 拆腿版「鴨子的家」（homebase.Homebase）；None 或沒設定地圖＝關閉
         self.home = home
+        #: 拆腿版「點地圖出發」（navgo.NavGo，ADR-0030）；None 或沒設定地圖＝關閉
+        self.navgo = navgo
+        if navgo is not None:
+            navgo.tracks = tracks
+            navgo.log = controller.log
         self.redirect_port = redirect_port
         self.sensors = sensors
         self.sound = sound
@@ -144,6 +149,8 @@ class ConsoleApp:
             data["body"] = {"key": self.profile.name, "zh": "拆腿版（履帶）", "source": self.profile.source,
                             "removed_ids": sorted(LEGLESS_REMOVED_IDS)}
             data["homebase"] = self._home().view()  # 只有開關，沒有地圖內容
+            data["navgo"] = (self.navgo.view() if self.navgo is not None
+                             else {"enabled": False, "running": False, "phase": None})  # 沒有座標
         if self.tracks is not None:
             data["tracks"] = self.tracks.snapshot()
         if self._imu_via_duckd():
@@ -205,6 +212,8 @@ class ConsoleApp:
             return self._operate(action, body)
         if action == "homebase":
             return self.homebase(body)
+        if action == "navgo":
+            return self.navgo_call(body)
         if action == "connect":
             return self.connect()
         elif action == "release":
@@ -323,6 +332,8 @@ class ConsoleApp:
             raise CommandError(OFF)
         op = str(body.get("op") or "")
         if op == "set":
+            if self.navgo is not None and self.navgo.running():
+                raise CommandError("點地圖出發的任務正在跑，不能改鴨子的家：先停止，或等任務結束")
             t = self.tracks
             block = t.homebase_block() if getattr(t, "via", None) == "duckd" else \
                 "這個控制台沒有經 duckd 操控，確認不了導航沒有在開車，先不存"
@@ -335,6 +346,25 @@ class ConsoleApp:
         if op == "set":
             self.controller.log("info", "鴨子的家：已存新的充電座位置（內容不記在紀錄裡）")
         return {"op": op, "fixture": home.fixture, "result": result}
+
+    def navgo_call(self, body: dict) -> dict:
+        """拆腿版「點地圖出發」（ADR-0030 §4.3）：座標只經這個端點。op＝check｜start｜stop｜status｜pose｜pose_home｜pose_set。
+        規則在 duck_nav.tapgo（C 線）；這裡擋「功能關著」，其餘交給 navgo.NavGo。雙足沒有這個動作（404）。"""
+        from .homebase import OFF, HomebaseError  # noqa: PLC0415
+
+        if self.profile is None or not self.profile.legless:
+            raise KeyError("navgo")
+        g = self.navgo
+        if g is None or not g.enabled:
+            raise CommandError(OFF)
+        op = str(body.get("op") or "")
+        try:
+            result = g.call(op, body)
+        except HomebaseError as exc:
+            raise CommandError(str(exc)) from exc
+        if op in ("pose_home", "pose_set") and result.get("written"):
+            self.controller.log("info", "點地圖出發：記下鴨子現在的位置（內容不記在紀錄裡）")
+        return {"op": op, "fixture": self._home().fixture, "result": result}
 
 
 def _num(value) -> float:

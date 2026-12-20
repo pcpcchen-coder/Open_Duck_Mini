@@ -77,6 +77,8 @@ class Homebase:
         self._tmp: Path | None = None
         self._serve: _Serve | None = None
         self._seq = 0
+        #: 任務鎖的目錄（ADR-0030 §4.4；set 時給 duck_nav 的 `--state-dir`）；None＝用 duck_nav 的預設 ~/duck/nav/state
+        self.state_dir: Path | None = None
 
     @classmethod
     def from_args(cls, map_path, nav_python, nav_dir, mock: bool, duckd_socket=None) -> "Homebase":
@@ -137,6 +139,8 @@ class Homebase:
             cmd.append("--at=" + ",".join(repr(v) for v in point))  # 用 = 接：負數開頭不會被當成選項
         if op == "set" and self.duckd_socket:
             cmd += ["--socket", self.duckd_socket]
+        if op == "set" and self.state_dir is not None:
+            cmd += ["--state-dir", str(self.state_dir)]  # 點地圖出發的任務拿著鎖就不寫
         try:
             r = self._run(cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=self.timeout,
                           cwd=str(self.nav_dir) if self.nav_dir else None, env=self._env())
