@@ -49,6 +49,7 @@ import json
 import math
 import os
 import socket
+import subprocess
 import sys
 import time
 from dataclasses import dataclass, field, replace
@@ -116,27 +117,102 @@ class RunnerConfig:
 #: 失敗時不抬頭的原因（安全或硬體；A 線 2026-12-21 提案、整合線定）。其他失敗（被停下、被擋、看不清楚、迷路）抬頭：旁邊多半有人。
 #: duckd 自己也會擋（`look.last.rise_veto`：行駛低電壓保持期、履帶 fault、頭部保護、電池預警），runner 當掉過期時也擋得到。
 NO_RISE_CAUSES = frozenset({"low_voltage", "estop", "duckd_unreachable", "drive_mismatch", "odometry_lost"})
-#: 休息時段（本地時間，[開始, 結束) 跨午夜）：回到家時預設不抬頭。**暫定**：之後改讀 A 線「醒著時段」（ADR-0031）的設定。
-REST_HOURS = (23, 6)
-#: 目的地離這些地點（鴨子的家）多近算「回到家」（m）
-HOME_PLACES = ("start", "home_spot")
-HOME_RADIUS_M = 0.15
+#: 醒著時段（ADR-0031 §2.2）：回到家時，醒著時段抬頭、休息時段不抬（`--rise-at-home auto`）。
+#: 讀設定的 `head.awake_start`／`head.awake_end`（和 duckd 同一份 settings.json；導航不 import duck_settings／duckd，
+#: 照同樣的規則用標準函式庫讀）。讀不到或格式不對用預設；Pi 沒對時（不知道幾點）當成休息時段。
+AWAKE_DEFAULT = ("06:00", "23:00")
+AWAKE_KEYS = ("head.awake_start", "head.awake_end")
+SYNC_FLAG = "/run/systemd/timesync/synchronized"  # systemd-timesyncd 對時成功後建立（同 duckd awake.py）
 
 
-def in_rest_hours(hour: int, rest=REST_HOURS) -> bool:
-    a, b = rest
-    return a <= hour or hour < b if a > b else a <= hour < b
+def parse_hhmm(text) -> int:
+    """"HH:MM" → 當天第幾分鐘；格式不對丟 ValueError。"""
+    h, m = str(text).strip().split(":")
+    h, m = int(h), int(m)
+    if not (0 <= h <= 23 and 0 <= m <= 59):
+        raise ValueError(f"時間要是 HH:MM：{text!r}")
+    return h * 60 + m
 
 
-def home_rise(mode: str, hour: int | None = None) -> bool:
-    """回到家時抬不抬頭。`auto`：休息時段（REST_HOURS，暫定）不抬、其他時間抬；`yes`／`no` 固定。"""
+def in_awake(minute: int, start: int, end: int) -> bool:
+    """minute 是否在醒著時段 [start, end)；可以跨午夜；start == end 表示沒有醒著時段（同 ADR-0031）。"""
+    if start == end:
+        return False
+    if start < end:
+        return start <= minute < end
+    return minute >= start or minute < end
+
+
+def settings_dir_default() -> Path:
+    env = os.environ.get("DUCK_SETTINGS_DIR")
+    return Path(env) if env else Path.home() / "duck" / "settings"
+
+
+def awake_window(settings_dir: Path | None = None) -> dict:
+    """醒著時段：`{start, end, source}`（分鐘）。source：settings（檔案裡有合格的值）／default（讀不到、沒寫、格式不對）。"""
+    start, end = (parse_hhmm(t) for t in AWAKE_DEFAULT)
+    source = "default"
+    try:
+        doc = json.loads((Path(settings_dir) if settings_dir else settings_dir_default()).joinpath("settings.json")
+                         .read_text(encoding="utf-8"))
+        vals = doc.get("values") if isinstance(doc, dict) else None
+    except (OSError, ValueError):
+        vals = None
+    if isinstance(vals, dict):
+        got = []
+        for k, d in zip(AWAKE_KEYS, (start, end)):
+            try:
+                got.append((parse_hhmm(vals[k]), True) if isinstance(vals.get(k), str) else (d, False))
+            except ValueError:
+                got.append((d, False))
+        if any(ok for _, ok in got):
+            (start, _), (end, _) = got
+            source = "settings"
+    return {"start": start, "end": end, "source": source}
+
+
+def clock_synced() -> bool | None:
+    """Pi 的時鐘有沒有對時（同 duckd awake.py）：有 systemd-timesyncd 的旗標檔就是 True；否則問 timedatectl；都問不到回 None。"""
+    if os.path.exists(SYNC_FLAG):
+        return True
+    try:
+        out = subprocess.run(["timedatectl", "show", "-p", "NTPSynchronized", "--value"],
+                             capture_output=True, text=True, timeout=1.0).stdout.strip()
+    except Exception:  # noqa: BLE001 - 不是 Linux、沒有 timedatectl
+        return None
+    return out == "yes" if out in ("yes", "no") else None
+
+
+def in_rest_hours(hour: int, window: dict | None = None) -> bool:
+    """這個整點是不是休息時段（沒給 window 用預設 06:00～23:00 醒著）。"""
+    w = window or {"start": parse_hhmm(AWAKE_DEFAULT[0]), "end": parse_hhmm(AWAKE_DEFAULT[1])}
+    return not in_awake(hour * 60, w["start"], w["end"])
+
+
+def home_rise(mode: str, hour: int | None = None, *, minute: int | None = None, settings_dir: Path | None = None,
+              synced=clock_synced) -> bool:
+    """回到家時抬不抬頭。`auto`：醒著時段（ADR-0031 設定）抬、休息時段不抬；Pi 沒對時當成休息（不抬）。`yes`／`no` 固定。
+    `hour`／`minute`：指定本地時間（測試用，指定了就不查對時）。"""
     if mode == "yes":
         return True
     if mode == "no":
         return False
     if mode != "auto":
         raise ValueError(f"--rise-at-home 只能是 auto／yes／no：{mode!r}")
-    return not in_rest_hours(time.localtime().tm_hour if hour is None else hour)
+    if minute is None and hour is not None:
+        minute = hour * 60
+    if minute is None:
+        if synced() is not True:
+            return False  # 不知道現在幾點：照 ADR-0031 當成休息時段
+        lt = time.localtime()
+        minute = lt.tm_hour * 60 + lt.tm_min
+    w = awake_window(settings_dir)
+    return in_awake(minute, w["start"], w["end"])
+
+
+#: 目的地離這些地點（鴨子的家）多近算「回到家」（m）
+HOME_PLACES = ("start", "home_spot")
+HOME_RADIUS_M = 0.15
 
 
 def is_home_goal(duck_map, x: float, y: float) -> bool:
@@ -606,8 +682,10 @@ def main(argv=None) -> int:
     ap.add_argument("--state-dir", type=Path, default=None,
                     help="任務鎖與位姿檔的目錄（預設 ~/duck/nav/state；和控制台點地圖出發共用，ADR-0030 §4.4）")
     ap.add_argument("--rise-at-home", choices=["auto", "yes", "no"], default="auto",
-                    help="目的地是鴨子的家（start／home_spot）時，到了抬不抬頭：auto＝23:00–06:00 不抬、其他時間抬"
-                         "（暫定，之後改讀醒著時段 ADR-0031）。其他地點到了一律抬頭進入對話姿勢")
+                    help="目的地是鴨子的家（start／home_spot）時，到了抬不抬頭：auto＝醒著時段（設定 head.awake_start／"
+                         "awake_end，預設 06:00～23:00）抬、休息時段與 Pi 沒對時不抬（ADR-0031）。其他地點到了一律抬頭進入對話姿勢")
+    ap.add_argument("--settings-dir", type=Path, default=None,
+                    help="設定資料夾（讀醒著時段 head.awake_start／awake_end；預設 $DUCK_SETTINGS_DIR 或 ~/duck/settings）")
     ap.add_argument("action", choices=["go"])
     ap.add_argument("place")
     a = ap.parse_args(argv)
@@ -685,7 +763,8 @@ def _go_run(a, m, nav, pose, state_dir, request, front) -> int:
     p = m.places.get(a.place)
     home = p is not None and is_home_goal(m, p.x, p.y)
     runner = NavRunner(nav, request, front=front,
-                       arrive_rise=home_rise(getattr(a, "rise_at_home", "auto")) if home else True)
+                       arrive_rise=home_rise(getattr(a, "rise_at_home", "auto"), settings_dir=getattr(a, "settings_dir", None))
+                       if home else True)
     r = runner.begin(a.place, pose)
     if r.get("status") != "accepted":
         print(f"任務沒有開始：{r}", file=sys.stderr)
