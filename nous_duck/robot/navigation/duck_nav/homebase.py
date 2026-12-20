@@ -468,6 +468,8 @@ def main(argv=None) -> int:
     ap.add_argument("--at", help="X,Y[,YAW]：使用者點的位置（m）與鴨子停好時的面向（rad，可省略）")
     ap.add_argument("--socket", default=os.environ.get("DUCKD_SOCKET", "/run/duckd/duckd.sock"))
     ap.add_argument("--no-duckd-check", action="store_true", help="set 時不問 duckd 有沒有任務在跑（沒有 duckd 的電腦用）")
+    ap.add_argument("--state-dir", type=Path, default=None,
+                    help="任務鎖的目錄（預設 ~/duck/nav/state，ADR-0030 §4.4）：有任務拿著鎖就不寫")
     a = ap.parse_args(argv)
     try:
         doc = json.loads(a.map.read_text(encoding="utf-8"))
@@ -502,6 +504,15 @@ def main(argv=None) -> int:
         out["written"] = False
         _out(out)
         return 0 if res.ok else 1
+    from .tapgo import DEFAULT_STATE_DIR, mission_locked  # 延後 import：tapgo 也 import 這個模組
+
+    if mission_locked(a.state_dir or DEFAULT_STATE_DIR):
+        # 任務還沒送出第一筆 drive-cmd 時 owner 是空的，只問 duckd 會漏（ADR-0028 §2.7 的空窗）；鎖檔補上
+        out["ok"] = False
+        out["errors"].append(_msg("mission_running"))
+        out["written"] = False
+        _out(out)
+        return 1
     if not a.no_duckd_check:
         running = mission_running(a.socket)
         if running is None or running:
