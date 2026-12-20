@@ -64,6 +64,9 @@ class SensorFrame:
     charging_mock: bool = False
     #: 頭部偏航的回讀（rad），用來判斷轉頭掃描有沒有到位；None 表示不知道。
     head_yaw: float | None = None
+    #: 前方鏡頭的最新一包（`duck_nav.front.FrontObs`，沒過期的）；None＝沒收到或過期。
+    #: 只有 `NavConfig.front_vision` 打開時 navigator 才看它（ADR-0029 §8）。
+    front: object | None = None
 
 
 @dataclass
