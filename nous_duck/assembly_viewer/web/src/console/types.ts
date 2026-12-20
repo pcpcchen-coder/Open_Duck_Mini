@@ -175,6 +175,8 @@ export interface ConsoleState {
   body?: { key: string; zh: string; removed_ids: number[] };
   /** 拆腿履帶版：驅動舵機 40／41 */
   tracks?: TracksState;
+  /** 拆腿版「鴨子的家」的開關（2026-12-20）：只有開關，地圖內容只走 POST api/homebase。舊版伺服器、雙足沒有這一塊 */
+  homebase?: { enabled: boolean; fixture: boolean; reason: string | null };
   /** 和 duckd 交接匯流排（調校模式，2026-12-03）。舊版伺服器沒有這一塊 */
   handoff?: { enabled: boolean; required?: boolean; lent: boolean; last?: { step: string | null; ok: boolean | null; message: string } };
 }
@@ -361,4 +363,61 @@ export interface TracksCalibration {
   source: string | null;
   /** 不能開車的原因；已校正是 null */
   reason: string | null;
+}
+
+// ---------------------------------------------------------------- 鴨子的家（duck_nav.homebase，C 線）
+// 欄位照 J 線 2026-12-20 向 C 線提的草案；C 線定稿後照它改。規則都在 duck_nav，頁面只畫與顯示。
+/** [x, y, yaw]：公尺、公尺、弧度（地圖座標，x 往右、y 往上、yaw 0＝朝 +x） */
+export type Pose = [number, number, number];
+export type Rect = [number, number, number, number];
+
+export interface DuckMapView {
+  bounds: Rect;
+  rooms: { id: string; rect: Rect }[];
+  doors: { id: string; center: [number, number]; width_m: number; axis: "x" | "y" }[];
+  zones: { id: string; kind: string; rect: Rect }[];
+  places: { id: string; room?: string; pose: number[] }[];
+  grid?: { resolution_m: number; origin: [number, number]; width: number; height: number; encoding: string; rows: string[] };
+  /** 沒掃到的區域（如果 C 線用矩形表示） */
+  unknown?: Rect[];
+}
+
+export interface HomeRoute {
+  place: string;
+  ok: boolean;
+  reason: string | null;
+}
+
+export interface HomeShow {
+  ok: boolean;
+  mock?: boolean;
+  synthetic?: boolean;
+  map_version?: string;
+  map: DuckMapView;
+  dock: { pose: Pose; tag_id?: number };
+  staging?: Pose;
+  living_goal?: number[];
+  routes?: HomeRoute[];
+}
+
+export interface HomeCheck {
+  ok: boolean;
+  mock?: boolean;
+  pass: boolean;
+  requested: Pose;
+  snapped?: { pose: Pose; wall?: string | null };
+  staging?: Pose;
+  living_goal?: number[];
+  routes?: HomeRoute[];
+  reasons?: string[];
+  /** set：回讀到的 pose */
+  written?: Pose;
+  changed?: boolean;
+}
+
+export interface HomeReply<T> {
+  ok: boolean;
+  op: string;
+  fixture: boolean;
+  result: T;
 }

@@ -79,6 +79,7 @@
     <div class="tabbar" role="tablist" aria-label="工具">
       <button type="button" role="tab" data-tab="joint" aria-selected="true">選取</button>
       <button type="button" role="tab" data-tab="tracks" aria-selected="false" hidden>操控</button>
+      <button type="button" role="tab" data-tab="home" aria-selected="false" hidden title="鴨子的家（充電座位置）">家</button>
       <button type="button" role="tab" data-tab="power" aria-selected="false">電力</button>
       <button type="button" role="tab" data-tab="poses" aria-selected="false">姿勢</button>
       <button type="button" role="tab" data-tab="offsets" aria-selected="false">偏移</button>
@@ -88,6 +89,7 @@
     </div>
     <section data-pane="joint" class="pane" id="pane-joint"></section>
     <section data-pane="tracks" class="pane" id="tracks-pane" hidden></section>
+    <section data-pane="home" class="pane" id="home-pane" hidden></section>
     <section data-pane="power" class="pane" hidden>
       <div id="battery" class="battery"></div>
       <div id="power-totals"></div>

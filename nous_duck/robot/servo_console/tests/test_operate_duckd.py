@@ -365,7 +365,7 @@ def test_stop_mission_button_sends_operator_stop(rig):
     # 人的停止：擁有權留在人身上（保留期 hold "stop"，duckd #263），導航下一筆回 preempted → 任務結束
     assert tr["owner"]["source"] == "operator" and tr["owner"]["hold"] == "stop"
     assert tr["last_stop"]["source"] == "operator" and tr["mock_mission"]["running"] is False
-    assert tr["mock_mission"]["last"]["result"] == "preempted"
+    assert tr["mock_mission"]["last"]["result"] == "stopped"  # 保留期被擋：寫「被停止」，不是「被人接手」
     rig.run(2.0)
     assert rig.fake.state == "off"  # 照斜坡停下後放鬆，導航沒有再開
 

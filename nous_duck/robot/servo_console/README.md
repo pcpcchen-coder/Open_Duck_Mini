@@ -97,6 +97,8 @@ ssh duck-pi4 'sudo systemctl stop duck-console'
 | `servo_console/tracks_duckd.py` | 拆腿版「操控」分頁的後端（`--tracks-via-duckd`）：搖桿、轉到角度、頭頸、表情、IMU 讀值都經 duckd，不借匯流排，同時照常對話 |
 | `servo_console/fake_duckd.py` | **假的 duckd（mock）**：在電腦上預覽與測試「操控」頁（`--mock --fake-duckd`）；裡面跑真的 `track_core`，航向是模擬陀螺儀 |
 | `servo_console/drive_owner.py` | 開車擁有權（operator＞mission、租約、轉向屬於發起者、`preempted`）。規則照 duckd 的 `TrackDrive`（#258）；目前只有假 duckd 用，兩份由比對測試防走偏（提案：A 線之後讓 duckd 也用這份） |
+| `servo_console/homebase.py` | 拆腿版「家」分頁的後端：用 nav-venv 的 python 以子行程呼叫 `python -m duck_nav.homebase show／check／set`（C 線），不 import duck_nav、不重寫規則；預設關閉 |
+| `tests/fixtures/fake_nav/` | **假的** `duck_nav.homebase`（mock）：只照欄位草案回 JSON、沒有任何真的規則，給 `test_homebase.py` 測子行程、逾時、錯誤與回讀 |
 | `servo_console/track_core.py` | 履帶的共用核心（duckd 也用這份）：匯流排讀寫、出力／關扭力、安全判斷、斜坡（沿用 [`robot/tracks/duck_tracks`](../tracks/README.md)）；匯流排上還有腿部 ID 就不能用。航向回饋（[ADR-0027](../../docs/adr/ADR-0027-tracks-heading-feedback.md) §2.5，2026-12-19）：`set_heading` 接 IMU 航向來源後，車身指令走轉速內迴路、可以「轉到角度」，IMU 讀不到、零偏沒估過、IMU 校正檔壞了就不出力；只測過單元測試與模擬，duckd 接上是 A 線 A2 |
 | `tests/` | 單元測試（模擬匯流排；`test_body_profile.py`、`test_legless_tracks.py`、`test_tracks_duckd.py`、`test_operate_duckd.py` 是拆腿版） |
 | 頁面原始碼 | [`assembly_viewer/web/src/console/`](../../assembly_viewer/web/src/console/)（沿用檢視器的網格解碼、樣式與打包；`npm run build:console` 產生 `dist/duck_console.html` 與 `dist/console_joints.json`） |
@@ -121,7 +123,7 @@ cd nous_duck/robot/servo_console && python3 -m servo_console --mock --bind 127.0
 
 ## API
 
-`GET /api/state`、`GET /api/history`（電力歷史）；`POST /api/<動作>`（JSON）：`connect`、`release`、`estop`、`reset_estop`、`torque {joints, on}`、`targets {targets_deg}`、`hold`、`speed {deg_s}`、`kp {joints, kp}`、`offset {joint, delta_deg}`、`offsets_save`、`offsets_reload`、`pose_apply {key}`、`pose_save {name}`、`pose_delete {name}`、`sound {name}`。拆腿版另有 `drive {vx, yaw}`、`drive_stop`、`drive_torque {on}`、`drive_speed {mps}`、`drive_turn {deg, turn_id}`、`look {targets_deg}`、`express {name}`（見下面「拆腿版的頁面」）。`joints` 是關節名稱清單或 `"all"`。指令不能執行時回 409 與中文原因。
+`GET /api/state`、`GET /api/history`（電力歷史）；`POST /api/<動作>`（JSON）：`connect`、`release`、`estop`、`reset_estop`、`torque {joints, on}`、`targets {targets_deg}`、`hold`、`speed {deg_s}`、`kp {joints, kp}`、`offset {joint, delta_deg}`、`offsets_save`、`offsets_reload`、`pose_apply {key}`、`pose_save {name}`、`pose_delete {name}`、`sound {name}`。拆腿版另有 `drive {vx, yaw}`、`drive_stop`、`drive_torque {on}`、`drive_speed {mps}`、`drive_turn {deg, turn_id}`、`drive_stop_mission`、`look {targets_deg}`、`express {name}`（見下面「拆腿版的頁面」）、`homebase {op: show|check|set, pose: [x, y, yaw]}`（見「拆腿版「家」分頁」，預設關閉）。`joints` 是關節名稱清單或 `"all"`。指令不能執行時回 409 與中文原因。
 
 ## 還沒做
 
@@ -248,6 +250,32 @@ cd nous_duck/robot/servo_console && python3 -m servo_console --mock --fake-duckd
 - 左右履帶的 ID 與安裝正負號讀這台車的校正檔 `~/duck/tracks_calibration.json`（和台架 CLI、duckd 同一份；`--tracks-calibration` 可指到別的檔）。沒有或讀不懂：顯示「方向未校正」，不出力、不開車。這台車的值（左 40 −1、右 41 +1）和速度單位是 2026-12-19 架空 T3 用台架 CLI 量的，見 [robot/tracks](../tracks/README.md#這台車的校正檔左右-id安裝正負號)。
 - 「手動鎖定」（手動動頭時不讓對話蓋過）：使用者沒有選，這一批不做，頁面也沒有放開關。
 - 經 duckd 操控整體（開車有 IMU 回饋、頁面能動頭頸、對話中頭照常動、表情正常、四者同時用）：A2a、A2b 已部署，左轉 90° 以外還要 A 線在實機驗收。眼睛螢幕在頭動時異常（A 線診斷中，見共用筆記）會影響「表情正常」這一項。
+
+## 拆腿版「家」分頁：改鴨子的家（充電座位置，2026-12-20）
+
+使用者在 C 線提出（C 線轉述，原話）：「你讓我可以變更鴨子的家位置，一樣放到控制台網頁中」。
+
+- **規則只有一份，在 duck_nav（C 線）**：貼齊牆面、由充電座推出起點與客廳目的地、禁區邊界、規劃通不通、寫入與回讀。
+  - 控制台不 import duck_nav，用 nav-venv 的 python 以子行程呼叫 `python -m duck_nav.homebase show|check|set --map <地圖>`。
+  - 頁面把使用者點的位置與朝向送過去，照它回的結果顯示，包含不通過的原因。
+- 頁面：用 2D 畫地圖，包括房間、門、禁區與樓梯、牆與家具（柵格）、沒掃到的區域、各目的地、目前的充電座、起點與客廳目的地。
+  - 點一下或拖曳放充電座，選朝向（四個方向鈕或輸入角度）；地圖有焦點時可以用方向鍵微調 5 cm。
+  - 每次改位置或朝向都會送 check。最新一次 check 通過、導航沒在開車，才能按「儲存」。
+  - 存完顯示 duck_nav 回讀到的位置，再重新讀一次地圖；失敗、逾時照實寫。逾時時寫「有沒有寫入不知道」。
+- 不能改的情況：
+  - 導航任務在開車（duckd 的 owner 是 mission）時不能存。伺服器存檔前當下問 duckd；問不到、duckd 是舊版不回報 owner，也不存。
+  - 功能沒開、duck_nav 回錯誤或逾時時照實顯示。
+  - 同一時間只做一件地圖操作。
+- **預設關閉**：
+  - 啟動時要**同時**給 `--nav-map`（地圖檔）與 `--nav-python`（例如 `~/duck/nav-venv/bin/python`）才會開。`--nav-dir` 是 duck_nav 所在的資料夾，例如 `~/duck/nav`。
+  - 沒給時頁面寫「沒有設定地圖」，API 不回任何地圖內容。
+  - 部署腳本（`deploy_console.sh`）目前沒有加這些參數，所以部署新版不會自動把地圖露出來；要在 Pi 上開，得另外加參數。
+- **隱私**：
+  - 地圖內容只走 `POST /api/homebase {op, pose}` 這一個端點，而且只在打開「家」分頁時才要；`/api/state` 只回開關（`homebase.enabled`、`fixture`）。
+  - 地圖內容不進建置出來的 HTML、不寫 log。控制台紀錄只寫「已存新的充電座位置」，不寫座標。
+  - 控制台沒有 token 時，同一個網路裡的人都看得到、改得到，頁面上也寫了這點。之後要加保護，只要擋這一個端點。
+- `--mock` 沒給 `--nav-map` 時，用 repo 的合成地圖（fixture，`robot/navigation/maps/synthetic_home.duckmap.json`）的**暫存複本**。存檔只寫複本，不動 repo 的檔案；頁面標「合成地圖（fixture）」。
+- 驗證層級：單元測試（`tests/test_homebase.py`，用假的 duck_nav，mock）＋本機無頭瀏覽器看頁面。還沒接 C 線真的 `duck_nav.homebase`，欄位照 J 線提給 C 線的草案，定稿後照 C 線改；也沒有在 Pi 上跑過。
 
 ## 鴨子設定頁的腿部上下限（2026-12-01）
 
