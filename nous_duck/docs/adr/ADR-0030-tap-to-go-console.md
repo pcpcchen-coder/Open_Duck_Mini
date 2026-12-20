@@ -46,7 +46,8 @@
 
 | 順序 | 檢查 | `code` | 頁面顯示（`message` 的意思） |
 |---|---|---|---|
-| 1 | 有沒有任務在跑（鎖檔，§4.4） | `busy` | 已經有任務在跑 |
+| 1 | 有沒有任務在跑（鎖檔，§4.4）。鎖檔在、但開不了（權限不對）時回 `lock_unreadable`，當成不能動（J 線提醒） | `busy`／`lock_unreadable` | 已經有任務在跑／讀不到任務鎖，先不動作 |
+| 1.5 | duckd 剛因行駛中低電壓停車、還在保留期內（`drive-status.low_voltage.hold_remaining_s` > 0，見 #288）。這時擁有權已清掉，所以排在第 2 項前面，不會被當成有人在開車 | `low_voltage` | 電壓太低，身體程式剛停過車：請充電或換電池再出發 |
 | 2 | 人正在用控制台開車，或剛按停止的 3 s 保留期內（duckd 的 `owner.source` 是 `operator`；J 線提醒，這時出發一送 `drive-cmd` 就會被擋） | `operator_driving` | 有人正在開車（或剛按停止）：等一下再啟動 |
 | 3 | 連得到 duckd（位姿要和它的里程、航向比對） | `duckd_unreachable` | 連不上鴨子的身體程式 |
 | 4 | 現在位置知不知道（§5）；另回 `pose_why` 說明為什麼不知道 | `pose_unknown` | 不知道鴨子現在在哪：請先回家，或在地圖上指定 |
@@ -281,16 +282,19 @@
   ```
   - `pose` 和 `check` 的 `start` 同一個形狀；`final_yaw` 只有指定方向時才有（ADR-0028 §2.10 的 `{ok, err_deg, tol_deg, fixes, stop}`）。
   - 出發前就失敗：`ok: false`、`code` 照 §2.1、`pose` 是 null。
+  - 另帶 `pose_written`（位姿檔有沒有寫成；讀不到 duckd 就不寫，下一趟判成不知道位置）與 `mission_id`。
   - `message` 由導航給中文，`cause` 照現有的代號：
     - `operator_preempted`（你接手了）
-    - `stopped_externally`（被停止）
+    - `stopped_externally`（被停止：停止鈕、其他安全條件）
+    - `low_voltage`（這一趟發生的行駛中低電壓停車：`fault` 有一條以 `low_voltage` 開頭、`drive-status.low_voltage.hold_remaining_s` > 0，或 `drive-start`／`drive-cmd` 回 `reason: low_voltage`，見 #288。不看 `last_stop.cause`：安全監看的停車不更新它，上一趟的低電壓會留著；不送 `drive-stop`，duckd 已照斜坡停，結束照樣寫位姿檔）
     - `dead_reckoning_limit`（位置估不準）
     - `drive_mismatch`（履帶卡住或沒出力）
     - `odometry_lost`（讀不到鏈輪里程）
     - `imu_unavailable`（陀螺儀讀不到）
     - `estop`
     - `duckd_unreachable`
-    - `console_gone`（控制台斷了：stdin EOF 或收到 SIGTERM）
+    - `console_gone`（控制台斷了：stdin EOF、收到 SIGTERM／SIGINT，或 stdout 寫不出去）
+    - `internal_error`（導航程式自己出錯；任何例外都先取消任務、送 `drive-stop`，再寫位姿檔、印 `result`，結束碼非 0）
     - `timeout`（超過 §4.1 的時間上限；這個是 `reason`）
 
 ### 6.3 頁面上畫什麼
@@ -323,15 +327,16 @@
   2. **入口**：A 線 #282 的本機 `rise`（走叫醒時的 `_begin_rise`，15°/s，只動脖子和頭的俯仰）。A 線再開小 PR 加兩個參數：
      - `auto: true`：頭沒出力時，用對話時的自動接手（控制台操控頁 look 現在走的 `_engage_for_local`），不是手動 engage。控制台或 `tapgo` 當掉時，duckd 照既有規則閒置後自己放開、停放、回休息姿勢，不會一直出力。
      - `hold_s`（上限例如 60 s）：抬好後的停留有期限。控制台在任務期間**每 20 s 續一次**（像 deadman）。
-     - 控制台的 API 由 J 線加（例如 `POST /api/head_up`，轉給 duckd 本機的 `rise`）；duck-link 不開這個入口。
+     - 控制台**不另開**給網頁用的抬頭端點：抬頭併進 `POST /api/navgo` 的 `start`（J 線定稿），控制台在伺服器端轉給 duckd 本機的 `rise`；duck-link 不開這個入口。參數見 #289。
   3. **出發前的身體檢查**（控制台做，任一項不過就不出發、在頁面顯示原因）：
      - `rise` 回 `reached: true`（抬到位）。抬不到時 duckd 會自己放回休息姿勢、關扭力。
      - 抬好之後（頭出力中）`battery_alert.filtered_v` ≥ 7.8 V（A 線實機測試的門檻，含頭的負載）。
-     - throttled（整合線在派工範圍內定，不是使用者的指示；細節 A 線定稿、J 線照做）：只看「目前」的欠壓與降頻狀態位，任一為真就不出發；「開機以來發生過」的歷史旗標不擋出發，但頁面要明顯提醒。
+     - throttled（整合線在派工範圍內定，不是使用者的指示；A 線定稿、J 線照做）：讀不到，或 `t & 0xF` 不是 0（目前的欠壓、降頻、溫度限制等狀態位）就不出發，和 `walk_session` 一致；`0x10000` 以上「開機以來發生過」的歷史位不擋出發，只在頁面明顯提醒。
   4. **任務結束後**：不再續約，頭保持抬著直到停留到期（最後一次續約後約 60 s，讓使用者看到它到了），之後照 duckd 既有的流程：交給 presence → 閒置放開（`auto_release_idle_s`，履帶開著時不放）→ 停放 → `rest_after_s` 後回休息姿勢。不另設計時器，沒人看著時也不會一直出力。
   5. **和 ADR-0029 的關係**：之後有鏡頭導航時，[ADR-0029](ADR-0029-front-obstacle-stop.md) 的看路請求（`nav_look`）**優先於** `rise` 的停留，否則頭一直抬著看不到路。A 線在 ADR-0029 的 duckd PR 裡一起處理。
 - **電壓守門、急停、IMU 檢查**：照舊在 duckd，導航繞不過去。
-- **行駛中的低電壓停車（開放頁面啟動前要先有）**：現在跑測試時「驅動舵機電壓 < 7.3 V 就停車」是 A 線在 Pi 上的台架腳本（`guard.sh`），不在 duckd 裡；從頁面啟動的任務沒有這層保護，只剩 duckd 的 battery block（6.6 V 拒絕）。使用者已決定（§9 第 6 題）：A 線把它做進 duckd，**行駛中驅動舵機電壓連續兩筆 < 7.3 V 就 `drive-stop`**（和 `guard.sh` 一樣去抖動）。任務會因此以 `stopped_externally` 結束。
+- **行駛中的低電壓停車（開放頁面啟動前要先有）**：現在跑測試時「驅動舵機電壓 < 7.3 V 就停車」是 A 線在 Pi 上的台架腳本（`guard.sh`），不在 duckd 裡；從頁面啟動的任務沒有這層保護，只剩 duckd 的 battery block（6.6 V 拒絕）。使用者已決定（§9 第 6 題）：A 線把它做進 duckd（#288），**行駛中驅動舵機電壓連續兩筆 < 7.3 V 就照斜坡停車**（和 `guard.sh` 一樣去抖動），擁有權清掉，之後 10 s 內 `drive-start`／`drive-cmd`／`drive-turn` 都回 `reason: low_voltage`。任務以 `cause: low_voltage` 結束（§6.2），不歸成 `stopped_externally`。
+  - 門檻是 duckd 的啟動參數 `--drive-low-voltage-stop-v`（預設 7.3）。依 ADR-0019 §2.6，安全門檻**不放上設定頁**。
 - **使用條件**（ADR-0028 §2.5）：要有人看著、路上淨空、門開著。
   - 頁面在按「啟動」前要顯示這三條，請使用者確認（例如勾選或第二次點擊）。
   - ADR-0029 的前方停車做好之前，這三條不放寬。
@@ -373,11 +378,11 @@
 | PR | 誰 | 內容 | 驗證層級 |
 |---|---|---|---|
 | 1a | C 線 | **#284**：§2 的檢查與預估（含 `operator_driving`、`reach_at`）、§5 的位姿檔與失效判定、鎖、`tapgo check`／`serve`／`pose`、`homebase set` 查鎖、預估和假 duckd 模擬的比對測試 | 單元測試＋假 duckd（mock），合成地圖 |
-| 1b | C 線 | `tapgo run`：任意點當目的地（`go_to` 的 `map_point`）、可選方向、`accepted`／`progress`／`result`、時間上限、stdin EOF 與 SIGTERM 取消、結束寫位姿；SSH 手動跑的 `go` 也拿鎖、寫位姿 | 同上 |
+| 1b | C 線 | **#287**：`tapgo run`：任意點當目的地（`go_to` 的 `map_point`）、可選方向、`accepted`／`progress`／`result`、時間上限、stdin EOF 與 SIGTERM 取消、任何例外都先停車、結束寫位姿、`low_voltage` 與 `lock_unreadable`；`serve` 閒置 120 s 結束；SSH 手動跑的 `go` 也拿鎖、寫位姿 | 同上 |
 | 2 | J 線 | 控制台端：<br>• `POST /api/navgo`<br>• 子行程管理<br>• 擋重複啟動<br>• 停止的順序<br>• `/api/state` 只回開關與階段<br>• 家分頁加上點選、路線、鴨子位置與不確定度、任務狀態、停止鈕、出發前確認 | 單元測試（假的 `duck_nav`）＋假 duckd（mock）＋本機預覽（合成地圖） |
 | 3 | A 線 | 部署：`deploy_nav.sh` 建立並保留 `~/duck/nav/state`（0700，部署不清、不寫）。控制台和導航都用 `duck` 帳號跑，寫得進去（A 線確認） | 部署腳本的乾跑 |
-| 4 | A 線 | duckd：行駛中低電壓停車（7.3 V 連續兩筆）；`rise` 的 `auto`／`hold_s`；ADR-0029 的看路請求優先於 `rise` 的停留 | duckd 單元測試（mock），之後實機 |
-| 5 | J 線 | 控制台：`start` 前抬頭（`POST /api/head_up` 一類）、三項出發前身體檢查、任務中每 20 s 續約 | 單元測試＋假 duckd（mock） |
+| 4 | A 線 | duckd：行駛中低電壓停車（7.3 V 連續兩筆，#288）；`rise` 的 `auto`／`hold_s`（#289）；ADR-0029 的看路請求優先於 `rise` 的停留 | duckd 單元測試（mock），之後實機 |
+| 5 | J 線 | 控制台：`POST /api/navgo` 的 `start` 先抬頭（不另開抬頭端點）、三項出發前身體檢查、任務中每 20 s 續約 | 單元測試＋假 duckd（mock） |
 | — | 實機 | 下面列的步驟。**每一步都要使用者在 A 線當場同意才做** | 實機 |
 
 - PR 1、PR 2 可以同時開工。PR 2 先用假的 `duck_nav`，照 §6 的格式做，等 PR 1 合併後再對真的跑一次。

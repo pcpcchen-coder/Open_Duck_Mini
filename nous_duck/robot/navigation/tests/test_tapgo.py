@@ -6,6 +6,7 @@ import json
 import math
 import os
 import stat
+from pathlib import Path
 
 import pytest
 
@@ -357,3 +358,37 @@ def test_boot_id_on_this_machine():
     assert a == b
     if sys.platform in ("linux", "darwin"):
         assert a
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root 開得了任何檔案")
+def test_unreadable_lock_is_treated_as_cannot_tell(tmp_path, home):
+    """鎖檔在、但開不了（權限不對）：不丟例外，照約定回 JSON，而且不動作（J 線 2026-12-20 提醒）。"""
+    from duck_nav import homebase as H
+
+    T._ensure_dir(tmp_path)
+    lp = T.lock_path(tmp_path)
+    lp.write_text("")
+    os.chmod(lp, 0)
+    try:
+        assert T.mission_locked(tmp_path) is None
+        base = ["--map", str(MAP_PATH), "--state-dir", str(tmp_path)]
+        _, (r,) = _cli(["check", *base, "--at", "3.2,3.5"], Duckd())
+        assert r["code"] == "lock_unreadable" and r["message"]
+        code, (r,) = _cli(["pose", "set", *base, "--at", "1.6,1.5,0"], Duckd())
+        assert code == 1 and r["code"] == "lock_unreadable"
+        out = io.StringIO()
+        import contextlib as _c
+        with _c.redirect_stdout(out):
+            code = H.main(["set", "--map", str(home_copy(tmp_path)), "--at", "0.3,2.2", "--no-duckd-check", "--state-dir", str(tmp_path)])
+        r = json.loads(out.getvalue())
+        assert code == 1 and r["errors"][-1]["code"] == "mission_lock_unreadable" and not r["written"]
+    finally:
+        os.chmod(lp, 0o600)
+
+
+def home_copy(tmp_path):
+    import shutil
+
+    d = tmp_path / "maps"
+    d.mkdir(exist_ok=True)
+    return Path(shutil.copy(MAP_PATH, d / "h.duckmap.json"))
