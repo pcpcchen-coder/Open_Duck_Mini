@@ -27,7 +27,7 @@
 - 起點：牆點往前 `DOCK_DEPTH_M + START_GAP_M`（充電座前約 40 cm）、面朝外（背對充電座），這裡是任務出發的位置。
 - 家附近的目的地：起點可以當目的地（不在禁區保留邊界、沒擋住）就用起點；不行就在起點附近
   （`SPOT_SEARCH_M` 內）找最近、規劃得到的點，朝向同起點。
-- 檢查：起點到地圖上每個地點都要規劃得通（第一階段的規劃半徑，`tracks_legless` 設定檔）。
+- 檢查：起點到地圖上每個地點（不含 start、home_spot 與地圖 dock 段的舊充電座地點）都要規劃得通（第一階段的規劃半徑，`tracks_legless` 設定檔）。
 
 驗證層級：單元測試（合成地圖）。沒在真實地圖、Pi、實機上跑過。
 """
@@ -253,8 +253,10 @@ def evaluate(duck_map: DuckMap, x: float, y: float, yaw: float | None = None, cm
     if spot is None:
         res.errors.append(_msg("no_home_spot"))
     res.home_spot = spot
+    # 不列：起點、家附近的目的地（覆蓋檔自己的點），以及地圖 dock 段指到的舊充電座地點（家搬走後使用者看不懂；J 線建議）
+    skip = {PLACE_START, PLACE_SPOT} | ({duck_map.dock.place} if duck_map.dock is not None else set())
     for pid, p in duck_map.places.items():
-        if pid in (PLACE_START, PLACE_SPOT):
+        if pid in skip:
             continue
         why = _plan_ok(cm, start[:2], (p.x, p.y))
         res.reachable[pid] = why is None
@@ -274,10 +276,10 @@ def read_home(path: str | Path) -> dict | None:
     if not p.exists():
         return None
     d = json.loads(p.read_text(encoding="utf-8"))
-    if not isinstance(d, dict) or d.get("format") != FORMAT or d.get("format_version") != FORMAT_VERSION:
-        raise MapError(f"{p.name} 不是 {FORMAT} v{FORMAT_VERSION}")
     if not isinstance(d, dict):
         raise MapError(f"{p.name} 不是 JSON 物件")
+    if d.get("format") != FORMAT or d.get("format_version") != FORMAT_VERSION:
+        raise MapError(f"{p.name} 不是 {FORMAT} v{FORMAT_VERSION}")
     for k in ("map_version", "dock_wall", "start", "home_spot"):
         if k not in d:
             raise MapError(f"{p.name} 缺欄位 {k}")

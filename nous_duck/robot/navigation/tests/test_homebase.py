@@ -42,7 +42,7 @@ def test_snaps_to_nearest_wall_and_faces_away(home):
     k = H.DOCK_DEPTH_M + H.START_GAP_M
     assert r.start == pytest.approx((wx + k, wy, 0.0))
     assert r.home_spot == pytest.approx(r.start)  # 起點本身可以當目的地
-    assert all(r.reachable.values()) and set(r.reachable) == set(home.places)
+    assert all(r.reachable.values()) and set(r.reachable) == set(home.places) - {home.dock.place}  # 舊充電座地點不列
 
 
 def test_given_yaw_searches_wall_behind(home):
