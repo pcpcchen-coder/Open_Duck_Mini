@@ -107,7 +107,7 @@ bin/duckctl stop
 Notes:
 
 - First look at the `duck` line shown by `duckctl link`: if it has "⚠ 模擬", it is still connected to the mock.
-- Night-time rules ([overall design §5](../docs/companion/README.md#5-安全與夜間規則)): when unattended, only small, slow head motions; no walking, no sound. `walk` is not sent when the duck reports `walk: unsupported`.
+- Night-time rules ([overall design §5](../docs/companion/README.md#5-安全與夜間規則), revised 2026-12-21 per [ADR-0031](../docs/adr/ADR-0031-awake-head-up.md) (draft)): during rest hours (default 23:00–06:00), when nobody has called the duck, only small, slow head motions; no walking, no sound. Once the user wakes it, the interaction follows daytime rules: it may move and make sound. During awake hours (default 06:00–23:00) the head and neck may hold torque even when nobody is watching, and the idle pose is the conversation pose. "Holding the head up all day on the dock" is not enabled yet (no charge sensing, no physical dock). `walk` is not sent when the duck reports `walk: unsupported`.
 - To check only the tunnel without starting duckd: `ssh duck-pi4 python3 - < scripts/tunnel-probe.py` (a probe program that does not touch hardware; it answers heartbeats for a few seconds under a "not a duck" identity).
 - To finish: `scripts/duck-link-dev.sh tunnel-stop`, `scripts/duck-link-dev.sh hub-stop`.
 

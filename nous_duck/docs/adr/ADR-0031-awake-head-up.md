@@ -169,6 +169,7 @@
 - 舊的「夜間不走路、不出聲」只剩這種情況適用，下面兩處的文字要跟著改（**誰改由整合線派**）：
   - `nous_duck/docs/companion/README.md` §5 安全與夜間規則（第 2 點）；
   - `nous_duck/nous_adapter/README.md` 的夜間規則那一行。
+  - 2026-12-21 已改（A 線文件 PR），並一起改了 `nous_adapter/README.en.md` 和 `docs/eye_expressions.md` 的表情音效規則第 4 點。
 - **互動結束怎麼算**（A 線提案）：最後一次對話結束，而且沒有進行中的任務。之後照既有規則：2 分鐘放開，`head.rest_after_min` 到了回休息姿勢。任務做完、回到座上也一樣。不另設夜間專用的計時。
 - **表情音效**（`audio.expression_night_quiet`，預設開，時段 22:00～07:00）：
   - 整合線傾向：被叫醒的互動期間照播，其餘照靜音。
