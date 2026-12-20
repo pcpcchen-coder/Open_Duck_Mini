@@ -1,6 +1,6 @@
 """前方障礙偵測（ADR-0029）：雙目視差 → 高出地面的點 → 機身座標的障礙點。
 
-輸入是**沒有鏡像**的左右眼影像（真的鏡頭取幀預設 `mirror=True`，送進來之前要先還原；ADR-0029 §7.2）、
+輸入是**沒有鏡像**的左右眼影像（真的鏡頭用 `UvcStereoSource` 的預設 `mirror=True`，它已經把原始的整張鏡像翻回來；ADR-0029 §7.2）、
 校正參數（`front_calib.py`）與 duckd 讀回的頭角度。輸出是 `FrontObstacleResult`，再用
 `front_obstacles_message` 變成送給 duck-nav 的 JSON（ADR-0029 §8.2）。
 

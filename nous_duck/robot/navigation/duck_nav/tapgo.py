@@ -595,10 +595,11 @@ def _pose_json(nav, source: str) -> dict | None:
 def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_dir: Path, request, boot, *,
                 emit, stop_requested=lambda: False, clock=time.monotonic, sleep=time.sleep,
                 speed: float = DEFAULT_SPEED, turn_rate: float = DEFAULT_TURN_RATE, max_distance: float = DEFAULT_MAX_DISTANCE,
-                odom_scale: float = 1.0, odom_cal: bool = False, front=None) -> int:
+                odom_scale: float = 1.0, odom_cal: bool = False, front=None, rise_at_home: str = "auto",
+                hour: int | None = None) -> int:
     """拿鎖 → 再檢查一次 → `accepted` → 跑任務（20 Hz）→ 寫位姿檔 → `result`。`emit(dict)` 印一行 JSON。
     `stop_requested()` 為真（stdin EOF、SIGTERM）就取消任務（`console_gone`）。回傳結束碼。"""
-    from .runner import NavRunner  # 延後 import：避免和 runner 互相 import
+    from .runner import NavRunner, home_rise, is_home_goal  # 延後 import：避免和 runner 互相 import
 
     mock = duck_map.synthetic
     out_ok = [True]
@@ -636,7 +637,9 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
         nav = stage1_navigator(duck_map, speed=speed, turn_rate=turn_rate, dr_max_distance_m=max_distance,
                                mission_timeout_s=limit, odom_scale=odom_scale, odom_scale_calibrated=odom_cal,
                                front_vision=front is not None)
-        runner = NavRunner(nav, request, clock=clock, front=front)
+        # 到點放開看路：回到家照 --rise-at-home（auto：休息時段不抬，暫定），其他地點抬頭進入對話姿勢
+        arrive_rise = home_rise(rise_at_home, hour) if is_home_goal(duck_map, x, y) else True
+        runner = NavRunner(nav, request, clock=clock, front=front, arrive_rise=arrive_rise)
         r = runner.begin_point(x, y, yaw, st.pose, st.sigma_xy, st.sigma_yaw)
         if r.get("status") != "accepted":
             return result(False, "rejected", f"導航沒有接受這個任務（{r.get('reason')}）")
@@ -695,7 +698,7 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
         code = result(res.ok, None, msg, reason=res.reason, cause=res.cause,
                       pose=None if end is None else end.to_json(), travel_m=travel,
                       final_yaw=data.get("final_yaw") if yaw is not None else None, pose_written=written,
-                      mission_id=None if last is None else last.mission_id)
+                      mission_id=None if last is None else last.mission_id, head_look=res.head_look)
         return code if out_ok[0] else (code or 1)
     finally:
         lock.__exit__(None, None, None)
@@ -732,6 +735,8 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
     ap.add_argument("--odom-cal", type=Path, help="run：鏈輪里程比例的本機校正檔（同 duck_nav.runner）")
     ap.add_argument("--front-camera", action="store_true",
                     help="run：用前方鏡頭的障礙資料（ADR-0029，收 UDP 127.0.0.1:8796）；倒退沒有鏡頭保護；沒給＝第一階段，沒有鏡頭保護")
+    ap.add_argument("--rise-at-home", choices=["auto", "yes", "no"], default="auto",
+                    help="run：目的地是鴨子的家時到了抬不抬頭（auto＝23:00–06:00 不抬，暫定）；其他地點一律抬頭")
     a = ap.parse_args(argv)
     # run 每拍都問 duckd：逾時要短（同執行器 0.2 s），不然一次卡住就拖過 deadman；其他動作一次一問，給 1 s
     request = request or unix_request(a.socket, timeout=0.2 if a.action == "run" else 1.0)
@@ -812,7 +817,7 @@ def _run_cli(a, duck_map: DuckMap, at, request, boot, stdin, stdout) -> int:
     try:
         return run_mission(duck_map, at[0], at[1], at[2], a.state_dir, request, boot, emit=lambda o: _out(o, stdout),
                            stop_requested=stop.is_set, speed=a.speed, turn_rate=a.turn_rate, max_distance=a.max_distance,
-                           odom_scale=k, odom_cal=k_cal, front=front)
+                           odom_scale=k, odom_cal=k_cal, front=front, rise_at_home=a.rise_at_home)
     finally:
         for sig, h in old.items():
             signal.signal(sig, h)
