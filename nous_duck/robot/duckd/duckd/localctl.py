@@ -239,6 +239,10 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
             r["filtered_v"], r["filtered_v_age_s"] = b.get("filtered_v"), b.get("reading_age_s")
             r["throttled"] = getattr(core, "read_throttled", read_throttled)()  # 讀不到（不是 Pi）是 null
             return r
+        if cmd == "head-look":
+            # 看路請求（ADR-0029 §2.1）：導航想前進時每 0.5 s 送一次，ttl ≤ 1 s；release 立刻放開（rise:false 不抬頭）
+            return core.local_head_look(now, ttl_s=request.get("ttl_s", 1.0), release=bool(request.get("release", False)),
+                                        rise=bool(request.get("rise", True)), source=request.get("source", "mission"))
         if cmd == "look":
             raw = request.get("targets_deg") or {}
             try:
