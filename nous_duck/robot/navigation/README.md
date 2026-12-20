@@ -131,7 +131,7 @@ A 線要把走路指令來源做成可換的（操作頁「按住才走」、duc
 | [`duck_nav/vacuum_import.py`](duck_nav/vacuum_import.py) | 掃地機的房間向量圖（`duck_space.json`：`bbox_mm`、`rooms[].outline_mm／floor_mm`、`doors[].center_mm／width_mm`、`unknown_rects[].mm`，公釐；也接受合成 fixture 的 `outline／floor` 等寫法）→ `duck-map`。公釐→公尺、Y 翻轉、旋轉、平移；房間 ID 用代號（來源的名稱不寫進輸出）；沒掃到的區域預設當禁區；地點與起點由另一份本機設定檔補。2026-12-19 在本機唯讀核對過真實檔案的欄位名與形狀，內容沒進 repo（驗證層級：單元測試＋合成 fixture） |
 | [`tests/fixtures/vacuum_space.synthetic.json`](tests/fixtures/vacuum_space.synthetic.json) | **合成的** 掃地機房間圖 fixture（三個房間，含 L 形、Y 軸顛倒）與它的設定檔，不是任何真實住家 |
 | [`maps/synthetic_home.duckmap.json`](maps/synthetic_home.duckmap.json) | **合成的家**（fixture）。由 `maps/make_synthetic_home.py` 產生，不是任何真實住家 |
-| `tests/` | 117 項（其中 1 項標 `slow`） |
+| `tests/` | 118 項（其中 1 項標 `slow`） |
 
 真的家的地圖含格局資料，**不進 repo**，只存在 Nous 與鴨子本機（`CLAUDE.md` 隱私規則）。
 
@@ -183,7 +183,9 @@ python -m duck_nav.runner --map ~/duck/nav/maps/home.duckmap.json --pose 0.6,0.6
 - 來源仲裁：假 duckd 本身**還不做仲裁**（`owner` 固定 null）。測試用 `ArbiterRig` 在假 duckd 外面包一層照 `duckd/duckd/tracks.py` 的 `TrackDrive` 寫的
   **模擬仲裁（mock）**，測了：人從 `drive-cmd` 回覆搶走、從 `drive-status` 的 `owner` 看到、任務開始前人已經在開、結束的 `drive-stop` 被擋、
   `already: true`、沒有仲裁時的後備偵測、任務中途人按停止（有／沒有仲裁兩種都測，之後不再有任何 drive-start／drive-cmd）、
-  `drive-start` 被回 `preempted`（mock 回覆）。J 線讓假 duckd 真的做仲裁之後，再補一項直接對它的整趟測試。沒有上過實機。
+  `drive-start` 被回 `preempted`（mock 回覆）。
+- 舊版 duckd／後備偵測的測試一律用 `LegacyRig`（mock）：送給假 duckd 前拿掉 `source`、回覆拿掉 `owner` 等仲裁欄位，
+  不依賴假 duckd 本身做不做仲裁。2026-12-20 用一個讓假 duckd 自己仲裁的實驗外掛（沒進 repo）跑過這個測試檔，結果不變。J 線讓假 duckd 真的做仲裁之後，再補一項直接對它的整趟測試。沒有上過實機。
 
 | 情況 | 結果（假 duckd） |
 |---|---|

@@ -51,6 +51,9 @@ class Rig:
         if self.down:
             return None
         self.sent.append(dict(req))
+        return self._fake_handle(req)
+
+    def _fake_handle(self, req):
         return self.fake.handle(req)
 
     def _advance(self, dt):
@@ -78,6 +81,22 @@ class Rig:
     def speeds(self):
         d = self.fake.core.drive
         return abs(d.left) + abs(d.right)
+
+
+class LegacyRig(Rig):
+    """模擬**沒有來源仲裁的舊版 duckd**（mock），不依賴假 duckd 本身做不做仲裁（J 線之後會做）：
+    - 送給假 duckd 前拿掉 `source`：大家都當 operator，同一個來源不會互擋，就是「最後一筆生效」；
+    - 回覆拿掉 `owner`、`preempted_count`、`last_preempted`。
+    執行器在這裡一定走後備的偵測（`vx_requested`／`yaw_requested`，`console_override`）。"""
+
+    OWNER_KEYS = ("owner", "preempted_count", "last_preempted")
+
+    def _fake_handle(self, req):
+        rep = self.fake.handle({k: v for k, v in req.items() if k != "source"})
+        if isinstance(rep, dict):
+            for k in self.OWNER_KEYS:
+                rep.pop(k, None)
+        return rep
 
 
 def test_goes_to_hallway_through_door_and_stops(home):
@@ -124,7 +143,7 @@ def test_runner_killed_car_stops_within_command_window(home):
 
 
 def test_console_takes_over_runner_yields_without_stopping_it(home):
-    r = Rig(home)
+    r = LegacyRig(home)  # 後備偵測：沒有仲裁的舊版 duckd
     r.runner.begin("hallway", START)
     r.run(3.0)
 
@@ -199,7 +218,7 @@ def test_unix_socket_transport_against_fake_duckd():
 
 # ---------------------------------------------------------------- 真 duckd 式的 drive-status（2026-12-19 回歸）
 
-class RealishRig(Rig):
+class RealishRig(LegacyRig):
     """在假 duckd 的 drive-status 上自己填真 duckd 式的欄位（mock；寫於 J 線 #257 之前，那之後假 duckd 本身也有 `last`，這裡照舊覆寫）：
     - `last.cmd` ＝ track_core 這一圈的輸出（vx 讓路後、轉速內迴路補過打滑），照 duckd/duckd/tracks.py 的寫法；
     - `yaw_requested`：`with_yaw_requested=True` 時用假 duckd 給的值（A 線 #255 之後的 track_core 有），沒有就自己填最後一筆
@@ -219,7 +238,7 @@ class RealishRig(Rig):
     def _handle(self, req):
         if req.get("cmd") == "drive-cmd":
             self.yaw_requested = float(req.get("yaw", 0.0))
-        rep = self.fake.handle(req)
+        rep = self._fake_handle(req)
         if req.get("cmd") == "drive-status" and rep.get("ok"):
             out = self.fake.core.last_out
             rep["last"] = {"t": self.clock.t, "cmd": [0.0, 0.0] if out is None else [round(out.cmd_vx, 4), round(out.cmd_yaw, 4)]}
@@ -305,8 +324,8 @@ def test_frame_builder_measured_moving_used_only_when_not_null():
     assert fb.build(_st(0.0, stopped=False), 1.15).stepping is True  # 舊版 duckd 沒有 measured
 
 
-class OldDuckdRig(Rig):
-    """把 #255 之後才有的欄位拿掉，模擬舊版 duckd（mock）。"""
+class OldDuckdRig(LegacyRig):
+    """把 #255 之後才有的欄位拿掉，也沒有仲裁，模擬舊版 duckd（mock）。"""
 
     def request(self, req):
         rep = super().request(req)
@@ -399,15 +418,17 @@ def _runner_cmds(r, cmd=None):
     return [s for s in r.sent if s["cmd"] != "drive-status" and (cmd is None or s["cmd"] == cmd)]
 
 
-def test_runner_sends_source_mission_on_every_drive_command(home):
-    r = Rig(home)
+@pytest.mark.parametrize("rig", [Rig, LegacyRig])
+def test_runner_sends_source_mission_on_every_drive_command(home, rig):
+    r = rig(home)
     r.runner.begin("hallway", START)
     r.run(120)
     assert r.runner.result.ok
     cmds = _runner_cmds(r)
     assert {s["cmd"] for s in cmds} == {"drive-start", "drive-cmd", "drive-stop"}
     assert all(s["source"] == "mission" for s in cmds)
-    assert not r.runner.arbitrated  # 假 duckd 的 owner 一直是 null（還不做仲裁）：用後備的偵測
+    if rig is LegacyRig:
+        assert not r.runner.arbitrated  # 沒有仲裁：用後備的偵測
 
 
 def test_arbitrated_duckd_mission_completes_and_drive_start_already_is_success(home):
@@ -495,8 +516,8 @@ def test_final_drive_stop_preempted_is_not_an_error(home):
 
 
 def test_fallback_detection_only_without_arbitration(home):
-    """舊版 duckd（owner 一直 null）：靠 vx_requested 偵測（console_override）。有仲裁時不用這個偵測。"""
-    r = Rig(home)
+    """舊版 duckd（沒有仲裁）：靠 vx_requested 偵測（console_override）。有仲裁時不用這個偵測。"""
+    r = LegacyRig(home)
     r.runner.begin("hallway", START)
     r.run(3.0)
     r.run(2.0, after_tick=lambda i: r.fake.handle({"cmd": "drive-cmd", "vx": 0.03, "vy": 0.0, "yaw": 0.0, "duration": 0.5}))
@@ -520,7 +541,7 @@ def test_fallback_detection_only_without_arbitration(home):
     assert not a.runner.result.done
 
 
-@pytest.mark.parametrize("rig", [Rig, ArbiterRig])
+@pytest.mark.parametrize("rig", [LegacyRig, ArbiterRig])
 def test_operator_stop_mid_mission_ends_mission_and_never_restarts(home, rig):
     """人在控制台按停止（operator 的 drive-stop）：duckd 清掉擁有權、ready → stopping → off。
     導航不能因為 owner 是 null 就自己重新 drive-start 繼續走（2026-12-20 整合線審 #262 發現的洞）。"""
