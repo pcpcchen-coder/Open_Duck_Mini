@@ -229,3 +229,58 @@ def test_runner_go_mid_mission_oserror_is_not_lock_error(home, tmp_path, monkeyp
     assert rc == 1 and "拿不到任務鎖" not in err and "任務迴圈出錯" in err
     assert {"cmd": "drive-stop", "source": "mission"} in rig.sent
     assert T.mission_locked(tmp_path) is False
+
+
+def _low_voltage_after(rig, n_ticks, hold_s=10.0):
+    """注入（mock）：第 n 拍之後 duckd 回報行駛中低電壓停車（A 線 #288 的欄位形狀）——
+    drive-status 變 stopping、last_stop.cause low_voltage、fault 一條、保留期；drive-start／drive-cmd 回 reason low_voltage。"""
+    base, n = rig.request, {"k": 0, "tripped": n_ticks < 0}
+
+    def request(req):
+        cmd = req.get("cmd")
+        if cmd == "drive-cmd":
+            n["k"] += 1
+            if n["k"] > n_ticks:
+                n["tripped"] = True
+        if not n["tripped"]:
+            return base(req)
+        if cmd in ("drive-start", "drive-cmd", "drive-turn"):
+            rig.sent.append(req)
+            return {"ok": False, "reason": "low_voltage", "retry_after_s": hold_s, "low_voltage": {"stop_v": 7.3}}
+        r = base(req)
+        if cmd == "drive-status" and r and r.get("ok"):
+            r = {**r, "state": "stopping", "owner": None, "fault": ["low_voltage：驅動舵機 7.2 V（mock）"],
+                 "last_stop": {"source": None, "cause": "low_voltage", "why": "mock", "t": 0.0},
+                 "low_voltage": {"stop_v": 7.3, "confirm": 2, "hold_s": hold_s, "consecutive": 2, "hold_remaining_s": hold_s}}
+        return r
+
+    return request
+
+
+def test_low_voltage_mid_run_is_its_own_cause(home, tmp_path):
+    """行駛中低電壓停車（A 線 #288）：任務失敗 cause low_voltage（不是 stopped_externally），不送 drive-stop，照樣寫位姿。"""
+    rig = _rig(home)
+    _place(rig, tmp_path)
+    p = home.places["hallway"]
+    req = _low_voltage_after(rig, 250)  # 先原地轉，之後才前進：250 拍時已經在走
+    out = []
+    code = T.run_mission(home, p.x, p.y, None, tmp_path, req, None, emit=out.append, clock=rig.clock, sleep=rig._advance)
+    res = out[-1]
+    assert code == 1 and res["cause"] == "low_voltage" and res["message"] == "電壓太低，停下來了，請充電或換電池"
+    assert res["pose_written"] and res["travel_m"] > 0
+    assert {"cmd": "drive-stop", "source": "mission"} not in rig.sent
+
+
+def test_low_voltage_hold_refuses_before_start(home, tmp_path):
+    """保留期內出發：check 與 run 都回 low_voltage（不是 operator_driving、也不是 duckd_unreachable），不送 drive-start。"""
+    rig = _rig(home)
+    _place(rig, tmp_path)
+    req = _low_voltage_after(rig, -1, hold_s=7.0)
+    p = home.places["hallway"]
+    st, why, _, op = T.current_pose(home, tmp_path, req, None)
+    c = T.Checker(home).check(st, p.x, p.y, None, pose_why=why, operator=op)
+    assert c["code"] == "low_voltage" and "7 秒" in c["message"]
+    out = []
+    code = T.run_mission(home, p.x, p.y, None, tmp_path, req, None, emit=out.append, clock=rig.clock, sleep=rig._advance)
+    assert code == 1 and [o["type"] for o in out] == ["result"] and out[0]["code"] == "low_voltage"
+    assert not any(r.get("cmd") in ("drive-start", "drive-cmd") for r in rig.sent)

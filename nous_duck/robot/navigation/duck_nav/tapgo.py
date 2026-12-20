@@ -64,6 +64,7 @@ MESSAGES = {
     "busy": "已經有任務在跑",
     "lock_unreadable": "讀不到任務鎖（權限不對？），不知道有沒有任務在跑，先不動作",
     "operator_driving": "有人正在用控制台開車（或剛按停止，3 秒內）：等一下再啟動",
+    "low_voltage": "電壓太低，身體程式剛停過車（{wait}）：請充電或換電池再出發",
     "duckd_unreachable": "連不上鴨子的身體程式（duckd），不知道鴨子現在在哪",
     "pose_unknown": "不知道鴨子現在在哪：請先把鴨子擺回家按「鴨子在家」，或在地圖上指定",
     "outside_map": "點在地圖外",
@@ -111,6 +112,16 @@ def boot_id() -> str | None:
         out = subprocess.run(["sysctl", "-n", "kern.boottime"], capture_output=True, text=True, timeout=2).stdout.strip()
         return f"darwin:{out}" if out else None
     except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def low_voltage_hold(status: dict | None) -> float | None:
+    """duckd 行駛中低電壓停車後的保留期（A 線 #288）：還在保留期就回剩幾秒，不在回 None。"""
+    lv = (status or {}).get("low_voltage") if status and status.get("ok") else None
+    rem = lv.get("hold_remaining_s") if isinstance(lv, dict) else None
+    try:
+        return float(rem) if rem is not None and float(rem) > 0 else None
+    except (TypeError, ValueError):
         return None
 
 
@@ -346,7 +357,7 @@ class Checker:
         return None
 
     def check(self, start: PoseState | None, x: float, y: float, yaw: float | None = None, busy: bool = False,
-              pose_why: str | None = None, suggest: bool = True, operator: bool = False) -> dict:
+              pose_why: str | None = None, suggest: bool = True, operator: bool | dict = False) -> dict:
         out = {"ok": False, "code": None, "message": None, "goal": {"at": [_r(x, 4), _r(y, 4)], "yaw": _r(yaw, 4)},
                "start": None, "path": None, "length_m": None, "doors": [], "predicted_sigma_m": None, "reach_m": None,
                "predicted_time_s": None, "limit_sigma_m": self.limit, "suggest": None, "reach_at": None, "mock": self.map.synthetic}
@@ -362,6 +373,8 @@ class Checker:
             return fail("lock_unreadable")
         if busy:
             return fail("busy")
+        if isinstance(operator, dict) and operator.get("low_voltage_hold_s") is not None:
+            return fail("low_voltage", wait=f"約 {operator['low_voltage_hold_s']:.0f} 秒內不能開")
         if operator:
             return fail("operator_driving")
         if start is None:
@@ -431,13 +444,16 @@ def _parse_at(s: str, need_yaw: bool = False) -> tuple[float, float, float | Non
     return v[0], v[1], (v[2] if len(v) == 3 else None)
 
 
-def current_pose(duck_map: DuckMap, state_dir: Path, request, boot: str | None) -> tuple[PoseState | None, str | None, dict | None, bool]:
+def current_pose(duck_map: DuckMap, state_dir: Path, request, boot: str | None) -> tuple[PoseState | None, str | None, dict | None, bool | dict]:
     """問 duckd、讀位姿檔（每次都重讀，不快取）。回傳 (位姿, 不能用的原因, duckd 的比對值, 人是不是正在開車)。"""
     status = request({"cmd": "drive-status"})
     marks = duckd_marks(status)
     if marks is None:
         return None, "duckd_unreachable", None, False
     st, why = read_pose(state_dir, duck_map.map_version, marks, boot)
+    hold = low_voltage_hold(status)
+    if hold is not None:  # 低電壓保留期優先：這時擁有權已清掉，不能當成人在開車
+        return st, why, marks, {"low_voltage_hold_s": hold}
     return st, why, marks, operator_driving(status)
 
 
@@ -549,6 +565,7 @@ RESULT_ZH = {
     "console_gone": "控制台斷了，任務取消",
     "timeout": "超過預估時間，停下來了",
     "internal_error": "導航程式出錯，已停車",
+    "low_voltage": "電壓太低，停下來了，請充電或換電池",
 }
 
 

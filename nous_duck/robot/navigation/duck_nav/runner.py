@@ -25,7 +25,8 @@
 3. `Navigator.step(frame)` → `drive-cmd {vx, vy: 0, yaw, duration}`；`yaw` 是車身轉速。duration 0.3 s 每拍重送：
    執行器被殺掉時，duckd 最多 0.3 s 後照斜坡停車。
 4. 外部停止：送出過指令之後，`drive-status` 的 `state` 變成 `stopping`／`off`（不是自己送的停止）→ 任務取消，
-   `cause: stopped_externally`，不再 `drive-start`、不送指令、不送 `drive-stop`。重新 `drive-start` 只在任務一開始、
+   `cause: stopped_externally`（duckd 的 `last_stop.cause` 或 `fault` 是行駛中低電壓停車時改成 `cause: low_voltage`，A 線 #288；
+   `drive-start`／`drive-cmd` 回 `reason: low_voltage` 也一樣），不再 `drive-start`、不送指令、不送 `drive-stop`。重新 `drive-start` 只在任務一開始、
    還沒送出過指令時做（例如等零偏）。
 5. 看門狗：`drive-status` 連續讀不到超過 0.3 s、duckd 回 estop 或 `imu_*` → 送一次 `drive-stop`，任務取消（cause 照實）。
 6. 任務結束（成功、失敗、看門狗取消）→ `drive-stop`；讓給人或外部停止的取消不送。
@@ -218,6 +219,16 @@ class FrameBuilder:
         return self._od_speed
 
 
+def low_voltage_stop(st: dict | None) -> bool:
+    """duckd 是不是因為行駛中低電壓停車（A 線 #288）：`last_stop.cause` 或 `fault` 裡有 `low_voltage` 開頭的一條。"""
+    if not st:
+        return False
+    ls = st.get("last_stop")
+    if isinstance(ls, dict) and ls.get("cause") == "low_voltage":
+        return True
+    return any(str(f).startswith("low_voltage") for f in (st.get("fault") or []))
+
+
 class NavRunner:
     """一個任務的執行器。`request(req) -> dict | None` 是 duckd 本機控制介面（測試時換成假 duckd）。"""
 
@@ -275,8 +286,9 @@ class NavRunner:
             self.result.preempted = {"from": "drive-start", "owner": r.get("owner")}
             self._abort("operator_preempted", send_stop=False)
             return False
-        if r and str(r.get("reason", "")) in ("imu_unavailable", "imu_calibration_invalid"):
-            self._abort(str(r["reason"]), send_stop=False)  # imu_bias_not_ready 是暫時的：靜止 1 s 後再試
+        if r and str(r.get("reason", "")) in ("imu_unavailable", "imu_calibration_invalid", "low_voltage"):
+            # imu_bias_not_ready 是暫時的：靜止 1 s 後再試。low_voltage：duckd 剛因行駛中低電壓停車、保留期內（A 線 #288）
+            self._abort(str(r["reason"]), send_stop=False)
         return False
 
     # ------------------------------------------------------------ 每拍
@@ -315,7 +327,7 @@ class NavRunner:
             # （人按停止、安全條件、匯流排被借走）。讓：任務取消，不再 drive-start、不送指令（人的 drive-stop 會清掉擁有權，
             # 只看 owner 抓不到）。
             self.result.stopped = {"state": st.get("state"), "fault": list(st.get("fault") or [])}
-            self._abort("stopped_externally", send_stop=False)
+            self._abort("low_voltage" if low_voltage_stop(st) else "stopped_externally", send_stop=False)
             return self.result
 
         out = self.nav.step(frame)
@@ -343,6 +355,8 @@ class NavRunner:
             if reason == "preempted":  # 人在開車：讓，不重試、不搶回來（§2.3 第 1 點）
                 self.result.preempted = {"from": "drive-cmd", "owner": r.get("owner")}
                 self._abort("operator_preempted", send_stop=False)
+            elif reason == "low_voltage":  # duckd 已照斜坡停車（A 線 #288）：不送 drive-stop，任務失敗
+                self._abort("low_voltage", send_stop=False)
             elif reason.startswith("imu_") or reason == "estop" or "estop" in str(r.get("error", "")).lower() or "緊急停止" in str(r.get("error", "")):
                 self._abort(reason or "estop")
         return self.result
