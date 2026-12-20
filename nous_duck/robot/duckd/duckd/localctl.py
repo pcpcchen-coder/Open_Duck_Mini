@@ -185,7 +185,7 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
                         return {"ok": False, "error": f"匯流排借給{core.bus_lent['holder']}中"}
                     if core.arbiter.estop_reason:
                         return {"ok": False, "error": f"緊急停止鎖定中：{core.arbiter.estop_reason}"}
-                    return t.start(now)
+                    return t.start(now, source=source)
                 if cmd == "drive-turn":
                     if core.arbiter.estop_reason:
                         return {"ok": False, "reason": "estop", "error": f"緊急停止鎖定中：{core.arbiter.estop_reason}"}
