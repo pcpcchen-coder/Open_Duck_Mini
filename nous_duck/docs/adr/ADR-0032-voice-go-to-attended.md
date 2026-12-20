@@ -1,6 +1,6 @@
 # ADR-0032：用說的叫鴨子去家裡某處（在場版）
 
-- 狀態：**草案**。§5 的六題使用者已在 2026-12-21 決定，其中四題和 C 線原本的建議不同，本文已照決定改寫。對話結束的定義（§3.2）是 C 線的提案，**還沒和 A 線確認**。**沒有程式、沒上過 Pi、沒有實機。**
+- 狀態：**草案**。§5 的六題使用者已在 2026-12-21 決定，其中四題和 C 線原本的建議不同，本文已照決定改寫。對話的定義（§3.2）C 線提案、A 線 2026-12-21 確認並補充。**沒有程式、沒上過 Pi、沒有實機。**
 - 日期：2026-12-21（初稿 #296；同日依使用者的決定修訂）
 - 編號：A 線的「醒著時段」ADR 用 0031，這份用 0032（C 線 2026-12-21 和 A 線對過）。
 - 相關：
@@ -121,14 +121,19 @@
 
 ### 3.2 方案一：只收鴨子自己喚醒的那段對話（duckd 本機判斷）
 
-**一段對話的定義**（C 線提案，**待 A 線確認**）：
+**一段對話的定義**（C 線提案，A 線 2026-12-21 確認並補充；A 線實作）：
 - 開始：duck-voice 送來本機 `wake_word`（UDP 8793 → duckd，duckd 自己記時間）。
 - 進行中：presence 是 `wake`、`listening`、`thinking`、`speaking`、`working` 任一種。
 - 結束：presence 回到 `idle`、`sleeping` 或 `error`，而且**連續停在那裡超過 30 s**（尾巴暫定 30 s）。中間短暫回 idle 又回來，算同一段。
+- 這是**給在場檢查用的定義**，和 duckd 的 `CONVERSATION_STATES`（`wake`／`listening`／`thinking`／`speaking`，沒有 `working`，管頭的自動接手與放開）是兩個不同的定義，不互相影響。
+- duckd 現在只有 `presence.state` 和 `since`（每換一次狀態就重設），沒記「這段從本機喚醒開始」與「上次活躍的時間」。A 線會加對話追蹤：`started_by_local_wake`、`started_at`、`last_active_at`、這段裡 Nous 有沒有送過 presence，status 也回報。
+- 和 duckd 本機的 8 s 退路一致：本機喚醒後 Nous 8 s 沒接手（`WAKE_LOCAL_HOLD_S`），presence 回 idle，再過 30 s 尾巴（約 38 s 後）才算結束。這段時間 Nous 沒在對話、不會送指令，不衝突。
 
-**duckd 收到 `go_to`／`return_home` 時檢查**：
+**duckd 收到 `go_to`／`return_home` 時檢查**（全部要成立）：
 - 目前有一段還沒結束的對話；
-- 這段對話是從本機 `wake_word` 開始的。
+- 這段對話是從本機 `wake_word` 開始的；
+- 這段裡 **Nous 至少送過一次 presence**（只有 duckd 本機 presence 是 `wake`、Nous 從來沒接手的那段不算對話；A 線補充）；
+- duck-link 的心跳租約正常（`lease_ok`）。租約斷掉時 presence 停在最後的狀態、不會自己回 idle，所以斷線不等於對話結束，要另外檢查（A 線補充）。
 
 不符合就回 ack `rejected`、`reason: not_present`，Nous 用人話說：「我旁邊要有人才能出發，請到我旁邊叫我。」
 
@@ -230,7 +235,7 @@
 |---|---|---|---|
 | 1 | 「在場」要哪幾道檢查 | **只要方案一**（只收鴨子自己喚醒的對話） | 方案一＋方案二（確認句） |
 | 2 | 出發前怎麼確認 | **複誦要去哪後直接出發**；不對使用者會叫停 | 說「鴨子，出發」才走 |
-| 3 | 喚醒後多久內的指令有效 | **整段對話**（定義見 §3.2，待 A 線確認） | 120 s |
+| 3 | 喚醒後多久內的指令有效 | **整段對話**（定義見 §3.2，A 線已確認） | 120 s |
 | 4 | 複誦要不要提「路上淨空、門開著」 | **只說要去哪** | 每次都提 |
 | 5 | 距離上限 | **10 m**，σ 0.30 m 不變 | 同 |
 | 6 | 「回家」同一批開放 | **要，回家就是回充電座**；充電座到位前只走到座前（§2.4） | 同一批（整合線：之後再說） |
@@ -249,8 +254,8 @@
 | 線 | 內容 | 驗證層級 |
 |---|---|---|
 | C 線（導航） | 1. `tapgo check`／`run` 加 `--place <id>`（地圖上的地點）與 `--return-home`（沒有充電座時走到 `start`，`mission_done` 帶 `docked: false`）。<br>2. 階段改變事件與節流（§4.3），含 `departing`。<br>3. `head-look`：#298。 | 單元測試＋假 duckd（mock），合成地圖 |
-| A 線（duckd） | 1. `go_to`、`return_home` 從 `unsupported` 改成：在場檢查（§3.2，記本機 `wake_word` 時間與 presence）→ `tapgo check` → 身體檢查 → ack → `announcing` → 等複誦播完（最多 10 s）→ 開 `tapgo run`。<br>2. 子行程管理、JSON 行轉 duck-link 事件。<br>3. `cancel_mission`、`stop`、`mission_status`、`where`、`places`。<br>4. 收 duck-voice 的 `stop_phrase`，用操作者身分停車。<br>5. 告訴 duck-voice 現在在任務中（或複誦中）。<br>6. `dock_installed`（預設 false）。<br>7. `capabilities.navigation` 照實回報。<br>8. 確認 §3.2 的對話定義。 | duckd 單元測試（mock，用假的 `tapgo`），之後實機 |
-| duck-voice（整合線指派） | **停止句（前提）**：<br>• 從 `announcing` 到任務結束都偵測，presence 不是 idle 時也要偵測。<br>• 鴨子自己說話時不暫停（ADR-0010 §4）。<br>• 透過 UDP 8793 送給 duckd。<br>• 確認句**不做**（使用者第 1、2 題）。 | 單元測試（合成語音 fixture，**不是辨識率**）；實機量行駛中漏聽率（§4.1） |
+| A 線（duckd） | 1. `go_to`、`return_home` 從 `unsupported` 改成：在場檢查（§3.2，記本機 `wake_word` 時間與 presence）→ `tapgo check` → 身體檢查 → ack → `announcing` → 等複誦播完（最多 10 s）→ 開 `tapgo run`。<br>2. 子行程管理、JSON 行轉 duck-link 事件。<br>3. `cancel_mission`、`stop`、`mission_status`、`where`、`places`。<br>4. 收 duck-voice 的 `stop_phrase`，用操作者身分停車。<br>5. 告訴 duck-voice 現在在任務中（或複誦中）：UDP 8794 新增一種訊息 `{"v":1,"kind":"mission","active":true,"id":"…"}`，狀態改變時送、每 5 s 重送，duck-voice 30 s 沒收到就當作沒有任務（A 線提案；不沿用 presence，因為 presence 歸 Nous 管、會帶動頭和眼睛，任務狀態歸 duckd 管）。PresenceRelay 加 `mission()`。<br>6. `dock_installed`（預設 false）。<br>7. `capabilities.navigation` 照實回報。<br>8. §3.2 的對話追蹤（`started_by_local_wake`、`started_at`、`last_active_at`、Nous 送過 presence）與 `lease_ok` 檢查。 | duckd 單元測試（mock，用假的 `tapgo`），之後實機 |
+| duck-voice（整合線指派） | **停止句（前提）**：<br>• 收到 duckd 的 `kind: mission`、`active: true`（UDP 8794）就偵測，到任務結束為止；presence 不是 idle 時也要偵測。<br>• 鴨子自己說話時不暫停（ADR-0010 §4）。履帶噪音與自己的複誦可能誤觸或吃掉停止句，要實機量。<br>• 透過 UDP 8793 送給 duckd。<br>• 確認句**不做**（使用者第 1、2 題）。 | 單元測試（合成語音 fixture，**不是辨識率**）；實機量行駛中漏聽率（§4.1） |
 | B 線（AIOS，**C 線不動 AIOS**） | 在 `~/AIOS-duck-link` 的分支，`NOUS_DUCK` 旗標預設關：<br>1. 地點名稱 → id 的對照，只放 Nous 本機設定。<br>2. `go_to`、`return_home` 只在鴨子終端的對話提供。<br>3. 收到 `announcing` 讓鴨子說複誦句：只說要去哪；回家說「回充電座」。<br>4. ack 原因與 `mission_failed` 原因的人話對照（`not_present`、`busy`、`pose_unknown`、`no_path`、`too_far_distance`、`too_far_uncertain`……），以及 `docked: false` 的說法。<br>5. `confirmed` 的語意，照 §3.3 選 a 或 b，和使用者定。<br>AIOS 的 PR 合不合，由使用者決定。 | AIOS 的 fixture 測試（mock 鴨子） |
 | J 線（控制台） | 顯示「語音任務進行中」與停止鈕；現在的停止鈕本來就有效。`navgo check` 撞鎖時回 `busy`，已經有。 | 單元測試＋假 duckd |
 | 整合線 | `nous_adapter/` 的 `go_to`、`return_home` 工具說明同步（中英雙語）；ADR-0028 §2.3「Nous 的 `go_to` 先不開放」改成指向本文 | 文件 |
