@@ -284,3 +284,27 @@ def test_low_voltage_hold_refuses_before_start(home, tmp_path):
     code = T.run_mission(home, p.x, p.y, None, tmp_path, req, None, emit=out.append, clock=rig.clock, sleep=rig._advance)
     assert code == 1 and [o["type"] for o in out] == ["result"] and out[0]["code"] == "low_voltage"
     assert not any(r.get("cmd") in ("drive-start", "drive-cmd") for r in rig.sent)
+
+
+def test_stale_low_voltage_last_stop_is_not_this_trip(home, tmp_path):
+    """上一趟留下的 last_stop.cause low_voltage（沒有 fault、保留期已過），這一趟被別的原因停車：
+    cause 是 stopped_externally，不能說成電壓太低（整合線 2026-12-20）。"""
+    rig = _rig(home)
+    _place(rig, tmp_path)
+    p = home.places["hallway"]
+    base, n = rig.request, {"k": 0}
+
+    def req(r):
+        if r.get("cmd") == "drive-cmd":
+            n["k"] += 1
+        out = base(r)
+        if r.get("cmd") == "drive-status" and out and out.get("ok"):
+            out = {**out, "last_stop": {"source": None, "cause": "low_voltage", "why": "上一趟（mock）", "t": 0.0},
+                   "low_voltage": {"stop_v": 7.3, "confirm": 2, "hold_s": 10.0, "consecutive": 0, "hold_remaining_s": 0.0}}
+            if n["k"] > 250:
+                out = {**out, "state": "stopping", "fault": ["safety：過熱（mock）"]}
+        return out
+
+    out = []
+    code = T.run_mission(home, p.x, p.y, None, tmp_path, req, None, emit=out.append, clock=rig.clock, sleep=rig._advance)
+    assert code == 1 and out[-1]["cause"] == "stopped_externally"

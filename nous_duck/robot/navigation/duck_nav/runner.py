@@ -25,7 +25,7 @@
 3. `Navigator.step(frame)` → `drive-cmd {vx, vy: 0, yaw, duration}`；`yaw` 是車身轉速。duration 0.3 s 每拍重送：
    執行器被殺掉時，duckd 最多 0.3 s 後照斜坡停車。
 4. 外部停止：送出過指令之後，`drive-status` 的 `state` 變成 `stopping`／`off`（不是自己送的停止）→ 任務取消，
-   `cause: stopped_externally`（duckd 的 `last_stop.cause` 或 `fault` 是行駛中低電壓停車時改成 `cause: low_voltage`，A 線 #288；
+   `cause: stopped_externally`（這一趟發生的行駛中低電壓停車——`fault` 有 `low_voltage` 開頭的一條或 `low_voltage.hold_remaining_s` > 0——改成 `cause: low_voltage`，A 線 #288；
    `drive-start`／`drive-cmd` 回 `reason: low_voltage` 也一樣），不再 `drive-start`、不送指令、不送 `drive-stop`。重新 `drive-start` 只在任務一開始、
    還沒送出過指令時做（例如等零偏）。
 5. 看門狗：`drive-status` 連續讀不到超過 0.3 s、duckd 回 estop 或 `imu_*` → 送一次 `drive-stop`，任務取消（cause 照實）。
@@ -220,13 +220,19 @@ class FrameBuilder:
 
 
 def low_voltage_stop(st: dict | None) -> bool:
-    """duckd 是不是因為行駛中低電壓停車（A 線 #288）：`last_stop.cause` 或 `fault` 裡有 `low_voltage` 開頭的一條。"""
+    """duckd 是不是**這一趟**因為行駛中低電壓停車（A 線 #288）。只認有新鮮度的訊號：
+    `fault` 裡有 `low_voltage` 開頭的一條（fault 在 drive-start 時清掉），或 `low_voltage.hold_remaining_s` > 0
+    （保留期內不能出發，任務中途看到一定是這一趟剛觸發）。
+    不看 `last_stop.cause`：安全監看的停車（過熱、堵轉……）不更新 last_stop，上一趟的低電壓會留著，會回報錯原因（整合線 2026-12-20）。"""
     if not st:
         return False
-    ls = st.get("last_stop")
-    if isinstance(ls, dict) and ls.get("cause") == "low_voltage":
+    if any(str(f).startswith("low_voltage") for f in (st.get("fault") or [])):
         return True
-    return any(str(f).startswith("low_voltage") for f in (st.get("fault") or []))
+    lv = st.get("low_voltage")
+    try:
+        return isinstance(lv, dict) and float(lv.get("hold_remaining_s") or 0) > 0
+    except (TypeError, ValueError):
+        return False
 
 
 class NavRunner:

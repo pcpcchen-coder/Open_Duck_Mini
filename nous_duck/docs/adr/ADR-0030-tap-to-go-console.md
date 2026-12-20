@@ -286,7 +286,7 @@
   - `message` 由導航給中文，`cause` 照現有的代號：
     - `operator_preempted`（你接手了）
     - `stopped_externally`（被停止：停止鈕、其他安全條件）
-    - `low_voltage`（行駛中低電壓停車：`drive-status.last_stop.cause` 是 `low_voltage`、`fault` 有一條以 `low_voltage` 開頭，或 `drive-start`／`drive-cmd` 回 `reason: low_voltage`，見 #288；不送 `drive-stop`，duckd 已照斜坡停，結束照樣寫位姿檔）
+    - `low_voltage`（這一趟發生的行駛中低電壓停車：`fault` 有一條以 `low_voltage` 開頭、`drive-status.low_voltage.hold_remaining_s` > 0，或 `drive-start`／`drive-cmd` 回 `reason: low_voltage`，見 #288。不看 `last_stop.cause`：安全監看的停車不更新它，上一趟的低電壓會留著；不送 `drive-stop`，duckd 已照斜坡停，結束照樣寫位姿檔）
     - `dead_reckoning_limit`（位置估不準）
     - `drive_mismatch`（履帶卡住或沒出力）
     - `odometry_lost`（讀不到鏈輪里程）
