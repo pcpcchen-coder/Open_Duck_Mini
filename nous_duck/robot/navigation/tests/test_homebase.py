@@ -232,3 +232,89 @@ def test_set_asks_duckd_whether_mission_running(tmp_map, capsys, short_dir, owne
 def test_set_refuses_when_duckd_unreachable(tmp_map, capsys, short_dir):
     code, out = _run(["set", "--map", str(tmp_map), "--at", "0.3,2.2", "--socket", os.path.join(short_dir, "none.sock")], capsys)
     assert code == 1 and out["errors"][-1]["code"] == "duckd_unreachable" and not H.home_path(tmp_map).exists()
+
+
+# ---------------------------------------------------------------- 覆蓋檔壞掉（2026-12-20 Pi 斷電出現 0 byte 設定檔）
+
+BROKEN = {
+    "empty": "",
+    "bad_json": '{"format": "duck-home", "format_versi',
+    "missing_field": '{"format": "duck-home", "format_version": 1, "map_version": "synthetic-home-1", "start": [1, 1, 0]}',
+    "wrong_type": '{"format": "duck-home", "format_version": 1, "map_version": "synthetic-home-1", '
+                  '"dock_wall": "x", "start": [1, 1, 0], "home_spot": [1, 1, 0]}',
+}
+
+
+@pytest.fixture(params=sorted(BROKEN))
+def broken_map(request, tmp_map):
+    H.home_path(tmp_map).write_text(BROKEN[request.param], encoding="utf-8")
+    return tmp_map
+
+
+def test_show_still_gives_map_when_overlay_broken(broken_map, capsys):
+    code, out = _run(["show", "--map", str(broken_map)], capsys)
+    assert code == 0 and out["ok"] and out["home"] is None and out["geometry"]["grid"]["rows"]
+    w = out["warnings"][0]
+    assert w["code"] == "home_file_unreadable" and "重新放一次" in w["message"]
+    assert "format_versi" not in w["message"]  # 不帶檔案內容
+
+
+def test_check_and_serve_ignore_broken_overlay(broken_map, capsys):
+    code, out = _run(["check", "--map", str(broken_map), "--at", "0.3,2.2"], capsys)
+    assert code == 0 and out["ok"]
+    m = load_map(broken_map)
+    o = io.StringIO()
+    H._serve(m, io.StringIO('{"at": [0.3, 2.2]}\n'), o)
+    assert json.loads(o.getvalue())["ok"]
+
+
+def test_set_overwrites_broken_overlay_after_backup(broken_map, capsys):
+    hp = H.home_path(broken_map)
+    before = hp.read_text(encoding="utf-8")
+    code, out = _run(["set", "--map", str(broken_map), "--at", "0.3,2.2", "--no-duckd-check"], capsys)
+    assert code == 0 and out["written"] and out["changed"] is True
+    assert H.read_home(hp)["start"] == out["start"]
+    baks = list(broken_map.parent.glob(hp.name + ".bak-*"))
+    assert len(baks) == 1 and baks[0].read_text(encoding="utf-8") == before
+
+
+def test_runner_refuses_broken_overlay(broken_map, capsys):
+    from duck_nav.runner import main as runner_main
+
+    rc = runner_main(["--map", str(broken_map), "--socket", str(broken_map.parent / "no.sock"), "--pose", "1.6,1.5,1.57",
+                      "go", "hallway"])
+    assert rc == 2 and "讀不了" in capsys.readouterr().err
+    with pytest.raises(ValueError):
+        H.load_map_with_home(broken_map)
+
+
+def test_set_reports_changed_and_readback(tmp_map, capsys):
+    _, first = _run(["set", "--map", str(tmp_map), "--at", "0.3,2.2", "--no-duckd-check"], capsys)
+    _, same = _run(["set", "--map", str(tmp_map), "--at", "0.3,2.2", "--no-duckd-check"], capsys)
+    _, moved = _run(["set", "--map", str(tmp_map), "--at", "2.0,0.3", "--no-duckd-check"], capsys)
+    assert first["changed"] is True and same["changed"] is False and moved["changed"] is True
+    assert all(o["written"] for o in (first, same, moved))
+
+
+def test_set_readback_mismatch_is_not_written(tmp_map, capsys, monkeypatch):
+    real = H.read_home
+    calls = {"n": 0}
+
+    def flaky(path):
+        calls["n"] += 1
+        d = real(path)
+        if calls["n"] == 2 and d is not None:  # 第 2 次是寫入後的回讀：假裝讀回來不一樣
+            d = dict(d, start=[0.0, 0.0, 0.0])
+        return d
+
+    monkeypatch.setattr(H, "read_home", flaky)
+    code, out = _run(["set", "--map", str(tmp_map), "--at", "0.3,2.2", "--no-duckd-check"], capsys)
+    assert code == 1 and out["written"] is False and out["errors"][-1]["code"] == "write_verify_failed"
+
+
+def test_atomic_write_fsyncs_directory(tmp_path, monkeypatch):
+    seen = []
+    real = os.fsync
+    monkeypatch.setattr(H.os, "fsync", lambda fd: (seen.append(fd), real(fd)))
+    H._atomic_write(tmp_path / "x.json", "{}\n")
+    assert len(seen) == 2  # 檔案一次、目錄一次

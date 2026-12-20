@@ -78,6 +78,8 @@ REASONS_ZH = {
     "start_in_zone_margin": "起點離禁區太近，不能當目的地；回家改用旁邊的「家附近的目的地」",
     "no_home_spot": "起點附近找不到可以當目的地的點",
     "unreachable": "從起點到「{place}」規劃不通（{why}）",
+    "home_file_unreadable": "鴨子的家設定檔讀不了（{why}），請重新放一次鴨子的家",
+    "write_verify_failed": "寫入後讀回來的內容不一致，鴨子的家可能沒有存好，請再存一次",
     "map_version_mismatch": "覆蓋檔是給另一版地圖的（{have}，現在是 {want}），請重新放一次鴨子的家",
     "mission_running": "導航任務正在跑，不能改鴨子的家（等任務結束再改）",
     "duckd_unreachable": "連不上 duckd，不知道有沒有導航任務在跑，所以不寫（在沒有 duckd 的電腦上用 --no-duckd-check）",
@@ -266,15 +268,26 @@ def evaluate(duck_map: DuckMap, x: float, y: float, yaw: float | None = None, cm
 
 
 def read_home(path: str | Path) -> dict | None:
+    """讀覆蓋檔；沒有檔案回 None。檔案是空的、JSON 壞了、格式或欄位不對：丟 ValueError（MapError 也是）。
+    執行器遇到這種情況拒絕啟動（不悄悄退回地圖本體的 start）；show／check／set／serve 不因為它失敗。"""
     p = Path(path)
     if not p.exists():
         return None
     d = json.loads(p.read_text(encoding="utf-8"))
-    if d.get("format") != FORMAT or d.get("format_version") != FORMAT_VERSION:
+    if not isinstance(d, dict) or d.get("format") != FORMAT or d.get("format_version") != FORMAT_VERSION:
         raise MapError(f"{p.name} 不是 {FORMAT} v{FORMAT_VERSION}")
+    if not isinstance(d, dict):
+        raise MapError(f"{p.name} 不是 JSON 物件")
     for k in ("map_version", "dock_wall", "start", "home_spot"):
         if k not in d:
             raise MapError(f"{p.name} 缺欄位 {k}")
+    if not isinstance(d["map_version"], str):
+        raise MapError(f"{p.name} 的 map_version 要是字串")
+    for k in ("dock_wall", "start", "home_spot"):
+        v = d[k]
+        if not (isinstance(v, list) and len(v) == 3 and all(isinstance(t, (int, float)) and not isinstance(t, bool)
+                                                            and math.isfinite(t) for t in v)):
+            raise MapError(f"{p.name} 的 {k} 要是 [x, y, yaw]")
     return d
 
 
@@ -320,6 +333,21 @@ def _atomic_write(path: Path, text: str) -> None:
         if os.path.exists(tmp):
             os.unlink(tmp)
         raise
+    _fsync_dir(path.parent)
+
+
+def _fsync_dir(d: Path) -> None:
+    """改名之後對目錄 fsync，斷電時改名本身也留得住；做不到的平台（或檔案系統）忽略。"""
+    try:
+        fd = os.open(str(d), os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
 
 
 BACKUPS_KEPT = 5
@@ -443,11 +471,15 @@ def main(argv=None) -> int:
         doc = json.loads(a.map.read_text(encoding="utf-8"))
         base = parse_map(doc)
         hp = home_path(a.map)
-        home = read_home(hp)
         if a.action == "serve":
             return _serve(base)
         if a.action == "show":
             out = {"ok": True, "geometry": geometry(base), "home": None, "home_file": hp.name, "warnings": []}
+            try:
+                home = read_home(hp)
+            except (OSError, ValueError) as exc:  # 空檔、壞 JSON、欄位不對：照樣給地圖，讓使用者重放一次
+                home = None
+                out["warnings"].append(_msg("home_file_unreadable", why=_why(exc)))
             if home is not None:
                 if home["map_version"] != base.map_version:
                     out["warnings"].append(_msg("map_version_mismatch", have=home["map_version"], want=base.map_version))
@@ -476,11 +508,37 @@ def main(argv=None) -> int:
             out["written"] = False
             _out(out)
             return 1
+    try:
+        old = read_home(hp)
+    except (OSError, ValueError):
+        old = None  # 壞掉的舊檔照樣先備份再蓋掉
     path = write_home(a.map, base.map_version, res)
+    # 回讀：讀回來和要寫的一樣才算寫好（AIOS 的 confirmed 語意）
+    want = {k: out[k] for k in ("dock_wall", "start", "home_spot")}
+    try:
+        back = read_home(path)
+    except (OSError, ValueError):
+        back = None
+    if back is None or back["map_version"] != base.map_version or any(back[k] != want[k] for k in want):
+        out["ok"] = False
+        out["errors"].append(_msg("write_verify_failed"))
+        out["written"] = False
+        _out(out)
+        return 1
     out["written"] = True
+    out["changed"] = old is None or old.get("map_version") != base.map_version or any(old[k] != want[k] for k in want)
     out["home_file"] = path.name
     _out(out)
     return 0
+
+
+def _why(exc: Exception) -> str:
+    """覆蓋檔讀不了的原因，只說種類，不帶檔案內容。"""
+    if isinstance(exc, MapError):
+        return str(exc)
+    if isinstance(exc, json.JSONDecodeError):
+        return "空檔或不是 JSON" if exc.doc.strip() == "" else "JSON 格式壞了"
+    return type(exc).__name__
 
 
 if __name__ == "__main__":

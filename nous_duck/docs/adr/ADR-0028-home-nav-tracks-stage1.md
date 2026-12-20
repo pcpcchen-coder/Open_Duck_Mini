@@ -234,7 +234,9 @@
    - `check --at X,Y[,YAW]`：貼牆後的牆點與面向、充電座四角、起點、家附近的目的地、每個地點規劃通不通、`errors`／`warnings`（`{code, message}`，中文訊息由導航給）。
    - `set --at …`：同 `check`，通過才寫。寫之前問 duckd 的 `drive-status`：`owner.source` 是 mission 就拒絕（`mission_running`）；連不上 duckd 也拒絕（`duckd_unreachable`），沒有 duckd 的電腦用 `--no-duckd-check`。執行器只在啟動時讀一次覆蓋檔，所以就算改了也不影響正在跑的任務；擋下是避免「改了以為生效」。
    - `serve`：常駐、stdin 一行一個 `{"at": [...]}`、stdout 一行 `check` 結果，給拖曳時用（省掉每次開行程）。只做 check，不寫檔。
-2. **存成地圖旁的覆蓋檔**（`<名稱>.home.json`，`format: duck-home`、`format_version: 1`，欄位 `map_version`、`dock_wall [x, y, 面向]`、`start`、`home_spot`、`updated_at`），不改寫地圖本體：Pi 上的地圖本體和 Mac 上那份可以保持一模一樣。原子寫入、0600；原本有檔先備份成 `.bak-<時間>`，保留最新 5 份。覆蓋檔的 `map_version` 和地圖不同就拒絕套用（地圖換版要重放一次）。
+   - **任務互斥不完整**：只看 `owner.source`。任務還在規劃、還沒送出第一筆 `drive-cmd` 時 owner 是空的，這段空窗裡 `set` 會通過。可以接受，因為執行器只在啟動時讀一次覆蓋檔，已經開始的任務不受影響；但這**不是**完整的互斥，之後若要「任務中絕對不能改」，要另外做（例如執行器持有鎖檔）。
+   - `set` 寫完讀回比對，一致才回 `written: true`（`write_verify_failed`），另回 `changed`。
+2. **存成地圖旁的覆蓋檔**（`<名稱>.home.json`，`format: duck-home`、`format_version: 1`，欄位 `map_version`、`dock_wall [x, y, 面向]`、`start`、`home_spot`、`updated_at`），不改寫地圖本體：Pi 上的地圖本體和 Mac 上那份可以保持一模一樣。原子寫入、0600；原本有檔先備份成 `.bak-<時間>`，保留最新 5 份。覆蓋檔的 `map_version` 和地圖不同就拒絕套用（地圖換版要重放一次）。覆蓋檔壞掉（空檔、JSON 壞、欄位不對；2026-12-20 Pi 斷電曾出現 0 byte 的設定檔）不能把使用者鎖在外面：`show` 照樣給地圖、警告 `home_file_unreadable`，`check`／`serve` 不讀它，`set` 先備份壞檔再蓋掉；**執行器則拒絕啟動**，不悄悄退回地圖本體的起點。改名後對目錄 fsync。
 3. **執行器載入地圖時，旁邊有覆蓋檔就套上去**：地點 `start`、`home_spot` 換成覆蓋檔的值（`--home` 可指定別的檔）。啟動時印出「套用鴨子的家」，不印座標。
 4. **幾何**：充電座從牆往前深 0.206 m、含扶手半寬 0.181 m（`hardware/dock` 的尺寸）；起點在充電座前緣再往前 0.40 m、背對充電座。充電座佔地要是空地、不在禁區。起點能當目的地就 `home_spot` = 起點；不行（落在禁區保留邊界內）就在起點 1.5 m 內找最近、規劃得到的點。地圖上每個地點都要從起點規劃得通才算通過。
 5. **以 Pi 上那份為準**（整合線定）：Mac 的 `~/NousDuckPrivate/maps` 不自動同步。
