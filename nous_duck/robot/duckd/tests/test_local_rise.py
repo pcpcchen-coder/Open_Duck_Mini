@@ -91,3 +91,25 @@ def test_localctl_rise_error_passthrough_without_waiting():
     h, _ = _harness(engage=False)
     r = localctl.handle(h.core, None, {"cmd": "rise"})
     assert r["ok"] is False and "engage" in r["error"]
+
+
+def test_conversation_takes_the_head_back_after_rise():
+    """rise 的停留只擋閒置小動作：對話一開始就交給 presence，對話動作照常（使用者：「不要再切開！」）。"""
+    h, body = _harness()
+    h.core.local_rise(h.t)
+    h.run(10.0)
+    hi = math.degrees(h.core.arbiter.limits.head_range["head_pitch"][1])
+    pitch_before = math.degrees(body.head["head_pitch"])
+    h.cmd("presence", {"state": "listening"})
+    h.run(0.1)
+    assert h.core.head_hold is None and h.core.presence_motion  # 交給 presence
+    assert h.core.head_view(h.t)["owner"] == "conversation"
+    h.run(2.0)
+    # 對話姿勢和 rise 是同一個：交接不跳（聽的時候頭仍在對話姿勢附近）
+    assert abs(math.degrees(body.head["head_pitch"]) - pitch_before) < 6
+    assert math.degrees(body.head["head_pitch"]) == pytest.approx(min(20.0, hi), abs=6)
+    # 對話結束：回閒置姿勢（head_pitch 目標 0）；要再抬就再 rise
+    h.cmd("presence", {"state": "idle"})
+    h.run(5.0)
+    assert abs(math.degrees(body.head["head_pitch"])) < 6
+    assert h.core.local_rise(h.t)["rising"]

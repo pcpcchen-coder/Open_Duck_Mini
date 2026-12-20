@@ -952,7 +952,8 @@ class Duckd:
         和叫醒時一樣（`_begin_rise`）：脖子、頭同步慢慢抬（15°/s），不受接手視窗限制，接手視窗改以對話姿勢為中心；
         抬不到就放回休息姿勢、關扭力。左右與側傾不動。頭要先出力（`duckd-ctl engage`）：這個指令不自己接手頭部、
         不解除停放。已經在對話姿勢附近（< 3°）就不動，回 `already`。抬完後停留在對話姿勢（沒有期限），
-        閒置的 presence 小動作不接手；`rest`、`release`、`stop`、急停時結束。
+        閒置的 presence 小動作不接手；對話一開始停留就結束、交給 presence（對話動作照常）；手勢會取代停留、
+        播完交給 presence；`rest`、`release`、`stop`、急停時結束。
         """
         with self.lock:
             a = self.arbiter
@@ -1616,7 +1617,7 @@ class Duckd:
         if self.head_hold is None:
             return
         self.head_hold = None
-        if why in ("expired", "gesture_done"):
+        if why in ("expired", "gesture_done", "conversation"):
             self.presence_motion = True
 
     def _hold_active(self, now: float) -> bool:
@@ -1628,6 +1629,11 @@ class Duckd:
                 self._clear_hold("gesture_done")
                 return False
             return True
+        if h["kind"] == "rise" and self.presence.state in CONVERSATION_STATES:
+            # rise 的停留只擋閒置的小動作；對話一開始就交給 presence（對話姿勢是同一個，交接不會跳），
+            # 對話的動作照常（使用者：「對話的動作也都要可用！…不要再切開！」）。對話結束後頭回閒置姿勢，要再抬就再 rise
+            self._clear_hold("conversation")
+            return False
         if now >= h["until"]:
             self._clear_hold("expired")
             return False
