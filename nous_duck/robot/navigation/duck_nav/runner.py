@@ -111,11 +111,19 @@ class RunnerConfig:
     head_look: bool = True
     look_every_s: float = 0.5
     look_ttl_s: float = 1.0
+    #: 失敗時的頭暈表情與音效（ADR-0029 §8.8，使用者 2026-12-20 決定）：只在 FAIL_EXPRESS 列的失敗、而且 runner 自己跑
+    #: （沒有 Nous）時送；之後由 Nous 下的任務關掉，由 Nous 決定怎麼表現。`express` 的 duration_s 上限 10 s，不會動頭。
+    fail_express: bool = True
+    fail_express_s: float = 4.0
 
 
 #: 失敗時不抬頭的原因（安全或硬體；A 線 2026-12-21 提案、整合線定）。其他失敗（被停下、被擋、看不清楚、迷路）抬頭：旁邊多半有人。
 #: duckd 自己也會擋（`look.last.rise_veto`：行駛低電壓保持期、履帶 fault、頭部保護、電池預警），runner 當掉過期時也擋得到。
 NO_RISE_CAUSES = frozenset({"low_voltage", "estop", "duckd_unreachable", "drive_mismatch", "odometry_lost"})
+#: 失敗時做頭暈表情＋音效的失敗（reason, cause）：ADR-0029 的兩種（暫定範圍；要擴大另外問使用者）。
+FAIL_EXPRESS = frozenset({("lost", "vision_unavailable"), ("blocked", "front_obstacle")})
+FAIL_EXPRESSION = "dizzy"  # 眼睛的頭暈表情；duckd 依表情配音效 dizzy_wobble（ADR-0024）
+
 #: 休息時段（本地時間，[開始, 結束) 跨午夜）：回到家時預設不抬頭。**暫定**：之後改讀 A 線「醒著時段」（ADR-0031）的設定。
 REST_HOURS = (23, 6)
 #: 目的地離這些地點（鴨子的家）多近算「回到家」（m）
@@ -175,6 +183,9 @@ class RunResult:
     #: 看路請求的紀錄：送了幾次、失敗幾次（舊版 duckd 回 unknown cmd）、頭不能用的原因（`blocked`）、結束時放開的結果
     head_look: dict = field(default_factory=lambda: {"sent": 0, "failed": 0, "error": None, "blocked_first": None,
                                                       "last_blocked": None, "at_pose": None, "released": None})
+    #: 失敗時的頭暈表情（§8.8）：沒送是 None；送了記 {expression, ok, error, sound}。`sound` 照抄 duckd 回覆
+    #: （`played` true／false／null），不推定有聲音
+    fail_express: dict | None = None
 
 
 class FrameBuilder:
@@ -515,6 +526,19 @@ class NavRunner:
         if self._last_heading is not None:
             r.yaw_check["end"] = self._yaw_sample()
         self._release_look()
+        self._fail_express()
+
+    def _fail_express(self) -> None:
+        """ADR-0029 的兩種失敗：送 duckd 本機 `express`（頭暈＋音效）。在放開看路之後送：頭照 release 的規則抬起來，眼睛再換表情。
+        duck-voice 的靜音、夜間、對話中、冷卻照舊，所以不保證有聲音；回覆照實記下。"""
+        r = self.result
+        if r.ok or not self.cfg.fail_express or (r.reason, r.cause) not in FAIL_EXPRESS:
+            return
+        rep = self.request({"cmd": "express", "name": FAIL_EXPRESSION, "duration_s": self.cfg.fail_express_s, "sound": True})
+        ok = bool(isinstance(rep, dict) and rep.get("ok"))
+        r.fail_express = {"expression": FAIL_EXPRESSION, "ok": ok,
+                          "error": None if ok else ((rep or {}).get("error") if isinstance(rep, dict) else "no_reply"),
+                          "sound": rep.get("sound") if isinstance(rep, dict) else None}
 
     def _yaw_sample(self) -> dict:
         """航向對照的一筆：最近一次讀到的 duckd 航向，和導航現在的偏航（地圖座標，度）。"""
@@ -608,6 +632,8 @@ def main(argv=None) -> int:
     ap.add_argument("--rise-at-home", choices=["auto", "yes", "no"], default="auto",
                     help="目的地是鴨子的家（start／home_spot）時，到了抬不抬頭：auto＝23:00–06:00 不抬、其他時間抬"
                          "（暫定，之後改讀醒著時段 ADR-0031）。其他地點到了一律抬頭進入對話姿勢")
+    ap.add_argument("--no-fail-express", action="store_true",
+                    help="失敗時不做頭暈表情與音效（ADR-0029 §8.8；由 Nous 下的任務用，讓 Nous 自己決定怎麼表現）")
     ap.add_argument("action", choices=["go"])
     ap.add_argument("place")
     a = ap.parse_args(argv)
@@ -684,7 +710,7 @@ def _go_run(a, m, nav, pose, state_dir, request, front) -> int:
 
     p = m.places.get(a.place)
     home = p is not None and is_home_goal(m, p.x, p.y)
-    runner = NavRunner(nav, request, front=front,
+    runner = NavRunner(nav, request, front=front, cfg=RunnerConfig(fail_express=not getattr(a, "no_fail_express", False)),
                        arrive_rise=home_rise(getattr(a, "rise_at_home", "auto")) if home else True)
     r = runner.begin(a.place, pose)
     if r.get("status") != "accepted":
@@ -719,6 +745,8 @@ def _go_run(a, m, nav, pose, state_dir, request, front) -> int:
             print(json.dumps(e, ensure_ascii=False))
     print(f"結果：{'完成' if res.ok else '沒有完成'}（reason={res.reason}，cause={res.cause}）")
     print(json.dumps({"diag": "head_look", **res.head_look}, ensure_ascii=False))
+    if res.fail_express is not None:
+        print(json.dumps({"diag": "fail_express", **res.fail_express}, ensure_ascii=False))
     yc = res.yaw_check
     if yc:  # 診斷用：導航與 duckd 的航向對照（0.9° 差的原因未知，ADR-0028 §2.10 之後的實機觀察）
         print(json.dumps({"diag": "yaw_check", **yc, **yaw_check_delta(yc)}, ensure_ascii=False))
