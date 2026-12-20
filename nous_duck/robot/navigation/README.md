@@ -132,7 +132,8 @@ A 線要把走路指令來源做成可換的（操作頁「按住才走」、duc
 | [`tests/fixtures/vacuum_space.synthetic.json`](tests/fixtures/vacuum_space.synthetic.json) | **合成的** 掃地機房間圖 fixture（三個房間，含 L 形、Y 軸顛倒）與它的設定檔，不是任何真實住家 |
 | [`maps/synthetic_home.duckmap.json`](maps/synthetic_home.duckmap.json) | **合成的家**（fixture）。由 `maps/make_synthetic_home.py` 產生，不是任何真實住家 |
 | [`maps/firstrun_line.duckmap.json`](maps/firstrun_line.duckmap.json) | **合成的直線空地**（fixture，ADR-0028 §6 首跑量誤差用）。由 `maps/make_firstrun_line.py` 產生：起點 (0, 0) 朝 +x，`line_1m`…`line_4m`，沒有任何障礙；現場淨空由人確認 |
-| `tests/` | 124 項（其中 1 項標 `slow`） |
+| [`duck_nav/homebase.py`](duck_nav/homebase.py) | **鴨子的家**（ADR-0028 §2.7）：充電座貼牆、推起點與家附近的目的地、檢查、地圖旁的覆蓋檔 `<名稱>.home.json`；命令列 `show`／`check`／`set`／`serve`（JSON），給控制台呼叫。只用合成地圖測過 |
+| `tests/` | 146 項（其中 1 項標 `slow`） |
 
 真的家的地圖含格局資料，**不進 repo**，只存在 Nous 與鴨子本機（`CLAUDE.md` 隱私規則）。
 
@@ -200,6 +201,24 @@ python -m duck_nav.runner --map ~/duck/nav/maps/home.duckmap.json --pose 0.6,0.6
 | 距離上限 | 超過 1 m 就停（測試設定） |
 | 補上真 duckd 式的 `last.cmd`（track_core 輸出，mock）：有／沒有 `yaw_requested` | 都走到走廊，不會誤判搶車（2026-12-19 回歸） |
 | 只改轉速的搶車 | 有 `yaw_requested` 才偵測得到；沒有時偵測不到（已知限制） |
+
+## 鴨子的家（控制台改充電座位置，2026-12-20）
+
+規則與介面見 ADR-0028 §2.7。控制台用 nav-venv 的 python 以子行程呼叫，stdout 一個 JSON（`serve` 一行一個）：
+
+```
+python -m duck_nav.homebase show  --map M.duckmap.json
+python -m duck_nav.homebase check --map M.duckmap.json --at 0.3,2.2          # 沒給面向：找最近的牆、背牆
+python -m duck_nav.homebase check --map M.duckmap.json --at 2.0,0.3,1.5708   # 給面向（鴨子停好時面向，rad）
+python -m duck_nav.homebase set   --map M.duckmap.json --at 0.3,2.2          # 通過才寫；先問 duckd 有沒有任務在跑
+echo '{"at": [0.3, 2.2], "id": 1}' | python -m duck_nav.homebase serve --map M.duckmap.json
+```
+
+- 結束碼：0 通過（set：已寫入）、1 檢查沒過（set：沒寫）、2 用法或地圖讀不了。
+- 原因代碼：`outside_map`、`on_obstacle`、`no_wall`、`dock_overlaps_obstacle`、`dock_in_zone`、`start_blocked`、`no_home_spot`、`unreachable`（`detail.place`）、`mission_running`、`duckd_unreachable`、`map_version_mismatch`；`start_in_zone_margin` 是警告（改用家附近的目的地）。中文說明在 `message`，頁面照顯示。
+- 執行器載入地圖時，旁邊有 `<名稱>.home.json` 就套上去：`--start start` 出發、`go home_spot` 回家。
+- 耗時（合成的家，Mac）：`check` 單次約 0.10 s；`serve` 每筆約 36 ms。Pi 4 還沒量；拖曳時建議用 `serve`，或放手才查。
+- 驗證層級：單元測試（合成地圖）。沒在真實地圖、Pi、控制台頁面上跑過。
 
 ## 執行測試
 

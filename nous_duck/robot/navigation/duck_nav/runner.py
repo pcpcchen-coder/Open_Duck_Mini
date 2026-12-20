@@ -34,6 +34,7 @@
 
     python -m duck_nav.runner --map ~/duck/nav/maps/home.duckmap.json --start start go room_03
     python -m duck_nav.runner --map ... --pose 0.6,0.6,0 go room_03
+    # 地圖旁有 <名稱>.home.json（控制台改的鴨子的家）就自動套用：--start start、go home_spot
     python -m duck_nav.runner --map ... --start start --speed 0.06 --turn-rate 0.29 --max-distance 4 go test_point
 """
 
@@ -51,7 +52,8 @@ from pathlib import Path
 
 from .chassis import load_chassis
 from .geometry import Pose2D
-from .mapfile import DuckMap, load_map
+from .homebase import load_map_with_home
+from .mapfile import DuckMap, MapError
 from .navigator import Navigator
 from .types import SensorFrame
 
@@ -371,13 +373,20 @@ def main(argv=None) -> int:
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--start", help="起點地點 id（地圖 places 裡，要有 yaw）")
     g.add_argument("--pose", help="人工指定起始姿態 x,y,yaw（m、m、rad）")
+    ap.add_argument("--home", type=Path, help="鴨子的家覆蓋檔（預設：地圖旁的 <名稱>.home.json，有就套用；ADR-0028 §2.7）")
     ap.add_argument("--max-distance", type=float, default=8.0, help="純里程模式的距離上限（m）")
     ap.add_argument("--speed", type=float, help="前進速度（m/s），只能比設定檔慢；沒給照設定檔（ADR-0028 §6 首跑用慢速）")
     ap.add_argument("--turn-rate", type=float, help="原地轉的車身轉速（rad/s），只能比設定檔慢；邊走邊轉也不超過它")
     ap.add_argument("action", choices=["go"])
     ap.add_argument("place")
     a = ap.parse_args(argv)
-    m = load_map(a.map)
+    try:
+        m, used_home = load_map_with_home(a.map, a.home)
+    except (OSError, ValueError, MapError) as exc:
+        print(f"地圖或鴨子的家讀不了：{exc}", file=sys.stderr)
+        return 2
+    if used_home is not None:
+        print(f"套用鴨子的家：{used_home.name}（起點 start、家附近的目的地 home_spot）", file=sys.stderr)
     if a.start:
         p = m.places.get(a.start)
         if p is None or p.yaw is None:
