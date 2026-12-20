@@ -9,7 +9,7 @@
 
 機體設定（body_profile.py）：雙足（預設）時沒有任何改變。拆腿版（legless）多了 `tracks`（經 duckd 操控整隻鴨子：
 tracks_duckd.py；沒加 --tracks-via-duckd 時是 tracks.py，只在調校模式讀履帶狀態、不開車）與 `drive`、`drive_stop`、
-`drive_torque`、`drive_speed`、`drive_turn`、`look`、`express` 動作；狀態多了 `body`、`tracks` 欄位，沒有 `feet`。
+`drive_torque`、`drive_speed`、`drive_turn`、`drive_stop_mission`、`look`、`express` 動作；狀態多了 `body`、`tracks` 欄位，沒有 `feet`。
 經 duckd 時 IMU 由 duckd 提供（`imu-status`），控制台不開 I2C（ADR-0027 §2.5）。
 
 預設**不需要 token**（使用者在家裡區網使用，2026-11-25 決定）：同一個網路裡任何人都能操作。
@@ -191,7 +191,7 @@ class ConsoleApp:
     def command(self, action: str, body: dict) -> dict:
         c = self.controller
         names = lambda: _names(c, body.get("joints"))  # noqa: E731
-        if action in ("drive", "drive_stop", "drive_torque", "drive_speed"):
+        if action in ("drive", "drive_stop", "drive_torque", "drive_speed", "drive_stop_mission"):
             return self._drive(action, body)
         if action in ("drive_turn", "look", "express"):
             return self._operate(action, body)
@@ -257,6 +257,10 @@ class ConsoleApp:
                 if action == "drive_stop":
                     t.stop()
                     return {}
+                if action == "drive_stop_mission":
+                    if getattr(t, "via", None) != "duckd":
+                        raise TrackError("這個控制台沒有經 duckd 操控，沒有導航任務可以停")
+                    return {"message": t.stop_mission()}
                 if action == "drive_torque":
                     on = bool(body.get("on"))
                     if on and self.controller.estop_reason:

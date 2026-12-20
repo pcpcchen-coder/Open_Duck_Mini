@@ -274,6 +274,14 @@ export interface ExpressResult {
   sound: { requested: boolean; sound?: string | null; cue_sent?: boolean; played: boolean | null; reason: string | null; waited_ms?: number | null };
 }
 
+/** 開車擁有權（duckd #258，ADR-0028 §2.3 第 3 點）：operator＝人（控制台、duckd-ctl），mission＝導航 */
+export interface DriveOwner {
+  source: "operator" | "mission" | string;
+  since_s: number;
+  until_s: number;
+  turn_id: string | null;
+}
+
 export interface TracksState {
   /** "duckd"：經 duckd 操控（--tracks-via-duckd）；"service"：沒有經 duckd，只在調校模式讀履帶狀態 */
   via?: "duckd" | "service";
@@ -296,6 +304,13 @@ export interface TracksState {
   /** auto_engaged：這一次頭本來沒出力或停放，duckd 照對話的方式自動接手（A2b） */
   last_look?: { goal_deg: Record<string, number>; clamped: boolean; reach_s: number; hold_s: number; auto_engaged?: boolean | null } | null;
   mock_duckd?: boolean;
+  /** 現在誰在開車；null＝沒有人。owner_known＝false：舊版 duckd 沒有這個欄位，頁面不顯示 */
+  owner?: DriveOwner | null;
+  owner_known?: boolean;
+  preempted_count?: number | null;
+  last_preempted?: { source: string; by: string | null; t: number } | null;
+  /** 假 duckd 的模擬導航（mock，真的 duckd 沒有） */
+  mock_mission?: { running: boolean; remaining_s: number | null; restart_in_s: number | null; last: { result: string; detail?: string | null } | null; note: string } | null;
   /** 經 duckd 時：duckd 的履帶與頭部狀態 */
   duckd?: { state: string | null; engaged: boolean | null; parked: boolean | null; auto_engage: string | null; bus_lent: boolean };
   available: boolean;

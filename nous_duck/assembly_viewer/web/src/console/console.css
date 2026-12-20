@@ -157,3 +157,7 @@ details ul { padding-left: 18px; margin: 6px 0; }
 .head-row > .act { grid-area: actual; grid-column: 2 / 4; }
 .num-out { font-variant-numeric: tabular-nums; text-align: right; }
 .expr-grid .btn { padding: 4px 10px; }
+/* 「導航任務進行中」橫幅（ADR-0028 §2.3 第 3 點） */
+.op-mission { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-weight: 600; margin: 6px 0; }
+.op-mission[hidden] { display: none; }
+.op-mission > span { flex: 1 1 260px; }

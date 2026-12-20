@@ -141,3 +141,142 @@ def test_interface_used_by_navigation_tests_is_kept():
     assert callable(fake.handle) and callable(fake.step) and callable(fake.serve_unix) and callable(fake.close)
     assert hasattr(fake.gyro, "true_yaw") and hasattr(fake.gyro, "dead")
     assert hasattr(fake.core, "last_out") and hasattr(fake.core.drive, "left") and hasattr(fake.core.drive, "right")
+
+
+# ---------------------------------------------------------------- 開車擁有權（ADR-0028 §2.3 第 3 點、§5 第 7 項）
+def real_drive():
+    """真的 TrackDrive（duckd #258），MockBus＋和假 duckd 同一種模擬陀螺儀（mock）。"""
+    from duck_tracks.imu_calibration import ImuCalibration, ImuCalibrationStatus  # noqa: PLC0415
+    from servo_console.fake_duckd import LOOP_S, SimGyro  # noqa: PLC0415
+
+    bus = MockBus([40, 41])
+    bus.open()
+    bus._wheel_init()
+    bus.mode.update({40: 1, 41: 1})
+    bus.drive_dt = LOOP_S
+    td = TrackDrive(lambda: (threading.Lock(), bus), calibration=MOCK_CAL)
+    td.core.set_heading(SimGyro(td.core, bus), calibration=ImuCalibrationStatus("mock", ImuCalibration(1.0, "mock")),
+                        required=True)
+    return td
+
+
+def real_handle(td, req: dict, now: float) -> dict:
+    """照 duckd/localctl.py 的 drive-* 分派（沒有 estop／借匯流排那幾行：這串指令用不到）。"""
+    cmd, source = req["cmd"], req.get("source", "operator")
+    if cmd == "drive-status":
+        return {"ok": True, **td.snapshot(now)}
+    if cmd == "drive-stop":
+        return td.stop(now, "test", source=source)
+    if cmd == "drive-start":
+        return td.start(now)
+    if cmd == "drive-turn":
+        return td.turn(req.get("deg"), req.get("turn_id"), req.get("duration", 0.5), req.get("max_yaw"), now, source=source)
+    vals = [float(req.get(k, 0.0)) for k in ("vx", "vy", "yaw")] + [float(req.get("duration", 1.0))]
+    return td.command(*vals, now, source=source)
+
+
+def essence(rep: dict) -> dict:
+    """要一樣的部分：ok、reason、擁有者的來源與 turn_id、轉向結果、被搶的計數與最後一次。"""
+    owner, turn, lp = rep.get("owner"), rep.get("turn"), rep.get("last_preempted")
+    out = {"ok": rep.get("ok"), "reason": rep.get("reason"), "already": rep.get("already"),
+           "owner": None if owner is None else (owner["source"], owner.get("turn_id")),
+           "turn": None if turn is None else (turn.get("turn_id"), turn.get("active"), turn.get("result"))}
+    if "preempted_count" in rep:
+        out.update(state=rep.get("state"), preempted_count=rep["preempted_count"],
+                   last_preempted=None if lp is None else (lp["source"], lp["by"]))
+    return out
+
+
+# (要等幾秒再送, 指令)
+SCRIPT = [
+    (0.0, {"cmd": "drive-start"}),
+    (0.0, {"cmd": "drive-start", "source": "mission"}),  # ready 時：ok＋already
+    (0.0, {"cmd": "drive-cmd", "vx": 0.06, "yaw": 0.0, "duration": 0.5, "source": "mission"}),
+    (0.1, {"cmd": "drive-cmd", "vx": 0.06, "yaw": 0.0, "duration": 0.5, "source": "mission"}),  # 同一來源續送
+    (0.1, {"cmd": "drive-status"}),
+    (0.0, {"cmd": "drive-cmd", "vx": 0.0, "yaw": 0.2, "duration": 0.5, "source": "operator"}),  # 人接手
+    (0.05, {"cmd": "drive-cmd", "vx": 0.06, "yaw": 0.0, "duration": 0.5, "source": "mission"}),  # preempted
+    (0.0, {"cmd": "drive-stop", "source": "mission"}),  # 導航的停止停不掉人的操作
+    (0.0, {"cmd": "drive-status"}),
+    (1.1, {"cmd": "drive-status"}),  # 租約到期：沒有擁有者
+    (0.0, {"cmd": "drive-turn", "deg": 60, "turn_id": "nav-0", "duration": 0.3, "source": "mission"}),
+    (0.6, {"cmd": "drive-status"}),  # 心跳斷了：轉向結束
+    (0.0, {"cmd": "drive-turn", "deg": 60, "turn_id": "nav-0", "duration": 0.3, "source": "mission"}),  # 只回結果
+    (1.0, {"cmd": "drive-status"}),
+    (0.0, {"cmd": "drive-turn", "deg": 90, "turn_id": "nav-1", "duration": 0.5, "source": "mission"}),
+    (0.3, {"cmd": "drive-turn", "deg": 90, "turn_id": "nav-1", "duration": 0.5, "source": "mission"}),  # 心跳
+    (0.1, {"cmd": "drive-cmd", "vx": 0.0, "yaw": 0.0, "duration": 0.5}),  # 沒帶 source＝operator：接手轉向
+    (0.0, {"cmd": "drive-status"}),  # turn.result preempted
+    (0.05, {"cmd": "drive-turn", "deg": 90, "turn_id": "nav-1", "duration": 0.5, "source": "mission"}),  # 搶不回來
+    (0.0, {"cmd": "drive-turn", "deg": 45, "turn_id": "op-1", "duration": 0.5, "source": "operator"}),
+    (0.2, {"cmd": "drive-turn", "deg": 45, "turn_id": "op-1", "duration": 0.5}),  # 舊客戶端心跳沒帶 source
+    (0.0, {"cmd": "drive-cmd", "vx": 0.06, "yaw": 0.0, "duration": 0.5, "source": "mission"}),  # 人在轉：preempted
+    (0.0, {"cmd": "drive-turn", "deg": -30, "turn_id": "nav-2", "duration": 0.5, "source": "mission"}),  # preempted
+    (0.0, {"cmd": "drive-cmd", "vx": 0.06, "yaw": 0.0, "duration": 0.5, "source": "nav"}),  # 不認得的來源
+    (0.0, {"cmd": "drive-stop"}),  # 人的停止一律有效
+    (0.0, {"cmd": "drive-status"}),
+]
+
+
+def test_arbitration_matches_real_duckd_for_the_same_commands():
+    """同一串指令、同一個時鐘，分別餵真的 TrackDrive 和假 duckd：ok／reason／owner／turn.result／計數都要一樣。"""
+    fake, clock, run = fake_rig()
+    td = real_drive()
+    t_real = 100.0  # fake_rig 的時鐘從 100 開始
+    for _ in range(30):  # 真的那台也先靜止 1.5 s 估零偏（和 fake_rig 一樣）
+        t_real += 0.05
+        td.step(t_real)
+    assert abs(t_real - clock.t) < 1e-9
+
+    def advance(seconds):
+        for _ in range(int(round(seconds / 0.05))):
+            clock.t += 0.05
+            fake.step(clock.t)
+            td.step(clock.t)
+
+    seen = []
+    for wait, req in SCRIPT:
+        advance(wait)
+        a, b = essence(real_handle(td, req, clock.t)), essence(fake.handle(req))
+        assert a == b, f"{req} → 真 duckd {a}，假 duckd {b}"
+        seen.append(a)
+    # 這串指令真的走過各種情況（不是兩邊都一直回錯誤）
+    reasons = [s["reason"] for s in seen]
+    assert reasons.count("preempted") == 4 and "invalid" in reasons
+    assert any(s["turn"] and s["turn"][2] == "preempted" for s in seen)
+    assert any(s["turn"] and s["turn"][0] == "nav-0" and s["turn"][2] not in (None, "preempted") for s in seen)
+    assert seen[1]["already"] is True
+    assert seen[-1]["preempted_count"] == 4 and seen[-1]["owner"] is None
+
+
+def test_fake_mission_drives_as_mission_and_yields_to_operator():
+    """模擬導航（mock）：用 source mission 開車；人一接手就結束任務、不搶回來。"""
+    fake, clock, run = fake_rig()
+    r = fake.handle({"cmd": "fake-mission", "action": "start", "vx": 0.05, "yaw": 0.1, "seconds": 20})
+    assert r["ok"] and r["mock"] and r["mission"]["running"]
+    run(1.0)
+    st = fake.handle({"cmd": "drive-status"})
+    assert st["owner"]["source"] == "mission" and st["mock_mission"]["running"]
+    assert st["vx_requested"] == 0.05
+    assert fake.handle({"cmd": "drive-cmd", "vx": 0.0, "yaw": 0.0, "duration": 0.5, "source": "operator"})["ok"]
+    run(0.5)
+    st = fake.handle({"cmd": "drive-status"})
+    assert st["owner"]["source"] == "operator"
+    assert st["mock_mission"]["running"] is False and st["mock_mission"]["last"]["result"] == "preempted"
+    assert st["last_preempted"] == {"source": "mission", "by": "operator", "t": st["last_preempted"]["t"]}
+    run(2.0)
+    assert fake.handle({"cmd": "drive-status"})["owner"] is None  # 任務結束了，沒有再搶回來
+
+
+def test_fake_mission_repeats_and_its_stop_does_not_stop_the_operator():
+    fake, clock, run = fake_rig()
+    assert fake.handle({"cmd": "fake-mission", "action": "start", "seconds": 1.0, "repeat_s": 1.0, "delay_s": 0.5})["ok"]
+    run(1.0)
+    assert fake.handle({"cmd": "drive-status"})["owner"]["source"] == "mission"
+    run(1.2)  # 任務時間到：送 mission 的 drive-stop，車停
+    st = fake.handle({"cmd": "drive-status"})
+    assert st["mock_mission"]["last"]["result"] == "done" and st["state"] in ("stopping", "off")
+    run(0.6)  # 結束後 1 s 再來一次（時間軸：0.5 開始、1.5 結束、2.5 再開始）
+    assert fake.handle({"cmd": "drive-status"})["mock_mission"]["running"]
+    assert fake.handle({"cmd": "fake-mission", "action": "stop"})["mission"]["running"] is False
+    assert fake.handle({"cmd": "fake-mission", "action": "jump"})["reason"] == "invalid"

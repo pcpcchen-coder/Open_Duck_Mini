@@ -17,6 +17,7 @@
         --html-legless ../../assembly_viewer/dist/duck_console_tracks.html \
         --joints ../../assembly_viewer/dist/console_joints.json
 加 `--fake-duckd-old` 模擬 A2a 之前的 duckd（沒有航向回饋、表情清單、imu-status、頭部狀態），看頁面怎麼說明不能用的原因。
+加 `--fake-mission` 讓假 duckd 模擬「導航在開車」（mock，source mission），看「導航任務進行中」橫幅與搶車。
 """
 from __future__ import annotations
 
@@ -93,6 +94,9 @@ def main() -> None:
                    help="只配 --mock：在電腦上起一個**假的 duckd**（mock，fake_duckd.py）給「操控」頁預覽；"
                         "自動加 --tracks-via-duckd、機體設定 legless")
     p.add_argument("--fake-duckd-old", action="store_true", help="配 --fake-duckd：假 duckd 只有 A2a 之前的指令")
+    p.add_argument("--fake-mission", action="store_true",
+                   help="配 --fake-duckd：假 duckd 模擬「導航在開車」（mock，沒有地圖與路徑規劃）：啟動 8 s 後用 source mission "
+                        "慢慢繞圈 30 s，結束或被人接手後 20 s 再來一次，給預覽頁看導航任務橫幅與搶車")
     args = p.parse_args()
     fake = None
     if args.fake_duckd or args.fake_duckd_old:
@@ -211,6 +215,9 @@ def start_fake_duckd(args):
     sock = Path(tempfile.mkdtemp(prefix="fdk")) / "d.sock"  # macOS 的 UNIX socket 路徑最長 104 字
     fake.serve_unix(sock)
     fake.start()
+    if getattr(args, "fake_mission", False) and not args.fake_duckd_old:
+        r = fake.handle({"cmd": "fake-mission", "action": "start", "seconds": 30.0, "repeat_s": 20.0, "delay_s": 8.0})
+        logging.warning("假 duckd 的模擬導航（mock）：%s", r)
     args.duckd_socket = sock
     args.tracks_via_duckd = True
     args.body_profile = args.body_profile or "legless"
