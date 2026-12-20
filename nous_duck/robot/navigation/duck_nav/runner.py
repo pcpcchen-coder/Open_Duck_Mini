@@ -507,7 +507,7 @@ def main(argv=None) -> int:
     ap.add_argument("--odom-cal", type=Path, help="鏈輪里程比例的本機校正檔（duck-odom-cal；沒給＝k 1.0、未校正；ADR-0028 §2.9）")
     ap.add_argument("--front-camera", action="store_true",
                     help="用前方鏡頭的障礙資料（ADR-0029）：收 UDP 127.0.0.1:8796；看不清楚不前進、停滿 4 s 才繞。"
-                         "沒給＝第一階段（沒有鏡頭保護，要有人看著）")
+                         "倒退（回充）沒有鏡頭保護；停止區在鏡頭盲區，靠記憶。沒給＝第一階段（沒有鏡頭保護，要有人看著）")
     ap.add_argument("--state-dir", type=Path, default=None,
                     help="任務鎖與位姿檔的目錄（預設 ~/duck/nav/state；和控制台點地圖出發共用，ADR-0030 §4.4）")
     ap.add_argument("action", choices=["go"])

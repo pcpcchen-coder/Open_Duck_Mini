@@ -731,7 +731,7 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
     ap.add_argument("--sigma-yaw-deg", type=float, default=math.degrees(SET_SIGMA_YAW), help="pose set 的航向不確定度（度）")
     ap.add_argument("--odom-cal", type=Path, help="run：鏈輪里程比例的本機校正檔（同 duck_nav.runner）")
     ap.add_argument("--front-camera", action="store_true",
-                    help="run：用前方鏡頭的障礙資料（ADR-0029，收 UDP 127.0.0.1:8796）；沒給＝第一階段，沒有鏡頭保護")
+                    help="run：用前方鏡頭的障礙資料（ADR-0029，收 UDP 127.0.0.1:8796）；倒退沒有鏡頭保護；沒給＝第一階段，沒有鏡頭保護")
     a = ap.parse_args(argv)
     # run 每拍都問 duckd：逾時要短（同執行器 0.2 s），不然一次卡住就拖過 deadman；其他動作一次一問，給 1 s
     request = request or unix_request(a.socket, timeout=0.2 if a.action == "run" else 1.0)

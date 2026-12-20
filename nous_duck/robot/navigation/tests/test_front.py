@@ -368,3 +368,119 @@ def test_runner_cli_front_camera_flag_binds_and_reports(home, tmp_path, monkeypa
         assert rc == 1 and "收不了前方鏡頭的資料" in err
     finally:
         busy.close()
+
+
+# ------------------------------------------------------------------ navigating 以外的階段（整合線 2026-12-21）
+
+
+def _frame(t, obs, dt=0.05):
+    from duck_nav.types import SensorFrame
+
+    return SensorFrame(t=t, dt=dt, gyro_z=0.0, front=obs)
+
+
+def _cam(t, points=(), valid=True, reason="ok"):
+    pts = [list(p) for p in points]
+    if not valid:
+        return F.parse_message({**SAMPLE, "seq": int(t * 100), "t_capture": t, "valid": False, "reason": reason, "points": [],
+                                "point_src": [], "coverage": None, "seen": None})
+    return F.parse_message({**SAMPLE, "seq": int(t * 100), "t_capture": t, "points": pts, "point_src": ["bump"] * len(pts),
+                            "coverage": {"x_min": 0.37, "x_max": 1.43, "half_w": 0.16}, "seen": None})
+
+
+def _undocking_nav(home):
+    nav = stage1_navigator(home, front_vision=True)
+    nav.loc.set_pose(home.dock.pose, 0.02, 0.02)
+    nav.on_dock = True
+    nav.go_to("hallway")
+    assert nav.mission.phase == "undocking"
+    return nav
+
+
+def test_undock_does_not_drive_forward_into_obstacle(home):
+    """鏡頭模式下離座：前方停止區有東西 → 不前進（也不邊停邊轉）；拿走 → 往前離座。"""
+    nav = _undocking_nav(home)
+    t = 10.0
+    out = nav.step(_frame(t, _cam(t, [(0.20, 0.0)])))
+    assert nav.mission.phase == "undocking" and (out.vx, out.yaw_rate) == (0.0, 0.0)
+    nav._near.clear()  # 盲區裡的記憶清掉（模擬「東西被拿走、近處重新看過」）
+    t += 0.05
+    out = nav.step(_frame(t, _cam(t)))
+    assert out.vx > 0.0
+
+
+def test_undock_blind_does_not_move_and_fails_after_10s(home):
+    nav = _undocking_nav(home)
+    t, out = 10.0, None
+    for i in range(int(10.5 / 0.05)):
+        t += 0.05
+        out = nav.step(_frame(t, None))  # 鏡頭沒在送
+        if nav.mission is None:
+            break
+        assert out.vx == 0.0
+    # 離座有自己的 15 s 逾時；看不清楚連續 10 s 先到
+    assert nav.mission is None and nav.last_mission.reason == "lost"
+
+
+def test_undock_blocked_keeps_waiting_then_original_timeout(home):
+    """離座被擋：停著等，不繞；離座原本的 15 s 逾時照舊先到（進入規劃，之後由 navigating 的規則接手）。"""
+    nav = _undocking_nav(home)
+    t = 10.0
+    for _ in range(int(16 / 0.05)):
+        t += 0.05
+        out = nav.step(_frame(t, _cam(t, [(0.20, 0.0)])))
+        if nav.mission is None or nav.mission.phase != "undocking":
+            break
+        assert out.vx == 0.0
+    assert nav.mission is not None and nav.mission.phase in ("planning", "navigating")
+
+
+def test_phase_block_fails_after_limit(home):
+    """其他階段（這裡用退出充電座、面向外）連續被擋 20 s：blocked＋front_obstacle＋階段名。"""
+    nav = stage1_navigator(home, front_vision=True)
+    nav.loc.set_pose(home.dock.pose, 0.02, 0.02)
+    nav.go_to("hallway")
+    nav._set_phase("dock_retreat")
+    t, evs = 10.0, []
+    for _ in range(int(25 / 0.05)):
+        t += 0.05
+        evs += nav.step(_frame(t, _cam(t, [(0.20, 0.0)]))).events
+        if nav.mission is None:
+            break
+    ev = [e for e in evs if e["event"] == "mission_failed"][-1]
+    assert ev["reason"] == "blocked" and ev["data"]["cause"] == "front_obstacle" and ev["data"]["detail"] == "dock_retreat"
+
+
+def test_dock_approach_ignores_the_dock_itself(home):
+    """靠座時面向充電座：落在地圖上充電座結構裡的點不算障礙；別的地方的點照算。"""
+    from duck_nav.geometry import Pose2D
+
+    nav = stage1_navigator(home, front_vision=True)
+    pose = Pose2D(0.30, 1.5, math.pi)  # 面向充電座（mock 位置，近到充電座在停止區裡）
+    nav.loc.set_pose(pose, 0.02, 0.02)
+    nav.go_to("hallway")
+    dock_pt = to_body(pose, 0.05, 1.55)  # 靠背上
+    assert 0.05 <= dock_pt[0] <= 0.30
+    t = 10.0
+    assert nav._front_ingest(_frame(t, _cam(t, [dock_pt])), ignore_dock=True) == (True, False)
+    nav._near.clear()
+    assert nav._front_ingest(_frame(t, _cam(t, [dock_pt])), ignore_dock=False) == (True, True)
+    nav._near.clear()
+    nav.loc.set_pose(Pose2D(2.0, 1.5, math.pi), 0.02, 0.02)  # 離充電座遠：前方的點照算
+    assert nav._front_ingest(_frame(t, _cam(t, [(0.2, 0.0)])), ignore_dock=True) == (True, True)
+
+
+def test_reversing_phase_records_not_covered_event(home):
+    """倒退（倒退進座）時鏡頭看不到後面：記一筆 mission_progress `front_camera_not_covering`，只記一次。"""
+    nav = stage1_navigator(home, front_vision=True)
+    nav.loc.set_pose(Pose2D(0.9, 1.5, 0.0), 0.02, 0.02)
+    nav.go_to("hallway")
+    nav._set_phase("dock_back")
+    t, evs = 10.0, []
+    for _ in range(5):
+        t += 0.05
+        out = nav.step(_frame(t, _cam(t)))
+        evs += out.events
+    assert out.vx < 0.0  # 倒退不看鏡頭
+    ev = [e for e in evs if e["event"] == "mission_progress" and (e.get("data") or {}).get("detail") == "front_camera_not_covering"]
+    assert len(ev) == 1 and ev[0]["data"]["phase"] == "dock_back"

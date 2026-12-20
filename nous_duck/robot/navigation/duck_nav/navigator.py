@@ -90,10 +90,14 @@ class NavConfig:
     front_max_replans: int = 2
     #: 離上次被擋的位置超過這麼遠，這個障礙的次數歸零（C 線提，暫定）
     front_strike_reset_m: float = 1.0
-    #: 想前進卻看不清楚，累積這麼久就失敗（使用者決定 10 s）
+    #: 想前進卻看不清楚，連續這麼久就失敗（使用者決定「超過 10 秒」；收到一包看得清楚的就歸零）
     front_blind_fail_s: float = 10.0
     #: 頭被更高優先序的來源借走（對話等）時另計的上限（整合線定，暫定）
     front_borrowed_fail_s: float = 60.0
+    #: navigating 以外的階段（離座、靠座、退出充電座）不繞路：前方有東西就停著等，連續這麼久就失敗（暫定）
+    front_phase_block_fail_s: float = 20.0
+    #: 靠座（dock_approach）時，落在地圖上充電座結構（外擴這麼多）裡的點不算障礙：面向充電座走，一定看得到它
+    front_dock_ignore_m: float = 0.10
     progress_interval_s: float = 5.0
     #: 送出移動指令後多久還沒踏步就算沒起步。
     stall_s: float = 3.0
@@ -238,7 +242,7 @@ class Navigator:
         self._odom_sign = 1.0
         self._src_time = {"odometry": 0.0, "applied": 0.0}  # 這個任務移動中用了哪個距離來源（秒）
         self._stopzone_since: float | None = None
-        #: 前方鏡頭模式（ADR-0029）：近車圖層、停止區累積秒數（看不清楚時暫停）、看不清楚與頭被借走的累積秒數
+        #: 前方鏡頭模式（ADR-0029）：近車圖層、停止區累積秒數（看不清楚時暫停）、看不清楚與頭被借走的連續秒數
         self._near = NearLayer()
         self._front_reset()
         self._phase_t0 = 0.0
@@ -594,6 +598,11 @@ class Navigator:
         cmd_out, head = self._phase_step(frame)
         if self.mission is None:  # 這一步結束了任務
             return self._finish(out)
+        if cfg.front_vision and self.mission.phase != "navigating":
+            # 鏡頭模式的共用閘：navigating 以外會往前走的階段（離座、靠座、退出充電座）也要過同一個判斷
+            cmd_out = self._front_gate(frame, cmd_out)
+            if self.mission is None:
+                return self._finish(out)
         # 沒起步的偵測（有足底訊號才做）。
         moving_cmd = abs(cmd_out[0]) > 1e-6 or abs(cmd_out[2]) > 1e-6
         if moving_cmd and frame.stepping is not None:
@@ -1054,6 +1063,8 @@ class Navigator:
 
     # ---------------------------------------------------------------- 前方鏡頭（ADR-0029）
     def _front_reset(self) -> None:
+        self._gate_block_s = 0.0
+        self._unprotected_noted: set[str] = set()
         self._sz_acc = 0.0
         self._blind_s = 0.0
         self._borrow_s = 0.0
@@ -1068,8 +1079,9 @@ class Navigator:
         m = self.mission
         return {"cause": "front_obstacle"} if self.cfg.front_vision and m is not None and m.block_at is not None else {}
 
-    def _front_ingest(self, frame: SensorFrame) -> tuple[bool, bool]:
-        """回傳（看得清楚嗎, 停止區有沒有東西）。停止區看當拍的點＋近車圖層（盲區裡的記憶），不靠定位可不可信。"""
+    def _front_ingest(self, frame: SensorFrame, ignore_dock: bool = False) -> tuple[bool, bool]:
+        """回傳（看得清楚嗎, 停止區有沒有東西）。停止區看當拍的點＋近車圖層（盲區裡的記憶），不靠定位可不可信。
+        `ignore_dock`：落在地圖上充電座結構裡的點不算（靠座時）。"""
         cfg, pose, f = self.cfg, self.loc.pose, frame.front
         self._near.prune(self.t, pose)
         if f is None or not getattr(f, "valid", False):
@@ -1080,7 +1092,44 @@ class Navigator:
         x0, x1 = cfg.stop_zone_x
         hw = cfg.front_corridor_half_w
         pts = list(f.points) + self._near.body_points(pose)
-        return True, any(x0 <= bx <= x1 and abs(by) <= hw for bx, by in pts)
+        zone = [(bx, by) for bx, by in pts if x0 <= bx <= x1 and abs(by) <= hw]
+        if ignore_dock and zone:
+            zone = [b for b in zone if not self._on_dock_structure(*to_map(pose, *b))]
+        return True, bool(zone)
+
+    def _on_dock_structure(self, x: float, y: float) -> bool:
+        g = self.cfg.front_dock_ignore_m
+        for st in self.map.structures:
+            if st.kind == "dock":
+                x0, y0, x1, y1 = st.rect
+                if x0 - g <= x <= x1 + g and y0 - g <= y <= y1 + g:
+                    return True
+        return False
+
+    def _front_gate(self, frame: SensorFrame, cmd):
+        """navigating 以外的階段（ADR-0029 §8.6，整合線 2026-12-21）：往前走就要看得清楚、停止區沒東西。
+        不繞路：被擋就停著等（階段原本的逾時照舊），連續 `front_phase_block_fail_s` 就失敗。往後退與原地轉不看鏡頭。"""
+        cfg, m = self.cfg, self.mission
+        stop = (0.0, 0.0, 0.0)
+        can_see, in_zone = self._front_ingest(frame, ignore_dock=m.phase == "dock_approach")
+        if cmd[0] < 0.0 and m.phase not in self._unprotected_noted:
+            # 倒退（倒退進座、退出時背對外面）：鏡頭朝前，看不到後面——照第一階段要有人看著。記一筆讓頁面與紀錄看得到
+            self._unprotected_noted.add(m.phase)
+            self._emit("mission_progress", None, {"kind": m.kind, "phase": m.phase, "detail": "front_camera_not_covering",
+                                                  "progress": round(m.progress, 3)})
+        if cmd[0] <= 0.0:
+            self._gate_block_s = 0.0
+            return cmd
+        if not can_see:
+            self._front_blind(frame)
+            return stop
+        if in_zone:
+            self._gate_block_s += max(frame.dt, 0.0)
+            if self._gate_block_s > cfg.front_phase_block_fail_s:
+                self._fail("blocked", {"cause": "front_obstacle", "detail": m.phase, "duration_s": round(self._gate_block_s, 1)})
+            return stop
+        self._gate_block_s = 0.0
+        return cmd
 
     def _front_drive(self, frame: SensorFrame, pose: Pose2D, target, can_see: bool, in_zone: bool):
         cfg = self.cfg
@@ -1102,7 +1151,7 @@ class Navigator:
         return cmd
 
     def _front_blind(self, frame: SensorFrame) -> None:
-        """想前進卻看不清楚：累積計時，到了就任務失敗（`lost`＋`vision_unavailable`，不升 schema，整合線定 F）。"""
+        """想前進卻看不清楚：連續計時（收到一包看得清楚的就歸零），到了就任務失敗（`lost`＋`vision_unavailable`，不升 schema，整合線定 F）。"""
         cfg, f = self.cfg, frame.front
         reason = STALE if f is None else getattr(f, "reason", STALE)
         head = None if f is None else getattr(f, "head", None)
