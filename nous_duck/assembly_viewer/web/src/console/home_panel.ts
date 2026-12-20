@@ -8,6 +8,9 @@
 // - 最新一次 check 通過、而且導航沒在開車，才能按「儲存」（set）。duck_nav 寫完讀回比對一致才回 written；
 //   頁面再重新讀一次地圖，確認讀到的鴨子的家和存的一樣。失敗照實寫。
 // - 導航任務在開車時伺服器也會擋（控制台問 duckd，set 時 duck_nav 自己再問一次），頁面先把按鈕關掉並說明。
+// 2026-12-20 起同一張地圖多一個模式「點地圖出發」（go_panel.ts，ADR-0030）：伺服器有打開才出現切換。
+import { GoPanel, type GoCall } from "./go_panel";
+import { MapLabels, PRIO } from "./map_labels";
 import type { ConsoleState, HomeCheck, HomeMsg, HomeReply, HomeShow, Rect } from "./types";
 
 export type HomeCall = <T>(body: Record<string, unknown>) => Promise<HomeReply<T>>;
@@ -78,6 +81,18 @@ export class HomePanel {
   private saved: { ok: boolean; text: string } | null = null;
   private dragging = false;
   private gridImage: { src: HomeShow; canvas: HTMLCanvasElement } | null = null;
+  /** 地圖上在做什麼：改鴨子的家，或點地圖出發 */
+  private mode: "home" | "go" = "home";
+  private goEnabled = false;
+  private readonly go: GoPanel | null;
+  private readonly homeOnly: HTMLElement[] = [];
+  private readonly labels = new MapLabels();
+  /** 放大地圖：整個分頁內容蓋在頁面上（頂列與緊急停止照樣看得到） */
+  private expanded = false;
+  private readonly expandBtn = el("button", "btn mini", "放大地圖");
+  private readonly modeRow = el("div", "row-actions home-mode");
+  private readonly modeHome = el("button", "btn mini", "改鴨子的家");
+  private readonly modeGo = el("button", "btn mini", "點地圖出發");
   // 元素
   private readonly gate = el("div");
   private readonly body = el("div", "home-body");
@@ -97,7 +112,19 @@ export class HomePanel {
   constructor(
     private readonly root: HTMLElement,
     private readonly call: HomeCall,
+    goCall?: GoCall,
   ) {
+    this.go = goCall
+      ? new GoPanel(goCall, { redraw: () => this.draw(), hasMap: () => !!this.loaded })
+      : null;
+    for (const b of [this.modeHome, this.modeGo]) b.type = "button";
+    this.modeHome.addEventListener("click", () => this.setMode("home"));
+    this.modeGo.addEventListener("click", () => this.setMode("go"));
+    this.modeRow.append(el("span", "small", "地圖上要做的事："), this.modeHome, this.modeGo);
+    this.expandBtn.type = "button";
+    // Esc 在控制台只有「緊急停止」一個意思（main.ts），放大時也一樣；縮回只用這個按鈕（整合線 #292 審查）
+    this.expandBtn.title = "地圖放大到整個畫面寬（頂列與緊急停止照樣看得到）；再按一次縮回";
+    this.expandBtn.addEventListener("click", () => this.setExpanded(!this.expanded));
     const intro = el("p", "small muted");
     intro.textContent =
       "在地圖上靠牆的地方點一下或拖曳，放鴨子的家（充電座）。朝向是鴨子停好時面向的方向，預設自動背對最近的牆。貼齊牆面、推出起點與家附近的目的地、每個地點到不到得了，都由鴨子上的導航程式（duck_nav）判斷，這裡照它回的結果顯示。檢查通過才能儲存。";
@@ -146,10 +173,18 @@ export class HomePanel {
     this.canvas.setAttribute("aria-label", "地圖：點一下放鴨子的家，方向鍵微調位置");
     this.bindCanvas();
     this.savedNote.hidden = true;
-    this.body.append(this.notes, intro, this.canvas, this.legend, yawRow, actions, this.result, saveRow, this.saveWhy, this.savedNote);
+    this.homeOnly.push(intro, yawRow, actions, this.result, saveRow, this.saveWhy, this.savedNote);
+    if (this.go) document.body.append(this.go.runBox); // 停止列放在分頁外：任務進行中拆腿版每個分頁都看得到
+    const mapBar = el("div", "row-actions home-mapbar");
+    mapBar.append(this.expandBtn);
+    this.body.append(this.modeRow, this.notes, intro, mapBar, this.canvas, this.legend, yawRow, actions, this.result, saveRow, this.saveWhy, this.savedNote);
+    if (this.go) this.body.append(this.go.box);
     this.body.hidden = true;
     this.root.append(this.gate, this.body);
-    window.addEventListener("resize", () => this.draw());
+    window.addEventListener("resize", () => {
+      if (this.expanded) this.placeExpanded();
+      this.draw();
+    });
   }
 
   /** 每次輪詢：只更新開關、導航有沒有在開車；不會向伺服器要地圖。 */
@@ -161,6 +196,11 @@ export class HomePanel {
     this.offReason = hb?.reason ?? "";
     this.mission = s.tracks?.owner?.source === "mission";
     this.noToken = !s.auth;
+    this.goEnabled = !!this.go && !!s.navgo?.enabled;
+    if (!this.goEnabled && this.mode === "go") this.setMode("home");
+    else if (s.navgo?.running && this.mode === "home") this.setMode("go"); // 任務在跑（例如重新整理頁面）：直接顯示任務與停止鈕
+    this.go?.render(s);
+    if (this.expanded) this.placeExpanded(); // 緊急停止橫幅出現或消失時跟著讓位
     if (this.visible && this.enabled && !this.loaded && !this.loading && !this.loadError) void this.load();
     this.renderAll();
   }
@@ -169,8 +209,41 @@ export class HomePanel {
   setVisible(on: boolean): void {
     const was = this.visible;
     this.visible = on;
+    this.go?.setActive(on && this.mode === "go");
+    if (!on && this.expanded) this.setExpanded(false);
     if (on && !was && this.enabled) void this.load();
     if (on) requestAnimationFrame(() => this.draw());
+  }
+
+  /** 放大地圖：分頁內容改成蓋在頁面上、從頂列下面開始（緊急停止與頂列照樣看得到），畫布跟著變寬變高 */
+  private setExpanded(on: boolean): void {
+    this.expanded = on;
+    this.body.classList.toggle("expanded", on);
+    this.expandBtn.textContent = on ? "縮回地圖" : "放大地圖";
+    this.expandBtn.setAttribute("aria-pressed", String(on));
+    if (on) this.placeExpanded();
+    else this.body.style.top = "";
+    requestAnimationFrame(() => this.draw());
+  }
+
+  /** 放大時從頂列下面開始；緊急停止、警示橫幅（在頂列正下方）出現時也讓開，不蓋住「解除緊急停止」 */
+  private placeExpanded(): void {
+    let top = (document.querySelector(".console-top") as HTMLElement | null)?.getBoundingClientRect().bottom ?? 0;
+    document.querySelectorAll<HTMLElement>(".estop-bar, .alarm-bar").forEach((e) => {
+      if (e.hidden) return;
+      const r = e.getBoundingClientRect();
+      if (r.height > 0 && r.top <= top + 1) top = Math.max(top, r.bottom);
+    });
+    const px = `${Math.round(top)}px`;
+    if (this.body.style.top !== px) this.body.style.top = px;
+  }
+
+  private setMode(m: "home" | "go"): void {
+    if (m === "go" && !this.goEnabled) return;
+    this.mode = m;
+    this.go?.setActive(this.visible && m === "go");
+    this.renderAll();
+    this.draw();
   }
 
   // ------------------------------------------------------------ 伺服器
@@ -330,11 +403,20 @@ export class HomePanel {
       return;
     }
     this.body.hidden = false;
+    const go = this.mode === "go" && !!this.go;
+    this.modeRow.hidden = !this.goEnabled;
+    this.modeHome.setAttribute("aria-pressed", String(!go));
+    this.modeGo.setAttribute("aria-pressed", String(go));
+    this.modeHome.disabled = !!this.go?.running(); // 任務進行中留在出發模式，停止鈕才一直看得到
+    for (const e of this.homeOnly) e.hidden = go;
+    if (this.go) this.go.box.hidden = !go;
+    this.canvas.setAttribute("aria-label", go ? "地圖：點一下選目的地，按住拖出到達後的方向，方向鍵微調" : "地圖：點一下放鴨子的家，方向鍵微調位置");
     this.notes.replaceChildren();
     const L = this.loaded;
     if (this.fixture || L?.geometry.synthetic) this.notes.append(el("p", "note note-warn", "合成地圖（fixture）：不是任何真實住家的格局，只給預覽與測試用。"));
     if (L?.mock) this.notes.append(el("p", "note note-warn", "假的 duck_nav（mock）：沒有真的規則（不貼牆、不查禁區、不規劃），結果不代表鴨子會怎麼判斷。"));
-    if (this.mission) this.notes.append(el("p", "note note-warn", "導航任務正在開車：可以看、可以檢查，不能儲存。先在「操控」按「停止導航」，或等任務結束。"));
+    if (this.mission && !go) this.notes.append(el("p", "note note-warn", "導航任務正在開車：可以看、可以檢查，不能儲存。先在「操控」按「停止導航」，或等任務結束。"));
+    if (L?.mock && go) this.notes.append(el("p", "note note-warn", "假的導航程式（mock）：結果不代表鴨子會怎麼判斷。"));
     for (const w of L?.warnings ?? []) this.notes.append(el("p", "note note-warn", w.message));
     if (this.noToken) this.notes.append(el("p", "small muted", "這個控制台沒有 token：同一個網路裡的人也看得到、改得到這張地圖。"));
     if (this.loading) this.notes.append(el("p", "small", "讀取地圖中…"));
@@ -359,6 +441,10 @@ export class HomePanel {
     if (this.saved) {
       this.savedNote.className = this.saved.ok ? "note" : "note note-warn";
       this.savedNote.textContent = this.saved.text;
+    }
+    if (go && this.go) {
+      this.legend.textContent = this.go.legend();
+      return;
     }
     this.legend.textContent =
       "灰色虛線＝目前存著的家 · 藍＝新的家（充電座佔地與面向）· 小圈＝你點的位置 · 方塊＝起點 · 菱形＝家附近的目的地 · 紅＝禁區／樓梯 · 灰塊＝沒掃到 · 綠線＝門 · 紅字地點＝到不了";
@@ -445,7 +531,8 @@ export class HomePanel {
     const bw = b[2] - b[0];
     const bh = b[3] - b[1];
     const pad = 10;
-    const h = Math.min(Math.round((w - 2 * pad) * (bh / bw)) + 2 * pad, 560);
+    const cap = this.expanded ? Math.max(560, window.innerHeight - 180) : 560;
+    const h = Math.min(Math.round((w - 2 * pad) * (bh / bw)) + 2 * pad, cap);
     const s = Math.min((w - 2 * pad) / bw, (h - 2 * pad) / bh);
     return { s, ox: (w - s * bw) / 2, oy: (h - s * bh) / 2, b, w, h };
   }
@@ -470,16 +557,27 @@ export class HomePanel {
       if (!this.loaded || this.saving) return;
       const p = this.toMap(ev);
       if (!p) return;
+      if (this.mode === "go" && this.go) {
+        c.setPointerCapture(ev.pointerId);
+        this.go.pointerDown(p[0], p[1], this.view()?.s ?? 1);
+        return;
+      }
       this.dragging = true;
       c.setPointerCapture(ev.pointerId);
       this.setCand({ x: p[0], y: p[1], yaw: yaw() });
     });
     c.addEventListener("pointermove", (ev) => {
+      if (this.mode === "go" && this.go) {
+        const p = this.toMap(ev);
+        if (p) this.go.pointerMove(p[0], p[1]);
+        return;
+      }
       if (!this.dragging) return;
       const p = this.toMap(ev);
       if (p) this.setCand({ x: p[0], y: p[1], yaw: yaw() });
     });
     const end = () => {
+      if (this.mode === "go") this.go?.pointerUp();
       if (!this.dragging) return;
       this.dragging = false;
       this.renderAll();
@@ -492,6 +590,10 @@ export class HomePanel {
       const m = d[ev.key];
       if (!m) return;
       ev.preventDefault();
+      if (this.mode === "go") {
+        this.go?.nudge(m[0], m[1]);
+        return;
+      }
       const h = this.loaded.home?.dock_wall;
       const base = this.cand ?? (h ? { x: h[0], y: h[1] } : null);
       if (base) this.setCand({ x: base.x + m[0] * NUDGE_M, y: base.y + m[1] * NUDGE_M, yaw: yaw() });
@@ -528,10 +630,9 @@ export class HomePanel {
   }
 
   private draw(): void {
-    const L = this.loaded;
     const v = this.view();
     const c = this.canvas;
-    if (!L || !v || !this.visible) return;
+    if (!this.loaded || !v || !this.visible) return;
     const dpr = window.devicePixelRatio || 1;
     c.style.height = `${v.h}px`;
     c.width = Math.round(v.w * dpr);
@@ -539,11 +640,21 @@ export class HomePanel {
     const ctx = c.getContext("2d");
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.labels.reset();
+    ctx.clearRect(0, 0, v.w, v.h);
+    try {
+      this.drawMap(ctx, v);
+    } finally {
+      this.labels.flush(ctx, v.w, v.h); // 標籤最後照重要程度放，疊在一起時換位置或不畫次要的
+    }
+  }
+
+  private drawMap(ctx: CanvasRenderingContext2D, v: View): void {
+    const L = this.loaded!;
     const ink = this.color("--ink", "#1d2128");
     const muted = this.color("--muted", "#5c6370");
     const accent = this.color("--accent", "#1f6fb2");
     const okc = this.color("--ok", "#18a058");
-    ctx.clearRect(0, 0, v.w, v.h);
     ctx.fillStyle = this.color("--soft", "#eef0f3");
     const [bx0, by0] = this.toPx(v, v.b[0], v.b[3]);
     ctx.fillRect(bx0, by0, (v.b[2] - v.b[0]) * v.s, (v.b[3] - v.b[1]) * v.s);
@@ -555,19 +666,17 @@ export class HomePanel {
       const [gx, gy] = this.toPx(v, g.origin[0], g.origin[1] + g.height * g.resolution_m);
       ctx.drawImage(gc, gx, gy, g.width * g.resolution_m * v.s, g.height * g.resolution_m * v.s);
     }
-    ctx.font = "11px system-ui, sans-serif";
+    ctx.font = `${this.expanded ? 13 : 11}px system-ui, sans-serif`;
     for (const room of G.rooms) {
       this.rect(ctx, v, room.rect, null, muted, [3, 3]);
       const [tx, ty] = this.toPx(v, room.rect[0], room.rect[3]);
-      ctx.fillStyle = muted;
-      ctx.fillText(room.id, tx + 4, ty + 13);
+      this.labels.add(room.id, tx + 4, ty + 15, muted, PRIO.low, { fixed: true });
     }
     for (const z of G.zones) {
       const unknown = z.id.startsWith("unknown_");
       this.rect(ctx, v, z.rect, unknown ? "rgba(128,128,128,0.45)" : "rgba(211,58,58,0.22)", unknown ? muted : DANGER);
       const [tx, ty] = this.toPx(v, z.rect[0], z.rect[1]);
-      ctx.fillStyle = unknown ? muted : DANGER;
-      ctx.fillText(unknown ? "沒掃到" : z.kind === "stairs" ? "樓梯" : z.kind === "no_go" ? "禁區" : z.kind, tx + 2, ty - 3);
+      this.labels.add(unknown ? "沒掃到" : z.kind === "stairs" ? "樓梯" : z.kind === "no_go" ? "禁區" : z.kind, tx + 2, ty - 3, unknown ? muted : DANGER, unknown ? PRIO.low : PRIO.normal, { fixed: true });
     }
     ctx.strokeStyle = okc;
     ctx.lineWidth = 4;
@@ -576,7 +685,8 @@ export class HomePanel {
       if (d.axis === "x") this.line(ctx, v, d.center[0] - h, d.center[1], d.center[0] + h, d.center[1]);
       else this.line(ctx, v, d.center[0], d.center[1] - h, d.center[0], d.center[1] + h);
     }
-    const r = this.cand ? this.latest() : this.current;
+    const go = this.mode === "go" && !!this.go;
+    const r = this.cand && !go ? this.latest() : this.current;
     for (const p of G.places) {
       if (p.id === "dock") continue;
       const [px, py] = this.toPx(v, p.pose[0], p.pose[1]);
@@ -584,16 +694,21 @@ export class HomePanel {
       ctx.beginPath();
       ctx.arc(px, py, 3, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillText(p.id, px + 5, py - 4);
+      this.labels.block(px, py, 3);
+      this.labels.add(p.id, px, py, r?.reachable[p.id] === false ? DANGER : ink, PRIO.normal, { gap: 4 });
     }
     // 目前存著的家（灰、虛線）
     const h = L.home;
     if (h) {
       this.dock(ctx, v, h.dock_wall, h.dock_outline, muted, true, "現在的家");
-      if (!this.cand) {
+      if (!this.cand && !go) {
         this.marker(ctx, v, h.start, muted, "square", samePose(h.home_spot, h.start) ? "起點＝家附近的目的地" : "起點");
         if (!samePose(h.home_spot, h.start)) this.marker(ctx, v, h.home_spot, muted, "diamond", "家附近的目的地");
       }
+    }
+    if (go) {
+      this.go!.draw(ctx, (x, y) => this.toPx(v, x, y), v.s, { ink, muted, accent, ok: okc, danger: DANGER }, this.labels);
+      return;
     }
     if (!this.cand) return;
     // 新的：你點的（小圈）、充電座佔地與面向、起點、家附近的目的地
@@ -677,7 +792,7 @@ export class HomePanel {
     ctx.lineTo(ex - Math.cos(yaw + 0.5) * 7, ey + Math.sin(yaw + 0.5) * 7);
     ctx.closePath();
     ctx.fill();
-    ctx.fillText(label, x + 8, y + 16);
+    this.labels.add(label, x, y, color, PRIO.high, { gap: 8 });
   }
 
   private marker(ctx: CanvasRenderingContext2D, v: View, p: number[], color: string, shape: "square" | "diamond", label: string): void {
@@ -693,7 +808,8 @@ export class HomePanel {
       ctx.closePath();
     }
     ctx.fill();
-    ctx.fillText(label, x + 8, y + 4);
+    this.labels.block(x, y, 6);
+    this.labels.add(label, x, y, color, PRIO.high);
   }
 }
 

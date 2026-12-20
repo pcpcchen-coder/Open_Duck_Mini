@@ -123,7 +123,7 @@ cd nous_duck/robot/servo_console && python3 -m servo_console --mock --bind 127.0
 
 ## API
 
-`GET /api/state`、`GET /api/history`（電力歷史）；`POST /api/<動作>`（JSON）：`connect`、`release`、`estop`、`reset_estop`、`torque {joints, on}`、`targets {targets_deg}`、`hold`、`speed {deg_s}`、`kp {joints, kp}`、`offset {joint, delta_deg}`、`offsets_save`、`offsets_reload`、`pose_apply {key}`、`pose_save {name}`、`pose_delete {name}`、`sound {name}`。拆腿版另有 `drive {vx, yaw}`、`drive_stop`、`drive_torque {on}`、`drive_speed {mps}`、`drive_turn {deg, turn_id}`、`drive_stop_mission`、`look {targets_deg}`、`express {name}`（見下面「拆腿版的頁面」）、`homebase {op: show|check|set, at: [x, y] 或 [x, y, yaw]}`（見「拆腿版「家」分頁」，預設關閉）。`joints` 是關節名稱清單或 `"all"`。指令不能執行時回 409 與中文原因。
+`GET /api/state`、`GET /api/history`（電力歷史）；`POST /api/<動作>`（JSON）：`connect`、`release`、`estop`、`reset_estop`、`torque {joints, on}`、`targets {targets_deg}`、`hold`、`speed {deg_s}`、`kp {joints, kp}`、`offset {joint, delta_deg}`、`offsets_save`、`offsets_reload`、`pose_apply {key}`、`pose_save {name}`、`pose_delete {name}`、`sound {name}`。拆腿版另有 `drive {vx, yaw}`、`drive_stop`、`drive_torque {on}`、`drive_speed {mps}`、`drive_turn {deg, turn_id}`、`drive_stop_mission`、`look {targets_deg}`、`express {name}`（見下面「拆腿版的頁面」）、`homebase {op: show|check|set, at: [x, y] 或 [x, y, yaw]}`（見「拆腿版「家」分頁」，預設關閉）、`navgo {op: check|pose|pose_home|pose_set|start|stop|status, at, confirm}`（見「點地圖出發」，預設關閉）。`joints` 是關節名稱清單或 `"all"`。指令不能執行時回 409 與中文原因。
 
 ## 還沒做
 
@@ -301,6 +301,54 @@ cd nous_duck/robot/servo_console && python3 -m servo_console --mock --fake-duckd
     - 拖曳、檢查、儲存、讀回都看過；導航開車時不能存。
     - 覆蓋檔清空後頁面顯示 duck_nav 的警告；重存時 duck_nav 先備份壞檔再寫。
   - 沒有在 Pi 上跑過，Pi 4 上的耗時還沒量。
+
+## 拆腿版「家」分頁：點地圖出發（2026-12-20，ADR-0030）
+
+使用者（整合線轉述，原話）：「能做到讓我在家地圖上點位置，然後按啟動，鴨子就走到那個位置嗎？」，之後說「開始做」；ADR-0030 §9 的六個題目「都照建議」。
+
+- **規則都在 `duck_nav.tapgo`（C 線，[ADR-0030](../../docs/adr/ADR-0030-tap-to-go-console.md)）**：出發前的檢查與預估、位姿檔、任務鎖、開車、時間上限。控制台不 import duck_nav，用子行程呼叫：
+  - `check`：點了目的地就檢查（常駐的 `serve`，壞掉改用一次性的 `check`）。
+  - `pose show`／`pose set-home`／`pose set --at=X,Y,YAW`：鴨子現在在哪。
+  - `run --at=X,Y[,YAW]`：出發。stdout 一行一筆 `accepted`／`progress`／`event`／`result`。
+  - 全部帶 `--state-dir`（位姿檔與任務鎖）和 `--socket`（控制台用的 duckd socket）。
+- **端點 `POST /api/navgo {op}`**（只有拆腿版；雙足是 404）：
+  - `check`、`pose`、`pose_home`、`pose_set`（要有方向）、`start`、`stop`、`status`。
+  - 座標只走這個端點；`/api/state` 只有 `navgo: {enabled, running, phase}`。log 和控制台紀錄不寫座標。
+  - 任務進行中不能改位置、不能改鴨子的家；同一時間只有一個任務。
+- **`start` 的順序**（ADR-0030 §4.3、§7）：
+  1. 三條使用條件（有人看著、路上淨空、門開著）都要是 `true`，頁面每次都要重新勾。
+  2. 抬頭：duckd 本機的 `rise {auto: true, hold_s: 60}`（A 線 #289）。沒抬到位就不出發，原因照 `reason` 寫成中文，例如 `auto_engage_off` 是「頭不能自己出力：請到設定頁打開「對話時讓頭出力」」。
+  3. 等 6 s，續約一次 `rise`，讀回覆的電壓與 throttled：
+     - `filtered_v` 要是 2 s 內的讀數，而且 ≥ 7.8 V（頭抬著、出力中量的）。
+     - throttled 讀不到，或 `t & 0xF` 不是 0（目前欠壓、降頻）就不出發；`0x10000` 以上的歷史位不擋，頁面明顯提醒。
+  4. 開 `tapgo run`，任務期間每 20 s 續約抬頭。續約回 `superseded`（你在操控頁動了頭）就不再續、任務照跑，頁面寫原因。
+- **停止的順序**：先用操作者身分送 `drive-stop`（人的停止一定有效）→ 關 `run` 的 stdin → 等 2 s 還沒結束就 SIGTERM → 再等 3 s 就 SIGKILL。子行程沒回 `result` 就結束：寫結束碼，再補送一次 `drive-stop`。網頁關掉任務照跑（使用者決定）。
+- **頁面**：「家」分頁多一個切換「改鴨子的家」／「點地圖出發」，伺服器有打開才出現。
+  - 點一下＝目的地；按住拖出箭頭＝到了以後面向這邊，不拖就不另外轉。
+  - 畫路線（不能去時紅色虛線）、大約走到哪裡就估不準（✕）、建議點、鴨子的位置與 2σ 圈、車頭方向。
+  - 文字裡的「位置誤差」一律是 σ（和 duck_nav 的 `sigma_xy`、`predicted_sigma_m`、上限 0.30 m 同一種量），只有地圖上的圈半徑是 2σ；出發前的預估和到達後的值可以直接比。
+  - 位置不知道時明顯寫出來（照 duck_nav 的那一句，不另加前綴）；「鴨子在家」與「告訴它現在在哪」（在地圖上點並拖出車頭方向；誤差當作 0.10 m／5°）。任務進行中，位置那一行改顯示導航回報的行進中估計。
+  - 「放大地圖」：分頁內容蓋在頁面上、從頂列下面開始，地圖變成整個畫面寬（手機直向就是滿寬），緊急停止與停止列照樣看得到；按「縮回地圖」回來。Esc 在控制台只有「緊急停止」一個意思，放大時也一樣，不拿來縮回地圖。放大時緊急停止或警示橫幅出現，放大的畫面會往下讓開，「解除緊急停止」照樣按得到。
+  - 地圖上的字最後才放：目的地、鴨子一定畫，疊在一起時換到另一邊，次要的（地點、房間名稱）放不下就不畫。
+  - 任務進行中，畫面底部固定一條大的紅色「停止」列，寫階段、已走、還剩、位置誤差、時間上限。拆腿版每個分頁都看得到這條停止列；在別的分頁只寫階段（來自 `/api/state`），細節要回「家」分頁看。只有任務進行中而且「家」分頁開著時，每 0.5 s 問一次狀態。
+  - 任務執行緒有兜底：任何沒預料到的例外都會停車（子行程已開時先送操作者的 `drive-stop`）、結束子行程、把任務標成結束，原因寫「控制台內部錯誤（例外類別名）」，不會卡在「進行中」。
+  - 結束後寫結果：到了、方向對準多少、被停止、到不了的原因、終點位置沒寫成的警告。到了可以直接點下一個點。
+- **行駛中低電壓停車（A 線 #288）**：duckd 回 `last_stop.cause == "low_voltage"` 與 `low_voltage.hold_remaining_s` 時，「操控」頁寫「驅動電壓太低，鴨子自己停車了：約 N 秒後才能再出發」，不寫成被別人接手；保留期內按出力或開車也是這句。
+- **預設關閉**：跟「鴨子的家」同一個開關（`--nav-map`＋`--nav-python`）。`--nav-state-dir` 預設是 duck_nav 的 `~/duck/nav/state`；`--mock` 時用暫存資料夾。
+- **假 duckd 的觸發（mock，看失敗畫面用）**：對假 duckd 的 socket 送
+  - `{"cmd": "fake-head", "auto_engage": false}`：頭不能自己出力。假 duckd 預設是 `true`，真的 duckd 預設關。**要在頭沒出力時才看得到這個失敗**：頭已經出力（例如上一趟剛抬過）就不需要自動接手，啟動照樣成功，和真的 duckd 一致。先等頭停放，或對假 duckd 送 `{"cmd": "release"}`。
+  - `{"cmd": "fake-head", "rise_stuck": true}`：頭抬不到。
+  - `{"cmd": "fake-power", "pack_v": 7.6}`：電池電壓不足。
+  - `{"cmd": "fake-power", "throttled": 4}`：目前降頻；`327680`（0x50000）是歷史位；`null` 是讀不到。
+  - `{"cmd": "fake-power", "drive_v": 7.0}`：行駛中驅動電壓連續兩筆 < 7.3 V 就停車，之後 10 s 內不能出發。
+- 驗證層級：
+  - 單元測試 `tests/test_navgo.py`：
+    - 假的 `duck_nav.tapgo`（mock）＋假 duckd：開關、雙足 404、state 沒有座標、三條使用條件、抬頭與電壓與 throttled 的每一種擋法、歷史位只提醒、續約被接手、停止順序、還沒出發就取消、子行程沒回結果、任務中擋改位置與改家。
+    - 假 duckd 的行駛中低電壓停車與保留期。
+    - 真的 `duck_nav.tapgo`（repo 的 `robot/navigation`）＋合成地圖＋假 duckd 的 unix socket：pose、check、set-home；`run` 端到端（控制台抬頭、電壓檢查 → 開到點、寫位姿；第二趟中途按停止）。duck_nav 要 numpy：沒有 numpy 時這兩項略過（CI 的控制台工作就是這樣，和 `test_homebase.py` 一樣）。
+    - 任務執行緒的兜底：出發前或讀導航輸出時丟出沒預料到的例外，任務都會結束（讀取中那種先送操作者的 `drive-stop`、再結束子行程），之後能再出發。
+  - 本機無頭瀏覽器（C 線 #287 的 `tapgo run`＋合成地圖＋假 duckd，mock）：點目的地與拖方向、出發到達並對準方向、到不了、停止、任務中重新整理頁面、在地圖上指定位置；四種出發前失敗、歷史降頻提醒、行駛中低電壓停車都看過。
+  - 沒有在 Pi 上跑過；真的 duckd 的 `rise`（#289）與低電壓停車（#288）只對過格式，沒有實機。
 
 ## 鴨子設定頁的腿部上下限（2026-12-01）
 

@@ -681,8 +681,17 @@ export class OperatePanel {
     }
     // 擁有者換手的提示（頁面自己比對前後兩次狀態；duckd 的 last_preempted 時間是 duckd 的時鐘，不拿來和頁面比）
     const now = Date.now();
+    // 行駛中低電壓停車（A 線 #288）：不看來源都停，不是被別人接手；停車後一段時間任何來源都不能出發
+    const lv = t.last_stop?.cause === "low_voltage" ? t.low_voltage : null;
+    const lvLeft = lv?.hold_remaining_s ?? 0;
+    const lowText =
+      lv && lvLeft > 0
+        ? `驅動電壓太低，鴨子自己停車了（${lv.last_trip?.why?.replace(/^low_voltage[：:]\s*/, "") ?? `低於 ${lv.stop_v} V`}）：約 ${Math.ceil(lvLeft)} 秒後才能再出發。不是被別人接手；電壓還撐不住會再停一次。`
+        : "";
     if (known && this.prevOwner !== src) {
-      if (this.prevOwner === "mission" && src === "operator") this.ownerChange = { text: "人接手了：導航已讓出（preempted），導航任務會結束，不會搶回來。", until: now + 8000 };
+      if (this.prevOwner === "mission" && src === null && t.last_stop?.cause === "low_voltage")
+        this.ownerChange = { text: "導航任務因為驅動電壓太低停車而結束（不是被別人接手）。", until: now + 10000 };
+      else if (this.prevOwner === "mission" && src === "operator") this.ownerChange = { text: "人接手了：導航已讓出（preempted），導航任務會結束，不會搶回來。", until: now + 8000 };
       else if (this.prevOwner === "mission" && src === "stop") this.ownerChange = { text: "人按了停止：導航已結束，車照斜坡停下後放鬆。", until: now + 8000 };
       else if (this.prevOwner === "mission" && src === null) this.ownerChange = { text: "導航沒有在開車了（任務結束或被停止）。", until: now + 5000 };
       else if (src !== null) this.ownerChange = null;
@@ -694,7 +703,7 @@ export class OperatePanel {
         (m.last ? ` · 上一次：${MOCK_MISSION_RESULT[m.last.result] ?? m.last.result}` : "")
       : "";
     const change = this.ownerChange && this.ownerChange.until > now ? this.ownerChange.text : "";
-    this.missionNote.textContent = [change, mockText].filter(Boolean).join(" ");
+    this.missionNote.textContent = [lowText, change, mockText].filter(Boolean).join(" ");
     this.missionNote.hidden = !this.missionNote.textContent;
   }
 
