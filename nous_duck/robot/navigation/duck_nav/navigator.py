@@ -241,6 +241,19 @@ class Navigator:
         goal = Pose2D(p.x, p.y, p.yaw if p.yaw is not None else 0.0)
         return self._start("go_to", place, goal, p.yaw, request_id)
 
+    #: 任意點目的地的地點代號（ADR-0030 §4.2）：只出現在本機事件裡，不是 duck-link 的地點名稱
+    MAP_POINT = "map_point"
+
+    def go_to_point(self, x: float, y: float, yaw: float | None = None, request_id: str | None = None) -> dict:
+        """走到地圖上的任意一點（控制台點地圖出發，ADR-0030）。`yaw` 是到了以後要面向的方向，None＝不另外轉。
+        只給本機呼叫（`duck_nav.tapgo run`），duck-link 的 `go_to` 照舊只收地點名稱。檢查由呼叫的人先做。"""
+        if self.mission is not None:
+            return {"status": "rejected", "reason": "busy_mission", "mission_id": self.mission.mission_id}
+        if not all(math.isfinite(v) for v in (x, y) + (() if yaw is None else (yaw,))):
+            return {"status": "rejected", "reason": "bad_goal"}
+        goal = Pose2D(float(x), float(y), wrap(yaw) if yaw is not None else 0.0)
+        return self._start("go_to", self.MAP_POINT, goal, None if yaw is None else wrap(yaw), request_id)
+
     def return_home(self, request_id: str | None = None) -> dict:
         if self.mission is not None:
             return {"status": "rejected", "reason": "busy_mission", "mission_id": self.mission.mission_id}
