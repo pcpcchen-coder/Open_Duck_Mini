@@ -160,6 +160,53 @@ class NearPoint:
 
 
 @dataclass
+class SeenLayer:
+    """繞路用的「看過是地面」記憶（§8.2 的 `seen`；ADR-0029 §8.7；數值暫定）。
+
+    記在規劃柵格的格子（地圖座標），和近車圖層一樣用當下的估計位姿換算、記 90 s、離車 2 m 就丟。
+    同一包裡有障礙點落在的格子不算地面。`seen` 是 null（舊版感知）時什麼都不記。
+    """
+
+    ttl_s: float = 90.0
+    drop_m: float = 2.0
+    free: dict[tuple[int, int], tuple[float, float, float]] = field(default_factory=dict)  # cell → (t, x, y)
+
+    def observe(self, obs: FrontObs, pose: Pose2D, now: float, grid) -> set[tuple[int, int]]:
+        """記下這一包看到是地面的格子，回傳新加的格子。"""
+        if obs.seen is None:
+            return set()
+        new: set[tuple[int, int]] = set()
+        step = grid.resolution / 2
+        for x, yr, yl in obs.seen:
+            n = max(1, int(math.ceil((yl - yr) / step)))
+            for bx in (x + 0.0125, x + 0.0375):
+                for i in range(n + 1):
+                    mx, my = to_map(pose, bx, yr + (yl - yr) * i / n)
+                    k = grid.cell(mx, my)
+                    if not grid.inside(*k):
+                        continue
+                    if k not in self.free:
+                        new.add(k)
+                    self.free[k] = (now, mx, my)
+        for bx, by in obs.points:
+            k = grid.cell(*to_map(pose, bx, by))
+            self.free.pop(k, None)
+            new.discard(k)
+        return new
+
+    def prune(self, now: float, pose: Pose2D) -> None:
+        dead = [k for k, (t, x, y) in self.free.items() if now - t > self.ttl_s or math.hypot(x - pose.x, y - pose.y) > self.drop_m]
+        for k in dead:
+            del self.free[k]
+
+    def clear(self) -> None:
+        self.free.clear()
+
+    def __contains__(self, k) -> bool:
+        return k in self.free
+
+
+@dataclass
 class NearLayer:
     """近車圖層（§2.5、§8.7 第 2 點；數值暫定）。
 
