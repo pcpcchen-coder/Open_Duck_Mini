@@ -147,7 +147,8 @@ def test_release_sends_zero_keeps_torque_and_relax_sends_drive_stop(joints_file,
     app.command("drive_torque", {"on": True})
     t.tick(force=True)
     app.command("drive_stop", {})
-    assert duckd.calls[-1] == {"cmd": "drive-cmd", "vx": 0.0, "vy": 0.0, "yaw": 0.0, "duration": COMMAND_S}
+    assert duckd.calls[-1] == {"cmd": "drive-cmd", "vx": 0.0, "vy": 0.0, "yaw": 0.0, "duration": COMMAND_S,
+                               "source": "operator"}
     app.command("drive_torque", {"on": False})
     assert duckd.calls[-1]["cmd"] == "drive-stop"
 

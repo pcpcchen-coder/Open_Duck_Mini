@@ -41,6 +41,9 @@ from .tracks import DEFAULT_SPEED_MPS, NO_DRIVE_IN_SERVICE, SPEED_CHOICES_MPS, T
 
 #: 每筆 drive-cmd 管多久（秒）：等於 deadman，頁面不再送就停
 COMMAND_S = DriveConfig().deadman_s
+#: 開車指令的來源（ADR-0028 §2.3 第 3 點，duckd #258）：控制台是人在操作，明確帶 operator（優先序比導航的 mission 高）。
+#: 舊版 duckd 不認得這個欄位也沒關係（沒帶本來就當 operator）。
+SOURCE = "operator"
 DRIVE_STATUS_EVERY_S = 0.25
 STATUS_EVERY_S = 1.0
 FAST_TIMEOUT_S = 1.0
@@ -160,7 +163,7 @@ class DuckdTrackDrive:
             notes = []
             if abs(v - vx) > 1e-3 or abs(w - yaw) > 1e-2:
                 notes.append(f"超過速度上限，夾到 {v:.3f} m/s、{w:.2f} rad/s")
-            reply = self._ok("drive-cmd", vx=v, vy=0.0, yaw=w, duration=COMMAND_S)
+            reply = self._ok("drive-cmd", vx=v, vy=0.0, yaw=w, duration=COMMAND_S, source=SOURCE)
             if reply.get("clamped"):
                 notes.append("duckd 又夾了一次（履帶速度上限）")
             return {"notes": notes}
@@ -171,7 +174,7 @@ class DuckdTrackDrive:
             if ((self._drive_status or {}).get("state")) != "ready":
                 return
             try:
-                self._ok("drive-cmd", vx=0.0, vy=0.0, yaw=0.0, duration=COMMAND_S)
+                self._ok("drive-cmd", vx=0.0, vy=0.0, yaw=0.0, duration=COMMAND_S, source=SOURCE)
             except TrackError as exc:  # 停不了要讓使用者知道；duckd 自己 0.5 s 後也會停
                 self.log("error", f"履帶停止指令沒送到：{exc}")
                 raise
@@ -186,7 +189,7 @@ class DuckdTrackDrive:
                 raise TrackError("turn_id 要是 1～64 字的字串")
             if abs(deg) > TURN_MAX_DEG:
                 raise TrackError(f"角度最多 ±{TURN_MAX_DEG:g}°")
-            reply = self._call("drive-turn", FAST_TIMEOUT_S, deg=float(deg), turn_id=turn_id, duration=COMMAND_S)
+            reply = self._call("drive-turn", FAST_TIMEOUT_S, deg=float(deg), turn_id=turn_id, duration=COMMAND_S, source=SOURCE)
             if _unknown(reply):
                 raise TrackError(f"{OLD}（要 A2a）：還不會「轉到角度」（要有 IMU 航向回饋）")
             if not reply.get("ok"):
@@ -252,7 +255,7 @@ class DuckdTrackDrive:
                     raise TrackError(NO_DRIVE_IN_SERVICE)
                 return self.local.set_torque(False) if self.local is not None else "調校模式：履帶沒有出力"
             if not on:
-                self._ok("drive-stop")
+                self._ok("drive-stop", source=SOURCE)
                 self.log("info", "履帶照減速斜坡停下後放鬆（duckd）")
                 self._next_drive = 0.0
                 return "先照減速斜坡停下，停了再放鬆"
@@ -270,13 +273,25 @@ class DuckdTrackDrive:
                 rel = self._ok("release", SLOW_TIMEOUT_S)
                 msg = "duckd 接手匯流排（頭維持目前位置並停放）；"
                 self.log("info", f"履帶：duckd 先接手匯流排，頭停放（parked={rel.get('parked')}）")
-            reply = self._call("drive-start", FAST_TIMEOUT_S * 3)
+            reply = self._call("drive-start", FAST_TIMEOUT_S * 3, source=SOURCE)
             if not reply.get("ok"):
                 code = reply.get("reason") or reply.get("code")
                 raise TrackError(f"duckd drive-start：{reply.get('error') or reply}" + (f"（{code}）" if code else ""))
             self._next_drive = 0.0
             self.log("info", "履帶出力（duckd，目標速度 0）")
             return msg + "履帶出力"
+
+    def stop_mission(self) -> str:
+        """「停止導航」：送 operator 的 drive-stop（人的停止一律有效）。duckd 照減速斜坡停車、停穩後放鬆；
+        導航之後再送的指令會被擋（ADR-0028 §2.3：導航收到 preempted 就結束任務）。"""
+        with self.lock:
+            self._not_in_service()
+            owner = (self._drive_status or {}).get("owner") or {}
+            self._ok("drive-stop", source=SOURCE)
+            self._next_drive = 0.0
+            who = "導航（mission）" if owner.get("source") == "mission" else (owner.get("source") or "沒有人")
+            self.log("info", f"按了「停止導航」：送 operator 的 drive-stop（當時開車的是 {who}），車照減速斜坡停下後放鬆")
+            return "已送停止：車照減速斜坡停下後放鬆"
 
     def estop(self, reason: str) -> None:
         with self.lock:
@@ -435,8 +450,11 @@ class DuckdTrackDrive:
                 snap.update(wheels=loc["wheels"], warnings=loc["warnings"], service_reason=loc.get("reason"))
             snap["service"] = self.service
             snap["features"] = self._features(ds, st)
-            for k in ("heading", "applied", "turn", "yaw_max_body", "rate_saturated", "vx_yielded", "vx_requested"):
+            for k in ("heading", "applied", "turn", "yaw_max_body", "rate_saturated", "vx_yielded", "vx_requested",
+                      "owner", "preempted_count", "last_preempted", "last_stop", "mock_mission"):
                 snap[k] = ds.get(k)
+            # 舊版 duckd（#258 之前）沒有 owner 欄位：頁面不顯示「誰在開車」，也不報錯
+            snap["owner_known"] = "owner" in ds
             head = st.get("head") if isinstance(st.get("head"), dict) else None
             snap["head"] = head
             snap["presence"] = (st.get("state") or {}).get("presence")
