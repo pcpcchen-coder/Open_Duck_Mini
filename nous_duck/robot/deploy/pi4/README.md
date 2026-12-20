@@ -212,6 +212,7 @@ bash nous_duck/robot/deploy/pi4/deploy_settings.sh --start   # 設定頁（含 /
 bash nous_duck/robot/deploy/pi4/deploy_duckd.sh              # duckd（含 lend_bus／reclaim_bus）；會停掉 duckd：頭在出力時先扶著
 ssh duck-pi4 'sudo systemctl start duckd'
 bash nous_duck/robot/deploy/pi4/deploy_console.sh            # 控制台（交接、舊網址導向）；會重啟 duck-console
+CONSOLE_NAV_MAP=home.duckmap.json bash nous_duck/robot/deploy/pi4/deploy_console.sh  # 拆腿版：同時打開「家」分頁（地圖要先 scp 到 ~/duck/nav/maps/；預設關）
 ```
 
 **拆腿版（履帶）的預設（2026-12-19）**：兩支腳本部署前先讀 Pi 上的 `~/duck/body_profile.json`（共用函式 [`deploy_args.sh`](deploy_args.sh)）。
