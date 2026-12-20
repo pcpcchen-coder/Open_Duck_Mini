@@ -34,6 +34,7 @@
 
     python -m duck_nav.runner --map ~/duck/nav/maps/home.duckmap.json --start start go room_03
     python -m duck_nav.runner --map ... --pose 0.6,0.6,0 go room_03
+    python -m duck_nav.runner --map ... --start start --speed 0.06 --turn-rate 0.29 --max-distance 4 go test_point
 """
 
 from __future__ import annotations
@@ -331,12 +332,31 @@ class NavRunner:
         r.cause = cause
 
 
-def stage1_navigator(duck_map: DuckMap, chassis: str = "tracks_legless", **nav_overrides) -> Navigator:
-    """第一階段（純里程）的導航器：設定檔＋`dead_reckoning`、`require_gyro`、`vel_frac` 0.05（ADR-0028 §2.4）。"""
+def stage1_navigator(duck_map: DuckMap, chassis: str = "tracks_legless", speed: float | None = None,
+                     turn_rate: float | None = None, **nav_overrides) -> Navigator:
+    """第一階段（純里程）的導航器：設定檔＋`dead_reckoning`、`require_gyro`、`vel_frac` 0.05（ADR-0028 §2.4）。
+
+    `speed`（m/s）、`turn_rate`（rad/s）：慢速跑（ADR-0028 §6，首跑用慢速）。**只能調慢**：比設定檔的前進指令
+    （`FWD_CMD`）或原地轉指令（`TURN_CMD`）大就拒絕。給了 `speed`：前進用它、後退不超過它；給了 `turn_rate`：
+    原地轉用它、小角度用一半、邊走邊修方向的轉向也不超過它（`steer_yaw_max`）。沒給就照設定檔。
+    注意：走得慢，同樣距離花的時間長，里程的不確定度底噪（`vel_floor`、陀螺儀的 `yaw_rate_floor_gyro`）
+    累積得多，到「未定位」門檻的距離會比全速短。"""
     prof = load_chassis(chassis)
+    gait = prof.gait()
+    if speed is not None:
+        if not 0.0 < speed <= gait.FWD_CMD:
+            raise ValueError(f"speed 要在 0～{gait.FWD_CMD} m/s（設定檔的前進指令）之間，收到 {speed}")
+        gait.FWD_CMD = float(speed)
+        gait.BACK_CMD = -min(abs(gait.BACK_CMD), float(speed))
+    if turn_rate is not None:
+        if not 0.0 < turn_rate <= gait.TURN_CMD:
+            raise ValueError(f"turn_rate 要在 0～{gait.TURN_CMD} rad/s（設定檔的原地轉指令）之間，收到 {turn_rate}")
+        gait.TURN_CMD = float(turn_rate)
+        gait.TURN_CMD_FINE = float(turn_rate) / 2
+        nav_overrides.setdefault("steer_yaw_max", float(turn_rate))
     cfg = prof.nav_config(dead_reckoning=True, require_gyro=True, **nav_overrides)
     cfg = replace(cfg, localizer=replace(cfg.localizer, vel_frac=0.05))
-    return Navigator(duck_map, config=cfg, gait=prof.gait(), mock=False)
+    return Navigator(duck_map, config=cfg, gait=gait, mock=False)
 
 
 def _parse_pose(s: str) -> Pose2D:
@@ -352,6 +372,8 @@ def main(argv=None) -> int:
     g.add_argument("--start", help="起點地點 id（地圖 places 裡，要有 yaw）")
     g.add_argument("--pose", help="人工指定起始姿態 x,y,yaw（m、m、rad）")
     ap.add_argument("--max-distance", type=float, default=8.0, help="純里程模式的距離上限（m）")
+    ap.add_argument("--speed", type=float, help="前進速度（m/s），只能比設定檔慢；沒給照設定檔（ADR-0028 §6 首跑用慢速）")
+    ap.add_argument("--turn-rate", type=float, help="原地轉的車身轉速（rad/s），只能比設定檔慢；邊走邊轉也不超過它")
     ap.add_argument("action", choices=["go"])
     ap.add_argument("place")
     a = ap.parse_args(argv)
@@ -364,7 +386,14 @@ def main(argv=None) -> int:
         pose = Pose2D(p.x, p.y, p.yaw)
     else:
         pose = _parse_pose(a.pose)
-    nav = stage1_navigator(m, dr_max_distance_m=a.max_distance)
+    try:
+        nav = stage1_navigator(m, speed=a.speed, turn_rate=a.turn_rate, dr_max_distance_m=a.max_distance)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    g = nav.gait
+    print(f"前進 {g.FWD_CMD:.3f} m/s、原地轉 {g.TURN_CMD:.3f} rad/s、邊走邊轉上限 {nav.cfg.steer_yaw_max:.3f} rad/s、"
+          f"距離上限 {a.max_distance:.1f} m", file=sys.stderr)
     runner = NavRunner(nav, unix_request(a.socket))
     r = runner.begin(a.place, pose)
     if r.get("status") != "accepted":
