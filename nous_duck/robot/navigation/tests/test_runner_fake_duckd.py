@@ -687,3 +687,23 @@ def test_mission_timeout_still_counts_from_first_frame(home):
     t_fail = r.clock.t
     assert 800.0 + 1.5 + 5.0 <= t_fail <= 800.0 + 1.5 + 5.0 + 0.2  # warm 1.5 s 之後開始，約 5 s 後失敗
     assert len(_runner_cmds(r, "drive-cmd")) > 0  # 有走一段（不是一開始就失敗）
+
+
+def test_second_mission_after_long_idle_without_frames(home):
+    """常駐的呼叫端：兩個任務之間很久沒送 frame（時鐘跳 1000 s），新任務的時間起點仍要用下一個 frame 的時間，
+    不能用很久以前最後一個 frame 的時間（否則閒置超過 mission_timeout_s 就一開始 timeout）。"""
+    r = Rig(home)
+    r.runner.begin("hallway", START)
+    r.run(120)
+    assert r.runner.result.ok
+    r.clock.t += 1000.0  # 閒置：沒有任何 frame
+    r.run_fake(1.5)
+    end = home.places["hallway"]
+    back = Pose2D(end.x, end.y, end.yaw if end.yaw is not None else 0.0)
+    r.runner = NavRunner(r.nav, r.request, clock=r.clock)  # 同一個導航器（常駐），新的一趟
+    r.sent.clear()
+    assert r.runner.begin("living_room", back)["status"] == "accepted"
+    r.run(120)
+    res = r.runner.result
+    assert res.done and res.ok, (res.reason, res.cause)
+    assert r.nav.last_mission.started_t > r.clock.t - 120

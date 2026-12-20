@@ -157,9 +157,9 @@ class Navigator:
         self.closed_doors: set[str] = set()
         self.on_dock: bool | None = None
         #: 目前時間（秒）＝最後一個 `SensorFrame.t`。時間基準由呼叫端決定（模擬從 0、Pi 上是 time.monotonic()，開機秒數）。
-        #: 還沒收到第一個 frame 之前不知道時間基準：這時開始的任務，時間起點在第一個 frame 補上（`_time_known`）。
+        #: 任務的時間起點（`started_t`、階段起點）一律在任務開始後的下一個 frame 補上（`_mission_t_pending`）：
+        #: 開始任務時的 self.t 可能是初值 0，或很久以前最後一個 frame 的時間（常駐的呼叫端閒置很久）。
         self.t = 0.0
-        self._time_known = False
         self._mission_t_pending = False
         self._n_mission = 0
         self._n_event = 0
@@ -282,9 +282,10 @@ class Navigator:
         self._stopzone_since = None
         self._dr_distance = 0.0
         self._set_phase("undocking" if self.on_dock else "planning")
-        # 還沒收到過 frame：self.t 是初值 0，不是呼叫端的時間。started_t 與階段起點在第一個 frame 改成 frame.t
-        # （2026-12-20 Pi 首跑：runner 在第一拍之前 go_to，started_t = 0，第一拍 t ≈ 開機秒數 > 600 s，立刻 timeout）。
-        self._mission_t_pending = not self._time_known
+        # self.t 不一定是「現在」：還沒收到過 frame 時是初值 0（2026-12-20 Pi 首跑：runner 在第一拍之前 go_to，
+        # started_t = 0，第一拍 t ≈ 開機秒數 > 600 s，立刻 timeout）；常駐的呼叫端閒置很久時是很久以前的 frame 時間。
+        # 所以 started_t 與階段起點一律在下一個 frame 改成 frame.t。
+        self._mission_t_pending = True
         return {"status": "accepted", "mission_id": m.mission_id}
 
     def _set_phase(self, phase: str) -> None:
@@ -337,7 +338,6 @@ class Navigator:
     # ================================================================ 主迴圈
     def step(self, frame: SensorFrame) -> NavOutput:
         self.t = frame.t
-        self._time_known = True
         if self._mission_t_pending:
             self._mission_t_pending = False
             if self.mission is not None:
