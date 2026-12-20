@@ -39,6 +39,9 @@ DOCK_NAV = {
 #: 但模擬裡收緊到 0.035／0.02 回座反而變差（多轉幾次反而累積誤差），所以維持 0.09。
 #: 比較見 docs/validation/tracks-chassis-profile-sim-2026-12-12.md §3。
 DOCK_TURN_YAW_TOL = 0.09
+#: go_to 終點轉向（ADR-0028 §2.10）：容差 0.05 rad（約 3°），停下 1 s 再量，最多細轉補 3 次。
+#: **暫定、待實機驗證**：2026-12-20 合成 L 形實機，舊容差 0.20 rad 讓左轉 90° 停在約 79°。實機的最小可轉角沒有資料（未實測）。
+FINAL_YAW_NAV = {"final_yaw_tol": 0.05, "final_yaw_fixes": 3, "final_yaw_settle_s": 1.0}
 #: 倒退進座的速度（m/s）：比上限慢，留時間修航向。
 BACK_CMD = -0.06
 #: 導航下的指令以這個速度為頂（m/s）。2026-12-19 使用者決定最高速「維持 0.11」（不降到 A 線建議的 0.09）；
@@ -100,6 +103,7 @@ def build_profile() -> dict:
             "stop_zone_half_w": round(p.half_width + STOP_ZONE_MARGIN_M, 2),
             **DOCK_NAV,
             "dock_turn_yaw_tol": DOCK_TURN_YAW_TOL,
+            **FINAL_YAW_NAV,
             "require_gyro": True,
         },
         "planner": {"robot_radius_m": round(p.corner_radius_from_origin + RADIUS_MARGIN_M, 2)},

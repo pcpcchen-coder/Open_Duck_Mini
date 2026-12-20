@@ -39,6 +39,17 @@ BASE_TO_CONTACT_M = 0.162
 class NavConfig:
     arrive_tol_m: float = 0.12
     final_yaw_tol: float = 0.20
+    #: 終點轉向（go_to 的目的地有 yaw 時；中途路點不用）停下再檢查（ADR-0028 §2.10）。0＝舊行為：轉到容差內就算到、不停下複查。
+    #: 大於 0：轉到「預估滑轉後落在容差中間」就放掉指令 → 停 `final_yaw_settle_s` → 用陀螺儀的偏航再量；
+    #: 還在容差外就用細轉速（`TURN_CMD_FINE`）補，最多補這麼多次。補完還不到：照樣 mission_done，
+    #: 但 `final_yaw.ok` 是 false、帶最後差幾度（位置到了；duck-link 沒有「角度不準」的失敗原因，不拿別的原因充數）。
+    #: 雙足維持 0；履帶設定檔打開（暫定，待實機驗證）。
+    final_yaw_fixes: int = 0
+    final_yaw_settle_s: float = 1.0
+    #: 放掉轉向指令後還會多轉多久（s × 陀螺儀量到的角速度）；同回充的 `dock_turn_coast_s`。
+    final_yaw_coast_s: float = 0.10
+    #: 每一次補轉的時間上限（s）：轉不動（低於最小可轉速）時不會一直耗著，直接進下一次複查。
+    final_yaw_fix_timeout_s: float = 6.0
     lookahead_m: float = 0.35
     turn_enter: float = 0.70
     turn_exit: float = 0.22
@@ -198,6 +209,10 @@ class Navigator:
         self._dr_distance = 0.0
         self._reset_drive_check(seen=False)
         self._start_pose: Pose2D | None = None
+        self._wz = 0.0
+        #: 終點轉向的結果（停下複查打開時才有）：mission_done 帶出去，誠實回報最後差幾度。
+        self._final_yaw: dict | None = None
+        self._final = {"fixes": 0, "sign": 0.0}
         self._odom_sign = 1.0
         self._src_time = {"odometry": 0.0, "applied": 0.0}  # 這個任務移動中用了哪個距離來源（秒）
         self._stopzone_since: float | None = None
@@ -313,6 +328,7 @@ class Navigator:
         self._dr_distance = 0.0
         self._reset_drive_check(seen=False)
         self._src_time = {"odometry": 0.0, "applied": 0.0}
+        self._final, self._final_yaw = {"fixes": 0, "sign": 0.0}, None
         self._start_pose = self.loc.pose  # 任務開始時的估計姿態：完成時回報「相對起點」的位移（不給地圖座標）
         self._set_phase("undocking" if self.on_dock else "planning")
         # self.t 不一定是「現在」：還沒收到過 frame 時是初值 0（2026-12-20 Pi 首跑：runner 在第一拍之前 go_to，
@@ -474,6 +490,7 @@ class Navigator:
         elif self._gyro_missing_since is None:
             self._gyro_missing_since = self.t
         wz = frame.gyro_z if gyro else self._v_est[2]
+        self._wz = wz
         vx, vy, noise = self._v_est[0], self._v_est[1], 1.0
         if cfg.odom_source:
             if abs(cmd[0]) > 1e-3:
@@ -585,7 +602,7 @@ class Navigator:
                                     "distance_m": round(self._dr_distance, 2), "limit": "distance" if too_far else "uncertainty"})
                 return stop, head0
         # 掃描（未定位或不確定度偏高）可以打斷大部分階段。
-        elif ph in ("planning", "navigating", "final_turn", "dock_approach", "localizing"):
+        elif ph in ("planning", "navigating", "final_turn", "final_settle", "dock_approach", "localizing"):
             need = not self.loc.localized
             soft = (
                 ph == "navigating"
@@ -612,6 +629,8 @@ class Navigator:
             return self._navigate_step(frame), head0
         if ph == "final_turn":
             return self._final_turn_step(), head0
+        if ph == "final_settle":
+            return self._final_settle_step(), head0
         if ph == "dock_approach":
             return self._dock_approach_step(frame), head0
         if ph == "dock_settle":
@@ -963,6 +982,7 @@ class Navigator:
         d_goal = math.hypot(m.goal.x - pose.x, m.goal.y - pose.y)
         if m.seg >= len(m.plan.points) - 2 and d_goal < cfg.arrive_tol_m:
             self._set_phase("final_turn")
+            self._final = {"fixes": 0, "sign": 0.0}
             return stop
         cmd = self._steer(pose, target, allow_forward=not in_zone)
         # 緊急停止區有東西：不前進（可以原地轉）；等太久就重新規劃。
@@ -985,18 +1005,60 @@ class Navigator:
             self._arrived()
             return stop
         e = wrap(m.goal_yaw - pose.yaw)
-        if abs(e) < self.cfg.final_yaw_tol or self.t - self._phase_t0 > 25.0:
-            self._arrived()
+        cfg = self.cfg
+        if cfg.final_yaw_fixes <= 0:  # 舊行為（雙足）
+            if abs(e) < cfg.final_yaw_tol or self.t - self._phase_t0 > 25.0:
+                self._arrived()
+                return stop
+            mag = self.gait.TURN_CMD if abs(e) > 0.6 else self.gait.TURN_CMD_FINE
+            return (0.0, 0.0, math.copysign(mag, e))
+        f = self._final
+        if f["sign"] == 0.0:  # 這一次轉向開始：記方向（轉過頭＝誤差變號，立刻放掉）
+            f["sign"] = math.copysign(1.0, e) if abs(e) > 1e-9 else 1.0
+        coast = abs(self._wz) * f.get("coast_s", cfg.final_yaw_coast_s)
+        limit = 25.0 if f["fixes"] == 0 else cfg.final_yaw_fix_timeout_s
+        if abs(e) <= coast + 0.25 * cfg.final_yaw_tol or e * f["sign"] < 0 or self.t - self._phase_t0 > limit:
+            f["rel"] = (e, abs(self._wz))  # 放掉時的誤差與角速度：停下後量實際滑了多少，學下一次的滑轉時間
+            self._set_phase("final_settle")
             return stop
-        mag = self.gait.TURN_CMD if abs(e) > 0.6 else self.gait.TURN_CMD_FINE
-        return (0.0, 0.0, math.copysign(mag, e))
+        fine = f["fixes"] > 0 or abs(e) <= 0.6
+        return (0.0, 0.0, math.copysign(self.gait.TURN_CMD_FINE if fine else self.gait.TURN_CMD, e))
+
+    def _final_settle_step(self):
+        """終點轉向後停下、等滑轉結束，再用陀螺儀的偏航量一次：夠準就到，不夠就細轉補（有次數上限）。"""
+        cfg, m, f = self.cfg, self.mission, self._final
+        if self.t - self._phase_t0 < cfg.final_yaw_settle_s:
+            return (0.0, 0.0, 0.0)
+        e = wrap(m.goal_yaw - self.loc.pose.yaw)
+        rel = f.pop("rel", None)
+        if rel is not None and rel[1] > 0.02:  # 這次實際滑了多少（往原方向為正）→ 下一次提早放掉
+            f["coast_s"] = min(3.0, max(0.0, (rel[0] - e) * f["sign"] / rel[1]))
+        # 最小可轉角：細轉一次至少會多滑 coast_s × 細轉速。比「誤差＋容差」還大，補了只會轉過頭來回擺，不補。
+        min_turn = f.get("coast_s", cfg.final_yaw_coast_s) * self.gait.TURN_CMD_FINE
+        stop_why = None
+        if abs(e) < cfg.final_yaw_tol:
+            stop_why = "within_tol"
+        elif f["fixes"] >= cfg.final_yaw_fixes:
+            stop_why = "max_fixes"
+        elif min_turn > abs(e) + cfg.final_yaw_tol:
+            stop_why = "min_turn"
+        if stop_why is not None:
+            self._final_yaw = {"ok": stop_why == "within_tol", "err_deg": round(math.degrees(e), 1),
+                               "tol_deg": round(math.degrees(cfg.final_yaw_tol), 1), "fixes": f["fixes"], "stop": stop_why}
+            self._arrived()
+            return (0.0, 0.0, 0.0)
+        f["fixes"] += 1
+        f["sign"] = 0.0
+        self._set_phase("final_turn")
+        return (0.0, 0.0, 0.0)
 
     def _arrived(self) -> None:
         m = self.mission
         if m.door_fail is not None:
             self._fail("door_closed", {"door": m.door_fail})
         elif m.kind == "go_to":
-            self._done({"uncertainty_m": round(self.loc.pos_sigma, 3), **self._travel()})
+            extra = {"final_yaw": self._final_yaw} if self._final_yaw is not None else {}
+            self._done({"uncertainty_m": round(self.loc.pos_sigma, 3), **self._travel(), **extra})
         else:
             self._set_phase("dock_approach")
 

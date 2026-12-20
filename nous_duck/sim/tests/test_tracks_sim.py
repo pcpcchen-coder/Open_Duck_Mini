@@ -217,17 +217,21 @@ def test_chassis_biped_reproduces_biped_nav():
 
 
 def test_chassis_tracks_is_tracks_dock_plus_nav_commands_and_require_gyro():
-    """設定檔 = tracks_dock 的設定，只差 2026-12-19 的導航指令（以 0.11 為頂）與 require_gyro。
+    """設定檔 = tracks_dock 的設定，只差 2026-12-19 的導航指令（以 0.11 為頂）、require_gyro，
+    與 2026-12-20 的 go_to 終點轉向（FINAL_YAW_NAV，ADR-0028 §2.10；回充不走終點轉向，不影響這裡的模擬）。
     （2026-12-19 以前這裡逐步比對整趟閉迴路；指令改了之後兩者本來就不同。）"""
     from dataclasses import asdict
 
     import numpy as np
-    from tracks_sim.profile import nav_commands
+    from tracks_sim.profile import FINAL_YAW_NAV, nav_commands
 
     cfg_p, g_p = nav_setup("chassis_tracks")
     cfg_d, g_d = nav_setup("tracks_dock")
     a, b = asdict(cfg_p), asdict(cfg_d)
     assert a.pop("require_gyro") is True and b.pop("require_gyro") is False
+    for k, v in FINAL_YAW_NAV.items():
+        assert a.pop(k) == v
+        b.pop(k)
     assert a == b
     for k in ("cmd_vx", "cmd_w", "vx", "vy", "w"):
         assert np.allclose(getattr(g_p, k), getattr(g_d, k), atol=1e-6), k
