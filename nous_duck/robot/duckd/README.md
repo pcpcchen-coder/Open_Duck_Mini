@@ -349,6 +349,10 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
     - 對話中不動，回 `conversation`；對話結束後再送一次會重新抬頭。
     - 回覆固定欄位：`{ok, reached, reason, rising, already, hold_until_s, goal_deg, actual_deg, filtered_v, filtered_v_age_s, throttled}`。`reached` 沒動時是 null；`reason` 見 `core.local_rise` 說明；`throttled` 是 `vcgencmd get_throttled` 的整數（讀不到 null）；`filtered_v` 是 10 s 中位數，抬完要等約 6 s、`filtered_v_age_s` < 2 才反映頭的負載。
     - 驗證層級：單元測試（MockBody），**沒有實機**。
+  - 2026-12-21 醒著時段（[ADR-0031](../../docs/adr/ADR-0031-awake-head-up.md)，草案；單元測試，沒上 Pi）：
+    - 醒著時段（設定 `head.awake_start`／`head.awake_end`，預設 06:00～23:00；**Pi 沒對時就當休息時段**）presence 閒置時，頭的目標是對話姿勢＋東張西望（`head.glance_pitch_deg` ±5°、`head.glance_yaw_deg` ±10°，每 20～40 s 換方向），不是平視。開關 `features.awake_head_up`（預設開）。
+    - 在充電座上而且確認在充電（`docked_charging`，**目前沒有來源，一律不知道**）時，醒著時段自己接手抬頭、閒置不放；過熱 55 °C（45 °C 才再抬）、電池預警、連續出力 2 小時（休 10 分）放到休息姿勢。不在座上照舊放開。
+    - status 多了 `awake`。
   - 2026-12-21 看路請求 `head-look`（ADR-0029 §2.1 的 PR 5；使用者：移動時「低頭看路」，到點後「抬頭進入對話模式」）：
     - `{"cmd":"head-look","source":"mission","ttl_s":1.0}`（`duckd-ctl head-look`）：導航想前進時每 0.5 s 送一次，`ttl_s` 上限 1 s，不再送就過期（deadman）。**不帶角度**：看路姿勢只在 duckd 定（脖子、左右、側傾 0，`head_pitch` 預設 −38°，啟動參數 `--nav-look-head-pitch-deg`，夾在 −45～0）。
     - 頭同步慢慢（15°/s）低到看路姿勢，和 rise 同一條路，不受接手視窗限制；到了一直送這個姿勢。

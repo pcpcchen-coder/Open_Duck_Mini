@@ -99,3 +99,10 @@ def make_harness(*, limits: Limits | None = None, body=None, engage: bool = True
 @pytest.fixture
 def h():
     return make_harness()
+
+
+@pytest.fixture(autouse=True)
+def _awake_clock_unknown(monkeypatch):
+    """測試不跟著當下時間與機器的對時狀態變：預設不知道幾點＝休息時段（醒著時段的測試自己注入）。"""
+    import duckd.awake
+    monkeypatch.setattr(duckd.awake, "clock_synced", lambda: None)
