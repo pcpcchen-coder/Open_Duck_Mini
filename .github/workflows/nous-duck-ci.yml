@@ -1,9 +1,18 @@
 name: nous-duck-ci
 
 on:
+  # v2 合併後跑一輪；PR 分支靠 pull_request 跑（以前 claude/** 的 push 也會跑，每推一次跑兩輪）。
+  # 沒開 PR 的分支要跑，到 Actions 頁按「Run workflow」（workflow_dispatch）。
   push:
-    branches: [v2, "claude/**"]
+    branches: [v2]
   pull_request:
+  workflow_dispatch:
+
+# 同一個 PR 推新版時，取消這個 PR 進行中與排隊中的舊執行。
+# PR 以外（v2 的 push、手動執行）每次執行各自一組（run_id），彼此不會互相取消或擠掉排隊。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
