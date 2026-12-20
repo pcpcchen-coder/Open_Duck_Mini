@@ -101,6 +101,9 @@ class NavConfig:
     #: （reason `lost`，data.cause `dead_reckoning_limit`）。預設關（雙足與模擬行為不變）。
     dead_reckoning: bool = False
     dr_max_distance_m: float = 8.0
+    #: 路線追蹤（邊走邊修方向）的轉向指令上限。預設 1.0（原本寫死的值，雙足與模擬行為不變）；
+    #: 第一階段慢速首跑（`stage1_navigator(turn_rate=...)`）設成原地轉的轉速，邊走邊轉不會比原地轉快。
+    steer_yaw_max: float = 1.0
     localizer: LocalizerConfig = field(default_factory=LocalizerConfig)
     planner: PlannerConfig = field(default_factory=PlannerConfig)
 
@@ -768,7 +771,8 @@ class Navigator:
             return (0.0, 0.0, math.copysign(mag, e))
         if not allow_forward:
             return (0.0, 0.0, 0.0)
-        return (g.FWD_CMD, 0.0, max(-1.0, min(1.0, cfg.k_heading * e)))
+        lim = cfg.steer_yaw_max
+        return (g.FWD_CMD, 0.0, max(-lim, min(lim, cfg.k_heading * e)))
 
     def _replan(self, why: str) -> None:
         """路被新看到的障礙擋住：重新規劃。

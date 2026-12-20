@@ -131,7 +131,7 @@ A 線要把走路指令來源做成可換的（操作頁「按住才走」、duc
 | [`duck_nav/vacuum_import.py`](duck_nav/vacuum_import.py) | 掃地機的房間向量圖（`duck_space.json`：`bbox_mm`、`rooms[].outline_mm／floor_mm`、`doors[].center_mm／width_mm`、`unknown_rects[].mm`，公釐；也接受合成 fixture 的 `outline／floor` 等寫法）→ `duck-map`。公釐→公尺、Y 翻轉、旋轉、平移；房間 ID 用代號（來源的名稱不寫進輸出）；沒掃到的區域預設當禁區；地點與起點由另一份本機設定檔補。2026-12-19 在本機唯讀核對過真實檔案的欄位名與形狀，內容沒進 repo（驗證層級：單元測試＋合成 fixture） |
 | [`tests/fixtures/vacuum_space.synthetic.json`](tests/fixtures/vacuum_space.synthetic.json) | **合成的** 掃地機房間圖 fixture（三個房間，含 L 形、Y 軸顛倒）與它的設定檔，不是任何真實住家 |
 | [`maps/synthetic_home.duckmap.json`](maps/synthetic_home.duckmap.json) | **合成的家**（fixture）。由 `maps/make_synthetic_home.py` 產生，不是任何真實住家 |
-| `tests/` | 118 項（其中 1 項標 `slow`） |
+| `tests/` | 121 項（其中 1 項標 `slow`） |
 
 真的家的地圖含格局資料，**不進 repo**，只存在 Nous 與鴨子本機（`CLAUDE.md` 隱私規則）。
 
@@ -156,6 +156,7 @@ python -m duck_nav.runner --map ~/duck/nav/maps/home.duckmap.json --pose 0.6,0.6
 
 - 每個任務都從人擺好的起點出發（`--start` 是地圖裡帶 yaw 的地點，或用 `--pose`）。
 - 純里程模式（`NavConfig.dead_reckoning`）：不停下來找標籤。位置不確定度超過 0.30 m，或累積走超過 8 m（`--max-distance`），就停車、任務失敗（`lost`，`cause: dead_reckoning_limit`）。定位的 `vel_frac` 用 0.05。
+- 慢速跑（ADR-0028 §6，首跑用慢速）：`--speed`（前進 m/s）、`--turn-rate`（原地轉 rad/s）只能比設定檔慢，大於設定檔就拒絕、不連 duckd；小角度轉用一半，邊走邊修方向的轉向也不超過原地轉速。走得慢會讓里程不確定度更快到 0.30 m（底噪隨時間累積），不要比 0.06 m/s 更慢。驗證層級：單元測試＋假 duckd（mock），沒上實機。
 - 停車的情況：
   - 陀螺儀讀不到：`require_gyro`；
   - duckd 連不上超過 0.3 s：`cause: duckd_unreachable`；
