@@ -686,7 +686,7 @@ export class OperatePanel {
     const lvLeft = lv?.hold_remaining_s ?? 0;
     const lowText =
       lv && lvLeft > 0
-        ? `驅動電壓太低，鴨子自己停車了（${lv.last_trip?.why ?? `低於 ${lv.stop_v} V`}）：約 ${Math.ceil(lvLeft)} 秒後才能再出發。不是被別人接手；電壓還撐不住會再停一次。`
+        ? `驅動電壓太低，鴨子自己停車了（${lv.last_trip?.why?.replace(/^low_voltage[：:]\s*/, "") ?? `低於 ${lv.stop_v} V`}）：約 ${Math.ceil(lvLeft)} 秒後才能再出發。不是被別人接手；電壓還撐不住會再停一次。`
         : "";
     if (known && this.prevOwner !== src) {
       if (this.prevOwner === "mission" && src === null && t.last_stop?.cause === "low_voltage")

@@ -298,7 +298,9 @@ class FakeDuckd:
         lv["consecutive"] = lv["consecutive"] + 1 if self.drive_v < LOW_V_STOP_V else 0
         if lv["consecutive"] < LOW_V_CONFIRM:
             return
-        why = f"驅動舵機電壓 {self.drive_v:.2f} V < {LOW_V_STOP_V} V（連續 {LOW_V_CONFIRM} 筆，mock）"
+        # 句子格式照真的 duckd（#288 的 _check_low_voltage）：以 "low_voltage：" 開頭，fault 也放這句
+        why = (f"low_voltage：驅動舵機電壓連續 {LOW_V_CONFIRM} 筆低於 {LOW_V_STOP_V:g} V（"
+               + "、".join(f"ID {i} {self.drive_v:.1f} V" for i in self.core.ids) + "，mock）")
         lv.update(consecutive=0, hold_until=now + LOW_V_HOLD_S,
                   last_trip={"t": round(now, 3), "threshold_v": LOW_V_STOP_V, "consecutive": LOW_V_CONFIRM,
                              "readings": [{"id": i, "voltage": round(self.drive_v, 2)} for i in self.core.ids], "why": why})
@@ -310,7 +312,8 @@ class FakeDuckd:
         self.state = "stopping"
         self.own.clear()
         self.own.last_stop = {"source": None, "cause": "low_voltage", "why": why, "t": round(now, 3)}
-        self.fault.append(f"low_voltage：{why}")
+        if why not in self.fault:
+            self.fault.append(why)
 
     def _lowv_view(self, now: float) -> dict:
         h = self.lowv["hold_until"]
