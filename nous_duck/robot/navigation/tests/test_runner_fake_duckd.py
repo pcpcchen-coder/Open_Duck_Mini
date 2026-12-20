@@ -84,7 +84,7 @@ class Rig:
 
 
 class LegacyRig(Rig):
-    """模擬**沒有來源仲裁的舊版 duckd**（mock），不依賴假 duckd 本身做不做仲裁（J 線之後會做）：
+    """模擬**沒有來源仲裁的舊版 duckd**（mock），不依賴假 duckd 本身的仲裁（J 線 #264 之後假 duckd 有仲裁）：
     - 送給假 duckd 前拿掉 `source`：大家都當 operator，同一個來源不會互擋，就是「最後一筆生效」；
     - 回覆拿掉 `owner`、`preempted_count`、`last_preempted`。
     執行器在這裡一定走後備的偵測（`vx_requested`／`yaw_requested`，`console_override`）。"""
@@ -357,65 +357,43 @@ def test_mission_with_and_without_new_status_fields(home, rig):
         assert ("age_s", "drive.stopped") in seen
 
 
-# ---------------------------------------------------------------- 來源仲裁（ADR-0028 §2.3，A 線 #258）
-class ArbiterRig(Rig):
-    """在假 duckd 外面包一層**模擬的**來源仲裁（mock；假 duckd 本身還不做仲裁，J 線另一個 PR 會補）。
-
-    照 `duckd/duckd/tracks.py` 的 `TrackDrive`：operator（2）> mission（1）；沒帶 source 當 operator；
-    擁有權（租約）＝指令期限＋0.5 s；低優先來源碰到高優先的擁有者回 `{ok: false, reason: "preempted", owner}`、不動車；
-    `drive-start` 在 ready 時回 `{ok: true, already: true}`；`drive-status` 帶 `owner`。
-    """
-
-    PRIO = {"operator": 2, "mission": 1}
-    GRACE = 0.5
-
-    def __init__(self, home, **kw):
-        self.owner = None  # {source, until}
-        self.preempted_replies = 0
-        super().__init__(home, **kw)
-
-    def _active(self):
-        o = self.owner
-        return o if o is not None and self.clock.t < o["until"] else None
-
-    def _view(self):
-        o = self._active()
-        return None if o is None else {"source": o["source"], "until_s": round(o["until"] - self.clock.t, 3), "turn_id": None}
-
-    def _preempted(self):
-        self.preempted_replies += 1
-        return {"ok": False, "reason": "preempted", "owner": self._view(), "error": "operator 正在開車（mock）"}
-
-    def handle(self, req):
-        cmd, src = req.get("cmd"), req.get("source", "operator")
-        o = self._active()
-        if cmd == "drive-start" and self.fake.state == "ready":
-            return {"ok": True, "state": "ready", "already": True, "owner": self._view()}
-        if cmd in ("drive-cmd", "drive-stop", "drive-turn") and o is not None and self.PRIO[o["source"]] > self.PRIO[src]:
-            return self._preempted()
-        rep = self.fake.handle(req)
-        if cmd == "drive-cmd" and rep.get("ok"):
-            self.owner = {"source": src, "until": self.clock.t + float(req["duration"]) + self.GRACE}
-            rep["owner"] = self._view()
-        elif cmd == "drive-stop":
-            self.owner = None
-        elif cmd == "drive-status" and rep.get("ok"):
-            rep["owner"] = self._view()
-        return rep
-
-    def request(self, req):
-        if self.down:
-            return None
-        self.sent.append(dict(req))
-        return self.handle(req)
-
-    def console(self, vx=0.03, yaw=0.0, duration=0.5):
-        """人在控制台開車（source: operator）。"""
-        return self.handle({"cmd": "drive-cmd", "vx": vx, "vy": 0.0, "yaw": yaw, "duration": duration, "source": "operator"})
+# ---------------------------------------------------------------- 來源仲裁（ADR-0028 §2.3，A 線 #258、#263；假 duckd 的仲裁是 J 線 #264）
+# 這一段直接對假 duckd 的仲裁（servo_console/drive_owner.py，mock；規則照 duckd 的 TrackDrive，兩份由 servo_console 的比對測試對齊）。
+# 「人」＝測試直接對假 duckd 送 `source: "operator"` 的指令（控制台、duckd-ctl 的角色）。
+# 以前這裡用自己包的 ArbiterRig 模擬仲裁；J 線 #264 合併後拿掉，避免和假 duckd 的仲裁變成兩份。
 
 
 def _runner_cmds(r, cmd=None):
     return [s for s in r.sent if s["cmd"] != "drive-status" and (cmd is None or s["cmd"] == cmd)]
+
+
+def _operator(r, cmd="drive-cmd", **kw):
+    req = {"cmd": cmd, "source": "operator"}
+    if cmd == "drive-cmd":
+        req.update({"vx": 0.03, "vy": 0.0, "yaw": 0.0, "duration": 0.5})
+    req.update(kw)
+    return r.fake.handle(req)
+
+
+def _hook(r, before=None, after=None):
+    """在執行器的請求送到假 duckd 之前／之後插一手（測試用）。"""
+    orig = r._fake_handle
+
+    def handle(req):
+        if before:
+            before(req)
+        rep = orig(req)
+        return after(req, rep) if after else rep
+
+    r._fake_handle = handle
+
+
+def _new_mission(r, place="hallway"):
+    """同一台假 duckd 上開下一個任務（新的導航器與執行器）。"""
+    r.nav = stage1_navigator(r.nav.map)
+    r.runner = NavRunner(r.nav, r.request, clock=r.clock)
+    r.sent.clear()
+    return r.runner.begin(place, START)
 
 
 @pytest.mark.parametrize("rig", [Rig, LegacyRig])
@@ -427,45 +405,44 @@ def test_runner_sends_source_mission_on_every_drive_command(home, rig):
     cmds = _runner_cmds(r)
     assert {s["cmd"] for s in cmds} == {"drive-start", "drive-cmd", "drive-stop"}
     assert all(s["source"] == "mission" for s in cmds)
-    if rig is LegacyRig:
-        assert not r.runner.arbitrated  # 沒有仲裁：用後備的偵測
+    assert r.runner.arbitrated is (rig is Rig)  # 假 duckd 有仲裁；LegacyRig 沒有，用後備的偵測
 
 
 def test_arbitrated_duckd_mission_completes_and_drive_start_already_is_success(home):
-    r = ArbiterRig(home)
-    assert r.fake.handle({"cmd": "drive-start"})["ok"]  # 已經 ready：導航的 drive-start 會收到 already: true
+    r = Rig(home)
+    assert r.fake.handle({"cmd": "drive-start", "source": "mission"})["ok"]  # 已經 ready：導航的 drive-start 收到 already: true
     r.runner.begin("hallway", START)
     assert r.runner._started
     r.run(120)
     res = r.runner.result
     assert res.ok, (res.reason, res.cause)
-    assert r.runner.arbitrated
-    assert res.preempted is None and r.preempted_replies == 0
+    assert r.runner.arbitrated and res.preempted is None
+    assert r.fake.own.preempted_count == 0
 
 
 def test_operator_preempts_via_drive_cmd_reply(home):
-    """人在兩拍之間接手：導航下一筆 drive-cmd 被回 preempted → 立刻讓、任務取消、不重試、不送 drive-stop。"""
-    r = ArbiterRig(home)
+    """人在兩拍之間接手：導航下一筆 drive-cmd 被假 duckd 回 preempted → 立刻讓、任務取消、不重試、不送 drive-stop。"""
+    r = Rig(home)
     r.runner.begin("hallway", START)
     r.run(3.0)
     assert r.runner.arbitrated
     n_before = len(_runner_cmds(r, "drive-cmd"))
-    orig = r.handle
+    fired = []
 
-    def handle(req):  # 讀完 drive-status 之後、導航送 drive-cmd 之前，人接手
-        if req.get("cmd") == "drive-cmd" and req.get("source") == "mission":
-            r.handle = orig
-            r.console()
-        return orig(req)
+    def before(req):  # 讀完 drive-status 之後、導航送 drive-cmd 之前，人接手
+        if req.get("cmd") == "drive-cmd" and not fired:
+            fired.append(1)
+            assert _operator(r)["ok"]
 
-    r.handle = handle
+    _hook(r, before=before)
     r.run(1.0)
     res = r.runner.result
     assert res.done and not res.ok and res.reason == "cancelled" and res.cause == "operator_preempted"
     assert res.preempted["from"] == "drive-cmd" and res.preempted["owner"]["source"] == "operator"
     assert len(_runner_cmds(r, "drive-cmd")) == n_before + 1  # 被擋的那一筆之後一筆都沒有
     assert not _runner_cmds(r, "drive-stop")
-    r.console()
+    assert r.fake.own.preempted_count == 1
+    _operator(r)
     r.run_fake(0.1)
     assert r.fake.core.drive.cmd_vx == pytest.approx(0.03, abs=1e-3)  # 人的指令照跑，導航沒去停它
     ev = [e for e in res.events if e["event"] == "mission_failed"]
@@ -473,46 +450,46 @@ def test_operator_preempts_via_drive_cmd_reply(home):
 
 
 def test_operator_preempts_seen_in_drive_status_owner(home):
-    r = ArbiterRig(home)
+    r = Rig(home)
     r.runner.begin("hallway", START)
     r.run(3.0)
     n_before = len(_runner_cmds(r, "drive-cmd"))
-    r.run(2.0, after_tick=lambda i: r.console())
+    r.run(2.0, after_tick=lambda i: _operator(r))
     res = r.runner.result
     assert res.cause == "operator_preempted" and res.preempted["from"] == "drive-status"
     # 第一拍導航先送（人還沒接手），之後看到 owner 是 operator 就不再送
     assert len(_runner_cmds(r, "drive-cmd")) == n_before + 1
     assert not _runner_cmds(r, "drive-stop")
-    assert r.preempted_replies == 0
+    assert r.fake.own.preempted_count == 0
 
 
 def test_operator_owns_before_mission_starts(home):
-    r = ArbiterRig(home)
-    r.fake.handle({"cmd": "drive-start"})
-    r.console(duration=2.0)
+    r = Rig(home)
+    assert r.fake.handle({"cmd": "drive-start"})["ok"]
+    assert _operator(r, duration=2.0)["ok"]
     r.runner.begin("hallway", START)
     r.run(1.0)
     res = r.runner.result
-    assert res.cause == "operator_preempted"  # 還沒確認 duckd 有仲裁：第一筆 drive-cmd 就被擋
-    assert len(_runner_cmds(r, "drive-cmd")) == 1
+    assert res.cause == "operator_preempted" and res.preempted["from"] == "drive-start"  # 假 duckd 的 start 也看擁有權
+    assert not _runner_cmds(r, "drive-cmd")
 
 
 def test_final_drive_stop_preempted_is_not_an_error(home):
-    r = ArbiterRig(home)
+    r = Rig(home)
     r.runner.begin("hallway", START)
-    orig = r.handle
 
-    def handle(req):  # 任務剛好結束的那一拍人接手：導航的 drive-stop 被擋，是預期的
-        if req.get("cmd") == "drive-stop" and req.get("source") == "mission":
-            r.console()
-        return orig(req)
+    def before(req):  # 任務剛好結束的那一拍人接手：導航的 drive-stop 被擋，是預期的
+        if req.get("cmd") == "drive-stop":
+            assert _operator(r)["ok"]
 
-    r.handle = handle
+    _hook(r, before=before)
     r.run(120)
     res = r.runner.result
     assert res.ok and res.cause is None, (res.reason, res.cause)
     assert res.preempted["from"] == "drive-stop"
     assert len(_runner_cmds(r, "drive-stop")) == 1  # 不重試
+    r.run_fake(0.1)
+    assert r.fake.core.drive.cmd_vx == pytest.approx(0.03, abs=1e-3)  # 沒停掉人的操作
 
 
 def test_fallback_detection_only_without_arbitration(home):
@@ -523,47 +500,73 @@ def test_fallback_detection_only_without_arbitration(home):
     r.run(2.0, after_tick=lambda i: r.fake.handle({"cmd": "drive-cmd", "vx": 0.03, "vy": 0.0, "yaw": 0.0, "duration": 0.5}))
     assert r.runner.result.cause == "console_override" and not r.runner.arbitrated
 
-    a = ArbiterRig(home)
+    a = Rig(home)
     a.runner.begin("hallway", START)
     a.run(3.0)
     assert a.runner.arbitrated
-    # vx_requested 對不上，但 owner 還是 mission（模擬）：以 duckd 的仲裁為準，不當成搶車
-    orig = a.handle
 
-    def handle(req):
-        rep = orig(req)
+    def after(req, rep):  # vx_requested 對不上，但 owner 還是 mission：以 duckd 的仲裁為準，不當成搶車
         if req.get("cmd") == "drive-status" and rep.get("ok"):
             rep["vx_requested"] = 0.077
         return rep
 
-    a.handle = handle
+    _hook(a, after=after)
     a.run(1.0)
     assert not a.runner.result.done
 
 
-@pytest.mark.parametrize("rig", [LegacyRig, ArbiterRig])
+@pytest.mark.parametrize("rig", [LegacyRig, Rig])
 def test_operator_stop_mid_mission_ends_mission_and_never_restarts(home, rig):
-    """人在控制台按停止（operator 的 drive-stop）：duckd 清掉擁有權、ready → stopping → off。
-    導航不能因為 owner 是 null 就自己重新 drive-start 繼續走（2026-12-20 整合線審 #262 發現的洞）。"""
+    """人在控制台按停止（operator 的 drive-stop）：ready → stopping → off。
+    導航不能自己重新 drive-start 繼續走（2026-12-20 整合線審 #262 發現的洞）。有仲裁的假 duckd 另外有 3 s 保留期（#263），
+    沒有仲裁的 LegacyRig 沒有。
+    - 有仲裁：保留期內 drive-status 的 owner 是 operator（`hold: "stop"`）→ `operator_preempted`（先看到擁有者）；
+    - 沒有仲裁：看到 state 變成 stopping／off → `stopped_externally`。
+    兩種之後都不能再有任何指令。"""
     r = rig(home)
     r.runner.begin("hallway", START)
     r.run(3.0)
     assert r.speeds() > 0
-    if rig is ArbiterRig:
-        assert r.runner.arbitrated
-        assert r.handle({"cmd": "drive-stop", "source": "operator"})["ok"]
-    else:
-        assert r.fake.handle({"cmd": "drive-stop"})["ok"]
+    assert r.runner.arbitrated is (rig is Rig)
+    assert r.fake.handle({"cmd": "drive-stop", "source": "operator"})["ok"]
     n = len(_runner_cmds(r))
     r.run(5.0)
     res = r.runner.result
-    assert res.done and not res.ok and res.reason == "cancelled" and res.cause == "stopped_externally"
-    assert res.stopped["state"] in ("stopping", "off")
-    for _ in range(int(15 / 0.05)):  # 再過 15 s：執行器照 tick，不能有任何 drive-start／drive-cmd／drive-stop
+    assert res.done and not res.ok and res.reason == "cancelled"
+    if rig is Rig:
+        assert res.cause == "operator_preempted" and res.preempted["owner"].get("hold") == "stop"
+    else:
+        assert res.cause == "stopped_externally" and res.stopped["state"] in ("stopping", "off")
+    for _ in range(int(15 / 0.05)):  # 再過 15 s（超過保留期）：執行器照 tick，不能有任何 drive-start／drive-cmd／drive-stop
         r._advance(0.05)
         r.runner.tick()
     assert len(_runner_cmds(r)) == n
     assert r.fake.state == "off" and r.speeds() == 0.0
+
+
+def test_new_mission_blocked_during_operator_stop_hold_then_allowed(home):
+    """人按停止後的保留期（#263，假 duckd 3 s）：這段時間開新任務，drive-start 被回 preempted → operator_preempted；
+    保留期過了才可以開。"""
+    r = Rig(home)
+    r.runner.begin("hallway", START)
+    r.run(3.0)
+    assert r.fake.handle({"cmd": "drive-stop", "source": "operator"})["ok"]
+    r.run(1.0)
+    assert r.runner.result.cause == "operator_preempted"
+    r.run_fake(1.0)
+    assert r.fake.state == "off"
+    assert (r.fake.own.view(r.clock.t) or {}).get("source") == "operator"  # 停穩後保留期從那一刻重算，還在
+
+    _new_mission(r)
+    res = r.runner.result
+    assert res.done and res.cause == "operator_preempted" and res.preempted["from"] == "drive-start"
+    assert not _runner_cmds(r, "drive-cmd")
+
+    r.run_fake(3.5)  # 保留期過了
+    assert r.fake.own.view(r.clock.t) is None
+    assert _new_mission(r)["status"] == "accepted"
+    r.run(120)
+    assert r.runner.result.ok, (r.runner.result.reason, r.runner.result.cause)
 
 
 def test_imu_fault_stop_also_ends_mission_without_restart(home):
@@ -581,19 +584,3 @@ def test_imu_fault_stop_also_ends_mission_without_restart(home):
     assert len(_runner_cmds(r, "drive-start")) == n
 
 
-def test_drive_start_preempted_is_operator_preempted(home):
-    """A 線預定讓 drive-start 也看擁有權：人擁有時 mission 的 start 回 preempted（mock 回覆）。"""
-    r = ArbiterRig(home)
-    orig = r.handle
-
-    def handle(req):
-        if req.get("cmd") == "drive-start" and req.get("source") == "mission":
-            return {"ok": False, "reason": "preempted", "owner": {"source": "operator", "until_s": 0.4, "turn_id": None}}
-        return orig(req)
-
-    r.handle = handle
-    r.runner.begin("hallway", START)
-    res = r.runner.result
-    assert res.done and res.cause == "operator_preempted" and res.preempted["from"] == "drive-start"
-    r.run(2.0)
-    assert not _runner_cmds(r, "drive-cmd")

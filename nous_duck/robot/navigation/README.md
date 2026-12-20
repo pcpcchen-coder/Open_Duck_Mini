@@ -180,12 +180,12 @@ python -m duck_nav.runner --map ~/duck/nav/maps/home.duckmap.json --pose 0.6,0.6
 - 「真實位置」是測試自己用送出的履帶速度與模擬航向積出來的。假 duckd 的 `odometry` 是鏈輪里程（和真 duckd 同一種算法），不是真實位置。
 - 假 duckd 的 `drive-status` 欄位已和真的對齊（J 線 #257，ADR-0028 §5 第 6 項）：有 `odometry`、`last`、`limits`、`ids`、`torque_off`，另標 `mock: true`。`last.cmd` 和真的一樣是 track_core 這一圈的輸出，不是客戶端送的值。
 - 讀值欄位（A 線 #255）：`heading.t` 有就拿來算轉速的時間差，沒有就退回「收到時間 − `age_s`」；`measured.moving` 有值就當「有在動」，是 null 或沒有這個欄位時不當成沒在動，退回 `not drive.stopped`。兩種情況（新版、拿掉這些欄位的舊版假 duckd）都測過。
-- 來源仲裁：假 duckd 本身**還不做仲裁**（`owner` 固定 null）。測試用 `ArbiterRig` 在假 duckd 外面包一層照 `duckd/duckd/tracks.py` 的 `TrackDrive` 寫的
-  **模擬仲裁（mock）**，測了：人從 `drive-cmd` 回覆搶走、從 `drive-status` 的 `owner` 看到、任務開始前人已經在開、結束的 `drive-stop` 被擋、
-  `already: true`、沒有仲裁時的後備偵測、任務中途人按停止（有／沒有仲裁兩種都測，之後不再有任何 drive-start／drive-cmd）、
-  `drive-start` 被回 `preempted`（mock 回覆）。
-- 舊版 duckd／後備偵測的測試一律用 `LegacyRig`（mock）：送給假 duckd 前拿掉 `source`、回覆拿掉 `owner` 等仲裁欄位，
-  不依賴假 duckd 本身做不做仲裁。2026-12-20 用一個讓假 duckd 自己仲裁的實驗外掛（沒進 repo）跑過這個測試檔，結果不變。J 線讓假 duckd 真的做仲裁之後，再補一項直接對它的整趟測試。沒有上過實機。
+- 來源仲裁：直接對假 duckd 的仲裁（J 線 #264 的 `servo_console/drive_owner.py`，mock；規則照 duckd 的 `TrackDrive`）跑整趟：
+  人從 `drive-cmd` 回覆搶走、從 `drive-status` 的 `owner` 看到、任務開始前人已經在開（`drive-start` 被擋）、結束的 `drive-stop` 被擋、
+  `already: true`、人按停止後不再起步、保留期內開新任務被擋與保留期過了可以開。
+  以前自己包的 `ArbiterRig`（模擬仲裁）已拿掉，避免和假 duckd 的仲裁變成兩份。
+- 舊版 duckd／後備偵測的測試一律用 `LegacyRig`（mock）：送給假 duckd 前拿掉 `source`、回覆拿掉 `owner` 等仲裁欄位。
+- 驗證層級：單元測試＋假 duckd（mock）。沒有上過實機，也沒有和真的 `duck-nav` 在 Pi 上一起跑過。
 
 | 情況 | 結果（假 duckd） |
 |---|---|
