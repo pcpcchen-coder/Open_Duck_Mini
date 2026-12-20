@@ -6,6 +6,10 @@
 - 低優先來源碰到高優先擁有者：drive-cmd／drive-turn／drive-stop 回 `{ok:false, reason:"preempted", owner}`，沒有效果。
 - 高優先接手低優先：低優先的轉向以 `preempted` 結束。
 - 緊急停止不看來源；operator 的停止一律有效。
+- 人停車後的保留期（duckd #263）：operator 的 drive-stop 之後擁有權留在 operator 身上 `STOP_HOLD_S`（`hold: "stop"`），
+  停穩關扭力時從那一刻重算；這段時間 mission 的 drive-start／drive-cmd／drive-turn 回 preempted，
+  mission 收尾的 drive-stop 回 ok（不動保留期、不算被搶）。mission 的停止沒有保留期；緊急停止清掉擁有者。
+  drive-start 也看擁有權；drive-cmd／drive-turn 先看擁有權再看 ready。`last_stop {source, why, t}` 記上一次停止。
 
 目前**只有假 duckd（fake_duckd.py）用這份**；duckd 的 TrackDrive 是同樣規則的另一份實作。
 兩份由 `tests/test_fake_duckd_matches_duckd.py` 的仲裁比對測試（同一串指令餵兩邊，比 ok／reason／owner／turn.result）
@@ -17,6 +21,8 @@ SOURCES = {"operator": 2, "mission": 1}
 DEFAULT_SOURCE = "operator"
 #: 擁有權在指令期限之後再留這麼久（duckd/tracks.py 的 LEASE_GRACE_S）
 LEASE_GRACE_S = 0.5
+#: 人按停止之後擁有權再留在人身上這麼久（duckd/tracks.py 的 STOP_HOLD_S）
+STOP_HOLD_S = 3.0
 
 
 class DriveOwnership:
@@ -24,11 +30,12 @@ class DriveOwnership:
 
     def __init__(self, core) -> None:
         self.core = core
+        self.last_stop: dict | None = None  # {source, why, t}；drive-start 不清（和 duckd 一樣）
         self.reset()
 
     def reset(self) -> None:
         """drive-start 時重來（duckd 的 `_reset_session`）。"""
-        self.owner: dict | None = None  # {source, since, until, turn_id}
+        self.owner: dict | None = None  # {source, since, until, turn_id, hold}
         self.preempted_count = 0
         self.last_preempted: dict | None = None
 
@@ -54,7 +61,8 @@ class DriveOwnership:
         if o is None:
             return None
         return {"source": o["source"], "since_s": round(now - o["since"], 3),
-                "until_s": round(max(0.0, o["until"] - now), 3), "turn_id": o.get("turn_id")}
+                "until_s": round(max(0.0, o["until"] - now), 3), "turn_id": o.get("turn_id"),
+                "hold": o.get("hold")}  # "stop"＝人停車後的保留期，沒有在開車
 
     def preempted(self, source: str, now: float) -> dict:
         o = self.active(now)
@@ -66,6 +74,35 @@ class DriveOwnership:
     def blocked(self, source: str, now: float) -> bool:
         o = self.active(now)
         return o is not None and SOURCES[o["source"]] > SOURCES[source]
+
+    def outranked(self, source: str, now: float) -> dict | None:
+        """有比 source 優先的擁有者（包括停止後的保留期）：回 preempted（記一次），否則 None。"""
+        return self.preempted(source, now) if self.blocked(source, now) else None
+
+    def stop(self, source: str, why: str, now: float) -> dict | None:
+        """drive-stop 的擁有權部分。回 dict＝這筆停止沒有效果（呼叫端補上 state 照回）；None＝照常停車。"""
+        o = self.active(now)
+        if o is not None and SOURCES[o["source"]] > SOURCES[source]:
+            if o.get("hold") == "stop":  # 人已經停了：導航收尾的停止照樣成功，不動保留期
+                return {"ok": True, "owner": self.view(now)}
+            return self.preempted(source, now)
+        self.owner = ({"source": source, "since": now, "until": now + STOP_HOLD_S, "turn_id": None, "hold": "stop"}
+                      if SOURCES[source] == max(SOURCES.values()) else None)
+        self.last_stop = {"source": source, "why": why, "t": round(now, 3)}
+        return None
+
+    def estop(self, reason: str, now: float) -> None:
+        self.owner = None
+        self.last_stop = {"source": None, "why": f"estop: {reason}", "t": round(now, 3)}
+
+    def torque_off(self, now: float | None = None) -> None:
+        """關扭力：人停車的保留期留著（停穩那一刻重算，`now` 是 None 時不重算），其他情況沒有擁有者。"""
+        o = self.owner
+        if o is not None and o.get("hold") == "stop":
+            if now is not None:
+                o["until"] = max(o["until"], now + STOP_HOLD_S)
+        else:
+            self.owner = None
 
     def claim(self, source: str, now: float, until: float, turn_id: str | None = None) -> dict | None:
         """取得或延長擁有權；被擋住時回 preempted（呼叫端照回、不動車）。高優先接手時結束低優先的轉向。"""

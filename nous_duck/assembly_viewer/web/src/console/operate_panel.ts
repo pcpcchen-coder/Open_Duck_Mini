@@ -670,7 +670,8 @@ export class OperatePanel {
   /** 誰在開車（ADR-0028 §2.3 第 3 點）。舊版 duckd 沒有 owner 欄位（owner_known false）：全部不顯示、不報錯。 */
   private renderMission(t: TracksState): void {
     const known = !!t.owner_known && t.via === "duckd";
-    const src = known ? (t.owner?.source ?? null) : null;
+    const held = t.owner?.hold === "stop"; // 人按停之後的保留期：沒有在開車（duckd #263）
+    const src = known ? (held ? "stop" : (t.owner?.source ?? null)) : null;
     const mission = src === "mission";
     this.missionBox.hidden = !mission;
     if (mission) {
@@ -682,6 +683,7 @@ export class OperatePanel {
     const now = Date.now();
     if (known && this.prevOwner !== src) {
       if (this.prevOwner === "mission" && src === "operator") this.ownerChange = { text: "人接手了：導航已讓出（preempted），導航任務會結束，不會搶回來。", until: now + 8000 };
+      else if (this.prevOwner === "mission" && src === "stop") this.ownerChange = { text: "人按了停止：導航已結束，車照斜坡停下後放鬆。", until: now + 8000 };
       else if (this.prevOwner === "mission" && src === null) this.ownerChange = { text: "導航沒有在開車了（任務結束或被停止）。", until: now + 5000 };
       else if (src !== null) this.ownerChange = null;
     }
@@ -694,6 +696,13 @@ export class OperatePanel {
     const change = this.ownerChange && this.ownerChange.until > now ? this.ownerChange.text : "";
     this.missionNote.textContent = [change, mockText].filter(Boolean).join(" ");
     this.missionNote.hidden = !this.missionNote.textContent;
+  }
+
+  private ownerText(t: TracksState): string {
+    const o = t.owner;
+    if (!o) return "沒有人";
+    if (o.hold === "stop") return `已停止（人按停；${fmt(o.until_s, 1, " s")} 內導航不能重新開車）`;
+    return `${SOURCE_ZH[o.source] ?? o.source}${o.turn_id ? `（轉向 ${o.turn_id}）` : ""}`;
   }
 
   private renderStatus(t: TracksState): void {
@@ -717,7 +726,7 @@ export class OperatePanel {
         !h || !h.ok,
       ],
       ...(t.owner_known && t.via === "duckd"
-        ? ([["開車", t.owner ? `${SOURCE_ZH[t.owner.source] ?? t.owner.source}${t.owner.turn_id ? `（轉向 ${t.owner.turn_id}）` : ""}` : "沒有人", t.owner?.source === "mission"]] as [string, string, boolean][])
+        ? ([["開車", this.ownerText(t), t.owner?.source === "mission" && t.owner?.hold !== "stop"]] as [string, string, boolean][])
         : []),
       ["電壓／溫度", `${volts.length ? Math.min(...volts).toFixed(1) + " V" : "—"} · ${temps.length ? Math.max(...temps) + " °C" : "—"}（驅動舵機）`],
     ];

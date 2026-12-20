@@ -280,6 +280,8 @@ export interface DriveOwner {
   since_s: number;
   until_s: number;
   turn_id: string | null;
+  /** "stop"＝人按停之後的保留期（duckd #263）：沒有在開車，導航這段時間不能重新開 */
+  hold?: string | null;
 }
 
 export interface TracksState {
@@ -309,6 +311,8 @@ export interface TracksState {
   owner_known?: boolean;
   preempted_count?: number | null;
   last_preempted?: { source: string; by: string | null; t: number } | null;
+  /** 上一次停止是誰（source null＝緊急停止） */
+  last_stop?: { source: string | null; why: string; t: number } | null;
   /** 假 duckd 的模擬導航（mock，真的 duckd 沒有） */
   mock_mission?: { running: boolean; remaining_s: number | null; restart_in_s: number | null; last: { result: string; detail?: string | null } | null; note: string } | null;
   /** 經 duckd 時：duckd 的履帶與頭部狀態 */

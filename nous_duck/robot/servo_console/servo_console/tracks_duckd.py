@@ -451,7 +451,7 @@ class DuckdTrackDrive:
             snap["service"] = self.service
             snap["features"] = self._features(ds, st)
             for k in ("heading", "applied", "turn", "yaw_max_body", "rate_saturated", "vx_yielded", "vx_requested",
-                      "owner", "preempted_count", "last_preempted", "mock_mission"):
+                      "owner", "preempted_count", "last_preempted", "last_stop", "mock_mission"):
                 snap[k] = ds.get(k)
             # 舊版 duckd（#258 之前）沒有 owner 欄位：頁面不顯示「誰在開車」，也不報錯
             snap["owner_known"] = "owner" in ds

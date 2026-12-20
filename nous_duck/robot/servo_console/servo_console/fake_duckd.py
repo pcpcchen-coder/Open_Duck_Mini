@@ -16,8 +16,8 @@ A 線提案第 1、8 節）回覆，讓頁面不用真的鴨子就能開發與�
   `odometry`（鏈輪位置展開取增量，轉角用模擬陀螺儀）、`last`（這一圈 track_core 的輸出：斜坡、內迴路之後給運動學的 vx、yaw，
   **不是客戶端送的值**）、`limits`、`ids`、`torque_off`、`verification`，另外標 `mock: true`。
 - 開車擁有權（ADR-0028 §2.3 第 3 點，duckd #258）：drive-* 帶 `source`（operator＞mission，沒帶＝operator），
-  仲裁用 `drive_owner.DriveOwnership`，規則和 duckd 的 TrackDrive 一樣；`drive-status` 回 `owner`、`preempted_count`、
-  `last_preempted`。`tests/test_fake_duckd_matches_duckd.py` 用同一串指令餵兩邊比對回覆。
+  仲裁用 `drive_owner.DriveOwnership`，規則和 duckd 的 TrackDrive 一樣（含 #263 人停車後的保留期）；`drive-status` 回
+  `owner`（多 `hold`）、`preempted_count`、`last_preempted`、`last_stop`。`tests/test_fake_duckd_matches_duckd.py` 用同一串指令餵兩邊比對回覆。
 - **模擬導航任務（mock）**：`fake-mission {action: start|stop, vx, yaw, seconds}`，或控制台加 `--fake-mission`。
   假 duckd 自己用 `source: "mission"` 每 0.2 s 送 drive-cmd（任務開始先送 drive-start）；收到 `preempted`
   就結束任務（照 ADR-0028 §2.3：導航被人接手就結束，不搶回來）。**沒有地圖、沒有路徑規劃，不是 duck-nav**，只是讓
@@ -225,7 +225,7 @@ class FakeDuckd:
                          "steps": [round(out.left_steps), round(out.right_steps)], "clamped": out.clamped,
                          "deadman": out.deadman}
             if self.state == "stopping" and out.stopped:
-                self._torque_off("safety" if self.fault else "stop")
+                self._torque_off("safety" if self.fault else "stop", now)  # 人停車的保留期從這一刻重算
             elif self.state == "ready":
                 busy = self._cmd_until is not None or (self.core.turn is not None and self.core.turn.active)
                 if out.stopped and not busy:
@@ -261,13 +261,13 @@ class FakeDuckd:
             self.odom.update(d[self.core.left_id], d[self.core.right_id])
         self._odom_t = now
 
-    def _torque_off(self, why: str = "stop") -> None:
+    def _torque_off(self, why: str = "stop", now: float | None = None) -> None:
         ok, err = self.core.torque_off(self.bus)
         self.torque_off_info = {"why": why, "confirmed": ok, "error": err}
         self.state = "off"
         self._cmd_until = None
         self._idle_since = None
-        self.own.clear()
+        self.own.torque_off(now)
         t = self.core.turn
         if t is not None and t.active:  # 和 duckd 一樣：扭力關了轉向就在這裡結束
             t.finish("safety" if self.fault else "cancelled", self.clock(), why)
@@ -379,7 +379,7 @@ class FakeDuckd:
 
     def _c_estop(self, req, now):
         self.estop_reason = "local estop"
-        self.own.clear()
+        self.own.estop("local estop", now)
         if self.state != "off":
             self.core.drive.estop("local estop")
             self.state = "stopping"
@@ -407,14 +407,19 @@ class FakeDuckd:
     def _c_drive_start(self, req, now):
         if self.bus_lent:
             return {"ok": False, "error": "匯流排借給舵機控制台中"}
+        if self.estop_reason:
+            return {"ok": False, "error": "緊急停止中"}
+        source = req.get("source", DEFAULT_SOURCE)
+        if (err := self.own.check_source(source)) is not None:
+            return {"ok": False, "reason": "invalid", "error": err}
+        if (pre := self.own.outranked(source, now)) is not None:  # 人在開，或人剛按停（保留期）：導航不能重新開
+            return pre
         if self.state == "ready":  # duckd #258：已經可以開就照實說，不當錯誤
             return {"ok": True, "state": self.state, "already": True, "owner": self.own.view(now)}
         if self.state == "stopping":
             return {"ok": False, "error": f"履帶已經在 {self.state} 狀態"}
         if not (self.engaged or self.parked):
             return {"ok": False, "error": "duckd 沒有接手匯流排（先 duckd-ctl engage），或沒有設定履帶驅動"}
-        if self.estop_reason:
-            return {"ok": False, "error": "緊急停止中"}
         self.core.torque_on(self.bus, now)
         # duckd 的 _reset_session：每次 start 重來（里程本身累積、不歸零，和 duckd 一樣）
         self.unwrap = {i: W.Unwrapper() for i in self.core.ids}
@@ -433,6 +438,8 @@ class FakeDuckd:
             return {"ok": False, "reason": "unsupported", "error": "履帶不能側移"}
         if not 0 < dur <= COMMAND_MAX_S:
             return {"ok": False, "reason": "invalid", "error": f"duration 要在 0～{COMMAND_MAX_S:g} 秒"}
+        if (pre := self.own.outranked(source, now)) is not None:  # 先看擁有權再看 ready（duckd #263）
+            return pre
         if self.state != "ready":
             return {"ok": False, "reason": "not_ready", "error": f"履帶是 {self.state}（先 drive-start）"}
         if (pre := self.own.claim(source, now, now + dur + LEASE_GRACE_S)) is not None:
@@ -455,6 +462,8 @@ class FakeDuckd:
         deg, dur, max_yaw = float(req["deg"]), float(req.get("duration", 0.5)), req.get("max_yaw")
         t = self.core.turn
         heartbeat = t is not None and t.turn_id == turn_id
+        if not heartbeat and (pre := self.own.outranked(source, now)) is not None:
+            return pre
         if not heartbeat and self.state != "ready":
             return {"ok": False, "reason": "not_ready", "error": f"履帶是 {self.state}（先 drive-start）"}
         if heartbeat and self.own.heartbeat_ended(turn_id):
@@ -471,9 +480,9 @@ class FakeDuckd:
         source = req.get("source", DEFAULT_SOURCE)
         if (err := self.own.check_source(source)) is not None:
             return {"ok": False, "reason": "invalid", "error": err}
-        if self.own.blocked(source, now):  # 導航的停止不能停掉人的操作；人的停止一律有效
-            return self.own.preempted(source, now)
-        self.own.clear()
+        # 導航的停止不能停掉人的操作；人已經停了的保留期裡導航收尾的停止回 ok；人的停止一律有效、留保留期
+        if (r := self.own.stop(source, f"local drive-stop（{source}）", now)) is not None:
+            return {**r, "state": self.state} if r.get("ok") else r
         self._cmd_until = None
         if self.state == "ready":
             self.core.stop_command(now)
@@ -495,6 +504,7 @@ class FakeDuckd:
                # 開車擁有權（ADR-0028 §2.3 第 3 點）：和 duckd 的 TrackDrive 同規則（drive_owner.py）
                "owner": self.own.view(now), "preempted_count": self.own.preempted_count,
                "last_preempted": self.own.last_preempted,
+               "last_stop": self.own.last_stop,
                # 模擬導航任務（mock，真 duckd 沒有這個欄位）
                "mock_mission": self._mission_view(now),
                "limits": {"ready_idle_s": READY_IDLE_S, "max_track_speed_mps": round(d.cfg.max_track_speed, 3),

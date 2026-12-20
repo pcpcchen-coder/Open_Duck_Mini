@@ -362,9 +362,10 @@ def test_stop_mission_button_sends_operator_stop(rig):
     rig.run(0.5)
     rig.t.tick(force=True)
     tr = rig.app.state()["tracks"]
-    assert tr["owner"] is None and tr["mock_mission"]["running"] is False
-    # 人的停止清掉擁有者、車進入 stopping：導航下一筆回 not_ready（和真 duckd 一樣，不是 preempted）→ 任務結束
-    assert tr["mock_mission"]["last"]["result"] == "failed"
+    # 人的停止：擁有權留在人身上（保留期 hold "stop"，duckd #263），導航下一筆回 preempted → 任務結束
+    assert tr["owner"]["source"] == "operator" and tr["owner"]["hold"] == "stop"
+    assert tr["last_stop"]["source"] == "operator" and tr["mock_mission"]["running"] is False
+    assert tr["mock_mission"]["last"]["result"] == "preempted"
     rig.run(2.0)
     assert rig.fake.state == "off"  # 照斜坡停下後放鬆，導航沒有再開
 
@@ -375,10 +376,10 @@ def test_old_duckd_without_owner_field_shows_nothing(joints_file, config_file, t
 
     def strip(req):  # #258 之前的 duckd：drive-status 沒有 owner 這幾個欄位
         rep = orig(req)
-        for k in ("owner", "preempted_count", "last_preempted", "mock_mission"):
+        for k in ("owner", "preempted_count", "last_preempted", "last_stop", "mock_mission"):
             rep.pop(k, None)
         return rep
     r.fake.handle = strip
     r.run(0.5)
     tr = r.app.state()["tracks"]
-    assert tr["owner_known"] is False and tr["owner"] is None and tr["last_preempted"] is None
+    assert tr["owner_known"] is False and tr["owner"] is None and tr["last_preempted"] is None and tr["last_stop"] is None

@@ -168,7 +168,7 @@ def real_handle(td, req: dict, now: float) -> dict:
     if cmd == "drive-stop":
         return td.stop(now, "test", source=source)
     if cmd == "drive-start":
-        return td.start(now)
+        return td.start(now, source=source)
     if cmd == "drive-turn":
         return td.turn(req.get("deg"), req.get("turn_id"), req.get("duration", 0.5), req.get("max_yaw"), now, source=source)
     vals = [float(req.get(k, 0.0)) for k in ("vx", "vy", "yaw")] + [float(req.get("duration", 1.0))]
@@ -177,13 +177,14 @@ def real_handle(td, req: dict, now: float) -> dict:
 
 def essence(rep: dict) -> dict:
     """要一樣的部分：ok、reason、擁有者的來源與 turn_id、轉向結果、被搶的計數與最後一次。"""
-    owner, turn, lp = rep.get("owner"), rep.get("turn"), rep.get("last_preempted")
+    owner, turn, lp, ls = rep.get("owner"), rep.get("turn"), rep.get("last_preempted"), rep.get("last_stop")
     out = {"ok": rep.get("ok"), "reason": rep.get("reason"), "already": rep.get("already"),
-           "owner": None if owner is None else (owner["source"], owner.get("turn_id")),
+           "owner": None if owner is None else (owner["source"], owner.get("turn_id"), owner.get("hold")),
            "turn": None if turn is None else (turn.get("turn_id"), turn.get("active"), turn.get("result"))}
     if "preempted_count" in rep:
         out.update(state=rep.get("state"), preempted_count=rep["preempted_count"],
-                   last_preempted=None if lp is None else (lp["source"], lp["by"]))
+                   last_preempted=None if lp is None else (lp["source"], lp["by"]),
+                   last_stop=None if ls is None else ls["source"])
     return out
 
 
@@ -213,7 +214,25 @@ SCRIPT = [
     (0.0, {"cmd": "drive-cmd", "vx": 0.06, "yaw": 0.0, "duration": 0.5, "source": "mission"}),  # 人在轉：preempted
     (0.0, {"cmd": "drive-turn", "deg": -30, "turn_id": "nav-2", "duration": 0.5, "source": "mission"}),  # preempted
     (0.0, {"cmd": "drive-cmd", "vx": 0.06, "yaw": 0.0, "duration": 0.5, "source": "nav"}),  # 不認得的來源
-    (0.0, {"cmd": "drive-stop"}),  # 人的停止一律有效
+    (0.0, {"cmd": "drive-cmd", "vx": 0.1, "yaw": 0.0, "duration": 0.5}),  # 人開快一點：停的時候要減速一段時間
+    (0.4, {"cmd": "drive-cmd", "vx": 0.1, "yaw": 0.0, "duration": 0.5}),
+    (0.4, {"cmd": "drive-cmd", "vx": 0.1, "yaw": 0.0, "duration": 0.5}),
+    (0.0, {"cmd": "drive-stop"}),  # 人的停止一律有效，擁有權留在人身上（保留期，duckd #263）
+    (0.0, {"cmd": "drive-status"}),
+    # 人停車後的保留期：導航不能重新開，收尾的停止照樣成功
+    (0.0, {"cmd": "drive-start", "source": "mission"}),  # preempted
+    (0.0, {"cmd": "drive-cmd", "vx": 0.06, "yaw": 0.0, "duration": 0.5, "source": "mission"}),  # 先看擁有權：preempted
+    (0.0, {"cmd": "drive-turn", "deg": 30, "turn_id": "nav-3", "duration": 0.5, "source": "mission"}),  # preempted
+    (0.0, {"cmd": "drive-stop", "source": "mission"}),  # 收尾的停止：ok，不算被搶
+    (2.0, {"cmd": "drive-status"}),  # 已經停穩關扭力：保留期從那一刻重算，還在
+    (0.0, {"cmd": "drive-start", "source": "mission"}),  # preempted
+    # 停止後 3.1 s：車在停止後 0.15 s 停穩關扭力（減速度 1.0 m/s²），保留期從那一刻重算到 3.15 s，所以還在；
+    # 沒有重算的話 3.0 s 就到期（時鐘是確定的，每拍 0.05 s）
+    (1.1, {"cmd": "drive-status"}),
+    (2.4, {"cmd": "drive-status"}),  # 保留期過了
+    (0.0, {"cmd": "drive-cmd", "vx": 0.06, "yaw": 0.0, "duration": 0.5, "source": "mission"}),  # off：not_ready
+    (0.0, {"cmd": "drive-start", "source": "mission"}),  # 可以開了
+    (0.0, {"cmd": "drive-stop", "source": "mission"}),  # 導航自己的停止：沒有保留期
     (0.0, {"cmd": "drive-status"}),
 ]
 
@@ -242,11 +261,15 @@ def test_arbitration_matches_real_duckd_for_the_same_commands():
         seen.append(a)
     # 這串指令真的走過各種情況（不是兩邊都一直回錯誤）
     reasons = [s["reason"] for s in seen]
-    assert reasons.count("preempted") == 4 and "invalid" in reasons
+    assert reasons.count("preempted") == 8 and "invalid" in reasons and "not_ready" in reasons
     assert any(s["turn"] and s["turn"][2] == "preempted" for s in seen)
     assert any(s["turn"] and s["turn"][0] == "nav-0" and s["turn"][2] not in (None, "preempted") for s in seen)
     assert seen[1]["already"] is True
-    assert seen[-1]["preempted_count"] == 4 and seen[-1]["owner"] is None
+    held = [s for s in seen if s["owner"] and s["owner"][2] == "stop"]
+    assert held and all(s["owner"][0] == "operator" for s in held)
+    assert any(s.get("state") == "off" and s["owner"] and s["owner"][2] == "stop" for s in seen)  # 停穩後保留期還在
+    assert SCRIPT[-6][0] == 1.1 and seen[-6]["owner"] == ("operator", None, "stop")  # 停止後 3.1 s 還在：證明是從停穩關扭力那一刻重算
+    assert seen[-1]["owner"] is None and seen[-1]["last_stop"] == "mission" and seen[-1]["preempted_count"] == 0
 
 
 def test_fake_mission_drives_as_mission_and_yields_to_operator():
