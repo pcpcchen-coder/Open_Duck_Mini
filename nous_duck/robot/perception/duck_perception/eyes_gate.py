@@ -76,11 +76,16 @@ def judge(status: dict | None, max_age_s: float = MAX_HEARTBEAT_AGE_S) -> GateRe
 
 def query_duckd(path: Path = DUCKD_SOCKET, timeout_s: float = _TIMEOUT_S) -> dict | None:
     """送 `{"cmd":"status"}`，回傳解析後的回覆；連不到、逾時、格式不對都回 None。"""
+    return request_duckd({"cmd": "status"}, path, timeout_s)
+
+
+def request_duckd(payload: dict, path: Path = DUCKD_SOCKET, timeout_s: float = _TIMEOUT_S) -> dict | None:
+    """送一個本機控制指令（一行 JSON），回傳解析後的回覆；連不到、逾時、格式不對都回 None。"""
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.settimeout(timeout_s)
             s.connect(str(path))
-            s.sendall(b'{"cmd": "status"}\n')
+            s.sendall(json.dumps(payload).encode("utf-8") + b"\n")
             buf = b""
             while not buf.endswith(b"\n") and len(buf) < 1 << 20:
                 chunk = s.recv(65536)

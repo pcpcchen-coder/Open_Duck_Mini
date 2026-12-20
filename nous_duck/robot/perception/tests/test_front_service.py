@@ -228,6 +228,21 @@ def test_yaw_off_is_head_pose():
     assert hz.step()["reason"] == "head_pose"
 
 
+@pytest.mark.parametrize("missing", ["head_yaw", "head_roll"])
+def test_missing_yaw_or_roll_is_head_pose(missing):
+    """讀回少了 yaw 或 roll：當成不在位（保守），不當成 0 放行。"""
+    hz = Harness()
+
+    def st():
+        s = status(clock=hz.clock)
+        del s["head"]["actual_deg"][missing]
+        return s
+
+    hz.status = st
+    m = hz.step()
+    assert m["reason"] == "head_pose"
+
+
 def test_pitch_uses_readback_sum():
     """脖子和頭各比校正多低 2°（和 4°）：兩個都算進去就沒有誤報；只看 head_pitch 會差 2°，合成畫面上會誤報（紀錄 §2.3）。"""
     hz = Harness()

@@ -5,12 +5,16 @@
 每個週期（預設 10 Hz）：
 
 1. 問 duckd 的 `status`（本機 UNIX socket，和 `eyes_gate` 同一條），讀 `head`：
-   - `head.look.requested`：導航的看路請求有沒有在有效期內。**這就是「導航任務期間」的訊號**：runner 在任務中想前進時
-     每 0.5 s 送一次 `head-look`（ttl ≤ 1 s），任務結束、失敗、被搶車時送 `release`，runner 當掉時 1 s 後自己過期。
+   - `head.look.requested`：導航的看路請求有沒有在有效期內。**這就是「導航任務期間」的訊號**：runner 從任務開始到結束
+     每 0.5 s 送一次 `head-look`（ttl ≤ 1 s；C 線 #298：停下、原地轉、倒退、重新規劃都照送，有沒有帶 `--front-camera`
+     都送），任務結束、失敗、被搶車時送 `release`，runner 當掉時 1 s 後自己過期。
+     所以這個服務常駐、又有校正檔時，**沒帶 `--front-camera` 的導航任務也會開鏡頭**（只是導航不讀）。這符合
+     使用者「只在導航任務期間開」的決定（整合線 2026-12-21 同意）。互動校正程式（`front_calib_run`）送的看路請求
+     也一樣是 `source: mission`，所以重新校正前要先停掉這個服務，不然兩邊會搶同一支鏡頭。
    - `head.actual_deg`、`head.actual_t`：頭的讀回角度與讀回時間（`time.monotonic()`，和拍攝時間同一個時鐘）。
    - `head.look.at_pose`、`head.look.blocked`、`head.owner`。
 2. **鏡頭只在導航任務期間開**（使用者 2026-12-20 決定）：看路請求有效 → 開；請求過期後再等 `grace_s`（預設 5 s，
-   避免任務中短暫沒有請求時一直開關）就關。沒有校正檔時**不開鏡頭**，直接回 `no_calibration`。
+   避免 runner 重啟等短暫空檔一直開關）就關。沒有校正檔時**不開鏡頭**，直接回 `no_calibration`。
    開鏡頭照舊經過 `uvc.UvcStereoSource`：眼睛沒在顯示就不准開（`eyes_gate`，沒有旁路），開著時眼睛外環亮。
 3. 鏡頭開著：抓一張新的（先丟掉緩衝裡的一張），用讀回的頭角度跑 `FrontObstacleDetector`，送一包。
    鏡頭沒開、開不起來、掉了：送 `camera_off`（任務期間 5 Hz，沒有任務時 1 Hz）。
@@ -20,10 +24,11 @@
 （`robot.xml` 兩個都是 `axis="0 0 1"`、中間沒有旋轉；休息姿勢兩個都是負值往下），所以鏡頭俯角跟著
 **`neck_pitch + head_pitch` 的和**走。送進偵測的 `HeadReading.pitch_deg` 就是這個和，校正檔的 `head_pitch_ref_deg`
 也要用同樣的和（`front_calib.CameraPose`）。脖子轉動也會讓鏡頭位置移一點（±5° 約 1 cm 高度），**沒修正**。
-`head_yaw`、`head_roll` 不修正：偏離超過 `yaw_roll_tol_deg`（2°，未校準）就當成頭不在位（`head_pose`）。
+`head_yaw`、`head_roll` 不修正：偏離超過 `yaw_roll_tol_deg`（2°，未校準）就當成頭不在位（`head_pose`）；
+讀回裡**沒有** `head_yaw` 或 `head_roll` 也當成不在位（保守；duckd 現在四個關節都會回）。
 
 回報 `head_pose` 的情況：duckd 連不到或沒有讀回、`look.blocked` 不是 null（頭被對話、手勢、本機操控、追蹤拿走，
-或停放、放鬆、休息、急停）、`look.at_pose` 不是 true、讀回時間和拍攝時間差超過 `head_max_age_s`、yaw／roll 偏太多。
+或停放、放鬆、休息、急停）、`look.at_pose` 不是 true、讀回時間和拍攝時間差超過 `head_max_age_s`、yaw／roll 偏太多或沒有讀回。
 
 驗證層級：**單元測試（假 duckd status、合成雙目畫面 mock、假 UDP）**。沒有接真的鏡頭跑過、沒有上 Pi。
 已知沒量的：`status` 在 Pi 上一次要多久（回覆很大）、UVC 緩衝讓實際曝光比 `t_capture` 早多少（`t_capture` 是取出畫面的時間）。
@@ -35,6 +40,7 @@ from __future__ import annotations
 import argparse
 import ipaddress
 import json
+import math
 import socket
 import sys
 import time
@@ -96,8 +102,9 @@ def head_from_status(status: dict | None) -> HeadState:
         owner=head.get("owner") if isinstance(head.get("owner"), str) else None,
         blocked=blocked if isinstance(blocked, str) else None,
     )
-    yaw = float(actual.get("head_yaw", 0.0) or 0.0)
-    roll = float(actual.get("head_roll", 0.0) or 0.0)
+    # 沒有 yaw／roll 讀回就當成偏很多（不在位），不要當成 0 放行
+    yaw = float(actual["head_yaw"]) if isinstance(actual.get("head_yaw"), (int, float)) else math.inf
+    roll = float(actual["head_roll"]) if isinstance(actual.get("head_roll"), (int, float)) else math.inf
     return HeadState(reading, requested, float(t) if isinstance(t, (int, float)) else None, None, (yaw, roll))
 
 
@@ -213,6 +220,8 @@ class FrontObstacleService:
         if abs(t_capture - head.actual_t) > self.cfg.head_max_age_s:
             return f"head readback {abs(t_capture - head.actual_t):.2f} s from capture"
         yaw, roll = head.yaw_roll_deg
+        if not (math.isfinite(yaw) and math.isfinite(roll)):
+            return "no head yaw/roll readback"
         if max(abs(yaw), abs(roll)) > self.cfg.yaw_roll_tol_deg:
             return f"head yaw/roll {yaw:.1f}/{roll:.1f} deg"
         return None
