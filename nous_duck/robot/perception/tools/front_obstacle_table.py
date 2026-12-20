@@ -64,6 +64,23 @@ def main() -> None:
             cells.append(f"{n}/5")
         print(f"| {w * 100:.0f} cm | " + " | ".join(cells) + " |")
 
+    print("\n## seen：淨空地板各距離看過的半寬（右／左，m；偵測範圍上限 0.40）")
+    print("| 機身 x | 低頭 35° | 低頭 40° |")
+    print("|---|---|---|")
+    by_pitch = {}
+    for pitch in (35.0, 40.0):
+        cc = nominal_mock_calib(pitch_down_deg=pitch)
+        dd = FrontObstacleDetector(cc)
+        hh = HeadReading(cc.camera_pose.head_pitch_ref_deg, at_pose=True)
+        L, R = render_pair(cc, FloorScene())
+        by_pitch[pitch] = {row[0]: row for row in dd.detect(L, R, hh).seen}
+    for x0 in (0.3, 0.35, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.2, 1.35):
+        cells = []
+        for pitch in (35.0, 40.0):
+            row = by_pitch[pitch].get(round(x0, 3))
+            cells.append(f"{row[1]:+.2f}／{row[2]:+.2f}" if row else "—")
+        print(f"| {x0:.2f}～{x0 + 0.05:.2f} | " + " | ".join(cells) + " |")
+
     print("\n## 淨空地板：有點就是誤報")
     false_frames = 0
     for s in range(20):

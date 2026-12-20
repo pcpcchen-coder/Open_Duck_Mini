@@ -14,6 +14,7 @@ from duck_perception.front_obstacles import (
     REASONS,
     DetectorParams,
     FrontObstacleDetector,
+    FrontObstacleResult,
     HeadReading,
     check_message,
     front_obstacles_message,
@@ -64,20 +65,28 @@ def test_box_nearest_point_within_2cm(det, x_front):
     assert r.points, "box not detected"
     nearest = r.points[0][0]
     assert abs(nearest - x_front) < 0.02  # PR 1 驗收：x 誤差 < 2 cm
-    assert all(abs(y) <= 0.16 for _, y in r.points)
+    # 凸起點都在箱子上；洞點（箱子旁邊被擋住、只有一眼看到的地面）可以在走廊外
+    assert all(abs(y) <= 0.16 for (_, y), src in zip(r.points, r.point_src) if src == "bump")
     # 箱子後面被擋住：coverage 截在箱子
     assert r.coverage["x_max"] == pytest.approx(nearest, abs=1e-6)
 
 
-def test_box_off_corridor_is_ignored(det):
+def test_box_off_corridor_is_reported_but_does_not_cut_coverage(det):
+    """偵測範圍放寬到 0.40 m（C 線繞路用）：走廊外的箱子照報，但停車走廊的 coverage 不被它截掉。"""
     r = run(det, FloorScene(boxes=[box(0.6, half_w=0.08, y=0.40)]))
-    assert r.valid and r.points == []
+    assert r.valid and r.points
+    assert all(y > 0.16 for _, y in r.points)
+    assert r.coverage["x_max"] > 1.2
+    for x0, _, y_left in r.seen:
+        if 0.6 <= x0 < 0.9:
+            assert y_left <= 0.32  # 不越過箱子
 
 
 def test_box_half_in_corridor_is_reported_on_its_side(det):
     r = run(det, FloorScene(boxes=[box(0.6, half_w=0.10, y=0.20)]))
     assert r.points
-    assert all(0.09 <= y <= 0.16 for _, y in r.points)
+    assert all(0.09 <= y <= 0.40 for _, y in r.points)
+    assert r.coverage["x_max"] < 0.61
 
 
 def test_thin_post_detected_at_640(det):
@@ -289,3 +298,130 @@ def test_row_with_hole_is_not_seen(det):
     r = run(det, FloorScene(boxes=[SceneBox(0.7, 1.0, -hw, hw, 0, 0.1, textured=False, albedo=128)]))
     assert r.coverage["x_max"] <= 0.72
     assert r.stats["hole_points"] > 0
+
+
+# ---- seen（給繞路用的看過範圍）與 point_src（C 線 2026-12-20 定的格式） ----
+
+
+def test_clear_floor_seen_widens_with_distance(det):
+    r = run(det, FloorScene())
+    xs = [row[0] for row in r.seen]
+    assert xs == sorted(xs) and xs[0] < 0.4 and xs[-1] >= 1.3
+    assert all(round(b - a, 3) == 0.05 for a, b in zip(xs, xs[1:]))  # 淨空時沒有缺口
+    near, far = r.seen[0], r.seen[-1]
+    assert -0.30 < near[1] < -0.20 and 0.20 < near[2] < 0.30  # 近處畫面只看得到約 0.24 m
+    assert far[1] == -0.40 and far[2] == 0.40
+    assert r.point_src == []
+
+
+def test_seen_stops_before_box_and_its_shadow(det):
+    r = run(det, FloorScene(boxes=[box(0.9)]))
+    assert r.seen
+    assert all(x0 + 0.05 <= 0.9 + 1e-9 for x0, _, _ in r.seen)
+
+
+def test_seen_narrows_beside_side_box(det):
+    r = run(det, FloorScene(boxes=[box(0.6, half_w=0.10, y=0.25)]))  # y 0.15～0.35
+    rows = [row for row in r.seen if 0.6 <= row[0] < 0.9]
+    assert rows
+    assert all(y_left <= 0.15 for _, _, y_left in rows)
+    assert all(y_right <= -0.30 for _, y_right, _ in rows)  # 右邊照樣看得到
+
+
+def test_seen_cut_at_last_kept_point_when_truncated(det):
+    boxes = [SceneBox(x, x + 0.05, y - 0.02, y + 0.02, 0, 0.35) for x in (0.45, 0.6, 0.75, 0.9, 1.05, 1.2) for y in (-0.12, -0.04, 0.04, 0.12)]
+    r = run(det, FloorScene(boxes=boxes))
+    assert r.stats["truncated"] and len(r.points) == 64
+    assert all(x0 + 0.05 <= r.points[-1][0] for x0, _, _ in r.seen)  # 全在走廊裡：第一個被丟掉的點在最後保留點之後
+
+
+def test_point_src_matches_points(det):
+    r = run(det, FloorScene(boxes=[box(0.9), SceneBox(0.6, 0.9, -0.3, -0.2, 0, 0.1, textured=False, albedo=128)]))
+    assert len(r.point_src) == len(r.points) and set(r.point_src) == {"bump", "hole"}
+    assert [pt[0] for pt in r.points] == sorted(pt[0] for pt in r.points)
+    plain = [pt for pt, src in zip(r.points, r.point_src) if src == "hole" and pt[1] < -0.15]
+    assert plain and abs(min(x for x, _ in plain) - 0.6) < 0.03
+
+
+def test_textured_box_front_is_bump(det):
+    r = run(det, FloorScene(boxes=[box(0.9)]))
+    assert r.point_src[0] == "bump"
+
+
+def test_seen_and_src_in_message(det):
+    r = run(det, FloorScene(boxes=[box(0.9)]))
+    m = front_obstacles_message(r, 1, 1.0, True)
+    assert check_message(m) is None
+    assert m["seen"] == r.seen and m["point_src"] == r.point_src
+    bad = front_obstacles_message(run(det, FloorScene(brightness=0.03)), 2, 1.0, True)
+    assert bad["seen"] is None and bad["point_src"] == [] and check_message(bad) is None
+
+
+def test_message_worst_case_size():
+    """64 點、point_src 64 個、seen 滿 21 段：緊湊 JSON（送出時用 separators）仍 < 2.5 KB（§8.1）。"""
+    res = FrontObstacleResult(
+        True, "ok", [(1.234 + i * 0.001, -0.123) for i in range(64)], {"x_min": 0.372, "x_max": 1.234, "half_w": 0.16},
+        HeadReading(-38.2, 0.1, True, "nav_look", None), {}, ["bump"] * 64, [[round(0.35 + 0.05 * i, 3), -0.395, 0.395] for i in range(21)],
+    )
+    m = front_obstacles_message(res, 123456, 81234.5121, False)
+    assert check_message(m) is None
+    assert len(json.dumps(m, separators=(",", ":"))) < 2560
+
+
+def _ok_msg(det):
+    return front_obstacles_message(run(det, FloorScene(boxes=[box(0.9)])), 1, 1.0, True)
+
+
+def test_check_message_optional_fields_may_be_absent(det):
+    m = _ok_msg(det)
+    del m["seen"], m["point_src"]
+    assert check_message(m) is None
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda m: m.update(point_src=m["point_src"][:-1]),
+        lambda m: m.update(point_src=["bump"] * (len(m["points"]) - 1) + ["edge"]),
+        lambda m: m.update(seen=[[0.4, 0.01, 0.2]]),
+        lambda m: m.update(seen=[[0.4, -0.2, -0.01]]),
+        lambda m: m.update(seen=[[0.45, -0.2, 0.2], [0.4, -0.2, 0.2]]),
+        lambda m: m.update(seen=[[0.4, -0.2]]),
+        lambda m: m.update(seen="all"),
+        lambda m: m.update(extra=1),
+    ],
+)
+def test_check_message_rejects_bad_seen_and_src(det, mutate):
+    m = _ok_msg(det)
+    mutate(m)
+    assert check_message(m) is not None
+
+
+def test_check_message_invalid_needs_null_seen(det):
+    m = front_obstacles_message(run(det, FloorScene(brightness=0.03)), 2, 1.0, True)
+    m["seen"] = []
+    assert check_message(m) is not None
+
+
+# ---- 截斷時走廊裡的點優先（整合線 2026-12-20 指出：走廊外近處雜物會把走廊裡較遠的障礙擠掉） ----
+
+_CLUTTER = [SceneBox(x, x + 0.03, s * y - 0.015, s * y + 0.015, 0, 0.3) for x in (0.42, 0.5, 0.58, 0.66, 0.74, 0.82) for y in (0.2, 0.26, 0.32, 0.38) for s in (1, -1)]
+
+
+@pytest.mark.parametrize("textured", [True, False])
+def test_corridor_obstacle_not_crowded_out_by_side_clutter(det, textured):
+    """走廊外近處 48 根小柱子（點數遠超過 64）＋走廊正中 0.95 m 的箱子：箱子一定要報，coverage 截在它前面。"""
+    r = run(det, FloorScene(boxes=_CLUTTER + [SceneBox(0.95, 1.25, -0.08, 0.08, 0, 0.2, textured=textured, albedo=128)]))
+    assert r.valid and r.stats["truncated"] and len(r.points) == 64
+    corridor = [pt for pt in r.points if abs(pt[1]) <= 0.16]
+    assert corridor and abs(corridor[0][0] - 0.95) < 0.03
+    assert r.coverage["x_max"] <= 0.96
+    assert all(x0 + 0.05 <= 0.95 for x0, _, _ in r.seen)  # 箱子的位置不算看過
+    assert [pt[0] for pt in r.points] == sorted(pt[0] for pt in r.points)
+    assert len(r.point_src) == 64
+
+
+def test_side_points_fill_remaining_slots_nearest_first(det):
+    r = run(det, FloorScene(boxes=_CLUTTER + [SceneBox(0.95, 1.25, -0.08, 0.08, 0, 0.2)]))
+    side = [pt[0] for pt in r.points if abs(pt[1]) > 0.16]
+    assert side and min(side) < 0.45  # 剩下的名額給走廊外最近的
