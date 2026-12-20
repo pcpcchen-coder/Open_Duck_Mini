@@ -137,7 +137,7 @@ A 線要把走路指令來源做成可換的（操作頁「按住才走」、duc
 | [`maps/firstrun_line.duckmap.json`](maps/firstrun_line.duckmap.json) | **合成的直線空地**（fixture，ADR-0028 §6 首跑量誤差用）。由 `maps/make_firstrun_line.py` 產生：起點 (0, 0) 朝 +x，`line_1m`…`line_4m`，沒有任何障礙；現場淨空由人確認 |
 | [`duck_nav/homebase.py`](duck_nav/homebase.py) | **鴨子的家**（ADR-0028 §2.7）：充電座貼牆、推起點與家附近的目的地、檢查、地圖旁的覆蓋檔 `<名稱>.home.json`；命令列 `show`／`check`／`set`／`serve`（JSON），給控制台呼叫。只用合成地圖測過 |
 | [`duck_nav/tapgo.py`](duck_nav/tapgo.py) | **點地圖出發**（ADR-0030，第一批）：出發前依序檢查（任務鎖、人正在開車或剛按停、位姿、地圖內、沒掃到、禁區、站得下、已經在這、規劃得通、距離上限），再用定位器沿規劃路線預估終點不確定度，超過 0.30 m 就不出發（回 `code`、中文 `message`、`reach_m`、`reach_at`、站不下時的 `suggest`）；位姿檔 `~/duck/nav/state/pose.json`（記當下 duckd 的里程、航向、boot_id，被開過、搬過、重開機就失效）；任務鎖 `mission.lock`（`flock`，家分頁的 `set` 也查）；命令列 `check`／`serve`（閒置 120 s 自己結束）／`pose show｜set-home｜set`／`run`（JSON 行：`accepted` → 每 0.5 s `progress` → `event` → `result`；任意點目的地 `map_point`、可選終點方向、時間上限＝預估 × 1.5 ＋ 30 s；stdin EOF、SIGTERM、SIGINT 都取消並送 `drive-stop`；完成、失敗、取消都寫位姿檔）。SSH 手動跑的 `duck_nav.runner go` 也拿同一個鎖、寫同一份位姿檔（`--state-dir`）。驗證層級：單元測試＋假 duckd（mock），合成地圖；預估和假 duckd 整趟模擬比對 3/3 一致 |
-| [`duck_nav/front.py`](duck_nav/front.py) | **前方鏡頭的接收**（ADR-0029 §8）：檢查 `front_obstacles` 封包、留最新一包、0.3 s 過期、UDP 接收、近車圖層（看到的點記在地圖座標，90 s、2 m、只在 `coverage` 內清）。navigator 的鏡頭模式（`front_vision`）：停止區看當拍的點＋近車圖層（走廊半寬 0.16 m）、看不清楚不前進（可以原地轉）、停滿 4 s 才把近車圖層併進規劃重新繞、每個障礙各繞兩次（離上次被擋 1 m 歸零）、想前進卻看不清楚連續 10 s 失敗（`lost`＋`vision_unavailable`；中間收到一包看得清楚的就重算）、頭被借走另計 60 s、頭停放直接失敗、繞兩次都失敗是 `blocked`＋`front_obstacle`。離座、靠座、退出充電座往前走時也過同一個判斷（不繞路，被擋就等，連續 20 s 失敗；靠座時充電座本身不算障礙）；倒退沒有鏡頭保護，第一次倒退時記 `mission_progress`（`front_camera_not_covering`）。停止區（機身 x 0.05～0.30）整段在鏡頭盲區，全靠近車圖層的記憶，直接在 0.35 m 內出現的東西看不到。執行器與 `tapgo run` 加 `--front-camera` 才打開；沒給＝第一階段，行為不變。驗證層級：單元測試＋假 duckd＋假鏡頭（mock，照假箱子幾何算點，不是雙目偵測） |
+| [`duck_nav/front.py`](duck_nav/front.py) | **前方鏡頭的接收**（ADR-0029 §8）：檢查 `front_obstacles` 封包、留最新一包、0.3 s 過期、UDP 接收、近車圖層（看到的點記在地圖座標，90 s、2 m、只在 `coverage` 內清）。navigator 的鏡頭模式（`front_vision`）：停止區看當拍的點＋近車圖層（走廊半寬 0.16 m）、看不清楚不前進（可以原地轉）、停滿 4 s 才把近車圖層併進規劃重新繞（障礙後方被擋住、`seen` 沒記到是地面的 0.30 m 當成延伸）、每個障礙各繞兩次（離上次被擋 1 m 歸零）、想前進卻看不清楚連續 10 s 失敗（`lost`＋`vision_unavailable`；中間收到一包看得清楚的就重算）、頭被借走另計 60 s、頭停放直接失敗、繞兩次都失敗是 `blocked`＋`front_obstacle`。離座、靠座、退出充電座往前走時也過同一個判斷（不繞路，被擋就等，連續 20 s 失敗；靠座時充電座本身不算障礙）；倒退沒有鏡頭保護，第一次倒退時記 `mission_progress`（`front_camera_not_covering`）。停止區（機身 x 0.05～0.30）整段在鏡頭盲區，全靠近車圖層的記憶，直接在 0.35 m 內出現的東西看不到。執行器與 `tapgo run` 加 `--front-camera` 才打開；沒給＝第一階段，行為不變。驗證層級：單元測試＋假 duckd＋假鏡頭（mock，照假箱子幾何算點，不是雙目偵測） |
 | `tests/` | 295 項（其中 1 項標 `slow`） |
 
 真的家的地圖含格局資料，**不進 repo**，只存在 Nous 與鴨子本機（`CLAUDE.md` 隱私規則）。
@@ -258,9 +258,9 @@ python maps/make_firstrun_line.py --check      # 直線空地跟產生器一致
 - 沒有做：太暗就不走、落差偵測、跨樓層、建圖工具、`find_person`、`follow_me`、`wait_here`。
 - 前方鏡頭模式（ADR-0029，2026-12-21 第一批）還沒做的：
   - **失敗時講一聲**（`express dizzy`＋`dizzy_wobble`，ADR-0029 §8.8）還沒接，另開 PR。
-  - `seen`（繞路用的看過範圍）收了但還沒用：重新規劃時沒有限制路線只走看過的地方；沒看過的地方在柵格上當成空的。低頭 35° 時車頭附近只看得到約 ±0.24 m（合成量測），繞路時側面可能擦到沒看到的東西。
+  - `seen`（2026-12-21 接上，做法比原本講的窄）：只用來判斷**障礙後方被擋住、看不到的部分**。停滿 4 s 重新規劃時，近車圖層每個點從鏡頭看過去的後方 0.30 m 內、沒記到是地面的格子，當成障礙的延伸（只膨脹機身半寬 0.14 m，記 30 s，之後看到是地面就清掉）。**沒有**把整個視野裡沒看過的地方都擋掉：`seen` 的格式是「從中線往兩側連續」，中線被擋住的整列不給，照那樣擋的話，門前放一個箱子，整個門口都會過不去（合成地圖模擬）。視野外（兩側、盲區）照舊當成空的，繞路時側面仍可能擦到完全沒看過的東西。數值都是暫定。
   - 洞點（`point_src: hole`）和凸起點一樣膨脹（偏保守），還沒放小。
-  - 真的鏡頭服務（D 線 PR 3）與 duckd 的看路請求（A 線 PR 5）還沒有；目前只有假鏡頭（mock）測過。
+  - 真的鏡頭服務（D 線 PR 3）與 duckd 的看路請求（A 線 PR 5）還沒有；目前只有假鏡頭（mock）測過。假鏡頭 2026-12-21 改成只看得到箱子朝向鏡頭的那一面（照實有遮蔽），也會送 `seen`。
 - 還沒跟 duckd 實際接起來。
 
 ### 履帶實機測試前要注意（2026-12-12）

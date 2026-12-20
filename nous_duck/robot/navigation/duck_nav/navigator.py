@@ -20,7 +20,7 @@ import math
 import time
 from dataclasses import dataclass, field
 
-from .front import STALE, NearLayer
+from .front import STALE, NearLayer, SeenLayer
 from .gait import GaitModel
 from .geometry import Pose2D, rect_distance, to_body, to_map, wrap
 from .localization import Localizer, LocalizerConfig
@@ -98,6 +98,15 @@ class NavConfig:
     front_phase_block_fail_s: float = 20.0
     #: 靠座（dock_approach）時，落在地圖上充電座結構（外擴這麼多）裡的點不算障礙：面向充電座走，一定看得到它
     front_dock_ignore_m: float = 0.10
+    #: 繞路時障礙往後看不到的部分（ADR-0029 §8.7；數值暫定）：停下重新規劃時，近車圖層每個點從鏡頭看過去的後方
+    #: 這麼深、而且沒記到是地面（`seen`）的格子，當成障礙的延伸（只膨脹機身半寬）。鏡頭只看得到障礙的正面，
+    #: 箱子有多深看不到；不延伸的話，繞過去時車身側面可能擦到它的後半段。感知沒給 `seen`（舊版）時不延伸。
+    front_shadow_replan: bool = True
+    front_shadow_depth_m: float = 0.30
+    #: 離車中心這麼近的格子不標（車身自己站的地方，標了會規劃不出去）
+    front_shadow_keep_clear_m: float = 0.30
+    #: 標成不能走的格子記多久（s）；之後看到是地面就提早清掉
+    front_shadow_ttl_s: float = 30.0
     progress_interval_s: float = 5.0
     #: 送出移動指令後多久還沒踏步就算沒起步。
     stall_s: float = 3.0
@@ -244,6 +253,8 @@ class Navigator:
         self._stopzone_since: float | None = None
         #: 前方鏡頭模式（ADR-0029）：近車圖層、停止區累積秒數（看不清楚時暫停）、看不清楚與頭被借走的連續秒數
         self._near = NearLayer()
+        self._seen = SeenLayer()
+        self._seen_given = False  # 最近一包看得清楚的資料有沒有帶 `seen`
         self._front_reset()
         self._phase_t0 = 0.0
         self._events: list[dict] = []
@@ -368,6 +379,7 @@ class Navigator:
         self._moving_since = None
         self._stopzone_since = None
         self._near.clear()
+        self._seen.clear()
         self._front_reset()
         self._dr_distance = 0.0
         self._reset_drive_check(seen=False)
@@ -521,8 +533,10 @@ class Navigator:
             # 被抱起來：位置不可信。丟掉定位與用舊位置記下的障礙，之後重新找標籤。
             self.loc.reset()
             self.cm.dynamic.clear()
+            self.cm.unknown.clear()
             self.cm._rebuild()
             self._near.clear()
+            self._seen.clear()
             self.closed_doors.clear()
             self.on_dock = False
             self._v_est = [0.0, 0.0, 0.0]
@@ -1018,7 +1032,9 @@ class Navigator:
             # 剛重新定位（被搬動過）：之前用錯的位置記下的障礙與關門判斷都不可信。
             self._reinit_seen = self.loc.reinit_count
             self._near.clear()
+            self._seen.clear()
             self.cm.dynamic.clear()
+            self.cm.unknown.clear()
             self.cm._rebuild()
             self.closed_doors.clear()
             m.strikes, m.replan_at, m.door_fail = 0, None, m.door_fail
@@ -1084,11 +1100,16 @@ class Navigator:
         `ignore_dock`：落在地圖上充電座結構裡的點不算（靠座時）。"""
         cfg, pose, f = self.cfg, self.loc.pose, frame.front
         self._near.prune(self.t, pose)
+        self._seen.prune(self.t, pose)
         if f is None or not getattr(f, "valid", False):
             return False, False
         self._blind_s = 0.0
         self._borrow_s = 0.0
         self._near.observe(f, pose, self.t)
+        self._seen_given = getattr(f, "seen", None) is not None
+        new_free = self._seen.observe(f, pose, self.t, self.cm.grid)
+        if new_free and self.cm.unknown:
+            self.cm.clear_unknown(new_free)  # 後來看到是地面：不再擋
         x0, x1 = cfg.stop_zone_x
         hw = cfg.front_corridor_half_w
         pts = list(f.points) + self._near.body_points(pose)
@@ -1176,12 +1197,42 @@ class Navigator:
         """停滿 4 s 要重新規劃：近車圖層併進規劃柵格（照樣膨脹），地圖的牆與禁區照舊是硬限制（§8.7 第 2 點 4）。"""
         cm, g = self.cm, self.cm.grid
         cm.dynamic.clear()
+        cm.unknown.clear()
         until = self.t + self._near.ttl_s
         for p in self._near.pts.values():
             r, c = g.cell(p.x, p.y)
             if g.inside(r, c) and not g.occ[r, c] and not cm.near_static[r, c]:
                 cm.dynamic[(r, c)] = until
+        if self.cfg.front_shadow_replan and self._seen_given:
+            for k in self._hidden_behind():
+                cm.unknown[k] = self.t + self.cfg.front_shadow_ttl_s
         cm._rebuild()
+
+    def _hidden_behind(self) -> set[tuple[int, int]]:
+        """近車圖層每個點，從鏡頭（機身原點，現在的位姿）看過去後方 `front_shadow_depth_m` 內、沒記到是地面的格子。
+
+        只用在鏡頭模式停滿 4 s 後的重新規劃。用 `seen` 判斷「看過是地面」：從別的角度看過、確定是地面的格子不標。
+        不把整個視野裡沒看過的地方都擋掉：`seen` 的格式是「從中線往兩側連續」，中線被擋住的那一列整列不給，
+        照那樣擋的話，門前放一個箱子就整個門口都過不去（合成地圖模擬，2026-12-21）。"""
+        cfg, pose, g = self.cfg, self.loc.pose, self.cm.grid
+        out: set[tuple[int, int]] = set()
+        step = g.resolution / 2
+        n = max(1, int(math.ceil(cfg.front_shadow_depth_m / step)))
+        for p in self._near.pts.values():
+            dx, dy = p.x - pose.x, p.y - pose.y
+            d = math.hypot(dx, dy)
+            if d < 1e-6:
+                continue
+            ux, uy = dx / d, dy / d
+            for i in range(1, n + 1):
+                for w in (-step / 2, 0.0, step / 2):  # 旁邊各補半格，斜線上不留縫
+                    qx, qy = p.x + ux * step * i - uy * w, p.y + uy * step * i + ux * w
+                    rc = g.cell(qx, qy)
+                    if (not g.inside(*rc) or g.occ[rc] or self.cm.static[rc] or rc in self._seen
+                            or math.hypot(qx - pose.x, qy - pose.y) < cfg.front_shadow_keep_clear_m):
+                        continue
+                    out.add(rc)
+        return out
 
     def _final_turn_step(self):
         m = self.mission

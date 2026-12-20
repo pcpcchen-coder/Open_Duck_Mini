@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from duck_nav import front as F
-from duck_nav.geometry import Pose2D, to_body
+from duck_nav.geometry import Pose2D, to_body, to_map
 from duck_nav.runner import stage1_navigator
 
 from test_runner_fake_duckd import Rig
@@ -147,8 +147,9 @@ class FakeCamera:
     看得到：機身 x 0.37～1.43（低頭 35°：車頭前 0.26～1.32 m），半寬從 0.24 m（近）線性到 0.40 m；
     截斷照 §8.1：走廊點優先、照 x 排、64 點；coverage 截在最近的走廊點。"""
 
-    def __init__(self, rig, boxes=(), period=0.1, latency=0.06):
+    def __init__(self, rig, boxes=(), period=0.1, latency=0.06, with_seen=True):
         self.rig, self.boxes, self.period, self.latency = rig, list(boxes), period, latency
+        self.with_seen = with_seen  # False：舊版感知，不給 seen
         self.latest = F.FrontLatest()
         self.last_cap = -1e9
         self.seq = 0
@@ -173,14 +174,49 @@ class FakeCamera:
                 if True:
                     bx, by = to_body(pose, px, py)
                     hw = min(0.40, 0.24 + (bx - 0.37) * 0.16 / 0.4)
-                    if 0.37 <= bx <= 1.43 and abs(by) <= hw:
+                    if 0.37 <= bx <= 1.43 and abs(by) <= hw and not self._occluded(pose, bx, by):
                         pts.append((round(bx, 3), round(by, 3)))
         corr = sorted(p for p in pts if abs(p[1]) <= 0.16)
         rest = sorted(p for p in pts if abs(p[1]) > 0.16)
         keep = sorted((corr + rest)[:64])
         x_max = corr[0][0] if corr else 1.43
+        dropped = sorted(set(pts) - set(keep))
+        seen = self._seen(pose, dropped[0][0] if dropped else None) if self.with_seen else None
         return {**base, "valid": True, "reason": "ok", "points": [list(p) for p in keep], "point_src": ["bump"] * len(keep),
-                "coverage": {"x_min": 0.37, "x_max": max(0.37, x_max), "half_w": 0.16}, "seen": None}
+                "coverage": {"x_min": 0.37, "x_max": max(0.37, x_max), "half_w": 0.16}, "seen": seen}
+
+    def _occluded(self, pose, bx, by):
+        """箱子邊上這一點被箱子自己（或別的箱子）擋住：從鏡頭看過去，到它之前就先穿過箱子（只看得到朝向鏡頭的那一面）。"""
+        d = math.hypot(bx, by)
+        k = max(0.0, (d - 0.02) / d)  # 往鏡頭拉 2 cm，避開點本身所在的邊
+        return self._blocked(pose, bx * k, by * k)
+
+    def _blocked(self, pose, bx, by):
+        """地面這一點看不到：在箱子裡，或從鏡頭（機身原點）看過去被箱子擋住。"""
+        n = max(1, int(math.hypot(bx, by) / 0.02))
+        for i in range(1, n + 1):
+            mx, my = to_map(pose, bx * i / n, by * i / n)
+            if any(x0 <= mx <= x1 and y0 <= my <= y1 for x0, y0, x1, y1 in self.boxes):
+                return True
+        return False
+
+    def _seen(self, pose, cut_x):
+        """§8.2 的 seen：每 5 cm 一列，從中線往兩側連續看到地面的範圍；中線看不到就不給那一列；截斷時只留到第一個被丟掉的點之前。"""
+        out = []
+        x = 0.35
+        while x < 1.40 - 1e-9:
+            xc = x + 0.025
+            hw = min(0.40, 0.24 + (xc - 0.37) * 0.16 / 0.4)
+            if xc >= 0.37 and (cut_x is None or x + 0.05 <= cut_x) and not self._blocked(pose, xc, 0.0):
+                side = []
+                for sgn in (-1, 1):
+                    y = 0.0
+                    while abs(y) + 0.02 <= hw + 1e-9 and not self._blocked(pose, xc, y + sgn * 0.02):
+                        y += sgn * 0.02
+                    side.append(round(y, 3))
+                out.append([round(x, 3), side[0], side[1]])
+            x += 0.05
+        return out
 
     def poll(self, now):
         if self.mode != "off" and now - self.last_cap >= self.period:
@@ -484,3 +520,103 @@ def test_reversing_phase_records_not_covered_event(home):
     assert out.vx < 0.0  # 倒退不看鏡頭
     ev = [e for e in evs if e["event"] == "mission_progress" and (e.get("data") or {}).get("detail") == "front_camera_not_covering"]
     assert len(ev) == 1 and ev[0]["data"]["phase"] == "dock_back"
+
+
+# ---------------------------------------------------------------- 繞路時障礙往後看不到的部分（ADR-0029 §8.7，2026-12-21）
+DEEP_BOX = (BOX[0], BOX[1], BOX[2], BOX[1] + 0.40)  # 0.2 × 0.4 m：鏡頭只看得到朝向它的那一面，看不出有多深
+
+
+def _deep_run(home, shadow=True, with_seen=True, box=DEEP_BOX):
+    r, cam = _front_rig(home, [box])
+    r.nav.cfg.front_shadow_replan = shadow
+    cam.with_seen = with_seen
+    r.runner.begin("hallway", cam.pose())
+    clear = []
+    r.run(250, after_tick=lambda i: clear.append(rect_dist(r.true, box)))
+    return r, clear
+
+
+def test_deep_box_goes_around_when_hidden_back_is_treated_as_obstacle(home):
+    """深箱子（mock，假鏡頭照實只看得到正面）：障礙後方 0.30 m 沒看到地面的部分當成延伸，一次就繞過去，車身不擦到。"""
+    r, clear = _deep_run(home)
+    res = r.runner.result
+    assert res.ok, (res.reason, res.cause)
+    assert r.nav.last_mission.replans == 1
+    assert min(clear) > 0.135, min(clear)
+
+
+def test_deep_box_without_hidden_back_keeps_hitting_its_back(home):
+    """對照：不延伸時以為箱子很薄，繞過去又被它的後半段擋住，三次都失敗（合成地圖、mock）。"""
+    r, _ = _deep_run(home, shadow=False)
+    res = r.runner.result
+    assert not res.ok and res.cause == "front_obstacle" and r.nav.last_mission.replans >= 3
+
+
+def test_old_perception_without_seen_does_not_extend(home):
+    """感知沒給 seen（舊版）：不延伸（§8.2：沒給時只信 coverage）。"""
+    r, cam = _front_rig(home, [BOX])
+    cam.with_seen = False
+    r.runner.begin("hallway", cam.pose())
+    marked = []
+    orig = r.nav._near_to_costmap
+
+    def wrapped():
+        orig()
+        marked.append(len(r.nav.cm.unknown))
+
+    r.nav._near_to_costmap = wrapped
+    r.run(200)
+    assert marked and all(n == 0 for n in marked)
+    assert r.runner.result.ok
+
+
+def test_hidden_behind_marks_shadow_but_not_seen_floor(home):
+    """一個點正前方 1 m：後方 0.30 m 內沒看過的格子標出來；記過是地面的不標；車身附近不標。"""
+    nav = stage1_navigator(home, front_vision=True)
+    pose = Pose2D(1.6, 1.5, math.pi / 2)
+    nav.loc.set_pose(pose, 0.02, 0.05)
+    obs = F.parse_message({"v": 1, "type": "front_obstacles", "seq": 1, "t_capture": 0.0, "frame": "base", "valid": True,
+                           "reason": "ok", "points": [[1.0, 0.0]], "point_src": ["bump"],
+                           "coverage": {"x_min": 0.37, "x_max": 1.0, "half_w": 0.16},
+                           "seen": [[1.10, -0.1, 0.1]], "head": None, "mock": True})
+    nav._near.observe(obs, pose, 0.0)
+    nav._seen.observe(obs, pose, 0.0, nav.cm.grid)
+    cells = nav._hidden_behind()
+    g = nav.cm.grid
+    assert g.cell(1.6, 2.5 + 0.20) in cells  # 點後方 0.20 m：沒看過
+    assert g.cell(1.6, 2.5 + 0.125) not in cells  # 後方 0.10～0.15 m 那一列記過是地面（seen 1.10～1.15）
+    assert g.cell(1.6, 2.5 + 0.45) not in cells  # 超過 0.30 m 不標
+    assert all(math.hypot(*(lambda r, c: (g.origin[0] + (c + 0.5) * g.resolution - pose.x,
+                                           g.origin[1] + (r + 0.5) * g.resolution - pose.y))(*rc)) > 0.25 for rc in cells)
+
+
+def test_seen_layer_marks_floor_and_points_are_not_floor(home):
+    g = stage1_navigator(home).cm.grid
+    layer = F.SeenLayer()
+    pose = Pose2D(1.6, 1.5, 0.0)
+    obs = F.parse_message({"v": 1, "type": "front_obstacles", "seq": 1, "t_capture": 0.0, "frame": "base", "valid": True,
+                           "reason": "ok", "points": [[0.62, 0.0]], "point_src": ["bump"],
+                           "coverage": {"x_min": 0.37, "x_max": 0.62, "half_w": 0.16},
+                           "seen": [[0.40, -0.2, 0.2], [0.60, -0.1, 0.1]], "head": None, "mock": True})
+    new = layer.observe(obs, pose, 0.0, g)
+    assert g.cell(2.025, 1.5) in layer and g.cell(2.025, 1.68) in layer
+    assert g.cell(2.22, 1.5) not in layer  # 障礙點所在的格子不算地面
+    assert new and all(k in layer for k in new)
+    layer.prune(100.0, pose)  # 90 s 過期
+    assert not layer.free
+
+
+def test_costmap_unknown_only_inflates_half_width_and_expires(home):
+    cm = stage1_navigator(home).cm
+    g = cm.grid
+    rc = g.cell(1.6, 1.5)
+    cm.unknown[rc] = 10.0
+    cm._rebuild()
+    assert cm.blocked_xy(1.6 + 0.10, 1.5)  # 機身半寬 0.14 m 內
+    assert not cm.blocked_xy(1.6 + 0.22, 1.5)  # 動態障礙才膨脹 0.28 m；這裡只有半寬
+    cm.clear_unknown([rc])
+    assert not cm.blocked_xy(1.6, 1.5)
+    cm.unknown[rc] = 10.0
+    cm._rebuild()
+    cm.expire(11.0)
+    assert not cm.unknown and not cm.blocked_xy(1.6, 1.5)
