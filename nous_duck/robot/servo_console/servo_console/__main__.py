@@ -18,6 +18,7 @@
         --joints ../../assembly_viewer/dist/console_joints.json
 加 `--fake-duckd-old` 模擬 A2a 之前的 duckd（沒有航向回饋、表情清單、imu-status、頭部狀態），看頁面怎麼說明不能用的原因。
 加 `--fake-mission` 讓假 duckd 模擬「導航在開車」（mock，source mission），看「導航任務進行中」橫幅與搶車。
+加 `--fake-nav-look` 讓假 duckd 模擬導航程式送看路請求（mock）：導航在開車時頭低下看路，結束後抬回對話姿勢。
 """
 from __future__ import annotations
 
@@ -97,6 +98,9 @@ def main() -> None:
     p.add_argument("--fake-mission", action="store_true",
                    help="配 --fake-duckd：假 duckd 模擬「導航在開車」（mock，沒有地圖與路徑規劃）：啟動 8 s 後用 source mission "
                         "慢慢繞圈 30 s，結束或被人接手後 20 s 再來一次，給預覽頁看導航任務橫幅與搶車")
+    p.add_argument("--fake-nav-look", action="store_true",
+                   help="配 --fake-duckd：假 duckd 模擬導航程式送看路請求 head-look（mock）：導航（source mission）在開車時"
+                        "頭低下看路，結束後抬回對話姿勢。不加就是導航程式還沒送看路請求時的行為")
     p.add_argument("--nav-map", type=Path, default=None,
                    help="拆腿版「鴨子的家」：地圖檔（例如 ~/duck/nav/maps/home.duckmap.json）。要和 --nav-python 一起給才會開；"
                         "沒給就關閉（頁面寫「沒有設定地圖」，API 不回地圖內容）。--mock 沒給時用 repo 的合成地圖（fixture）暫存複本")
@@ -254,6 +258,9 @@ def start_fake_duckd(args):
     if getattr(args, "fake_mission", False) and not args.fake_duckd_old:
         r = fake.handle({"cmd": "fake-mission", "action": "start", "seconds": 30.0, "repeat_s": 20.0, "delay_s": 8.0})
         logging.warning("假 duckd 的模擬導航（mock）：%s", r)
+    if getattr(args, "fake_nav_look", False) and not args.fake_duckd_old:
+        fake.handle({"cmd": "fake-head", "sim_nav_look": True})
+        logging.warning("假 duckd 模擬導航程式送看路請求（mock）")
     args.duckd_socket = sock
     args.tracks_via_duckd = True
     args.body_profile = args.body_profile or "legless"
