@@ -52,7 +52,7 @@ def turn_loop(args) -> int:
     import uuid  # noqa: PLC0415
 
     turn_id = f"ctl-{uuid.uuid4().hex[:8]}"
-    fields = {"deg": args.deg, "turn_id": turn_id, "duration": 0.5}
+    fields = {"deg": args.deg, "turn_id": turn_id, "duration": 0.5, "source": "operator"}
     if args.max_yaw is not None:
         fields["max_yaw"] = args.max_yaw
     reply = {}
@@ -65,7 +65,7 @@ def turn_loop(args) -> int:
             print(f"已轉 {turn.get('turned_deg')}°／目標 {turn.get('target_deg')}°", file=sys.stderr)
             time.sleep(0.15)
     except KeyboardInterrupt:
-        reply = request("drive-stop", args.socket)
+        reply = request("drive-stop", args.socket, source="operator")
         print("中斷：已送 drive-stop", file=sys.stderr)
     except OSError as exc:
         print(f"連不到 duckd（服務有在跑嗎？）：{exc}", file=sys.stderr)

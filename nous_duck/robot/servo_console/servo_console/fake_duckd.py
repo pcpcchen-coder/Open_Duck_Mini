@@ -15,6 +15,7 @@ A 線提案第 1、8 節）回覆，讓頁面不用真的鴨子就能開發與�
 - `drive-status` 的欄位和 duckd/tracks.py 的 `TrackDrive.snapshot` 一樣（ADR-0028 §5 第 6 項，2026-12-19）：
   `odometry`（鏈輪位置展開取增量，轉角用模擬陀螺儀）、`last`（這一圈 track_core 的輸出：斜坡、內迴路之後給運動學的 vx、yaw，
   **不是客戶端送的值**）、`limits`、`ids`、`torque_off`、`verification`，另外標 `mock: true`。
+  開車擁有權欄位 `owner`、`preempted_count`、`last_preempted` 有，但**假 duckd 不做來源仲裁**：固定 null／0／null（mock）。
   `tests/test_fake_duckd_matches_duckd.py` 直接 import 真的 duckd 程式比對欄位名稱。
 - `imu-status`：欄位和 duckd/imu.py 一樣放在最上層；模擬讀值（euler 的 yaw 跟著模擬航向）。`gyro.dead` 之後超過 1 s
   才 `ok:false`＋「讀值過期」，其他欄位留最後一次的值（和 duckd 一樣）。標 `mock: true`。
@@ -407,6 +408,8 @@ class FakeDuckd:
                "last": self.last,
                "torque_off": self.torque_off_info,
                "odometry": self._odometry(),
+               # 開車擁有權（duckd TrackDrive，ADR-0028 §2.3 第 3 點）：假 duckd 不做仲裁，固定「沒人擁有、沒被搶過」（mock）
+               "owner": None, "preempted_count": 0, "last_preempted": None,
                "limits": {"ready_idle_s": READY_IDLE_S, "max_track_speed_mps": round(d.cfg.max_track_speed, 3),
                           "accel_mps2": d.cfg.accel, "decel_mps2": d.cfg.decel, "deadman_s": d.cfg.deadman_s,
                           "command_max_s": COMMAND_MAX_S, "rate_hz": round(1 / FAST_EVERY_S)},

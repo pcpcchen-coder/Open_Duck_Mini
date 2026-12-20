@@ -174,11 +174,12 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
                 legless = getattr(getattr(core, "body_profile", None), "legless", False)
                 return {"ok": False, "error": "這個 duckd 沒有啟用履帶驅動（拆腿版加 --tracks）" if legless
                         else "履帶驅動只在拆腿版（body_profile=legless）加 --tracks 時可用"}
+            source = request.get("source", "operator")  # 沒帶＝operator（現有客戶端都是人，ADR-0028 §2.3）
             with core.lock:
                 if cmd == "drive-status":
                     return {"ok": True, **t.snapshot(now)}
                 if cmd == "drive-stop":
-                    return t.stop(now, "local drive-stop")
+                    return t.stop(now, f"local drive-stop（{source}）", source=source)
                 if cmd == "drive-start":
                     if core.bus_lent is not None:
                         return {"ok": False, "error": f"匯流排借給{core.bus_lent['holder']}中"}
@@ -189,14 +190,14 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
                     if core.arbiter.estop_reason:
                         return {"ok": False, "reason": "estop", "error": f"緊急停止鎖定中：{core.arbiter.estop_reason}"}
                     return t.turn(request.get("deg"), request.get("turn_id"), request.get("duration", 0.5),
-                                  request.get("max_yaw"), now)
+                                  request.get("max_yaw"), now, source=source)
                 try:
                     vals = [float(request.get(k, 0.0)) for k in ("vx", "vy", "yaw")] + [float(request.get("duration", 1.0))]
                 except (TypeError, ValueError):
                     return {"ok": False, "error": "vx、vy、yaw、duration 要是數字"}
                 if core.arbiter.estop_reason:
                     return {"ok": False, "error": f"緊急停止鎖定中：{core.arbiter.estop_reason}"}
-                return t.command(vals[0], vals[1], vals[2], vals[3], now)
+                return t.command(vals[0], vals[1], vals[2], vals[3], now, source=source)
         if cmd == "engage-legs":
             return {"ok": True, **core.engage_legs(now)}
         if cmd == "posture":
