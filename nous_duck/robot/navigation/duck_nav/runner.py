@@ -238,8 +238,11 @@ def low_voltage_stop(st: dict | None) -> bool:
 class NavRunner:
     """一個任務的執行器。`request(req) -> dict | None` 是 duckd 本機控制介面（測試時換成假 duckd）。"""
 
-    def __init__(self, nav: Navigator, request, clock=time.monotonic, cfg: RunnerConfig | None = None):
+    def __init__(self, nav: Navigator, request, clock=time.monotonic, cfg: RunnerConfig | None = None, front=None):
+        """`front`：前方鏡頭的來源（`duck_nav.front.FrontReceiver` 或測試的假來源，要有 `poll(now)`）。
+        只有 navigator 開了 `front_vision` 才有意義；None＝第一階段，沒有鏡頭。"""
         self.nav, self.request, self.clock = nav, request, clock
+        self.front = front
         self.cfg = cfg or RunnerConfig()
         self.frames = FrameBuilder(self.cfg.heading_max_age_s)
         self.result = RunResult()
@@ -309,6 +312,8 @@ class NavRunner:
             self._abort("duckd_unreachable")
             return self.result
         frame = self.frames.build(st, now)
+        if self.front is not None:
+            frame.front = self.front.poll(now)  # 沒過期的最新一包；過期或沒收到是 None（navigator 當成看不清楚）
         h = (st or {}).get("heading") or {} if st and st.get("ok") else {}
         if h.get("yaw_deg") is not None:
             self._last_heading = {"duckd_yaw_deg": float(h["yaw_deg"]), "duckd_t": h.get("t"), "runner_t": now}
@@ -500,6 +505,9 @@ def main(argv=None) -> int:
     ap.add_argument("--speed", type=float, help="前進速度（m/s），只能比設定檔慢；沒給照設定檔（ADR-0028 §6 首跑用慢速）")
     ap.add_argument("--turn-rate", type=float, help="原地轉的車身轉速（rad/s），只能比設定檔慢；邊走邊轉也不超過它")
     ap.add_argument("--odom-cal", type=Path, help="鏈輪里程比例的本機校正檔（duck-odom-cal；沒給＝k 1.0、未校正；ADR-0028 §2.9）")
+    ap.add_argument("--front-camera", action="store_true",
+                    help="用前方鏡頭的障礙資料（ADR-0029）：收 UDP 127.0.0.1:8796；看不清楚不前進、停滿 4 s 才繞。"
+                         "沒給＝第一階段（沒有鏡頭保護，要有人看著）")
     ap.add_argument("--state-dir", type=Path, default=None,
                     help="任務鎖與位姿檔的目錄（預設 ~/duck/nav/state；和控制台點地圖出發共用，ADR-0030 §4.4）")
     ap.add_argument("action", choices=["go"])
@@ -523,7 +531,7 @@ def main(argv=None) -> int:
     try:
         k, k_cal = read_odom_cal(a.odom_cal)
         nav = stage1_navigator(m, speed=a.speed, turn_rate=a.turn_rate, dr_max_distance_m=a.max_distance,
-                               odom_scale=k, odom_scale_calibrated=k_cal)
+                               odom_scale=k, odom_scale_calibrated=k_cal, front_vision=a.front_camera)
     except (OSError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
@@ -554,7 +562,29 @@ def _go(a, m, nav, pose, state_dir) -> int:
     from . import tapgo
 
     request = unix_request(a.socket)
-    runner = NavRunner(nav, request)
+    front = None
+    if getattr(a, "front_camera", False):
+        from .front import PORT, FrontReceiver
+
+        try:
+            front = FrontReceiver(port=PORT)
+        except OSError as exc:
+            print(f"收不了前方鏡頭的資料（UDP 127.0.0.1:{PORT}：{exc}），這次不開始", file=sys.stderr)
+            return 1
+        print(f"前方鏡頭模式：收 UDP 127.0.0.1:{PORT}；看不清楚不前進，停滿 4 s 才繞（ADR-0029）", file=sys.stderr)
+    else:
+        print("第一階段模式：沒有前方鏡頭保護，要有人看著（ADR-0028 §2.5）", file=sys.stderr)
+    try:
+        return _go_run(a, m, nav, pose, state_dir, request, front)
+    finally:
+        if front is not None:
+            front.close()
+
+
+def _go_run(a, m, nav, pose, state_dir, request, front) -> int:
+    from . import tapgo
+
+    runner = NavRunner(nav, request, front=front)
     r = runner.begin(a.place, pose)
     if r.get("status") != "accepted":
         print(f"任務沒有開始：{r}", file=sys.stderr)

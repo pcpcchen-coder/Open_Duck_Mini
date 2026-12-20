@@ -595,7 +595,7 @@ def _pose_json(nav, source: str) -> dict | None:
 def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_dir: Path, request, boot, *,
                 emit, stop_requested=lambda: False, clock=time.monotonic, sleep=time.sleep,
                 speed: float = DEFAULT_SPEED, turn_rate: float = DEFAULT_TURN_RATE, max_distance: float = DEFAULT_MAX_DISTANCE,
-                odom_scale: float = 1.0, odom_cal: bool = False) -> int:
+                odom_scale: float = 1.0, odom_cal: bool = False, front=None) -> int:
     """拿鎖 → 再檢查一次 → `accepted` → 跑任務（20 Hz）→ 寫位姿檔 → `result`。`emit(dict)` 印一行 JSON。
     `stop_requested()` 為真（stdin EOF、SIGTERM）就取消任務（`console_gone`）。回傳結束碼。"""
     from .runner import NavRunner  # 延後 import：避免和 runner 互相 import
@@ -634,8 +634,9 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
             return result(False, c["code"], c["message"], **({"pose_why": c["pose_why"]} if "pose_why" in c else {}))
         limit = time_limit(c["predicted_time_s"])
         nav = stage1_navigator(duck_map, speed=speed, turn_rate=turn_rate, dr_max_distance_m=max_distance,
-                               mission_timeout_s=limit, odom_scale=odom_scale, odom_scale_calibrated=odom_cal)
-        runner = NavRunner(nav, request, clock=clock)
+                               mission_timeout_s=limit, odom_scale=odom_scale, odom_scale_calibrated=odom_cal,
+                               front_vision=front is not None)
+        runner = NavRunner(nav, request, clock=clock, front=front)
         r = runner.begin_point(x, y, yaw, st.pose, st.sigma_xy, st.sigma_yaw)
         if r.get("status") != "accepted":
             return result(False, "rejected", f"導航沒有接受這個任務（{r.get('reason')}）")
@@ -729,6 +730,8 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
     ap.add_argument("--sigma-xy", type=float, default=SET_SIGMA_XY, help="pose set 的位置不確定度（m）")
     ap.add_argument("--sigma-yaw-deg", type=float, default=math.degrees(SET_SIGMA_YAW), help="pose set 的航向不確定度（度）")
     ap.add_argument("--odom-cal", type=Path, help="run：鏈輪里程比例的本機校正檔（同 duck_nav.runner）")
+    ap.add_argument("--front-camera", action="store_true",
+                    help="run：用前方鏡頭的障礙資料（ADR-0029，收 UDP 127.0.0.1:8796）；沒給＝第一階段，沒有鏡頭保護")
     a = ap.parse_args(argv)
     # run 每拍都問 duckd：逾時要短（同執行器 0.2 s），不然一次卡住就拖過 deadman；其他動作一次一問，給 1 s
     request = request or unix_request(a.socket, timeout=0.2 if a.action == "run" else 1.0)
@@ -778,6 +781,16 @@ def _run_cli(a, duck_map: DuckMap, at, request, boot, stdin, stdout) -> int:
     except (OSError, ValueError) as exc:
         _out({"ok": False, "error": {"code": "usage", "message": str(exc)}, "mock": duck_map.synthetic}, stdout)
         return 2
+    front = None
+    if a.front_camera:
+        from .front import PORT, FrontReceiver
+
+        try:
+            front = FrontReceiver(port=PORT)
+        except OSError as exc:
+            _out({"type": "result", "ok": False, "code": "front_camera_unavailable",
+                  "message": f"收不了前方鏡頭的資料（UDP 127.0.0.1:{PORT}：{exc}），這次不出發", "mock": duck_map.synthetic}, stdout)
+            return 1
     stop = threading.Event()
     src = stdin or sys.stdin
 
@@ -799,10 +812,12 @@ def _run_cli(a, duck_map: DuckMap, at, request, boot, stdin, stdout) -> int:
     try:
         return run_mission(duck_map, at[0], at[1], at[2], a.state_dir, request, boot, emit=lambda o: _out(o, stdout),
                            stop_requested=stop.is_set, speed=a.speed, turn_rate=a.turn_rate, max_distance=a.max_distance,
-                           odom_scale=k, odom_cal=k_cal)
+                           odom_scale=k, odom_cal=k_cal, front=front)
     finally:
         for sig, h in old.items():
             signal.signal(sig, h)
+        if front is not None:
+            front.close()
 
 
 if __name__ == "__main__":

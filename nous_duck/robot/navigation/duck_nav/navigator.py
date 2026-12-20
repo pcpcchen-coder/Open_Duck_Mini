@@ -20,6 +20,7 @@ import math
 import time
 from dataclasses import dataclass, field
 
+from .front import STALE, NearLayer
 from .gait import GaitModel
 from .geometry import Pose2D, rect_distance, to_body, to_map, wrap
 from .localization import Localizer, LocalizerConfig
@@ -80,6 +81,19 @@ class NavConfig:
     stop_zone_x: tuple[float, float] = (0.05, 0.30)
     stop_zone_half_w: float = 0.13
     stop_zone_wait_s: float = 4.0
+    #: 前方鏡頭模式（ADR-0029）。False＝第一階段（沒有鏡頭、有人看著），下面這些都不用，行為完全不變。
+    #: True：停止區看鏡頭的點＋近車圖層；看不清楚不前進；停滿 4 s 才繞，近車圖層併進規劃；每個障礙各繞兩次。
+    front_vision: bool = False
+    #: 停車走廊半寬（m）：感知的走廊 0.16 m（ADR-0029 §0 第 3 點），比 `stop_zone_half_w` 寬
+    front_corridor_half_w: float = 0.16
+    #: 同一個障礙繞幾次（使用者決定「繞兩次都失敗就任務失敗」：第 3 次被擋就失敗）
+    front_max_replans: int = 2
+    #: 離上次被擋的位置超過這麼遠，這個障礙的次數歸零（C 線提，暫定）
+    front_strike_reset_m: float = 1.0
+    #: 想前進卻看不清楚，累積這麼久就失敗（使用者決定 10 s）
+    front_blind_fail_s: float = 10.0
+    #: 頭被更高優先序的來源借走（對話等）時另計的上限（整合線定，暫定）
+    front_borrowed_fail_s: float = 60.0
     progress_interval_s: float = 5.0
     #: 送出移動指令後多久還沒踏步就算沒起步。
     stall_s: float = 3.0
@@ -169,6 +183,8 @@ class Mission:
     replans_here: int = 0
     replan_at: tuple[float, float] | None = None
     door_fail: str | None = None
+    #: 前方鏡頭模式：上次被障礙擋住時的估計位置（每個障礙分開算次數，ADR-0029 §8.7 第 3 點）
+    block_at: tuple[float, float] | None = None
     stalls: int = 0
     last_progress_t: float = -1e9
     request_id: str | None = None
@@ -222,6 +238,9 @@ class Navigator:
         self._odom_sign = 1.0
         self._src_time = {"odometry": 0.0, "applied": 0.0}  # 這個任務移動中用了哪個距離來源（秒）
         self._stopzone_since: float | None = None
+        #: 前方鏡頭模式（ADR-0029）：近車圖層、停止區累積秒數（看不清楚時暫停）、看不清楚與頭被借走的累積秒數
+        self._near = NearLayer()
+        self._front_reset()
         self._phase_t0 = 0.0
         self._events: list[dict] = []
         self._soft_skip_sigma = 0.0
@@ -344,6 +363,8 @@ class Navigator:
         self._scan = None
         self._moving_since = None
         self._stopzone_since = None
+        self._near.clear()
+        self._front_reset()
         self._dr_distance = 0.0
         self._reset_drive_check(seen=False)
         self._src_time = {"odometry": 0.0, "applied": 0.0}
@@ -497,6 +518,7 @@ class Navigator:
             self.loc.reset()
             self.cm.dynamic.clear()
             self.cm._rebuild()
+            self._near.clear()
             self.closed_doors.clear()
             self.on_dock = False
             self._v_est = [0.0, 0.0, 0.0]
@@ -774,8 +796,8 @@ class Navigator:
                 return stop
             # 柵格上找不到路：可能是暫時的障礙。等一下再試，次數有上限。
             m.strikes += 1
-            if m.strikes > self.cfg.max_replans:
-                self._fail("blocked", {"replans": m.replans})
+            if m.strikes > self._strike_limit():
+                self._fail("blocked", {"replans": m.replans, **self._front_cause()})
                 return stop
             self._replan_wait_until = self.t + 2.0
             return stop
@@ -962,13 +984,19 @@ class Navigator:
             m.replans_here = 1
             m.replan_at = (pose.x, pose.y)
         if why == "stop_zone":
+            if cfg.front_vision:
+                # 每個障礙分開算：離上次被擋的地方夠遠，就是新的障礙，次數歸零（ADR-0029 §8.7 第 3 點）
+                if m.block_at is not None and math.hypot(pose.x - m.block_at[0], pose.y - m.block_at[1]) > cfg.front_strike_reset_m:
+                    m.strikes = 0
+                m.block_at = (pose.x, pose.y)
+                self._near_to_costmap()
             m.strikes += 1
-        if m.replans_here > cfg.max_replans_same_spot or m.strikes > cfg.max_replans:
+        if m.replans_here > cfg.max_replans_same_spot or m.strikes > self._strike_limit():
             door = self._door_blocked_on_route()
             if door is not None:
                 self._door_closed(door)
             else:
-                self._fail("blocked", {"replans": m.replans, "detail": why})
+                self._fail("blocked", {"replans": m.replans, "detail": why, **self._front_cause()})
             return
         self._replan_wait_until = self.t + 0.6
         self._set_phase("planning")
@@ -980,20 +1008,26 @@ class Navigator:
         if self.loc.reinit_count != self._reinit_seen:
             # 剛重新定位（被搬動過）：之前用錯的位置記下的障礙與關門判斷都不可信。
             self._reinit_seen = self.loc.reinit_count
+            self._near.clear()
             self.cm.dynamic.clear()
             self.cm._rebuild()
             self.closed_doors.clear()
             m.strikes, m.replan_at, m.door_fail = 0, None, m.door_fail
             self._set_phase("planning")
             return stop
-        new_obs, in_zone = self._ingest_obstacles(frame)
-        if new_obs:
-            self._path_dirty = True
-        if self._path_dirty and self.t >= self._replan_wait_until:
-            self._path_dirty = False
-            if self._path_blocked():
-                self._replan("path_blocked")
-                return stop
+        front = cfg.front_vision
+        if front:
+            # 鏡頭模式：點不進動態圖層、不觸發 `_path_blocked` 的立即重新規劃，只在停滿 4 s 後用（整合線定 A）
+            can_see, in_zone = self._front_ingest(frame)
+        else:
+            new_obs, in_zone = self._ingest_obstacles(frame)
+            if new_obs:
+                self._path_dirty = True
+            if self._path_dirty and self.t >= self._replan_wait_until:
+                self._path_dirty = False
+                if self._path_blocked():
+                    self._replan("path_blocked")
+                    return stop
         target, remaining = self._carrot(pose)
         total = max(m.total_m, 1e-6)
         frac = 1.0 - remaining / total
@@ -1003,6 +1037,8 @@ class Navigator:
             self._set_phase("final_turn")
             self._final = {"fixes": 0, "sign": 0.0}
             return stop
+        if front:
+            return self._front_drive(frame, pose, target, can_see, in_zone)
         cmd = self._steer(pose, target, allow_forward=not in_zone)
         # 緊急停止區有東西：不前進（可以原地轉）；等太久就重新規劃。
         if in_zone and cmd[0] == 0.0 and cmd[2] == 0.0:
@@ -1015,6 +1051,88 @@ class Navigator:
         else:
             self._stopzone_since = None
         return cmd
+
+    # ---------------------------------------------------------------- 前方鏡頭（ADR-0029）
+    def _front_reset(self) -> None:
+        self._sz_acc = 0.0
+        self._blind_s = 0.0
+        self._borrow_s = 0.0
+
+    def _strike_limit(self) -> int:
+        m = self.mission
+        if self.cfg.front_vision and m is not None and m.block_at is not None:
+            return self.cfg.front_max_replans
+        return self.cfg.max_replans
+
+    def _front_cause(self) -> dict:
+        m = self.mission
+        return {"cause": "front_obstacle"} if self.cfg.front_vision and m is not None and m.block_at is not None else {}
+
+    def _front_ingest(self, frame: SensorFrame) -> tuple[bool, bool]:
+        """回傳（看得清楚嗎, 停止區有沒有東西）。停止區看當拍的點＋近車圖層（盲區裡的記憶），不靠定位可不可信。"""
+        cfg, pose, f = self.cfg, self.loc.pose, frame.front
+        self._near.prune(self.t, pose)
+        if f is None or not getattr(f, "valid", False):
+            return False, False
+        self._blind_s = 0.0
+        self._borrow_s = 0.0
+        self._near.observe(f, pose, self.t)
+        x0, x1 = cfg.stop_zone_x
+        hw = cfg.front_corridor_half_w
+        pts = list(f.points) + self._near.body_points(pose)
+        return True, any(x0 <= bx <= x1 and abs(by) <= hw for bx, by in pts)
+
+    def _front_drive(self, frame: SensorFrame, pose: Pose2D, target, can_see: bool, in_zone: bool):
+        cfg = self.cfg
+        stop = (0.0, 0.0, 0.0)
+        cmd = self._steer(pose, target, allow_forward=True)
+        if cmd[0] <= 0.0:  # 原地轉（看不清楚時也可以，使用者決定）或不動
+            self._sz_acc = 0.0
+            return cmd
+        if not can_see:  # 想前進卻看不清楚：不前進；停止區的 4 s 計時暫停、不繞（整合線定）
+            self._front_blind(frame)
+            return stop
+        if in_zone:
+            self._sz_acc += max(frame.dt, 0.0)
+            if self._sz_acc > cfg.stop_zone_wait_s:
+                self._sz_acc = 0.0
+                self._replan("stop_zone")
+            return stop
+        self._sz_acc = 0.0
+        return cmd
+
+    def _front_blind(self, frame: SensorFrame) -> None:
+        """想前進卻看不清楚：累積計時，到了就任務失敗（`lost`＋`vision_unavailable`，不升 schema，整合線定 F）。"""
+        cfg, f = self.cfg, frame.front
+        reason = STALE if f is None else getattr(f, "reason", STALE)
+        head = None if f is None else getattr(f, "head", None)
+        blocked = head.get("blocked") if isinstance(head, dict) else None
+        detail = {"cause": "vision_unavailable", "sensor_reason": reason}
+        if blocked:  # 頭停放、放鬆、休息：等不到，直接失敗（導航不叫醒頭的舵機，整合線定）
+            self._fail("lost", {**detail, "blocked": blocked, "duration_s": 0.0})
+            return
+        dt = max(frame.dt, 0.0)
+        owner = head.get("owner") if isinstance(head, dict) else None
+        if reason == "head_pose" and owner not in (None, "nav_look"):
+            # 頭被更高優先序的來源借走（對話、表情、手勢）：不算進 10 s，另計上限
+            self._borrow_s += dt
+            if self._borrow_s > cfg.front_borrowed_fail_s:
+                self._fail("lost", {**detail, "head_owner": owner, "duration_s": round(self._borrow_s, 1)})
+            return
+        self._blind_s += dt
+        if self._blind_s > cfg.front_blind_fail_s:
+            self._fail("lost", {**detail, "duration_s": round(self._blind_s, 1)})
+
+    def _near_to_costmap(self) -> None:
+        """停滿 4 s 要重新規劃：近車圖層併進規劃柵格（照樣膨脹），地圖的牆與禁區照舊是硬限制（§8.7 第 2 點 4）。"""
+        cm, g = self.cm, self.cm.grid
+        cm.dynamic.clear()
+        until = self.t + self._near.ttl_s
+        for p in self._near.pts.values():
+            r, c = g.cell(p.x, p.y)
+            if g.inside(r, c) and not g.occ[r, c] and not cm.near_static[r, c]:
+                cm.dynamic[(r, c)] = until
+        cm._rebuild()
 
     def _final_turn_step(self):
         m = self.mission
