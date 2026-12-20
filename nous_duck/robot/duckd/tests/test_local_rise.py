@@ -113,3 +113,70 @@ def test_conversation_takes_the_head_back_after_rise():
     h.run(5.0)
     assert abs(math.degrees(body.head["head_pitch"])) < 6
     assert h.core.local_rise(h.t)["rising"]
+
+
+# ---- ADR-0030：auto（自動接手）、hold_s（停留期限、續約）、superseded、conversation、回覆欄位 ----
+
+def test_auto_engages_like_conversation_and_hold_expires_to_presence():
+    h, body = _harness(engage=False)
+    assert h.core.local_rise(h.t)["reason"] == "not_engaged"  # 手動：照舊要先 engage
+    h.core.apply_settings({"features.head_auto_engage": False})
+    assert h.core.local_rise(h.t, auto=True)["reason"] == "auto_engage_off"
+    h.core.apply_settings({"features.head_auto_engage": True})
+    r = h.core.local_rise(h.t, auto=True, hold_s=30)
+    assert r["ok"] and r["rising"] and r["reason"] == ""
+    assert h.core._auto_engaged  # 自動接手：之後照既有規則閒置放開
+    h.run(10.0)
+    assert h.core.rise_last["reached"]
+    assert h.core.head_hold["kind"] == "rise" and h.core.head_hold["until"] < math.inf
+    h.run(25.0)  # 停留到期 → 交給 presence（閒置：head_pitch 目標 0）
+    assert h.core.head_hold is None and h.core.presence_motion
+    assert abs(math.degrees(body.head["head_pitch"])) < 6
+
+
+def test_renew_extends_without_moving():
+    h, body = _harness()
+    h.core.local_rise(h.t, hold_s=20)
+    h.run(10.0)
+    before = dict(h.core.arbiter.head_cmd)
+    r = h.core.local_rise(h.t, hold_s=20)
+    assert r["ok"] and r["reason"] == "renewed" and not r["rising"]
+    assert h.core.head_hold["until"] == pytest.approx(h.t + 20)
+    h.run(15.0)  # 續約過：原本 10+20 會在 t≈30 到期，續約後還在
+    assert h.core.head_hold is not None and h.core.head_hold["kind"] == "rise"
+    assert h.core.arbiter.head_cmd["head_pitch"] == pytest.approx(before["head_pitch"], abs=math.radians(1))
+
+
+def test_hold_s_does_not_take_head_back_from_look():
+    h, _ = _harness()
+    h.core.local_rise(h.t, hold_s=20)
+    h.run(10.0)
+    assert h.core.local_look({"head_yaw": math.radians(10)}, 5.0, h.t)["ok"]  # 人在操控頁動頭
+    r = h.core.local_rise(h.t, hold_s=20)
+    assert r["ok"] and r["reason"] == "superseded"
+    assert h.core.head_hold["kind"] == "look"
+
+
+def test_conversation_reported_and_not_moved():
+    h, _ = _harness()
+    h.cmd("presence", {"state": "listening"})
+    h.run(0.1)
+    r = h.core.local_rise(h.t, hold_s=20)
+    assert r["ok"] and r["reason"] == "conversation" and not r["rising"]
+
+
+def test_hold_s_validated():
+    h, _ = _harness()
+    for bad in (0, -1, 61, True, "5"):
+        assert h.core.local_rise(h.t, hold_s=bad)["reason"] == "invalid"
+
+
+def test_localctl_reply_fields():
+    h, _ = _harness(neck=5.0, head=17.0)  # 已經在對話姿勢：不用等抬（localctl 等的是真時間）
+    h.core.read_throttled = lambda: 0
+    r = localctl.handle(h.core, None, {"cmd": "rise", "hold_s": 20}, h.t)
+    assert r["ok"] and r["reason"] == "already" and r["reached"] is None
+    for k in ("ok", "reached", "reason", "rising", "already", "hold_until_s", "goal_deg", "actual_deg",
+              "filtered_v", "filtered_v_age_s", "throttled"):
+        assert k in r, k
+    assert r["throttled"] == 0
