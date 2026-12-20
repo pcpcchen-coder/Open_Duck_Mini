@@ -13,6 +13,14 @@
 - 控制台這邊（J 線）：功能開關、同時只能一個任務（導航的鎖再擋一次）、出發前抬頭與身體檢查（ADR-0030 §7「頭」，A 線 #289）、
   任務中每 20 s 續約抬頭、停止的順序、子行程沒回結果時照實回報並補送停止。
 
+頭（使用者 2026-12-21，整合線轉述：「低頭看路移動到那邊後，抬頭進入對話模式」；ADR-0029 §2.1、A 線 #295）：
+- 出發前：控制台抬頭（rise），在頭出力的狀態下量電壓。
+- 行進中：導航程式每 0.5 s 送看路請求（head-look），duckd 把頭低到看路姿勢，`rise` 一律回 `superseded`（`owner: nav_look`），
+  控制台照原本的規則停止續約。**控制台不送看路請求。**
+- 結束：導航程式放開（或請求過期），duckd 自己抬回對話姿勢待命；低電壓停車、履帶停車等安全原因不抬（`look.last.rise_veto`）。
+  控制台結束後最多等 3 s 讀 `head.look.last`，記成 `head_end` 給頁面看。
+- 導航程式還沒送看路請求的版本（C 線合併前）：頭整趟停在對話姿勢（控制台每 20 s 續約），`head_end` 是 `none`，頁面照實說。
+
 出發前（按「啟動」之後、開 run 之前，背景執行緒；任一項不過就不出發，原因照實給頁面）：
 1. duckd `rise {auto: true, hold_s: 60}`：頭抬到對話姿勢。`reached` 是 true（或本來就在：already／renewed）才算過。
 2. 抬好之後等 6 s（battery_alert 的 10 s 中位數大約慢 5 s），再送一次 rise（續約）讀電壓：
@@ -51,6 +59,9 @@ SERVE_TIMEOUT_S = 3.0
 #: 抬頭的停留期限與續約間隔（A 線 #289：hold_s 上限 60 s；ADR-0030 §7）
 RISE_HOLD_S = 60.0
 RISE_RENEW_S = 20.0
+#: 任務結束後等 duckd 收掉看路請求（放開，或 1 s 過期）、寫好 look.last 的時間
+HEAD_END_WAIT_S = 3.0
+NO_LOOK = object()  # duckd 沒有看路請求（A 線 #295 之前的版本）：不記 head_end
 #: 抬好之後等多久再讀電壓（battery_alert.filtered_v 是 10 s 中位數，大約慢 5 s；A 線 2026-12-20）
 POWER_SETTLE_S = 6.0
 POWER_MIN_V = 7.8
@@ -67,7 +78,7 @@ NOT_DUCKD = "這個控制台沒有經 duckd 操控，不能抬頭、也不能停
 #: rise 的 reason（A 線 #289）→ 給使用者看的一句話
 RISE_ZH = {
     "auto_engage_off": "頭不能自己出力：請到設定頁打開「對話時讓頭出力」，再按啟動",
-    "superseded": "頭正由別的來源控制（操控頁的頭頸、手勢或追蹤），沒有搶回來",
+    "superseded": "頭正由別的來源控制，沒有搶回來",
     "conversation": "鴨子正在對話，頭給對話用；對話結束後再按啟動",
     "timeout": "頭抬不到對話姿勢（duckd 已把頭放回休息姿勢、關扭力）",
     "not_engaged": "頭沒出力",
@@ -79,11 +90,44 @@ RISE_ZH = {
 }
 
 
+#: 頭由誰控制（duckd status `head.owner`、rise 的 superseded `owner`，A 線 #295）
+OWNER_ZH = {
+    "nav_look": "導航的看路請求",
+    "gesture": "手勢動作",
+    "tracking": "追蹤臉或聲音",
+    "local": "操控頁的頭頸",
+    "estop": "緊急停止",
+    "rest": "休息（放回中）",
+    "parked": "停放",
+    "relaxed": "頭沒出力",
+    "conversation": "對話／閒置動作",
+}
+#: 看路結束時 duckd 不抬頭的原因（`look.last.rise_veto`，A 線 #295）
+VETO_ZH = {
+    "low_voltage": "行駛中低電壓停車，停車保持期間不抬頭",
+    "drive_fault": "履帶安全停車中（IMU、堵轉、過熱等），不抬頭",
+    "battery_warn": "電池電壓偏低（預警），不多出力抬頭",
+    "battery_critical": "電池電壓危險，不多出力抬頭",
+}
+
+
+def veto_text(v: str | None) -> str | None:
+    if not v:
+        return None
+    if v.startswith("head_block:"):
+        return f"頭部舵機保護中（{v.partition(':')[2]}），不抬頭"
+    return VETO_ZH.get(v, f"安全原因（{v}），不抬頭")
+
+
 def rise_text(r: dict | None) -> str:
     """rise 回覆 → 一句中文（不只顯示代碼）。"""
     if not r:
         return "duckd 沒有回覆"
     reason = str(r.get("reason") or "")
+    if reason == "superseded" and r.get("owner") == "nav_look":
+        return "導航任務正在看路（頭低著），沒有搶回來；等那個任務結束再按啟動"
+    if reason == "superseded" and r.get("owner") in OWNER_ZH:
+        return f"頭正由{OWNER_ZH[r['owner']]}控制，沒有搶回來"
     if reason.startswith("engage_failed"):
         return f"頭接手失敗（{reason.partition(':')[2] or r.get('error') or '原因不明'}）"
     return RISE_ZH.get(reason) or str(r.get("error") or reason or "原因不明")
@@ -110,7 +154,7 @@ class NavGo:
 
     def __init__(self, home: Homebase, state_dir: Path | str | None = None, *, popen=subprocess.Popen, run=subprocess.run,
                  settle_s: float = POWER_SETTLE_S, renew_s: float = RISE_RENEW_S, stop_wait_s: float = STOP_WAIT_S,
-                 timeout: float = TIMEOUT_S, serve_timeout: float = SERVE_TIMEOUT_S):
+                 timeout: float = TIMEOUT_S, serve_timeout: float = SERVE_TIMEOUT_S, head_end_wait_s: float = HEAD_END_WAIT_S):
         self.home = home
         self.state_dir = Path(state_dir) if state_dir else None
         if self.state_dir is not None:
@@ -120,6 +164,7 @@ class NavGo:
         self._popen, self._run = popen, run
         self.settle_s, self.renew_s, self.stop_wait_s = settle_s, renew_s, stop_wait_s
         self.timeout, self.serve_timeout = timeout, serve_timeout
+        self.head_end_wait_s = head_end_wait_s
         self._busy = threading.Lock()  # check／pose 一次一件
         self._lock = threading.RLock()  # 任務狀態
         self._serve: _Serve | None = None
@@ -207,7 +252,7 @@ class NavGo:
                 raise HomebaseError("已經有任務在跑：先停止，或等它結束")
             self._count += 1
             m = {"id": self._count, "at": point, "stage": "head_up", "started_at": time.time(), "head": None,
-                 "head_note": None, "power": None, "accepted": None, "progress": None, "events": [], "result": None,
+                 "head_note": None, "head_look": False, "head_end": None, "power": None, "accepted": None, "progress": None, "events": [], "result": None,
                  "error": None, "exit_code": None, "stop_requested": None, "_stop": threading.Event()}
             self._m = m
         self.log("info", "點地圖出發：按了啟動，先抬頭、檢查電壓（目的地不記在紀錄裡）")
@@ -325,6 +370,9 @@ class NavGo:
             self._set(m, power=power)
             if why:
                 return self._fail(m, "沒有出發：" + why)
+            h = t.head_status()
+            look = h.get("look") if isinstance(h, dict) else None
+            m["_look_before"] = look.get("last") if isinstance(look, dict) else NO_LOOK
         except TrackError as exc:
             return self._fail(m, f"沒有出發：{exc}")
         with self._lock:
@@ -340,6 +388,32 @@ class NavGo:
             self._proc = proc
         threading.Thread(target=self._renew, args=(m,), name="navgo-renew", daemon=True).start()
         self._read(m, proc)
+        if m.get("_look_before", NO_LOOK) is not NO_LOOK:
+            self._set(m, head_end={"state": "waiting"})
+            threading.Thread(target=self._head_end, args=(m,), name="navgo-head-end", daemon=True).start()
+
+    def _head_end(self, m: dict) -> None:
+        """任務結束後讀 duckd 的 `head.look.last`（A 線 #295）：頭有沒有抬回對話姿勢、沒抬的原因。
+        和出發前的值一樣（這趟沒有看路請求）就是 `none`。不寫座標。"""
+        before = m.get("_look_before")
+        end = time.monotonic() + self.head_end_wait_s
+        last = before
+        while True:
+            h = self.tracks.head_status() if self.tracks is not None else None
+            look = h.get("look") if isinstance(h, dict) else None
+            if isinstance(look, dict):
+                last = look.get("last")
+                if last != before and isinstance(last, dict) and not look.get("requested"):
+                    view = {"state": "done", "rise": bool(last.get("rise")), "rise_veto": last.get("rise_veto"),
+                            "why": last.get("why"), "veto_text": veto_text(last.get("rise_veto"))}
+                    self._set(m, head_end=view)
+                    if not view["rise"] and view["veto_text"]:
+                        self.log("warning", f"點地圖出發：結束後頭沒有抬回對話姿勢（{view['veto_text']}）")
+                    return
+            if time.monotonic() >= end:
+                break
+            time.sleep(0.1)
+        self._set(m, head_end={"state": "none" if last == before else "unknown"})
 
     def _spawn_run(self, point: list[float]):
         cmd = self._cmd(["run"]) + ["--at=" + ",".join(repr(v) for v in point)]
@@ -399,7 +473,11 @@ class NavGo:
                 continue
             reason = r.get("reason")
             if reason == "superseded":
-                self._set(m, head_note="頭已由你接手：不再續約抬頭，任務照跑")
+                owner = r.get("owner")
+                if owner == "nav_look":  # 導航程式在看路（A 線 #295）：正常，頭交給它，到了 duckd 自己抬回
+                    self._set(m, head_note=None, head_look=True)
+                else:
+                    self._set(m, head_note=f"頭正由{OWNER_ZH.get(owner, '別的來源')}控制：不再續約抬頭，任務照跑")
                 return
             if reason == "conversation":
                 self._set(m, head_note="鴨子在對話：頭給對話用，續約照送，對話結束後會再抬起來")

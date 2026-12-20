@@ -9,7 +9,7 @@
 // - 文字裡的「位置誤差」一律是 σ（duck_nav 的 sigma_xy、predicted_sigma_m、上限 0.30 m 都是 σ）；只有地圖上的圈畫 2σ。
 //   整合線試用時發現兩處混用（出發前 σ、到達後 ±2σ），讀起來像「預估 0.16、實際 0.30 剛好踩到上限」。
 import { type MapLabels, PRIO } from "./map_labels";
-import type { ConsoleState, GoCheck, GoMission, GoPose, GoStartPose, GoStatus, HomeReply } from "./types";
+import type { ConsoleState, GoCheck, GoMission, GoPose, GoStartPose, GoStatus, HeadState, HomeReply } from "./types";
 
 export type GoCall = <T>(body: Record<string, unknown>) => Promise<HomeReply<T>>;
 export interface GoHost {
@@ -38,9 +38,30 @@ const PHASE_ZH: Record<string, string> = {
   final_settle: "到了，停穩中",
 };
 const STAGE_ZH: Record<string, string> = {
-  head_up: "抬頭中：頭抬到對話姿勢（最多約 12 秒）",
+  head_up: "出發前抬頭：頭抬到對話姿勢、出力，好量電壓（最多約 12 秒）",
   power: "頭抬好了：等電壓穩定後檢查電池電壓與 Pi 的欠壓、降頻（約 6 秒）",
   starting: "導航程式啟動中（再檢查一次、拿任務鎖）",
+};
+/** 看路請求被擋的原因（duckd head.look.blocked，A 線 #295） */
+const LOOK_BLOCKED_ZH: Record<string, string> = {
+  estop: "緊急停止中",
+  rest: "頭在休息（放回中）",
+  parked: "頭停放著",
+  relaxed: "頭沒出力",
+  conversation: "對話中，頭給對話用",
+  gesture: "手勢動作中",
+  tracking: "在追蹤臉或聲音",
+  local: "操控頁正在控制頭",
+};
+/** 誰在控制頭（duckd head.owner） */
+const HEAD_OWNER_ZH: Record<string, string> = {
+  gesture: "手勢動作",
+  tracking: "追蹤臉或聲音",
+  local: "操控頁的頭頸",
+  estop: "緊急停止（頭沒出力）",
+  rest: "休息（放回中）",
+  parked: "停放",
+  relaxed: "沒出力",
 };
 const CONDITIONS: { key: string; zh: string }[] = [
   { key: "watching", zh: "有人看著鴨子" },
@@ -76,6 +97,8 @@ export class GoPanel {
   private active = false;
   private serverRunning = false;
   private serverPhase: string | null = null;
+  /** /api/state 的 tracks.head（duckd status.head，約每秒更新） */
+  private headNow: HeadState | null = null;
   private tool: "dest" | "pose" = "dest";
   private pose: GoPose | null = null;
   private poseErr: string | null = null;
@@ -125,7 +148,8 @@ export class GoPanel {
   ) {
     const intro = el("p", "small muted");
     intro.textContent =
-      "在地圖上點一下目的地；按住往外拖可以拉出箭頭，指定到了以後面向哪邊（不拖就停在到達時的方向）。能不能去、路線、預估誤差都由鴨子上的導航程式（duck_nav）判斷。只靠鏈輪里程與陀螺儀估位置：走越遠越不準，太遠會直接說到不了。";
+      "在地圖上點一下目的地；按住往外拖可以拉出箭頭，指定到了以後面向哪邊（不拖就停在到達時的方向）。能不能去、路線、預估誤差都由鴨子上的導航程式（duck_nav）判斷。只靠鏈輪里程與陀螺儀估位置：走越遠越不準，太遠會直接說到不了。" +
+      "頭：出發前先抬頭量電壓；行進中由導航程式請 duckd 低頭看路；到了 duckd 自己把頭抬回對話姿勢待命（不會自己開始講話）。導航程式還沒送看路請求的版本，頭整趟抬著；行進中下面會照實顯示頭現在的狀態。";
     const toolRow = el("div", "row-actions");
     for (const b of [this.toolDest, this.toolPose, this.poseHome, this.poseReload, this.poseSave, this.suggestBtn, this.clearYaw, this.startBtn, this.stopBtn])
       b.type = "button";
@@ -181,6 +205,7 @@ export class GoPanel {
     const was = this.serverRunning;
     this.serverRunning = !!g?.running;
     this.serverPhase = g?.phase ?? null;
+    this.headNow = s.tracks?.head ?? null;
     if (this.active && this.serverRunning !== was) void this.poll(); // 開始或結束：馬上問一次
     this.renderAll();
   }
@@ -400,7 +425,9 @@ export class GoPanel {
 
   private schedulePoll(): void {
     window.clearTimeout(this.pollTimer);
-    if (this.active && this.running()) this.pollTimer = window.setTimeout(() => void this.poll(), POLL_MS);
+    // 結束後還在等 duckd 收掉看路請求（最多約 3 s）：再問幾次，才看得到頭有沒有抬回
+    const waitingHead = this.status?.mission?.head_end?.state === "waiting";
+    if (this.active && (this.running() || waitingHead)) this.pollTimer = window.setTimeout(() => void this.poll(), POLL_MS);
   }
 
   private setTool(t: "dest" | "pose"): void {
@@ -518,7 +545,8 @@ export class GoPanel {
       // 在別的分頁：停止列照樣在（拆腿版每個分頁都看得到），細節不輪詢，只用 /api/state 的階段
       const ph = this.serverPhase;
       this.runText.textContent = `點地圖出發任務進行中${ph ? `：${PHASE_ZH[ph] ?? STAGE_ZH[ph]?.split("：")[0] ?? ph}` : ""}`;
-      this.runDetail.textContent = "已走多遠、位置誤差在「家」分頁的「點地圖出發」看";
+      const hd = this.headText();
+      this.runDetail.textContent = `${hd ? `${hd.text} · ` : ""}已走多遠、位置誤差在「家」分頁的「點地圖出發」看`;
       this.runNotes.replaceChildren();
       this.doneBox.replaceChildren();
       return;
@@ -564,6 +592,32 @@ export class GoPanel {
     return f.ok ? `方向對好了（差 ${e}°）。` : `方向沒對準：還差 ${e}°（容差 ${f.tol_deg}°）。`;
   }
 
+  /** 行進中頭現在在做什麼（duckd status.head；導航程式送不送看路請求都照實說，不寫死會低頭） */
+  private headText(): { text: string; warn: boolean } | null {
+    const h = this.headNow;
+    if (!h) return null;
+    const lk = h.look;
+    if (lk?.requested) {
+      if (lk.blocked) return { text: `頭：看路請求被擋（${LOOK_BLOCKED_ZH[lk.blocked] ?? lk.blocked}），頭沒在看路`, warn: true };
+      return { text: lk.at_pose ? "頭：低頭看路中" : "頭：正在低下去看路", warn: false };
+    }
+    if (HEAD_OWNER_ZH[h.owner]) return { text: `頭：由${HEAD_OWNER_ZH[h.owner]}控制`, warn: h.owner === "estop" };
+    if (lk === undefined || lk === null) return { text: "頭：抬著（這個 duckd 沒有看路請求的功能）", warn: false };
+    return { text: "頭：抬著（導航程式沒有送看路請求，頭維持對話姿勢）", warn: false };
+  }
+
+  /** 結束後頭有沒有抬回對話姿勢（navgo 讀 duckd look.last） */
+  private headEndText(m: GoMission): { text: string; warn: boolean } | null {
+    const e = m.head_end;
+    if (!e) return null;
+    if (e.state === "waiting") return { text: "頭：等 duckd 收掉看路請求…", warn: false };
+    if (e.state === "none") return { text: "頭：這趟導航程式沒有送看路請求，頭整趟維持對話姿勢", warn: false };
+    if (e.state === "unknown") return { text: "頭：讀不到 duckd 的看路狀態，不知道頭有沒有抬回對話姿勢", warn: true };
+    if (e.rise) return { text: m.result?.ok ? "頭：已抬回對話姿勢待命" : "頭：已抬回對話姿勢", warn: false };
+    if (e.veto_text) return { text: `頭：沒有抬回對話姿勢（${e.veto_text}）`, warn: true };
+    return { text: "頭：沒有抬回對話姿勢，交給閒置動作（頭沒低到看路姿勢，或導航程式要它不抬）", warn: false };
+  }
+
   private missionNotes(m: GoMission): HTMLElement[] {
     const out: HTMLElement[] = [];
     const pw = m.power;
@@ -573,6 +627,12 @@ export class GoPanel {
       if (pw.throttled_history)
         out.push(el("p", "note note-warn", `Pi 開機以來發生過欠壓或降頻（throttled=${thr}），現在沒有，所以照規則出發了；電源要留意。`));
     }
+    if (m.stage === "running") {
+      const hd = this.headText();
+      if (hd) out.push(el("p", hd.warn ? "note note-warn" : "small", hd.text));
+    }
+    const he = this.headEndText(m);
+    if (he) out.push(el("p", he.warn ? "note note-warn" : "small", he.text));
     if (m.head_note) out.push(el("p", "note note-warn", m.head_note));
     if (m.stop_requested && m.stage !== "done") out.push(el("p", "small", `停止中：${m.stop_requested}`));
     return out;
