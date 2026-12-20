@@ -50,6 +50,9 @@ class NavConfig:
     final_yaw_coast_s: float = 0.10
     #: 每一次補轉的時間上限（s）：轉不動（低於最小可轉速）時不會一直耗著，直接進下一次複查。
     final_yaw_fix_timeout_s: float = 6.0
+    #: 補轉的最低車身轉速（rad/s）：補轉速度照「誤差 ÷（2 × 學到的滑轉時間）」放慢，誤差小就轉得慢、滑得少，
+    #: 但不低於這個值（太慢履帶可能轉不動；實機的最小可轉速未實測，暫定）。
+    final_yaw_min_rate: float = 0.05
     lookahead_m: float = 0.35
     turn_enter: float = 0.70
     turn_exit: float = 0.22
@@ -1021,8 +1024,12 @@ class Navigator:
             f["rel"] = (e, abs(self._wz))  # 放掉時的誤差與角速度：停下後量實際滑了多少，學下一次的滑轉時間
             self._set_phase("final_settle")
             return stop
-        fine = f["fixes"] > 0 or abs(e) <= 0.6
-        return (0.0, 0.0, math.copysign(self.gait.TURN_CMD_FINE if fine else self.gait.TURN_CMD, e))
+        if f["fixes"] > 0:  # 補轉：誤差小就轉慢，滑轉跟著變小（滑轉 ≈ 轉速 × 滑轉時間）
+            cs = max(f.get("coast_s", cfg.final_yaw_coast_s), 1e-3)
+            mag = min(self.gait.TURN_CMD_FINE, max(cfg.final_yaw_min_rate, abs(e) / (2.0 * cs)))
+        else:
+            mag = self.gait.TURN_CMD_FINE if abs(e) <= 0.6 else self.gait.TURN_CMD
+        return (0.0, 0.0, math.copysign(mag, e))
 
     def _final_settle_step(self):
         """終點轉向後停下、等滑轉結束，再用陀螺儀的偏航量一次：夠準就到，不夠就細轉補（有次數上限）。"""
@@ -1033,8 +1040,8 @@ class Navigator:
         rel = f.pop("rel", None)
         if rel is not None and rel[1] > 0.02:  # 這次實際滑了多少（往原方向為正）→ 下一次提早放掉
             f["coast_s"] = min(3.0, max(0.0, (rel[0] - e) * f["sign"] / rel[1]))
-        # 最小可轉角：細轉一次至少會多滑 coast_s × 細轉速。比「誤差＋容差」還大，補了只會轉過頭來回擺，不補。
-        min_turn = f.get("coast_s", cfg.final_yaw_coast_s) * self.gait.TURN_CMD_FINE
+        # 最小可轉角：用最低補轉速轉一次，至少會多滑 coast_s × final_yaw_min_rate。比「誤差＋容差」還大，補了只會轉過頭來回擺，不補。
+        min_turn = f.get("coast_s", cfg.final_yaw_coast_s) * min(cfg.final_yaw_min_rate, self.gait.TURN_CMD_FINE)
         stop_why = None
         if abs(e) < cfg.final_yaw_tol:
             stop_why = "within_tol"

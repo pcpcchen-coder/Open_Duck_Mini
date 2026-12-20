@@ -18,7 +18,7 @@
   "dock_back_hold_m": 0.25,
   "dock_back_heading": 0.04,
   "dock_turn_yaw_tol": 0.09,
-  "final_yaw_tol": 0.05,
+  "final_yaw_tol": 0.0087,
   "final_yaw_fixes": 3,
   "final_yaw_settle_s": 1.0,
   "require_gyro": true

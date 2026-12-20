@@ -1107,7 +1107,8 @@ def test_tracks_profile_final_yaw_settings_and_biped_unchanged():
     from duck_nav.chassis import load_chassis
 
     t = load_chassis("tracks_legless").nav_config()
-    assert (t.final_yaw_tol, t.final_yaw_fixes, t.final_yaw_settle_s) == (0.05, 3, 1.0)
+    # 2026-12-20 使用者決定「0 度才算到位，補三次」；0° 做不到，用硬體做得到的最小值 0.5°
+    assert (t.final_yaw_tol, t.final_yaw_fixes, t.final_yaw_settle_s) == (0.0087, 3, 1.0)
     b = load_chassis("biped").nav_config()
     assert (b.final_yaw_tol, b.final_yaw_fixes) == (0.20, 0)  # 雙足照舊：轉到容差內就算到、不停下複查
 
@@ -1120,42 +1121,44 @@ def test_old_tolerance_reproduces_l_turn_stopping_short():
 
 
 @pytest.mark.parametrize("min_rate", [0.0, 0.12, 0.25])
-def test_l_turn_reaches_90_within_3_degrees(min_rate):
-    """新設定：左轉 90° 停在 3° 內，回報 final_yaw.ok。`min_rate`：細轉速附近轉不動（mock）也照樣轉到。"""
+def test_l_turn_reaches_90_within_half_degree(min_rate):
+    """新設定：左轉 90° 停在 0.5° 內，回報 final_yaw.ok。`min_rate`：低速轉不動（mock）也照樣轉到。"""
     res, done, true_deg, settles = _corner(min_rate=min_rate)
     assert res.ok, (res.reason, res.cause)
     fy = done["final_yaw"]
-    assert fy["ok"] is True and fy["stop"] == "within_tol" and abs(fy["err_deg"]) < 2.9
-    assert abs(true_deg - 90.0) < 3.0  # 「真實」航向（mock 積分）
-    assert abs(done["travel"]["turn_deg"] - 90.0) < 3.0
+    assert fy["ok"] is True and fy["stop"] == "within_tol" and abs(fy["err_deg"]) < 0.5
+    assert abs(true_deg - 90.0) < 0.6  # 「真實」航向（mock 積分）
+    assert abs(done["travel"]["turn_deg"] - 90.0) < 0.6
 
 
-@pytest.mark.parametrize("coast_s", [0.3, 1.0, 3.0])
+@pytest.mark.parametrize("coast_s", [0.1, 0.3, 1.0, 3.0])
 def test_l_turn_with_coast_does_not_swing_back_and_forth(coast_s):
-    """停下後還會滑轉（mock，最多到設定值的 30 倍）：第一次滑過頭後學到實際滑轉，補一次就進容差，不來回擺到用完次數。"""
+    """停下後還會滑轉（mock，到預設的 30 倍）：第一次滑過頭後學到實際滑轉，補轉照誤差放慢，補一次就進 0.5°，不來回擺。"""
     res, done, true_deg, settles = _corner(coast_s=coast_s)
     assert res.ok
     fy = done["final_yaw"]
     assert fy["ok"] is True and fy["fixes"] <= 1, settles
-    assert abs(true_deg - 90.0) < 3.0
-    signs = [math.copysign(1, e) for e in settles if abs(e) >= 2.9]
+    assert abs(true_deg - 90.0) < 0.6
+    signs = [math.copysign(1, e) for e in settles if abs(e) >= 0.5]
     assert sum(a != b for a, b in zip(signs, signs[1:])) == 0  # 沒有「左過頭 → 右過頭」的擺盪
 
 
 def test_l_turn_reports_real_error_when_it_cannot_fine_tune():
-    """滑轉大到細轉一次就會轉過頭超過容差（最小可轉角 > 誤差＋容差）：不補、不擺，照樣 mission_done（位置到了），
+    """滑轉大到用最低補轉速轉一次也會超過容差（最小可轉角 > 誤差＋容差）：不補、不擺，照樣 mission_done（位置到了），
     但 final_yaw.ok 是 false、帶真實的最後誤差與原因。"""
-    res, done, true_deg, settles = _corner(coast_s=2.0)
+    res, done, true_deg, settles = _corner(coast_s=6.0)
     assert res.ok and res.reason is None
     fy = done["final_yaw"]
-    assert fy["ok"] is False and fy["stop"] == "min_turn" and abs(fy["err_deg"]) >= 2.9
+    assert fy["ok"] is False and fy["stop"] == "min_turn" and abs(fy["err_deg"]) >= 0.5
     assert abs(fy["err_deg"] - (90.0 - true_deg)) < 0.6  # 回報的是陀螺儀量到的誤差，接近「真實」誤差（mock）
     assert fy["fixes"] <= 1
 
 
 def test_l_turn_reports_max_fixes_when_fixes_run_out():
-    """補的次數用完還不在容差內：一樣 mission_done，final_yaw.ok false、stop max_fixes。"""
-    res, done, true_deg, settles = _corner(coast_s=1.0, final_yaw_fixes=1, final_yaw_tol=0.01)
+    """低速轉不動＋停下滑很多（mock 的極端組合：補轉要衝過靜摩擦，一衝就滑過頭）：補滿 3 次就停，
+    一樣 mission_done，final_yaw.ok false、stop max_fixes、帶真實的最後誤差。"""
+    res, done, true_deg, settles = _corner(coast_s=3.0, min_rate=0.12)
     assert res.ok
     fy = done["final_yaw"]
-    assert fy["ok"] is False and fy["stop"] == "max_fixes" and fy["fixes"] == 1 and len(settles) == 2
+    assert fy["ok"] is False and fy["stop"] == "max_fixes" and fy["fixes"] == 3 and len(settles) == 4
+    assert abs(fy["err_deg"] - (90.0 - true_deg)) < 0.6
