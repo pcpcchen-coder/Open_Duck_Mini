@@ -624,3 +624,34 @@ def test_cli_rejects_faster_than_profile_before_touching_duckd(tmp_path):
     m = Path(__file__).resolve().parents[1] / "maps" / "synthetic_home.duckmap.json"
     sock = str(tmp_path / "no.sock")  # 不存在：如果真的去連會失敗在別的地方
     assert main(["--map", str(m), "--socket", sock, "--pose", "1.6,1.5,1.57", "--speed", "0.5", "go", "hallway"]) == 2
+
+
+FIRSTRUN_MAP = Path(__file__).resolve().parents[1] / "maps" / "firstrun_line.duckmap.json"
+
+
+def test_firstrun_line_map_matches_generator():
+    import subprocess
+
+    gen = FIRSTRUN_MAP.with_name("make_firstrun_line.py")
+    r = subprocess.run([sys.executable, str(gen), "--check"], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+
+
+@pytest.mark.parametrize("place", ["line_3m", "line_3_5m"])
+def test_firstrun_line_slow_mission_on_fake_duckd(place):
+    """首跑建議的跑法（--pose 0,0,0、--speed 0.06、--turn-rate 0.29、--max-distance 4）在假 duckd 上走得到；
+    路線是直線（不原地轉）。這只證明程式照設計走，量不到實機的里程誤差。"""
+    from duck_nav.mapfile import load_map
+
+    m = load_map(FIRSTRUN_MAP)
+    start = Pose2D(0.0, 0.0, 0.0)
+    r = Rig(m, start=start, speed=0.06, turn_rate=0.29, dr_max_distance_m=4.0)
+    assert r.runner.begin(place, start)["status"] == "accepted"
+    r.run(200)
+    res = r.runner.result
+    assert res.done and res.ok, (res.reason, res.cause)
+    goal = m.places[place]
+    assert math.hypot(r.true[0] - goal.x, r.true[1] - goal.y) < 0.2
+    cmds = _runner_cmds(r, "drive-cmd")
+    assert max(c["vx"] for c in cmds) <= 0.06 + 1e-9
+    assert max(abs(c["yaw"]) for c in cmds) < 0.2  # 只有小修正，沒有原地轉
