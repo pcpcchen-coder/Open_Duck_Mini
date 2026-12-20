@@ -666,7 +666,9 @@ def test_firstrun_line_slow_mission_on_fake_duckd(place):
     # 完成事件帶相對起點的估計位移（實機量誤差時直接和捲尺比），沒有地圖座標
     done = [e for e in res.events if e.get("event") == "mission_done"][-1]["data"]
     tr = done["travel"]
-    assert set(tr) == {"path_m", "forward_m", "left_m", "turn_deg"} and "x" not in done and "pose" not in done
+    assert set(tr) == {"path_m", "forward_m", "left_m", "turn_deg", "distance_source"} and "x" not in done and "pose" not in done
+    ds = tr["distance_source"]  # 履帶：距離來自鏈輪里程（假 duckd 的，mock），未校正 k 1.0
+    assert ds["odom_k"] == 1.0 and ds["odom_k_calibrated"] is False and ds["odometry_s"] > 10 * ds["applied_s"]
     assert abs(tr["forward_m"] - goal.x) < 0.13 and abs(tr["left_m"]) < 0.05 and abs(tr["turn_deg"]) < 5
     assert tr["path_m"] >= tr["forward_m"] - 1e-6
 
@@ -950,3 +952,94 @@ def test_slow_walk_at_check_threshold_does_not_trip():
     res = r.runner.result
     assert res.done and res.ok, (res.reason, res.cause)
     assert r.runner.frames.used["odom"] == "odometry.t"
+
+
+# ---------------------------------------------------------------- 距離主來源：鏈輪里程 × k（ADR-0028 §2.9）
+
+
+class ScaledOdomRig(Rig):
+    """假 duckd 的鏈輪里程多報 `scale` 倍（例如鏈輪半徑設定錯；mock）；車和 applied 照舊。"""
+
+    def __init__(self, home, scale=1.0, **kw):
+        self.scale, self._d0 = scale, None
+        super().__init__(home, **kw)
+
+    def _fake_handle(self, req):
+        rep = super()._fake_handle(req)
+        if req.get("cmd") == "drive-status" and isinstance(rep, dict) and rep.get("ok"):
+            od = rep.get("odometry") or {}
+            if od.get("distance_m") is not None:
+                if self._d0 is None:
+                    self._d0 = od["distance_m"]
+                od["distance_m"] = round(self._d0 + (od["distance_m"] - self._d0) * self.scale, 4)
+        return rep
+
+
+def _line(rig, place="line_3m", **kw):
+    from duck_nav.mapfile import load_map
+
+    m = load_map(FIRSTRUN_MAP)
+    start = Pose2D(0.0, 0.0, 0.0)
+    r = rig(m, start=start, speed=0.06, turn_rate=0.29, dr_max_distance_m=4.0, **kw)
+    r.runner.begin(place, start)
+    r.run(200)
+    return r, m.places[place]
+
+
+def test_odometry_source_follows_wheels_not_command():
+    """鏈輪里程多報 10%（mock）：導航用鏈輪 → 以為走得多、提早停，實際約 3.0 / 1.1 ≈ 2.73 m。
+    這證明距離真的來自鏈輪里程（用 applied 的話不受影響，會停在 3.0 m 附近）。"""
+    r, goal = _line(ScaledOdomRig, scale=1.10)
+    assert r.runner.result.ok
+    assert 2.55 < r.true[0] < 2.85
+
+
+def test_odometry_scale_k_corrects_it():
+    """同上，但給 k = 1/1.10（校正）：又回到 3.0 m 附近。"""
+    r, goal = _line(ScaledOdomRig, scale=1.10, odom_scale=1 / 1.10, odom_scale_calibrated=True)
+    assert r.runner.result.ok
+    assert abs(r.true[0] - goal.x) < 0.15
+    ds = [e for e in r.runner.result.events if e.get("event") == "mission_done"][-1]["data"]["travel"]["distance_source"]
+    assert ds["odom_k_calibrated"] is True and abs(ds["odom_k"] - 1 / 1.10) < 1e-9
+
+
+def test_odometry_source_can_be_turned_off():
+    """odom_source 關掉＝舊行為（applied＋步態反應表）：鏈輪多報 10% 不影響，停在 3.0 m 附近。"""
+    r, goal = _line(ScaledOdomRig, scale=1.10, odom_source=False)
+    assert r.runner.result.ok
+    assert abs(r.true[0] - goal.x) < 0.15
+
+
+def test_fallback_to_applied_inflates_uncertainty():
+    """任務中讀到過鏈輪里程、之後短暫讀不到（< drive_odom_lost_s，不觸發停車；原地轉或低速時）：
+    退回 applied，速度雜訊放大 `odom_fallback_noise` 倍。直接比 Localizer 的成長量。"""
+    from duck_nav.mapfile import load_map
+    from duck_nav.types import SensorFrame
+
+    def run(track, seen):
+        nav = stage1_navigator(load_map(FIRSTRUN_MAP), drive_check=False)
+        nav.loc.set_pose(Pose2D(0.0, 0.0, 0.0), 0.01, 0.01)
+        nav._dc_seen = seen
+        s0 = nav.loc.pos_sigma
+        for i in range(100):
+            nav.step(SensorFrame(t=i * 0.05, dt=0.05, applied_cmd=(0.06, 0.0, 0.0), gyro_z=0.0, track_speed=track))
+        return nav.loc.pos_sigma - s0
+
+    with_odom = run(0.06, True)
+    fallback = run(None, True)
+    never = run(None, False)  # 從沒讀到過（舊版 duckd）：舊行為，不放大
+    assert fallback > 1.5 * never and abs(never - with_odom) < 0.25 * with_odom
+
+
+def test_read_odom_cal(tmp_path):
+    from duck_nav.runner import read_odom_cal
+
+    assert read_odom_cal(None) == (1.0, False)
+    f = tmp_path / "odom_cal.json"
+    f.write_text('{"format": "duck-odom-cal", "format_version": 1, "k": 1.009, "surface": "wood"}', encoding="utf-8")
+    assert read_odom_cal(f) == (1.009, True)
+    for bad in ('{"format": "duck-odom-cal", "format_version": 1, "k": 1.5}', '{"format": "x", "format_version": 1, "k": 1.0}',
+                '{"format": "duck-odom-cal", "format_version": 1, "k": true}', "[]"):
+        f.write_text(bad, encoding="utf-8")
+        with pytest.raises(ValueError):
+            read_odom_cal(f)

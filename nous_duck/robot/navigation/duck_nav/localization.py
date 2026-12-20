@@ -114,8 +114,9 @@ class Localizer:
         self._candidate = None
 
     # ------------------------------------------------------------- 預測
-    def predict(self, dt: float, vx: float, vy: float, yaw_rate: float, gyro: bool) -> None:
-        """用機身速度（m/s、rad/s）往前推 dt 秒。`gyro` 表示 yaw_rate 來自陀螺儀。"""
+    def predict(self, dt: float, vx: float, vy: float, yaw_rate: float, gyro: bool, vel_sigma_scale: float = 1.0) -> None:
+        """用機身速度（m/s、rad/s）往前推 dt 秒。`gyro` 表示 yaw_rate 來自陀螺儀。
+        `vel_sigma_scale`：速度雜訊放大倍數（履帶讀不到鏈輪里程、暫時退回指令速度時 > 1，ADR-0028 §2.9）。"""
         self.since_tag_s += dt
         if self.x is None or dt <= 0:
             return
@@ -132,7 +133,7 @@ class Localizer:
         # 每一步加的變異數 = (sigma_rate * dt)^2 * k，k 把相關時間（約 1 s）折算進去。
         k = max(1.0, 1.0 / max(dt, 1e-3)) * dt  # ≈ 1：等效成每秒 sigma_rate 的隨機漫步
         if moving:
-            sv = c.vel_frac * speed + c.vel_floor
+            sv = (c.vel_frac * speed + c.vel_floor) * vel_sigma_scale
             if gyro:
                 sw = c.yaw_rate_frac_gyro * abs(yaw_rate) + c.yaw_rate_floor_gyro
             else:
