@@ -545,12 +545,14 @@ C 線同意，做法見 §2.5。理由：導航有姿態（鏈輪里程＋陀螺
 
 程式：`robot/perception/duck_perception/front_service.py`（`python -m duck_perception.front_service --calib …`）。
 
-- **「導航任務期間」怎麼知道**：看 duckd status 的 `head.look.requested`（看路請求在有效期內）。runner 在任務中想前進時每 0.5 s 送 `head-look`，任務結束、失敗、被搶車時送 `release`，當掉時 1 s 後自己過期（§2.1）。請求有效 → 開鏡頭；過期後再等 5 s（暫定，避免任務中短暫沒有請求就一直開關鏡頭）→ 關。不用另外加介面。
-  - 代價：倒退、原地轉、最後轉向這些不請求看路的動作超過 5 s 時，鏡頭會關掉、之後再開（開鏡頭要經過眼睛心跳檢查，約 1 s 內）。
+- **「導航任務期間」怎麼知道**：看 duckd status 的 `head.look.requested`（看路請求在有效期內）。runner 從任務開始到結束每 0.5 s 送 `head-look`（C 線 #298：停下、原地轉、倒退、重新規劃都照送，有沒有帶 `--front-camera` 都送），任務結束、失敗、被搶車時送 `release`，當掉時 1 s 後自己過期（§2.1）。請求有效 → 開鏡頭；過期後再等 5 s（暫定，避免 runner 重啟這類短暫空檔一直開關鏡頭）→ 關。不用另外加介面。
+  - ~~代價：倒退、原地轉超過 5 s 鏡頭會關~~：#298 之後整個任務都送看路請求，這個代價不存在（2026-12-21 更正）。任務中只有剛開始、鏡頭還沒開好那一段會送 `camera_off`，導航當成看不清楚、不前進。
+  - 反過來：送出服務常駐、又有校正檔時，**沒帶 `--front-camera` 的導航任務也會開鏡頭**（導航不讀）。符合使用者「只在導航任務期間開」的決定（整合線 2026-12-21 同意）。
+  - 互動校正程式送的看路請求也是 `source: mission`，送出服務會跟著開鏡頭：重新校正前要先停送出服務（第一次校正沒有校正檔，不會搶）。
 - **沒有校正檔不開鏡頭**：直接回 `no_calibration`。
 - 開鏡頭照舊經過 `UvcStereoSource`：眼睛沒在顯示就不准開（`eyes_gate`，沒有旁路），開著時眼睛外環亮。開不起來或掉了回 `camera_off`，2 s 後再試。
 - **頭的角度**：用 status `head.actual_deg` 的 `neck_pitch + head_pitch`。兩個關節轉軸平行、同方向（`robot.xml`），鏡頭俯角跟著它們的和走；看路姿勢是 neck 0°、head −38°。校正檔的 `head_pitch_ref_deg` 也用同樣的和。脖子轉動造成的鏡頭平移（±5° 約 1 cm 高）沒修正。
-- **`head_pose` 的情況**：duckd 連不到或沒有讀回；`look.blocked` 不是 null（被借走或停放、放鬆、休息、急停）；`look.at_pose` 不是 true（duckd 的容差 ±5°）；讀回時間 `actual_t` 和拍攝時間差 > 0.3 s；`head_yaw`／`head_roll` 偏 > 2°（未校準，不修正這兩個）。
+- **`head_pose` 的情況**：duckd 連不到或沒有讀回；`look.blocked` 不是 null（被借走或停放、放鬆、休息、急停）；`look.at_pose` 不是 true（duckd 的容差 ±5°）；讀回時間 `actual_t` 和拍攝時間差 > 0.3 s；`head_yaw`／`head_roll` 偏 > 2°（未校準，不修正這兩個）或讀回裡沒有（保守，2026-12-21 改；duckd 現在四個關節都會回）。
 - **頻率**：鏡頭開著時最多 10 Hz（每次先丟掉緩衝裡的一張再取）；任務中鏡頭沒開時 `camera_off` 5 Hz；沒有任務時 1 Hz（沒人收也照送，§8.3）。
 - 送緊湊 JSON 到 `127.0.0.1:8796`，只准 loopback。
 - **還不知道的**（要在 Pi 上量）：

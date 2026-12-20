@@ -1,6 +1,20 @@
 """前方障礙偵測的互動式雙目校正（ADR-0029 §7.1）：在鴨子旁邊、終端機裡跑，只存參數 JSON。
 
-    python -m duck_perception.front_calib_run --out ~/duck/d-line/front_stereo_calib.json
+    ssh -t duck-pi4 'cd ~/duck/d-line/perception && ~/duck/perception-venv/bin/python -m duck_perception.front_calib_run --auto 8'
+
+**誰在哪裡跑**：使用者自己的互動終端機（筆電或手機放在鴨子旁邊，`ssh -t` 一行）。A 線只負責事前讓頭出力、
+事後檢查；A 線非互動的 ssh 按不了 Enter，提示也到不了蹲在鴨子前面的人。
+使用者兩手拿板子、眼睛看鴨子，不一定看得到螢幕，所以：
+- 每段開頭印一次說明；收姿勢時每收到一個才印**一行短提示**（「#5 下一個：你的右手邊、高一點或遠一點」）並響一聲
+  終端機鈴（`\a`，ssh 會送到使用者那台的終端機；要開著聲音）。一段做完響兩聲。
+- `--auto 秒數`：不用按 Enter，每段之間倒數這麼多秒自動進下一段（倒數最後 3 秒每秒響一聲）。
+- 用鴨子的喇叭出聲要另外問使用者，**沒做**。
+**終端機斷線**（ssh 掉了、關掉視窗）：收到 SIGHUP／SIGTERM 就當成中止——關鏡頭、送 `release`（頭抬回對話姿勢）、
+不寫檔。連這個都來不及（行程被硬砍）時，看路請求 1 s 後在 duckd 自己過期、頭一樣抬回去；參數檔只在最後一步
+一次寫（暫存檔＋改名），中途被砍不會留下半個檔。
+**和送出服務搶鏡頭**：這裡送的看路請求也是 `source: mission`，`front_service` 常駐且已有舊校正檔時會跟著開鏡頭。
+重新校正前要先停掉送出服務；沒停的話鏡頭開不起來或讀不到畫面，這裡照實報錯中止、不寫檔。第一次校正沒有校正檔，
+送出服務不會開鏡頭，不會搶。新的校正檔要重新啟動送出服務才會讀到。
 
 使用者要做的事（README「前方障礙偵測的雙目校正」有完整步驟）：
 
@@ -154,18 +168,18 @@ def _mean_dist(a: np.ndarray, b: np.ndarray) -> float:
 
 
 def where_hint(grid: list[list[int]]) -> str:
-    """角點覆蓋還空著的格子 → 給拿板子的人的提示。
+    """角點覆蓋還空著的格子 → 給拿板子的人的短提示（一眼看得完）。
 
-    畫面左邊＝鴨子的左邊＝面對鴨子的人的**右手邊**；畫面上方＝高一點或遠一點。
+    方向用**面對鴨子的人**的左右講：畫面左邊＝鴨子的左邊＝人的右手邊；畫面上方＝高一點或遠一點。
     """
     gx, gy = COVER_GRID
     empty = [(x, y) for y in range(gy) for x in range(gx) if grid[y][x] == 0]
     if not empty:
-        return "換個角度（往前後左右斜 20～30°）或換個距離"
+        return "換角度（斜一點）或換距離"
     x, y = empty[0]
-    side = "你的右手邊（鴨子的左邊）" if x < gx / 2 else "你的左手邊（鴨子的右邊）"
+    side = "你的右手邊" if x < gx / 2 else "你的左手邊"
     vert = "高一點或遠一點" if y == 0 else ("低一點或近一點" if y == gy - 1 else "中間高度")
-    return f"往{side}、{vert}"
+    return f"{side}、{vert}"
 
 
 @dataclass
@@ -216,8 +230,7 @@ class CalibRun:
     # ---- 各段 ----
 
     def collect_stereo(self, src, session: CalibSession) -> None:
-        self.say("第 1 段：拿著板子在鴨子前面 30 公分到 1 公尺之間移動，每個姿勢停 1 秒，聽到嗶一聲就換。")
-        self.say("先擺在正中間。")
+        self.say("第 1 段：板子拿在鴨子前面 30 公分～1 公尺，每個姿勢停 1 秒，嗶一聲就換。左右都用你自己的左右講。先擺正中間。")
         prev, still_since = None, None
         for f in self._frames(src):
             cl = find_corners(_gray(f.left), session.pattern)
@@ -242,9 +255,10 @@ class CalibRun:
             grid = session.coverage()["grid"]
             full = all(all(v > 0 for v in row) for row in grid)
             if (n >= self.cfg.stereo_min_views and full) or n >= self.cfg.stereo_max_views:
-                self.say(f"收到 {n} 個姿勢，這一段完成。")
+                self.beep()
+                self.say(f"#{n} 這一段完成。")
                 return
-            self.say(f"收到第 {n} 個。下一個：{where_hint(grid)}")
+            self.say(f"#{n} 下一個：{where_hint(grid)}")
             still_since = None
 
     def collect_ground(self, src, session: CalibSession) -> list[float]:
@@ -276,9 +290,10 @@ class CalibRun:
             pitches.append(h.pitch_sum_deg)
             self.beep()
             if len(session.ground) >= self.cfg.ground_views:
+                self.beep()
                 self.say("地面完成。")
                 return pitches
-            self.say(f"收到第 {len(session.ground)} 個位置。把板子換個地方（左右或前後移 10 公分以上），一樣平放。")
+            self.say(f"#{len(session.ground)} 換個地方（移 10 公分以上），一樣平放。")
             still_since = None
         return pitches
 
@@ -356,7 +371,10 @@ class CalibRun:
             self.say("請鴨子低頭到看路姿勢……")
             h = self._wait_head()
             self.say(f"頭到位了（neck_pitch＋head_pitch 讀回 {h.pitch_sum_deg:.1f}°）。")
-            src = self.open_source()
+            try:
+                src = self.open_source()
+            except _camera_errors() as exc:
+                raise CalibAbort(f"鏡頭開不起來：{exc}。送出服務（front_service）在跑的話先停掉再校正") from exc
             w, h_ = src.mode.eye_size if hasattr(src, "mode") else (640, 360)
             session = CalibSession((w, h_))
 
@@ -395,7 +413,7 @@ class CalibRun:
             self.report["self_mask"] = mask
             calib = build_calib(session, stereo, pose, self_mask=mask, mock=mock, source=source)
         except _camera_errors() as exc:  # 眼睛沒在顯示、鏡頭掉了、被占用……照實說
-            raise CalibAbort(f"鏡頭：{exc}") from exc
+            raise CalibAbort(f"鏡頭：{exc}（送出服務 front_service 在跑的話，可能是它在搶鏡頭）") from exc
         finally:
             if src is not None:
                 try:
@@ -408,24 +426,57 @@ class CalibRun:
         return out
 
 
+def countdown(seconds: float, beep: Callable[[], None], sleep: Callable[[float], None]) -> None:
+    """`--auto` 用：等 `seconds` 秒，最後 3 秒每秒響一聲。"""
+    whole = int(seconds)
+    sleep(seconds - whole)
+    for left in range(whole, 0, -1):
+        if left <= 3:
+            beep()
+        sleep(1.0)
+
+
 def main(argv: list[str] | None = None) -> int:  # pragma: no cover - 要真的鏡頭與 duckd
     p = argparse.ArgumentParser(description="ADR-0029 前方障礙偵測的互動式雙目校正：只存參數 JSON")
     p.add_argument("--out", type=Path, default=Path.home() / "duck" / "d-line" / "front_stereo_calib.json")
     p.add_argument("--report", action="store_true", help="結束時把數字報告印成 JSON（沒有影像）")
+    p.add_argument("--auto", type=float, default=0.0, metavar="秒",
+                   help="不用按 Enter：每段之間倒數這麼多秒自動進下一段（0＝按 Enter）")
     args = p.parse_args(argv)
+
+    import signal
+
+    class Hangup(BaseException):
+        """終端機斷線或被要求結束：照中止處理（finally 關鏡頭、送 release），不寫檔。"""
+
+    def on_signal(signum, _frame):
+        raise Hangup(signal.Signals(signum).name)
+
+    signal.signal(signal.SIGHUP, on_signal)
+    signal.signal(signal.SIGTERM, on_signal)
 
     from .eyes_gate import request_duckd
     from .uvc import UvcStereoSource
 
     def say(text: str) -> None:
-        print(text, flush=True)
-
-    def wait_enter(text: str) -> None:
-        input(text + " ")
+        try:
+            print(text, flush=True)
+        except OSError:  # 終端機斷了：繼續走到收尾
+            pass
 
     def beep() -> None:
-        sys.stdout.write("\a")
-        sys.stdout.flush()
+        try:
+            sys.stdout.write("\a")
+            sys.stdout.flush()
+        except OSError:
+            pass
+
+    def wait_enter(text: str) -> None:
+        if args.auto > 0:
+            say(text.replace("按 Enter", f"{args.auto:.0f} 秒後自動開始"))
+            countdown(args.auto, beep, time.sleep)
+        else:
+            input(text + " ")
 
     run = CalibRun(open_source=lambda: UvcStereoSource(), duckd=lambda payload: request_duckd(payload, timeout_s=2.0),
                    say=say, wait_enter=wait_enter, beep=beep)
@@ -436,8 +487,8 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - 要真的�
     except CalibAbort as exc:
         say(f"校正中止：{exc}（沒有寫任何檔）")
         code = 1
-    except KeyboardInterrupt:
-        say("中斷（沒有寫任何檔）")
+    except (KeyboardInterrupt, EOFError, Hangup):
+        say("中斷（沒有寫任何檔；頭已放開）")
         code = 1
     except ValueError as exc:  # calibrate_stereo 的錯（姿勢不夠、左右放反……）
         say(f"校正失敗：{exc}（沒有寫任何檔）")

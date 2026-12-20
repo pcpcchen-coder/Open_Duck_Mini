@@ -163,8 +163,35 @@ def test_head_ref_is_neck_plus_head(tmp_path):
 
 def test_hints_speak_from_the_holders_side(full_run):
     _, _, _, said, _ = full_run
-    assert any("你的右手邊（鴨子的左邊）" in s or "你的左手邊（鴨子的右邊）" in s or "換個角度" in s for s in said)
-    assert where_hint([[0, 1, 1, 1], [1, 1, 1, 1], [1, 1, 1, 1]]).startswith("往你的右手邊（鴨子的左邊）、高一點")
+    lines = [s for s in said if s.startswith("#")]
+    assert lines and all(len(s) <= 24 for s in lines)  # 每收到一個只印一行短的
+    assert where_hint([[0, 1, 1, 1], [1, 1, 1, 1], [1, 1, 1, 1]]) == "你的右手邊、高一點或遠一點"  # 畫面左上＝鴨子的左邊＝人的右手邊
+    assert where_hint([[1, 1, 1, 1], [1, 1, 1, 1], [1, 1, 1, 0]]) == "你的左手邊、低一點或近一點"
+
+
+def test_countdown_beeps_last_three_seconds():
+    from duck_perception.front_calib_run import countdown
+
+    slept, beeps = [], []
+    countdown(8.0, lambda: beeps.append(sum(slept)), slept.append)
+    assert sum(slept) == pytest.approx(8.0) and beeps == [5.0, 6.0, 7.0]
+
+
+def test_camera_busy_at_open_aborts_with_hint(tmp_path):
+    """送出服務先搶到鏡頭：照實報錯、不寫檔、頭放開。"""
+    from duck_perception.uvc import CameraError
+
+    duckd = FakeDuckd()
+    run, _, _ = make_run(duckd)
+
+    def busy():
+        raise CameraError("開不了 /dev/video0（被別的程式占用、沒有 video 群組權限，或鏡頭沒接好）")
+
+    run.open_source = busy
+    with pytest.raises(CalibAbort, match="front_service"):
+        run.run(tmp_path / "c.json")
+    assert list(tmp_path.iterdir()) == []
+    assert duckd.log[-1] == {"cmd": "head-look", "source": "mission", "release": True}
 
 
 @pytest.mark.parametrize("blocked", ["parked", "relaxed", "rest", "estop"])
@@ -337,3 +364,27 @@ def test_cover_check_through_uvc_without_mirror_restore(tmp_path):
         f = src.read()
         lm, rm = cv2.cvtColor(f.left, cv2.COLOR_BGR2GRAY).mean(), cv2.cvtColor(f.right, cv2.COLOR_BGR2GRAY).mean()
         assert bool(lm < rm) is expect_left_dark
+
+
+def test_hangup_mid_way_releases_head_and_writes_nothing(tmp_path):
+    """ssh 斷線：main 把 SIGHUP 變成一個 BaseException 丟進流程；收尾照樣關鏡頭、送 release、不寫檔。"""
+
+    class Hangup(BaseException):
+        pass
+
+    duckd = FakeDuckd()
+    run, src, _ = make_run(duckd)
+    calls = []
+    real_wait = run.wait_enter
+
+    def wait(text):
+        calls.append(text)
+        if len(calls) == 3:  # 擺姿勢之前斷線
+            raise Hangup("SIGHUP")
+        real_wait(text)
+
+    run.wait_enter = wait
+    with pytest.raises(Hangup):
+        run.run(tmp_path / "c.json")
+    assert src.closed and list(tmp_path.iterdir()) == []
+    assert duckd.log[-1] == {"cmd": "head-look", "source": "mission", "release": True}

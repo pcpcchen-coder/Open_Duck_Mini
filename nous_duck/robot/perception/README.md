@@ -5,7 +5,7 @@
 **眼睛沒在顯示就不開鏡頭**（問 duckd 眼睛的心跳，串流中每秒再查；不合格就不開或立刻關），鏡頭狀態每秒送給 duckd（[`camera-eyes-gate-2026-11-29.md`](../../docs/validation/camera-eyes-gate-2026-11-29.md)）。
 **還沒有**：眼睛外環的顯示（F 線）、雙目校正與估距。頭跟著臉轉使用者決定先不做（11-29），鏡頭之後主要用在定位導航。面板沒有回讀、硬體指示燈沒裝，所以鏡頭只在使用者知情的測試時開，不是常駐服務。
 **前方障礙偵測程式庫**（ADR-0029 PR 1，2026-12-20）：雙目視差→高出地面的點→機身座標障礙點與 `reason`，只在合成雙目 fixture（mock）上驗證（[`front-obstacles-synthetic-2026-12-20.md`](../../docs/validation/front-obstacles-synthetic-2026-12-20.md)）；校正流程（PR 2）只在合成棋盤格（mock）上驗證（[`front-calib-synthetic-2026-12-20.md`](../../docs/validation/front-calib-synthetic-2026-12-20.md)）；開鏡頭的互動校正程式（2026-12-21）只在合成棋盤格＋假 duckd 上測過（[`front-calib-run-synthetic-2026-12-21.md`](../../docs/validation/front-calib-run-synthetic-2026-12-21.md)）；送出服務（PR 3）只有單元測試；**還沒用真的鏡頭校正過、沒上 Pi**。
-驗證層級：單元測試（268 項）＋合成資料模擬＋**Pi 4 實機（使用者在場，只看數字；人臉與鏡頭部分）**。內參是名目值、**未校準**。
+驗證層級：單元測試（273 項）＋合成資料模擬＋**Pi 4 實機（使用者在場，只看數字；人臉與鏡頭部分）**。內參是名目值、**未校準**。
 紀錄：[`camera-ar0144-2026-11-29.md`](../../docs/validation/camera-ar0144-2026-11-29.md)（現在的鏡頭）、[`camera-uvc-2026-11-29.md`](../../docs/validation/camera-uvc-2026-11-29.md)（換掉的鏡頭）、[`perception-2026-11-25.md`](../../docs/validation/perception-2026-11-25.md)（合成資料）。
 
 ## 職責
@@ -52,7 +52,7 @@ cd nous_duck/robot/perception
 uv venv --python 3.13 .venv
 uv pip install --python .venv/bin/python -r requirements-dev.txt
 .venv/bin/python tools/fetch_models.py     # 沒有它會略過 2 項 YuNet 測試
-.venv/bin/python -m pytest tests -q         # 268 passed（沒有 YuNet 模型時 2 項略過）
+.venv/bin/python -m pytest tests -q         # 273 passed（沒有 YuNet 模型時 2 項略過）
 .venv/bin/python tools/stereo_error_table.py
 .venv/bin/python tools/front_obstacle_table.py
 ```
@@ -128,6 +128,10 @@ msg = front_obstacles_message(r, seq, t_capture, mock)   # ADR-0029 §8.2 的 JS
 ```
 
 - 只在導航的看路請求有效時開鏡頭（duckd status `head.look.requested`），請求過期 5 s 後關；沒有校正檔不開鏡頭。
+  導航（C 線 #298）從任務開始到結束每 0.5 s 都送看路請求（停下、原地轉、倒退也送，有沒有帶 `--front-camera` 都送），所以：
+  任務中鏡頭不會因為倒退或原地轉而關；服務常駐、又有校正檔時，**沒帶 `--front-camera` 的任務也會開鏡頭**（導航不讀）。
+  這符合「只在導航任務期間開」。重新校正前要先停掉這個服務（見下面「雙目校正」）。
+- 讀回裡沒有 `head_yaw` 或 `head_roll` 時當成頭不在位（`head_pose`），不當成 0。
 - 頭的角度用讀回的 `neck_pitch + head_pitch`；頭被借走、不在位、讀回太舊都回 `head_pose`。
 - 送緊湊 JSON 到 UDP `127.0.0.1:8796`（只准 loopback）。
 - 和導航共用的樣本：`tests/fixtures/front_obstacles_samples.json`（mock，`tools/front_obstacle_samples.py` 產生）。
@@ -150,7 +154,9 @@ cmd = ctrl.step(t, FollowObservation(t_capture, bearing_yaw, bearing_pitch, dist
 
 ## 前方障礙偵測的雙目校正（給使用者看的步驟）
 
-狀態：程式只在合成棋盤格（mock）＋假 duckd 上測過，**還沒用真的鏡頭跑過**。第一次要 A 線在旁邊（讓頭出力、執行程式），約 10～15 分鐘。
+狀態：程式只在合成棋盤格（mock）＋假 duckd 上測過，**還沒用真的鏡頭跑過**。約 10～15 分鐘。
+
+**誰做什麼**：程式由**使用者自己的終端機**跑（筆電或手機放在鴨子旁邊，看得到螢幕、聽得到響聲）。A 線只負責事前讓頭出力、確認送出服務沒在跑，事後檢查參數檔。A 線用的是非互動的 ssh，按不了 Enter，提示也到不了蹲在鴨子前面的人，所以不由 A 線執行。
 
 **事前準備**
 
@@ -163,13 +169,21 @@ cmd = ctrl.step(t, FollowObservation(t_capture, bearing_yaw, bearing_pitch, dist
    圖檔不要放進 repo。用 A4 橫式、**印 100%**（不要勾「符合頁面」），印完用尺量一格，要是 25.0 mm。
 2. 貼在平的硬板上（珍珠板或厚紙板），不能翹；霧面紙，不要反光。
 3. 地上清出鴨子前方 1 公尺、左右各半公尺的空間，光線要夠（開燈）。
+4. 終端機的響鈴要開著（收到一個姿勢響一聲，一段做完響兩聲）。
+5. **重新校正時**（已經有校正檔）：先請 A 線停掉送出服務 `front_service`。校正程式送的看路請求和導航一樣，送出服務會跟著開鏡頭，兩邊搶同一支鏡頭；沒停的話校正程式會照實報「鏡頭開不起來／讀不到」並中止、不寫檔。第一次校正沒有校正檔，送出服務不會開鏡頭。校正完要重新啟動送出服務才會讀到新的檔。
+
+**開始**（在你自己的終端機打這一行；`--auto 8` 表示每段之間不用按 Enter，倒數 8 秒自動開始，最後 3 秒每秒響一聲；想自己按 Enter 就拿掉 `--auto 8`）：
+
+```bash
+ssh -t duck-pi4 'cd ~/duck/d-line/perception && ~/duck/perception-venv/bin/python -m duck_perception.front_calib_run --auto 8'
+```
 
 **過程**（程式在終端機一步一步提示）
 
 1. 程式請鴨子低頭到看路姿勢。頭沒出力（停放、放鬆、休息、急停）時程式會停下，請 A 線先讓頭出力再重跑；程式不會自己叫醒頭。
 2. 鏡頭打開，眼睛外環亮青色。
 3. **遮左鏡頭檢查**：照提示先不擋，按 Enter；再用手或紙整個遮住**鴨子左邊**的鏡頭（面對鴨子時是你的右手邊那顆），按 Enter。這一步確認左右眼沒接反，沒過就不會往下做。
-4. **擺姿勢**：蹲在鴨子前面，拿著板子在 30 公分到 1 公尺之間移動。每個姿勢停 1 秒，聽到「嗶」就換下一個。照提示把板子擺到畫面各區（提示用你的方向講，例如「往你的右手邊（鴨子的左邊）、高一點或遠一點」），也要有斜 20～30° 的、近的、遠的。共 20～30 個。
+4. **擺姿勢**：蹲在鴨子前面，拿著板子在 30 公分到 1 公尺之間移動。每個姿勢停 1 秒，聽到「嗶」就換下一個。每收到一個，螢幕只多一行短提示，例如「#5 下一個：你的右手邊、高一點或遠一點」（左右都用**你自己**的左右講）；看不到螢幕時，就自己輪流擺到左右上下各處、斜 20～30°、近的遠的。共 20～30 個，夠了會響兩聲。
 5. 程式算雙目參數，印出重投影誤差與基線（應該接近 52 mm）；不合格會說原因並停下。
 6. **地面**：按 Enter 後把板子平放在鴨子前方地上 30～60 公分，手拿開；嗶一聲後換個地方（移 10 公分以上），共 3 個位置。
 7. **自己入鏡的區域**：把板子拿走、車前清空、人離開鏡頭前，按 Enter，程式看 10 秒。
@@ -177,11 +191,9 @@ cmd = ctrl.step(t, FollowObservation(t_capture, bearing_yaw, bearing_pitch, dist
 
 **隱私**：整個過程不存任何影像，畫面不顯示、不進紀錄、不外傳；終端機只印數字與提示。任何一步失敗或中途按 Ctrl-C，**什麼都不寫**，重跑就好。
 
-執行（A 線在 Pi 上）：
+**終端機斷線**（ssh 掉了、關掉視窗）：程式收到斷線訊號就當成中止——關鏡頭、放開頭（抬回對話姿勢）、不寫檔。就算程式被硬砍來不及收尾，看路請求 1 秒後在 duckd 自己過期、頭一樣抬回去；參數檔只在最後一步一次寫好，不會留下半個檔。
 
-```bash
-cd ~/duck/d-line/perception && ~/duck/perception-venv/bin/python -m duck_perception.front_calib_run --report
-```
+鴨子的喇叭出聲提示（例如唸「往右」）**沒做**，要另外問過使用者。
 
 ## 等硬體
 

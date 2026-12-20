@@ -2,7 +2,7 @@
 
 驗證層級：**合成棋盤格（mock）＋假 duckd＋假鏡頭＋單元測試**。沒開真的鏡頭、沒連真的 duckd、沒上 Pi。實機那一次要 A 線與使用者在場（ADR-0029 §7.1）。
 
-程式：[`robot/perception/duck_perception/front_calib_run.py`](../../robot/perception/duck_perception/front_calib_run.py)；測試：[`tests/test_front_calib_run.py`](../../robot/perception/tests/test_front_calib_run.py)（19 項）。
+程式：[`robot/perception/duck_perception/front_calib_run.py`](../../robot/perception/duck_perception/front_calib_run.py)；測試：[`tests/test_front_calib_run.py`](../../robot/perception/tests/test_front_calib_run.py)（22 項）。
 
 ## 1. 測了什麼
 
@@ -34,7 +34,10 @@
 - 任何一段中止（例如重投影誤差不合格、鏡頭中途掉了）：關鏡頭、送 `release`、不寫檔。
 - 攔截 `open` 的寫入與 `cv2.imwrite`／`imencode`／`VideoWriter`、`np.save`／`savez`：整段只寫參數 JSON 與它的暫存檔。
 - 自己入鏡：車身前緣 0.30～0.38 m、高 8 cm 的一塊（mock）→ 遮罩 `[0, 276, 640, 360]`（畫面下緣 84 列）。
-- 提示用拿板子的人的方向講：畫面左邊＝鴨子的左邊＝面對鴨子的人的右手邊。
+- 提示用拿板子的人的方向講：畫面左邊＝鴨子的左邊＝面對鴨子的人的右手邊。每收到一個姿勢只印一行（≤ 24 字），一段做完響兩聲。
+- `--auto` 倒數：8 秒裡最後 3 秒每秒響一聲。
+- 鏡頭一開就被占用（例如送出服務先搶到）：中止，訊息提示先停 `front_service`，送 `release`、不寫檔。
+- 終端機斷線（模擬 SIGHUP 變成的例外在擺姿勢前丟出）：關鏡頭、送 `release`、不寫檔。
 
 ### 2.3 鏡像（取幀路徑）
 
@@ -51,5 +54,6 @@
 
 - 用真的鏡頭、真的 duckd 跑：要 A 線讓頭出力、使用者在場拿棋盤格。
 - 合格門檻（重投影 0.5 px、基線 ±4 mm、平面殘差 4 mm、頭晃 1°、遮鏡頭 60％／80％）都是起點值，實機後再看。
-- 提示只印在終端機，沒有語音、沒有控制台頁面（要動控制台得先和 J 線對過）。
+- 提示只印在終端機＋終端機響鈴，沒有語音（用鴨子喇叭要另外問使用者）、沒有控制台頁面（要動控制台得先和 J 線對過）。
+- 真的 SIGHUP（ssh 斷線）沒實測，只測了收尾路徑。
 - 合成棋盤格的光線、模糊、反光都比真的理想；真的鏡頭的重投影誤差會大很多。
