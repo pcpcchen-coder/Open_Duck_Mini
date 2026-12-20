@@ -294,8 +294,12 @@ cd nous_duck/robot/servo_console && python3 -m servo_console --mock --fake-duckd
   - 用 repo 的合成地圖（fixture，`robot/navigation/maps/synthetic_home.duckmap.json`）的**暫存複本**，覆蓋檔也寫在暫存資料夾，結束時刪掉；頁面標「合成地圖（fixture）」。
   - `--nav-dir` 預設是 repo 的 `robot/navigation`，python 預設是跑控制台的那個（要能 import numpy）。
 - 驗證層級：
-  - 單元測試 `tests/test_homebase.py`：假的 duck_nav（mock）測開關、serve、逾時、錯誤、擋存檔、log；真的 duck_nav＋合成地圖測 show／check／serve／set，repo 裡有 `duck_nav/homebase.py` 才跑。
-  - 本機無頭瀏覽器：真的 duck_nav（C 線 PR #267）＋合成地圖＋假 duckd，拖曳、檢查、儲存、讀回都看過。
+  - 單元測試 `tests/test_homebase.py`：
+    - 假的 duck_nav（mock）測開關、serve、逾時、錯誤、擋存檔、log。
+    - 真的 duck_nav（repo 的 `robot/navigation`）＋合成地圖測 show／check／serve／set：`reachable` 不列地圖 dock 段的舊充電座地點；覆蓋檔壞掉時 show 照樣給地圖並帶 `home_file_unreadable`；set 問不到 duckd 時拒絕（`duckd_unreachable`）。
+  - 本機無頭瀏覽器（v2 合併 C 線 #267 之後，真的 duck_nav＋合成地圖＋假 duckd）：
+    - 拖曳、檢查、儲存、讀回都看過；導航開車時不能存。
+    - 覆蓋檔清空後頁面顯示 duck_nav 的警告；重存時 duck_nav 先備份壞檔再寫。
   - 沒有在 Pi 上跑過，Pi 4 上的耗時還沒量。
 
 ## 鴨子設定頁的腿部上下限（2026-12-01）
