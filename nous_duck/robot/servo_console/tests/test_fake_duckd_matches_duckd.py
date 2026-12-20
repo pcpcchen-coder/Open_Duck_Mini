@@ -108,6 +108,10 @@ def test_odometry_counts_chain_and_turns_with_gyro():
     od = fake.handle({"cmd": "drive-status"})["odometry"]
     assert od["yaw_source"] == "gyro" and od["yaw_reliable"]
     assert 0.15 < od["distance_m"] < 0.25 and od["x_m"] > 0.15 and abs(od["y_m"]) < 0.02
+    # 讀值時間（和 duckd 一樣）：最後一次更新里程的時間＋距今秒數，和 heading.t 同一個時鐘
+    st = fake.handle({"cmd": "drive-status"})
+    assert st["odometry"]["t"] is not None and 0 <= st["odometry"]["age_s"] < 0.2
+    assert abs(st["odometry"]["t"] - st["heading"]["t"]) < 0.5
     turn = lambda i: i % 4 == 0 and fake.handle({"cmd": "drive-cmd", "vx": 0, "vy": 0, "yaw": 0.4, "duration": 0.5})  # noqa: E731
     run(2.0, turn)
     st = fake.handle({"cmd": "drive-status"})
