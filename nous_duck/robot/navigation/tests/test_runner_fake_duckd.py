@@ -1043,3 +1043,123 @@ def test_read_odom_cal(tmp_path):
         f.write_text(bad, encoding="utf-8")
         with pytest.raises(ValueError):
             read_odom_cal(f)
+
+
+# ---------------------------------------------------------------- 終點轉向：停下再檢查（ADR-0028 §2.10）
+# 2026-12-20 合成 L 形實機：直走後左轉 90°，舊容差 0.20 rad 讓它停在約 79°（模擬也是 79°）。
+# 這裡的「最小可轉速」「停下後滑轉」都是 mock（改假 duckd 的模擬陀螺儀），**實機的最小可轉角、滑轉量沒有資料（未實測）**。
+
+
+def _lmap():
+    """合成 L 形：firstrun 直線地圖加一個 1.5 m 處、朝左 90° 的轉角點（fixture，不是真實地圖）。"""
+    import dataclasses
+
+    from duck_nav.mapfile import load_map
+
+    m = load_map(FIRSTRUN_MAP)
+    m.places["corner"] = dataclasses.replace(m.places["line_1m"], id="corner", x=1.5, yaw=math.pi / 2)
+    return m
+
+
+def _turn_mock(r, min_rate=0.0, coast_s=0.0):
+    """mock：車身轉速低於 `min_rate`（rad/s）就轉不動（靜摩擦）；轉速從非 0 掉到 0 時多滑 `coast_s` × 剛才的轉速。"""
+    g = r.fake.gyro
+    body, read = g.body_rate, g.read
+    last = [0.0]
+
+    def body_rate():
+        w = body()
+        return 0.0 if abs(w) < min_rate else w
+
+    def rd(now):
+        w = body_rate()
+        if coast_s and w == 0.0 and last[0] != 0.0:
+            g.true_yaw += last[0] * coast_s
+            g.yaw += last[0] * coast_s
+        last[0] = w
+        return read(now)
+
+    g.body_rate, g.read = body_rate, rd
+
+
+def _corner(min_rate=0.0, coast_s=0.0, **kw):
+    m, start = _lmap(), Pose2D(0.0, 0.0, 0.0)
+    r = Rig(m, start=start, speed=0.06, turn_rate=0.29, dr_max_distance_m=4.0, **kw)
+    _turn_mock(r, min_rate, coast_s)
+    settles = []
+    nav, orig = r.nav, r.nav._final_settle_step
+
+    def settle():  # 記每次複查時的誤差（度），看有沒有來回擺
+        if nav.t - nav._phase_t0 >= nav.cfg.final_yaw_settle_s:
+            settles.append(math.degrees(math.remainder(nav.mission.goal_yaw - nav.loc.pose.yaw, math.tau)))
+        return orig()
+
+    nav._final_settle_step = settle
+    r.runner.begin("corner", start)
+    r.run(150)
+    res = r.runner.result
+    done = [e for e in res.events if e.get("event") == "mission_done"]
+    true_deg = math.degrees(r.yaw0 + r.fake.gyro.true_yaw)
+    return res, (done[-1]["data"] if done else None), true_deg, settles
+
+
+def test_tracks_profile_final_yaw_settings_and_biped_unchanged():
+    from duck_nav.chassis import load_chassis
+
+    t = load_chassis("tracks_legless").nav_config()
+    # 2026-12-20 使用者決定「0 度才算到位，補三次」；0° 做不到，用硬體做得到的最小值 0.5°
+    assert (t.final_yaw_fix_tol, t.final_yaw_fixes, t.final_yaw_settle_s) == (0.0087, 3, 1.0)
+    assert t.final_yaw_tol == 0.20  # 舊流程（回充到充電座前那一點、等門站位）的容差不動
+    b = load_chassis("biped").nav_config()
+    assert (b.final_yaw_tol, b.final_yaw_fixes) == (0.20, 0)  # 雙足照舊：轉到容差內就算到、不停下複查
+
+
+def test_old_tolerance_reproduces_l_turn_stopping_short():
+    """舊設定（0.20 rad、不複查）在假 duckd 上也停在約 79°，和實機一致。"""
+    res, done, true_deg, settles = _corner(final_yaw_tol=0.20, final_yaw_fixes=0)
+    assert res.ok and "final_yaw" not in done
+    assert 77.0 < true_deg < 81.0 and not settles
+
+
+@pytest.mark.parametrize("min_rate", [0.0, 0.12, 0.25])
+def test_l_turn_reaches_90_within_half_degree(min_rate):
+    """新設定：左轉 90° 停在 0.5° 內，回報 final_yaw.ok。`min_rate`：低速轉不動（mock）也照樣轉到。"""
+    res, done, true_deg, settles = _corner(min_rate=min_rate)
+    assert res.ok, (res.reason, res.cause)
+    fy = done["final_yaw"]
+    assert fy["ok"] is True and fy["stop"] == "within_tol" and abs(fy["err_deg"]) < 0.5
+    assert abs(true_deg - 90.0) < 0.6  # 「真實」航向（mock 積分）
+    assert abs(done["travel"]["turn_deg"] - 90.0) < 0.6
+
+
+@pytest.mark.parametrize("coast_s", [0.1, 0.3, 1.0, 3.0])
+def test_l_turn_with_coast_does_not_swing_back_and_forth(coast_s):
+    """停下後還會滑轉（mock，到預設的 30 倍）：第一次滑過頭後學到實際滑轉，補轉照誤差放慢，補一次就進 0.5°，不來回擺。"""
+    res, done, true_deg, settles = _corner(coast_s=coast_s)
+    assert res.ok
+    fy = done["final_yaw"]
+    assert fy["ok"] is True and fy["fixes"] <= 1, settles
+    assert abs(true_deg - 90.0) < 0.6
+    signs = [math.copysign(1, e) for e in settles if abs(e) >= 0.5]
+    assert sum(a != b for a, b in zip(signs, signs[1:])) == 0  # 沒有「左過頭 → 右過頭」的擺盪
+
+
+def test_l_turn_reports_real_error_when_it_cannot_fine_tune():
+    """滑轉大到用最低補轉速轉一次也會超過容差（最小可轉角 > 誤差＋容差）：不補、不擺，照樣 mission_done（位置到了），
+    但 final_yaw.ok 是 false、帶真實的最後誤差與原因。"""
+    res, done, true_deg, settles = _corner(coast_s=6.0)
+    assert res.ok and res.reason is None
+    fy = done["final_yaw"]
+    assert fy["ok"] is False and fy["stop"] == "min_turn" and abs(fy["err_deg"]) >= 0.5
+    assert abs(fy["err_deg"] - (90.0 - true_deg)) < 0.6  # 回報的是陀螺儀量到的誤差，接近「真實」誤差（mock）
+    assert fy["fixes"] <= 1
+
+
+def test_l_turn_reports_max_fixes_when_fixes_run_out():
+    """低速轉不動＋停下滑很多（mock 的極端組合：補轉要衝過靜摩擦，一衝就滑過頭）：補滿 3 次就停，
+    一樣 mission_done，final_yaw.ok false、stop max_fixes、帶真實的最後誤差。"""
+    res, done, true_deg, settles = _corner(coast_s=3.0, min_rate=0.12)
+    assert res.ok
+    fy = done["final_yaw"]
+    assert fy["ok"] is False and fy["stop"] == "max_fixes" and fy["fixes"] == 3 and len(settles) == 4
+    assert abs(fy["err_deg"] - (90.0 - true_deg)) < 0.6
