@@ -116,6 +116,10 @@ class RunResult:
     preempted: dict | None = None
     #: 外部停止時 duckd 當時的狀態（`state`、`fault`）
     stopped: dict | None = None
+    #: 航向對照（診斷用，2026-12-20 L 形實機導航 turn_deg 和 duckd yaw 差約 0.9°，原因未知）：
+    #: 第一個有航向的 frame（`start`）與任務結束那一拍（`end`，完成、失敗、取消都記）的 duckd `heading.yaw_deg`、
+    #: `heading.t`，和當下導航自己的偏航與時間。只印到 stdout，不進事件、不改 schema。
+    yaw_check: dict = field(default_factory=dict)
 
 
 class FrameBuilder:
@@ -228,6 +232,7 @@ class NavRunner:
         self._started = False
         self._last_start_try = -math.inf
         self._stopped_sent = False
+        self._last_heading: dict | None = None
         #: duckd 有沒有做來源仲裁（看到自己的 drive-cmd 回覆帶 owner.source == mission 才算；之前用後備的偵測）
         self.arbitrated = False
 
@@ -273,6 +278,11 @@ class NavRunner:
             self._abort("duckd_unreachable")
             return self.result
         frame = self.frames.build(st, now)
+        h = (st or {}).get("heading") or {} if st and st.get("ok") else {}
+        if h.get("yaw_deg") is not None:
+            self._last_heading = {"duckd_yaw_deg": float(h["yaw_deg"]), "duckd_t": h.get("t"), "runner_t": now}
+            if "start" not in self.result.yaw_check:
+                self.result.yaw_check["start"] = self._yaw_sample()
 
         if st and st.get("ok"):
             if self.arbitrated:
@@ -370,6 +380,28 @@ class NavRunner:
                     cause = (e.get("data") or {}).get("cause")
                     break
         r.cause = cause
+        if self._last_heading is not None:
+            r.yaw_check["end"] = self._yaw_sample()
+
+    def _yaw_sample(self) -> dict:
+        """航向對照的一筆：最近一次讀到的 duckd 航向，和導航現在的偏航（地圖座標，度）。"""
+        pose = self.nav.loc.pose
+        # runner_t：執行器讀到這筆 drive-status 的時間（就是導航這一拍 frame.t 的時鐘）；duckd_t：duckd 的讀值時間
+        return {**self._last_heading, "nav_yaw_deg": None if pose is None else round(math.degrees(pose.yaw), 2)}
+
+
+def yaw_check_delta(yc: dict) -> dict:
+    """航向對照：起訖之間 duckd 轉了幾度、導航轉了幾度、兩者差多少（度，wrap 到 ±180）。缺一筆就不算。"""
+    a, b = yc.get("start"), yc.get("end")
+    if not a or not b or a.get("nav_yaw_deg") is None or b.get("nav_yaw_deg") is None:
+        return {}
+
+    def w(d):
+        return (d + 180.0) % 360.0 - 180.0
+
+    dd = w(b["duckd_yaw_deg"] - a["duckd_yaw_deg"])
+    dn = w(b["nav_yaw_deg"] - a["nav_yaw_deg"])
+    return {"duckd_turn_deg": round(dd, 2), "nav_turn_deg": round(dn, 2), "diff_deg": round(w(dd - dn), 2)}
 
 
 ODOM_CAL_FORMAT = "duck-odom-cal"
@@ -483,6 +515,9 @@ def main(argv=None) -> int:
         if e.get("event") in ("mission_done", "mission_failed"):
             print(json.dumps(e, ensure_ascii=False))
     print(f"結果：{'完成' if res.ok else '沒有完成'}（reason={res.reason}，cause={res.cause}）")
+    yc = res.yaw_check
+    if yc:  # 診斷用：導航與 duckd 的航向對照（0.9° 差的原因未知，ADR-0028 §2.10 之後的實機觀察）
+        print(json.dumps({"diag": "yaw_check", **yc, **yaw_check_delta(yc)}, ensure_ascii=False))
     return 0 if res.ok else 1
 
 

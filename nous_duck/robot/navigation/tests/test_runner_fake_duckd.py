@@ -1163,3 +1163,35 @@ def test_l_turn_reports_max_fixes_when_fixes_run_out():
     fy = done["final_yaw"]
     assert fy["ok"] is False and fy["stop"] == "max_fixes" and fy["fixes"] == 3 and len(settles) == 4
     assert abs(fy["err_deg"] - (90.0 - true_deg)) < 0.6
+
+
+# ---------------------------------------------------------------- 航向對照（診斷用）
+
+
+@pytest.mark.parametrize("how", ["done", "preempted"])
+def test_yaw_check_records_start_and_end_for_done_and_failed(how):
+    """執行器記下第一個 frame 與任務結束那一拍的 duckd heading.yaw_deg 和導航自己的偏航（診斷 L 形實機 0.9° 差，
+    原因未知）。完成、被搶車取消都要有 end。假 duckd（mock）上兩者的轉角應該一致。"""
+    from duck_nav.runner import yaw_check_delta
+
+    m, start = _lmap(), Pose2D(0.0, 0.0, 0.0)
+    r = Rig(m, start=start, speed=0.06, turn_rate=0.29, dr_max_distance_m=4.0)
+    r.runner.begin("corner", start)
+    if how == "done":
+        r.run(150)
+        assert r.runner.result.ok
+    else:
+        r.run(30.0)
+        _operator(r)
+        r.run(2.0)
+        assert r.runner.result.cause == "operator_preempted"
+    yc = r.runner.result.yaw_check
+    assert set(yc) == {"start", "end"}
+    for k in ("start", "end"):
+        assert set(yc[k]) == {"duckd_yaw_deg", "duckd_t", "runner_t", "nav_yaw_deg"}
+        assert yc[k]["duckd_t"] is not None
+    assert yc["end"]["runner_t"] > yc["start"]["runner_t"]
+    d = yaw_check_delta(yc)
+    assert abs(d["diff_deg"]) < 1.0  # 假 duckd：導航的偏航就是積 duckd 的 heading，起訖轉角一致
+    if how == "done":
+        assert abs(d["nav_turn_deg"] - 90.0) < 0.6

@@ -45,6 +45,7 @@ out = nav.step(frame)                    # 每個控制週期（20 ms）呼叫�
 | `vx`、`vy`、`yaw_rate` | 速度指令目標（m/s、rad/s）。**沒有做加速度限制**，那是身體端 safety 的事 |
 | `head` | 頭部目標（rad）。走路時一律回正，停下找標籤時才轉 ±0.3 rad（2026-12-04 從 ±0.5 縮小） |
 | `events` | duck-link v0 `event` 訊息形狀的清單：`mission_progress`、`mission_done`、`mission_failed`、`undocked`、`docked`、`charging_started`。`go_to` 的 `mission_done` 與所有 `mission_failed` 另帶 `travel`：以任務開始時的估計姿態為原點的 `forward_m`（前）、`left_m`（左）、`turn_deg`，和估計路徑長 `path_m`，給實機量誤差時直接和捲尺比；只有相對量，不帶地圖座標。履帶的 `go_to` 目的地有 yaw 時，`mission_done` 另帶 `final_yaw`：`{ok, err_deg, tol_deg, fixes, stop}`，終點轉向停下再量的真實結果（`stop`：`within_tol`／`max_fixes`／`min_turn`；容差 `final_yaw_fix_tol` 0.5°、最多補 3 次；回充與等門站位照舊用 `final_yaw_tol`；補不到也照實回報 `ok: false`，ADR-0028 §2.10） |
+| `yaw_check` | 診斷用：第一個有航向的 frame（`start`）和任務結束那一拍（`end`，完成、失敗、取消都記）的 duckd `heading.yaw_deg`／`heading.t`、執行器時間 `runner_t`、導航自己的偏航 `nav_yaw_deg`。命令列結束時印一行 `{"diag": "yaw_check", …}` 到 stdout，含 `duckd_turn_deg`、`nav_turn_deg`、`diff_deg`。起因：2026-12-20 L 形實機，導航 turn_deg 和任務後 duckd yaw 差約 0.9°，原因未知。不進事件、不改 schema |
 | `active` | `False` 表示導航不要求控制權（速度一定是 0）。`True` 時 duckd 的 `control_source` 是 `mission` |
 
 給 duckd（A 線）的接法：把導航當成仲裁器的一個指令來源。每圈組一個 `SensorFrame` → `step()` → 把 `NavOutput` 的速度與頭部目標交給仲裁器夾限 → 把事件送上 duck-link。手把接管、緊急停止、租約失效時，仲裁器不採用導航的輸出即可；導航會從 `applied_cmd` 知道指令沒有被執行。
@@ -134,7 +135,7 @@ A 線要把走路指令來源做成可換的（操作頁「按住才走」、duc
 | [`maps/synthetic_home.duckmap.json`](maps/synthetic_home.duckmap.json) | **合成的家**（fixture）。由 `maps/make_synthetic_home.py` 產生，不是任何真實住家 |
 | [`maps/firstrun_line.duckmap.json`](maps/firstrun_line.duckmap.json) | **合成的直線空地**（fixture，ADR-0028 §6 首跑量誤差用）。由 `maps/make_firstrun_line.py` 產生：起點 (0, 0) 朝 +x，`line_1m`…`line_4m`，沒有任何障礙；現場淨空由人確認 |
 | [`duck_nav/homebase.py`](duck_nav/homebase.py) | **鴨子的家**（ADR-0028 §2.7）：充電座貼牆、推起點與家附近的目的地、檢查、地圖旁的覆蓋檔 `<名稱>.home.json`；命令列 `show`／`check`／`set`／`serve`（JSON），給控制台呼叫。只用合成地圖測過 |
-| `tests/` | 199 項（其中 1 項標 `slow`） |
+| `tests/` | 201 項（其中 1 項標 `slow`） |
 
 真的家的地圖含格局資料，**不進 repo**，只存在 Nous 與鴨子本機（`CLAUDE.md` 隱私規則）。
 
