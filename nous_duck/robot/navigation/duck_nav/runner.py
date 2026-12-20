@@ -30,6 +30,9 @@
    還沒送出過指令時做（例如等零偏）。
 5. 看門狗：`drive-status` 連續讀不到超過 0.3 s、duckd 回 estop 或 `imu_*` → 送一次 `drive-stop`，任務取消（cause 照實）。
 6. 任務結束（成功、失敗、看門狗取消）→ `drive-stop`；讓給人或外部停止的取消不送。
+7. 看路請求（A 線 #295；使用者 2026-12-21：移動時低頭看路、到點抬頭進入對話姿勢）：任務中每 0.5 s 送 `head-look`
+   （ttl 1 s），有沒有鏡頭都送。停車之後放開：到點 `rise: true`（回到家照 `--rise-at-home`）；失敗依原因
+   （`release_rise`：安全或硬體原因不抬）。頭不能用只記一筆、照樣走。
 
 本機控制介面：unix socket（預設 `DUCKD_SOCKET` 或 `/run/duckd/duckd.sock`），一行 JSON 進、一行出，一個連線一個請求。
 
@@ -103,6 +106,54 @@ class RunnerConfig:
     override_ticks: int = 2
     #: drive-start 失敗後多久再試（s）；ready 閒置 10 s 被 duckd 關扭力時要重新 start。
     restart_every_s: float = 1.0
+    #: 看路請求 head-look（ADR-0029 §2.1，A 線 #295）：任務中每 look_every_s 送一次，ttl 1 s（duckd 的上限）。
+    #: 有沒有鏡頭都送；停下、原地轉、重新規劃、離座靠座、倒退也照送。
+    head_look: bool = True
+    look_every_s: float = 0.5
+    look_ttl_s: float = 1.0
+
+
+#: 失敗時不抬頭的原因（安全或硬體；A 線 2026-12-21 提案、整合線定）。其他失敗（被停下、被擋、看不清楚、迷路）抬頭：旁邊多半有人。
+#: duckd 自己也會擋（`look.last.rise_veto`：行駛低電壓保持期、履帶 fault、頭部保護、電池預警），runner 當掉過期時也擋得到。
+NO_RISE_CAUSES = frozenset({"low_voltage", "estop", "duckd_unreachable", "drive_mismatch", "odometry_lost"})
+#: 休息時段（本地時間，[開始, 結束) 跨午夜）：回到家時預設不抬頭。**暫定**：之後改讀 A 線「醒著時段」（ADR-0031）的設定。
+REST_HOURS = (23, 6)
+#: 目的地離這些地點（鴨子的家）多近算「回到家」（m）
+HOME_PLACES = ("start", "home_spot")
+HOME_RADIUS_M = 0.15
+
+
+def in_rest_hours(hour: int, rest=REST_HOURS) -> bool:
+    a, b = rest
+    return a <= hour or hour < b if a > b else a <= hour < b
+
+
+def home_rise(mode: str, hour: int | None = None) -> bool:
+    """回到家時抬不抬頭。`auto`：休息時段（REST_HOURS，暫定）不抬、其他時間抬；`yes`／`no` 固定。"""
+    if mode == "yes":
+        return True
+    if mode == "no":
+        return False
+    if mode != "auto":
+        raise ValueError(f"--rise-at-home 只能是 auto／yes／no：{mode!r}")
+    return not in_rest_hours(time.localtime().tm_hour if hour is None else hour)
+
+
+def is_home_goal(duck_map, x: float, y: float) -> bool:
+    """目的地是不是鴨子的家（地圖的 start 或 home_spot 附近）。"""
+    for pid in HOME_PLACES:
+        p = duck_map.places.get(pid)
+        if p is not None and math.hypot(p.x - x, p.y - y) <= HOME_RADIUS_M:
+            return True
+    return False
+
+
+def release_rise(ok: bool, reason: str | None, cause: str | None, arrive_rise: bool = True) -> bool:
+    """任務結束放開看路時要不要抬頭：到點照 `arrive_rise`；失敗看原因（NO_RISE_CAUSES、imu_* 不抬）。"""
+    if ok:
+        return arrive_rise
+    c = cause or reason or ""
+    return not (c in NO_RISE_CAUSES or c.startswith("imu_"))
 
 
 @dataclass
@@ -121,6 +172,9 @@ class RunResult:
     #: 第一個有航向的 frame（`start`）與任務結束那一拍（`end`，完成、失敗、取消都記）的 duckd `heading.yaw_deg`、
     #: `heading.t`，和當下導航自己的偏航與時間。只印到 stdout，不進事件、不改 schema。
     yaw_check: dict = field(default_factory=dict)
+    #: 看路請求的紀錄：送了幾次、失敗幾次（舊版 duckd 回 unknown cmd）、頭不能用的原因（`blocked`）、結束時放開的結果
+    head_look: dict = field(default_factory=lambda: {"sent": 0, "failed": 0, "error": None, "blocked_first": None,
+                                                      "last_blocked": None, "at_pose": None, "released": None})
 
 
 class FrameBuilder:
@@ -238,10 +292,14 @@ def low_voltage_stop(st: dict | None) -> bool:
 class NavRunner:
     """一個任務的執行器。`request(req) -> dict | None` 是 duckd 本機控制介面（測試時換成假 duckd）。"""
 
-    def __init__(self, nav: Navigator, request, clock=time.monotonic, cfg: RunnerConfig | None = None, front=None):
+    def __init__(self, nav: Navigator, request, clock=time.monotonic, cfg: RunnerConfig | None = None, front=None,
+                 arrive_rise: bool = True):
         """`front`：前方鏡頭的來源（`duck_nav.front.FrontReceiver` 或測試的假來源，要有 `poll(now)`）。
-        只有 navigator 開了 `front_vision` 才有意義；None＝第一階段，沒有鏡頭。"""
+        只有 navigator 開了 `front_vision` 才有意義；None＝第一階段，沒有鏡頭。
+        `arrive_rise`：到點放開看路時抬不抬頭（回到家由呼叫端照 `home_rise` 決定；其他地點抬頭進入對話姿勢）。"""
         self.nav, self.request, self.clock = nav, request, clock
+        self.arrive_rise = arrive_rise
+        self._look_t = -math.inf
         self.front = front
         self.cfg = cfg or RunnerConfig()
         self.frames = FrameBuilder(self.cfg.heading_max_age_s)
@@ -305,6 +363,7 @@ class NavRunner:
         if self.result.done:
             return self.result
         now = self.clock()
+        self._look(now)
         st = self.request({"cmd": "drive-status"})
         if st and st.get("ok"):
             self._status_ok_t = now
@@ -345,8 +404,8 @@ class NavRunner:
         self.result.events += out.events
         if self.nav.mission is None:
             last = self.nav.last_mission
+            self._send_stop()  # 先停車，再放開看路（_finish 裡）
             self._finish(last is not None and last.status == "done", None if last is None else last.reason, None)
-            self._send_stop()
             return self.result
 
         if (st and st.get("ok") and self.result.sent == 0 and st.get("state") == "off"
@@ -390,6 +449,41 @@ class NavRunner:
         self._mismatch = self._mismatch + 1 if (diff or other_turn) else 0
         return self._mismatch >= self.cfg.override_ticks
 
+    # ------------------------------------------------------------ 頭
+    def _look(self, now: float) -> None:
+        """看路請求（A 線 #295）：每 look_every_s 送一次。頭不能用（`look.blocked`）只記一筆、照樣走：
+        沒有鏡頭時頭的姿勢不影響導航（整合線定）；有鏡頭時 navigator 從鏡頭資料的 `head` 照 ADR-0029 判斷。"""
+        if not self.cfg.head_look or now - self._look_t < self.cfg.look_every_s:
+            return
+        self._look_t = now
+        hl = self.result.head_look
+        hl["sent"] += 1
+        r = self.request({"cmd": "head-look", "source": SOURCE, "ttl_s": self.cfg.look_ttl_s})
+        if not r or not r.get("ok"):
+            hl["failed"] += 1
+            if r is not None and hl["error"] is None:
+                hl["error"] = r.get("reason") or r.get("error")
+            return
+        look = r.get("look") if isinstance(r.get("look"), dict) else {}
+        blocked = look.get("blocked")
+        if blocked and blocked != hl["last_blocked"]:
+            if hl["blocked_first"] is None:
+                hl["blocked_first"] = blocked
+            self.nav.note("head_unavailable", {"head_blocked": blocked})
+        hl["last_blocked"] = blocked
+        hl["at_pose"] = look.get("at_pose")
+
+    def _release_look(self) -> None:
+        """任務結束：放開看路。到點照 arrive_rise；失敗照原因（release_rise）。只在送過看路請求時送。"""
+        hl = self.result.head_look
+        if not self.cfg.head_look or hl["sent"] == 0 or hl["released"] is not None:
+            return
+        r = self.result
+        rise = release_rise(r.ok, r.reason, r.cause, self.arrive_rise)
+        rep = self.request({"cmd": "head-look", "source": SOURCE, "release": True, "rise": rise})
+        last = (((rep or {}).get("look") or {}).get("last") or {}) if isinstance(rep, dict) else {}
+        hl["released"] = {"rise": rise, "ok": bool(rep and rep.get("ok")), "rise_veto": last.get("rise_veto")}
+
     # ------------------------------------------------------------ 結束
     def _abort(self, cause: str, send_stop: bool = True) -> None:
         if self.nav.mission is not None:
@@ -420,6 +514,7 @@ class NavRunner:
         r.cause = cause
         if self._last_heading is not None:
             r.yaw_check["end"] = self._yaw_sample()
+        self._release_look()
 
     def _yaw_sample(self) -> dict:
         """航向對照的一筆：最近一次讀到的 duckd 航向，和導航現在的偏航（地圖座標，度）。"""
@@ -510,6 +605,9 @@ def main(argv=None) -> int:
                          "倒退（回充）沒有鏡頭保護；停止區在鏡頭盲區，靠記憶。沒給＝第一階段（沒有鏡頭保護，要有人看著）")
     ap.add_argument("--state-dir", type=Path, default=None,
                     help="任務鎖與位姿檔的目錄（預設 ~/duck/nav/state；和控制台點地圖出發共用，ADR-0030 §4.4）")
+    ap.add_argument("--rise-at-home", choices=["auto", "yes", "no"], default="auto",
+                    help="目的地是鴨子的家（start／home_spot）時，到了抬不抬頭：auto＝23:00–06:00 不抬、其他時間抬"
+                         "（暫定，之後改讀醒著時段 ADR-0031）。其他地點到了一律抬頭進入對話姿勢")
     ap.add_argument("action", choices=["go"])
     ap.add_argument("place")
     a = ap.parse_args(argv)
@@ -584,7 +682,10 @@ def _go(a, m, nav, pose, state_dir) -> int:
 def _go_run(a, m, nav, pose, state_dir, request, front) -> int:
     from . import tapgo
 
-    runner = NavRunner(nav, request, front=front)
+    p = m.places.get(a.place)
+    home = p is not None and is_home_goal(m, p.x, p.y)
+    runner = NavRunner(nav, request, front=front,
+                       arrive_rise=home_rise(getattr(a, "rise_at_home", "auto")) if home else True)
     r = runner.begin(a.place, pose)
     if r.get("status") != "accepted":
         print(f"任務沒有開始：{r}", file=sys.stderr)
@@ -617,6 +718,7 @@ def _go_run(a, m, nav, pose, state_dir, request, front) -> int:
         if e.get("event") in ("mission_done", "mission_failed"):
             print(json.dumps(e, ensure_ascii=False))
     print(f"結果：{'完成' if res.ok else '沒有完成'}（reason={res.reason}，cause={res.cause}）")
+    print(json.dumps({"diag": "head_look", **res.head_look}, ensure_ascii=False))
     yc = res.yaw_check
     if yc:  # 診斷用：導航與 duckd 的航向對照（0.9° 差的原因未知，ADR-0028 §2.10 之後的實機觀察）
         print(json.dumps({"diag": "yaw_check", **yc, **yaw_check_delta(yc)}, ensure_ascii=False))

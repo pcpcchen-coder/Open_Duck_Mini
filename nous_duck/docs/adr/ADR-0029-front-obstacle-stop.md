@@ -439,7 +439,7 @@ C 線同意，做法見 §2.5。理由：導航有姿態（鏈輪里程＋陀螺
 
 ### 8.5 導航端要改的地方（C 線之後開 PR，不在這個 PR）
 
-> **進度（2026-12-21，C 線第一批，單元測試＋假 duckd＋假鏡頭 mock）**：第 1～7 項做了（離座、靠座、退出充電座也有鏡頭保護，見 §8.6），放在 `NavConfig.front_vision`（執行器與 `tapgo run` 的 `--front-camera`）後面；沒打開時行為和第一階段完全一樣。第 8 項「講一聲」還沒接。和下面寫的不同或還沒做的：
+> **進度（2026-12-21，C 線第一批，單元測試＋假 duckd＋假鏡頭 mock）**：第 1～7 項做了（離座、靠座、退出充電座也有鏡頭保護，見 §8.6），放在 `NavConfig.front_vision`（執行器與 `tapgo run` 的 `--front-camera`）後面；沒打開時行為和第一階段完全一樣。第 8 項「講一聲」還沒接。看路請求（§2.1，A 線 #295）導航已接（C 線 2026-12-21，單元測試＋假 duckd＋假頭 mock）：任務中每 0.5 s 送、有沒有鏡頭都送，到點放開抬頭、失敗依原因帶 `rise`，見 [`robot/navigation/README.md`](../../robot/navigation/README.md)。和下面寫的不同或還沒做的：
 > - `seq` 倒退但 `t_capture` 較新（感知重啟）照收，不然重啟後會一直當成過期；`seq` 倒退、拍攝也沒較新的才丟。
 > - `seen` 收了但重新規劃還沒用（沒有限制路線只走看過的地方）；洞點還沒放小膨脹。
 > - 失敗回報照 F：看不清楚 `lost`＋`vision_unavailable`＋`sensor_reason`＋`duration_s`（頭被借走另帶 `head_owner`，頭停放帶 `blocked`）；繞兩次都失敗 `blocked`＋`front_obstacle`。感知沒在送或過期時 `sensor_reason` 是導航自己的 `stale`。

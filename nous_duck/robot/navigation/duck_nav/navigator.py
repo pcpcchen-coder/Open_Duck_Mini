@@ -411,6 +411,14 @@ class Navigator:
             msg["data"] = d
         self._events.append(msg)
 
+    def note(self, detail: str, data: dict | None = None) -> None:
+        """執行器記一筆進度事件（例如頭不能用），任務沒在跑就不記。事件下一次 `step` 一起送出。"""
+        m = self.mission
+        if m is None:
+            return
+        self._emit("mission_progress", None, {"kind": m.kind, "phase": m.phase, "detail": detail,
+                                              "progress": round(m.progress, 3), **(data or {})})
+
     def _fail(self, reason: str, detail: dict | None = None) -> None:
         assert reason in FAIL_REASONS, reason
         m = self.mission
