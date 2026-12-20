@@ -65,6 +65,11 @@
       "date": "2026-12-19",
       "title": "履帶鴨裝好：架空台架 T1～T4 通過、陀螺儀閉迴路落地轉圈",
       "doc": "nous_duck/hardware/tracks/bench-test.md"
+    },
+    {
+      "date": "2026-12-20",
+      "title": "導航首跑：合成直線地圖 3 m，實機三趟 mission_done",
+      "doc": "nous_duck/docs/validation/nav-firstrun-line-2026-12-20.md"
     }
   ],
   "stages": [
@@ -396,12 +401,16 @@
         "照台架測試 T1～T4 改 ID、量方向寫進校正檔、架空跑；方向和預設可能相反，沒校正不開車。航向一律用 BNO055 陀螺儀（實測原地轉打滑約 39 %）。",
         "供電照接線 v2 改成 Pi 獨立電池；輪模式在 Pi 斷電時會照最後速度一直轉，背上的舵機電源開關要按得到。",
         "照台架測試文件核對輪模式的單位、方向、左右正負號，再用 duckd 的本機指令開履帶；人要在旁邊、手邊能切舵機電源。",
-        "看拆腿版導航與回充模擬，了解和雙足比起來哪些結論變了。"
+        "看拆腿版導航與回充模擬，了解和雙足比起來哪些結論變了。",
+        "家中導航第一階段（ADR-0028）：先在合成的直線地圖上慢速跑，用捲尺量實際距離，和鏈輪里程、指令速度積分分開比較。"
       ],
       "docs": [
         "nous_duck/docs/adr/ADR-0026-tracks-legless-main-locomotion.md",
         "nous_duck/docs/validation/tracks-rate-loop-profile-2026-12-19.md",
         "nous_duck/docs/adr/ADR-0028-home-nav-tracks-stage1.md",
+        "nous_duck/docs/adr/ADR-0030-tap-to-go-console.md",
+        "nous_duck/docs/adr/ADR-0029-front-obstacle-stop.md",
+        "nous_duck/docs/validation/nav-firstrun-line-2026-12-20.md",
         "nous_duck/docs/adr/ADR-0027-tracks-heading-feedback.md",
         "nous_duck/hardware/tracks/README.md",
         "nous_duck/hardware/tracks/cad/README.md",
@@ -436,7 +445,9 @@
         "nous_duck/hardware/wiring/pi-separate-power",
         "nous_duck/docs/validation/pi-separate-power",
         "nous_duck/docs/adr/ADR-0027",
-        "nous_duck/docs/adr/ADR-0028"
+        "nous_duck/docs/adr/ADR-0028",
+        "nous_duck/robot/navigation/",
+        "nous_duck/docs/validation/nav-firstrun"
       ],
       "check": "以驗證紀錄為準：2026-12-19 起有實機架空台架（T1～T4、T4b）與陀螺儀閉迴路落地轉圈（A 線實驗腳本）；正式落地 T7 還沒做，航向回饋程式還沒上實機。"
     }
