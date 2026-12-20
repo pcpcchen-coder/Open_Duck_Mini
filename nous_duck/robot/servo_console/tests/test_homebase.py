@@ -202,6 +202,9 @@ def test_real_duck_nav_with_synthetic_map(tmp_path):
         c = home.call("check", [0.3, 2.2])
         assert c["ok"], c["errors"]
         assert c["dock_wall"] and len(c["dock_outline"]) == 4 and c["start"] and c["home_spot"] and c["reachable"]
+        # 地圖 dock 段指到的舊充電座地點不列（家搬走後使用者看不懂；C 線在 #267 改的）
+        dock_place = json.loads((tmp_path / "home.duckmap.json").read_text(encoding="utf-8"))["dock"]["place"]
+        assert dock_place not in c["reachable"]
         once = home._invoke("check", [0.3, 2.2])  # serve 和一次性 check 結果一樣
         assert {k: once[k] for k in ("ok", "dock_wall", "start", "home_spot", "reachable")} == \
                {k: c[k] for k in ("ok", "dock_wall", "start", "home_spot", "reachable")}
