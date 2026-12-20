@@ -548,6 +548,7 @@ RESULT_ZH = {
     "duckd_unreachable": "連不上身體程式，停下來了",
     "console_gone": "控制台斷了，任務取消",
     "timeout": "超過預估時間，停下來了",
+    "internal_error": "導航程式出錯，已停車",
 }
 
 
@@ -583,6 +584,17 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
     from .runner import NavRunner  # 延後 import：避免和 runner 互相 import
 
     mock = duck_map.synthetic
+    out_ok = [True]
+    raw_emit = emit
+
+    def emit(o: dict) -> None:
+        """stdout 寫不出去（控制台關掉讀端：BrokenPipeError 等）就不再寫，交給迴圈當成控制台斷了。"""
+        if not out_ok[0]:
+            return
+        try:
+            raw_emit(o)
+        except (OSError, ValueError):
+            out_ok[0] = False
 
     def result(ok: bool, code=None, message=None, **kw) -> int:
         emit({"type": "result", "ok": ok, "code": code, "reason": kw.pop("reason", None), "cause": kw.pop("cause", None),
@@ -615,35 +627,40 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
         period = 1.0 / runner.cfg.hz
         t0 = clock()
         next_progress, n_ev = t0, 0
-        while not runner.result.done:
-            if stop_requested():
-                runner._abort("console_gone")
-                break
-            runner.tick()
-            for e in runner.result.events[n_ev:]:
-                emit({"type": "event", **e, "mock": mock})
-            n_ev = len(runner.result.events)
-            now = clock()
-            if now >= next_progress and not runner.result.done:
-                next_progress = now + PROGRESS_EVERY_S
-                pj = _pose_json(nav, "mission")
-                emit({"type": "progress", "phase": nav.mission.phase if nav.mission else None,
-                      "pose": pj and pj["pose"], "sigma_xy": pj and pj["sigma_xy"], "sigma_yaw": pj and pj["sigma_yaw"],
-                      "travel_m": round(nav._dr_distance, 3), "remaining_m": _r(_remaining(nav), 2),
-                      "t": round(now - t0, 2), "mock": mock})
-            sleep(period)
+        try:
+            while not runner.result.done:
+                if stop_requested() or not out_ok[0]:
+                    _safe_abort(runner, "console_gone")
+                    break
+                runner.tick()
+                for e in runner.result.events[n_ev:]:
+                    emit({"type": "event", **e, "mock": mock})
+                n_ev = len(runner.result.events)
+                now = clock()
+                if now >= next_progress and not runner.result.done:
+                    next_progress = now + PROGRESS_EVERY_S
+                    pj = _pose_json(nav, "mission")
+                    emit({"type": "progress", "phase": nav.mission.phase if nav.mission else None,
+                          "pose": pj and pj["pose"], "sigma_xy": pj and pj["sigma_xy"], "sigma_yaw": pj and pj["sigma_yaw"],
+                          "travel_m": round(nav._dr_distance, 3), "remaining_m": _r(_remaining(nav), 2),
+                          "t": round(now - t0, 2), "mock": mock})
+                sleep(period)
+        except Exception as exc:  # noqa: BLE001  迴圈裡任何例外都要先停車，再照樣寫位姿、印 result（整合線 2026-12-20）
+            print(f"任務迴圈出錯，停車：{exc!r}", file=sys.stderr)
+            _safe_abort(runner, "console_gone" if not out_ok[0] or isinstance(exc, (BrokenPipeError, ConnectionResetError)) else "internal_error")
         for e in runner.result.events[n_ev:]:
             emit({"type": "event", **e, "mock": mock})
         res = runner.result
         # 位姿檔：完成、失敗、取消都寫終點的估計與當時的不確定度（下一趟接著算，ADR-0030 §5.1）
         end = PoseState(nav.loc.pose, nav.loc.pos_sigma, nav.loc.yaw_sigma, "mission_end") if nav.loc.pose is not None else None
-        written = None
-        marks = duckd_marks(request({"cmd": "drive-status"}))
-        if end is not None and marks and marks.get("distance_m") is not None and marks.get("yaw_deg") is not None:
-            write_pose(state_dir, duck_map.map_version, end, marks, boot)
-            written = True
-        else:
-            written = False  # 讀不到 duckd：下一趟會判成不知道位置（照實，不寫猜的）
+        written = False  # 讀不到 duckd 或寫不了：下一趟會判成不知道位置（照實，不寫猜的）
+        try:
+            marks = duckd_marks(request({"cmd": "drive-status"}))
+            if end is not None and marks and marks.get("distance_m") is not None and marks.get("yaw_deg") is not None:
+                write_pose(state_dir, duck_map.map_version, end, marks, boot)
+                written = True
+        except Exception as exc:  # noqa: BLE001
+            print(f"位姿檔寫不了：{exc!r}", file=sys.stderr)
         last = nav.last_mission
         done_ev = next((e for e in reversed(res.events) if e.get("event") in ("mission_done", "mission_failed")), None)
         data = (done_ev or {}).get("data") or {}
@@ -657,12 +674,26 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
         travel = round(nav._dr_distance, 2)
         if not res.ok and key in ("dead_reckoning_limit", "timeout", "drive_mismatch"):
             msg += f"（走了 {travel:.1f} m）"
-        return result(res.ok, None, msg, reason=res.reason, cause=res.cause,
+        code = result(res.ok, None, msg, reason=res.reason, cause=res.cause,
                       pose=None if end is None else end.to_json(), travel_m=travel,
                       final_yaw=data.get("final_yaw") if yaw is not None else None, pose_written=written,
                       mission_id=None if last is None else last.mission_id)
+        return code if out_ok[0] else (code or 1)
     finally:
         lock.__exit__(None, None, None)
+
+
+def _safe_abort(runner, cause: str) -> None:
+    """取消任務並送 drive-stop；取消本身再出錯時，至少直接送一次 drive-stop（duckd 的 0.3 s deadman 是最後一層）。"""
+    try:
+        runner._abort(cause)
+    except Exception as exc:  # noqa: BLE001
+        print(f"取消任務時又出錯：{exc!r}，直接送 drive-stop", file=sys.stderr)
+        try:
+            runner.request({"cmd": "drive-stop", "source": "mission"})
+        except Exception:  # noqa: BLE001
+            pass
+        runner._finish(False, "cancelled", cause)
 
 
 def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, stdout=None) -> int:

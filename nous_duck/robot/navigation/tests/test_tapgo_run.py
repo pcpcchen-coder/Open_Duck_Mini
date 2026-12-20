@@ -167,3 +167,65 @@ def test_serve_idle_exit(tmp_path):
     finally:
         os.close(w)
         f.close()
+
+
+def test_stdout_broken_mid_run_still_stops_and_records(home, tmp_path):
+    """行進中 stdout 寫不出去（BrokenPipeError）：當成控制台斷了——送 drive-stop、寫位姿、放鎖，結束碼非 0（整合線 2026-12-20）。"""
+    rig = _rig(home)
+    _place(rig, tmp_path)
+    p = home.places["hallway"]
+    n = {"lines": 0}
+
+    def emit(o):
+        n["lines"] += 1
+        if n["lines"] > 5:
+            raise BrokenPipeError(32, "Broken pipe")
+
+    code = T.run_mission(home, p.x, p.y, None, tmp_path, rig.request, None, emit=emit, clock=rig.clock, sleep=rig._advance)
+    assert code == 1
+    assert {"cmd": "drive-stop", "source": "mission"} in rig.sent
+    st, why = T.read_pose(tmp_path, home.map_version, T.duckd_marks(rig.fake.handle({"cmd": "drive-status"})), None)
+    assert why is None and st.source == "mission_end"
+    assert T.mission_locked(tmp_path) is False
+
+
+def test_tick_exception_still_stops_and_records(home, tmp_path, monkeypatch):
+    """導航迴圈自己丟例外：cause internal_error，照樣送 drive-stop、寫位姿、印 result、放鎖。"""
+    from duck_nav import runner as R
+
+    rig = _rig(home)
+    _place(rig, tmp_path)
+    p = home.places["hallway"]
+    orig, n = R.NavRunner.tick, {"k": 0}
+
+    def bad_tick(self):
+        n["k"] += 1
+        if n["k"] == 100:
+            raise RuntimeError("boom")
+        return orig(self)
+
+    monkeypatch.setattr(R.NavRunner, "tick", bad_tick)
+    out = []
+    code = T.run_mission(home, p.x, p.y, None, tmp_path, rig.request, None, emit=out.append, clock=rig.clock, sleep=rig._advance)
+    res = out[-1]
+    assert code == 1 and res["cause"] == "internal_error" and res["message"] == "導航程式出錯，已停車" and res["pose_written"]
+    assert {"cmd": "drive-stop", "source": "mission"} in rig.sent
+    assert T.mission_locked(tmp_path) is False
+
+
+def test_runner_go_mid_mission_oserror_is_not_lock_error(home, tmp_path, monkeypatch, capsys):
+    """SSH 的 go：任務中途丟 OSError 不能被說成「拿不到任務鎖」，而且要先停車、放鎖。"""
+    from duck_nav import runner as R
+
+    rig = _rig(home)
+    monkeypatch.setattr(R, "unix_request", lambda *a, **k: rig.request)
+
+    def bad_tick(self):
+        raise OSError("socket gone")
+
+    monkeypatch.setattr(R.NavRunner, "tick", bad_tick)
+    rc = R.main(["--map", str(MAP_PATH), "--pose", "1.6,1.5,0", "--state-dir", str(tmp_path), "go", "hallway"])
+    err = capsys.readouterr().err
+    assert rc == 1 and "拿不到任務鎖" not in err and "任務迴圈出錯" in err
+    assert {"cmd": "drive-stop", "source": "mission"} in rig.sent
+    assert T.mission_locked(tmp_path) is False

@@ -514,15 +514,20 @@ def main(argv=None) -> int:
     from . import tapgo  # 延後 import：tapgo 也 import 這個模組
 
     state_dir = a.state_dir or tapgo.DEFAULT_STATE_DIR
+    # 拿鎖和跑任務分開接：任務中途的 OSError 不能被當成「拿不到鎖」（整合線 2026-12-20）
+    lock = tapgo.mission_lock(state_dir)
     try:
-        with tapgo.mission_lock(state_dir):
-            return _go(a, m, nav, pose, state_dir)
+        lock.__enter__()
     except BlockingIOError:
         print("已經有任務在跑（任務鎖被拿著，例如控制台點地圖出發），這次不開始", file=sys.stderr)
         return 1
     except OSError as exc:
         print(f"拿不到任務鎖（{exc}），這次不開始", file=sys.stderr)
         return 1
+    try:
+        return _go(a, m, nav, pose, state_dir)
+    finally:
+        lock.__exit__(None, None, None)
 
 
 def _go(a, m, nav, pose, state_dir) -> int:
@@ -542,16 +547,22 @@ def _go(a, m, nav, pose, state_dir) -> int:
             nxt += period
             time.sleep(max(0.0, nxt - time.monotonic()))
     except KeyboardInterrupt:
-        runner._abort("interrupted")
+        tapgo._safe_abort(runner, "interrupted")
+    except Exception as exc:  # noqa: BLE001  任務中途出錯：先停車，再照樣寫位姿、印結果
+        print(f"任務迴圈出錯，停車：{exc!r}", file=sys.stderr)
+        tapgo._safe_abort(runner, "internal_error")
     res = runner.result
     # 位姿檔：和控制台點地圖出發共用（ADR-0030 §5.1），完成、失敗、取消都寫終點的估計；讀不到 duckd 就不寫
-    marks = tapgo.duckd_marks(request({"cmd": "drive-status"}))
-    if nav.loc.pose is not None and marks and marks.get("distance_m") is not None and marks.get("yaw_deg") is not None:
-        tapgo.write_pose(state_dir, m.map_version, tapgo.PoseState(nav.loc.pose, nav.loc.pos_sigma, nav.loc.yaw_sigma, "mission_end"),
-                         marks, tapgo.boot_id())
-        print("已記下終點位置（位姿檔）", file=sys.stderr)
-    else:
-        print("讀不到 duckd 的里程或航向：沒有記終點位置，下一趟要先回家或在地圖上指定", file=sys.stderr)
+    try:
+        marks = tapgo.duckd_marks(request({"cmd": "drive-status"}))
+        if nav.loc.pose is not None and marks and marks.get("distance_m") is not None and marks.get("yaw_deg") is not None:
+            tapgo.write_pose(state_dir, m.map_version,
+                             tapgo.PoseState(nav.loc.pose, nav.loc.pos_sigma, nav.loc.yaw_sigma, "mission_end"), marks, tapgo.boot_id())
+            print("已記下終點位置（位姿檔）", file=sys.stderr)
+        else:
+            print("讀不到 duckd 的里程或航向：沒有記終點位置，下一趟要先回家或在地圖上指定", file=sys.stderr)
+    except Exception as exc:  # noqa: BLE001
+        print(f"位姿檔寫不了（{exc!r}）：下一趟要先回家或在地圖上指定", file=sys.stderr)
     for e in res.events:
         if e.get("event") in ("mission_done", "mission_failed"):
             print(json.dumps(e, ensure_ascii=False))
