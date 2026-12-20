@@ -252,6 +252,19 @@ class NavRunner:
         self._drive_start(self.clock())
         return r
 
+    def begin_point(self, x: float, y: float, yaw: float | None, start_pose: Pose2D, sigma_xy: float = 0.02,
+                    sigma_yaw: float = 0.05) -> dict:
+        """從給定的位姿與不確定度出發，走到地圖上的任意一點（ADR-0030）。"""
+        self.nav.on_dock = False
+        self.nav.loc.set_pose(start_pose, sigma_xy, sigma_yaw)
+        r = self.nav.go_to_point(x, y, yaw)
+        if r.get("status") != "accepted":
+            self._finish(False, r.get("reason"), "rejected")
+            return r
+        self._status_ok_t = self.clock()
+        self._drive_start(self.clock())
+        return r
+
     def _drive_start(self, now: float) -> bool:
         self._last_start_try = now
         r = self._drive("drive-start")
@@ -467,6 +480,8 @@ def main(argv=None) -> int:
     ap.add_argument("--speed", type=float, help="前進速度（m/s），只能比設定檔慢；沒給照設定檔（ADR-0028 §6 首跑用慢速）")
     ap.add_argument("--turn-rate", type=float, help="原地轉的車身轉速（rad/s），只能比設定檔慢；邊走邊轉也不超過它")
     ap.add_argument("--odom-cal", type=Path, help="鏈輪里程比例的本機校正檔（duck-odom-cal；沒給＝k 1.0、未校正；ADR-0028 §2.9）")
+    ap.add_argument("--state-dir", type=Path, default=None,
+                    help="任務鎖與位姿檔的目錄（預設 ~/duck/nav/state；和控制台點地圖出發共用，ADR-0030 §4.4）")
     ap.add_argument("action", choices=["go"])
     ap.add_argument("place")
     a = ap.parse_args(argv)
@@ -496,7 +511,25 @@ def main(argv=None) -> int:
     print(f"前進 {g.FWD_CMD:.3f} m/s、原地轉 {g.TURN_CMD:.3f} rad/s、邊走邊轉上限 {nav.cfg.steer_yaw_max:.3f} rad/s、"
           f"距離上限 {a.max_distance:.1f} m、鏈輪里程比例 k {k:.4f}（{'校正檔 ' + a.odom_cal.name if k_cal else '未校正'}）",
           file=sys.stderr)
-    runner = NavRunner(nav, unix_request(a.socket))
+    from . import tapgo  # 延後 import：tapgo 也 import 這個模組
+
+    state_dir = a.state_dir or tapgo.DEFAULT_STATE_DIR
+    try:
+        with tapgo.mission_lock(state_dir):
+            return _go(a, m, nav, pose, state_dir)
+    except BlockingIOError:
+        print("已經有任務在跑（任務鎖被拿著，例如控制台點地圖出發），這次不開始", file=sys.stderr)
+        return 1
+    except OSError as exc:
+        print(f"拿不到任務鎖（{exc}），這次不開始", file=sys.stderr)
+        return 1
+
+
+def _go(a, m, nav, pose, state_dir) -> int:
+    from . import tapgo
+
+    request = unix_request(a.socket)
+    runner = NavRunner(nav, request)
     r = runner.begin(a.place, pose)
     if r.get("status") != "accepted":
         print(f"任務沒有開始：{r}", file=sys.stderr)
@@ -511,6 +544,14 @@ def main(argv=None) -> int:
     except KeyboardInterrupt:
         runner._abort("interrupted")
     res = runner.result
+    # 位姿檔：和控制台點地圖出發共用（ADR-0030 §5.1），完成、失敗、取消都寫終點的估計；讀不到 duckd 就不寫
+    marks = tapgo.duckd_marks(request({"cmd": "drive-status"}))
+    if nav.loc.pose is not None and marks and marks.get("distance_m") is not None and marks.get("yaw_deg") is not None:
+        tapgo.write_pose(state_dir, m.map_version, tapgo.PoseState(nav.loc.pose, nav.loc.pos_sigma, nav.loc.yaw_sigma, "mission_end"),
+                         marks, tapgo.boot_id())
+        print("已記下終點位置（位姿檔）", file=sys.stderr)
+    else:
+        print("讀不到 duckd 的里程或航向：沒有記終點位置，下一趟要先回家或在地圖上指定", file=sys.stderr)
     for e in res.events:
         if e.get("event") in ("mission_done", "mission_failed"):
             print(json.dumps(e, ensure_ascii=False))

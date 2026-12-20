@@ -135,8 +135,8 @@ A 線要把走路指令來源做成可換的（操作頁「按住才走」、duc
 | [`maps/synthetic_home.duckmap.json`](maps/synthetic_home.duckmap.json) | **合成的家**（fixture）。由 `maps/make_synthetic_home.py` 產生，不是任何真實住家 |
 | [`maps/firstrun_line.duckmap.json`](maps/firstrun_line.duckmap.json) | **合成的直線空地**（fixture，ADR-0028 §6 首跑量誤差用）。由 `maps/make_firstrun_line.py` 產生：起點 (0, 0) 朝 +x，`line_1m`…`line_4m`，沒有任何障礙；現場淨空由人確認 |
 | [`duck_nav/homebase.py`](duck_nav/homebase.py) | **鴨子的家**（ADR-0028 §2.7）：充電座貼牆、推起點與家附近的目的地、檢查、地圖旁的覆蓋檔 `<名稱>.home.json`；命令列 `show`／`check`／`set`／`serve`（JSON），給控制台呼叫。只用合成地圖測過 |
-| [`duck_nav/tapgo.py`](duck_nav/tapgo.py) | **點地圖出發**（ADR-0030，第一批）：出發前依序檢查（任務鎖、人正在開車或剛按停、位姿、地圖內、沒掃到、禁區、站得下、已經在這、規劃得通、距離上限），再用定位器沿規劃路線預估終點不確定度，超過 0.30 m 就不出發（回 `code`、中文 `message`、`reach_m`、`reach_at`、站不下時的 `suggest`）；位姿檔 `~/duck/nav/state/pose.json`（記當下 duckd 的里程、航向、boot_id，被開過、搬過、重開機就失效）；任務鎖 `mission.lock`（`flock`，家分頁的 `set` 也查）；命令列 `check`／`serve`／`pose show｜set-home｜set`（JSON）。**還沒有 `run`（真的出發）**。驗證層級：單元測試＋假 duckd（mock），合成地圖；預估和假 duckd 整趟模擬比對 3/3 一致 |
-| `tests/` | 240 項（其中 1 項標 `slow`） |
+| [`duck_nav/tapgo.py`](duck_nav/tapgo.py) | **點地圖出發**（ADR-0030，第一批）：出發前依序檢查（任務鎖、人正在開車或剛按停、位姿、地圖內、沒掃到、禁區、站得下、已經在這、規劃得通、距離上限），再用定位器沿規劃路線預估終點不確定度，超過 0.30 m 就不出發（回 `code`、中文 `message`、`reach_m`、`reach_at`、站不下時的 `suggest`）；位姿檔 `~/duck/nav/state/pose.json`（記當下 duckd 的里程、航向、boot_id，被開過、搬過、重開機就失效）；任務鎖 `mission.lock`（`flock`，家分頁的 `set` 也查）；命令列 `check`／`serve`（閒置 120 s 自己結束）／`pose show｜set-home｜set`／`run`（JSON 行：`accepted` → 每 0.5 s `progress` → `event` → `result`；任意點目的地 `map_point`、可選終點方向、時間上限＝預估 × 1.5 ＋ 30 s；stdin EOF、SIGTERM、SIGINT 都取消並送 `drive-stop`；完成、失敗、取消都寫位姿檔）。SSH 手動跑的 `duck_nav.runner go` 也拿同一個鎖、寫同一份位姿檔（`--state-dir`）。驗證層級：單元測試＋假 duckd（mock），合成地圖；預估和假 duckd 整趟模擬比對 3/3 一致 |
+| `tests/` | 250 項（其中 1 項標 `slow`） |
 
 真的家的地圖含格局資料，**不進 repo**，只存在 Nous 與鴨子本機（`CLAUDE.md` 隱私規則）。
 

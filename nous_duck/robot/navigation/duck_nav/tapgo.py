@@ -447,8 +447,32 @@ def _check_one(chk: Checker, state_dir: Path, request, boot, x, y, yaw) -> dict:
     return chk.check(st, x, y, yaw, busy=busy, pose_why=why, operator=op)
 
 
-def _serve(chk: Checker, state_dir: Path, request, boot, stdin=None, stdout=None) -> int:
-    for line in stdin or sys.stdin:
+SERVE_IDLE_S = 120.0
+
+
+def _lines(stdin, idle_s: float | None):
+    """一行一行讀；是真的檔案（有 fileno）時，閒置超過 `idle_s` 就結束（不讓地圖一直待在記憶體裡）。"""
+    try:
+        fd = stdin.fileno()
+    except (AttributeError, OSError, ValueError):
+        fd = None
+    if fd is None or idle_s is None:
+        yield from stdin
+        return
+    import select
+
+    while True:
+        ready, _, _ = select.select([fd], [], [], idle_s)
+        if not ready:
+            return
+        line = stdin.readline()
+        if not line:
+            return
+        yield line
+
+
+def _serve(chk: Checker, state_dir: Path, request, boot, stdin=None, stdout=None, idle_s: float | None = SERVE_IDLE_S) -> int:
+    for line in _lines(stdin or sys.stdin, idle_s):
         line = line.strip()
         if not line:
             continue
@@ -505,10 +529,146 @@ def _pose(op: str, duck_map: DuckMap, state_dir: Path, request, boot, at, sigma_
     return 0, {"ok": True, "known": True, **back.to_json(), "written": True}
 
 
+# ------------------------------------------------------------------ run（ADR-0030 §4.2、§6.2）
+
+#: 任務時間上限：預估行走時間 × 1.5 ＋ 30 s，不超過導航原本的 600 s（ADR-0030 §4.1）
+TIME_FACTOR, TIME_EXTRA_S, TIME_MAX_S = 1.5, 30.0, 600.0
+PROGRESS_EVERY_S = 0.5
+
+RESULT_ZH = {
+    None: "到了",
+    "operator_preempted": "你接手了，任務結束",
+    "console_override": "有人在開車，任務結束",
+    "stopped_externally": "被停止了（停止鈕、安全條件或電壓）",
+    "dead_reckoning_limit": "位置估不準，停下來了",
+    "drive_mismatch": "履帶好像卡住或沒出力，停下來了",
+    "odometry_lost": "讀不到鏈輪里程，停下來了",
+    "imu_unavailable": "讀不到陀螺儀，停下來了",
+    "estop": "緊急停止",
+    "duckd_unreachable": "連不上身體程式，停下來了",
+    "console_gone": "控制台斷了，任務取消",
+    "timeout": "超過預估時間，停下來了",
+}
+
+
+def time_limit(predicted_s: float) -> float:
+    return round(min(TIME_MAX_S, predicted_s * TIME_FACTOR + TIME_EXTRA_S), 1)
+
+
+def _remaining(nav) -> float | None:
+    m, pose = nav.mission, nav.loc.pose
+    if m is None or m.plan is None or pose is None:
+        return None
+    pts = m.plan.points
+    i = min(m.seg + 1, len(pts) - 1)
+    d = math.hypot(pts[i][0] - pose.x, pts[i][1] - pose.y)
+    for a, b in zip(pts[i:], pts[i + 1:]):
+        d += math.hypot(b[0] - a[0], b[1] - a[1])
+    return d
+
+
+def _pose_json(nav, source: str) -> dict | None:
+    pose = nav.loc.pose
+    if pose is None:
+        return None
+    return PoseState(pose, nav.loc.pos_sigma, nav.loc.yaw_sigma, source).to_json()
+
+
+def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_dir: Path, request, boot, *,
+                emit, stop_requested=lambda: False, clock=time.monotonic, sleep=time.sleep,
+                speed: float = DEFAULT_SPEED, turn_rate: float = DEFAULT_TURN_RATE, max_distance: float = DEFAULT_MAX_DISTANCE,
+                odom_scale: float = 1.0, odom_cal: bool = False) -> int:
+    """拿鎖 → 再檢查一次 → `accepted` → 跑任務（20 Hz）→ 寫位姿檔 → `result`。`emit(dict)` 印一行 JSON。
+    `stop_requested()` 為真（stdin EOF、SIGTERM）就取消任務（`console_gone`）。回傳結束碼。"""
+    from .runner import NavRunner  # 延後 import：避免和 runner 互相 import
+
+    mock = duck_map.synthetic
+
+    def result(ok: bool, code=None, message=None, **kw) -> int:
+        emit({"type": "result", "ok": ok, "code": code, "reason": kw.pop("reason", None), "cause": kw.pop("cause", None),
+              "message": message, "pose": kw.pop("pose", None), "travel_m": kw.pop("travel_m", None),
+              "final_yaw": kw.pop("final_yaw", None), "mock": mock, **kw})
+        return 0 if ok else 1
+
+    try:
+        lock = mission_lock(state_dir)
+        lock.__enter__()
+    except BlockingIOError:
+        return result(False, "busy", _msg("busy"))
+    except OSError:
+        return result(False, "lock_unreadable", _msg("lock_unreadable"))
+    try:
+        chk = Checker(duck_map, speed=speed, turn_rate=turn_rate, max_distance=max_distance)
+        st, why, _, op = current_pose(duck_map, state_dir, request, boot)
+        c = chk.check(st, x, y, yaw, pose_why=why, operator=op, suggest=False)
+        if not c["ok"]:
+            return result(False, c["code"], c["message"], **({"pose_why": c["pose_why"]} if "pose_why" in c else {}))
+        limit = time_limit(c["predicted_time_s"])
+        nav = stage1_navigator(duck_map, speed=speed, turn_rate=turn_rate, dr_max_distance_m=max_distance,
+                               mission_timeout_s=limit, odom_scale=odom_scale, odom_scale_calibrated=odom_cal)
+        runner = NavRunner(nav, request, clock=clock)
+        r = runner.begin_point(x, y, yaw, st.pose, st.sigma_xy, st.sigma_yaw)
+        if r.get("status") != "accepted":
+            return result(False, "rejected", f"導航沒有接受這個任務（{r.get('reason')}）")
+        emit({"type": "accepted", **{k: c[k] for k in ("start", "goal", "path", "length_m", "doors", "predicted_sigma_m",
+                                                       "predicted_time_s")}, "time_limit_s": limit, "mock": mock})
+        period = 1.0 / runner.cfg.hz
+        t0 = clock()
+        next_progress, n_ev = t0, 0
+        while not runner.result.done:
+            if stop_requested():
+                runner._abort("console_gone")
+                break
+            runner.tick()
+            for e in runner.result.events[n_ev:]:
+                emit({"type": "event", **e, "mock": mock})
+            n_ev = len(runner.result.events)
+            now = clock()
+            if now >= next_progress and not runner.result.done:
+                next_progress = now + PROGRESS_EVERY_S
+                pj = _pose_json(nav, "mission")
+                emit({"type": "progress", "phase": nav.mission.phase if nav.mission else None,
+                      "pose": pj and pj["pose"], "sigma_xy": pj and pj["sigma_xy"], "sigma_yaw": pj and pj["sigma_yaw"],
+                      "travel_m": round(nav._dr_distance, 3), "remaining_m": _r(_remaining(nav), 2),
+                      "t": round(now - t0, 2), "mock": mock})
+            sleep(period)
+        for e in runner.result.events[n_ev:]:
+            emit({"type": "event", **e, "mock": mock})
+        res = runner.result
+        # 位姿檔：完成、失敗、取消都寫終點的估計與當時的不確定度（下一趟接著算，ADR-0030 §5.1）
+        end = PoseState(nav.loc.pose, nav.loc.pos_sigma, nav.loc.yaw_sigma, "mission_end") if nav.loc.pose is not None else None
+        written = None
+        marks = duckd_marks(request({"cmd": "drive-status"}))
+        if end is not None and marks and marks.get("distance_m") is not None and marks.get("yaw_deg") is not None:
+            write_pose(state_dir, duck_map.map_version, end, marks, boot)
+            written = True
+        else:
+            written = False  # 讀不到 duckd：下一趟會判成不知道位置（照實，不寫猜的）
+        last = nav.last_mission
+        done_ev = next((e for e in reversed(res.events) if e.get("event") in ("mission_done", "mission_failed")), None)
+        data = (done_ev or {}).get("data") or {}
+        if res.ok:
+            key = None
+        elif res.cause is not None and res.cause in RESULT_ZH:
+            key = res.cause
+        else:
+            key = res.reason if res.reason in RESULT_ZH and res.reason is not None else "__other__"
+        msg = RESULT_ZH.get(key) or f"沒有完成（{res.reason}，{res.cause}）"
+        travel = round(nav._dr_distance, 2)
+        if not res.ok and key in ("dead_reckoning_limit", "timeout", "drive_mismatch"):
+            msg += f"（走了 {travel:.1f} m）"
+        return result(res.ok, None, msg, reason=res.reason, cause=res.cause,
+                      pose=None if end is None else end.to_json(), travel_m=travel,
+                      final_yaw=data.get("final_yaw") if yaw is not None else None, pose_written=written,
+                      mission_id=None if last is None else last.mission_id)
+    finally:
+        lock.__exit__(None, None, None)
+
+
 def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, stdout=None) -> int:
     """`request`、`boot`、`stdin`、`stdout` 給測試注入（假 duckd、假的開機 id）。"""
     ap = argparse.ArgumentParser(prog="python -m duck_nav.tapgo", description="點地圖出發：check／serve／pose，JSON 輸出（ADR-0030）")
-    ap.add_argument("action", choices=["check", "serve", "pose"])
+    ap.add_argument("action", choices=["check", "serve", "pose", "run"])
     ap.add_argument("pose_op", nargs="?", choices=["show", "set-home", "set"], help="pose 的子命令")
     ap.add_argument("--map", required=True, type=Path, help="本機的 .duckmap.json（旁邊的鴨子的家覆蓋檔會套上）")
     ap.add_argument("--home", type=Path, help="鴨子的家覆蓋檔（預設地圖旁的 <名稱>.home.json）")
@@ -520,14 +680,16 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
     ap.add_argument("--max-distance", type=float, default=DEFAULT_MAX_DISTANCE)
     ap.add_argument("--sigma-xy", type=float, default=SET_SIGMA_XY, help="pose set 的位置不確定度（m）")
     ap.add_argument("--sigma-yaw-deg", type=float, default=math.degrees(SET_SIGMA_YAW), help="pose set 的航向不確定度（度）")
+    ap.add_argument("--odom-cal", type=Path, help="run：鏈輪里程比例的本機校正檔（同 duck_nav.runner）")
     a = ap.parse_args(argv)
-    request = request or unix_request(a.socket, timeout=1.0)
+    # run 每拍都問 duckd：逾時要短（同執行器 0.2 s），不然一次卡住就拖過 deadman；其他動作一次一問，給 1 s
+    request = request or unix_request(a.socket, timeout=0.2 if a.action == "run" else 1.0)
     boot = boot_id() if boot is False else boot
     try:
         if (a.action == "pose") != (a.pose_op is not None):
             raise ValueError("pose 要接 show／set-home／set；其他動作不接子命令")
         at = None
-        if a.action == "check" or a.pose_op == "set":
+        if a.action in ("check", "run") or a.pose_op == "set":
             if not a.at:
                 raise ValueError("要給 --at")
             at = _parse_at(a.at, need_yaw=a.pose_op == "set")
@@ -549,9 +711,50 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
         return 2
     if a.action == "serve":
         return _serve(chk, a.state_dir, request, boot, stdin, stdout)
+    if a.action == "run":
+        return _run_cli(a, duck_map, at, request, boot, stdin, stdout)
     out = _check_one(chk, a.state_dir, request, boot, *at)
     _out(out, stdout)
     return 0 if out["ok"] else 1
+
+
+def _run_cli(a, duck_map: DuckMap, at, request, boot, stdin, stdout) -> int:
+    """`run` 的命令列外殼：stdin 讀到 EOF、SIGTERM、SIGINT 都當「控制台斷了」，取消任務後照樣寫位姿、印 result。"""
+    import signal
+    import threading
+
+    from .runner import read_odom_cal
+
+    try:
+        k, k_cal = read_odom_cal(a.odom_cal)
+    except (OSError, ValueError) as exc:
+        _out({"ok": False, "error": {"code": "usage", "message": str(exc)}, "mock": duck_map.synthetic}, stdout)
+        return 2
+    stop = threading.Event()
+    src = stdin or sys.stdin
+
+    def watch():
+        try:
+            while src.readline():
+                pass
+        except (OSError, ValueError):
+            pass
+        stop.set()
+
+    threading.Thread(target=watch, daemon=True).start()
+    old = {}
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            old[sig] = signal.signal(sig, lambda *_: stop.set())
+        except ValueError:  # 不在主執行緒（測試）就不裝
+            pass
+    try:
+        return run_mission(duck_map, at[0], at[1], at[2], a.state_dir, request, boot, emit=lambda o: _out(o, stdout),
+                           stop_requested=stop.is_set, speed=a.speed, turn_rate=a.turn_rate, max_distance=a.max_distance,
+                           odom_scale=k, odom_cal=k_cal)
+    finally:
+        for sig, h in old.items():
+            signal.signal(sig, h)
 
 
 if __name__ == "__main__":
