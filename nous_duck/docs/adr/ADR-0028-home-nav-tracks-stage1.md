@@ -109,7 +109,7 @@
 **建議規則：人（控制台）優先，導航讓。**
 
 1. **第一階段，不改 duckd**：
-   - 導航每拍比對 `drive-status` 的 `vx_requested`（原本要的 vx），和自己上一拍送出的值；duckd 有 `yaw_requested` 欄位時也比轉速（A 線 PR-1 預定加），沒有就只比 vx。有別人的「轉到角度」在跑也算。
+   - 導航每拍比對 `drive-status` 的 `vx_requested`（原本要的 vx），和自己上一拍送出的值；duckd 有 `yaw_requested` 欄位時也比轉速（A 線 #255 已加），沒有就只比 vx。有別人的「轉到角度」在跑也算。
    - **不比 `last.cmd`**：真 duckd 的 `last.cmd` 是 track_core 這一圈的輸出（vx 讓路後、轉速內迴路補過打滑；有效比例 0.61 時轉速約是要求的 1.6 倍），只要在轉就對不上。2026-12-19 J 線發現第一版這樣比，會讓任務開車兩三拍就自己取消；已改掉並加回歸測試。
    - 限制：沒有 `yaw_requested` 之前，**只偵測得到改變 vx 的操作者**；只改轉速、vx 剛好一樣的搶車（例如純原地轉）偵測不到。正式解法仍是 §5 第 1 項。
    - 連續 2 拍對不上，就當成「有別人在開車」：導航停止送指令（不送 `drive-stop`，以免把人的操作也停掉），任務以 `cancelled` 結束，`data.cause` 填 `console_override`。
@@ -126,14 +126,24 @@
    - 高優先接手低優先：低優先的轉向以 `preempted` 結束（`turn.result`），車身指令直接被新指令取代。人的擁有權到期後導航可以再取得，但照上面第 1 點，導航收到 `preempted` 就該讓任務以 `cancelled` 結束，不自己搶回來。
    - 人的 `drive-stop` 一律有效；緊急停止不看來源。
    - `drive-start` 在已經 `ready` 時回 `{ok: true, already: true}`（以前回錯誤）。
-   - `drive-status` 加 `owner {source, since_s, until_s, turn_id}`（沒有擁有者是 null）、`preempted_count`、`last_preempted`。
+   - `drive-status` 加 `owner {source, since_s, until_s, turn_id, hold}`（沒有擁有者是 null）、`preempted_count`、`last_preempted`。
+   - **人停車後的保留期（2026-12-20 補，修「人按停止後導航重送 `drive-start` 就能繼續開」的洞）**：
+     - 人的 `drive-stop` 之後，擁有權留在人身上 `STOP_HOLD_S = 3 s`（`owner.hold = "stop"`）。從按停止那一刻算，停穩關扭力時從關扭力那一刻重算。
+     - 這段時間導航的 `drive-start`、`drive-cmd`、`drive-turn` 都回 `preempted`，沒有效果，車維持 off。導航收尾送的 `drive-stop` 照樣回成功，不動保留期。
+     - `drive-start` 也帶 `source`、檢查擁有權：人在開車時，導航的 `drive-start` 回 `preempted`。
+     - 對 `drive-cmd`、`drive-turn`，擁有權先於 `ready` 檢查，所以車已經 off 時導航看到的是 `preempted`，不只是 `not_ready`。
+     - 為什麼 3 s：導航遇到錯誤通常 1 s 內重試，3 s 讓「重送 start」一定撞到 `preempted`。人自己的指令不受保留期影響。
+     - 這只是 duckd 本機的保底：導航收到 `preempted` 要結束任務（上面第 1 點），不是等保留期過了再開。
+     - 導航自己的 `drive-stop` 不留保留期。緊急停止照舊，不看來源。
+     - `drive-status` 加 `last_stop {source, why, t}`：上一次 `drive-stop` 或緊急停止是誰、為什麼，緊急停止的 `source` 是 null。安全條件停車照舊看 `torque_off.why` 與 `fault`。
+     - 驗證層級：duckd 單元測試（mock）；假 duckd 只補欄位、不做仲裁；沒有上機。
 4. **導航這邊（C 線，2026-12-20）**：
    - `drive-start`／`drive-cmd`／`drive-stop` 都帶 `source: "mission"`；導航不用 `drive-turn`，所以不會有自己的轉向被 `preempted`。
    - 自己的 `drive-cmd` 回覆帶 `owner.source == "mission"`，就認定 duckd 有仲裁，之後以它為準：任何一筆回 `preempted`，或 `drive-status` 的 `owner` 是別的來源 → 停止送指令、任務 `cancelled`，`cause: operator_preempted`；不重試、不搶回來、不送 `drive-stop`。
    - 任務結束送的 `drive-stop` 被回 `preempted` 是預期的（人在開車，duckd 不讓導航停掉人的操作），照實記下，不改任務結果。`drive-start` 回 `already: true` 當成功。
    - 舊版 duckd（`owner` 一直是 null 或沒有這個欄位）：保留第 1 點的偵測當後備（`console_override`）。
-   - 外部停止：人的 `drive-stop` 會把擁有權清成 null、狀態 ready → stopping → off，只看 `owner` 抓不到；若導航照舊「off 就重新 start」，人按了停止，鴨子停一兩秒後會自己再走（2026-12-20 整合線審 #262 發現）。所以：送出過指令之後看到 `state` 變成 `stopping`／`off`（不是自己送的停止），一律當外部停止（人按停、安全條件、匯流排被借走），任務 `cancelled`，`cause: stopped_externally`，不再 `drive-start`、不送指令。任務進行中每拍都在送指令，duckd 的 10 s 閒置關扭力不會發生；重新 start 只在任務一開始、還沒送出過指令時做（等零偏）。
-   - `drive-start` 回 `preempted`（A 線預定在 duckd 端也補：人的停止之後保留一段擁有權、人擁有時 mission 的 start 回 preempted）也當 `operator_preempted`。兩邊各自擋，不互相依賴。
+   - 外部停止：人的 `drive-stop` 在 #263 之前會把擁有權清成 null（#263 之後留 3 s 保留期，過了一樣是 null）、狀態 ready → stopping → off，只看 `owner` 抓不到；若導航照舊「off 就重新 start」，人按了停止，鴨子停一兩秒後會自己再走（2026-12-20 整合線審 #262 發現）。所以：送出過指令之後看到 `state` 變成 `stopping`／`off`（不是自己送的停止），一律當外部停止（人按停、安全條件、匯流排被借走），任務 `cancelled`，`cause: stopped_externally`，不再 `drive-start`、不送指令。任務進行中每拍都在送指令，duckd 的 10 s 閒置關扭力不會發生；重新 start 只在任務一開始、還沒送出過指令時做（等零偏）。
+   - `drive-start` 回 `preempted`（duckd 端 A 線 #263 已做：人的停止之後保留 3 s 擁有權、人擁有時 mission 的 start 回 preempted，見第 3 點）也當 `operator_preempted`。兩邊各自擋，不互相依賴。
    - 驗證層級：單元測試＋假 duckd 外包一層照 `TrackDrive` 寫的模擬仲裁（mock）；假 duckd 本身還不做仲裁（J 線另一個 PR）。沒有上過實機。
 
 **誰可以啟動任務**：
@@ -227,7 +237,7 @@ C 線不自己改。整合線轉達。
 
 | # | 誰 | 什麼 | 為什麼 | 急不急 |
 |---|---|---|---|---|
-| 1 | A 線 | 開車指令帶來源與優先序（操作者 > 任務），被搶走時回 `reason: preempted`；`drive-status` 回報擁有者與剩餘時間。**A 線已做（§2.3 第 3 點，PR #258；規則使用者 2026-12-20 已確認）**。驗證層級：duckd 單元測試（mock）；假 duckd 不做仲裁；導航（C 線）已送 `source: "mission"` 並處理 `preempted`（§2.3 第 4 點；單元測試＋假 duckd 外包的模擬仲裁，沒上實機）；控制台（J 線）還沒顯示 `owner` | §2.3：現在最後一筆生效，導航和控制台會互搶 | 段 4 實機前要有；在那之前用 §2.3 第 1 點的偵測代替 |
+| 1 | A 線 | 開車指令帶來源與優先序（操作者 > 任務），被搶走時回 `reason: preempted`；`drive-status` 回報擁有者與剩餘時間。**A 線已做（§2.3 第 3 點，PR #258；規則使用者 2026-12-20 已確認）**；人停車後的 3 s 保留期與 `drive-start` 檢查擁有權（A 線 #263）。驗證層級：duckd 單元測試（mock）；假 duckd 不做仲裁；導航（C 線）已送 `source: "mission"` 並處理 `preempted`（§2.3 第 4 點；單元測試＋假 duckd 外包的模擬仲裁，沒上實機）；控制台（J 線）還沒顯示 `owner` | §2.3：現在最後一筆生效，導航和控制台會互搶 | 段 4 實機前要有；在那之前用 §2.3 第 1 點的偵測代替 |
 | 2 | A 線 | `heading` 加讀值時間戳 `t`（duckd 的 `time.monotonic()`）。**已完成（A 線 #255，2026-12-19 合併）**；執行器有就用（#260） | 現在用「收到回覆的時間 − `age_s`」推算，會多一點誤差 | 可以晚點 |
 | 3 | A 線 | 量 Pi 上 40 個 socket 連線／秒的往返時間；太慢就加長連線，或一次查詢多個指令 | §2.1 選 A 的代價 | 段 4 前量 |
 | 4 | A 線 | `drive-status` 加量到的「有在動」（驅動舵機速度回讀），和 `drive.stopped`（指令端）分開。**已完成（A 線 #255 的 `measured`，2026-12-19 合併）**；執行器有就用（#260） | `stepping` 現在是指令端的值，卡住偵測要用量到的值 | 可以晚點 |
