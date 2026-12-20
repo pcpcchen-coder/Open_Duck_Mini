@@ -82,6 +82,7 @@ REASONS_ZH = {
     "write_verify_failed": "寫入後讀回來的內容不一致，鴨子的家可能沒有存好，請再存一次",
     "map_version_mismatch": "覆蓋檔是給另一版地圖的（{have}，現在是 {want}），請重新放一次鴨子的家",
     "mission_running": "導航任務正在跑，不能改鴨子的家（等任務結束再改）",
+    "mission_lock_unreadable": "讀不到導航的任務鎖（權限不對？），不知道有沒有任務在跑，先不改",
     "duckd_unreachable": "連不上 duckd，不知道有沒有導航任務在跑，所以不寫（在沒有 duckd 的電腦上用 --no-duckd-check）",
 }
 PLAN_WHY_ZH = {"forbidden": "目的地在禁區的保留邊界內", "blocked": "被擋住", "door_closed": "門關著", "unknown_place": "沒有這個地點"}
@@ -506,10 +507,11 @@ def main(argv=None) -> int:
         return 0 if res.ok else 1
     from .tapgo import DEFAULT_STATE_DIR, mission_locked  # 延後 import：tapgo 也 import 這個模組
 
-    if mission_locked(a.state_dir or DEFAULT_STATE_DIR):
+    locked = mission_locked(a.state_dir or DEFAULT_STATE_DIR)
+    if locked is not False:
         # 任務還沒送出第一筆 drive-cmd 時 owner 是空的，只問 duckd 會漏（ADR-0028 §2.7 的空窗）；鎖檔補上
         out["ok"] = False
-        out["errors"].append(_msg("mission_running"))
+        out["errors"].append(_msg("mission_running" if locked else "mission_lock_unreadable"))
         out["written"] = False
         _out(out)
         return 1

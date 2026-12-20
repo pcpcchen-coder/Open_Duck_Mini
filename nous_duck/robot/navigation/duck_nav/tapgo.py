@@ -62,6 +62,7 @@ PREDICT_DT = 0.05
 
 MESSAGES = {
     "busy": "已經有任務在跑",
+    "lock_unreadable": "讀不到任務鎖（權限不對？），不知道有沒有任務在跑，先不動作",
     "operator_driving": "有人正在用控制台開車（或剛按停止，3 秒內）：等一下再啟動",
     "duckd_unreachable": "連不上鴨子的身體程式（duckd），不知道鴨子現在在哪",
     "pose_unknown": "不知道鴨子現在在哪：請先把鴨子擺回家按「鴨子在家」，或在地圖上指定",
@@ -233,16 +234,22 @@ def mission_lock(state_dir: Path):
         os.close(fd)
 
 
-def mission_locked(state_dir: Path) -> bool:
-    """有沒有別人拿著任務鎖（只查，不留著）。目錄或鎖檔不存在＝沒有。"""
+def mission_locked(state_dir: Path) -> bool | None:
+    """有沒有別人拿著任務鎖（只查，不留著）。目錄或鎖檔不存在＝沒有（False）。
+    鎖檔在、但開不了（權限不對等）回 None＝不知道：呼叫的人要當成不能動（J 線 2026-12-20 提醒，比照讀不到 duckd 就不寫）。"""
     lp = lock_path(state_dir)
     if not lp.exists():
         return False
-    fd = os.open(str(lp), os.O_RDWR)
+    try:
+        fd = os.open(str(lp), os.O_RDWR)
+    except OSError:
+        return None
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         return True
+    except OSError:
+        return None
     finally:
         os.close(fd)  # 關掉 fd 會一併放掉剛才拿到的鎖
     return False
@@ -351,6 +358,8 @@ class Checker:
                 out["message"] += f"（{POSE_WHY.get(pose_why, pose_why)}）"
             return out
 
+        if busy is None:
+            return fail("lock_unreadable")
         if busy:
             return fail("busy")
         if operator:
@@ -434,7 +443,7 @@ def current_pose(duck_map: DuckMap, state_dir: Path, request, boot: str | None) 
 
 def _check_one(chk: Checker, state_dir: Path, request, boot, x, y, yaw) -> dict:
     busy = mission_locked(state_dir)
-    st, why, _, op = (None, None, None, False) if busy else current_pose(chk.map, state_dir, request, boot)
+    st, why, _, op = (None, None, None, False) if busy is not False else current_pose(chk.map, state_dir, request, boot)
     return chk.check(st, x, y, yaw, busy=busy, pose_why=why, operator=op)
 
 
@@ -470,8 +479,10 @@ def _pose(op: str, duck_map: DuckMap, state_dir: Path, request, boot, at, sigma_
         else:
             out.update(st.to_json(), message={"home": "在家", "mission_end": "上一趟的終點", "user_set": "你在地圖上指定的"}.get(st.source, st.source))
         return (0 if st is not None else 1), out
-    if mission_locked(state_dir):
-        return 1, {"ok": False, "code": "busy", "message": _msg("busy")}
+    locked = mission_locked(state_dir)
+    if locked is not False:
+        code = "busy" if locked else "lock_unreadable"
+        return 1, {"ok": False, "code": code, "message": _msg(code)}
     marks = duckd_marks(request({"cmd": "drive-status"}))
     if marks is None or marks.get("distance_m") is None or marks.get("yaw_deg") is None:
         return 1, {"ok": False, "code": "duckd_unreachable", "message": _msg("duckd_unreachable") + "：沒有里程與航向就沒辦法記位置"}
