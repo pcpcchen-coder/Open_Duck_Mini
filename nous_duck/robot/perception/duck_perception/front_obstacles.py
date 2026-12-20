@@ -12,8 +12,11 @@
    裡的像素算「凸起」。
 4. 凸起像素分到 `cell_m` 的格子，像素太少的格子丟掉，再把相連的格子分團，太小的團丟掉（雜訊）。
 5. 每格留一點（格內最近的那幾個像素的 x），照 x 由近到遠排序，最多 `max_points` 點。
-6. `coverage` 是這一幀地面真的有比對到的那段（從近往遠連續的列），遇到最近的障礙就截止
-   （障礙後面被擋住，不能當成看過）。
+6. **看不到的洞也當成可能有東西**（ADR-0029「看不清楚時停」）：走廊裡照幾何應該看得到地面、卻比對不到視差的
+   成片區域（素色的箱子、櫃腳、桶子，也可能是反光或素色地墊），取它在畫面上的下緣換成地面位置，當成障礙點回報。
+   比 `hole_min_width_m` 窄的洞不報（素色細柱可能漏），門檻未校準。
+7. `coverage` 是這一幀地面真的有比對到的那段（從近往遠連續的列）：一列裡有夠大的洞就不算看過；
+   遇到最近的障礙點（含洞）就截止（後面被擋住，不能當成看過）。
 
 `valid` 是 false 時一定帶 `reason`（ADR-0029 §4.1）。門檻都是**起點值，未實機校準**。
 
@@ -74,6 +77,9 @@ class DetectorParams:
     min_valid_ratio: float = 0.30  # 地面區域有效視差比例低於它 → low_texture（§4.1，未校準）
     row_seen_ratio: float = 0.5  # 一列地面有這麼多有效視差才算「看過」（coverage 用）
     row_gap_allow: int = 3  # coverage 往遠處延伸時容許連續幾列沒看到
+    hole_min_width_m: float = 0.03  # 洞的下緣在地面上至少這麼寬才報（未校準）
+    hole_min_rows: int = 3  # 洞至少跨這麼多列（未校準）
+    hole_min_px: int = 30  # 洞至少這麼多像素（未校準）
     head_tol_deg: float = 3.0  # duckd 沒給 at_pose 時自己比的容差
     max_age_s: float = 0.3  # 處理完時離拍攝超過它 → overloaded（§8.3）
 
@@ -133,6 +139,13 @@ class FrontObstacleDetector:
         bm.setMinDisparity(0)
         self._bm = bm
         self._geo: _Geometry | None = None
+        self._bm_ok = None
+        if calib is not None:
+            w, h = calib.eye_size
+            half = p.block_size // 2
+            ok = np.zeros((h, w), dtype=bool)
+            ok[half + 1 : h - half - 1, p.num_disparities + half + 1 : w - half - 1] = True
+            self._bm_ok = ok
 
     # ---- 幾何 ----
 
@@ -206,7 +219,8 @@ class FrontObstacleDetector:
         valid_px = disp > 0.5
         for u0, v0, u1, v1 in c.self_mask:
             valid_px[max(v0, 0) : max(v1, 0), max(u0, 0) : max(u1, 0)] = False
-        valid_ratio = float(valid_px[geo.roi].mean())
+        roi = geo.roi & self._bm_ok
+        valid_ratio = float(valid_px[roi].mean()) if roi.any() else 0.0
         stats = {"mean_luma": round(mean_luma, 1), "valid_ratio": round(valid_ratio, 3)}
         if valid_ratio < p.min_valid_ratio:
             return invalid("low_texture", head, **stats)
@@ -222,8 +236,12 @@ class FrontObstacleDetector:
         bump = (z >= p.min_height_m) & (z <= p.max_height_m) & (np.abs(y) <= p.half_w_m) & (x > 0) & (x <= p.max_range_m)
         points = self._cluster(x[bump], y[bump])
         stats["bump_px"] = int(bump.sum())
+        hole_pts, hole_rows = self._holes(geo, roi, valid_px)
+        stats["hole_points"] = len(hole_pts)
+        if hole_pts:
+            points = sorted(points + hole_pts)[: p.max_points]
 
-        coverage = self._coverage(geo, valid_px, points)
+        coverage = self._coverage(geo, roi, valid_px, points, hole_rows)
         if t_capture is not None and now is not None and now - t_capture > p.max_age_s:
             stats["age_s"] = round(now - t_capture, 3)
             return invalid("overloaded", head, **stats)
@@ -264,10 +282,52 @@ class FrontObstacleDetector:
         out.sort()
         return out[: p.max_points]
 
-    def _coverage(self, geo: _Geometry, valid_px: np.ndarray, points: list[tuple[float, float]]) -> dict | None:
+    def _holes(self, geo: _Geometry, roi: np.ndarray, valid_px: np.ndarray) -> tuple[list[tuple[float, float]], np.ndarray]:
+        """走廊裡該看到地面卻沒有視差的成片區域 → 下緣的地面位置當成障礙點；回傳 (點, 被洞佔到的列)。"""
+        import cv2
+
         p = self.params
-        roi_rows = geo.roi.sum(axis=1)
-        seen_rows = (valid_px & geo.roi).sum(axis=1)
+        h = roi.shape[0]
+        hole_rows = np.zeros(h, dtype=bool)
+        hole = (roi & ~valid_px).astype(np.uint8)
+        if not hole.any():
+            return [], hole_rows
+        hole = cv2.morphologyEx(hole, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))  # 去掉零星的點
+        n, labels, st, _ = cv2.connectedComponentsWithStats(hole, connectivity=8)
+        xs, ys = [], []
+        for k in range(1, n):
+            if st[k, cv2.CC_STAT_AREA] < p.hole_min_px or st[k, cv2.CC_STAT_HEIGHT] < p.hole_min_rows:
+                continue
+            v0, hh = st[k, cv2.CC_STAT_TOP], st[k, cv2.CC_STAT_HEIGHT]
+            u0, ww = st[k, cv2.CC_STAT_LEFT], st[k, cv2.CC_STAT_WIDTH]
+            sub = labels[v0 : v0 + hh, u0 : u0 + ww] == k
+            cols = np.flatnonzero(sub.any(axis=0))
+            vb = v0 + hh - 1 - np.argmax(sub[::-1, cols], axis=0)  # 每一行最下面的洞像素
+            ub = u0 + cols
+            gx, gy = geo.ground_x[vb, ub], geo.ground_y[vb, ub]
+            ok = np.isfinite(gx)
+            if not ok.any() or float(gy[ok].max() - gy[ok].min()) < p.hole_min_width_m:
+                continue
+            xs.append(gx[ok])
+            ys.append(gy[ok])
+            hole_rows[v0 : v0 + hh] = True
+        if not xs:
+            return [], hole_rows
+        x, y = np.concatenate(xs), np.concatenate(ys)
+        cell = (np.floor(x / p.cell_m).astype(np.int64), np.floor((y + p.half_w_m) / p.cell_m).astype(np.int64))
+        best: dict[tuple[int, int], tuple[float, float]] = {}
+        for cx, cy, xv, yv in zip(cell[0], cell[1], x, y):
+            key = (int(cx), int(cy))
+            if key not in best or xv < best[key][0]:
+                best[key] = (round(float(xv), 3), round(float(yv), 3))
+        return sorted(best.values()), hole_rows
+
+    def _coverage(
+        self, geo: _Geometry, roi: np.ndarray, valid_px: np.ndarray, points: list[tuple[float, float]], hole_rows: np.ndarray
+    ) -> dict | None:
+        p = self.params
+        roi_rows = roi.sum(axis=1)
+        seen_rows = (valid_px & roi).sum(axis=1)
         h = len(roi_rows)
         first = last = None
         gap = 0
@@ -278,7 +338,7 @@ class FrontObstacleDetector:
                     if gap > p.row_gap_allow:
                         break
                 continue
-            if seen_rows[v] >= p.row_seen_ratio * roi_rows[v]:
+            if not hole_rows[v] and seen_rows[v] >= p.row_seen_ratio * roi_rows[v]:
                 if first is None:
                     first = v
                 last, gap = v, 0

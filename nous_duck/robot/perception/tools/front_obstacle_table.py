@@ -39,6 +39,31 @@ def main() -> None:
             npts.append(len(r.points))
         print(f"| {x0:.2f} | {statistics.mean(errs):+.4f} | {max(abs(e) for e in errs):.4f} | {min(npts)}～{max(npts)} |")
 
+    print("\n## 素色箱子（平均亮度和地板一樣、高 0.1／0.3 m）：寬度取走廊的比例")
+    print("| 寬 | 高 | 前緣 x | 點數 | 最近點 x | coverage x_max |")
+    print("|---|---|---|---|---|---|")
+    for frac in (0.25, 0.5, 0.75):
+        for hgt in (0.10, 0.30):
+            for x0 in (0.45, 0.7, 1.0):
+                hw = 0.16 * frac
+                L, R = render_pair(calib, FloorScene(boxes=[SceneBox(x0, x0 + 0.3, -hw, hw, 0, hgt, textured=False, albedo=128)]))
+                r = det.detect(L, R, head)
+                near = f"{r.points[0][0]:.3f}" if r.points else "—"
+                print(f"| {frac:.2f} | {hgt:.1f} | {x0:.2f} | {len(r.points)} | {near} | {r.coverage['x_max'] if r.coverage else '—'} |")
+
+    print("\n## 素色細柱（高 0.3 m）：5 個種子裡報出幾次")
+    print("| 寬 | x 0.5 | x 0.8 | x 1.1 |")
+    print("|---|---|---|---|")
+    for w in (0.01, 0.02, 0.03, 0.04, 0.05):
+        cells = []
+        for x0 in (0.5, 0.8, 1.1):
+            n = 0
+            for s in seeds:
+                L, R = render_pair(calib, FloorScene(boxes=[SceneBox(x0, x0 + w, -w / 2, w / 2, 0, 0.3, textured=False, albedo=128)], seed=s))
+                n += any(abs(px - x0) < 0.05 and abs(py) < 0.05 for px, py in det.detect(L, R, head).points)
+            cells.append(f"{n}/5")
+        print(f"| {w * 100:.0f} cm | " + " | ".join(cells) + " |")
+
     print("\n## 淨空地板：有點就是誤報")
     false_frames = 0
     for s in range(20):

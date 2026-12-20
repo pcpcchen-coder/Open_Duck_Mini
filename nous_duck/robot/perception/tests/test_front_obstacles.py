@@ -250,3 +250,42 @@ def test_params_defaults_match_adr():
     assert p.num_disparities % 16 == 0
     assert CALIB.rectified.fx * CALIB.rectified.baseline_m / p.num_disparities == pytest.approx(0.326, abs=0.002)
     assert math.isclose(CALIB.rectified.fx, 502.3, abs_tol=0.1)
+
+
+# ---- 素色障礙：沒有視差的洞也要當成可能有東西（整合線 2026-12-20 指出的漏洞） ----
+
+
+@pytest.mark.parametrize("frac", [0.25, 0.5, 0.75])
+@pytest.mark.parametrize("height", [0.10, 0.30])
+@pytest.mark.parametrize("x_front", [0.45, 0.7, 1.0])
+def test_plain_box_on_textured_floor_is_reported(det, frac, height, x_front):
+    """素色箱子（平均亮度和地板一樣，邊緣幾乎沒有視差）佔走廊 1/4～3/4 寬：一定要報，coverage 不能越過它。"""
+    hw = 0.16 * frac
+    r = run(det, FloorScene(boxes=[SceneBox(x_front, x_front + 0.3, -hw, hw, 0, height, textured=False, albedo=128)]))
+    assert r.valid
+    assert r.points, "plain box missed"
+    # 洞的下緣會比箱子前緣近一點（偏保守）：報得比較近容許 3 cm，報得比較遠最多 2 cm
+    assert -0.03 < r.points[0][0] - x_front < 0.02
+    assert r.coverage["x_max"] <= x_front + 0.02
+
+
+@pytest.mark.parametrize("x_front", [0.5, 0.8, 1.1])
+def test_plain_post_4cm_is_reported(det, x_front):
+    w = 0.04
+    for seed in range(3):
+        r = run(det, FloorScene(boxes=[SceneBox(x_front, x_front + w, -w / 2, w / 2, 0, 0.3, textured=False, albedo=128)], seed=seed))
+        assert any(abs(px - x_front) < 0.05 and abs(py) < 0.05 for px, py in r.points)
+
+
+def test_plain_flat_mat_stops_by_design(det):
+    """素色地墊（3 mm）也會是洞，照「看不清楚時停」會停：這是故意的誤停，實機要量多常發生。"""
+    r = run(det, FloorScene(boxes=[SceneBox(0.6, 0.9, -0.15, 0.15, 0, 0.003, textured=False, albedo=128)]))
+    assert r.points and abs(r.points[0][0] - 0.6) < 0.02
+
+
+def test_row_with_hole_is_not_seen(det):
+    """一列裡有夠大的洞就不算看過：素色箱子只佔走廊 1/4 寬（每列大部分都看得到），coverage 仍截在箱子前。"""
+    hw = 0.04
+    r = run(det, FloorScene(boxes=[SceneBox(0.7, 1.0, -hw, hw, 0, 0.1, textured=False, albedo=128)]))
+    assert r.coverage["x_max"] <= 0.72
+    assert r.stats["hole_points"] > 0
