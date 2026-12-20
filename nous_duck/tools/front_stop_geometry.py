@@ -177,6 +177,31 @@ def sad_ops(width: int, rows: int, ndisp: int, per: float = 4.0) -> float:
     return width * rows * ndisp * per
 
 
+def far_from_front_m(pitch_deg: float, cam_h_m: float = CAM_H_M, cam_x_m: float = CAM_X_M) -> float | None:
+    """畫面上緣碰地的地方，從車頭量。上緣以外（更遠）什麼都看不到，不管東西多高。"""
+    far = far_ground_from_cam_m(pitch_deg, cam_h_m)
+    return None if far is None else far + cam_x_m - FRONT_X_M
+
+
+def stop_zone_front_m() -> float:
+    """導航停止區的前緣（機身 x 0.30）換成車頭前的距離。"""
+    return STOP_ZONE_X_M[1] - FRONT_X_M
+
+
+def lead_time_s(pitch_deg: float, v: float) -> float | None:
+    """靜止的東西從畫面上緣出現，到進入導航停止區前緣，車子要走多久。平視（看得到遠處）回傳 None。"""
+    far = far_from_front_m(pitch_deg)
+    if far is None:
+        return None
+    return (far - stop_zone_front_m()) / v
+
+
+def side_entry_lead_s(pitch_deg: float, front_dist_m: float, speed_m_s: float = 1.0) -> float:
+    """在車頭前 front_dist_m 的地方，東西從側面以 speed_m_s 橫著進來：從畫面邊緣到走廊邊（半寬 0.16）要多久。"""
+    d_cam = front_dist_m + FRONT_X_M - CAM_X_M
+    return max(0.0, (ground_half_width_m(d_cam, pitch_deg) - STOP_ZONE_HALF_W_M) / speed_m_s)
+
+
 def _f(x: float | None, nd: int = 2) -> str:
     return "—" if x is None else f"{x:.{nd}f}"
 
@@ -227,7 +252,27 @@ def tables() -> str:
             f" | {height_error_m(0.35, 40, w, 0.25) * 1000:.0f} mm | {ground_half_width_m(0.35, 40):.2f} |"
         )
     out.append("")
-    out.append("## 4. 運算量（只算區塊比對；實際 CPU 要在 Pi 上量）")
+    out.append("## 4. 遠端：從畫面上緣看到到進入停止區前緣（車頭前 %.3f m）" % stop_zone_front_m())
+    out.append("")
+    out.append("| 俯角 | 上緣碰地（從車頭） | " + " | ".join(f"{v} m/s 時間 s" for v in SPEEDS_M_S) + " | 0.11 m/s 時比「偏慢」延遲多幾倍 |")
+    out.append("|---:|---:|" + "---:|" * (len(SPEEDS_M_S) + 1))
+    for p in (30, 35, 40, 45):
+        lt = [lead_time_s(p, v) for v in SPEEDS_M_S]
+        out.append(f"| {p}° | {_f(far_from_front_m(p))} | " + " | ".join(_f(x, 1) for x in lt) + f" | {lt[-1] / LATENCIES[1].total_s():.0f} |")
+    out.append("")
+    out.append("## 5. 從側面進來（人走過、門打開，橫向 1 m/s）：從畫面邊緣到走廊邊要多久（s）")
+    out.append("")
+    out.append("| 俯角 | " + " | ".join(f"車頭前 {d} m" for d in (0.3, 0.5, 0.8)) + " |")
+    out.append("|---:|---:|---:|---:|")
+    for p in (35, 40, 45):
+        cells = []
+        for d in (0.3, 0.5, 0.8):
+            far = far_from_front_m(p)
+            vis = visible_from_front_m(0.0, p)
+            cells.append(_f(side_entry_lead_s(p, d)) if far is not None and vis <= d <= far else "看不到")
+        out.append(f"| {p}° | " + " | ".join(cells) + " |")
+    out.append("")
+    out.append("## 6. 運算量（只算區塊比對；實際 CPU 要在 Pi 上量）")
     out.append("")
     for w, rows, nd in ((640, 360, 80), (640, 180, 80), (320, 90, 48)):
         out.append(f"- {w}×{rows}、numDisparities {nd}：約 {sad_ops(w, rows, nd) / 1e6:.0f} M 次加減／幀")
@@ -265,6 +310,12 @@ def check() -> None:
     assert num_disparities_needed(z, 320) == 48
     # 可用寬度蓋過停止區半寬
     assert ground_half_width_m(visible_from_cam_m(0.0, 40), 40) > STOP_ZONE_HALF_W_M
+    # 遠端：0.11 m/s、低頭 45° 時，靜止的東西從看到到進停止區也有 5 s 以上，是偏慢延遲的 6 倍以上
+    assert lead_time_s(45, 0.11) > 5.0
+    assert lead_time_s(45, 0.11) > 6 * LATENCIES[1].total_s()
+    assert lead_time_s(0, 0.11) is None
+    # 側面：低頭 40° 時車頭前 0.5 m 的畫面邊緣在走廊外，以 1 m/s 橫著進來，進走廊前只有約 0.1 s，比延遲短
+    assert 0.05 < side_entry_lead_s(40, 0.5) < LATENCIES[0].total_s()
     # 高度誤差：640 寬、1 px 在公分級，0.25 px 在 1 cm 以下
     assert height_error_m(0.35, 40, 640, 1.0) < 0.03
     assert height_error_m(0.35, 40, 640, 0.25) < 0.01
