@@ -18,8 +18,9 @@
 隱私（ADR-0006、CLAUDE.md 隱私）：
 - 地圖內容只在使用者打開「家」分頁時經 API 給頁面；不進建置出來的 HTML、不寫 log、不送外部服務。
 - 子行程的 stdout（地圖幾何）不寫 log；錯誤只回 duck_nav JSON 裡的 `error.message`，或 stderr 的最後一行。
-- 控制台沒有 token（使用者 2026-11-25 的決定）時，同一個網路裡的人都看得到、改得到。之後要加保護，
-  只要擋 `POST /api/homebase` 這一個端點（server.py 的 `ConsoleApp.homebase`）。
+- 不加保護（使用者 2026-12-20 決定，整合線轉述原話「可以，不用保護」）：控制台照舊區網開放、沒有 token，
+  同一個 Wi-Fi 的人看得到格局、改得到位置。之後若要加保護，只要擋 `POST /api/homebase` 這一個端點
+  （server.py 的 `ConsoleApp.homebase`）。
 
 驗證層級：單元測試（假的 duck_nav，mock）＋對 C 線 PR #267 的 duck_nav.homebase 跑合成地圖（本機）；沒有在 Pi 上跑過。
 """

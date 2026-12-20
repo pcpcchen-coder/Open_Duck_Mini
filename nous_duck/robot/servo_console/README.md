@@ -285,7 +285,11 @@ cd nous_duck/robot/servo_console && python3 -m servo_console --mock --fake-duckd
 - **隱私**：
   - 地圖內容只走 `POST /api/homebase {op, at}` 這一個端點，而且只在打開「家」分頁時才要；`/api/state` 只回開關（`homebase.enabled`、`fixture`）。
   - 地圖內容不進建置出來的 HTML、不寫 log。控制台紀錄只寫「已存新的充電座位置」，不寫座標。
-  - 控制台沒有 token 時，同一個網路裡的人都看得到、改得到，頁面上也寫了這點。之後要加保護，只要擋這一個端點。
+  - **不加保護（使用者 2026-12-20 決定，整合線轉述）**：整合線問「家裡地圖顯示在沒有密碼的控制台上，同一個 Wi-Fi 的人都看得到、也改得到充電座位置，可以嗎？」，使用者原話「可以，不用保護」。
+    - 意思是：控制台照舊區網開放、沒有 token。連上同一個 Wi-Fi 的人打開「家」分頁，就看得到家裡的格局（牆、房間、門、地點），也改得到鴨子的家的位置。頁面上也寫了這點。
+    - 其他照舊：功能預設關閉；地圖內容不進 HTML、不進 repo、不寫 log、不送外部服務；測試、截圖、文件只用合成地圖。
+    - 真實地圖放上 Pi、控制台帶地圖路徑啟動，仍要使用者在 A 線同意。
+    - 如果之後要加保護，只要擋 `POST /api/homebase` 這一個端點。
 - `--mock` 沒給 `--nav-map` 時：
   - 用 repo 的合成地圖（fixture，`robot/navigation/maps/synthetic_home.duckmap.json`）的**暫存複本**，覆蓋檔也寫在暫存資料夾，結束時刪掉；頁面標「合成地圖（fixture）」。
   - `--nav-dir` 預設是 repo 的 `robot/navigation`，python 預設是跑控制台的那個（要能 import numpy）。

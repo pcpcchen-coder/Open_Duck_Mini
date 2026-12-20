@@ -211,5 +211,11 @@ def test_real_duck_nav_with_synthetic_map(tmp_path):
         s = home.call("set", [0.3, 2.2])
         assert s["written"] is False and any(e["code"] == "duckd_unreachable" for e in s["errors"])
         assert home.call("show")["home"] is None
+        # 覆蓋檔壞掉：show 照樣給地圖、home 是 null、帶 home_file_unreadable（頁面照顯示，讓使用者重放）
+        (tmp_path / "home.home.json").write_text("", encoding="utf-8")
+        broken = home.call("show")
+        assert broken["home"] is None and broken["geometry"]["grid"]
+        assert [w["code"] for w in broken["warnings"]] == ["home_file_unreadable"] and broken["warnings"][0]["message"]
+        assert home.call("check", [0.3, 2.2])["ok"]  # check／serve 不受影響
     finally:
         home.close()

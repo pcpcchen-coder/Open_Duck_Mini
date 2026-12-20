@@ -13,7 +13,8 @@ tracks_duckd.py；沒加 --tracks-via-duckd 時是 tracks.py，只在調校模�
 `homebase` 欄位，沒有 `feet`。
 
 「鴨子的家」（homebase.py，2026-12-20）：地圖內容只走 `POST /api/homebase`（body `{op: show|check|set, at: [x, y] 或 [x, y, yaw]}`）這一個端點，
-`/api/state` 只回開關（`homebase.enabled`、`fixture`），沒有地圖。之後要加保護就擋這個端點。
+`/api/state` 只回開關（`homebase.enabled`、`fixture`），沒有地圖。使用者 2026-12-20 決定不加保護（同一個 Wi-Fi 的人
+看得到格局、改得到位置）；之後若要加，擋這個端點即可。
 經 duckd 時 IMU 由 duckd 提供（`imu-status`），控制台不開 I2C（ADR-0027 §2.5）。
 
 預設**不需要 token**（使用者在家裡區網使用，2026-11-25 決定）：同一個網路裡任何人都能操作。
