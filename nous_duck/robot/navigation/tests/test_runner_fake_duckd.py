@@ -338,6 +338,8 @@ class OldDuckdRig(LegacyRig):
             rep.pop("measured", None)
             rep.pop("yaw_requested", None)
             (rep.get("heading") or {}).pop("t", None)
+            for k in ("t", "age_s"):  # #273 之前的 duckd：里程沒有讀值時間
+                (rep.get("odometry") or {}).pop(k, None)
         return rep
 
 
@@ -356,10 +358,11 @@ def test_mission_with_and_without_new_status_fields(home, rig):
     goal = home.places["hallway"]
     assert math.hypot(r.true[0] - goal.x, r.true[1] - goal.y) < 0.3
     if rig is Rig:
-        assert ("heading.t", "measured") in seen
+        assert ("heading.t", "measured", "odometry.t") in seen
     else:
-        assert seen <= {("age_s", "drive.stopped"), (None, None), ("age_s", None), (None, "drive.stopped")}
-        assert ("age_s", "drive.stopped") in seen
+        assert {(a, b) for a, b, _ in seen} <= {("age_s", "drive.stopped"), (None, None), ("age_s", None), (None, "drive.stopped")}
+        assert ("age_s", "drive.stopped", "reply") in seen  # 里程沒有讀值時間：用收到回覆的時間
+        assert all(c in (None, "reply") for _, _, c in seen)
 
 
 # ---------------------------------------------------------------- 來源仲裁（ADR-0028 §2.3，A 線 #258、#263；假 duckd 的仲裁是 J 線 #264）
@@ -713,3 +716,197 @@ def test_second_mission_after_long_idle_without_frames(home):
     res = r.runner.result
     assert res.done and res.ok, (res.reason, res.cause)
     assert r.nav.last_mission.started_t > r.clock.t - 120
+
+
+# ---------------------------------------------------------------- 鏈輪里程交叉檢查（ADR-0028 §2.8）
+
+
+class StuckRig(Rig):
+    """從 `stuck_at`（假時鐘）起，履帶卡住（mock）：假 duckd 照樣說 applied 在走、鏈輪里程卻不動；
+    「真實位置」也不再前進。`slow` 給比例：鏈輪只轉指令的這麼多（沒出力、吃力）。"""
+
+    def __init__(self, home, stuck_at=None, slow=None, **kw):
+        self.stuck_at, self.slow, self._frozen, self._d0 = stuck_at, slow, None, None
+        super().__init__(home, **kw)
+
+    def _stuck(self):
+        return self.stuck_at is not None and self.clock.t >= self.stuck_at
+
+    def _advance(self, dt):
+        if self._stuck() and self.slow is None:
+            self.clock.t += dt
+            self.fake.step(self.clock.t)
+            return
+        super()._advance(dt)
+
+    def _fake_handle(self, req):
+        rep = super()._fake_handle(req)
+        if req.get("cmd") == "drive-status" and isinstance(rep, dict) and rep.get("ok") and self._stuck():
+            od = rep.get("odometry") or {}
+            if od.get("distance_m") is not None:
+                if self._frozen is None:
+                    self._frozen, self._d0 = od["distance_m"], od["distance_m"]
+                if self.slow is None:
+                    od["distance_m"] = self._frozen
+                else:
+                    od["distance_m"] = round(self._d0 + (od["distance_m"] - self._d0) * self.slow, 4)
+        return rep
+
+
+def _fail_data(r):
+    return [e for e in r.runner.result.events if e.get("event") == "mission_failed"][-1]
+
+
+def test_tracks_stuck_mid_mission_stops_with_drive_mismatch():
+    """直線走到一半履帶卡住（鏈輪不轉、指令照送）：約 1 s 後任務失敗 blocked／drive_mismatch，車停下。
+    修之前：導航照指令一直往前推算，最後以為到了（或碰到純里程上限）。"""
+    from duck_nav.mapfile import load_map
+
+    m = load_map(FIRSTRUN_MAP)
+    start = Pose2D(0.0, 0.0, 0.0)
+    r = StuckRig(m, start=start, stuck_at=CLOCK_T0 + 1.5 + 15.0, speed=0.06, turn_rate=0.29, dr_max_distance_m=4.0)
+    r.runner.begin("line_3m", start)
+    r.run(200)
+    res = r.runner.result
+    assert res.done and not res.ok and res.reason == "blocked", (res.reason, res.cause)
+    ev = _fail_data(r)
+    # 完全卡住時 2 s 視窗的比例約 1 s 就掉到 0.6 以下，通常比「卡住 1 s」先觸發；哪個先都算
+    assert ev["data"]["cause"] == "drive_mismatch" and ev["data"]["mode"] in ("stalled", "ratio")
+    assert r.clock.t - r.stuck_at < 1.5  # 卡住後 1.5 s 內就停
+    assert r.speeds() == 0.0 or r.fake.state != "ready"
+    assert _runner_cmds(r, "drive-stop")
+
+
+def test_tracks_underpowered_stops_on_ratio():
+    """鏈輪只轉指令的一半（沒出力、吃力；mock）：不算卡住，但 2 s 視窗的比例超出 0.6～1.4，任務失敗。"""
+    from duck_nav.mapfile import load_map
+
+    m = load_map(FIRSTRUN_MAP)
+    start = Pose2D(0.0, 0.0, 0.0)
+    r = StuckRig(m, start=start, stuck_at=CLOCK_T0 + 1.5 + 15.0, slow=0.5, speed=0.06, turn_rate=0.29, dr_max_distance_m=4.0)
+    r.runner.begin("line_3m", start)
+    r.run(200)
+    res = r.runner.result
+    assert res.done and not res.ok and res.reason == "blocked", (res.reason, res.cause)
+    d = _fail_data(r)["data"]
+    assert d["cause"] == "drive_mismatch" and d["mode"] == "ratio" and 0.4 < d["ratio"] < 0.6
+    assert r.clock.t - r.stuck_at < 3.5
+
+
+@pytest.mark.parametrize("rig", [Rig, OldDuckdRig])
+def test_normal_run_does_not_trip_drive_check(rig):
+    """正常直線（有 odometry.t 的新版、沒有讀值時間的舊版 duckd）：不會誤判停車，照樣走到。"""
+    from duck_nav.mapfile import load_map
+
+    m = load_map(FIRSTRUN_MAP)
+    start = Pose2D(0.0, 0.0, 0.0)
+    r = rig(m, start=start, speed=0.06, turn_rate=0.29, dr_max_distance_m=4.0)
+    r.runner.begin("line_3m", start)
+    ratios = []
+    nav = r.nav
+    real = nav._drive_check
+
+    def spy(frame):
+        if frame.track_speed is not None and frame.applied_cmd and abs(frame.applied_cmd[0]) >= 0.05:
+            ratios.append(frame.track_speed / abs(frame.applied_cmd[0]))
+        return real(frame)
+
+    nav._drive_check = spy
+    r.run(200)
+    res = r.runner.result
+    assert res.done and res.ok, (res.reason, res.cause)
+    assert ratios and 0.8 < sorted(ratios)[len(ratios) // 2] < 1.2  # 假 duckd 上鏈輪速率 ≈ 指令
+    assert r.runner.frames.used["odom"] in (("odometry.t",) if rig is Rig else ("reply",))
+
+
+def test_odometry_lost_mid_mission_stops():
+    """任務中讀到過鏈輪里程、之後直行中讀不到（舵機讀失敗、age_s 太舊）超過 1 s：停（odometry_lost）。"""
+    from duck_nav.mapfile import load_map
+
+    class LostRig(Rig):
+        def _fake_handle(self, req):
+            rep = super()._fake_handle(req)
+            if req.get("cmd") == "drive-status" and isinstance(rep, dict) and rep.get("ok") and self.clock.t >= CLOCK_T0 + 1.5 + 15.0:
+                od = rep.get("odometry") or {}
+                od["age_s"] = 5.0
+            return rep
+
+    m = load_map(FIRSTRUN_MAP)
+    start = Pose2D(0.0, 0.0, 0.0)
+    r = LostRig(m, start=start, speed=0.06, turn_rate=0.29, dr_max_distance_m=4.0)
+    r.runner.begin("line_3m", start)
+    r.run(200)
+    res = r.runner.result
+    assert res.done and not res.ok and res.reason == "blocked"
+    assert _fail_data(r)["data"]["cause"] == "odometry_lost"
+
+
+def test_no_odometry_at_all_skips_check(home):
+    """完全沒有 odometry（雙足、很舊的 duckd）：不檢查，照原本的行為走到。"""
+
+    class NoOdomRig(Rig):
+        def _fake_handle(self, req):
+            rep = super()._fake_handle(req)
+            if req.get("cmd") == "drive-status" and isinstance(rep, dict):
+                rep.pop("odometry", None)
+            return rep
+
+    r = NoOdomRig(home)
+    r.runner.begin("hallway", START)
+    r.run(120)
+    assert r.runner.result.ok, (r.runner.result.reason, r.runner.result.cause)
+    assert r.runner.frames.used["odom"] is None
+
+
+def test_frame_builder_track_speed_sources():
+    """FrameBuilder 的鏈輪速率：odometry.t／age_s／收到回覆的時間三種讀值時間；累計值只用增量；太舊給 None；
+    off（扭力關著）不算。"""
+    def st(d, t=None, age=None, state="ready"):
+        od = {"distance_m": d}
+        if t is not None:
+            od["t"] = t
+        if age is not None:
+            od["age_s"] = age
+        return {"ok": True, "state": state, "heading": {"ok": False}, "applied": {"vx": 0.06, "yaw": 0.0}, "odometry": od}
+
+    fb = FrameBuilder()
+    assert fb.build(st(12.0, t=100.0, age=0.0), 1.0).track_speed is None  # 第一筆：還沒有差
+    assert fb.build(st(12.003, t=100.05, age=0.0), 1.05).track_speed == pytest.approx(0.06)  # 累計 12 m 不影響
+    assert fb.used["odom"] == "odometry.t"
+    assert fb.build(st(12.003, t=100.05, age=0.05), 1.10).track_speed == pytest.approx(0.06)  # 沒新讀值：沿用
+    assert fb.build(st(12.003, t=100.05, age=0.9), 1.15).track_speed is None  # 太舊
+    fb = FrameBuilder()
+    fb.build(st(5.0), 2.0)
+    assert fb.build(st(5.0045), 2.05).track_speed == pytest.approx(0.09)
+    assert fb.used["odom"] == "reply"
+    assert fb.build(st(5.0045, state="off"), 2.10).track_speed is None  # off：duckd 不讀鏈輪，不是故障
+
+
+def test_drive_check_unit_modes():
+    """`_drive_check` 直接餵 frame：settle 之前不判；卡住 1 s 判 stalled（視窗還沒滿）；轉彎、低速不比。"""
+    from duck_nav.mapfile import load_map
+    from duck_nav.types import SensorFrame
+
+    nav = stage1_navigator(load_map(FIRSTRUN_MAP))
+    nav._reset_drive_check(seen=True)
+
+    def feed(t, ts, vx=0.06, yaw=0.0):
+        nav.t = t
+        return nav._drive_check(SensorFrame(t=t, dt=0.05, applied_cmd=(vx, 0.0, yaw), track_speed=ts))
+
+    t = 0.0
+    for _ in range(9):  # 0.45 s：還在 settle
+        assert feed(t, 0.0) is None
+        t += 0.05
+    out = None
+    while out is None and t < 5:
+        out = feed(t, 0.0)
+        t += 0.05
+    assert out["mode"] == "stalled" and 1.0 <= out["stalled_s"] < 1.1 and t < 1.7
+    nav._reset_drive_check(seen=True)
+    for i in range(100):  # 原地轉、轉彎中：不比
+        assert feed(i * 0.05, 0.0, vx=0.0, yaw=0.29) is None
+        assert feed(i * 0.05, 0.0, vx=0.06, yaw=0.5) is None
+    nav._reset_drive_check(seen=True)
+    for i in range(100):  # 正常：比例 0.95～1.04（實機範圍）
+        assert feed(i * 0.05, 0.06 * (0.95 if i % 2 else 1.04)) is None

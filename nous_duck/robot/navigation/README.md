@@ -34,6 +34,7 @@ out = nav.step(frame)                    # 每個控制週期（20 ms）呼叫�
 | `fallen` | safety 判定跌倒 | duckd |
 | `lifted` | 被抱起來（對應 duck-link 的 `picked_up`）；收到就丟掉目前的定位 | duckd（足底開關＋IMU） |
 | `stepping` | 有沒有在踏步；`None` 表示不知道 | duckd（足底開關） |
+| `track_speed` | 鏈輪量到的車身中心速率（m/s）；`None` 表示沒有或太舊。只拿來和指令交叉檢查：直行中卡住或沒出力就停車（`blocked`／`drive_mismatch`，ADR-0028 §2.8） | duckd（履帶 `odometry` 增量，讀值時間 `odometry.t`） |
 | `charging`、`charging_mock` | 電氣上的充電訊號；`None` 表示沒有這個感測器 | duckd（充電板或電流感測） |
 | `head_yaw` | 頭部偏航回讀 | duckd |
 
@@ -133,7 +134,7 @@ A 線要把走路指令來源做成可換的（操作頁「按住才走」、duc
 | [`maps/synthetic_home.duckmap.json`](maps/synthetic_home.duckmap.json) | **合成的家**（fixture）。由 `maps/make_synthetic_home.py` 產生，不是任何真實住家 |
 | [`maps/firstrun_line.duckmap.json`](maps/firstrun_line.duckmap.json) | **合成的直線空地**（fixture，ADR-0028 §6 首跑量誤差用）。由 `maps/make_firstrun_line.py` 產生：起點 (0, 0) 朝 +x，`line_1m`…`line_4m`，沒有任何障礙；現場淨空由人確認 |
 | [`duck_nav/homebase.py`](duck_nav/homebase.py) | **鴨子的家**（ADR-0028 §2.7）：充電座貼牆、推起點與家附近的目的地、檢查、地圖旁的覆蓋檔 `<名稱>.home.json`；命令列 `show`／`check`／`set`／`serve`（JSON），給控制台呼叫。只用合成地圖測過 |
-| `tests/` | 171 項（其中 1 項標 `slow`） |
+| `tests/` | 179 項（其中 1 項標 `slow`） |
 
 真的家的地圖含格局資料，**不進 repo**，只存在 Nous 與鴨子本機（`CLAUDE.md` 隱私規則）。
 

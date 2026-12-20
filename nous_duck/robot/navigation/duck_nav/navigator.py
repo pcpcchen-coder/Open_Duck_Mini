@@ -96,6 +96,23 @@ class NavConfig:
     #: 失敗原因暫用既有的 `lost`，`data.cause = "imu_unavailable"`；要不要成為獨立原因要改 schema 升版，列為後續。
     gyro_stop_s: float = 0.3
     gyro_fail_s: float = 3.0
+    #: 鏈輪里程和指令速度交叉檢查（ADR-0028 §2.8）：補「履帶卡住、舵機沒出力，導航還以為照指令在走」的缺口。
+    #: 只有 frame 帶 `track_speed`（履帶 duckd 的鏈輪里程）時才會檢查。履帶設定檔由 `stage1_navigator` 打開。
+    #: 失敗原因用既有的 `blocked`，`data.cause = "drive_mismatch"`（不改 duck-link schema）。
+    drive_check: bool = False
+    #: 只在直行時比：|applied vx| ≥ 這個值、|applied yaw| ≤ `drive_check_max_yaw`，而且已經維持 `drive_check_settle_s`（避開加減速）。
+    drive_check_min_vx: float = 0.03
+    drive_check_max_yaw: float = 0.3
+    drive_check_settle_s: float = 0.5
+    #: 視窗內「鏈輪路徑 ÷ 指令路徑」超出範圍就停。2026-12-20 實機三趟（木地板、0.06 m/s、等速）是 0.95～1.04，邊界留寬。
+    drive_check_window_s: float = 2.0
+    drive_check_ratio: tuple[float, float] = (0.6, 1.4)
+    #: 卡住：鏈輪速率 < 指令的這個比例，連續這麼久就停（比視窗快）。
+    drive_stall_frac: float = 0.2
+    drive_stall_s: float = 1.0
+    #: 這個任務讀到過鏈輪里程、之後在直行中連續這麼久讀不到：停（`cause = "odometry_lost"`）。
+    #: 從來沒讀到過（舊版 duckd、雙足、模擬）不檢查。
+    drive_odom_lost_s: float = 1.0
     #: 純里程模式（ADR-0028 §2.4，家中導航第一階段，沒有標籤）：不停下來掃描找標籤；位置不確定度超過
     #: 「未定位」門檻，或這個任務累積走超過 `dr_max_distance_m`，就停車、任務失敗
     #: （reason `lost`，data.cause `dead_reckoning_limit`）。預設關（雙足與模擬行為不變）。
@@ -170,6 +187,7 @@ class Navigator:
         self._moving_since: float | None = None
         self._gyro_missing_since: float | None = None
         self._dr_distance = 0.0
+        self._reset_drive_check(seen=False)
         self._start_pose: Pose2D | None = None
         self._stopzone_since: float | None = None
         self._phase_t0 = 0.0
@@ -282,6 +300,7 @@ class Navigator:
         self._moving_since = None
         self._stopzone_since = None
         self._dr_distance = 0.0
+        self._reset_drive_check(seen=False)
         self._start_pose = self.loc.pose  # 任務開始時的估計姿態：完成時回報「相對起點」的位移（不給地圖座標）
         self._set_phase("undocking" if self.on_dock else "planning")
         # self.t 不一定是「現在」：還沒收到過 frame 時是初值 0（2026-12-20 Pi 首跑：runner 在第一拍之前 go_to，
@@ -330,6 +349,61 @@ class Navigator:
         self._emit("mission_failed", reason, {"kind": m.kind, "place": m.place, "phase": m.phase, "near": w["place"], **(detail or {})})
         self.last_mission, self.mission = m, None
         self._scan = None
+
+    def _reset_drive_check(self, seen: bool | None = None) -> None:
+        self._dc_since: float | None = None  # 直行條件從何時開始成立
+        self._dc_win: list[tuple[float, float, float]] = []  # (t, 鏈輪路徑, 指令路徑)
+        self._dc_stall_since: float | None = None
+        self._dc_lost_since: float | None = None
+        if seen is not None:
+            self._dc_seen = seen  # 這個任務讀到過鏈輪里程
+
+    def _drive_check(self, frame: SensorFrame) -> dict | None:
+        """鏈輪里程 vs 指令速度（ADR-0028 §2.8）。有問題回失敗的 data，否則 None。"""
+        cfg = self.cfg
+        ts = frame.track_speed
+        if ts is not None:
+            self._dc_seen = True
+        cmd = frame.applied_cmd
+        straight = (cmd is not None and abs(cmd[0]) >= cfg.drive_check_min_vx and abs(cmd[2]) <= cfg.drive_check_max_yaw
+                    and frame.stepping is not False)
+        if not straight or not self._dc_seen:
+            self._reset_drive_check()
+            return None
+        if self._dc_since is None:
+            self._dc_since = self.t
+        if self.t - self._dc_since < cfg.drive_check_settle_s:
+            return None
+        vx = abs(cmd[0])
+        if ts is None:
+            self._dc_win.clear()
+            self._dc_stall_since = None
+            if self._dc_lost_since is None:
+                self._dc_lost_since = self.t
+            if self.t - self._dc_lost_since >= cfg.drive_odom_lost_s:
+                return {"cause": "odometry_lost", "odometry_missing_s": round(self.t - self._dc_lost_since, 2)}
+            return None
+        self._dc_lost_since = None
+        if ts < cfg.drive_stall_frac * vx:
+            if self._dc_stall_since is None:
+                self._dc_stall_since = self.t
+            if self.t - self._dc_stall_since >= cfg.drive_stall_s:
+                return {"cause": "drive_mismatch", "mode": "stalled", "track_mps": round(ts, 3), "cmd_vx": round(vx, 3),
+                        "stalled_s": round(self.t - self._dc_stall_since, 2)}
+        else:
+            self._dc_stall_since = None
+        dt = max(frame.dt, 0.0)
+        self._dc_win.append((self.t, ts * dt, vx * dt))
+        while self._dc_win and self.t - self._dc_win[0][0] > cfg.drive_check_window_s:
+            self._dc_win.pop(0)
+        span = self._dc_win[-1][0] - self._dc_win[0][0]
+        if span >= cfg.drive_check_window_s - 0.1:
+            want = sum(w[2] for w in self._dc_win)
+            ratio = sum(w[1] for w in self._dc_win) / want if want > 0 else 1.0
+            lo, hi = cfg.drive_check_ratio
+            if not lo <= ratio <= hi:
+                return {"cause": "drive_mismatch", "mode": "ratio", "ratio": round(ratio, 3), "window_s": round(span, 2)}
+        return None
 
     def _travel(self) -> dict:
         """這趟的估計位移，以任務開始時的姿態為原點（前方 +x、左方 +y）：給實機量誤差用（實測停點直接和它比）。
@@ -405,6 +479,11 @@ class Navigator:
         if self.t - m.started_t > cfg.mission_timeout_s:
             self._fail("timeout")
             return self._finish(out)
+        if cfg.drive_check:
+            bad = self._drive_check(frame)
+            if bad is not None:
+                self._fail("blocked", bad)
+                return self._finish(out)
         if cfg.require_gyro and self._gyro_missing_since is not None:
             missing = self.t - self._gyro_missing_since
             if missing >= cfg.gyro_fail_s:

@@ -121,15 +121,21 @@ class RunResult:
 class FrameBuilder:
     """`drive-status` 回覆 → `SensorFrame`。"""
 
-    def __init__(self, max_age_s: float = 0.3):
+    def __init__(self, max_age_s: float = 0.3, odom_max_age_s: float = 0.5):
         self.max_age_s = max_age_s
+        self.odom_max_age_s = odom_max_age_s
+        #: 鏈輪里程（累計值，`drive-start` 不歸零：只用增量）
+        self._od_d: float | None = None
+        self._od_t: float | None = None
+        self._od_src: str | None = None
+        self._od_speed: float | None = None
         self._t: float | None = None
         self._yaw: float | None = None  # rad，累積
         self._read_t: float | None = None
         self._rate: float | None = None
         self._t_src: str | None = None  # "heading.t"／"age_s"：兩種時間不同時鐘，換來源就重新起算
         #: 最近一拍用了哪些欄位（測試與記錄用）
-        self.used: dict[str, str | None] = {"time": None, "moving": None}
+        self.used: dict[str, str | None] = {"time": None, "moving": None, "odom": None}
 
     def build(self, st: dict | None, now: float) -> SensorFrame:
         dt = 0.0 if self._t is None else max(0.0, now - self._t)
@@ -167,13 +173,45 @@ class FrameBuilder:
                 else:
                     stepping = None if "stopped" not in drv else not drv["stopped"]
                     self.used["moving"] = "drive.stopped"
+                track = self._track_speed(st.get("odometry"), now)
             else:  # 扭力關著（還沒 start、閒置關掉、急停後）：車不會動，不要讓導航以為照自己的指令在走
                 applied, stepping = (0.0, 0.0, 0.0), False
+                track = self._track_speed(None, now)  # off 時 duckd 不讀鏈輪：t 是 null 或舊值，不算故障
         else:
             self._read_t = self._yaw = self._rate = None
             applied, stepping = None, None
-            self.used = {"time": None, "moving": None}
-        return SensorFrame(t=now, dt=dt, gyro_z=gyro, applied_cmd=applied, stepping=stepping)
+            track = self._track_speed(None, now)
+            self.used = {"time": None, "moving": None, "odom": None}
+        return SensorFrame(t=now, dt=dt, gyro_z=gyro, applied_cmd=applied, stepping=stepping, track_speed=track)
+
+    def _track_speed(self, od: dict | None, now: float) -> float | None:
+        """鏈輪里程增量 ÷ 讀值時間差。讀值時間：有 `odometry.t`（duckd 的單調時鐘，#273）就用；
+        沒有但有 `age_s` 就用「收到回覆的時間 − age_s」；兩個都沒有（舊版 duckd）就用收到回覆的時間。
+        沒有 `distance_m`、或 `age_s` 超過 `odom_max_age_s`：給 None 並重新起算。"""
+        d = None if not od else od.get("distance_m")
+        age = None if not od else od.get("age_s")
+        if d is None or (age is not None and age > self.odom_max_age_s):
+            self._od_d = self._od_t = self._od_speed = None
+            self.used["odom"] = None
+            return None
+        if od.get("t") is not None:
+            src, read_t = "odometry.t", float(od["t"])
+        elif age is not None:
+            src, read_t = "age_s", now - float(age)
+        else:
+            src, read_t = "reply", now
+        if src != self._od_src:  # 不能跨時鐘相減
+            self._od_d = self._od_t = self._od_speed = None
+            self._od_src = src
+        self.used["odom"] = src
+        d = float(d)
+        if self._od_t is None:
+            self._od_d, self._od_t = d, read_t
+        elif read_t - self._od_t > 1e-4:
+            self._od_speed = abs(d - self._od_d) / (read_t - self._od_t)
+            self._od_d, self._od_t = d, read_t
+        # 讀值時間沒變（duckd 這一圈沒讀到新的鏈輪位置）：沿用上一個速率；太舊由 age_s 擋
+        return self._od_speed
 
 
 class NavRunner:
@@ -356,7 +394,7 @@ def stage1_navigator(duck_map: DuckMap, chassis: str = "tracks_legless", speed: 
         gait.TURN_CMD = float(turn_rate)
         gait.TURN_CMD_FINE = float(turn_rate) / 2
         nav_overrides.setdefault("steer_yaw_max", float(turn_rate))
-    cfg = prof.nav_config(dead_reckoning=True, require_gyro=True, **nav_overrides)
+    cfg = prof.nav_config(dead_reckoning=True, require_gyro=True, **{"drive_check": True, **nav_overrides})
     cfg = replace(cfg, localizer=replace(cfg.localizer, vel_frac=0.05))
     return Navigator(duck_map, config=cfg, gait=gait, mock=False)
 
