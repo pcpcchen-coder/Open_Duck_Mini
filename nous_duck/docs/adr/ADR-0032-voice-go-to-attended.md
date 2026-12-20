@@ -149,6 +149,7 @@
 3. **Nous 聽錯地點**：現在只剩複誦這一道。使用者要在複誦時聽出地點不對並叫停（§3.3 的空檔）。Nous 把「回房間」理解成另一個房間、把別人的話當成指令，都只能靠這一句複誦。
 4. **路上淨空與門**：鴨子不問。第一階段（沒有鏡頭）的導航看不到障礙與門板。路上有東西、門關著，要靠人叫停或其他停止管道。
 5. **複誦那幾秒，鴨子聽不清楚人說話**（D 線 2026-12-21 評估，§4.1.1）。第 3 點說「只剩複誦這一道」，但複誦正在播的時候，停止句最可能漏聽。所以使用者實際上要等複誦說完才能可靠地叫停。這也是第 8 題（固定空檔）和第 11 題的由來。
+   - 注意：複誦期間 duck-voice 回的是 `listening: true`＋`degraded: "self_playback"`（§4.1.2）。`listening: true` 只代表偵測在跑，**不代表那幾秒聽得清楚**，不能讀成保證。
 
 **Nous 那邊也擋**（建議性，不算安全措施）：只在鴨子終端的對話裡提供 `go_to`、`return_home` 工具。Nous 擋漏了，鴨子本機還會擋。
 
@@ -233,6 +234,7 @@
 | c | 規則上接受複誦那幾秒聽不清楚：門檻只量「複誦說完到抵達」，請使用者等複誦說完再叫停 | 不用新做東西；代價是複誦那幾秒喊停可能沒效，要靠第 8 題的固定空檔補 |
 
 - 不管選哪個，複誦期間的漏聽率都要量並照實記下（實機步驟 2），不拿來混進門檻。
+- **`listening: true` 不等於聽得清楚**：§4.1.2 的格式裡，複誦期間 duck-voice 仍回 `listening: true`，另帶 `degraded: "self_playback"`，只記錄、不停車。這是為了不讓 Nous 一說話就停車，不是說這幾秒聽得到；這幾秒的漏聽照本節處理（殘餘風險第 5 點）。
 - 整合線建議使用者先用 **c**，加上複誦後的固定空檔（第 8 題）；a 等使用者在場時另外約時間實測。D 線不宣稱解決這個卡點。
 - C 線同意：第一版用 **c**，同時第 8 題加固定空檔；a 量過可行再換。理由：c 不用新做東西，而且叫停窗口清楚（說完後那幾秒），使用者容易記；a 要改音訊路徑，沒實測前不能當前提。
 
@@ -251,6 +253,9 @@ D 線提出三個缺口（經整合線轉給 A、C 線）。A 線提了合併格
    - 結束送 `{"cmd":"mission","id":"…","release":true}`。
    - `phase` 的值由 C 線定，duckd 只轉送、不解讀：`announcing`、`departing`、`turning`、`moving`、`stopped_obstacle`、`replanning`、`arriving`、`undocking`、`docking`（同 §4.3，之後增減照 §4.3）。
    - **C 線的調整**：語音任務的 `announcing` 那段，`tapgo run` 還沒開（duckd 等複誦播完才開），導航送不了。所以語音任務由 **duckd 自己**從 ack `accepted` 開始送心跳（第 2 段），`tapgo run` 開起來後再由導航送 `mission` 補上 `phase`；兩者用同一個 `id`（duckd 給的 `mission_id`，用 `tapgo run --mission-id` 傳進去）。控制台任務只有導航送。
+   - **duckd 自己送的那段要有結束條件**（A 線 2026-12-21；數值暫定）：duckd 開 `tapgo run` 後 5 s 內沒收到同 `id` 的 `mission`，就結束：送 `active:false`，事件原因 `mission_not_started`。Nous 取消、使用者說停止句、對話結束（§3.2 的定義）也都結束。A 線原本提議從複誦播完起算；C 線改成從開 `tapgo run` 起算，因為第 8 題的空檔（暫定 3 s）加上 `tapgo run` 啟動（估 1～3 s）可能超過 5 s。
+   - **交接**（A 線）：導航送來的 `mission` 和 duckd 自己送的那筆 `id` 一樣就接續，`phase` 改用導航給的；`id` 不一樣時，舊的那筆先送 `active:false` 再開新的。duckd 同一時間只有一筆任務心跳。
+   - **交接後的歸屬**（A 線）：由導航送的 `mission` 維持 ttl，duckd 只轉送、不再自己續；導航斷掉超過 1 s 就照 ttl 過期（語音任務接著觸發 `voice_not_listening` 的停車：duck-voice 收不到心跳就不回 ack）。
 2. **duckd → duck-voice**（UDP `127.0.0.1:8794`，和 presence 同一個 socket）：
    - `{"v":1,"kind":"mission","id":"…","active":true,"origin":"voice"|"console","ttl_s":1.0}`，每 0.5 s 一次；結束送 `active:false`，duck-voice 超過 ttl 沒收到也當結束。
    - 這就是 D 線的 `stop_listen`，取代 C 線上一版寫的 `kind: "stop_listen"`。
