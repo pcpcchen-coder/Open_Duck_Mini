@@ -31,6 +31,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import queue
 import subprocess
@@ -260,6 +261,46 @@ class NavGo:
         self.log("warning", f"點地圖出發：沒有出發（{why}）")
 
     def _mission(self, m: dict) -> None:
+        """任務執行緒。外面一層兜底：任何沒預料到的例外都停車、結束子行程、把任務標成結束，不會卡在「進行中」。"""
+        try:
+            self._mission_steps(m)
+        except Exception as exc:  # noqa: BLE001 — 兜底，原因照實寫進任務狀態與紀錄
+            self._crash(m, exc)
+
+    def _crash(self, m: dict, exc: Exception) -> None:
+        """控制台內部錯誤：子行程已開 → 先用操作者身分送 drive-stop，再照停止的順序結束子行程。
+        紀錄只寫例外的類別名（訊息可能帶座標）。"""
+        name = type(exc).__name__
+        with self._lock:
+            proc = self._proc
+        if proc is None:
+            note = "還沒開車"
+        else:
+            note = "已送停止"
+            try:
+                if self.tracks is not None:
+                    self.tracks.stop_mission()
+            except Exception as exc2:  # noqa: BLE001 — 停不了也要照實寫、照樣結束子行程
+                note = f"停車指令沒送到（{type(exc2).__name__}）"
+            try:
+                self._end_proc(proc)
+            except Exception:  # noqa: BLE001
+                note += "；結束導航程式時也出錯"
+            try:
+                proc.stdout.close()  # 沒有人再讀了
+            except (OSError, ValueError, AttributeError):
+                pass
+        why = f"控制台內部錯誤（{name}）；{note}"
+        with self._lock:
+            if self._proc is proc:
+                self._proc = None
+            if proc is not None and m.get("exit_code") is None:
+                m["exit_code"] = proc.poll()
+            m.update(stage="done", error=why)
+        self.log("error", f"點地圖出發：{why}")
+        logging.error("點地圖出發：任務執行緒出錯（%s）", name)
+
+    def _mission_steps(self, m: dict) -> None:
         stop: threading.Event = m["_stop"]
         t = self.tracks
         try:

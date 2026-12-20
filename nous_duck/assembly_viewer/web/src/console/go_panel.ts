@@ -73,6 +73,7 @@ export class GoPanel {
   private enabled = false;
   private active = false;
   private serverRunning = false;
+  private serverPhase: string | null = null;
   private tool: "dest" | "pose" = "dest";
   private pose: GoPose | null = null;
   private poseErr: string | null = null;
@@ -177,6 +178,7 @@ export class GoPanel {
     this.enabled = !!g?.enabled;
     const was = this.serverRunning;
     this.serverRunning = !!g?.running;
+    this.serverPhase = g?.phase ?? null;
     if (this.active && this.serverRunning !== was) void this.poll(); // 開始或結束：馬上問一次
     this.renderAll();
   }
@@ -191,12 +193,12 @@ export class GoPanel {
     }
     if (!on) {
       window.clearTimeout(this.pollTimer);
-      document.body.classList.remove("go-running");
     }
   }
 
   running(): boolean {
-    return !!this.status?.running || this.serverRunning;
+    // 分頁沒開時不輪詢，status 可能是舊的：只看 /api/state 的開關
+    return this.active ? !!this.status?.running || this.serverRunning : this.serverRunning;
   }
 
   legend(): string {
@@ -507,9 +509,18 @@ export class GoPanel {
     const m = this.status?.mission ?? null;
     const run = this.running();
     this.runBox.hidden = !run;
-    document.body.classList.toggle("go-running", run && this.active); // 底部留白，固定的停止列不蓋住內容
+    document.body.classList.toggle("go-running", run); // 底部留白，固定的停止列不蓋住內容
     this.stopBtn.disabled = this.stopping;
     this.stopBtn.textContent = this.stopping ? "停止中…" : "停止";
+    if (run && !this.active) {
+      // 在別的分頁：停止列照樣在（拆腿版每個分頁都看得到），細節不輪詢，只用 /api/state 的階段
+      const ph = this.serverPhase;
+      this.runText.textContent = `點地圖出發任務進行中${ph ? `：${PHASE_ZH[ph] ?? STAGE_ZH[ph]?.split("：")[0] ?? ph}` : ""}`;
+      this.runDetail.textContent = "已走多遠、位置誤差在「家」分頁的「點地圖出發」看";
+      this.runNotes.replaceChildren();
+      this.doneBox.replaceChildren();
+      return;
+    }
     this.doneBox.replaceChildren();
     if (run) {
       if (!m) {

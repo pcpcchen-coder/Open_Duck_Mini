@@ -176,7 +176,7 @@ export class HomePanel {
     this.bindCanvas();
     this.savedNote.hidden = true;
     this.homeOnly.push(intro, yawRow, actions, this.result, saveRow, this.saveWhy, this.savedNote);
-    if (this.go) this.body.append(this.go.runBox);
+    if (this.go) document.body.append(this.go.runBox); // 停止列放在分頁外：任務進行中拆腿版每個分頁都看得到
     const mapBar = el("div", "row-actions home-mapbar");
     mapBar.append(this.expandBtn);
     this.body.append(this.modeRow, this.notes, intro, mapBar, this.canvas, this.legend, yawRow, actions, this.result, saveRow, this.saveWhy, this.savedNote);

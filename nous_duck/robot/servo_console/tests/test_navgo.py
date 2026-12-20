@@ -270,6 +270,7 @@ REAL_TAPGO = REAL_NAV / "duck_nav" / "tapgo.py"
 
 @pytest.mark.skipif(not REAL_TAPGO.exists(), reason="repo 的 navigation 還沒有 duck_nav/tapgo.py")
 def test_real_tapgo_with_synthetic_map(tmp_path):
+    pytest.importorskip("numpy")  # duck_nav 要 numpy；CI 的控制台工作沒裝，和 test_homebase 一樣略過（本機與導航的 CI 會跑）
     d = tempfile.mkdtemp(prefix="dk")  # unix socket 路徑不能太長
     fake = FakeDuckd()
     fake.serve_unix(Path(d) / "duckd.sock")
@@ -309,6 +310,7 @@ def test_real_tapgo_with_synthetic_map(tmp_path):
 def test_real_tapgo_run_end_to_end(joints_file, config_file, tmp_path):  # noqa: F811
     """控制台的 start（抬頭、電壓檢查、續約）→ 真的 tapgo run → 假 duckd（mock，有迴圈與 unix socket）開到合成地圖上的點；
     再跑一趟中途按停止。路徑、里程都是假 duckd 模擬的，不代表實機。"""
+    pytest.importorskip("numpy")
     from servo_console.handoff import duckd_request  # noqa: PLC0415
 
     d = tempfile.mkdtemp(prefix="dk")
@@ -355,3 +357,48 @@ def test_real_tapgo_run_end_to_end(joints_file, config_file, tmp_path):  # noqa:
         home.close()
         fake.close()
         shutil.rmtree(d, ignore_errors=True)
+
+
+# ------------------------------------------------------------ 任務執行緒的兜底（整合線 #292 審查）
+def test_crash_before_departure_ends_mission(rig, monkeypatch):
+    """出發前（抬頭）丟出沒預料到的例外：任務標成結束、寫原因，之後還能再出發、改位置。"""
+    ng(rig, "pose_home")
+    real = rig.t.rise
+    monkeypatch.setattr(rig.t, "rise", lambda hold_s: (_ for _ in ()).throw(ValueError("壞掉的回覆")))
+    ng(rig, "start", at=[1.0, 1.0], confirm=OK)
+    m = wait_done(rig)
+    assert m["error"] == "控制台內部錯誤（ValueError）；還沒開車" and m["accepted"] is None
+    assert rig.app.navgo._proc is None and not rig.app.navgo.running()
+    assert any(e["level"] == "error" and "ValueError" in e["message"] for e in rig.app.state()["events"])
+    monkeypatch.setattr(rig.t, "rise", real)
+    assert ng(rig, "pose_home")["written"]  # 不再被「任務進行中」擋
+    ng(rig, "start", at=[1.0, 1.0], confirm=OK)
+    assert wait_done(rig)["result"]["ok"]
+
+
+def test_crash_while_reading_stops_and_ends_child(rig, monkeypatch):
+    """讀導航程式輸出時丟例外：先送操作者的 drive-stop、結束子行程、任務標成結束，之後還能再出發。"""
+    import servo_console.navgo as navgo_mod  # noqa: PLC0415
+
+    ng(rig, "pose_home")
+    ng(rig, "start", at=[99.0, 1.0], confirm=OK)  # 假 tapgo：一直跑到 stdin 關掉
+    end = time.monotonic() + 5
+    while rig.app.navgo.status()["mission"]["progress"] is None and time.monotonic() < end:
+        time.sleep(0.02)
+    proc = rig.app.navgo._proc
+    assert proc is not None and proc.poll() is None
+    n = len(rig.sent)
+    real = navgo_mod._json_obj
+
+    def broken(raw):
+        raise RuntimeError("讀取壞掉")
+
+    monkeypatch.setattr(navgo_mod, "_json_obj", broken)
+    m = wait_done(rig)
+    assert m["error"] == "控制台內部錯誤（RuntimeError）；已送停止"
+    stops = [r for r in rig.sent[n:] if r["cmd"] == "drive-stop"]
+    assert stops and stops[0]["source"] == "operator"
+    assert proc.poll() is not None and rig.app.navgo._proc is None
+    monkeypatch.setattr(navgo_mod, "_json_obj", real)
+    ng(rig, "start", at=[1.0, 1.0], confirm=OK)
+    assert wait_done(rig)["result"]["ok"]
