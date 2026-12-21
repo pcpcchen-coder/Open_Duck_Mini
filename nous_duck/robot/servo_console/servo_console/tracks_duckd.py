@@ -496,6 +496,8 @@ class DuckdTrackDrive:
             head = st.get("head") if isinstance(st.get("head"), dict) else None
             snap["head"] = head
             snap["presence"] = (st.get("state") or {}).get("presence")
+            # 醒著時段（A 線 #301，ADR-0031）；舊版 duckd 沒有這個欄位 → None，頁面照實說
+            snap["awake"] = st.get("awake") if isinstance(st.get("awake"), dict) else None
             eyes = st.get("eyes") if isinstance(st.get("eyes"), dict) else None
             snap["eyes"] = None if eyes is None else {k: eyes.get(k) for k in ("expression", "expression_source", "expression_until_s", "panel", "fps_actual")}
             snap["expressions"] = [e for e in self._expr or [] if e.get("nous_allowed")]

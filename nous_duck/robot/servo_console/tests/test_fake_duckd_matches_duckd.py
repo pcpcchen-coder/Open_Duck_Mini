@@ -347,3 +347,16 @@ def test_head_look_fields_match_real_duckd():
     assert real_view["owner"] == fake_view["owner"] == "nav_look"
     assert set(real_view["look"]) == set(fake_view["look"])
     assert set(real_last) == set(fake_last) and real_last["why"] == fake_last["why"] == "release"
+
+
+def test_awake_fields_match_real_duckd():
+    """假 duckd 的 status `awake`（A 線 #301，ADR-0031）欄位和真的 duckd 的 awake_view 一樣。"""
+    pytest.importorskip("jsonschema")  # 真的 duckd 的 protocol 要用；CI 的控制台工作沒裝就略過
+    h = _duckd_harness()
+    real = h.core.awake_view(h.t)
+    fake = FakeDuckd(clock=Clock()).handle({"cmd": "status"})["awake"]
+    assert set(real) <= set(fake) and set(fake) - set(real) == {"mock"}
+    assert set(real["glance"]) == set(fake["glance"]) and set(real["glance"]["now_deg"]) == set(fake["glance"]["now_deg"])
+    assert set(real["dock_all_day"]) == set(fake["dock_all_day"])
+    assert real["docked_charging"] is None and fake["docked_charging"] is None
+    assert real["window"] == fake["window"] == ["06:00", "23:00"]

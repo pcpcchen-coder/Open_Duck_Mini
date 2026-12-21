@@ -30,6 +30,11 @@ A 線提案第 1、8 節）回覆，讓頁面不用真的鴨子就能開發與�
   等抬好才回（最多 12 s）；回覆 `{ok, reached, reason, rising, already, hold_until_s, goal_deg, actual_deg, filtered_v,
   filtered_v_age_s, throttled}`。再送一次＝續約（`renewed`）；別人在控制頭回 `superseded`；對話中回 `conversation`；
   「對話時讓頭出力」關著回 `auto_engage_off`。**假 duckd 預設這個開關是開的**（真的 duckd 預設關），`fake-head` 可以改。
+- 醒著時段（A 線 #301，ADR-0031；mock）：status 有 `awake {enabled, period, reason, clock_synced, window, idle_pose, glance,
+  docked_charging, dock_all_day}`。醒著、閒置（presence idle）、頭出力而且沒有停留時，頭走到對話姿勢並東張西望
+  （**簡化**：每 30 s 換一個固定的方向，真的 duckd 是 20～40 s 隨機、平滑）。`docked_charging` 和真的 duckd 一樣是 null（沒有充電量測）。
+  `fake-awake {present, enabled, period: awake|rest, reason: schedule|clock_unsynced}` 改；`present: false` 拿掉這個欄位，
+  模擬 #301 之前的 duckd。**時段不看時鐘**，預設「醒著」。
 - 看路請求 `head-look {source: "mission", ttl_s ≤ 1, release, rise}`（A 線 #295；ADR-0029 §2.1）：請求有效時頭低到看路姿勢
   （head_pitch −38°，**角度照 duckd 預設，mock**），`rise` 回 `superseded`（`owner: "nav_look"`），status `head.owner` 是
   `nav_look`、`head.look` 有 `requested／active／blocked／at_pose／last`。請求結束（`release` 或過期）就抬回對話姿勢並停 60 s；
@@ -74,8 +79,13 @@ RISE_MIN_DEG = 3.0
 RISE_EXTRA_S = 2.0
 RISE_HOLD_MAX_S = 60.0
 RISE_WAIT_S = 12.0
+#: 醒著時段（duckd/awake.py，A 線 #301）：預設時段、東張西望的幅度（duckd 預設值，mock）與假 duckd 的固定方向序列
+AWAKE_WINDOW = ["06:00", "23:00"]
+GLANCE_PITCH_MAX_DEG, GLANCE_YAW_MAX_DEG = 5.0, 10.0
+GLANCE_EVERY_S = 30.0
+GLANCE_SEQ_DEG = ((0.0, 0.0), (3.0, -8.0), (-2.0, 6.0), (4.0, 9.0), (-4.0, -5.0))  # (head_pitch, head_yaw) 偏移
 #: 看路請求（duckd/core.py，A 線 #295）：姿勢、請求有效秒數上限、到位容差。角度是 duckd 預設（mock）
-NAV_LOOK_POSE_DEG = {"neck_pitch": 0.0, "head_pitch": -38.0}
+NAV_LOOK_POSE_DEG = {"neck_pitch": 0.0, "head_pitch": -38.0, "head_yaw": 0.0, "head_roll": 0.0}  # duckd 的 nav_look_pose 四軸都有
 NAV_LOOK_TTL_MAX_S = 1.0
 NAV_LOOK_TOL_DEG = 5.0
 CONVERSATION_STATES = frozenset({"conversation", "listening", "thinking", "speaking"})
@@ -89,7 +99,7 @@ LOOP_S = 0.05
 ALL_CMDS = frozenset({"status", "engage", "release", "rest", "estop", "clear-estop", "lend_bus", "reclaim_bus",
                       "drive-start", "drive-cmd", "drive-stop", "drive-status", "drive-turn", "imu-status",
                       "look", "express", "expressions", "rise", "fake-presence", "fake-imu", "fake-mission",
-                      "fake-power", "fake-head", "head-look"})
+                      "fake-power", "fake-head", "head-look", "fake-awake"})
 #: A2a 之前的 duckd（#241 合併後、A2a 部署到 Pi 之前的版本）有的指令
 PRE_A2_CMDS = frozenset({"status", "engage", "release", "rest", "estop", "clear-estop", "lend_bus", "reclaim_bus",
                          "drive-start", "drive-cmd", "drive-stop", "drive-status", "look", "express"})
@@ -199,6 +209,8 @@ class FakeDuckd:
         self.rise_last: dict | None = None
         self.head_auto_engage = True  # mock：真的 duckd 預設關（設定頁「對話時讓頭出力」）；fake-head 改
         self.rise_stuck = False  # fake-head：抬不到（mock）
+        # 醒著時段（mock，fake-awake 改）：present=False 模擬沒有 awake 欄位的舊版 duckd
+        self.awake = {"present": True, "enabled": True, "period": "awake", "reason": "schedule", "clock_synced": True}
         self._nav_look: dict | None = None  # 看路請求：{until, since, source}（A 線 #295）
         self._nav_pose_held = False  # 頭往看路姿勢走過了（結束時才抬回對話姿勢）
         self.nav_look_last: dict | None = None
@@ -295,6 +307,52 @@ class FakeDuckd:
                 self._end_rise(now, False)
         if self.hold_until is not None and now >= self.hold_until:
             self.hold_until = self.hold_kind = None
+        if (self._awake_idle() and self.engaged and not self.parked and not self.estop_reason and not self.bus_lent
+                and self.hold_until is None and self._rise is None and not self._nav_requested(now)):
+            p, y = self._glance(now)  # 醒著閒置：對話姿勢＋東張西望（ADR-0031）
+            self.head_goal.update(neck_pitch=TALK_POSE_DEG["neck_pitch"], head_pitch=TALK_POSE_DEG["head_pitch"] + p, head_yaw=y)
+
+    def _awake_idle(self) -> bool:
+        a = self.awake
+        return ("fake-awake" in self.cmds and a["present"] and a["enabled"] and a["period"] == "awake"
+                and self.presence == "idle")
+
+    @staticmethod
+    def _glance(now: float) -> tuple[float, float]:
+        return GLANCE_SEQ_DEG[int(now // GLANCE_EVERY_S) % len(GLANCE_SEQ_DEG)]
+
+    def _awake_view(self, now: float) -> dict | None:
+        a = self.awake
+        if not a["present"]:
+            return None
+        idle = self._awake_idle()
+        p, y = self._glance(now) if idle else (0.0, 0.0)
+        return {"enabled": a["enabled"], "period": a["period"], "reason": a["reason"], "clock_synced": a["clock_synced"],
+                "window": list(AWAKE_WINDOW), "idle_pose": "talk" if idle else "level",
+                "glance": {"yaw_max_deg": GLANCE_YAW_MAX_DEG, "pitch_max_deg": GLANCE_PITCH_MAX_DEG,
+                           "now_deg": {"head_pitch": p, "head_yaw": y}},
+                "docked_charging": None,  # 和真的 duckd 一樣：沒有充電量測
+                "dock_all_day": {"wants": False, "veto": None, "engaged_s": None, "break_remaining_s": None, "last_rest": None},
+                "mock": True}
+
+    def _c_fake_awake(self, req, now):
+        """mock：醒著時段的狀態（不看時鐘）。"""
+        a = self.awake
+        for k in ("present", "enabled", "clock_synced"):
+            if k in req:
+                a[k] = bool(req[k])
+        if "period" in req:
+            if req["period"] not in ("awake", "rest"):
+                return {"ok": False, "reason": "invalid", "error": "period 要是 awake／rest"}
+            a["period"] = req["period"]
+        if "reason" in req:
+            if req["reason"] not in ("schedule", "clock_unsynced"):
+                return {"ok": False, "reason": "invalid", "error": "reason 要是 schedule／clock_unsynced"}
+            a["reason"] = req["reason"]
+            a["clock_synced"] = req["reason"] != "clock_unsynced"
+            if not a["clock_synced"]:
+                a["period"] = "rest"  # 和 duckd 一樣：不知道幾點就當成休息
+        return {"ok": True, "mock": True, "awake": self._awake_view(now)}
 
     # ------------------------------------------------------------ 看路請求（A 線 #295 的規則，簡化；mock）
     def _nav_requested(self, now: float) -> bool:
@@ -586,6 +644,7 @@ class FakeDuckd:
             } if "look" in self.cmds and "drive-turn" in self.cmds else None,
             "rise_last": self.rise_last,
             "battery_alert": {"filtered_v": self.pack_v, "reading_age_s": 0.4, "mock": True},
+            **({"awake": self._awake_view(now)} if self.awake["present"] and "fake-awake" in self.cmds else {}),
             "eyes": {"panel": "mock", "expression": self.expression,
                      **({"expression_source": self.expr_source,
                          "expression_until_s": None if self.expr_until is None else round(max(0.0, self.expr_until - now), 2)}
