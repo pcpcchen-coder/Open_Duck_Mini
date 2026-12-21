@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from servo_console.controller import CommandError  # noqa: E402
 from servo_console.fake_duckd import FakeDuckd  # noqa: E402
 from servo_console.homebase import OFF, SYNTHETIC_MAP, Homebase, HomebaseError  # noqa: E402
-from servo_console.navgo import NavGo, power_check, rise_text  # noqa: E402
+from servo_console.navgo import NavGo, power_check, rise_text, veto_text  # noqa: E402
 from servo_console.server import ConsoleApp  # noqa: E402
 from servo_console.system import Sensors, SoundPlayer  # noqa: E402
 from test_controller import config_file, joints_file  # noqa: E402,F401
@@ -234,14 +234,105 @@ def test_renew_superseded_keeps_mission(rig):
     while not rig.app.navgo.status()["mission"]["head_note"] and time.monotonic() < end:
         time.sleep(0.02)
     m = rig.app.navgo.status()["mission"]
-    assert m["head_note"].startswith("頭已由你接手") and m["stage"] == "running"
+    assert m["head_note"].startswith("頭正由操控頁的頭頸控制") and m["stage"] == "running" and not m["head_look"]
     ng(rig, "stop")
     wait_done(rig)
+
+
+# ------------------------------------------------------------ 頭：行進中低頭看路、到了抬頭（A 線 #295；使用者 2026-12-21）
+def wait_for(cond, timeout=5.0):
+    end = time.monotonic() + timeout
+    while not cond():
+        assert time.monotonic() < end, "等不到"
+        time.sleep(0.02)
+
+
+def look(rig, **kw):
+    """模擬導航程式送看路請求（C 線之後的 runner；這裡由測試代送）。"""
+    return rig.fake.handle({"cmd": "head-look", "source": "mission", **kw})
+
+
+def start_running(rig, at=(99.0, 1.0)):
+    ng(rig, "pose_home")
+    ng(rig, "start", at=list(at), confirm=OK)
+    wait_for(lambda: rig.app.navgo.status()["mission"]["stage"] == "running")
+
+
+def test_nav_look_takes_head_and_renew_stops_quietly(rig):
+    """導航在看路：續約拿到 superseded（owner nav_look）就停，不顯示「頭被接手」；控制台自己不送看路請求。"""
+    start_running(rig)
+    assert look(rig)["ok"]
+    rig.run(0.3)
+    wait_for(lambda: rig.app.navgo.status()["mission"]["head_look"])
+    m = rig.app.navgo.status()["mission"]
+    assert m["head_note"] is None and m["stage"] == "running"
+    n = sum(1 for r in rig.sent if r["cmd"] == "rise")
+    for _ in range(10):  # 之後不再續約
+        look(rig)
+        time.sleep(0.03)
+    assert sum(1 for r in rig.sent if r["cmd"] == "rise") == n
+    assert not any(r["cmd"] == "head-look" for r in rig.sent)  # 看路請求是導航程式送的，不是控制台
+    st = rig.app.state()["tracks"]["head"]
+    rig.t.tick(force=True)
+    st = rig.app.state()["tracks"]["head"]
+    assert st["owner"] == "nav_look" and st["look"]["requested"] and st["look"]["blocked"] is None
+    ng(rig, "stop")
+    wait_done(rig)
+
+
+@pytest.mark.parametrize("setup, rise, veto", [
+    (None, True, None),
+    ({"cmd": "fake-power", "drive_v": 7.0}, False, "low_voltage"),
+])
+def test_head_end_after_mission(rig, setup, rise, veto):
+    """結束後讀 look.last：一般結束抬回對話姿勢；行駛低電壓停車保持期間 duckd 不抬（原因照實給頁面）。"""
+    start_running(rig)
+    look(rig)
+    rig.run(3.0, every=lambda i: look(rig))  # 低到看路姿勢
+    assert abs(rig.fake.head_actual["head_pitch"] - (-38.0)) < 1
+    if setup:
+        assert rig.fake.handle({"cmd": "drive-start", "source": "mission"})["ok"]  # 假 tapgo 不開車：測試代開
+        rig.fake.handle(setup)
+        rig.run(1.0, every=lambda i: look(rig))  # 連續兩筆低電壓 → 停車
+        assert rig.fake.lowv["hold_until"] is not None
+    ng(rig, "stop")  # 導航程式結束：放開看路請求
+    look(rig, release=True)
+    wait_for(lambda: (rig.app.navgo.status()["mission"]["head_end"] or {}).get("state") == "done")
+    he = rig.app.navgo.status()["mission"]["head_end"]
+    assert he["rise"] is rise and he["rise_veto"] == veto
+    if veto:
+        assert "低電壓" in he["veto_text"]
+        assert any("頭沒有抬回" in e["message"] for e in rig.app.state()["events"])
+    else:
+        rig.run(5.0)
+        assert abs(rig.fake.head_actual["head_pitch"]) < 1  # 抬回對話姿勢（mock 的角度）
+
+
+def test_no_look_request_means_head_stays_up(rig):
+    """導航程式還沒送看路請求（C 線合併前）：頭整趟抬著、續約照送，head_end 是 none（頁面照實說，不寫死會低頭）。"""
+    rig.app.navgo.head_end_wait_s = 0.3
+    start_running(rig)
+    time.sleep(0.2)
+    m = rig.app.navgo.status()["mission"]
+    assert not m["head_look"] and m["head_note"] is None
+    ng(rig, "stop")
+    wait_for(lambda: (rig.app.navgo.status()["mission"]["head_end"] or {}).get("state") == "none")
+
+
+def test_old_duckd_without_look_skips_head_end(rig, monkeypatch):
+    monkeypatch.setattr(rig.t, "head_status", lambda: {"owner": "conversation"})  # #295 之前：沒有 head.look
+    start_running(rig)
+    ng(rig, "stop")
+    time.sleep(0.2)
+    assert rig.app.navgo.status()["mission"]["head_end"] is None
 
 
 def test_rise_and_power_texts():
     assert "設定頁" in rise_text({"ok": False, "reason": "auto_engage_off"})
     assert "接手失敗（busy）" in rise_text({"ok": False, "reason": "engage_failed:busy"})
+    assert "導航任務正在看路" in rise_text({"ok": True, "reason": "superseded", "owner": "nav_look"})
+    assert rise_text({"ok": True, "reason": "superseded", "owner": "gesture"}) == "頭正由手勢動作控制，沒有搶回來"
+    assert veto_text("battery_critical").startswith("電池電壓危險") and "temp" in veto_text("head_block:temp")
     assert power_check({"filtered_v": 8.0, "filtered_v_age_s": 3.0, "throttled": 0})[0].startswith("讀不到夠新的")
     assert power_check({"filtered_v": 8.0, "filtered_v_age_s": 0.5, "throttled": 0})[0] is None
 
