@@ -3,8 +3,8 @@
 流程（ADR-0032 §3.3）：
 1. Nous 送 `go_to {place}`／`return_home`。duckd 先做在場檢查（§3.2）：本機喚醒詞開始的對話還沒結束、這段裡 Nous 送過
    presence、心跳租約正常、本機喚醒後不超過 10 分鐘（第 7 題）。再做身體檢查（頭出力時 filtered_v ≥ 7.8 V、讀值新、
-   throttled 目前位是 0）。`return_home` 在 `dock_installed` 關著時只走到座前（地圖的 start，ADR-0032 §2.4；
-   tapgo 不加 `--dock-installed`），由導航以 `mission_done`＋`data.docked: false` 結束。
+   throttled 目前位是 0）。`return_home` 在 duckd 啟動時沒加 `--dock-installed` 就拒絕（`dock_not_installed`）：
+   使用者決定「回家就直接回充電座」，整合線 2026-12-21 確認不走「只走到座前」。
 2. 都過了，在背景跑一次 `tapgo check --place …`（或 `--return-home`）。**ack 等檢查完才送**（約 1～3 s，主迴圈不等）。
 3. 檢查通過：ack `accepted`＋`mission_id`，發 `mission_progress {phase: announcing}`，開始送任務心跳給 duck-voice
    （停止句從這時開始聽）。
@@ -12,8 +12,8 @@
 5. 開 `tapgo run --origin voice --mission-id …`（不加 `--no-fail-express`）。stdout 的 `event` 行轉成 duck-link 事件（加 mission_id），`result`
    沒有對應的結束事件就補一個。開了以後 5 s 內導航沒送同 id 的 `mission`，就取消（`mission_not_started`）。
 
-ack 的 `reason` 是 duck-link v0 的固定列舉，所以精確代碼（`not_present`、`busy`、`pose_unknown`…）放在 `data.code` 與
-`detail`（A 線 2026-12-21 提案，等整合線定要不要改 schema）。只轉代碼，不轉座標、路徑、地圖。
+ack 的 `reason` 用 duck-link `$defs/reason` 的值（ADR-0032 新增的值見 protocol PR #317），精確代碼放 `detail`。
+只轉代碼，不轉座標、路徑、地圖。
 
 子行程與檢查都可以注入（測試用假的 tapgo）。驗證層級：單元測試（假 tapgo、MockBody，mock），沒上 Pi、沒有實機。
 """
@@ -52,16 +52,23 @@ CHECK_TIMEOUT_S = 20.0
 FORWARD_EVENTS = ("mission_progress", "mission_done", "mission_failed", "docked", "undocked", "charging_started",
                   "charging_stopped")
 
-#: 精確代碼 → duck-link v0 的 ack reason 列舉（不改 schema；data.code 帶精確代碼）
+#: 精確代碼 → ack 的 reason（duck-link `$defs/reason`；ADR-0032 新增的 9 個值見 protocol PR #317，B／C／A 三方定案）。
+#: 精確代碼本身放 `detail`（給人看與除錯，Nous 不靠它選話）。表上沒有的代碼落到 internal。
 _REASON = {
-    "not_present": "not_allowed", "voice_not_listening": "not_allowed", "no_path": "not_allowed",
-    "forbidden": "not_allowed", "outside_map": "not_allowed", "blocked_goal": "not_allowed",
-    "busy": "busy_mission", "pose_unknown": "not_localized", "pose_stale": "not_localized",
-    "not_localized": "not_localized", "too_far_distance": "out_of_range", "too_far_uncertain": "out_of_range",
-    "dock_not_installed": "unsupported", "no_dock": "unsupported", "navigation_off": "unsupported",
-    "unknown_place": "unknown_name", "low_voltage": "low_battery", "voltage_unknown": "hardware_fault",
-    "throttled": "hardware_fault", "head_not_engaged": "hardware_fault", "estop": "estop_latched",
-    "check_failed": "internal", "check_timeout": "internal",
+    # 新增的值（#317）
+    "not_present": "not_present", "voice_not_listening": "voice_not_listening",
+    "no_path": "no_path", "outside_map": "no_path", "blocked_goal": "no_path", "unknown_area": "no_path",
+    "not_standable": "no_path",
+    "forbidden": "forbidden", "too_far_distance": "too_far_distance", "too_far_uncertain": "too_far_uncertain",
+    "dock_not_installed": "dock_not_installed", "no_dock": "no_dock", "no_start": "no_dock", "no_home_spot": "no_dock",
+    "already_here": "already_there",
+    # 沿用現有的值
+    "busy": "busy_mission", "lock_unreadable": "busy_mission", "operator_driving": "controller_active",
+    "pose_unknown": "not_localized", "pose_stale": "not_localized", "not_localized": "not_localized",
+    "unknown_place": "unknown_name", "navigation_off": "unsupported", "low_voltage": "low_battery",
+    "voltage_unknown": "hardware_fault", "throttled": "hardware_fault", "head_not_engaged": "hardware_fault",
+    "estop": "estop_latched", "cancelled": "paused",
+    "check_failed": "internal", "check_timeout": "internal", "duckd_unreachable": "internal", "usage": "internal",
 }
 
 
@@ -76,7 +83,7 @@ def _throttled(core):
 
 
 def ack_reason(code: str) -> str:
-    return _REASON.get(code, "not_allowed")
+    return _REASON.get(code, "internal")
 
 
 @dataclass
@@ -219,6 +226,8 @@ class VoiceMissions:
         if self.m is not None:
             return "busy"
         code = self._presence_code(now) or self._body_code(now)
+        if code is None and kind == "return_home" and not self.cfg.dock_installed:
+            code = "dock_not_installed"  # 回家＝回充電座（使用者決定）；充電座沒設定好就不出發，不跑 check
         if code is not None:
             return code
         cmd = self.cfg.base("check") + self.cfg.target(kind, place)
@@ -552,6 +561,9 @@ class VoiceMissions:
         t.stop(now, f"voice: {cause}", source="operator")
         if t.last_stop is not None:
             t.last_stop["cause"] = cause
+            mid = (self.m or {}).get("id") or (self.hb or {}).get("id")
+            if mid is not None:
+                t.last_stop["mission_id"] = mid  # C 線讀 last_stop.cause／mission_id 判斷是不是自己的任務
 
     # ------------------------------------------------------------ 心跳與「沒在聽就停車」
     def _hb_step(self, now: float) -> None:

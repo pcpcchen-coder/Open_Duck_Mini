@@ -277,8 +277,9 @@ D 線提出三個缺口（經整合線轉給 A、C 線）。A 線提了合併格
 - D 線：duck-voice 的停止句偵測、心跳的收與回、假 duckd 的單元測試。D 線不宣稱解決 §4.1.1 的硬卡點。
   - **進度（2026-12-21，D 線）**：duck-voice 端照上面的格式做了（`robot/audio/duck_audio/stop_phrase.py`、`config/stop_phrases.json`），驗證層級是單元測試（假 duckd 走真的 UDP、假麥克風、假引擎）＋真的引擎吃合成語音；**沒有量漏聽率、反應時間、CPU**，§4.1.1 的硬卡點沒有解決（[紀錄](../validation/stop-phrase-synthetic-2026-12-21.md)）。
   - **進度（2026-12-21，A 線）**：duckd 端照上面的格式做了（`robot/duckd/duckd/voice_mission.py`，見 [duckd README](../../robot/duckd/README.md#用說的出發go_toreturn_homeadr-0032)）。驗證層級：單元測試（假 tapgo、假履帶、假 duck-voice；一個測試開真的子行程，一個測試對照 D 線的 `duck_audio.stop_phrase` 格式）。**沒上 Pi、沒有實機。**
-    - 和 §2.3 的出入：`ack.reason` 在 duck-link v0 是**固定列舉**，`not_present`、`busy`、`pose_unknown` 等放不進去。先用列舉裡最接近的（`not_allowed`、`busy_mission`、`not_localized`、`out_of_range`…），精確代碼放 `data.code` 與 `detail`；要不要改 schema 由整合線決定。
-    - `return_home` 在 `--dock-installed` 沒加時不拒絕，照 §2.4 交給 `tapgo run --return-home` 走到座前。
+    - ack 的 `reason` 用 protocol PR #317 新增的列舉值（整合線決定改 schema，B／C／A 三方定對應表），精確代碼放 `detail`。
+    - `return_home` 在 duckd 沒加 `--dock-installed` 時直接拒絕（`dock_not_installed`，整合線 2026-12-21 確認）。
+    - 語音任務不帶 `--no-fail-express`；ack `accepted` 與 `mission_progress {phase: announcing}` 在同一拍送出（`confirmed` 用 b 案）。
 
 ### 4.2 頭
 

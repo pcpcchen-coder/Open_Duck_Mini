@@ -595,10 +595,10 @@ class Duckd:
                 self._latency_from = now
 
     def _voice_ack(self, rid: str, accepted: bool, mission_id: str | None = None, code: str | None = None) -> None:
-        """語音任務延後送的 ack。拒絕時 reason 用 duck-link 的列舉，精確代碼放 data.code 與 detail。"""
+        """語音任務延後送的 ack。拒絕時 reason 用 duck-link 的列舉（ADR-0032 新增的值），精確代碼放 detail。"""
         ack = self.protocol.make("ack", request_id=rid, status="accepted" if accepted else "rejected",
                                  reason=None if accepted else ack_reason(code or ""), detail=None if accepted else code,
-                                 mission_id=mission_id, data=None if accepted else {"code": code})
+                                 mission_id=mission_id)
         self._acks[rid] = ack
         while len(self._acks) > DEDUPE_SIZE:
             self._acks.popitem(last=False)
@@ -823,7 +823,7 @@ class Duckd:
         if code is None:
             return DEFER
         self.missions.stats["rejected"] += 1
-        return Decision(False, ack_reason(code), code), {"code": code}
+        return Decision(False, ack_reason(code), code)
 
     def _do_go_to(self, params, ttl_ms, now, rid):
         return self._mission_request("go_to", params["place"], rid, now)

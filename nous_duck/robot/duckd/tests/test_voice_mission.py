@@ -166,8 +166,8 @@ def test_go_to_without_local_wake_is_rejected_not_present_with_enum_reason():
     r.h.cmd("presence", {"state": "listening"})  # Nous 自己開口：不是本機喚醒
     r.send("go_to", {"place": "kitchen"})
     a = r.ack()
-    assert a["status"] == "rejected" and a["reason"] == "not_allowed"
-    assert a["data"] == {"code": "not_present"} and a["detail"] == "not_present"
+    assert a["status"] == "rejected" and a["reason"] == "not_present" and a["detail"] == "not_present"
+    assert "data" not in a
     assert not r.checks and not r.procs
 
 
@@ -176,7 +176,7 @@ def test_local_wake_but_nous_never_sent_presence_is_not_present():
     r.feed(wake())
     r.run(0.5)
     r.send("go_to", {"place": "kitchen"})
-    assert r.ack()["data"]["code"] == "not_present"
+    assert r.ack()["detail"] == "not_present"
 
 
 def test_conversation_hard_cap_ten_minutes():
@@ -186,7 +186,7 @@ def test_conversation_hard_cap_ten_minutes():
         r.h.cmd("presence", {"state": "listening"})
         r.run(60.0)
     r.send("go_to", {"place": "kitchen"})
-    assert r.ack()["data"]["code"] == "not_present"
+    assert r.ack()["detail"] == "not_present"
 
 
 @pytest.mark.parametrize("setup,code,reason", [
@@ -200,7 +200,7 @@ def test_body_check_rejects(setup, code, reason):
     setup(r)
     r.send("go_to", {"place": "kitchen"})
     a = r.ack()
-    assert a["status"] == "rejected" and a["data"]["code"] == code and a["reason"] == reason
+    assert a["status"] == "rejected" and a["detail"] == code and a["reason"] == reason
 
 
 def test_tapgo_check_failure_code_is_passed_through_and_ack_waits_for_the_check():
@@ -210,7 +210,7 @@ def test_tapgo_check_failure_code_is_passed_through_and_ack_waits_for_the_check(
     assert not [m for m in out if m["type"] == "ack"]  # 檢查還沒收：ack 延後
     r.run(0.05)
     a = r.ack()
-    assert a["status"] == "rejected" and a["reason"] == "out_of_range" and a["data"]["code"] == "too_far_distance"
+    assert a["status"] == "rejected" and a["reason"] == "too_far_distance" and a["detail"] == "too_far_distance"
     assert r.checks[0][-2:] == ["--place", "garage"] and r.checks[0][3] == "check"
     assert r.core.missions.m is None
 
@@ -220,7 +220,7 @@ def test_check_usage_error_and_busy():
     r.converse()
     r.send("go_to", {"place": "kitchen"})
     r.run(0.05)
-    assert r.ack()["data"]["code"] == "usage"
+    assert r.ack()["detail"] == "usage"
     r.check_out = {"ok": False, "code": "busy"}
     r.send("go_to", {"place": "kitchen"}, rid="req_voice_0002")
     r.run(0.05)
@@ -335,6 +335,7 @@ def test_no_reply_at_all_stops_the_car():
         r.core.missions.nav_heartbeat(r.h.t, mid, "voice", "moving", 1.0, False)
         r.run(0.5)
     assert r.tracks.last_stop["cause"] == "voice_not_listening"
+    assert r.tracks.last_stop["mission_id"] == mid
 
 
 def test_voice_not_listening_stops_the_car_within_about_a_second():
@@ -408,13 +409,12 @@ def test_conversation_ending_before_departure_cancels():
     assert f["data"]["cause"] == "conversation_ended" and not r.procs
 
 
-def test_return_home_without_dock_goes_to_the_front_point_and_with_dock_passes_flag():
+def test_return_home_without_dock_is_rejected_and_with_dock_passes_flag():
     r = Rig()
     r.converse()
     r.send("return_home")
-    r.run(0.1)
-    assert r.ack()["status"] == "accepted"
-    assert r.checks[-1][-1] == "--return-home"
+    a = r.ack()
+    assert a["status"] == "rejected" and a["reason"] == "dock_not_installed" and not r.checks
     r2 = Rig(dock_installed=True)
     r2.converse()
     r2.send("return_home")
@@ -425,7 +425,7 @@ def test_return_home_without_dock_goes_to_the_front_point_and_with_dock_passes_f
 def test_without_nav_config_go_to_is_unsupported_and_capability_honest():
     h = make_harness()
     a = h.cmd("go_to", {"place": "kitchen"})
-    assert a["status"] == "rejected" and a["reason"] == "unsupported" and a["data"]["code"] == "navigation_off"
+    assert a["status"] == "rejected" and a["reason"] == "unsupported" and a["detail"] == "navigation_off"
     assert h.core.capabilities()["navigation"]["status"] == "unsupported"
     r = Rig()
     assert r.core.capabilities()["navigation"]["status"] == "degraded"
@@ -474,7 +474,7 @@ def test_stop_while_the_check_is_still_running_rejects_instead_of_accepting():
     pending[0]()
     r.run(0.1)
     a = r.ack()
-    assert a["status"] == "rejected" and a["data"]["code"] == "cancelled" and not r.procs
+    assert a["status"] == "rejected" and a["detail"] == "cancelled" and not r.procs
 
 
 def test_duplicate_request_while_checking_gets_exactly_one_ack():
