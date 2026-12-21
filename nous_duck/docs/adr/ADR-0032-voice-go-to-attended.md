@@ -149,6 +149,7 @@
 3. **Nous 聽錯地點**：現在只剩複誦這一道。使用者要在複誦時聽出地點不對並叫停（§3.3 的空檔）。Nous 把「回房間」理解成另一個房間、把別人的話當成指令，都只能靠這一句複誦。
 4. **路上淨空與門**：鴨子不問。第一階段（沒有鏡頭）的導航看不到障礙與門板。路上有東西、門關著，要靠人叫停或其他停止管道。
 5. **複誦那幾秒，鴨子聽不清楚人說話**（D 線 2026-12-21 評估，§4.1.1）。第 3 點說「只剩複誦這一道」，但複誦正在播的時候，停止句最可能漏聽。所以使用者實際上要等複誦說完才能可靠地叫停。這也是第 8 題（固定空檔）和第 11 題的由來。
+   - 注意：複誦期間 duck-voice 回的是 `listening: true`＋`degraded: "self_playback"`（§4.1.2）。`listening: true` 只代表偵測在跑，**不代表那幾秒聽得清楚**，不能讀成保證。
 
 **Nous 那邊也擋**（建議性，不算安全措施）：只在鴨子終端的對話裡提供 `go_to`、`return_home` 工具。Nous 擋漏了，鴨子本機還會擋。
 
@@ -165,7 +166,7 @@
    - 以 presence 從 `speaking` 回到其他狀態為準；
    - 最多等 10 s。逾時就照樣出發，並在事件裡記 `announce_timeout`。
    - 第 8 題如果決定加固定空檔：從複誦播完起算，等滿空檔才開 `tapgo run`。
-   - 開 `tapgo run` 之前，要先收到 duck-voice 這個任務的 `listening: true`（§4.1.2 缺口 2）；沒收到就不出發。
+   - `tapgo run --origin voice` 出發前檢查 duck-voice 這個任務的 `listening: true`（§4.1.2）；沒有就不出發（`voice_not_listening`）。
 5. `tapgo run` 再檢查一次（ADR-0030 §4.2），然後出發。
    - 出發後的第一筆前進或轉動之前，發 `mission_progress {phase: "departing"}`。
    - 之後照 ADR-0030 §6.2 轉事件。
@@ -210,50 +211,70 @@
 1. 本機停止句做好：從 `announcing` 到任務結束都在偵測，鴨子自己說話時也不暫停（ADR-0010 §4）。
 2. 在實機上量過**行駛中**的漏聽率與反應時間，而且達到門檻。暫定值如下，**待使用者決定**（第 9 題）：
    - 人在鴨子旁 1 m 內，用平常音量說停止句 20 次，履帶行駛中，**漏聽不超過 1 次**（≤ 5 %）。
-   - 從說完到 duckd 送出 `drive-stop`：每次 ≤ 1.0 s。
+   - 從說完到 duckd 送出 `drive-stop`：每次 ≤ 1.0 s。關鍵詞偵測（KWS）的端點延遲在 Pi 上沒量過，D 線估 0.3～0.6 s。
    - 另外量車還沒動（複誦後的空檔）時的漏聽率，當作對照。
    - 這個門檻量的是「複誦說完到抵達」。複誦**期間**預期達不到（§4.1.1），另外記，第 11 題決定怎麼處理。
-3. 缺口 2（§4.1.2）做好：出發前沒有 `listening: true` 不出發，語音任務中約 1 s 沒收到就停車。
+3. 缺口 2（§4.1.2）做好：出發前沒有 `listening: true` 不出發，語音任務中約 1 s 沒收到就停車（`voice_not_listening`）。
 4. 沒達到門檻：語音出發不開放。可以改成先在控制台開（照 ADR-0030 的三條使用條件），或由使用者決定其他做法。
 
 走路噪音的背景：ADR-0003 §3、ADR-0007 §6.3 都指出，履帶走動時停止句最可能漏聽。
 
 #### 4.1.1 硬卡點：複誦那幾秒聽不清楚人說話（D 線 2026-12-21 評估）
 
-- 複誦句是 Nous 生成的，由 Chromium 直接播到 USB 喇叭。這一路沒有經過 XVF3800，XVF3800 拿不到回音消除的參考訊號。
-- 所以 duck-voice 收到的音訊帶著鴨子自己的聲音；喇叭和麥克風又都在頭上，距離很近。
+- 複誦句是 Nous 生成的，由 Chromium 直接播到 USB 喇叭。這一路沒有經過 XVF3800，XVF3800 拿不到回音消除的參考訊號：它的參考（RefSink）只接 duck-voice 自己播的聲音。
+- Chromium 的 echoCancellation 只清 Chromium 自己的收音。duck-voice 經 dsnoop 收到的音訊，仍然帶著鴨子自己的聲音；喇叭和麥克風又都在頭上，距離很近。
 - D 線預期「鴨子說話中」的漏聽率很高，上面第 2 點的門檻（≤ 5 %）在這段**達不到**。這是預期，還沒量過。
 - ADR-0010 §4 說停止句在鴨子說話時也不暫停：偵測會繼續跑，但聽不聽得到是另一回事。
 - 三個做法，**第 11 題由使用者決定**：
 
 | 做法 | 內容 | 代價與不確定 |
 |---|---|---|
-| a | Chromium 的輸出也走 ALSA，分一份給 XVF3800 當回音消除的參考 | 從沒實測過，要使用者在場量。成功的話，說話中也聽得清楚 |
-| b | 在 Pi 上做軟體回音消除 | 要量 CPU；這片 Pi 4 還跑著步態、感知、鏡頭 |
+| a | Chromium 的輸出也分一份給 XVF3800 當回音消除的參考 | XVF3800 會不會真的拿來消回音沒量過，要使用者在場實測。成功的話，說話中也聽得清楚 |
+| b | 在 Pi 上做軟體回音消除（PipeWire echo-cancel） | 要先量 CPU；這片 Pi 4 還跑著步態、感知、鏡頭 |
 | c | 規則上接受複誦那幾秒聽不清楚：門檻只量「複誦說完到抵達」，請使用者等複誦說完再叫停 | 不用新做東西；代價是複誦那幾秒喊停可能沒效，要靠第 8 題的固定空檔補 |
 
 - 不管選哪個，複誦期間的漏聽率都要量並照實記下（實機步驟 2），不拿來混進門檻。
-- C 線建議：第一版用 **c**，同時第 8 題加固定空檔；a 量過可行再換。理由：c 不用新做東西，而且叫停窗口清楚（說完後那幾秒），使用者容易記；a 要改音訊路徑，沒實測前不能當前提。
+- **`listening: true` 不等於聽得清楚**：§4.1.2 的格式裡，複誦期間 duck-voice 仍回 `listening: true`，另帶 `degraded: "self_playback"`，只記錄、不停車。這是為了不讓 Nous 一說話就停車，不是說這幾秒聽得到；這幾秒的漏聽照本節處理（殘餘風險第 5 點）。
+- 整合線建議使用者先用 **c**，加上複誦後的固定空檔（第 8 題）；a 等使用者在場時另外約時間實測。D 線不宣稱解決這個卡點。
+- C 線同意：第一版用 **c**，同時第 8 題加固定空檔；a 量過可行再換。理由：c 不用新做東西，而且叫停窗口清楚（說完後那幾秒），使用者容易記；a 要改音訊路徑，沒實測前不能當前提。
 
-#### 4.1.2 介面缺口（D 線 2026-12-21 提出；整合線同意方向）
+#### 4.1.2 介面缺口與合併後的格式（2026-12-21）
 
-**缺口 1：duck-voice 要知道任務期間。** 原本兩個提案是同一件事，C 線提議合成一個格式（**待 A 線、D 線確認**）：
-- A 線原本提議：UDP 8794 送 `{"v":1,"kind":"mission","active":true,"id":"…"}`，每 5 s 重送，30 s 沒收到就當沒有任務。
-- D 線提議：比照 `head-look`，duckd 從 `announcing` 到任務結束，每 0.5 s 送 `stop_listen`（ttl 1 s）。
-- C 線提議採 D 線的租約形式，因為缺口 2 要在約 1 s 內知道斷了，30 s 太慢：
-  - duckd → duck-voice（UDP 8794）：`{"v":1,"kind":"stop_listen","mission_id":"…","ttl_s":1.0}`，從 `announcing` 開始，每 0.5 s 送一次，直到任務結束；ttl 上限 1 s。
-  - 結束時送 `{"v":1,"kind":"stop_listen","mission_id":"…","release":true}`；沒收到 release，ttl 到了也自動停。
-  - 取代 A 線原本的 `kind: mission`（兩個不並存）。duckd 的 `PresenceRelay` 改加 `stop_listen()`。
-  - 只有語音發起的任務送。控制台任務送不送由 D 線決定（停止句對控制台任務也有幫助，但不是那邊的前提）。
+D 線提出三個缺口（經整合線轉給 A、C 線）。A 線提了合併格式，D 線同意並補 `degraded`，C 線決定採用（下面）。整合線說：先不寫程式，等格式定下來、使用者回完第 7～11 題再正式派工。
 
-**缺口 2（安全前提）：duck-voice 回報有沒有在聽。** 數值都是暫定：
-- duck-voice 每收到一次 `stop_listen`，就回一次（UDP 8793 → duckd）：`{"v":1,"kind":"stop_listen_state","mission_id":"…","listening":true|false,"reason":"…"}`。`listening: false` 時帶原因，例如麥克風讀不到、偵測沒起來。
-- **出發前**：語音發起的任務，開 `tapgo run` 之前最近 1 s 內沒收到這個任務的 `listening: true`，就**不出發**。任務以 `mission_failed` 結束，原因 `stop_listen_unavailable`。
-- **任務中**：語音發起的任務，超過約 1 s 沒收到 `listening: true`（沒回、或回 `false`），duckd 就用操作者身分 `drive-stop` 並結束任務（`cause: stop_listen_lost`）。
-- **只套用在語音發起的任務**。控制台任務不受影響：控制台有停止鈕。
-- 這兩條判斷都在 duckd 本機做，不經 Nous。
+- **缺口 1**：duck-voice 不知道任務什麼時候開始、結束。
+- **缺口 2（安全前提）**：停止句沒在聽時，任務要知道。出發前沒有 `listening: true` 不准語音出發；語音任務中超過約 1 s 沒收到就停車。只套用在語音發起的任務（整合線同意），控制台任務有停止鈕，不受影響。
+- **缺口 3**：停止句的偵測開關和喚醒詞分開。任務期間一律開；對話中、播音效時也開。D 線自己做。
 
-**缺口 3：停止句的偵測開關和喚醒詞分開。** 任務期間（有 `stop_listen` 租約時）一律開，不管喚醒詞的狀態、presence、鴨子是不是正在說話。D 線自己做。
+**格式**（A 線提案＋D 線補充，C 線決定；沿用現有的埠，不開新埠；數值暫定）：
+
+1. **duck-nav → duckd**（本機控制介面，和 `head-look` 同一個樣子）：
+   - `{"cmd":"mission","id":"…","origin":"voice"|"console","phase":"…","ttl_s":1.0}`，每 0.5 s 送一次，`ttl_s` 上限 1 s，不再送就過期。
+   - 結束送 `{"cmd":"mission","id":"…","release":true}`。
+   - `phase` 的值由 C 線定，duckd 只轉送、不解讀：`announcing`、`departing`、`turning`、`moving`、`stopped_obstacle`、`replanning`、`arriving`、`undocking`、`docking`（同 §4.3，之後增減照 §4.3）。
+   - **C 線的調整**：語音任務的 `announcing` 那段，`tapgo run` 還沒開（duckd 等複誦播完才開），導航送不了。所以語音任務由 **duckd 自己**從 ack `accepted` 開始送心跳（第 2 段），`tapgo run` 開起來後再由導航送 `mission` 補上 `phase`；兩者用同一個 `id`（duckd 給的 `mission_id`，用 `tapgo run --mission-id` 傳進去）。控制台任務只有導航送。
+   - **duckd 自己送的那段要有結束條件**（A 線 2026-12-21；數值暫定）：duckd 開 `tapgo run` 後 5 s 內沒收到同 `id` 的 `mission`，就結束：送 `active:false`，事件原因 `mission_not_started`。Nous 取消、使用者說停止句、對話結束（§3.2 的定義）也都結束。A 線原本提議從複誦播完起算；C 線改成從開 `tapgo run` 起算，因為第 8 題的空檔（暫定 3 s）加上 `tapgo run` 啟動（估 1～3 s）可能超過 5 s。
+   - **交接**（A 線）：導航送來的 `mission` 和 duckd 自己送的那筆 `id` 一樣就接續，`phase` 改用導航給的；`id` 不一樣時，舊的那筆先送 `active:false` 再開新的。duckd 同一時間只有一筆任務心跳。
+   - **交接後的歸屬**（A 線）：由導航送的 `mission` 維持 ttl，duckd 只轉送、不再自己續；導航斷掉超過 1 s 就照 ttl 過期（語音任務接著觸發 `voice_not_listening` 的停車：duck-voice 收不到心跳就不回 ack）。
+2. **duckd → duck-voice**（UDP `127.0.0.1:8794`，和 presence 同一個 socket）：
+   - `{"v":1,"kind":"mission","id":"…","active":true,"origin":"voice"|"console","ttl_s":1.0}`，每 0.5 s 一次；結束送 `active:false`，duck-voice 超過 ttl 沒收到也當結束。
+   - 這就是 D 線的 `stop_listen`，取代 C 線上一版寫的 `kind: "stop_listen"`。
+3. **duck-voice → duckd**（UDP `127.0.0.1:8793`，`wake_word` 現在走的感知埠）：
+   - 每收到一次 `active:true` 的心跳就回一次：`{"v":1,"kind":"mission_ack","id":"…","listening":true|false,"reason":"…"|null,"degraded":null|"self_playback"}`。沒有任務時不聽停止句、也不回。
+   - `listening`：偵測有沒有在跑。出發前的檢查，和行駛中「約 1 s 沒收到就停車」，**都只看這個欄位**。
+   - `reason`（`listening:false` 時才帶）：`disabled`、`no_mic`、`model_not_loaded`、`starting`、`error`。
+   - `degraded`：偵測在跑，但鴨子正在播複誦或音效，可能聽不清楚（§4.1.1）。**只記錄、顯示，不觸發停車**；要不要因此停下看第 11 題。D 線的理由：如果複誦時回 `listening:false`，任務中 Nous 一說話或播音效超過 1 s 鴨子就會停車，和「整段對話都有效」衝突。
+   - 停止句：`{"v":1,"kind":"stop_phrase","keyword_id":"…","t_ms":…,"mission_id":"…"}`，帶最後一次心跳的 `id`。比照 `wake_word`，只有代號和時間，沒有音訊。duckd 收到重複的 `t_ms` 就丟掉。
+
+**誰判斷什麼**：
+- **任務中約 1 s 沒收到 `listening:true` 就停車：duckd 判斷**（A 線）。ack 先到 duckd，`drive-stop` 也在 duckd，本機安全不用經過導航。只套用在 `origin:"voice"`。停車原因 `voice_not_listening`，`last_stop` 照 #288 的做法記。
+- **出發前沒有 `listening:true` 就不出發：duck-nav 的出發前檢查判斷**（C 線）。
+  - duckd 在 `status` 與 `drive-status` 回報 `mission_listen {id, listening, reason, degraded, age_s}`。
+  - `tapgo run --origin voice` 出發前讀這個欄位：`id` 對得上、`listening:true`、`age_s` ≤ 1.0 才放行，否則拒絕，原因 `voice_not_listening`。
+  - 複誦期間回的是 `listening:true`＋`degraded:"self_playback"`，所以複誦不會擋出發，也不會觸發停車。出發時機照 §3.3 第 4 步（複誦播完＋第 8 題的空檔）。
+- **收到 `stop_phrase`**（A 線）：duckd 用操作者身分 `drive-stop`（3 s 保留期）；結束看路請求，頭抬回對話姿勢（照 #295 的 release，`rise:true`：人在旁邊，不算安全原因）；發事件 `stop_phrase` 帶 `mission_id`。`mission_id` 對不上（舊任務）照樣停車，寧可多停，事件裡標 `stale`。
+- **導航端**（C 線）：收到帶自己 `mission_id` 的 `stop_phrase` 事件，任務以 `cancelled`、`cause: local_voice` 結束；收到 `voice_not_listening` 的停車，任務以 `cancelled`、`cause: voice_not_listening` 結束。兩者都在假 duckd 上測。
+- D 線：duck-voice 的停止句偵測、心跳的收與回、假 duckd 的單元測試。D 線不宣稱解決 §4.1.1 的硬卡點。
 
 ### 4.2 頭
 
@@ -298,9 +319,9 @@
 
 | 線 | 內容 | 驗證層級 |
 |---|---|---|
-| C 線（導航） | 1. `tapgo check`／`run` 加 `--place <id>`（地圖上的地點）與 `--return-home`（沒有充電座時走到 `start`，`mission_done` 帶 `docked: false`）。<br>2. 階段改變事件與節流（§4.3），含 `departing`。<br>3. `head-look`：#298。 | 單元測試＋假 duckd（mock），合成地圖 |
-| A 線（duckd） | 1. `go_to`、`return_home` 從 `unsupported` 改成：在場檢查（§3.2，記本機 `wake_word` 時間與 presence）→ `tapgo check` → 身體檢查 → ack → `announcing` → 等複誦播完（最多 10 s）→ 開 `tapgo run`。<br>2. 子行程管理、JSON 行轉 duck-link 事件。<br>3. `cancel_mission`、`stop`、`mission_status`、`where`、`places`。<br>4. 收 duck-voice 的 `stop_phrase`，用操作者身分停車。<br>5. 告訴 duck-voice 現在在任務中：照 §4.1.2 缺口 1 的 `stop_listen` 租約（UDP 8794，每 0.5 s、ttl 1 s；C 線合併 A 線 `kind: mission` 與 D 線提案，待 A、D 確認）。不沿用 presence，因為 presence 歸 Nous 管、會帶動頭和眼睛，任務狀態歸 duckd 管（A 線）。`PresenceRelay` 加 `stop_listen()`。<br>5b. 收 duck-voice 的 `listening`（§4.1.2 缺口 2）：出發前沒有 `listening: true` 不出發；語音任務中約 1 s 沒收到就停車。只套用在語音發起的任務。<br>6. `dock_installed`（預設 false）。<br>7. `capabilities.navigation` 照實回報。<br>8. §3.2 的對話追蹤（`started_by_local_wake`、`started_at`、`last_active_at`、Nous 送過 presence）與 `lease_ok` 檢查。 | duckd 單元測試（mock，用假的 `tapgo`），之後實機 |
-| duck-voice（整合線指派） | **停止句（前提）**：<br>• 停止句的偵測開關和喚醒詞分開（缺口 3）：有 `stop_listen` 租約（UDP 8794）就偵測，到任務結束為止；presence 不是 idle 時也要偵測。<br>• 每收到一次 `stop_listen` 回一次 `listening: true|false`（缺口 2）。<br>• 鴨子自己說話時不暫停（ADR-0010 §4）。但複誦那幾秒預期聽不清楚（§4.1.1，第 11 題）；履帶噪音也可能吃掉停止句，要實機量。<br>• 透過 UDP 8793 送給 duckd。<br>• 確認句**不做**（使用者第 1、2 題）。 | 單元測試（合成語音 fixture，**不是辨識率**）；實機量行駛中漏聽率（§4.1） |
+| C 線（導航） | 1. `tapgo check`／`run` 加 `--place <id>`（地圖上的地點）與 `--return-home`（沒有充電座時走到 `start`，`mission_done` 帶 `docked: false`）。<br>2. 階段改變事件與節流（§4.3），含 `departing`。<br>3. `head-look`：#298。<br>4. §4.1.2：`tapgo run --origin voice --mission-id`、任務中送 `mission` 心跳、出發前讀 `mission_listen`（`voice_not_listening`）、收到 `stop_phrase`／`voice_not_listening` 停車時以 `cancelled` 結束。 | 單元測試＋假 duckd（mock），合成地圖 |
+| A 線（duckd） | 1. `go_to`、`return_home` 從 `unsupported` 改成：在場檢查（§3.2，記本機 `wake_word` 時間與 presence）→ `tapgo check` → 身體檢查 → ack → `announcing` → 等複誦播完（最多 10 s）→ 開 `tapgo run`。<br>2. 子行程管理、JSON 行轉 duck-link 事件。<br>3. `cancel_mission`、`stop`、`mission_status`、`where`、`places`。<br>4. 收 duck-voice 的 `stop_phrase`，用操作者身分停車。<br>5. 任務心跳（§4.1.2）：本機指令 `mission`（導航送）；語音任務從 ack 起自己送；轉成 UDP 8794 `kind: mission`（每 0.5 s、ttl 1 s）。不沿用 presence，因為 presence 歸 Nous 管、會帶動頭和眼睛，任務狀態歸 duckd 管。`PresenceRelay` 加 `mission()`。<br>5b. 收 8793 的 `mission_ack`，在 `status`／`drive-status` 回報 `mission_listen`；語音任務中約 1 s 沒收到 `listening:true` 就停車（`voice_not_listening`）。收 `stop_phrase` 停車、release 看路、發事件。<br>6. `dock_installed`（預設 false）。<br>7. `capabilities.navigation` 照實回報。<br>8. §3.2 的對話追蹤（`started_by_local_wake`、`started_at`、`last_active_at`、Nous 送過 presence）與 `lease_ok` 檢查。 | duckd 單元測試（mock，用假的 `tapgo`），之後實機 |
+| duck-voice（整合線指派） | **停止句（前提）**：<br>• 停止句的偵測開關和喚醒詞分開（缺口 3）：有 `kind: mission`、`active:true` 的心跳（UDP 8794）就偵測，到任務結束為止；presence 不是 idle 時也要偵測。<br>• 每收到一次心跳回一次 `mission_ack`（`listening`、`reason`、`degraded`，§4.1.2）。<br>• 鴨子自己說話時不暫停（ADR-0010 §4）。但複誦那幾秒預期聽不清楚（§4.1.1，第 11 題）；履帶噪音也可能吃掉停止句，要實機量。<br>• 透過 UDP 8793 送給 duckd。<br>• 確認句**不做**（使用者第 1、2 題）。 | 單元測試（合成語音 fixture，**不是辨識率**）；實機量行駛中漏聽率（§4.1） |
 | B 線（AIOS，**C 線不動 AIOS**） | 在 `~/AIOS-duck-link` 的分支，`NOUS_DUCK` 旗標預設關：<br>1. 地點名稱 → id 的對照，只放 Nous 本機設定。<br>2. `go_to`、`return_home` 只在鴨子終端的對話提供。<br>3. 收到 `announcing` 讓鴨子說複誦句：只說要去哪；回家說「回充電座」。<br>4. ack 原因與 `mission_failed` 原因的人話對照（`not_present`、`busy`、`pose_unknown`、`no_path`、`too_far_distance`、`too_far_uncertain`……），以及 `docked: false` 的說法。<br>5. `confirmed` 的語意，照 §3.3 選 a 或 b，和使用者定。<br>AIOS 的 PR 合不合，由使用者決定。 | AIOS 的 fixture 測試（mock 鴨子） |
 | J 線（控制台） | 顯示「語音任務進行中」與停止鈕；現在的停止鈕本來就有效。`navgo check` 撞鎖時回 `busy`，已經有。 | 單元測試＋假 duckd |
 | 整合線 | `nous_adapter/` 的 `go_to`、`return_home` 工具說明同步（中英雙語）；ADR-0028 §2.3「Nous 的 `go_to` 先不開放」改成指向本文 | 文件 |
@@ -311,9 +332,9 @@
   2. 停止句：車不動，說 20 次，記漏聽數與反應時間（說完到 duckd 送出 `drive-stop`）。另外在鴨子**正在說話**時說 20 次，記複誦期間的漏聽率（§4.1.1，照實記，不混進門檻）。
   3. 停止句：台上（履帶離地）行駛中說 20 次，量法同上。
   4. 落地行駛中說 20 次（§4.1 的門檻）。沒過就停在這一步。
-  4b. 誤觸與混淆：「鴨子聽」（和停止句、喚醒詞相近的說法）與電視、旁人說話的聲音，各放一段，記誤觸次數。
+  4b. 誤觸與混淆：「鴨子聽」（和停止句、喚醒詞相近的說法）與電視、旁人說話的聲音，各放一段，記誤觸次數。誤觸的後果是停下，方向安全，但要記。
   4c. 低頭看路時（`head-look`，麥克風朝向改變）再量一次第 4 步，和抬頭時比較。
-  4d. 缺口 2：任務中停掉 duck-voice，確認約 1 s 內停車、任務以 `stop_listen_lost` 結束；duck-voice 沒起來時，語音出發被擋（`stop_listen_unavailable`）。
+  4d. 缺口 2：任務中停掉 duck-voice，確認約 1 s 內停車、任務以 `voice_not_listening` 結束；duck-voice 沒起來時，語音出發被擋（`voice_not_listening`）。
   5. 第一趟：喚醒後說「去〈2 m 內的地點〉」。聽複誦，人跟在旁邊；**等複誦說完**，在空檔說停止句，確認車沒動、任務以 `cancelled` 結束。
   6. 再一趟走到點：頭抬到對話姿勢、不自己講話。
   7. 說「回家」：充電座還沒到位時，確認只走到座前、`docked: false`、沒有倒退。
