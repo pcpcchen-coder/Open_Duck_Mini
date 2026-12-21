@@ -153,6 +153,86 @@
       "rate_hz": 16000,
       "duration_s": 0.971,
       "sha256": "1c99725226e71d94583d43d3d028eeaa7b2cb545202ec8cc655ada2cf088cdb2"
+    },
+    {
+      "file": "kws/stop_yazi_ting_x0.90_synthetic.wav",
+      "role": "stop_phrase",
+      "key": "stop_yazi_ting",
+      "text": "鴨子，停。",
+      "speed": 0.9,
+      "rate_hz": 16000,
+      "duration_s": 0.933,
+      "sha256": "c3680ae3ba46b608c6c8cc28d4529bb5d5d61ad93292206817acbec073ceeb5a"
+    },
+    {
+      "file": "kws/stop_yazi_ting_x1.00_synthetic.wav",
+      "role": "stop_phrase",
+      "key": "stop_yazi_ting",
+      "text": "鴨子，停。",
+      "speed": 1.0,
+      "rate_hz": 16000,
+      "duration_s": 0.842,
+      "sha256": "20faf9b3fd1b0e6a119503e28f43dd2e019657adb63850c6225a34d21bf8a271"
+    },
+    {
+      "file": "kws/stop_yazi_ting_x1.15_synthetic.wav",
+      "role": "stop_phrase",
+      "key": "stop_yazi_ting",
+      "text": "鴨子，停。",
+      "speed": 1.15,
+      "rate_hz": 16000,
+      "duration_s": 0.748,
+      "sha256": "347c3f3391d0811dd0f22a66e48721c802e131af856538199cfa10ea0856a33d"
+    },
+    {
+      "file": "kws/stop_yazi_tingxialai_x0.90_synthetic.wav",
+      "role": "stop_phrase",
+      "key": "stop_yazi_tingxialai",
+      "text": "鴨子，停下來。",
+      "speed": 0.9,
+      "rate_hz": 16000,
+      "duration_s": 1.215,
+      "sha256": "f214f5573b08477a76aa5495f02e9bb109ac9c6eca012b60955ebc884dae07dd"
+    },
+    {
+      "file": "kws/stop_yazi_tingxialai_x1.00_synthetic.wav",
+      "role": "stop_phrase",
+      "key": "stop_yazi_tingxialai",
+      "text": "鴨子，停下來。",
+      "speed": 1.0,
+      "rate_hz": 16000,
+      "duration_s": 1.22,
+      "sha256": "821fa7697ed9c787970661e3d8ef6f0ed675337d9ca158358f26464d310b4345"
+    },
+    {
+      "file": "kws/stop_yazi_tingxialai_x1.15_synthetic.wav",
+      "role": "stop_phrase",
+      "key": "stop_yazi_tingxialai",
+      "text": "鴨子，停下來。",
+      "speed": 1.15,
+      "rate_hz": 16000,
+      "duration_s": 1.117,
+      "sha256": "c3ddeefd647049881ec233af4e0d167033264f0f0ac3bb67e05fd87ba52ce927"
+    },
+    {
+      "file": "kws/negstop_yazi_tinghua_synthetic.wav",
+      "role": "stop_negative",
+      "key": "negstop_yazi_tinghua",
+      "text": "鴨子很聽話。",
+      "speed": 1.0,
+      "rate_hz": 16000,
+      "duration_s": 1.196,
+      "sha256": "0e31b6608bd15fea26d1dd6dbf0e81e88ac536ac5931249b3b30bc23de23f545"
+    },
+    {
+      "file": "kws/negstop_tingche_synthetic.wav",
+      "role": "stop_negative",
+      "key": "negstop_tingche",
+      "text": "停車場在前面。",
+      "speed": 1.0,
+      "rate_hz": 16000,
+      "duration_s": 1.266,
+      "sha256": "aa2d86a97420fd656311bece1361fd00f70c8fded566c6b0ace237b29e2c4d8c"
     }
   ]
 }

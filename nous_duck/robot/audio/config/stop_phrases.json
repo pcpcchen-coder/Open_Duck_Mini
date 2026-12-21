@@ -1,0 +1,42 @@
+{
+  "comment": "停止句清單（ADR-0007 §6.2、ADR-0032 §4.1）：一律以鴨子的名字開頭。只在導航任務的心跳（duckd 送的 kind: mission、active: true）有效期間偵測，平常不聽。用和喚醒詞同一個 KWS 模型（kws-zh-en），帶聲調拼音。門檻沿用喚醒詞的預設值，在鴨子的麥克風上還沒有用真人聲音校準；行駛中的漏聽率與誤觸次數要實機量（ADR-0032 §4.1 第 2 點）。名字改了要一起換。",
+  "status": "uncalibrated",
+  "model": "kws-zh-en",
+  "keywords_score": 1.5,
+  "keywords_threshold": 0.15,
+  "num_threads": 1,
+  "entries": [
+    {
+      "id": "STOP_YAZI_TING",
+      "group": "STOP",
+      "text": "鴨子，停",
+      "tokens": "y ā z i t íng",
+      "boost": null,
+      "threshold": null
+    },
+    {
+      "id": "STOP_YAZI_TINGXIALAI",
+      "group": "STOP",
+      "text": "鴨子，停下來",
+      "tokens": "y ā z i t íng x ià l ái",
+      "boost": null,
+      "threshold": null
+    },
+    {
+      "id": "STOP_YAZI_ZAIZHEDENG",
+      "group": "WAIT",
+      "text": "鴨子，在這等",
+      "tokens": "y ā z i z ài zh è d ěng",
+      "boost": null,
+      "threshold": null
+    },
+    {
+      "id": "STOP_YAZI_NIZAIZHEDENGWO",
+      "group": "WAIT",
+      "text": "鴨子，你在這等我",
+      "tokens": "y ā z i n ǐ z ài zh è d ěng w ǒ",
+      "boost": null,
+      "threshold": null
+    }
+  ]
+}
