@@ -26,6 +26,27 @@ Key points of v0:
 - **`capabilities`**: each capability reports `available` / `degraded` / `unsupported` / `mock`. Hardware that is absent or unverified must not be reported as `available`.
 - A simulated or mock end must set `mock: true` in `hello` and `state`.
 
+## Version rule: when a change may skip the version bump (written down 2026-12-21)
+
+The rule in [CLAUDE.md](../../CLAUDE.md) is "change the schema first and bump the version". The few "no version bump" changes since v0 were exceptions, each justified only in its own section; this section turns the exception into one rule, and later changes are judged by it.
+
+**Why the version is not bumped for now**: both ends refuse a `protocol_version` they do not know — AIOS closes the connection; duckd drops that message, and a dropped `heartbeat` lets the lease expire so the duck stops. So a version bump needs version negotiation first; until then, bumping the version means old and new ends cannot connect at all.
+
+**Changes that may skip the version bump** ("additions only") must meet all three conditions:
+
+1. **Add only; never change or remove**: only new optional fields, new commands (`action`), new event names, or **new** values in an enum. Existing fields keep their type, meaning, unit and required-or-optional status; existing enum values are not renamed, removed or given a new meaning.
+2. **When the old end receives something new, the outcome is only "not done" or "unknown", never a false success**. By location there are three cases:
+   - **Locations the old end ignores** (the `hello` level has no `additionalProperties: false`): the new field is ignored and behaviour is unchanged.
+   - **Locations where the old end rejects the whole message** (for example `command.params`, or a closed enum such as `ack.reason`): the section must say what happens after the rejection, and it must be one of these two:
+     - the sending end checks that the peer supports it before sending (for example `express.until` is sent only to a duck whose `hello` lists `speech_emotions`); or
+     - the receiving end drops that message and the result is "unknown", not success. For `ack`: an old Nous fails validation on the new `reason` and drops the whole ack; the command times out waiting for it and the tool result is `unknown` ("The command was sent but the duck did not reply in time. The outcome is unknown; please check the duck."), never success and never "not executed".
+   - **Things only the new end sends**: the old end never meets them, but the two conditions above still hold.
+3. **Safety does not depend on new fields**: the duck's local safety checks (falls, overheating, low voltage, link loss, keep-out zones, presence checks) are never relaxed because the peer is an old version.
+
+**Every other change needs a version bump** (and version negotiation first): renaming, removing, changing a type or unit, changing the meaning of an existing value, making an optional field required, or turning an open location into a closed one.
+
+**Every "additions only" change must**: add a section below (marked "no version bump" with the date), say what the old end does, add examples to `examples/valid.jsonl` / `invalid.jsonl` with tests, and be recorded in the [change log](#change-log).
+
 ## Named moves (2026-11-29, no version bump)
 
 The user configures "what you say → which move" on the duck settings page ([proposal](../nous_adapter/docs/voice-move-mapping-proposal.en.md)). The protocol only gains one field that **older ends ignore**, and `protocol_version` stays `"0.1"`:
