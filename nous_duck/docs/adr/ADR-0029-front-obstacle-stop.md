@@ -526,7 +526,9 @@ C 線同意，做法見 §2.5。理由：導航有姿態（鏈輪里程＋陀螺
   - 繞兩次失敗：`blocked`＋`data.cause: "front_obstacle"`；
   - 正式的失敗原因列為 duck-link 下次升版的後續。
 
-### 8.8 「講一聲」：誰負責出聲（**規劃中**）
+### 8.8 「講一聲」：誰負責出聲（runner 端 2026-12-21 接上，C 線；沒上 Pi）
+
+> 進度（C 線 2026-12-21）：runner 端照下面的路線接好。兩種失敗時，在放開看路（`rise: true`）之後送 `{"cmd":"express","name":"dizzy","duration_s":4.0,"sound":true}`；回覆的 `sound` 照實記進 `RunResult.fail_express` 與 `tapgo run` 的 result，不推定有播。`--no-fail-express` 關掉，給之後 Nous 下的任務用。驗證層級：單元測試＋假 duckd＋假表情（mock）；沒在 Pi 上看過眼睛、沒聽過聲音。
 
 - 現況：導航的 `mission_failed` 只是 runner 的事件，印在終端與記錄裡，**不會變成聲音**。第一階段的導航只能本機啟動，不經 Nous（ADR-0028），所以也不會由 Nous 說話。
 - 已有的出聲路線：duckd 本機控制介面有 `express` 指令（cause `local_express`），換表情時會把表情音效提示送給 duck-voice（UDP `127.0.0.1:8794`），由 duck-voice 決定播不播。這條是現成的（`robot/duckd/duckd/voice_out.py`）。
