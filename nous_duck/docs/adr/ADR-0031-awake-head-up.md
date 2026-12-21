@@ -206,6 +206,28 @@
 - 不上設定頁：溫度 55／45 °C、連續出力 2 小時／休息 10 分（安全門檻，ADR-0019 §2.6）。
 - E 線之後可以考慮：在頂端狀態列顯示 `awake.period` 與 `clock_synced`。
 
+### 2.11 休息時段的本機強制（只有本機喚醒才讓 Nous 動頭）
+
+- 決定：使用者 2026-12-21 第 7 題「照建議」（整合線轉述；整合線的建議是「加」）。
+  - 整合線問的時候講明了代價：加了之後，Nous 在休息時段主動開口（例如半夜的提醒）時，頭不會抬、頭部動作會被拒絕。
+- 規則在鴨子本機執行（ADR-0001；ADR-0006「規則在資料產生處執行」），不靠 Nous 自律。
+- **什麼時候算「本機喚醒開始的對話」**：
+  - duckd 收到 duck-voice 的本機 `wake_word`，而且把 presence 設成 wake 時開始。
+  - presence 在 wake、listening、thinking、speaking、working 任一種時，都算還在這段對話裡。
+  - 離開這些狀態超過 30 s（`LOCAL_CONV_TAIL_S`，暫定，和 ADR-0032 的「對話結束」尾巴同一個數字）就結束。
+- **休息時段、不在這種對話裡時**（`_rest_guard`）：
+  1. 自動接手：Nous 送 presence 對話狀態，不接手頭。`auto_engage` 回 `blocked`、原因 `rest_period`。
+  2. Nous 的 `look`、`gesture`、`track`：照頭沒出力時的方式拒絕，回 `unsupported`，detail 是 `head is not engaged (rest period: not a local wake)`。頭有沒有出力都一樣。
+  3. 頭已經出力時（例如本機對話結束後、還沒放下的那幾分鐘），presence 的對話動作（點頭、思考時晃頭、看說話的人）不做，頭停在原地。presence 的 `sleeping`（低頭）不是對話動作，照做。
+  4. presence 本身照收：眼睛表情、duck-voice 的 presence 照常更新。擋的只有頭。
+- **邊界**：
+  - **本機喚醒的對話**：照白天，Nous 可以接手、動頭、送指令。結束後 30 s 恢復強制。
+  - **對話剛結束、頭還沒放下的那幾分鐘**：尾巴 30 s 過後就擋，雖然頭還出力著；之後照既有計時，2 分鐘放開、共 12 分鐘放到休息姿勢。
+  - **Pi 沒對時**：當成休息時段，強制照樣生效。代價：Pi 開機後沒網路、還沒對時的時候，白天 Nous 主動開口也不會抬頭，要用喚醒詞。
+  - **本機操作**：控制台、`duckd-ctl`（engage、look、rise、表情、head-look）不經過這條規則，不受影響。導航的 `head-look` 是本機的，照常。
+  - **醒著時段的開始與結束設成一樣**（等於沒有醒著時段）：全天都是休息時段，Nous 主動開口一律不動頭。
+- **status**：`awake.rest_guard {active, local_conversation, local_conversation_started_at, tail_s, blocked{auto_engage, look, gesture, track, presence_motion}, last{at, what, presence}}`，看得出「因為休息時段被擋」。
+
 ## 3. 理由
 
 - 照使用者的情境做，同時把安全保護放在 duckd 本機（ADR-0001）。
@@ -218,6 +240,7 @@
 - 醒著時段，頭整天抬著、東張西望，直到電池預警、過熱或連續出力上限才放下。在不在座上都一樣，不需要充電量測。
 - 沒人看著時頭頸 4 顆會長時間出力，溫升與磨耗沒量過（§7）。
 - 頭在醒著閒置時由 duckd 本機出力，不需要 Nous 連著。
+- 休息時段 Nous 主動開口時頭不動（§2.11）；半夜的提醒只會有聲音與眼睛（出聲照 ADR-0032 與 duck-voice 的規則），頭不會抬。
 - 座上少了觸點監看等保護（§2.6），座上脖子 5° 的衝突要在第一次開上充電座前決定。
 - status 多了 `awake{enabled, period, reason, clock_synced, window, idle_pose, glance, docked_charging, all_day{wants, veto, engaged_s, break_remaining_s, last_rest}}`。`all_day` 在第一版叫 `dock_all_day`。
 
@@ -248,6 +271,9 @@
 5. 靜態左右擺頭：yaw 每 5° 一格到 ±30°，使用者看螢幕，找出開始花屏的角度。
 
 ## 8. 驗證層級
+
+休息時段的本機強制：`duckd/tests/test_rest_guard.py` 5 項（Nous 主動開口不接手、指令被拒；本機喚醒照白天、尾巴後恢復；沒對時算休息、白天不擋；本機操作不受影響；已出力時不跟對話動作）。喚醒詞是合成的 UDP 資料（mock）。既有測試預設關掉這條規則（`tests/conftest.py`），要測的標 `@pytest.mark.rest_guard`。
+
 
 duckd 的單元測試（MockBody，mock）。檔案 `duckd/tests/test_awake.py`，14 項：
 

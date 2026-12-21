@@ -358,5 +358,6 @@ def test_awake_fields_match_real_duckd():
     assert set(real) <= set(fake) and set(fake) - set(real) == {"mock"}
     assert set(real["glance"]) == set(fake["glance"]) and set(real["glance"]["now_deg"]) == set(fake["glance"]["now_deg"])
     assert set(real["all_day"]) == set(fake["all_day"])
+    assert set(real["rest_guard"]) == set(fake["rest_guard"]) and set(real["rest_guard"]["blocked"]) == set(fake["rest_guard"]["blocked"])
     assert real["docked_charging"] is None and fake["docked_charging"] is None
     assert real["window"] == fake["window"] == ["06:00", "23:00"]
