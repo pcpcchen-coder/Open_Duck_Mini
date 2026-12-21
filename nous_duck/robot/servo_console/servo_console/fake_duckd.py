@@ -39,6 +39,11 @@ A 線提案第 1、8 節）回覆，讓頁面不用真的鴨子就能開發與�
   head_block:<原因>|break|null, break_remaining_s}` 設 `awake.all_day.veto`。醒著閒置、頭出力時設了 veto，頭照 duckd 放到
   休息姿勢並放鬆（`last_rest` 記原因），之後不再東張西望；`break` 預設剩 600 s，到了自己解除。**不量電壓、溫度**，只為了在
   預覽示範頁面怎麼寫原因。
+- 休息時段擋 Nous 的頭部指令（A 線 #315，ADR-0031 §2.7；mock）：`awake.rest_guard` 的 `active` 是「休息時段而且不在本機喚醒的
+  對話裡」。假 duckd 沒有喚醒詞、也不真的擋指令：`fake-awake {local_conversation: true|false}` 模擬本機喚醒的對話，
+  `fake-awake {block: auto_engage|look|gesture|track|presence_motion}` 模擬一個被擋的指令（只計數、記 `last`）。
+- 電池預警門檻（mock）：`battery_alert` 有 `level`、`warn_v`（預設 7.2 V，`fake-power {warn_v}` 改，像設定頁的
+  `eyes.low_battery_warn_v`）、`refuse_v`、`alerts`；`level` 只跟著 `fake-awake` 的電池 veto 變。
 - 看路請求 `head-look {source: "mission", ttl_s ≤ 1, release, rise}`（A 線 #295；ADR-0029 §2.1）：請求有效時頭低到看路姿勢
   （head_pitch −38°，**角度照 duckd 預設，mock**），`rise` 回 `superseded`（`owner: "nav_look"`），status `head.owner` 是
   `nav_look`、`head.look` 有 `requested／active／blocked／at_pose／last`。請求結束（`release` 或過期）就抬回對話姿勢並停 60 s；
@@ -89,6 +94,9 @@ GLANCE_PITCH_MAX_DEG, GLANCE_YAW_MAX_DEG = 5.0, 10.0
 GLANCE_EVERY_S = 30.0
 AWAKE_VETOES = frozenset({"battery_warn", "battery_critical", "temperature", "break"})  # 再加 head_block:<原因>（ADR-0031 §2.5）
 AWAKE_BREAK_S = 10 * 60.0  # 連續出力 2 小時後休息多久（duckd 的 AWAKE_BREAK_S）
+BATTERY_WARN_DEFAULT_V = 7.2  # duckd battery_watch.WARN_DEFAULT_V（設定頁 eyes.low_battery_warn_v 可改）
+BATTERY_REFUSE_V = 6.6  # duckd limits.VOLT_REFUSE_V
+REST_GUARD_WHATS = ("auto_engage", "look", "gesture", "track", "presence_motion")
 GLANCE_SEQ_DEG = ((0.0, 0.0), (3.0, -8.0), (-2.0, 6.0), (4.0, 9.0), (-4.0, -5.0))  # (head_pitch, head_yaw) 偏移
 #: 看路請求（duckd/core.py，A 線 #295）：姿勢、請求有效秒數上限、到位容差。角度是 duckd 預設（mock）
 NAV_LOOK_POSE_DEG = {"neck_pitch": 0.0, "head_pitch": -38.0, "head_yaw": 0.0, "head_roll": 0.0}  # duckd 的 nav_look_pose 四軸都有
@@ -215,6 +223,9 @@ class FakeDuckd:
         self.rise_last: dict | None = None
         self.head_auto_engage = True  # mock：真的 duckd 預設關（設定頁「對話時讓頭出力」）；fake-head 改
         self.rise_stuck = False  # fake-head：抬不到（mock）
+        self.rest_guard = {"local_conversation": False, "started_at": None,  # 休息時段擋 Nous 的頭（mock，fake-awake 改）
+                           "blocked": dict.fromkeys(REST_GUARD_WHATS, 0), "last": None}
+        self.warn_v = BATTERY_WARN_DEFAULT_V  # 電池預警門檻（mock，fake-power 改）
         # 醒著時段（mock，fake-awake 改）：present=False 模擬沒有 awake 欄位的舊版 duckd
         self.awake = {"present": True, "enabled": True, "period": "awake", "reason": "schedule", "clock_synced": True}
         self._nav_look: dict | None = None  # 看路請求：{until, since, source}（A 線 #295）
@@ -333,10 +344,11 @@ class FakeDuckd:
             return None
         idle = self._awake_idle()
         p, y = self._glance(now) if idle else (0.0, 0.0)
-        guard = a["period"] == "rest"  # mock：假 duckd 沒有喚醒詞，休息時段一律當成「不是本機喚醒開始的對話」
-        return {"rest_guard": {"active": guard, "local_conversation": False, "local_conversation_started_at": None,
-                               "tail_s": 30.0, "blocked": {"auto_engage": 0, "look": 0, "gesture": 0, "track": 0,
-                                                           "presence_motion": 0}, "last": None},
+        g = self.rest_guard  # mock：假 duckd 沒有喚醒詞；fake-awake 的 local_conversation／block 模擬
+        return {"rest_guard": {"active": a["period"] == "rest" and not g["local_conversation"],
+                               "local_conversation": g["local_conversation"],
+                               "local_conversation_started_at": g["started_at"] if g["local_conversation"] else None,
+                               "tail_s": 30.0, "blocked": dict(g["blocked"]), "last": g["last"]},
                 "enabled": a["enabled"], "period": a["period"], "reason": a["reason"], "clock_synced": a["clock_synced"],
                 "window": list(AWAKE_WINDOW), "idle_pose": "talk" if idle else "level",
                 "glance": {"yaw_max_deg": GLANCE_YAW_MAX_DEG, "pitch_max_deg": GLANCE_PITCH_MAX_DEG,
@@ -362,6 +374,15 @@ class FakeDuckd:
             a["clock_synced"] = req["reason"] != "clock_unsynced"
             if not a["clock_synced"]:
                 a["period"] = "rest"  # 和 duckd 一樣：不知道幾點就當成休息
+        g = self.rest_guard
+        if "local_conversation" in req:
+            g["local_conversation"] = bool(req["local_conversation"])
+            g["started_at"] = round(now, 2) if g["local_conversation"] else None
+        if "block" in req:  # 模擬 Nous 的一個頭部指令在休息時段被擋（只計數，不真的擋）
+            if req["block"] not in REST_GUARD_WHATS:
+                return {"ok": False, "reason": "invalid", "error": f"block 要是 {'／'.join(REST_GUARD_WHATS)}"}
+            g["blocked"][req["block"]] += 1
+            g["last"] = {"at": round(now, 2), "what": req["block"], "presence": self.presence}
         if "veto" in req:
             v = req["veto"]
             if v is not None and v not in AWAKE_VETOES and not (isinstance(v, str) and v.startswith("head_block:")):
@@ -679,7 +700,8 @@ class FakeDuckd:
                 **({"look": self._look_view(now)} if "head-look" in self.cmds else {}),
             } if "look" in self.cmds and "drive-turn" in self.cmds else None,
             "rise_last": self.rise_last,
-            "battery_alert": {"filtered_v": self.pack_v, "reading_age_s": 0.4, "mock": True},
+            "battery_alert": {"level": self._battery_level(), "warn_v": self.warn_v, "refuse_v": BATTERY_REFUSE_V,
+                              "filtered_v": self.pack_v, "reading_age_s": 0.4, "alerts": 0, "mock": True},
             **({"awake": self._awake_status(now)} if self.awake["present"] and "fake-awake" in self.cmds else {}),
             "eyes": {"panel": "mock", "expression": self.expression,
                      **({"expression_source": self.expr_source,
@@ -983,7 +1005,15 @@ class FakeDuckd:
             self.throttled = None if req["throttled"] is None else int(req["throttled"])
         if "drive_v" in req:
             self.drive_v = float(req["drive_v"])
-        return {"ok": True, "mock": True, "pack_v": self.pack_v, "throttled": self.throttled, "drive_v": self.drive_v}
+        if "warn_v" in req:  # 設定頁的 eyes.low_battery_warn_v（mock）
+            self.warn_v = float(req["warn_v"])
+        return {"ok": True, "mock": True, "pack_v": self.pack_v, "throttled": self.throttled, "drive_v": self.drive_v,
+                "warn_v": self.warn_v}
+
+    def _battery_level(self) -> str:
+        """mock：不量電壓；fake-awake 的 veto 是電池的才跟著變（battery_warn → warn）。"""
+        v = self.awake.get("veto") or ""
+        return v.removeprefix("battery_") if v.startswith("battery_") else "ok"
 
     def _c_fake_head(self, req, now):
         """mock：「對話時讓頭出力」開關、抬頭會不會卡住。"""
