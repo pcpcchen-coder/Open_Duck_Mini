@@ -116,6 +116,19 @@ class RunnerConfig:
     #: （沒有 Nous）時送；之後由 Nous 下的任務關掉，由 Nous 決定怎麼表現。`express` 的 duration_s 上限 10 s，不會動頭。
     fail_express: bool = True
     fail_express_s: float = 4.0
+    #: 任務心跳（ADR-0032 §4.1.2）：本機指令 `{"cmd":"mission","id","origin","phase","ttl_s"}`，每 beat_every_s 一次，
+    #: 結束送 `release`。duckd 轉給 duck-voice（停止句在任務中才偵測）。舊版 duckd 回 unknown cmd 就只記一筆、照樣走。
+    mission_beat: bool = True
+    beat_every_s: float = 0.5
+    beat_ttl_s: float = 1.0
+    #: `console`（控制台、SSH）或 `voice`（duckd 為用說的出發開的任務）
+    origin: str = "console"
+    #: 任務 id：語音任務是 duckd 給的 `mission_id`（`tapgo run --mission-id`），心跳、事件的 `request_id` 都用它；
+    #: 沒給用導航自己的任務 id。
+    mission_id: str | None = None
+    #: 對外階段事件（ADR-0032 §4.3）：階段變了才發 `mission_progress`（`data.phase_change: true`），最快每 phase_min_gap_s 一則
+    phase_events: bool = True
+    phase_min_gap_s: float = 2.0
 
 
 #: 失敗時不抬頭的原因（安全或硬體；A 線 2026-12-21 提案、整合線定）。其他失敗（被停下、被擋、看不清楚、迷路）抬頭：旁邊多半有人。
@@ -232,6 +245,59 @@ def is_home_goal(duck_map, x: float, y: float) -> bool:
     return False
 
 
+#: 對外的階段名稱（ADR-0032 §4.3）：導航內部的階段 → 給語音、Nous、控制台看的階段。`announcing` 由 duckd 自己發（導航還沒開）。
+#: 停止區停車（前方鏡頭）、原地轉另外判斷（`public_phase`）。內部名稱放在 `data.detail`。
+PUBLIC_PHASE = {
+    "planning": "replanning",  # 出發前的第一次規劃不發（還沒 departing）；之後回到 planning 就是重新規劃
+    "navigating": "moving",
+    "final_turn": "arriving",
+    "final_settle": "arriving",
+    "undocking": "undocking",
+    "dock_approach": "docking",
+    "dock_turn": "docking",
+    "dock_back": "docking",
+    "dock_settle": "docking",
+    "dock_settle2": "docking",
+    "dock_retreat": "docking",
+}
+#: 出發前（`tapgo run` 已開、還沒送出第一筆前進或轉動）的任務心跳階段。只在心跳裡，不發事件。
+PHASE_PREPARING = "preparing"
+#: 本機語音停車的原因（ADR-0032 §4.1.2）：duckd 停車時記在 `drive-status.voice_stop.cause` 與 `last_stop.cause`（A 線 2026-12-21）
+VOICE_STOP_CAUSES = ("local_voice", "voice_not_listening")
+MISSION_ORIGINS = ("console", "voice")
+
+
+def public_phase(nav) -> str | None:
+    """導航現在的對外階段（ADR-0032 §4.3）；沒有任務是 None。"""
+    m = nav.mission
+    if m is None:
+        return None
+    if getattr(nav, "_stopzone_since", None) is not None:
+        return "stopped_obstacle"
+    p = PUBLIC_PHASE.get(m.phase, m.phase)
+    if p == "moving" and getattr(nav, "_turning", False):
+        return "turning"
+    return p
+
+
+def voice_stop(st: dict | None, baseline, mission_id: str | None) -> dict | None:
+    """這一趟是不是被本機語音停下（停止句、停止句沒在聽）。`baseline` 是任務開始時的 (`voice_stop`, `last_stop`)。
+
+    先看 duckd 的 `voice_stop {mission_id, keyword_id, t_ms, at, stale, cause}`（A 線 2026-12-21），和開始時不同才算；
+    沒有這個欄位（舊版）就看 `last_stop.cause`。`mission_id` 對不上（duckd 寧可多停）照樣算，另外標 `stale`。
+    回傳 {cause, mission_id, stale} 或 None。"""
+    if not isinstance(st, dict):
+        return None
+    base_vs, base_ls = baseline if isinstance(baseline, tuple) else (None, baseline)
+    for cur, base in ((st.get("voice_stop"), base_vs), (st.get("last_stop"), base_ls)):
+        if not isinstance(cur, dict) or cur == base or cur.get("cause") not in VOICE_STOP_CAUSES:
+            continue
+        mid = cur.get("mission_id")
+        stale = bool(cur.get("stale")) or (mid is not None and mission_id is not None and mid != mission_id)
+        return {"cause": cur["cause"], "mission_id": mid, "stale": stale}
+    return None
+
+
 def release_rise(ok: bool, reason: str | None, cause: str | None, arrive_rise: bool = True) -> bool:
     """任務結束放開看路時要不要抬頭：到點照 `arrive_rise`；失敗看原因（NO_RISE_CAUSES、imu_* 不抬）。"""
     if ok:
@@ -262,6 +328,13 @@ class RunResult:
     #: 失敗時的頭暈表情（§8.8）：沒送是 None；送了記 {expression, ok, error, sound}。`sound` 照抄 duckd 回覆
     #: （`played` true／false／null），不推定有聲音
     fail_express: dict | None = None
+    #: 任務心跳的紀錄：送了幾次、失敗幾次與第一個錯誤（舊版 duckd：unknown cmd）、結束時放開的結果
+    mission_beat: dict = field(default_factory=lambda: {"id": None, "origin": None, "sent": 0, "failed": 0, "error": None,
+                                                         "released": None})
+    #: 被本機語音停下時：{cause, mission_id, stale}（`voice_stop`）
+    voice_stop: dict | None = None
+    #: 發過的對外階段（依序）：{phase, detail, t（從執行器建立起算的秒數）}
+    phases: list = field(default_factory=list)
 
 
 class FrameBuilder:
@@ -400,6 +473,17 @@ class NavRunner:
         self._last_heading: dict | None = None
         #: duckd 有沒有做來源仲裁（看到自己的 drive-cmd 回覆帶 owner.source == mission 才算；之前用後備的偵測）
         self.arbitrated = False
+        if self.cfg.origin not in MISSION_ORIGINS:
+            raise ValueError(f"origin 要是 {MISSION_ORIGINS} 之一，收到 {self.cfg.origin!r}")
+        self._beat_t = -math.inf
+        self._departed = False
+        self._phase_last: str | None = None
+        self._phase_t = -math.inf
+        #: 任務開始前 duckd 的 `last_stop`（之後不同才算這一趟的停車）；None＝還沒讀到
+        self._stop_baseline = None
+        self._baseline_read = False
+        self._last_st: dict | None = None
+        self._t0 = clock()
 
     def _drive(self, cmd: str, **fields) -> dict | None:
         return self.request({"cmd": cmd, **fields, "source": SOURCE})
@@ -409,7 +493,7 @@ class NavRunner:
         """設定起點並開始任務（ADR-0028 §2.4：每個任務都從人擺好的起點出發）。"""
         self.nav.on_dock = False
         self.nav.loc.set_pose(start_pose, sigma_xy, sigma_yaw)
-        r = self.nav.go_to(place)
+        r = self.nav.go_to(place, request_id=self.cfg.mission_id)
         if r.get("status") != "accepted":
             self._finish(False, r.get("reason"), "rejected")
             return r
@@ -422,7 +506,20 @@ class NavRunner:
         """從給定的位姿與不確定度出發，走到地圖上的任意一點（ADR-0030）。"""
         self.nav.on_dock = False
         self.nav.loc.set_pose(start_pose, sigma_xy, sigma_yaw)
-        r = self.nav.go_to_point(x, y, yaw)
+        r = self.nav.go_to_point(x, y, yaw, request_id=self.cfg.mission_id)
+        if r.get("status") != "accepted":
+            self._finish(False, r.get("reason"), "rejected")
+            return r
+        self._status_ok_t = self.clock()
+        self._drive_start(self.clock())
+        return r
+
+    def begin_home(self, start_pose: Pose2D, sigma_xy: float = 0.02, sigma_yaw: float = 0.05) -> dict:
+        """回充（ADR-0032 §2.4）：走到座前 → 轉身 → 倒退進座 → 等充電訊號（導航核心的 `return_home`）。
+        地圖要有充電座（`nav.map.dock`）。從座前或其他地點出發；**不是從座上出發**（出座另外處理，§2.4.1 第 9 項）。"""
+        self.nav.on_dock = False
+        self.nav.loc.set_pose(start_pose, sigma_xy, sigma_yaw)
+        r = self.nav.return_home(request_id=self.cfg.mission_id)
         if r.get("status") != "accepted":
             self._finish(False, r.get("reason"), "rejected")
             return r
@@ -438,7 +535,7 @@ class NavRunner:
             return True
         if r and r.get("reason") == "preempted":  # 人擁有開車權（A 線預定讓 start 也看擁有權）
             self.result.preempted = {"from": "drive-start", "owner": r.get("owner")}
-            self._abort("operator_preempted", send_stop=False)
+            self._abort(self._voice_stop(self._last_st) or "operator_preempted", send_stop=False)
             return False
         if r and str(r.get("reason", "")) in ("imu_unavailable", "imu_calibration_invalid", "low_voltage"):
             # imu_bias_not_ready 是暫時的：靜止 1 s 後再試。low_voltage：duckd 剛因行駛中低電壓停車、保留期內（A 線 #288）
@@ -451,9 +548,13 @@ class NavRunner:
             return self.result
         now = self.clock()
         self._look(now)
+        self._beat(now)
         st = self.request({"cmd": "drive-status"})
         if st and st.get("ok"):
             self._status_ok_t = now
+            self._last_st = st
+            if not self._baseline_read:
+                self._stop_baseline, self._baseline_read = (st.get("voice_stop"), st.get("last_stop")), True
         elif self._status_ok_t is not None and now - self._status_ok_t > self.cfg.status_timeout_s:
             self._abort("duckd_unreachable")
             return self.result
@@ -471,7 +572,7 @@ class NavRunner:
                 o = st.get("owner")
                 if isinstance(o, dict) and o.get("source") not in (None, SOURCE):
                     self.result.preempted = {"from": "drive-status", "owner": o}
-                    self._abort("operator_preempted", send_stop=False)
+                    self._abort(self._voice_stop(st) or "operator_preempted", send_stop=False)
                     return self.result
             elif self._override_seen(st):
                 self._abort("console_override", send_stop=False)
@@ -484,7 +585,8 @@ class NavRunner:
             # （人按停止、安全條件、匯流排被借走）。讓：任務取消，不再 drive-start、不送指令（人的 drive-stop 會清掉擁有權，
             # 只看 owner 抓不到）。
             self.result.stopped = {"state": st.get("state"), "fault": list(st.get("fault") or [])}
-            self._abort("low_voltage" if low_voltage_stop(st) else "stopped_externally", send_stop=False)
+            vs = self._voice_stop(st)
+            self._abort(vs or ("low_voltage" if low_voltage_stop(st) else "stopped_externally"), send_stop=False)
             return self.result
 
         out = self.nav.step(frame)
@@ -500,6 +602,11 @@ class NavRunner:
             self._drive_start(now)  # 只在任務一開始、還沒送出過指令時重試（例如等零偏）
             if self.result.done:
                 return self.result
+        if not self._departed and (abs(out.vx) > 1e-4 or abs(out.yaw_rate) > 1e-4):
+            self._departed = True  # 第一筆前進或轉動之前發 departing（ADR-0032 §3.3 第 5 步）
+            self._phase_event("departing", "first_motion", now)
+        elif self._departed:
+            self._phase_tick(now)
         r = self._drive("drive-cmd", vx=round(out.vx, 4), vy=0.0, yaw=round(out.yaw_rate, 4), duration=self.cfg.command_s)
         if r and r.get("ok"):
             self._last_sent = (round(out.vx, 4), round(out.yaw_rate, 4))
@@ -509,9 +616,9 @@ class NavRunner:
                 self.arbitrated = True  # duckd 有仲裁：之後以它為準，不用後備的偵測
         elif r is not None:
             reason = str(r.get("reason") or "")
-            if reason == "preempted":  # 人在開車：讓，不重試、不搶回來（§2.3 第 1 點）
+            if reason == "preempted":  # 人在開車：讓，不重試、不搶回來（§2.3 第 1 點）；本機語音停車也是操作者身分
                 self.result.preempted = {"from": "drive-cmd", "owner": r.get("owner")}
-                self._abort("operator_preempted", send_stop=False)
+                self._abort(self._voice_stop(self._last_st) or "operator_preempted", send_stop=False)
             elif reason == "low_voltage":  # duckd 已照斜坡停車（A 線 #288）：不送 drive-stop，任務失敗
                 self._abort("low_voltage", send_stop=False)
             elif reason.startswith("imu_") or reason == "estop" or "estop" in str(r.get("error", "")).lower() or "緊急停止" in str(r.get("error", "")):
@@ -571,6 +678,65 @@ class NavRunner:
         last = (((rep or {}).get("look") or {}).get("last") or {}) if isinstance(rep, dict) else {}
         hl["released"] = {"rise": rise, "ok": bool(rep and rep.get("ok")), "rise_veto": last.get("rise_veto")}
 
+    # ------------------------------------------------------------ 任務心跳與對外階段（ADR-0032）
+    def beat_id(self) -> str | None:
+        if self.cfg.mission_id:
+            return self.cfg.mission_id
+        m = self.nav.mission or self.nav.last_mission
+        return None if m is None else m.mission_id
+
+    def current_phase(self) -> str | None:
+        return public_phase(self.nav) if self._departed else PHASE_PREPARING
+
+    def _beat(self, now: float) -> None:
+        """任務心跳：每 beat_every_s 送一次，帶現在的對外階段。duckd 只轉送、不解讀 `phase`。"""
+        if not self.cfg.mission_beat or now - self._beat_t < self.cfg.beat_every_s - 1e-6:  # 1e-6：浮點的 0.5 s 不多等一拍
+            return
+        mid = self.beat_id()
+        if mid is None:
+            return
+        self._beat_t = now
+        mb = self.result.mission_beat
+        mb["id"], mb["origin"] = mid, self.cfg.origin
+        mb["sent"] += 1
+        r = self.request({"cmd": "mission", "id": mid, "origin": self.cfg.origin, "phase": self.current_phase(),
+                          "ttl_s": self.cfg.beat_ttl_s})
+        if not r or not r.get("ok"):
+            mb["failed"] += 1
+            if mb["error"] is None:
+                mb["error"] = "no_reply" if r is None else (r.get("reason") or r.get("error"))
+
+    def _release_beat(self) -> None:
+        mb = self.result.mission_beat
+        if not self.cfg.mission_beat or mb["sent"] == 0 or mb["released"] is not None:
+            return
+        r = self.request({"cmd": "mission", "id": mb["id"], "release": True})
+        mb["released"] = {"ok": bool(r and r.get("ok"))}
+
+    def _phase_event(self, phase: str, detail: str | None, now: float) -> None:
+        self._phase_last, self._phase_t = phase, now
+        self.result.phases.append({"phase": phase, "detail": detail, "t": round(now - self._t0, 2)})
+        if not self.cfg.phase_events or self.nav.mission is None:
+            return
+        m = self.nav.mission
+        self.nav._emit("mission_progress", None, {"kind": m.kind, "phase": phase, "detail": detail, "phase_change": True,
+                                                  "origin": self.cfg.origin, "progress": round(m.progress, 3)})
+        self.result.events += self.nav.take_events()
+
+    def _phase_tick(self, now: float) -> None:
+        """階段變了才發；和上一則相隔不到 phase_min_gap_s 就先不發，時間到了還是不同的階段再發（中間的短暫階段會被跳過）。"""
+        p = public_phase(self.nav)
+        if p is None or p == self._phase_last or now - self._phase_t < self.cfg.phase_min_gap_s:
+            return
+        self._phase_event(p, self.nav.mission.phase, now)
+
+    def _voice_stop(self, st: dict | None) -> str | None:
+        vs = voice_stop(st, self._stop_baseline, self.beat_id()) if self._baseline_read else None
+        if vs is None:
+            return None
+        self.result.voice_stop = vs
+        return vs["cause"]
+
     # ------------------------------------------------------------ 結束
     def _abort(self, cause: str, send_stop: bool = True) -> None:
         if self.nav.mission is not None:
@@ -602,6 +768,7 @@ class NavRunner:
         if self._last_heading is not None:
             r.yaw_check["end"] = self._yaw_sample()
         self._release_look()
+        self._release_beat()
         self._fail_express()
 
     def _fail_express(self) -> None:
