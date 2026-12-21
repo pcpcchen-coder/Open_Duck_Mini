@@ -94,17 +94,33 @@ def test_feature_off_is_old_behaviour():
     assert abs(math.degrees(body.head["head_pitch"])) < 3
 
 
-def test_not_docked_still_releases_after_idle():
-    h, _ = _harness(neck=-58, head=-33, engage=False)
+def test_rest_period_still_releases_after_idle():
+    h, _ = _harness(hour=2, neck=-58, head=-33, engage=False)
     h.core.auto_release_idle_s = 5.0
     h.cmd("presence", {"state": "listening"})
     h.run(8.0)
     h.cmd("presence", {"state": "idle"})
     h.run(10.0)
-    assert h.core.parked  # 不在座上（目前一律不知道）：照舊放開，不整天出力
+    assert h.core.parked  # 休息時段：照舊放開
 
 
-def test_docked_all_day_engages_and_stays():
+def test_awake_holds_without_dock_until_battery_warn_and_reraises_only_after_fresh_ok():
+    h, body = _harness(neck=-58, head=-33, engage=False)
+    h.core.auto_release_idle_s = 5.0
+    assert h.core.docked_charging is None  # 不知道在不在充電：照樣整天抬頭（使用者「抬到電壓偏低才放下」）
+    h.run(15.0)
+    assert h.core.arbiter.head_enabled and math.degrees(body.head["head_pitch"]) > 8
+    h.run(60.0)
+    assert h.core.arbiter.head_enabled and not h.core.parked
+    h.core.battery._warn.on = True
+    h.run(15.0)
+    assert not h.core.arbiter.head_enabled and h.core.awake_last_rest["why"] == "battery_warn"
+    h.run(60.0)
+    assert not h.core.arbiter.head_enabled  # 預警還在（放鬆後讀不到電壓，等級保留）：不再自己抬
+    assert h.core.awake_view(h.t)["all_day"]["veto"] == "battery_warn"
+
+
+def test_awake_all_day_engages_and_stays_on_dock_too():
     h, body = _harness(neck=-58, head=-33, engage=False)
     h.core.auto_release_idle_s = 5.0
     h.core.docked_charging = True

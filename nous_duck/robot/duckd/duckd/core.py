@@ -185,8 +185,8 @@ class Duckd:
         self.battery = BatteryWatch()
         self.awake = AwakeSchedule()
         self.glance = Glance()
-        #: 在充電座上而且確認在充電（ADR-0018、ADR-0004 §3：INA219 量到充電電流）。**目前沒有來源**（INA219 沒裝、
-        #: 充電座沒實機回充過），一律 None＝不知道＝當成不在座上。之後由量到充電電流的程式設定
+        #: 在充電座上而且確認在充電（ADR-0018、ADR-0004 §3：INA219 量到充電電流）。**目前沒有來源**（INA219 沒裝），
+        #: 一律 None＝不知道。只回報，不影響整天抬頭（2026-12-21 起醒著時段不論在不在座上都抬到電池預警）
         self.docked_charging: bool | None = None
         self._awake_temp_hot = False
         self._awake_hot_since: float | None = None
@@ -1672,13 +1672,13 @@ class Duckd:
         return (self.features["awake_head_up"] and self.presence.state == "idle"
                 and self.awake.period(now)[0] == "awake")
 
-    def _awake_dock_wants(self, now: float) -> bool:
-        """在充電座上整天抬頭：醒著時段、開關開著、確認在充電（目前沒有來源，一律不成立）。"""
-        return (self.features["awake_head_up"] and self.docked_charging is True
-                and self.awake.period(now)[0] == "awake")
+    def _awake_hold_wants(self, now: float) -> bool:
+        """醒著時段整天抬頭（使用者 2026-12-21「抬到電壓偏低才放下」，整合線轉述）：醒著時段、開關開著就自己接手、
+        閒置不放；在不在充電座上都一樣（不需要充電量測）。放下只靠 `_awake_veto`（電池預警、過熱、連續出力上限…）。"""
+        return self.features["awake_head_up"] and self.awake.period(now)[0] == "awake"
 
     def _awake_veto(self, now: float, r: BodyReading) -> str | None:
-        """座上整天抬頭的保護（安全保護一律保留）：過熱（55 °C 放下、45 °C 才再抬）、電池預警或危險、頭部保護、
+        """醒著時段整天抬頭的保護（安全保護一律保留）：過熱（55 °C 放下、45 °C 才再抬）、電池預警或危險、頭部保護、
         連續出力上限後的休息時間。"""
         t = r.servo_temp_max_c if r.engaged else None  # 頭放鬆時匯流排關著，讀值不新
         if t is not None:
@@ -1707,7 +1707,7 @@ class Duckd:
         self._awake_engaged_since = None
         if why == "max_engaged":
             self._awake_break_until = now + AWAKE_BREAK_S
-        log.info("醒著時段（座上）：%s → 放到休息姿勢", why)
+        log.info("醒著時段整天抬頭：%s → 放到休息姿勢", why)
         self.begin_release(now, relax=True, why=f"awake: {why}")
 
     def awake_view(self, now: float) -> dict:
@@ -1722,7 +1722,7 @@ class Duckd:
                            "pitch_max_deg": round(math.degrees(self.glance.pitch_max), 1),
                            "now_deg": {"head_pitch": round(math.degrees(p), 1), "head_yaw": round(math.degrees(y), 1)}},
                 "docked_charging": self.docked_charging,
-                "dock_all_day": {"wants": self._awake_dock_wants(now), "veto": veto,
+                "all_day": {"wants": self._awake_hold_wants(now), "veto": veto,
                                  "engaged_s": None if self._awake_engaged_since is None
                                  else round(now - self._awake_engaged_since, 1),
                                  "break_remaining_s": None if self._awake_break_until is None
@@ -1746,13 +1746,13 @@ class Duckd:
             self._auto_engaged = False
             st.update(state="blocked", reason=f"匯流排借給{self.bus_lent['holder']}（調校模式）")
             return
-        dock = self._awake_dock_wants(now)
+        hold = self._awake_hold_wants(now)
         if not engaged:
             self._auto_engaged = False
             self._auto_idle_since = None
             self._awake_engaged_since = None
-            if dock and not active and self._awake_veto(now, r) is None:
-                active = True  # 座上醒著：照對話的方式接手、抬到對話姿勢（ADR-0031 §3）
+            if hold and not active and self._awake_veto(now, r) is None:
+                active = True  # 醒著時段：照對話的方式接手、抬到對話姿勢（ADR-0031 §2.6）
             if not active:
                 if st["state"] != "blocked" or now >= self._auto_next_try:
                     st.update(state="waiting", reason="")
@@ -1776,7 +1776,7 @@ class Duckd:
                 log.warning("對話時讓頭出力：接手失敗（%s），%d 秒後再試", why, AUTO_RETRY_S)
                 return
             self._auto_engaged = True
-            self._awake_engaged_since = now if dock else None
+            self._awake_engaged_since = now if hold else None
             st["engages"] += 1
             st.update(state="engaged", reason="")
             log.info("對話時讓頭出力：已接手頭部（presence=%s）", self.presence.state)
@@ -1791,7 +1791,7 @@ class Duckd:
             self._auto_next_try = now + AUTO_RETRY_S
             st.update(state="blocked", reason=f"{r.block[0]}: {r.block[1]}"[:160])
             return
-        if dock and self._releasing_until is None:
+        if hold and self._releasing_until is None:
             veto = self._awake_veto(now, r)
             if self._awake_engaged_since is None:
                 self._awake_engaged_since = now
@@ -1804,7 +1804,7 @@ class Duckd:
                 st.update(state="releasing", reason=f"awake: {veto}")
                 return
             if veto is None:
-                self._auto_idle_since = None  # 座上醒著：閒置不放開（整天抬頭）
+                self._auto_idle_since = None  # 醒著時段：閒置不放開（整天抬頭，直到 veto）
                 return
         if active or self.head_hold is not None or self._nav_requested(now):  # 對話中、本機 look／動作停留中、看路中：不算閒置
             self._auto_idle_since = None
