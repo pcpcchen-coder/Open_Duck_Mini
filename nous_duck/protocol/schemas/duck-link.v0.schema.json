@@ -156,7 +156,9 @@
         "estop_latched", "fallen", "not_standing", "paused",
         "controller_active", "link_degraded", "busy_mission", "no_mission",
         "unknown_name", "privacy", "hardware_fault", "low_battery", "overheat", "not_localized", "internal",
-        "not_allowed"
+        "not_allowed",
+        "not_present", "voice_not_listening", "no_path", "forbidden", "too_far_distance", "too_far_uncertain",
+        "dock_not_installed", "no_dock", "already_there", "cancelled"
       ]
     },
     "state": {

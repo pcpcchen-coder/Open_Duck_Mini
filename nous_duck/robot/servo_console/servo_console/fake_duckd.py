@@ -35,6 +35,10 @@ A 線提案第 1、8 節）回覆，讓頁面不用真的鴨子就能開發與�
   （**簡化**：每 30 s 換一個固定的方向，真的 duckd 是 20～40 s 隨機、平滑）。`docked_charging` 和真的 duckd 一樣是 null（沒有充電量測）。
   `fake-awake {present, enabled, period: awake|rest, reason: schedule|clock_unsynced}` 改；`present: false` 拿掉這個欄位，
   模擬 #301 之前的 duckd。**時段不看時鐘**，預設「醒著」。
+- 整天抬頭被擋（A 線 #313，ADR-0031 第二版 §2.5；mock）：`fake-awake {veto: battery_warn|battery_critical|temperature|
+  head_block:<原因>|break|null, break_remaining_s}` 設 `awake.all_day.veto`。醒著閒置、頭出力時設了 veto，頭照 duckd 放到
+  休息姿勢並放鬆（`last_rest` 記原因），之後不再東張西望；`break` 預設剩 600 s，到了自己解除。**不量電壓、溫度**，只為了在
+  預覽示範頁面怎麼寫原因。
 - 看路請求 `head-look {source: "mission", ttl_s ≤ 1, release, rise}`（A 線 #295；ADR-0029 §2.1）：請求有效時頭低到看路姿勢
   （head_pitch −38°，**角度照 duckd 預設，mock**），`rise` 回 `superseded`（`owner: "nav_look"`），status `head.owner` 是
   `nav_look`、`head.look` 有 `requested／active／blocked／at_pose／last`。請求結束（`release` 或過期）就抬回對話姿勢並停 60 s；
@@ -83,6 +87,8 @@ RISE_WAIT_S = 12.0
 AWAKE_WINDOW = ["06:00", "23:00"]
 GLANCE_PITCH_MAX_DEG, GLANCE_YAW_MAX_DEG = 5.0, 10.0
 GLANCE_EVERY_S = 30.0
+AWAKE_VETOES = frozenset({"battery_warn", "battery_critical", "temperature", "break"})  # 再加 head_block:<原因>（ADR-0031 §2.5）
+AWAKE_BREAK_S = 10 * 60.0  # 連續出力 2 小時後休息多久（duckd 的 AWAKE_BREAK_S）
 GLANCE_SEQ_DEG = ((0.0, 0.0), (3.0, -8.0), (-2.0, 6.0), (4.0, 9.0), (-4.0, -5.0))  # (head_pitch, head_yaw) 偏移
 #: 看路請求（duckd/core.py，A 線 #295）：姿勢、請求有效秒數上限、到位容差。角度是 duckd 預設（mock）
 NAV_LOOK_POSE_DEG = {"neck_pitch": 0.0, "head_pitch": -38.0, "head_yaw": 0.0, "head_roll": 0.0}  # duckd 的 nav_look_pose 四軸都有
@@ -315,7 +321,7 @@ class FakeDuckd:
     def _awake_idle(self) -> bool:
         a = self.awake
         return ("fake-awake" in self.cmds and a["present"] and a["enabled"] and a["period"] == "awake"
-                and self.presence == "idle")
+                and self.presence == "idle" and self._awake_veto_now(self.clock()) is None)
 
     @staticmethod
     def _glance(now: float) -> tuple[float, float]:
@@ -356,7 +362,33 @@ class FakeDuckd:
             a["clock_synced"] = req["reason"] != "clock_unsynced"
             if not a["clock_synced"]:
                 a["period"] = "rest"  # 和 duckd 一樣：不知道幾點就當成休息
-        return {"ok": True, "mock": True, "awake": self._awake_view(now)}
+        if "veto" in req:
+            v = req["veto"]
+            if v is not None and v not in AWAKE_VETOES and not (isinstance(v, str) and v.startswith("head_block:")):
+                return {"ok": False, "reason": "invalid", "error": f"veto 要是 {'／'.join(sorted(AWAKE_VETOES))}／head_block:<原因>／null"}
+            idle_before = self._awake_idle()
+            a["veto"] = v
+            a["break_until"] = now + float(req.get("break_remaining_s", AWAKE_BREAK_S)) if v == "break" else None
+            if v is not None and idle_before and self.engaged and not self._nav_requested(now):
+                a["last_rest"] = {"at": round(now, 2), "why": "max_engaged" if v == "break" else v}
+                self._c_rest({}, now)  # 和 duckd 一樣：放到休息姿勢、放鬆（簡化：不走放下的過程）
+        return {"ok": True, "mock": True, "awake": self._awake_status(now)}
+
+    def _awake_veto_now(self, now: float) -> str | None:
+        a = self.awake
+        if a.get("veto") == "break" and a.get("break_until") is not None and now >= a["break_until"]:
+            a["veto"] = None  # 休息時間到
+        return a.get("veto")
+
+    def _awake_status(self, now: float) -> dict | None:
+        """status 的 `awake`：`_awake_view` 再填上整天抬頭被擋的原因（fake-awake veto；mock）。"""
+        view = self._awake_view(now)
+        a = self.awake
+        if view is not None and view.get("all_day") is not None:
+            bu = a.get("break_until")
+            view["all_day"].update(veto=self._awake_veto_now(now), last_rest=a.get("last_rest"),
+                                   break_remaining_s=None if bu is None else round(max(0.0, bu - now), 1))
+        return view
 
     # ------------------------------------------------------------ 看路請求（A 線 #295 的規則，簡化；mock）
     def _nav_requested(self, now: float) -> bool:
@@ -648,7 +680,7 @@ class FakeDuckd:
             } if "look" in self.cmds and "drive-turn" in self.cmds else None,
             "rise_last": self.rise_last,
             "battery_alert": {"filtered_v": self.pack_v, "reading_age_s": 0.4, "mock": True},
-            **({"awake": self._awake_view(now)} if self.awake["present"] and "fake-awake" in self.cmds else {}),
+            **({"awake": self._awake_status(now)} if self.awake["present"] and "fake-awake" in self.cmds else {}),
             "eyes": {"panel": "mock", "expression": self.expression,
                      **({"expression_source": self.expr_source,
                          "expression_until_s": None if self.expr_until is None else round(max(0.0, self.expr_until - now), 2)}

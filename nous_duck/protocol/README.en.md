@@ -26,6 +26,27 @@ Key points of v0:
 - **`capabilities`**: each capability reports `available` / `degraded` / `unsupported` / `mock`. Hardware that is absent or unverified must not be reported as `available`.
 - A simulated or mock end must set `mock: true` in `hello` and `state`.
 
+## Version rule: when a change may skip the version bump (written down 2026-12-21)
+
+The rule in [CLAUDE.md](../../CLAUDE.md) is "change the schema first and bump the version". The few "no version bump" changes since v0 were exceptions, each justified only in its own section; this section turns the exception into one rule, and later changes are judged by it.
+
+**Why the version is not bumped for now**: both ends refuse a `protocol_version` they do not know — AIOS closes the connection; duckd drops that message, and a dropped `heartbeat` lets the lease expire so the duck stops. So a version bump needs version negotiation first; until then, bumping the version means old and new ends cannot connect at all.
+
+**Changes that may skip the version bump** ("additions only") must meet all three conditions:
+
+1. **Add only; never change or remove**: only new optional fields, new commands (`action`), new event names, or **new** values in an enum. Existing fields keep their type, meaning, unit and required-or-optional status; existing enum values are not renamed, removed or given a new meaning.
+2. **When the old end receives something new, the outcome is only "not done" or "unknown", never a false success**. By location there are three cases:
+   - **Locations the old end ignores** (the `hello` level has no `additionalProperties: false`): the new field is ignored and behaviour is unchanged.
+   - **Locations where the old end rejects the whole message** (for example `command.params`, or a closed enum such as `ack.reason`): the section must say what happens after the rejection, and it must be one of these two:
+     - the sending end checks that the peer supports it before sending (for example `express.until` is sent only to a duck whose `hello` lists `speech_emotions`); or
+     - the receiving end drops that message and the result is "unknown", not success. For `ack`: an old Nous fails validation on the new `reason` and drops the whole ack; the command times out waiting for it and the tool result is `unknown` ("The command was sent but the duck did not reply in time. The outcome is unknown; please check the duck."), never success and never "not executed".
+   - **Things only the new end sends**: the old end never meets them, but the two conditions above still hold.
+3. **Safety does not depend on new fields**: the duck's local safety checks (falls, overheating, low voltage, link loss, keep-out zones, presence checks) are never relaxed because the peer is an old version.
+
+**Every other change needs a version bump** (and version negotiation first): renaming, removing, changing a type or unit, changing the meaning of an existing value, making an optional field required, or turning an open location into a closed one.
+
+**Every "additions only" change must**: add a section below (marked "no version bump" with the date), say what the old end does, add examples to `examples/valid.jsonl` / `invalid.jsonl` with tests, and be recorded in the [change log](#change-log).
+
 ## Named moves (2026-11-29, no version bump)
 
 The user configures "what you say → which move" on the duck settings page ([proposal](../nous_adapter/docs/voice-move-mapping-proposal.en.md)). The protocol only gains one field that **older ends ignore**, and `protocol_version` stays `"0.1"`:
@@ -68,6 +89,60 @@ The user sets "how long the duck waits for you to start speaking after it wakes"
   - **From Nous**: the seconds it is **using now** (read-back). After a duck `hello` with a different value, Nous uses it from the **next wake** (a call in progress keeps its value) and re-sends its own `hello` with the new value. Absent from Nous: Nous does not support this setting.
 - **When it counts as applied**: the settings page shows "applied" only when the value Nous reports equals the value the duck sent. When Nous is not connected, does not report the field (older version), or reports a different value, the page shows that reason instead.
 - **Privacy cost**: the longer the wait, the longer microphone audio from a false wake is sent to Nous; the settings page description says so.
+
+## Sending the duck somewhere at home by voice: ack reasons (2026-12-21, no version bump)
+
+[ADR-0032](../docs/adr/ADR-0032-voice-go-to-attended.md): the user, next to the duck, says the wake word and tells it "go to <place>" or "go home". When `go_to` / `return_home` is rejected, the user needs to hear **why**, and the old `ack.reason` enum cannot tell the cases apart. Following the [version rule](#version-rule-when-a-change-may-skip-the-version-bump-written-down-2026-12-21) above, 10 values are only **added** to `$defs/reason`; `protocol_version` stays `"0.1"`.
+
+**Principle** (set by the integration line on 2026-12-21): reuse an existing value only when the meaning is truly the same; every case where the user should hear something different gets its own new value. The exact duckd / tapgo code goes in `ack.detail` (plain text for people reading logs; Nous **never picks its words from it**). No private `data.code` convention. The tables below are settled by lines A, B and C together (lines A and C both agreed on 2026-12-21).
+
+New values:
+
+| `reason` | When | What the user hears | Exact codes (in `detail`) |
+|---|---|---|---|
+| `not_present` | Presence check failed: not a conversation started by the duck's own wake word, no presence in it, lease not OK, or more than 10 minutes since the wake | Call it with the wake word next to the duck and it will go | `not_present` |
+| `voice_not_listening` | The stop phrase cannot be heard right now (duck-voice not listening). duckd does not check this at ack time today; it only appears after setting off, as `mission_failed`; the value stays available for acks | The duck cannot hear "stop" right now, so it will not set off | `voice_not_listening` |
+| `no_path` | Cannot get there, or cannot stand there | It cannot get there from here | `no_path`, `unknown_area`, `not_standable`, `outside_map`, `blocked_goal` |
+| `forbidden` | The destination is in or too close to a keep-out zone | That is a keep-out zone | `forbidden` |
+| `too_far_distance` | The path is longer than the distance limit (10 m) | Too far, beyond the distance it can go | `too_far_distance` |
+| `too_far_uncertain` | Odometry only; the position estimate would go bad on the way (σ limit 0.30 m) | Too far; it would lose track of where it is | `too_far_uncertain` |
+| `dock_not_installed` | Docking is not switched on yet (duckd was started without `--dock-installed`; it is turned on only after docking is verified on the real duck): `return_home` is rejected outright and the duck does not go to the spot in front of the dock (the user's decision on 2026-12-21, ADR-0032 §2.4) | The dock isn't set up yet, so I can't go back and charge by myself | `dock_not_installed` |
+| `no_dock` | No dock position has been set in the console | There is no dock on the map | `no_dock` |
+| `already_there` | Already at the destination (except docking: being in front of the dock does not count, it still turns and backs in) | It is already there | `already_here` |
+| `cancelled` | Nous sent `stop` while `tapgo check` was still running, so this one request was cancelled by the later stop (unlike `paused`, which is the duck's current state; voice missions ignore it, and the next request can go ahead) | You just said stop, so it won't set off this time | `cancelled` |
+
+Existing values reused (same meaning):
+
+| Existing `reason` | Exact codes (in `detail`) |
+|---|---|
+| `busy_mission` | `busy` |
+| `controller_active` | `operator_driving` |
+| `not_localized` | `pose_unknown`, `pose_stale`, `not_localized` |
+| `unknown_name` | `unknown_place` |
+| `unsupported` | `navigation_off` |
+| `low_battery` | `low_voltage` |
+| `hardware_fault` | `voltage_unknown`, `throttled`, `head_not_engaged` |
+| `estop_latched` | `estop` |
+| `internal` | `check_failed`, `check_timeout`, `lock_unreadable`, `duckd_unreachable`, `usage` (tapgo argument error) |
+
+- **An old Nous receiving a new value**: fails schema validation and drops the whole ack; the command times out waiting for it and the tool result is `unknown`, never success. An old duckd never sends the new values.
+- **Failures after setting off** (`mission_failed`) use `event.reason`, which is already an open name format and is not affected by this table. `reason` carries the navigation or duckd code directly (for example `cancelled`, `blocked`, `lost`, `dock_failed`, `timeout`, `voice_not_listening`, `mission_not_started`, `conversation_ended`, `nav_exited`, `nav_bad_output`); the finer cause is in `data.cause` or `data.detail` (for example the stop phrase: `cancelled` + `data.cause: local_voice`).
+- **The two `cancelled` are different**: the ack's `reason: cancelled` = this one `go_to` / `return_home` was cancelled by `stop` during the route check, so it was **not accepted, has no `mission_id`, and the duck did not move**; the event `mission_failed` with `reason: cancelled` = a mission that was accepted and set off was cancelled (stop phrase, console, Nous's `cancel_mission`), with the finer cause in `data.cause`. Nous tells them apart by message type (ack or event), so they never mix.
+- A phase-change `mission_progress` carries `data.phase_change: true`, and `data.phase` is the public name (ADR-0032 §4.3).
+- **The ack comes late**: duckd waits for `tapgo check` to finish before answering accepted / rejected, usually 1–3 s and at most about 20 s (the check timeout). Nous must wait longer than that for the `go_to` / `return_home` ack, and longer than `ttl_ms`. duckd checks `ttl_ms` when it receives the command, before handling it (`expired`); how long the check runs does not matter.
+- Phases after acceptance: ack `accepted` + `mission_id`, then `mission_progress {phase: "announcing", place}`; `departing` comes only after Nous has spoken the announcement.
+
+## Change log
+
+Changes since v0 (none bumped the version; see the [version rule](#version-rule-when-a-change-may-skip-the-version-bump-written-down-2026-12-21)):
+
+| Date | Change | Old end |
+|---|---|---|
+| 2026-11-29 | `hello.moves` (named moves) | Ignores it |
+| 2026-12-04 | `hello.voice_settings`, `hello.voice_expressions`, commands `settings_get`, `settings_change`, ack reason `not_allowed` | Ignores the new fields; drops new commands and the new reason as schema-invalid |
+| 2026-12-04 | `hello.speech_emotions`, `express.until` | Ignores them; `until` is sent only to a duck whose hello lists `speech_emotions` |
+| 2026-12-04 | `hello.wake_silence_s` | Ignores it |
+| 2026-12-21 | New ack reasons `not_present`, `voice_not_listening`, `no_path`, `forbidden`, `too_far_distance`, `too_far_uncertain`, `dock_not_installed`, `no_dock`, `already_there`, `cancelled` (ADR-0032) | An old Nous drops that ack; the tool result is `unknown` |
 
 ## Responsibility
 

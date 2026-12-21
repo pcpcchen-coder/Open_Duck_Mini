@@ -26,6 +26,27 @@ v0 的重點：
 - **`capabilities`**：每項能力回報 `available`／`degraded`／`unsupported`／`mock`。硬體沒裝或沒驗證過，不能回 `available`。
 - 模擬或 mock 的一端，`hello` 與 `state` 必須帶 `mock: true`。
 
+## 版本規則：什麼時候可以不升版號（2026-12-21 寫明）
+
+[CLAUDE.md](../../CLAUDE.md) 的規則是「改協定先改 schema 並升版」。v0 之後幾次「不升版號」都是例外，以前只在各段各自說明理由；這裡把例外的條件寫成一條規則，之後的變更照這條判斷。
+
+**為什麼現在不升版號**：兩端遇到不認得的 `protocol_version` 都不收——AIOS 會斷線；duckd 會丟掉那則訊息，丟掉 `heartbeat` 就會因租約到期而停下。所以升版號要先有版本協商；在那之前，升版號等於「新舊兩端完全不能連」。
+
+**可以不升版號的變更**（「只新增」），三個條件都要成立：
+
+1. **只加，不改、不刪**：只新增可省略的欄位、新的指令（`action`）、新的事件名稱，或在列舉裡**新增**值。已有欄位的型別、意思、單位、必填與否都不變；已有的列舉值不改名、不移除、不換意思。
+2. **舊的一端收到新東西時，結果只會是「沒做」或「不知道」，不會是假成功**。依位置分成三種：
+   - **舊的一端會忽略的位置**（`hello` 這一層沒有 `additionalProperties: false`）：新欄位被忽略，行為和以前一樣。
+   - **舊的一端會整則拒收的位置**（例如 `command.params`、`ack.reason` 這種封閉的列舉）：要寫明拒收之後會怎樣，而且必須落在下面兩種之一：
+     - 送出的一端先確認對方支援才送（例如 `express.until` 只送給 `hello` 帶了 `speech_emotions` 的鴨子）；或
+     - 收到的一端丟掉那則訊息後，結果是「不知道」而不是成功。以 `ack` 為例：舊的 Nous 驗不過新的 `reason`，整則 ack 丟掉，指令等不到 ack 就逾時，工具結果是 `unknown`（「指令已送出，但鴨子沒有在時限內回覆，結果不明，請看一下鴨子。」），不會說成功，也不會說沒執行。
+   - **只有新的一端會送的東西**：舊的一端不會遇到，但上面兩條一樣要成立。
+3. **安全判斷不靠新欄位**：鴨子本機的安全檢查（跌倒、過熱、低電壓、通訊中斷、禁區、在場檢查）不能因為對方是舊版就放寬。
+
+**其他變更都要升版號**（而且要先做版本協商）：改名、移除、改型別或單位、改已有值的意思、把可省略改成必填、把開放的位置改成封閉。
+
+**每次「只新增」都要**：在下面加一段（標「不升版號」與日期）、寫明舊的一端會怎樣、加 `examples/valid.jsonl`／`invalid.jsonl` 的例子與測試，並記在[變更紀錄](#變更紀錄)。
+
 ## 具名動作（2026-11-29，不升版號）
 
 使用者在鴨子設定頁設定「說什麼 → 做什麼動作」（[提案](../nous_adapter/docs/voice-move-mapping-proposal.md)）。協定只加一個**舊的一端會忽略**的欄位，`protocol_version` 維持 `"0.1"`：
@@ -68,6 +89,60 @@ v0 的重點：
 - **隱私代價**：時間越長，誤喚醒時麥克風聲音送到 Nous 的時間也越長；設定頁的說明寫了這一點。
 
 以下「預計內容」是 2026-11-12 的原規劃，保留當紀錄；v0 把 command／state／event／mission 合成一個檔案。
+
+## 用說的叫鴨子去家裡某處：ack 原因（2026-12-21，不升版號）
+
+[ADR-0032](../docs/adr/ADR-0032-voice-go-to-attended.md)：使用者在鴨子旁邊用喚醒詞叫它「去〈地點〉」「回家」。`go_to`／`return_home` 被拒絕時，使用者要聽到**為什麼**，原本的 `ack.reason` 列舉不夠分。照上面的[版本規則](#版本規則什麼時候可以不升版號2026-12-21-寫明)只在 `$defs/reason` **新增** 10 個值，`protocol_version` 維持 `"0.1"`。
+
+**原則**（整合線 2026-12-21 定）：語意真的相同才沿用現有值；使用者要聽到不同說法的，各給一個新值。duckd／tapgo 的精確代碼放 `ack.detail`（純文字，給人看記錄用；Nous **不靠它選話**）。不另外開 `data.code` 這種私下約定。下面的對應表由 A、B、C 三線定案（2026-12-21 A、C 線都已同意）。
+
+新增的值：
+
+| `reason` | 什麼時候 | 使用者聽到的意思 | 精確代碼（放 `detail`） |
+|---|---|---|---|
+| `not_present` | 在場檢查沒過：不是本機喚醒詞開始的對話、這段沒收到 presence、租約不正常、喚醒超過 10 分鐘 | 要在鴨子旁邊用喚醒詞叫它才會出發 | `not_present` |
+| `voice_not_listening` | 停止句現在聽不到（duck-voice 沒在聽）。目前 duckd 在 ack 時不判斷，只在出發後以 `mission_failed` 出現；值保留給 ack 用 | 鴨子現在聽不到「停」，先不出發 | `voice_not_listening` |
+| `no_path` | 走不到或那裡站不下 | 從這裡走不到那裡 | `no_path`、`unknown_area`、`not_standable`、`outside_map`、`blocked_goal` |
+| `forbidden` | 目的地在禁區或太靠近禁區 | 那裡是禁區 | `forbidden` |
+| `too_far_distance` | 路徑超過距離上限（10 m） | 太遠了，超過能走的距離 | `too_far_distance` |
+| `too_far_uncertain` | 只靠里程，走到一半位置就會估不準（σ 上限 0.30 m） | 太遠了，走過去會不知道自己在哪 | `too_far_uncertain` |
+| `dock_not_installed` | 回充功能還沒開（duckd 啟動時沒有加 `--dock-installed`；要實機回充驗過才打開）：`return_home` 直接拒絕，不走到座前（使用者 2026-12-21 決定，ADR-0032 §2.4） | 充電座還沒設定好，我還不能自己回去充電 | `dock_not_installed` |
+| `no_dock` | 控制台沒有設定充電座的位置 | 地圖上沒有充電座的位置 | `no_dock` |
+| `already_there` | 已經在目的地（回充例外：已經在座前不算，照樣轉身、倒退） | 已經在那裡了 | `already_here` |
+| `cancelled` | `tapgo check` 還在跑時收到 Nous 的 `stop`，這一則被後來的停止取消（和 `paused` 不同：`paused` 是鴨子現在的狀態，語音任務不看它，下次照樣可以叫它出發） | 剛剛叫停了，這次不出發 | `cancelled` |
+
+沿用現有值（語意相同）：
+
+| 現有 `reason` | 精確代碼（放 `detail`） |
+|---|---|
+| `busy_mission` | `busy` |
+| `controller_active` | `operator_driving` |
+| `not_localized` | `pose_unknown`、`pose_stale`、`not_localized` |
+| `unknown_name` | `unknown_place` |
+| `unsupported` | `navigation_off` |
+| `low_battery` | `low_voltage` |
+| `hardware_fault` | `voltage_unknown`、`throttled`、`head_not_engaged` |
+| `estop_latched` | `estop` |
+| `internal` | `check_failed`、`check_timeout`、`lock_unreadable`、`duckd_unreachable`、`usage`（tapgo 參數錯誤） |
+
+- **舊的 Nous 收到新的值**：驗不過 schema，整則 ack 丟掉；指令等不到 ack 逾時，工具結果是 `unknown`，不會說成功。舊的 duckd 不會送新的值。
+- **出發後的失敗**（`mission_failed`）用 `event.reason`，它本來就是開放的 name 格式，不受這張表影響。`reason` 直接放導航或 duckd 的代碼（例如 `cancelled`、`blocked`、`lost`、`dock_failed`、`timeout`、`voice_not_listening`、`mission_not_started`、`conversation_ended`、`nav_exited`、`nav_bad_output`），細的原因在 `data.cause` 或 `data.detail`（例如停止句：`cancelled`＋`data.cause: local_voice`）。
+- **兩個 `cancelled` 不一樣**：ack 的 `reason: cancelled`＝這一則 `go_to`／`return_home` 在路線檢查途中被 `stop` 取消，**沒有受理、沒有 `mission_id`、車沒動**；事件 `mission_failed` 的 `reason: cancelled`＝已經受理、出發後的任務被取消（停止句、控制台、Nous 的 `cancel_mission`），細的原因看 `data.cause`。Nous 用訊息類型（ack 或 event）分辨，不會混在一起。
+- 階段改變的 `mission_progress` 帶 `data.phase_change: true`，`data.phase` 是對外的名稱（ADR-0032 §4.3）。
+- **ack 會晚**：duckd 要等 `tapgo check` 跑完才回 accepted／rejected，通常 1～3 秒，最長約 20 秒（檢查逾時）。Nous 等 `go_to`／`return_home` 的 ack 要等得比這久，也比 `ttl_ms` 久。`ttl_ms` 是 duckd 收到指令、開始處理前判斷的（`expired`），檢查跑多久不影響。
+- 受理之後的階段：ack `accepted`＋`mission_id`，接著 `mission_progress {phase: "announcing", place}`；Nous 念完複誦句後才有 `departing`。
+
+## 變更紀錄
+
+v0 之後的變更（都沒有升版號；規則見[版本規則](#版本規則什麼時候可以不升版號2026-12-21-寫明)）：
+
+| 日期 | 變更 | 舊的一端 |
+|---|---|---|
+| 2026-11-29 | `hello.moves`（具名動作） | 忽略 |
+| 2026-12-04 | `hello.voice_settings`、`hello.voice_expressions`，指令 `settings_get`、`settings_change`，ack reason `not_allowed` | 忽略新欄位；新指令與新 reason 驗不過 schema 就丟掉 |
+| 2026-12-04 | `hello.speech_emotions`、`express.until` | 忽略；`until` 只送給 hello 帶了 `speech_emotions` 的鴨子 |
+| 2026-12-04 | `hello.wake_silence_s` | 忽略 |
+| 2026-12-21 | ack reason 新增 `not_present`、`voice_not_listening`、`no_path`、`forbidden`、`too_far_distance`、`too_far_uncertain`、`dock_not_installed`、`no_dock`、`already_there`、`cancelled`（ADR-0032） | 舊的 Nous 丟掉那則 ack，工具結果 `unknown` |
 
 ## 職責
 
