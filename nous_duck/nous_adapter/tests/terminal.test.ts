@@ -241,7 +241,10 @@ describe("DuckTerminal：事件入口（對 mock 鴨子）", () => {
     const id = (started.data as { mission_id: string }).mission_id;
     await until(() => terminal.mission(id)?.status === "done");
     expect(terminal.mission(id)).toMatchObject({ status: "done", progress: 0.5, phase: "moving" });
+    // ADR-0032：go_to 先 announcing（等 Nous 念複誦句）、再 departing，然後才是移動中的進度與完成。
     expect(delivered.filter((e) => e.category === "mission").map((e) => [e.name, e.attention])).toEqual([
+      ["mission_progress", "info"],
+      ["mission_progress", "info"],
       ["mission_progress", "info"],
       ["mission_done", "notify"],
     ]);
