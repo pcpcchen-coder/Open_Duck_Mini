@@ -50,6 +50,7 @@ from .playback import AplaySink, DuckAudioOut, GateConfig, PlaybackGate, RefSink
 from .mixer import TOLERANCE_PCT, MixerError, SpeakerMixer, card_of
 from .speaker import SpeakerNotFound, find_speaker
 from .session import Action, SessionConfig, State, VoiceSession
+from .stop_phrase import ListenInputs, MissionListen
 from .voice import make_voice_changer
 
 log = logging.getLogger("duck-voice")
@@ -59,6 +60,8 @@ DOWNLINK = {"rate": 24000, "format": "s16le", "channels": 1}
 SPEAKER = None  # 啟動時用 speaker.find_speaker() 找（換喇叭不用改程式）
 SETTINGS_SERVICE = "duck-voice"
 WAKE_CONFIG = AUDIO_ROOT / "config" / "wake_keywords.json"
+#: 導航任務中的停止句（ADR-0032 §4.1）：同一個模型、另一組關鍵詞、另一個開關
+STOP_CONFIG = AUDIO_ROOT / "config" / "stop_phrases.json"
 
 #: 設定鍵 → 這個服務用到的值（登記在 robot/settings/duck_settings/schema.py）。
 KEYS = (
@@ -160,6 +163,12 @@ class VoiceService:
         self._level = 0.0
         self.mic_status = "off"
         self.health = MicHealth()
+        #: 停止句（ADR-0032 §4.1.2）：任務心跳有效時才偵測；和喚醒詞的開關（`kws_on`）分開
+        self.mission = MissionListen()
+        self.stop_on = threading.Event()
+        self._stop_fed_at: float | None = None
+        self.stop_engine_error: str | None = None
+        self._presence_state = "idle"
         self._health_reported = ""
         self.wakes = 0
         #: 喇叭硬體音量（`audio.speaker_volume`）：實際回讀到的值與失敗原因。對話的聲音只能靠它調（Chromium 直接播）。
@@ -251,7 +260,10 @@ class VoiceService:
 
     def _post(self, fn, *args) -> None:
         if self.loop is not None:
-            self.loop.call_soon_threadsafe(fn, *args)
+            try:
+                self.loop.call_soon_threadsafe(fn, *args)
+            except RuntimeError:  # 事件迴圈已經關了（服務在停）：麥克風執行緒的最後幾框丟掉就好
+                pass
 
     def _on_level(self, level: float) -> None:
         self._level = level
@@ -300,8 +312,26 @@ class VoiceService:
 
     # ---- 麥克風執行緒：喚醒詞在這裡算；音訊不離開這個函式，除非主迴圈說可以上行 ----
 
+    def _load_stop_engine(self, build_spotter) -> WakeEngine | None:
+        """停止句引擎：同一個 KWS 模型、另一組關鍵詞（`config/stop_phrases.json`）。載入失敗不影響喚醒詞，照實回報。"""
+        try:
+            cfg = WakeConfig.load(STOP_CONFIG)
+            eng = WakeEngine(cfg, build_spotter(cfg, self.models_dir))
+        except (WakeRuntimeMissing, ValueError, KeyError, TypeError, OSError) as e:  # 沒模型、清單壞了或讀不到
+            self.stop_engine_error = "model_not_loaded"
+            log.error("停止句引擎起不來：%s（任務中會回 listening:false）", e)
+            return None
+        except Exception as e:  # noqa: BLE001
+            self.stop_engine_error = "error"
+            log.error("停止句引擎起不來：%s", e)
+            return None
+        self.stop_engine_error = None
+        log.info("停止句：%d 句（只在任務心跳有效時偵測）", len(cfg.entries))
+        return eng
+
     def mic_thread(self) -> None:
         engine: WakeEngine | None = None
+        stop_engine: WakeEngine | None = None
         vad = EnergyVad()
         while not self.stop.is_set():
             if not self.mic_wanted.is_set():
@@ -320,6 +350,7 @@ class VoiceService:
 
                     engine = WakeEngine(cfg, build_spotter(cfg, self.models_dir))
                     log.info("喚醒詞：%s（門檻倍數 %.2f）", self.values["audio.wake_keyword"], self.values["audio.wake_sensitivity"])
+                    stop_engine = self._load_stop_engine(build_spotter)
                 todo = self.health.before_open(self._now(), *self._probe_mic())
                 self._health_changed()
                 if todo == "wait":
@@ -331,12 +362,14 @@ class VoiceService:
                 src = ArecordSource(self.mic_device) if self.mic_device else ArecordSource()
             except (CaptureError, WakeRuntimeMissing, ValueError) as e:
                 self.mic_status = f"error: {e}"
+                if engine is None and not isinstance(e, CaptureError):
+                    self.stop_engine_error = "model_not_loaded"  # 喚醒引擎都起不來，停止句也沒有
                 log.error("麥克風或喚醒引擎起不來：%s（5 秒後再試）", e)
                 time.sleep(5)
                 continue
             self.mic_status = "on"
             block: list[np.ndarray] = []
-            was_on = False
+            was_on = was_stop = False
             try:
                 while not self.stop.is_set() and self.mic_wanted.is_set() and not self.kws_reload.is_set():
                     frame = src.read()[:, 0]  # ch0：處理後（回音消除、波束、降噪）
@@ -345,18 +378,27 @@ class VoiceService:
                     speech = vad.update(frame)
                     self._post(self._on_frame, frame, speech)
                     on = self.kws_on.is_set()
+                    stop_on = stop_engine is not None and self.stop_on.is_set()  # 和喚醒詞分開：對話中、播音時也聽
+                    if not (was_on or was_stop):
+                        block.clear()
                     if on and not was_on:
                         engine.reset()
-                        block.clear()
-                    was_on = on
-                    if not on:
+                    if stop_on and not was_stop:
+                        stop_engine.reset()
+                    was_on, was_stop = on, stop_on
+                    if not (on or stop_on):
                         continue
                     block.append(frame)
                     if len(block) == 5:  # 100 ms
                         chunk = np.concatenate(block)
                         block.clear()
-                        for ev in engine.accept(chunk, quiet=not speech):
-                            self._post(self._on_wake, engine.group_of(ev.keyword_id))
+                        if on:
+                            for ev in engine.accept(chunk, quiet=not speech):
+                                self._post(self._on_wake, engine.group_of(ev.keyword_id))
+                        if stop_on:
+                            for ev in stop_engine.accept(chunk, quiet=not speech):
+                                self._post(self._on_stop_phrase, ev.keyword_id)
+                            self._stop_fed_at = self._now()
             except CaptureStalled as e:
                 self.mic_status = f"error: {e}"
                 todo = self.health.on_stall(self._now(), str(e))
@@ -436,15 +478,69 @@ class VoiceService:
                                expression=str(m.get("expression", ""))[:40], reply_to=addr if preview else None,
                                result_to=(addr, rid[:40]) if rid and addr is not None else None)
             return
+        if m.get("kind") == "mission":
+            self.on_mission(m)
+            return
         if m.get("kind") != "presence":
             return
+        self._presence_state = str(m.get("state", ""))[:20]
         self._busy_until = self._now() + 30.0 if m.get("state") in BUSY_STATES else 0.0
         if self._busy_until == 0.0:
             self._holdoff_until = min(self._holdoff_until, self._now() + 1.0)  # 對話結束：1 秒後就可以再叫
 
-    def wake_tick(self) -> None:
-        """路線 2：決定現在聽不聽喚醒詞。"""
+    # ---- 停止句（ADR-0032 §4.1.2）----
+
+    def on_mission(self, m: dict) -> None:
+        """duckd 的任務心跳：有效期間開停止句偵測，每收到一次 `active:true` 就回一次 `mission_ack`。"""
         now = self._now()
+        was = self.mission.id
+        reply = self.mission.on_heartbeat(m, now)
+        self._sync_stop(was)
+        if reply:
+            self._send_up(self.mission.ack(self._listen_inputs(now), now))
+
+    def _sync_stop(self, was: str | None) -> None:
+        if self.mission.active(self._now()):
+            if was != self.mission.id:
+                log.info("任務 %s 開始（%s）：偵測停止句", self.mission.id, self.mission.origin)
+            self.stop_on.set()
+        else:
+            if was is not None:
+                log.info("任務 %s 結束：停止句不再偵測", was)
+            self.stop_on.clear()
+
+    def _self_playback(self, now: float) -> bool:
+        """鴨子正在出聲（可能聽不清楚停止句）：Nous 說話中（presence speaking）、播音效、表情音效、回話、剛播完的餘音。"""
+        talking = self._presence_state == "speaking" and now < self._busy_until
+        return bool(talking or self.sfx.is_playing or self._expr_lock.locked() or self.player.is_playing or now < self._quiet_until)
+
+    def _listen_inputs(self, now: float) -> ListenInputs:
+        return ListenInputs(enabled=self.mic_wanted.is_set(), engine_error=self.stop_engine_error, mic_state=self.health.state,
+                            fed_at=self._stop_fed_at, self_playback=self._self_playback(now))
+
+    def _on_stop_phrase(self, keyword_id: str) -> None:
+        msg = self.mission.stop_event(keyword_id, self._now())
+        if msg is None:
+            return
+        log.info("停止句 %s（任務 %s）", keyword_id, msg["mission_id"])
+        self._send_up(msg)
+
+    def _send_up(self, msg: dict) -> None:
+        """送給 duckd 的感知埠（只到 loopback）。只有代號、時間與狀態，沒有任何音訊。"""
+        if self.wake_udp is None:
+            return
+        try:
+            self._wake_sock.sendto(json.dumps(msg, separators=(",", ":")).encode(), self.wake_udp)
+        except OSError:
+            pass
+
+    def wake_tick(self) -> None:
+        """路線 2：決定現在聽不聽喚醒詞（停止句的任務過期也在這裡收）。"""
+        now = self._now()
+        if self.mission.id is not None:
+            was = self.mission.id
+            if self.mission.tick(now):
+                self._sync_stop(was)
         want = (self.session.state is State.IDLE and now >= self._holdoff_until and now >= self._busy_until and not self.sfx.is_playing
                 and now >= self._quiet_until)
         if want != self.kws_on.is_set():
