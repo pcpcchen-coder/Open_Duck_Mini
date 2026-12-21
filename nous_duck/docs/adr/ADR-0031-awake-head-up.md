@@ -226,6 +226,9 @@
   - **Pi 沒對時**：當成休息時段，強制照樣生效。代價：Pi 開機後沒網路、還沒對時的時候，白天 Nous 主動開口也不會抬頭，要用喚醒詞。
   - **本機操作**：控制台、`duckd-ctl`（engage、look、rise、表情、head-look）不經過這條規則，不受影響。導航的 `head-look` 是本機的，照常。
   - **醒著時段的開始與結束設成一樣**（等於沒有醒著時段）：全天都是休息時段，Nous 主動開口一律不動頭。
+  - **頭已經出力、本機對話尾巴已過**（整合線 2026-12-21 指出的漏洞，已修）：Nous 自己送的對話狀態不算對話，不會把閒置計時歸零；頭照既有的閒置時間放下。看路（`head-look`）、本機停留（`rise`、`look` 的 hold）、履帶在開時不放頭，這三條照舊。
+  - **休息時段、本機喚醒發起的導航任務**（ADR-0032）：行駛中 presence 停在 idle 超過 30 s，本機對話就算結束，Nous 的 `look`／`gesture`／`track` 會被擋。這是預期的：行駛中頭歸導航的看路請求管，看路不經過這條規則；到點後頭照看路的 release 抬回對話姿勢。
+  - **`express`**：只換眼睛表情、提示 duck-voice 播表情音效（夜間播不播由 duck-voice 決定），不帶頭部動作，所以不列入。
 - **status**：`awake.rest_guard {active, local_conversation, local_conversation_started_at, tail_s, blocked{auto_engage, look, gesture, track, presence_motion}, last{at, what, presence}}`，看得出「因為休息時段被擋」。
 
 ## 3. 理由
