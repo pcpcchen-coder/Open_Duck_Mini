@@ -275,6 +275,7 @@ D 線提出三個缺口（經整合線轉給 A、C 線）。A 線提了合併格
 - **收到 `stop_phrase`**（A 線）：duckd 用操作者身分 `drive-stop`（3 s 保留期）；結束看路請求，頭抬回對話姿勢（照 #295 的 release，`rise:true`：人在旁邊，不算安全原因）；發事件 `stop_phrase` 帶 `mission_id`。`mission_id` 對不上（舊任務）照樣停車，寧可多停，事件裡標 `stale`。
 - **導航端**（C 線）：收到帶自己 `mission_id` 的 `stop_phrase` 事件，任務以 `cancelled`、`cause: local_voice` 結束；收到 `voice_not_listening` 的停車，任務以 `cancelled`、`cause: voice_not_listening` 結束。兩者都在假 duckd 上測。
 - D 線：duck-voice 的停止句偵測、心跳的收與回、假 duckd 的單元測試。D 線不宣稱解決 §4.1.1 的硬卡點。
+  - **進度（2026-12-21，D 線）**：duck-voice 端照上面的格式做了（`robot/audio/duck_audio/stop_phrase.py`、`config/stop_phrases.json`），驗證層級是單元測試（假 duckd 走真的 UDP、假麥克風、假引擎）＋真的引擎吃合成語音；**沒有量漏聽率、反應時間、CPU**，§4.1.1 的硬卡點沒有解決（[紀錄](../validation/stop-phrase-synthetic-2026-12-21.md)）。
 
 ### 4.2 頭
 

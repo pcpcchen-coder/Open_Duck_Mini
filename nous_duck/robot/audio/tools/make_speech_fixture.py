@@ -8,6 +8,7 @@
 
     python tools/fetch_models.py tts-melo
     python tools/make_speech_fixture.py
+    python tools/make_speech_fixture.py --only stop   # 只產生停止句的（ADR-0032 §4.1），其他檔案與 manifest 項目不動
 """
 
 from __future__ import annotations
@@ -45,6 +46,16 @@ NEGATIVES = {
     "neg_time": "現在幾點了？",
 }
 SPEEDS = (0.9, 1.0, 1.15)
+#: 停止句（ADR-0032 §4.1，`config/stop_phrases.json`）：一律以「鴨子」開頭
+STOP_PHRASES = {
+    "stop_yazi_ting": "鴨子，停。",
+    "stop_yazi_tingxialai": "鴨子，停下來。",
+}
+#: 停止句的對照：有「鴨子」或「停」但不是停止句（樣本太少，不能算誤觸率）
+STOP_NEGATIVES = {
+    "negstop_yazi_tinghua": "鴨子很聽話。",
+    "negstop_tingche": "停車場在前面。",
+}
 
 
 def trim(x: np.ndarray, rate: int, pad_s: float = 0.05) -> np.ndarray:
@@ -57,6 +68,8 @@ def trim(x: np.ndarray, rate: int, pad_s: float = 0.05) -> np.ndarray:
 
 def main() -> int:
     import sherpa_onnx
+
+    only_stop = sys.argv[1:] == ["--only", "stop"]
 
     if not (MELO / "model.onnx").exists():
         print("找不到 MeloTTS；先執行 tools/fetch_models.py tts-melo", file=sys.stderr)
@@ -92,13 +105,22 @@ def main() -> int:
             }
         )
 
-    for key, text in VOICE.items():
-        synth(text, 1.0, 24000, OUT / f"{key}_synthetic_fixture.wav", "voice", key)
-    for key, text in KEYWORDS.items():
+    if only_stop:  # 保留舊的項目，只換停止句那幾項
+        old = json.loads((OUT / "manifest.json").read_text(encoding="utf-8"))["files"]
+        entries.extend(e for e in old if e["role"] not in ("stop_phrase", "stop_negative"))
+    else:
+        for key, text in VOICE.items():
+            synth(text, 1.0, 24000, OUT / f"{key}_synthetic_fixture.wav", "voice", key)
+        for key, text in KEYWORDS.items():
+            for sp in SPEEDS:
+                synth(text, sp, 16000, OUT / "kws" / f"{key}_x{sp:.2f}_synthetic.wav", "keyword", key)
+        for key, text in NEGATIVES.items():
+            synth(text, 1.0, 16000, OUT / "kws" / f"{key}_synthetic.wav", "negative", key)
+    for key, text in STOP_PHRASES.items():
         for sp in SPEEDS:
-            synth(text, sp, 16000, OUT / "kws" / f"{key}_x{sp:.2f}_synthetic.wav", "keyword", key)
-    for key, text in NEGATIVES.items():
-        synth(text, 1.0, 16000, OUT / "kws" / f"{key}_synthetic.wav", "negative", key)
+            synth(text, sp, 16000, OUT / "kws" / f"{key}_x{sp:.2f}_synthetic.wav", "stop_phrase", key)
+    for key, text in STOP_NEGATIVES.items():
+        synth(text, 1.0, 16000, OUT / "kws" / f"{key}_synthetic.wav", "stop_negative", key)
     manifest = {
         "comment": "合成語音 fixture（MeloTTS zh_en，MIT；經 sherpa-onnx 合成）。不是真人錄音，不含任何人名或家裡的資訊。只有一個合成聲音：不能用來宣稱喚醒率。",
         "synthetic": True,

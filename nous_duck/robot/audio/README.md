@@ -2,7 +2,7 @@
 
 狀態（2026-11-29）：**喚醒服務 `duck-voice` 在 Pi 上開機常駐**（XVF3800 收音 → 本機喚醒詞 → 提示音＋送出 `wake_word`，duckd 轉成 duck-link 事件）；**聲源方向 `duck-doa` 也開機常駐**，給 duckd 轉向說話的人。喚醒詞「Hello 鴨子／Hey 鴨子」11-27 用使用者本人的聲音測過一次（門檻 1.0），之後門檻放寬到 0.7、**0.7 沒有實測**。麥克風開機後沒有聲音時會自己重開晶片（11-29；開機時自動救回的完整流程還沒在實機上看過）。語音對話走路線 2（Pi 上的 Chromium，B 線）：對話的聲音不經過這個模組。
 Pi 上的現況與怎麼照 repo 重建：[`pi4-audio-state-2026-11-29.md`](../../docs/validation/pi4-audio-state-2026-11-29.md)。
-驗證層級：單元測試（190 項；Mac 上 186 過、4 項略過；2026-12-04 加表情音效）＋ Pi 4 實機：麥克風底噪與喇叭回授量測、和無螢幕 Chromium 共用麥克風、環境誤喚醒計數、喚醒服務的無聲端到端、使用者本人說喚醒詞（11-27）、麥克風卡住時重開晶片（11-29）。合成語音的喚醒數字**不是喚醒率**。
+驗證層級：單元測試（216 項；Mac 上有 sherpa-onnx 時 214 過、2 項略過；2026-12-21 加導航任務的停止句）＋ Pi 4 實機：麥克風底噪與喇叭回授量測、和無螢幕 Chromium 共用麥克風、環境誤喚醒計數、喚醒服務的無聲端到端、使用者本人說喚醒詞（11-27）、麥克風卡住時重開晶片（11-29）。合成語音的喚醒數字**不是喚醒率**。
 紀錄：[`voice-duck-side-2026-11-26.md`](../../docs/validation/voice-duck-side-2026-11-26.md)（喚醒服務、麥克風、Chromium 共用）、[`audio-2026-11-25.md`](../../docs/validation/audio-2026-11-25.md)（音效、變聲、喚醒引擎的運算量測）；設計：[ADR-0003](../../docs/adr/ADR-0003-mobile-terminal-wake-and-find.md)、[ADR-0010](../../docs/adr/ADR-0010-duck-voice.md)、[ADR-0017](../../docs/adr/ADR-0017-audio-playback-path-v1.md)。
 
 ## 職責
@@ -26,8 +26,10 @@ Pi 上的現況與怎麼照 repo 重建：[`pi4-audio-state-2026-11-29.md`](../.
 | `duck_audio/play.py` | 播放檢查用的命令列工具 | D5 |
 | `duck_audio/voice.py` | 變聲候選：`DelayLineShifter`、`PhaseVocoderShifter`（可設共振峰） | D6 |
 | `duck_audio/kws.py` | 喚醒詞：`WakeConfig`（關鍵詞由設定檔決定）、`WakeEngine`（sherpa-onnx KWS、自我觸發防護、安靜重置） | D7 |
+| `duck_audio/stop_phrase.py` | 導航任務中的停止句（[ADR-0032 §4.1.2](../../docs/adr/ADR-0032-voice-go-to-attended.md)）：任務心跳、`mission_ack`（`listening`／`reason`／`degraded`）、`stop_phrase` 的規則 | 2026-12-21 |
+| `config/stop_phrases.json` | 停止句清單（一律「鴨子」開頭；同一個 KWS 模型，**未校準**） | 2026-12-21 |
 | `config/wake_keywords.candidates.json` | 喚醒詞**候選**（量測用；使用者還沒決定） | D7 |
-| `fixtures/` | **合成語音 fixture**（MeloTTS，MIT；不是真人錄音）：變聲用的一句、喚醒詞用的 14 句 | D6、D7 |
+| `fixtures/` | **合成語音 fixture**（MeloTTS，MIT；不是真人錄音）：變聲用的一句、喚醒詞用的 14 句、停止句 6 句與對照 2 句 | D6、D7、2026-12-21 |
 | `tools/fetch_models.py` | 下載 KWS／TTS 模型並核對 SHA-256（不進版控） | D6、D7 |
 | `tools/make_speech_fixture.py` | 用 MeloTTS 產生 `fixtures/` | D6、D7 |
 | `tools/make_say_fixture.sh` | 用 macOS `say -o` 產生更多合成語音到 `build/say_kws/`（**不進版控**） | D7 |
@@ -39,7 +41,7 @@ Pi 上的現況與怎麼照 repo 重建：[`pi4-audio-state-2026-11-29.md`](../.
 cd nous_duck/robot/audio
 uv venv --python 3.13 .venv
 uv pip install --python .venv/bin/python -r requirements-dev.txt     # numpy、pytest
-.venv/bin/python -m pytest tests -q                                   # Mac：186 passed, 4 skipped（2026-12-04；沒有 aplay、沒有 sherpa-onnx）
+.venv/bin/python -m pytest tests -q                                   # Mac：214 passed, 2 skipped（2026-12-21；沒有 aplay；有 sherpa-onnx 與模型）
 .venv/bin/python -m duck_audio.sfx_synth --out sounds                 # 重新產生音效
 .venv/bin/python -m duck_audio.sfx_synth --audition /tmp/duck_sfx.wav  # 本機試聽：21 個串成一檔（照鴨子上的大小等級），印出每個的開始秒數
 afplay /tmp/duck_sfx.wav                                               # Mac
@@ -134,6 +136,26 @@ Chromium 語音終端要共用麥克風：啟動時設 `ALSA_CONFIG_PATH=/usr/sh
 - **duckd（A 線）**：2026-11-27 已接上（分支 `claude/duckd-wake-relay`）——收到 `kind:"wake_word"` 發 duck-link 的 `wake_word` 事件、用最新的聲音方位補 `doa_deg`、把 presence 轉送到 `127.0.0.1:8794`。Pi 上不出力的實測通過（手動觸發）；頭部出力時的反應、頭在動時舵機聲會不會誤觸發喚醒詞**還沒測**（可能需要這個服務加「頭在動時不偵測」）。見 [`duckd-wake-relay-2026-11-27.md`](../../docs/validation/duckd-wake-relay-2026-11-27.md)。
 - **Chromium 語音終端的啟動與服務化、真的連 Nous 出聲**（B 線＋使用者在場）。
 - **回音消除的參考訊號**：Chromium 直接播到喇叭時，XVF3800 拿不到參考；第一版靠 Chromium 的 `echoCancellation`。
+
+### 導航任務中的停止句（ADR-0032 §4.1，2026-12-21）
+
+導航任務期間（duckd 的任務心跳有效時）多偵測「鴨子，停」等停止句，聽到就告訴 duckd，由 duckd 用操作者身分停車。介面是 [ADR-0032 §4.1.2](../../docs/adr/ADR-0032-voice-go-to-attended.md)（A 線提案、D 線補 `degraded`、C 線決定），規則在 `duck_audio/stop_phrase.py`。
+
+```text
+duckd ─ UDP 127.0.0.1:8794 ─► {"v":1,"kind":"mission","id":"…","active":true,"origin":"voice","ttl_s":1.0}（每 0.5 s）
+duck-voice ─ UDP 127.0.0.1:8793 ─► {"v":1,"kind":"mission_ack","id":"…","listening":true,"reason":null,"degraded":null}（每收到一次回一次）
+                                └► {"v":1,"kind":"stop_phrase","keyword_id":"STOP_YAZI_TING","t_ms":…,"mission_id":"…"}（聽到時）
+```
+
+- **開關和喚醒詞分開**：只在心跳有效期間偵測（`active:false` 或超過 ttl 就停），平常不聽（ADR-0007 §6.2 的情境限定）。任務期間對話中、播音效時**也照聽**。
+- **同一個模型、另一組關鍵詞**（`config/stop_phrases.json`：鴨子，停／停下來／在這等／你在這等我）。不用下載新東西。門檻沿用喚醒詞的預設值，**未校準**。
+- `listening`：停止句引擎最近 0.5 s 內真的吃到麥克風的聲音才算 `true`；否則照實帶原因（`disabled`、`model_not_loaded`、`no_mic`、`starting`、`error`）。設定關掉收音（`features.wake_word`、`privacy.wake_listening`）時麥克風不開，任務也不會偷開，回 `disabled`。
+- `degraded: "self_playback"`：鴨子正在出聲（Nous 說話中、提示音、表情音效、剛播完的餘音）時標出「可能聽不清楚」。**ADR-0032 §4.1.1 的硬卡點沒有解決**：複誦句經 Chromium 直接播到 USB 喇叭，XVF3800 拿不到回音消除的參考，這幾秒很可能聽不到人喊停。使用者決定先接受（做法 c）：等複誦說完再叫停，複誦後保證至少 3 s 安靜才出發。
+- 隱私：停止句引擎和喚醒引擎一樣，音訊只在記憶體裡經過；送出去的只有代號、時間、任務 id 與狀態，**沒有音訊、沒有辨識文字**，不寫檔、不進 trace。
+- 驗證層級：單元測試（假 duckd 走真的 UDP、假麥克風、假引擎；有模型時真的引擎吃合成語音）。合成語音的數字**不是辨識率**（[紀錄](../../docs/validation/stop-phrase-synthetic-2026-12-21.md)）。
+- **待實機量測**：
+  - 多一份 KWS 的 CPU：Pi 4 上喚醒詞引擎約佔一顆核心 15%（[2026-11-25](../../docs/validation/audio-2026-11-25.md)），停止句是同一個模型，估計任務期間再多約 15%，**沒量**。
+  - 行駛中的漏聽率（門檻：人在 1 m 內平常音量說 20 次，漏聽 ≤ 1 次）、說完到 `drive-stop` ≤ 1.0 s、複誦期間的漏聽率（另外記）、誤觸次數、低頭看路時的收音。都要使用者在場、A 線執行。
 
 ### 實驗：原生上下行通道（未採用）
 

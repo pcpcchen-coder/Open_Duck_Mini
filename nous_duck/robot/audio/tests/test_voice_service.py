@@ -252,7 +252,7 @@ def test_wake_mode_sends_wake_word_plays_cue_and_never_uplinks(tmp_path, monkeyp
 def test_no_file_writing_in_voice_modules():
     """紅線：收音、喚醒、服務這幾個模組的原始碼裡沒有任何寫音訊檔的呼叫。"""
     pkg = Path(vs.__file__).parent
-    for name in ("capture.py", "voice_service.py", "session.py", "kws.py", "mock_nous.py", "mic_health.py", "xvf3800.py"):
+    for name in ("capture.py", "voice_service.py", "session.py", "kws.py", "mock_nous.py", "mic_health.py", "xvf3800.py", "stop_phrase.py"):
         text = (pkg / name).read_text(encoding="utf-8")
         for banned in ("write_wav", "wave.open", "np.save", ".tofile(", "write_bytes", "write_text"):
             assert banned not in text, f"{name} 不應該有 {banned}"
