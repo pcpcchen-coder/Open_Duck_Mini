@@ -62,6 +62,8 @@ export interface MockDuckOptions {
   speed?: number;
   /** 任務怎麼結束。 */
   missionOutcome?: "done" | "failed" | "hold";
+  /** ADR-0032：go_to／return_home 受理後的複誦階段。normal＝先送 announcing、200 ms 後 departing；none＝停在 starting、不送任何進度（測 unconfirmed）。 */
+  navAnnounce?: "normal" | "none";
   /** 接受指令後不送 state（測「已接受但沒有回讀」）。 */
   muteState?: boolean;
   /** 事件編號怎麼編：unique（預設，不會撞號）或 counter（照 duckd：e_000001 起跳，行程重啟就從頭編）。 */
@@ -112,6 +114,8 @@ export class MockDuck {
   private readonly head: Record<HeadJoint, number> = { neck_pitch: 0, head_pitch: 0, head_yaw: 0, head_roll: 0 };
   private headMove: { from: Record<HeadJoint, number>; to: Record<HeadJoint, number>; startedAt: number; durationMs: number } | null = null;
   private walk: { vx: number; vy: number; yaw_rate: number; until: number; requestId: string } | null = null;
+  /** ADR-0032：announcing 事件帶的地點 id（只有 id，沒有名稱）。 */
+  private pendingPlace = "";
   private mission: { mission_id: string; kind: "go_to" | "find_person" | "return_home" | "follow_me"; phase: string; progress: number } | null = null;
   private place: string | null = "living_room";
   private onDock = false;
@@ -452,6 +456,7 @@ export class MockDuck {
       case "go_to": {
         const place = String(params.place);
         if (!MOCK_PLACES.some((p) => p.id === place)) return this.reject("unknown_name", "place not on map");
+        this.pendingPlace = place;
         return this.startMission("go_to", () => {
           this.place = place;
         });
@@ -485,12 +490,29 @@ export class MockDuck {
     if (this.mode === "paused") return this.reject("paused");
     if (this.mission) return this.reject("busy_mission");
     const mission_id = `mock_m_${++this.missionSeq}`;
-    this.mission = { mission_id, kind, phase: "starting", progress: 0 };
-    this.mode = "walking";
-    this.onDock = false;
+    // ADR-0032 §3.3：go_to／return_home 受理後先 announcing（等 Nous 念複誦句），再 departing 才動；其他任務照舊 starting。
+    const nav = kind === "go_to" || kind === "return_home";
+    const announce = this.options.navAnnounce ?? "normal";
+    this.mission = { mission_id, kind, phase: nav ? (announce === "none" ? "starting" : "announcing") : "starting", progress: 0 };
+    this.mode = nav ? this.mode : "walking";
+    this.onDock = nav ? this.onDock : false;
     this.controlSource = "mission";
     const outcome = this.options.missionOutcome ?? "done";
-    this.later(400, () => {
+    if (nav && announce === "normal") {
+      this.later(20, () => {
+        if (this.mission?.mission_id !== mission_id) return;
+        this.emitEvent("mission_progress", { mission_id, data: { phase: "announcing", place: kind === "go_to" ? this.pendingPlace : "home" } });
+      });
+      this.later(200, () => {
+        if (this.mission?.mission_id !== mission_id) return;
+        this.mission = { ...this.mission, phase: "departing" };
+        this.mode = "walking";
+        this.onDock = false;
+        this.emitEvent("mission_progress", { mission_id, data: { phase: "departing" } });
+        this.sendState();
+      });
+    }
+    if (!(nav && announce === "none")) this.later(400, () => {
       if (this.mission?.mission_id !== mission_id) return;
       this.mission = { ...this.mission, phase: "moving", progress: 0.5 };
       this.emitEvent("mission_progress", { mission_id, data: { progress: 0.5, phase: "moving" } });

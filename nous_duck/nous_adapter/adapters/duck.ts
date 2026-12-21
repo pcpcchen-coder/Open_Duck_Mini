@@ -3,7 +3,7 @@ import { toolResult, type IntegrationToolId, type ToolResult } from "../shared/a
 import type { AdapterCatalog, ExecutionContext, HealthReport, IntegrationAdapter, ToolDefinition } from "../shared/aios-contracts.ts";
 import { VOICE_DIRECTIONS, type AckMessage, type DuckMove, type PresenceState, type VoiceExpression, type VoiceSetting } from "../shared/duck-link.ts";
 import type { Locale } from "../shared/aios-contracts.ts";
-import { compactState, DUCK_TIMING, isMock, lookReadback, missionReadback, runDuckCommand, sendDuckPresence, stateReadback, type CommandSpec, type DuckTiming, type ReadbackContext, type ReadbackVerdict } from "./duck-exec.ts";
+import { compactState, DUCK_TIMING, isMock, lookReadback, missionReadback, navReadback, runDuckCommand, sendDuckPresence, stateReadback, type CommandSpec, type DuckTiming, type ReadbackContext, type ReadbackVerdict } from "./duck-exec.ts";
 import { DUCK_TEXT } from "./duck-text.ts";
 
 // DuckAdapter：AIOS IntegrationAdapter，service = "duck"（ADR-0001）。把 app.duck.* 工具轉成 duck-link 指令。
@@ -225,8 +225,8 @@ const ALL_TOOLS: readonly ToolDefinition[] = [
   },
   {
     id: DUCK_TOOL.goTo,
-    description: `讓鴨子自己導航到地圖上的一個地點（place 用 app.duck.places 的 ID）。這是非同步任務：${STARTED}——confirmed 是「已出發」，不是「已到達」。到達或失敗會之後以事件回報，也可以用 app.duck.mission_status 查。`,
-    descriptionEn: `Have the duck navigate by itself to a place on its map (place is an ID from app.duck.places). This is an asynchronous mission: ${STARTED_EN} — confirmed means "set off", not "arrived". Arrival or failure is reported later as an event, or query app.duck.mission_status.`,
+    description: `讓鴨子自己走到地圖上的一個地點（place 用 app.duck.places 的 ID）。只有使用者在鴨子旁邊、用鴨子的喚醒詞開始的那段對話才會受理（鴨子本機檢查，不在場回 not_present）。confirmed 是「已受理、正在複誦，還沒出發」：拿到結果後只說一句「我要去〈地點的名稱〉」，鴨子念完後才出發，使用者可以叫停。不是「已出發」，更不是「已到達」；到了或失敗用 app.duck.mission_status 查。`,
+    descriptionEn: `Have the duck go by itself to a place on its map (place is an ID from app.duck.places). Accepted only in a conversation the user started next to the duck with the duck's wake word (checked on the duck; otherwise not_present). Confirmed means "accepted, now announcing, not yet set off": after the result, say only "I'm going to <the place's name>"; the duck sets off after that and the user can still stop it. It does not mean set off, let alone arrived; check arrival or failure with app.duck.mission_status.`,
     inputSchema: { type: "object", properties: { place: { type: "string", description: "地點 ID（小寫英數與底線）", minLength: 1, maxLength: 48 } }, required: ["place"], additionalProperties: false },
     effect: "reversible_write",
     enabled: true,
@@ -247,8 +247,8 @@ const ALL_TOOLS: readonly ToolDefinition[] = [
   },
   {
     id: DUCK_TOOL.returnHome,
-    description: `讓鴨子回充電座。非同步任務：${STARTED}——confirmed 是「開始回去」，不是「已到充電座」或「已在充電」；是否充電以鴨子之後回報的事件為準。`,
-    descriptionEn: `Send the duck back to its dock. Asynchronous mission: ${STARTED_EN} — confirmed means "heading back", not "docked" or "charging"; charging is established only by the duck's later events.`,
+    description: `讓鴨子回充電座（「回家」就是回充電座）。和 app.duck.go_to 一樣只在使用者用鴨子喚醒詞開始的那段對話受理。confirmed 是「已受理、正在複誦，還沒出發」：只說一句「我要回充電座」。不是「已到充電座」或「已在充電」；充電座還沒裝好時鴨子只走到充電座前面（mission_done 的 docked: false），不能說已在充電。`,
+    descriptionEn: `Send the duck back to its dock ("go home" means the dock). Like app.duck.go_to, accepted only in a conversation the user started with the duck's wake word. Confirmed means "accepted, now announcing, not yet set off": say only "I'm going back to my dock". It does not mean docked or charging; while the dock is not installed the duck only goes to the spot in front of it (mission_done with docked: false), so never say it is charging.`,
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     effect: "reversible_write",
     enabled: true,
@@ -664,14 +664,14 @@ export class DuckAdapter implements IntegrationAdapter {
       case DUCK_TOOL.goTo: {
         const place = String(args.place);
         if (!NAME.test(place)) return refuse(DUCK_TEXT.badName);
-        return run({ action: "go_to", params: { place }, ttlMs: 5_000, readback: (c) => missionReadback(c, { confirmed: DUCK_TEXT.missionStarted }) });
+        return run({ action: "go_to", params: { place }, ttlMs: 5_000, readback: (c) => navReadback(c, { confirmed: DUCK_TEXT.missionStarted }) });
       }
       case DUCK_TOOL.findPerson: {
         if (args.person !== undefined && !NAME.test(String(args.person))) return refuse(DUCK_TEXT.badName);
         return run({ action: "find_person", params: given(args, ["person"]), ttlMs: 5_000, readback: (c) => missionReadback(c, { confirmed: DUCK_TEXT.findStarted }) });
       }
       case DUCK_TOOL.returnHome:
-        return run({ action: "return_home", ttlMs: 5_000, readback: (c) => missionReadback(c, { confirmed: DUCK_TEXT.homeStarted }) });
+        return run({ action: "return_home", ttlMs: 5_000, readback: (c) => navReadback(c, { confirmed: DUCK_TEXT.homeStarted }) });
       case DUCK_TOOL.followMe:
         return run({ action: "follow_me", params: { target: "speaker", ...given(args, ["distance_m"]) }, ttlMs: 5_000, readback: (c) => missionReadback(c, { confirmed: DUCK_TEXT.followStarted }) });
       case DUCK_TOOL.cancelMission:

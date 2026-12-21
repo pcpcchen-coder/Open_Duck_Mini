@@ -66,10 +66,18 @@ describe("工具定義符合 AIOS 契約", () => {
   });
 
   it("動作類工具的說明寫明 confirmed 不代表做完", () => {
-    for (const id of [DUCK_TOOL.walk, DUCK_TOOL.look, DUCK_TOOL.gesture, DUCK_TOOL.goTo, DUCK_TOOL.findPerson, DUCK_TOOL.returnHome, DUCK_TOOL.followMe]) {
+    for (const id of [DUCK_TOOL.walk, DUCK_TOOL.look, DUCK_TOOL.gesture, DUCK_TOOL.findPerson, DUCK_TOOL.followMe]) {
       const tool = DUCK_TOOLS.find((t) => t.id === id)!;
       expect(tool.description, id).toContain("只代表鴨子已接受並開始");
       expect(tool.descriptionEn, id).toContain("only means the duck accepted and started");
+    }
+    // ADR-0032：go_to／return_home 的 confirmed 更早——已受理、正在複誦，還沒出發；只在鴨子喚醒詞開始的對話受理。
+    for (const id of [DUCK_TOOL.goTo, DUCK_TOOL.returnHome]) {
+      const tool = DUCK_TOOLS.find((t) => t.id === id)!;
+      expect(tool.description, id).toContain("已受理、正在複誦，還沒出發");
+      expect(tool.descriptionEn, id).toContain("accepted, now announcing, not yet set off");
+      expect(tool.description, id).toContain("喚醒詞");
+      expect(tool.descriptionEn, id).toContain("wake word");
     }
   });
 
@@ -353,16 +361,20 @@ describe("已接受但沒有回讀 → unconfirmed", () => {
 });
 
 describe("任務（非同步）", () => {
-  it("go_to：confirmed＝已出發，帶 mission_id；之後收到 progress 與 done 事件", async () => {
+  it("go_to：confirmed＝已受理、正在複誦，還沒出發（ADR-0032 b 案）；之後 departing、progress 與 done 事件", async () => {
     r = await rig();
     const events: string[] = [];
-    r.hub.onEvent((e) => events.push(e.event));
+    const phases: unknown[] = [];
+    r.hub.onEvent((e) => (events.push(e.event), e.event === "mission_progress" && phases.push((e.data as { phase?: unknown }).phase)));
     const result = await r.adapter.execute(DUCK_TOOL.goTo, { place: "brother_room" }, ctx());
     expect(result).toMatchObject({ ok: true, status: "confirmed" });
     expect(data(result).mission_id).toMatch(/^mock_m_/);
-    expect(result.message).toContain("還沒到");
+    expect(data(result)).toMatchObject({ phase: "announcing", departed: false });
+    expect(result.message).toContain("還沒出發");
+    expect(result.message).toContain("我要去〈地點的名稱〉");
     await until(() => events.includes("mission_done"));
-    expect(events).toEqual(["mission_progress", "mission_done"]);
+    expect(events).toEqual(["mission_progress", "mission_progress", "mission_progress", "mission_done"]);
+    expect(phases).toEqual(["announcing", "departing", "moving"]);
     const where = await r.adapter.execute(DUCK_TOOL.where, {}, ctx());
     expect(data(where).where.place).toBe("brother_room");
   });
@@ -397,6 +409,18 @@ describe("任務（非同步）", () => {
     expect((await r.adapter.execute(DUCK_TOOL.missionStatus, { mission_id: "m_x" }, ctx())).status).toBe("refused");
   });
 
+  it("go_to：鴨子受理了但讀回只有 starting、沒有 announcing → unconfirmed，不當成已受理", async () => {
+    r = await rig({ duck: { navAnnounce: "none", missionOutcome: "hold" } });
+    const result = await r.adapter.execute(DUCK_TOOL.goTo, { place: "brother_room" }, ctx());
+    expect(result.status).toBe("unconfirmed");
+    expect(result.message).toContain("announcing");
+  });
+
+  it("find_person／follow_me 不受 ADR-0032 影響：照舊看任何任務讀回", async () => {
+    r = await rig({ duck: { missionOutcome: "hold" } });
+    expect((await r.adapter.execute(DUCK_TOOL.findPerson, {}, ctx())).status).toBe("confirmed");
+  });
+
   it("任務失敗的事件帶原因代碼", async () => {
     r = await rig({ duck: { missionOutcome: "failed" } });
     const failed: Data[] = [];
@@ -411,7 +435,8 @@ describe("任務（非同步）", () => {
     r = await rig({ duck: { missionOutcome: "hold" } });
     const home = await r.adapter.execute(DUCK_TOOL.returnHome, {}, ctx());
     expect(home.status).toBe("confirmed");
-    expect(home.message).toContain("開始回充電座");
+    expect(home.message).toContain("我要回充電座");
+    expect(data(home)).toMatchObject({ phase: "announcing", departed: false });
     await r.adapter.execute(DUCK_TOOL.stop, {}, ctx());
     const follow = await r.adapter.execute(DUCK_TOOL.followMe, { distance_m: 1 }, ctx());
     expect(follow.status).toBe("confirmed");
