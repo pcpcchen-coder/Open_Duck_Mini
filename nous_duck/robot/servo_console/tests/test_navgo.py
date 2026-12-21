@@ -11,6 +11,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -200,6 +201,45 @@ def test_no_result_is_reported_and_stopped(rig):
     m = wait_done(rig)
     assert m["result"] is None and m["exit_code"] == 3 and "沒有回結果（結束碼 3）" in m["error"] and "已補送停止" in m["error"]
     assert rig.last("drive-stop")["source"] == "operator"
+
+
+def test_no_result_done_and_error_written_together(rig, monkeypatch):
+    """子行程沒回結果時，「結束」和錯誤原因要一起寫（v2 eb1b3a0 的 CI 抓到：補送停止那段時間任務已結束但 error 是 None，
+    頁面那一瞬間會顯示成沒有錯誤）。補送停止時卡住，這段時間任務要還沒結束；放行後結束與原因同時出現。"""
+    entered, release = threading.Event(), threading.Event()
+    orig = rig.t.stop_mission
+
+    def slow_stop():
+        entered.set()
+        assert release.wait(5)
+        return orig()
+
+    monkeypatch.setattr(rig.t, "stop_mission", slow_stop)
+    ng(rig, "pose_home")
+    ng(rig, "start", at=[98.0, 1.0], confirm=OK)  # 假 tapgo：印了 accepted 就結束、沒有 result
+    assert entered.wait(5)
+    st = rig.app.navgo.status()
+    assert st["running"] and st["mission"]["error"] is None  # 補送停止還沒回：任務還沒結束
+    release.set()
+    m = wait_done(rig)
+    assert m["error"] and "沒有回結果（結束碼 3）" in m["error"] and "已補送停止" in m["error"]
+
+
+def test_head_end_waiting_written_with_done(rig, monkeypatch):
+    """結束的那一刻 head_end 就要是 waiting（頁面看到結束時要知道還在等頭的結果，才會繼續問）。"""
+    g = rig.app.navgo
+    orig, seen = g._read, []
+
+    def read_then_look(m, proc):
+        orig(m, proc)
+        with g._lock:
+            seen.append((m["stage"], m["head_end"]))
+
+    monkeypatch.setattr(g, "_read", read_then_look)
+    ng(rig, "pose_home")
+    ng(rig, "start", at=[1.0, 1.2], confirm=OK)
+    wait_done(rig)
+    assert seen == [("done", {"state": "waiting"})]
 
 
 def test_prestart_failure_from_tapgo(rig):

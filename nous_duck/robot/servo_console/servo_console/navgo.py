@@ -389,7 +389,6 @@ class NavGo:
         threading.Thread(target=self._renew, args=(m,), name="navgo-renew", daemon=True).start()
         self._read(m, proc)
         if m.get("_look_before", NO_LOOK) is not NO_LOOK:
-            self._set(m, head_end={"state": "waiting"})
             threading.Thread(target=self._head_end, args=(m,), name="navgo-head-end", daemon=True).start()
 
     def _head_end(self, m: dict) -> None:
@@ -442,11 +441,9 @@ class NavGo:
                     m["result"] = d
         rc = proc.wait()
         with self._lock:
-            self._proc = None
-            m["exit_code"] = rc
             res = m["result"]
-            m["stage"] = "done"
-        if res is None:
+        why = None
+        if res is None:  # 先補送停止、組好原因，再和「結束」一起寫（不留「已結束但沒有原因」的空檔）
             why = f"導航程式結束了但沒有回結果（結束碼 {rc}）"
             try:
                 if self.tracks is not None:
@@ -454,7 +451,14 @@ class NavGo:
                     why += "；控制台已補送停止"
             except TrackError as exc:
                 why += f"；補送停止也失敗：{exc}"
-            self._set(m, error=why)
+        with self._lock:
+            self._proc = None
+            m.update(exit_code=rc, stage="done")
+            if why is not None:
+                m["error"] = why
+            if m.get("_look_before", NO_LOOK) is not NO_LOOK:
+                m["head_end"] = {"state": "waiting"}  # 頁面看到結束時就知道還在等頭的結果
+        if why is not None:
             self.log("error", f"點地圖出發：{why}")
         else:
             self.log("info", f"點地圖出發：結束（{'到了' if res.get('ok') else res.get('message') or res.get('cause') or res.get('code')}）")
