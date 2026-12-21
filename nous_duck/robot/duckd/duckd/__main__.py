@@ -201,6 +201,17 @@ def build(args) -> tuple[Duckd, LinkRunner]:
             logging.warning("履帶驅動啟用，但%s：drive-start 會拒絕", cal.reason)
         else:
             logging.warning("履帶驅動啟用（%s；duckd 的履帶驅動只有單元測試＋模擬匯流排驗證過）", cal.describe())
+    if getattr(args, "nav_map", None) and getattr(args, "nav_python", None):
+        from .voice_mission import NavConfig  # noqa: PLC0415
+
+        core.missions.cfg = NavConfig(python=str(Path(args.nav_python).expanduser()), map_path=args.nav_map.expanduser(),
+                                      nav_dir=args.nav_dir.expanduser() if args.nav_dir else None,
+                                      state_dir=args.nav_state_dir.expanduser() if args.nav_state_dir else None,
+                                      odom_cal=args.nav_odom_cal.expanduser() if args.nav_odom_cal else None,
+                                      settings_dir=getattr(args, "settings_dir", None), front_camera=args.nav_front_camera,
+                                      dock_installed=args.dock_installed)
+        logging.warning("用說的出發：打開（%s；只有單元測試驗證過，沒上實機）",
+                        "充電座已裝" if args.dock_installed else "充電座沒裝，回家只走到座前")
     core.body_profile_notes = profile_notes
     if profile.legless:
         logging.warning("機體設定：拆腿版（%s）。不碰 ID 12～14、22～24；ID 10、11、20、21 鎖定關扭力；雙足步態停用", profile.source)
@@ -249,6 +260,16 @@ def main() -> int:
     p.add_argument("--tracks-calibration", default=None,
                    help="履帶校正檔（左右 ID、安裝正負號；台架 CLI、控制台共用）。預設 ~/duck/tracks_calibration.json；"
                    "沒有就是方向未校正，drive-start 拒絕")
+    p.add_argument("--nav-map", type=Path, default=None,
+                   help="用說的出發（ADR-0032）：導航地圖檔（例如 ~/duck/nav/maps/home.duckmap.json）。要和 --nav-python 一起給才打開；"
+                        "沒給時 go_to／return_home 回 unsupported")
+    p.add_argument("--nav-python", default=None, help="用說的出發：nav-venv 的 python（例如 ~/duck/nav-venv/bin/python）")
+    p.add_argument("--nav-dir", type=Path, default=None, help="用說的出發：duck_nav 所在的資料夾（子行程的 PYTHONPATH）")
+    p.add_argument("--nav-state-dir", type=Path, default=None, help="用說的出發：位姿檔與任務鎖的目錄（預設 duck_nav 的 ~/duck/nav/state）")
+    p.add_argument("--nav-odom-cal", type=Path, default=None, help="用說的出發：鏈輪里程比例的校正檔（同控制台）")
+    p.add_argument("--nav-front-camera", action="store_true", help="用說的出發：tapgo run 加 --front-camera")
+    p.add_argument("--dock-installed", action="store_true",
+                   help="充電座已裝好、實機回充驗過（ADR-0032 §2.4）。沒加：return_home 只走到座前，不轉身、不倒退")
     p.add_argument("--engage", action="store_true", help="啟動後直接接手硬體（預設不碰硬體，等 `duckd.ctl engage`）")
     p.add_argument("--serial", default="/dev/ttyACM0")
     p.add_argument("--rest-pose", default=None,

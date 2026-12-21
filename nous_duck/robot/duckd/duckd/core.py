@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import re
 import threading
 from collections import OrderedDict, deque
 from dataclasses import replace
@@ -34,6 +35,7 @@ from .posture import PostureMotion
 from .presence import CONVERSATION_STATES, EXPRESSION, PresenceState, head_target
 from .protocol import PROTOCOL_VERSION, Protocol
 from .track import SoundTrackConfig, SoundTracker
+from .voice_mission import VoiceMissions, ack_reason
 
 ensure_sibling_packages()
 try:
@@ -126,6 +128,12 @@ REST_TIMEOUT_S = 10.0  # 放到休息姿勢最多等這麼久（systemd 的 Time
 MISSION_ACTIONS = ("where", "places", "go_to", "find_person", "return_home", "follow_me", "wait_here")
 
 
+_NAME = re.compile(r"^[a-z0-9_]{1,48}$")
+
+#: 指令處理延後 ack（語音任務的背景檢查）
+DEFER = object()
+
+
 class Duckd:
     def __init__(
         self,
@@ -204,6 +212,8 @@ class Duckd:
         self._local_conv: dict | None = None
         self.rest_guard_stats = {"auto_engage": 0, "look": 0, "gesture": 0, "track": 0, "presence_motion": 0}
         self.rest_guard_last: dict | None = None
+        #: 用說的出發（ADR-0032）：__main__ 給了 --nav-map／--nav-python 才打開（missions.cfg）
+        self.missions = VoiceMissions(self, None)
         self._battery_next = -math.inf  # 下一次可以插播的時間
         self._battery_shown_level = "ok"  # 最近一次插播（並提示音效）時的等級：等級升高才再提示音效
         self.battery_alerts = 0  # 插播了幾次
@@ -360,7 +370,10 @@ class Duckd:
                 put(f"tracking_{kind}", "unsupported", "head is not engaged")
             else:
                 put(f"tracking_{kind}", "degraded", self.tracking_reason.get(kind, "not verified on hardware"))
-        put("navigation", "unsupported", "navigation is not integrated into duckd yet")
+        if self.missions.enabled:
+            put("navigation", "degraded", "voice go_to/return_home via duck_nav tapgo; not verified on hardware")
+        else:
+            put("navigation", "unsupported", "duckd started without a navigation map")
         put("dock", "unsupported", "no dock")
         put("imu", "unsupported", "BNO055 not calibrated; not read by duckd")
         put("feet", "unsupported", "feet switches not wired")
@@ -443,7 +456,7 @@ class Duckd:
             "velocity_cmd": {"vx": a.vel_cmd[0], "vy": a.vel_cmd[1], "yaw_rate": a.vel_cmd[2], "remaining_s": 0.0},
             "battery": {"voltage_v": r.voltage_v, "source": "servo_bus", "charging": None} if r.voltage_v else {"source": "none", "charging": None},
             "tilt_deg": None,
-            "mission": None,
+            "mission": self._mission_state(),
             "location": None,
             "link": {"lease_ok": a.lease_ok, "rtt_ms": None},  # 往返時間由 Nous 端用心跳回聲量
             "loop": {"hz": round(self.loop_hz, 1), "overruns": self.overruns},
@@ -568,6 +581,8 @@ class Duckd:
                 d, data = Decision(False, "unsupported", f"{action}: not implemented in duckd"), None
             else:
                 result = handler(params, ttl_ms, now, rid)
+                if result is DEFER:  # 背景檢查中：ack 之後由 _voice_ack 送（恰好一個）
+                    return
                 d, data = result if isinstance(result, tuple) else (result, None)
         except Exception:  # noqa: BLE001 指令處理出錯也要回恰好一個 ack
             log.exception("處理 %s 失敗", action)
@@ -578,11 +593,33 @@ class Duckd:
             if action in ("look", "gesture"):
                 self._latency_from = now
 
+    def _voice_ack(self, rid: str, accepted: bool, mission_id: str | None = None, code: str | None = None) -> None:
+        """語音任務延後送的 ack。拒絕時 reason 用 duck-link 的列舉，精確代碼放 data.code 與 detail。"""
+        ack = self.protocol.make("ack", request_id=rid, status="accepted" if accepted else "rejected",
+                                 reason=None if accepted else ack_reason(code or ""), detail=None if accepted else code,
+                                 mission_id=mission_id, data=None if accepted else {"code": code})
+        self._acks[rid] = ack
+        while len(self._acks) > DEDUPE_SIZE:
+            self._acks.popitem(last=False)
+        self._out.append(ack)
+        self._state_dirty = True
+
+    def _mission_state(self) -> dict | None:
+        m = self.missions.m
+        if m is None or m.get("id") is None:
+            return None
+        phase = m.get("phase")
+        out = {"mission_id": m["id"], "kind": m["kind"]}
+        if isinstance(phase, str) and _NAME.match(phase):
+            out["phase"] = phase
+        return out
+
     # ---------------------------------------------------------------- 各動作
     def _do_status(self, params, ttl_ms, now, rid):
         return Decision(True), self.state_fields()
 
     def _do_stop(self, params, ttl_ms, now, rid):
+        self.missions.cancel(now, "stop")  # 語音任務：操作者身分停車、取消（ADR-0032 §6）
         d = self.arbiter.stop(now)
         self._cancel_gesture("stop")
         self.presence_motion = False
@@ -718,6 +755,8 @@ class Duckd:
         if not self.arbiter.lease_ok:
             return Decision(False, "link_degraded", "no heartbeat lease")
         self._local_wake_until = None  # Nous 接手了對話狀態
+        if self._local_conv is not None:
+            self._local_conv["nous_presence_seen"] = True  # 在場檢查（ADR-0032 §3.2）：這段對話裡 Nous 送過 presence
         if "speech_level" in params:
             self.speech_level_seen += 1
         self.presence_log.append({"t": round(now, 2), "state": params["state"], **({"speech_level": params["speech_level"]} if "speech_level" in params else {})})
@@ -774,17 +813,42 @@ class Duckd:
         # 轉身需要走路；走路還不支援，所以只動頭並回報被改掉
         return Decision(True, applied={"target": target, "body": False}, clamped=wants_body)
 
+    # ---------------------------------------------------------------- 用說的出發（ADR-0032，voice_mission.py）
+    def _mission_request(self, kind: str, place, rid: str, now: float):
+        m = self.missions.m
+        if m is not None and m.get("rid") == rid:
+            return DEFER  # 同一個 request_id 還在檢查：等那一個 ack
+        code = self.missions.request(kind, place, rid, now)
+        if code is None:
+            return DEFER
+        self.missions.stats["rejected"] += 1
+        return Decision(False, ack_reason(code), code), {"code": code}
+
+    def _do_go_to(self, params, ttl_ms, now, rid):
+        return self._mission_request("go_to", params["place"], rid, now)
+
+    def _do_return_home(self, params, ttl_ms, now, rid):
+        return self._mission_request("return_home", None, rid, now)
+
     def _do_cancel_mission(self, params, ttl_ms, now, rid):
-        return Decision(False, "no_mission")
+        m = self.missions.m
+        want = params.get("mission_id")
+        if m is None or m["state"] == "checking" or (want is not None and want != m["id"]):
+            return Decision(False, "no_mission")
+        self.missions.cancel(now, "cancel_mission")
+        return Decision(True), {"mission_id": m["id"]}
 
     def _do_mission_status(self, params, ttl_ms, now, rid):
-        return Decision(False, "no_mission")
+        st = self.missions.status(now)
+        if not st["active"] and st["last"] is None:
+            return Decision(False, "no_mission")
+        return Decision(True), st
 
     def _mission_unsupported(self, params, ttl_ms, now, rid):
-        return Decision(False, "unsupported", "navigation is not integrated into duckd yet")
+        return Decision(False, "unsupported", "not integrated into duckd yet")
 
-    _do_where = _do_places = _do_go_to = _do_find_person = _mission_unsupported
-    _do_return_home = _do_follow_me = _do_wait_here = _mission_unsupported
+    _do_where = _do_places = _do_find_person = _mission_unsupported
+    _do_follow_me = _do_wait_here = _mission_unsupported
 
     # ================================================================ 本機入口（不在 duck-link 上）
     def _require_bus(self) -> None:
@@ -2166,6 +2230,14 @@ class Duckd:
             return obs.yaw, "head", obs.mock
         return (obs.yaw + head["head_yaw"] + math.pi) % (2 * math.pi) - math.pi, "body", obs.mock
 
+    def _mission_inputs(self, now: float) -> None:
+        """duck-voice 的任務回覆與停止句（UDP 8793，ADR-0032 §4.1.2）。"""
+        p = self.percept
+        for a in (p.take_mission_acks() if hasattr(p, "take_mission_acks") else ()):
+            self.missions.on_ack(a, now)
+        for sp in (p.take_stop_phrases() if hasattr(p, "take_stop_phrases") else ()):
+            self.missions.on_stop_phrase(sp, now)
+
     def _wake_step(self, now: float) -> None:
         """喚醒服務偵測到喚醒詞 → duck-link 的 `wake_word` 事件，加上本機的反應（presence: wake）。
 
@@ -2218,6 +2290,8 @@ class Duckd:
             self.reading = r = self.body.read(now)
             self._reading_t = now
             self._local_conv_step(now)
+            self._mission_inputs(now)
+            self.missions.step(now)
             if r.estop and not a.estop_reason:
                 a.estop(r.estop, now)
                 self._cancel_gesture("estop")

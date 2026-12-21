@@ -29,6 +29,8 @@ import uuid
 
 DEFAULT_ADDR = ("127.0.0.1", 8794)
 RESEND_S = 5.0  # 喚醒服務的逾時是 30 秒；掉幾個封包也還在範圍內
+MISSION_RESEND_S = 0.5  # 任務心跳（ADR-0032 §4.1.2）：duck-voice 1 s 沒收到就停止聽停止句
+MISSION_TTL_S = 1.0
 #: 本機手動表情等 duck-voice 回覆「有沒有開始播」的上限（秒）
 RESULT_WAIT_S = 0.3
 
@@ -46,6 +48,9 @@ class PresenceRelay:
         self.sent = 0
         self.errors = 0
         self.sound_cues = 0
+        self._mission_id: str | None = None
+        self._mission_at = float("-inf")
+        self.mission_sent = 0
 
     def presence(self, state: str, now: float) -> bool:
         """每圈呼叫；只有狀態改變或該重送時才真的送。回傳這次有沒有送。"""
@@ -58,6 +63,20 @@ class PresenceRelay:
             self.errors += 1
             return False
         self.sent += 1
+        return True
+
+    def mission(self, mid: str, active: bool, origin: str, now: float, force: bool = False) -> bool:
+        """任務心跳給 duck-voice（ADR-0032 §4.1.2）：`active:true` 每 MISSION_RESEND_S 送一次；結束送一次 `active:false`。"""
+        if active and not force and mid == getattr(self, "_mission_id", None) and now - self._mission_at < MISSION_RESEND_S:
+            return False
+        self._mission_id, self._mission_at = (mid if active else None), now
+        msg = {"v": 1, "kind": "mission", "id": mid, "active": active, "origin": origin, "ttl_s": MISSION_TTL_S}
+        try:
+            self._sock.sendto(json.dumps(msg, separators=(",", ":")).encode(), self.addr)
+        except OSError:
+            self.errors += 1
+            return False
+        self.mission_sent = getattr(self, "mission_sent", 0) + 1
         return True
 
     def expression_sound(self, sound: str, expression: str, cause: str) -> bool:
@@ -116,7 +135,7 @@ class PresenceRelay:
 
     def stats(self) -> dict:
         return {"addr": f"{self.addr[0]}:{self.addr[1]}", "state": self._state, "sent": self.sent, "errors": self.errors,
-                "sound_cues": self.sound_cues}
+                "sound_cues": self.sound_cues, "mission_sent": self.mission_sent}
 
     def close(self) -> None:
         self._sock.close()
