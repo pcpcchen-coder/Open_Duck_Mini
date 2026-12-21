@@ -44,5 +44,6 @@
 {"protocol_version":"0.1","type":"ack","sent_at_ms":1796500000060,"request_id":"req_00000207","status":"rejected","reason":"dock_not_installed","detail":"dock_not_installed"}
 {"protocol_version":"0.1","type":"ack","sent_at_ms":1796500000070,"request_id":"req_00000208","status":"rejected","reason":"no_dock","detail":"no_dock"}
 {"protocol_version":"0.1","type":"ack","sent_at_ms":1796500000080,"request_id":"req_00000209","status":"rejected","reason":"already_there","detail":"already_here"}
+{"protocol_version":"0.1","type":"ack","sent_at_ms":1796500000085,"request_id":"req_00000213","status":"rejected","reason":"cancelled","detail":"cancelled"}
 {"protocol_version":"0.1","type":"ack","sent_at_ms":1796500000090,"request_id":"req_00000210","status":"accepted","mission_id":"m_0201"}
 {"protocol_version":"0.1","type":"event","sent_at_ms":1796500000200,"event":"mission_progress","event_id":"e_0201","mission_id":"m_0201","data":{"phase":"announcing","place":"living_room"}}

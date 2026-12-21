@@ -150,14 +150,14 @@ def test_wake_silence_is_additive_integer_10_to_60():
 
 # ADR-0032「用說的叫鴨子去家裡某處（在場版）」的 ack 原因（2026-12-21，不升版號，見 README「版本規則」）。
 VOICE_GO_TO_REASONS = ("not_present", "voice_not_listening", "no_path", "forbidden", "too_far_distance",
-                       "too_far_uncertain", "dock_not_installed", "no_dock", "already_there")
+                       "too_far_uncertain", "dock_not_installed", "no_dock", "already_there", "cancelled")
 V0_1_REASONS = ("unsupported", "invalid", "expired", "out_of_range", "estop_latched", "fallen", "not_standing",
                 "paused", "controller_active", "link_degraded", "busy_mission", "no_mission", "unknown_name",
                 "privacy", "hardware_fault", "low_battery", "overheat", "not_localized", "internal", "not_allowed")
 
 
 def test_voice_go_to_reasons_only_add_to_the_enum():
-    # 只新增：原本的 20 個值一個不少、順序不變，新的 9 個接在後面；版本仍是 0.1。
+    # 只新增：原本的 20 個值一個不少、順序不變，新的 10 個接在後面；版本仍是 0.1。
     assert SCHEMA["properties"]["protocol_version"] == {"const": "0.1"}
     enum = SCHEMA["$defs"]["reason"]["enum"]
     assert tuple(enum) == V0_1_REASONS + VOICE_GO_TO_REASONS

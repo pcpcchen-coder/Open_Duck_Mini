@@ -92,7 +92,7 @@ The user sets "how long the duck waits for you to start speaking after it wakes"
 
 ## Sending the duck somewhere at home by voice: ack reasons (2026-12-21, no version bump)
 
-[ADR-0032](../docs/adr/ADR-0032-voice-go-to-attended.md): the user, next to the duck, says the wake word and tells it "go to <place>" or "go home". When `go_to` / `return_home` is rejected, the user needs to hear **why**, and the old `ack.reason` enum cannot tell the cases apart. Following the [version rule](#version-rule-when-a-change-may-skip-the-version-bump-written-down-2026-12-21) above, 9 values are only **added** to `$defs/reason`; `protocol_version` stays `"0.1"`.
+[ADR-0032](../docs/adr/ADR-0032-voice-go-to-attended.md): the user, next to the duck, says the wake word and tells it "go to <place>" or "go home". When `go_to` / `return_home` is rejected, the user needs to hear **why**, and the old `ack.reason` enum cannot tell the cases apart. Following the [version rule](#version-rule-when-a-change-may-skip-the-version-bump-written-down-2026-12-21) above, 10 values are only **added** to `$defs/reason`; `protocol_version` stays `"0.1"`.
 
 **Principle** (set by the integration line on 2026-12-21): reuse an existing value only when the meaning is truly the same; every case where the user should hear something different gets its own new value. The exact duckd / tapgo code goes in `ack.detail` (plain text for people reading logs; Nous **never picks its words from it**). No private `data.code` convention. The tables below are settled by lines A, B and C together (lines A and C both agreed on 2026-12-21).
 
@@ -109,6 +109,7 @@ New values:
 | `dock_not_installed` | Docking is not switched on yet (duckd was started without `--dock-installed`; it is turned on only after docking is verified on the real duck): `return_home` is rejected outright and the duck does not go to the spot in front of the dock (the user's decision on 2026-12-21, ADR-0032 §2.4) | The dock isn't set up yet, so I can't go back and charge by myself | `dock_not_installed` |
 | `no_dock` | No dock position has been set in the console | There is no dock on the map | `no_dock` |
 | `already_there` | Already at the destination (except docking: being in front of the dock does not count, it still turns and backs in) | It is already there | `already_here` |
+| `cancelled` | Nous sent `stop` while `tapgo check` was still running, so this one request was cancelled by the later stop (unlike `paused`, which is the duck's current state; voice missions ignore it, and the next request can go ahead) | You just said stop, so it won't set off this time | `cancelled` |
 
 Existing values reused (same meaning):
 
@@ -122,13 +123,12 @@ Existing values reused (same meaning):
 | `low_battery` | `low_voltage` |
 | `hardware_fault` | `voltage_unknown`, `throttled`, `head_not_engaged` |
 | `estop_latched` | `estop` |
-| `paused` | `cancelled` (Nous sent `stop` while `tapgo check` was still running, so this request is not accepted) |
 | `internal` | `check_failed`, `check_timeout`, `lock_unreadable`, `duckd_unreachable`, `usage` (tapgo argument error) |
 
 - **An old Nous receiving a new value**: fails schema validation and drops the whole ack; the command times out waiting for it and the tool result is `unknown`, never success. An old duckd never sends the new values.
 - **Failures after setting off** (`mission_failed`) use `event.reason`, which is already an open name format and is not affected by this table. `reason` carries the navigation or duckd code directly (for example `cancelled`, `blocked`, `lost`, `dock_failed`, `timeout`, `voice_not_listening`, `mission_not_started`, `conversation_ended`, `nav_exited`, `nav_bad_output`); the finer cause is in `data.cause` or `data.detail` (for example the stop phrase: `cancelled` + `data.cause: local_voice`).
 - A phase-change `mission_progress` carries `data.phase_change: true`, and `data.phase` is the public name (ADR-0032 §4.3).
-- **The ack comes late**: duckd waits for `tapgo check` to finish before answering accepted / rejected, usually 1–3 s and at most about 20 s (the check timeout). Nous must wait longer than that for the `go_to` / `return_home` ack.
+- **The ack comes late**: duckd waits for `tapgo check` to finish before answering accepted / rejected, usually 1–3 s and at most about 20 s (the check timeout). Nous must wait longer than that for the `go_to` / `return_home` ack, and longer than `ttl_ms`. duckd checks `ttl_ms` when it receives the command, before handling it (`expired`); how long the check runs does not matter.
 - Phases after acceptance: ack `accepted` + `mission_id`, then `mission_progress {phase: "announcing", place}`; `departing` comes only after Nous has spoken the announcement.
 
 ## Change log
@@ -141,7 +141,7 @@ Changes since v0 (none bumped the version; see the [version rule](#version-rule-
 | 2026-12-04 | `hello.voice_settings`, `hello.voice_expressions`, commands `settings_get`, `settings_change`, ack reason `not_allowed` | Ignores the new fields; drops new commands and the new reason as schema-invalid |
 | 2026-12-04 | `hello.speech_emotions`, `express.until` | Ignores them; `until` is sent only to a duck whose hello lists `speech_emotions` |
 | 2026-12-04 | `hello.wake_silence_s` | Ignores it |
-| 2026-12-21 | New ack reasons `not_present`, `voice_not_listening`, `no_path`, `forbidden`, `too_far_distance`, `too_far_uncertain`, `dock_not_installed`, `no_dock`, `already_there` (ADR-0032) | An old Nous drops that ack; the tool result is `unknown` |
+| 2026-12-21 | New ack reasons `not_present`, `voice_not_listening`, `no_path`, `forbidden`, `too_far_distance`, `too_far_uncertain`, `dock_not_installed`, `no_dock`, `already_there`, `cancelled` (ADR-0032) | An old Nous drops that ack; the tool result is `unknown` |
 
 ## Responsibility
 
