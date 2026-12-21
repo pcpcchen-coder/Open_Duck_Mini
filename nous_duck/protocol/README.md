@@ -94,19 +94,19 @@ v0 的重點：
 
 [ADR-0032](../docs/adr/ADR-0032-voice-go-to-attended.md)：使用者在鴨子旁邊用喚醒詞叫它「去〈地點〉」「回家」。`go_to`／`return_home` 被拒絕時，使用者要聽到**為什麼**，原本的 `ack.reason` 列舉不夠分。照上面的[版本規則](#版本規則什麼時候可以不升版號2026-12-21-寫明)只在 `$defs/reason` **新增** 9 個值，`protocol_version` 維持 `"0.1"`。
 
-**原則**（整合線 2026-12-21 定）：語意真的相同才沿用現有值；使用者要聽到不同說法的，各給一個新值。duckd／tapgo 的精確代碼放 `ack.detail`（純文字，給人看記錄用；Nous **不靠它選話**）。不另外開 `data.code` 這種私下約定。下面的對應表由 A、B、C 三線定案（2026-12-21 C 線已同意，等 A 線確認）。
+**原則**（整合線 2026-12-21 定）：語意真的相同才沿用現有值；使用者要聽到不同說法的，各給一個新值。duckd／tapgo 的精確代碼放 `ack.detail`（純文字，給人看記錄用；Nous **不靠它選話**）。不另外開 `data.code` 這種私下約定。下面的對應表由 A、B、C 三線定案（2026-12-21 A、C 線都已同意）。
 
 新增的值：
 
 | `reason` | 什麼時候 | 使用者聽到的意思 | 精確代碼（放 `detail`） |
 |---|---|---|---|
 | `not_present` | 在場檢查沒過：不是本機喚醒詞開始的對話、這段沒收到 presence、租約不正常、喚醒超過 10 分鐘 | 要在鴨子旁邊用喚醒詞叫它才會出發 | `not_present` |
-| `voice_not_listening` | 停止句現在聽不到（duck-voice 沒在聽） | 鴨子現在聽不到「停」，先不出發 | `voice_not_listening` |
+| `voice_not_listening` | 停止句現在聽不到（duck-voice 沒在聽）。目前 duckd 在 ack 時不判斷，只在出發後以 `mission_failed` 出現；值保留給 ack 用 | 鴨子現在聽不到「停」，先不出發 | `voice_not_listening` |
 | `no_path` | 走不到或那裡站不下 | 從這裡走不到那裡 | `no_path`、`unknown_area`、`not_standable`、`outside_map`、`blocked_goal` |
 | `forbidden` | 目的地在禁區或太靠近禁區 | 那裡是禁區 | `forbidden` |
 | `too_far_distance` | 路徑超過距離上限（10 m） | 太遠了，超過能走的距離 | `too_far_distance` |
 | `too_far_uncertain` | 只靠里程，走到一半位置就會估不準（σ 上限 0.30 m） | 太遠了，走過去會不知道自己在哪 | `too_far_uncertain` |
-| `dock_not_installed` | 回充功能還沒開（設定頁 `dock_installed` 關著，功能還沒驗證）：`return_home` 直接拒絕，不走到座前（使用者 2026-12-21 決定，ADR-0032 §2.4） | 充電座還沒設定好，我還不能自己回去充電 | `dock_not_installed` |
+| `dock_not_installed` | 回充功能還沒開（duckd 啟動時沒有加 `--dock-installed`；要實機回充驗過才打開）：`return_home` 直接拒絕，不走到座前（使用者 2026-12-21 決定，ADR-0032 §2.4） | 充電座還沒設定好，我還不能自己回去充電 | `dock_not_installed` |
 | `no_dock` | 控制台沒有設定充電座的位置 | 地圖上沒有充電座的位置 | `no_dock` |
 | `already_there` | 已經在目的地（回充例外：已經在座前不算，照樣轉身、倒退） | 已經在那裡了 | `already_here` |
 
@@ -122,10 +122,11 @@ v0 的重點：
 | `low_battery` | `low_voltage` |
 | `hardware_fault` | `voltage_unknown`、`throttled`、`head_not_engaged` |
 | `estop_latched` | `estop` |
-| `internal` | `check_failed`、`check_timeout`、`lock_unreadable`、`duckd_unreachable` |
+| `paused` | `cancelled`（`tapgo check` 還在跑時收到 Nous 的 `stop`，這次不受理） |
+| `internal` | `check_failed`、`check_timeout`、`lock_unreadable`、`duckd_unreachable`、`usage`（tapgo 參數錯誤） |
 
 - **舊的 Nous 收到新的值**：驗不過 schema，整則 ack 丟掉；指令等不到 ack 逾時，工具結果是 `unknown`，不會說成功。舊的 duckd 不會送新的值。
-- **出發後的失敗**（`mission_failed`）用 `event.reason`，它本來就是開放的 name 格式，不受這張表影響。`reason` 是導航的失敗原因（`cancelled`、`blocked`、`lost`、`dock_failed`、`timeout`…），細的原因在 `data.cause` 或 `data.detail`（例如停止句：`cancelled`＋`data.cause: local_voice`）。
+- **出發後的失敗**（`mission_failed`）用 `event.reason`，它本來就是開放的 name 格式，不受這張表影響。`reason` 直接放導航或 duckd 的代碼（例如 `cancelled`、`blocked`、`lost`、`dock_failed`、`timeout`、`voice_not_listening`、`mission_not_started`、`conversation_ended`、`nav_exited`、`nav_bad_output`），細的原因在 `data.cause` 或 `data.detail`（例如停止句：`cancelled`＋`data.cause: local_voice`）。
 - 階段改變的 `mission_progress` 帶 `data.phase_change: true`，`data.phase` 是對外的名稱（ADR-0032 §4.3）。
 - **ack 會晚**：duckd 要等 `tapgo check` 跑完才回 accepted／rejected，通常 1～3 秒，最長約 20 秒（檢查逾時）。Nous 等 `go_to`／`return_home` 的 ack 要等得比這久。
 - 受理之後的階段：ack `accepted`＋`mission_id`，接著 `mission_progress {phase: "announcing", place}`；Nous 念完複誦句後才有 `departing`。
