@@ -64,8 +64,8 @@ export interface MockDuckOptions {
   speed?: number;
   /** 任務怎麼結束。 */
   missionOutcome?: "done" | "failed" | "hold";
-  /** ADR-0032：go_to／return_home 受理後的複誦階段。normal＝先送 announcing、200 ms 後 departing；none＝停在 starting、不送任何進度（測 unconfirmed）。 */
-  navAnnounce?: "normal" | "none";
+  /** ADR-0032：go_to／return_home 受理後的複誦階段。normal＝先送 announcing、200 ms 後 departing；none＝停在 starting、不送任何進度（測 unconfirmed）；late＝沒送 announcing 就直接 departing（測讀回時已出發）。 */
+  navAnnounce?: "normal" | "none" | "late";
   /** 接受指令後不送 state（測「已接受但沒有回讀」）。 */
   muteState?: boolean;
   /** 事件編號怎麼編：unique（預設，不會撞號）或 counter（照 duckd：e_000001 起跳，行程重啟就從頭編）。 */
@@ -504,11 +504,18 @@ export class MockDuck {
     // ADR-0032 §3.3：go_to／return_home 受理後先 announcing（等 Nous 念複誦句），再 departing 才動；其他任務照舊 starting。
     const nav = kind === "go_to" || kind === "return_home";
     const announce = this.options.navAnnounce ?? "normal";
-    this.mission = { mission_id, kind, phase: nav ? (announce === "none" ? "starting" : "announcing") : "starting", progress: 0 };
+    this.mission = { mission_id, kind, phase: nav && announce === "normal" ? "announcing" : "starting", progress: 0 };
     this.mode = nav ? this.mode : "walking";
     this.onDock = nav ? this.onDock : false;
     this.controlSource = "mission";
     const outcome = this.options.missionOutcome ?? "done";
+    if (nav && announce === "late") {
+      this.later(20, () => {
+        if (this.mission?.mission_id !== mission_id) return;
+        this.mission = { ...this.mission, phase: "departing" };
+        this.emitEvent("mission_progress", { mission_id, data: { phase: "departing", phase_change: true } });
+      });
+    }
     if (nav && announce === "normal") {
       this.later(20, () => {
         if (this.mission?.mission_id !== mission_id) return;

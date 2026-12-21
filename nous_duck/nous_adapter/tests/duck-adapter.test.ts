@@ -416,6 +416,15 @@ describe("任務（非同步）", () => {
     expect(result.message).toContain("announcing");
   });
 
+  it("讀回時已經出發：confirmed 但換一句照實的訊息（不說「正在等你念」）", async () => {
+    r = await rig({ duck: { navAnnounce: "late", missionOutcome: "hold" } });
+    const result = await r.adapter.execute(DUCK_TOOL.goTo, { place: "brother_room" }, ctx());
+    expect(result.status).toBe("confirmed");
+    expect(data(result)).toMatchObject({ phase: "departing", departed: true });
+    expect(result.message).toContain("已經出發");
+    expect(result.message).not.toContain("還沒出發");
+  });
+
   it("go_to 的 ack 晚到（duckd 要跑完 tapgo check）：比一般指令的 ack 時限久也照樣等到", async () => {
     r = await rig({ duck: { missionOutcome: "hold", ackDelayMs: (c) => (c.action === "go_to" ? FAST.ackTimeoutMs + 300 : 0) } });
     const result = await r.adapter.execute(DUCK_TOOL.goTo, { place: "brother_room" }, ctx());
@@ -423,7 +432,7 @@ describe("任務（非同步）", () => {
   });
 
   it("ADR-0032 的拒絕原因都有中英說法，refused 時帶 duck_reason", async () => {
-    for (const reason of ["not_present", "voice_not_listening", "no_path", "forbidden", "too_far_distance", "too_far_uncertain", "dock_not_installed", "no_dock", "already_there"] as const) {
+    for (const reason of ["not_present", "voice_not_listening", "no_path", "forbidden", "too_far_distance", "too_far_uncertain", "dock_not_installed", "no_dock", "already_there", "cancelled"] as const) {
       expect(DUCK_REJECT_TEXT[reason], reason).toBeTruthy();
       expect(DUCK_REJECT_TEXT_EN[reason], reason).toBeTruthy();
     }

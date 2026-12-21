@@ -50,6 +50,8 @@ export const DUCK_TEXT = {
   followStarted: "鴨子已開始找你並準備跟隨；是否跟上會另外以事件回報。",
   missionNoId: "鴨子已接受，但沒有回任務編號，沒辦法確認任務開始。",
   missionUnconfirmed: "鴨子已接受任務，但沒有讀到任務開始，請看一下鴨子。",
+  navAlreadyDeparted: "鴨子已受理，而且讀回時已經出發了（複誦那段已經過去）。不要再說「我要去…」，照實說已經在路上；到了或失敗要用 app.duck.mission_status 查。",
+  navAlreadyDone: "鴨子已受理，讀回時任務已經結束了。用 app.duck.mission_status 查結果再照實說，不要說「我要去…」。",
   navNotAnnounced: "鴨子回了受理，但沒有讀到它準備複誦（announcing），不知道會不會出發。請看一下鴨子，或說「停」。",
   missionFailedEarly: "鴨子接受了任務，但馬上回報任務失敗。",
   cancelConfirmed: "任務已取消。",
@@ -123,6 +125,8 @@ export const DUCK_TEXT_EN: Record<keyof typeof DUCK_TEXT, string> = {
   followStarted: "The duck has started looking for you and is getting ready to follow. Whether it caught up will be reported later as an event.",
   missionNoId: "The duck accepted but returned no mission ID, so the mission start cannot be confirmed.",
   missionUnconfirmed: "The duck accepted the mission, but no read-back shows it started. Please check the duck.",
+  navAlreadyDeparted: "The duck accepted and had already set off by the time it was read back (the announcement part is over). Do not say \"I'm going to…\"; say truthfully that it is on its way, and check arrival or failure with app.duck.mission_status.",
+  navAlreadyDone: "The duck accepted, and the mission had already ended by the time it was read back. Check the result with app.duck.mission_status and say it truthfully; do not say \"I'm going to…\".",
   navNotAnnounced: "The duck accepted, but no read-back shows it getting ready to say where it is going (announcing), so it is unknown whether it will set off. Please check the duck, or say \"stop\".",
   missionFailedEarly: "The duck accepted the mission but immediately reported that it failed.",
   cancelConfirmed: "The mission was cancelled.",
@@ -180,6 +184,7 @@ export const DUCK_REJECT_TEXT: Record<AckReason, string> = {
   dock_not_installed: "充電座還沒設定好，我還不能自己回去充電。",
   no_dock: "鴨子的地圖上沒有充電座的位置。",
   already_there: "鴨子已經在那裡了。",
+  cancelled: "剛剛叫停了，這次不出發。",
 };
 
 export const DUCK_REJECT_TEXT_EN: Record<AckReason, string> = {
@@ -212,4 +217,5 @@ export const DUCK_REJECT_TEXT_EN: Record<AckReason, string> = {
   dock_not_installed: "The dock isn't set up yet, so I can't go back and charge by myself.",
   no_dock: "There is no dock on the duck's map.",
   already_there: "The duck is already there.",
+  cancelled: "You just said stop, so it won't set off this time.",
 };
