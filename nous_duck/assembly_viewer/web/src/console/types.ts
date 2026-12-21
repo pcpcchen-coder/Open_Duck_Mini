@@ -261,6 +261,23 @@ export interface HeadState {
   max_speed_deg_s: number;
   /** duckd 自動接手的狀態（A2b） */
   auto_engage?: string | null;
+  /** 看路請求（A 線 #295；ADR-0029 §2.1）；舊版 duckd 沒有 */
+  look?: HeadLook | null;
+}
+
+/** duckd status.head.look：導航的看路請求 */
+export interface HeadLook {
+  requested: boolean;
+  active: boolean;
+  source: string | null;
+  target_deg: Partial<Record<HeadJoint, number>>;
+  at_pose: boolean | null;
+  tol_deg: number;
+  /** 有請求但被擋：estop／rest／parked／relaxed／conversation／gesture／tracking／local */
+  blocked: string | null;
+  expires_in_s: number | null;
+  /** 上一次看路請求結束：rise＝抬回對話姿勢；rise_veto＝安全原因不抬 */
+  last: { at: number; why: string; rise: boolean; rise_veto: string | null; seconds: number } | null;
 }
 
 export interface ExpressionItem {
@@ -304,6 +321,8 @@ export interface TracksState {
   vx_requested?: number | null;
   head?: HeadState | null;
   presence?: string | null;
+  /** 醒著時段（duckd status.awake，A 線 #301，ADR-0031）；舊版 duckd 沒有 → null */
+  awake?: AwakeState | null;
   eyes?: { expression: string | null; expression_source?: string | null; expression_until_s?: number | null; panel?: string | null; fps_actual?: number | null } | null;
   expressions?: ExpressionItem[];
   last_express?: ExpressResult | null;
@@ -516,6 +535,10 @@ export interface GoMission {
   started_at: number;
   head: { reason: string; reached: boolean | null; already?: boolean } | null;
   head_note: string | null;
+  /** 續約抬頭時拿到 superseded（owner nav_look）：導航程式在看路 */
+  head_look?: boolean;
+  /** 結束後頭有沒有抬回（duckd look.last）；none＝這趟沒有看路請求；null＝舊版 duckd */
+  head_end?: { state: "waiting" | "done" | "none" | "unknown"; rise?: boolean; rise_veto?: string | null; why?: string; veto_text?: string | null } | null;
   power: { filtered_v: number | null; filtered_v_age_s: number | null; throttled: number | null; min_v: number; throttled_history: boolean } | null;
   accepted: (GoCheck & { time_limit_s: number }) | null;
   progress: GoProgress | null;
@@ -530,4 +553,21 @@ export interface GoStatus {
   mission: GoMission | null;
   stopped?: boolean;
   message?: string;
+}
+
+/** duckd status.awake（ADR-0031）：醒著時段頭閒置時抬到對話姿勢並東張西望 */
+export interface AwakeState {
+  enabled: boolean;
+  period: "awake" | "rest";
+  /** schedule＝照時段；clock_unsynced＝Pi 時鐘沒對時，當成休息 */
+  reason: string;
+  clock_synced: boolean | null;
+  window: [string, string];
+  /** talk＝醒著閒置（對話姿勢＋東張西望）；level＝照舊 */
+  idle_pose: "talk" | "level";
+  glance: { yaw_max_deg: number; pitch_max_deg: number; now_deg: { head_pitch: number; head_yaw: number } };
+  /** 有沒有在充電座上充電；目前沒有量測，一律 null */
+  docked_charging: boolean | null;
+  dock_all_day: { wants: boolean; veto: string | null; engaged_s: number | null; break_remaining_s: number | null; last_rest: { at: number; why: string } | null };
+  mock?: boolean;
 }

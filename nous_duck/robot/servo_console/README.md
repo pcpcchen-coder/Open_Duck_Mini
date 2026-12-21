@@ -152,12 +152,13 @@ cd nous_duck/robot/servo_console && python3 -m servo_console --mock --bind 127.0
 | 搖桿／四個方向鍵（按住，每 0.15 s） | `drive-cmd {vx, vy:0, yaw, duration 0.5}`；A2a 之後 yaw 是**車身真的轉速**（陀螺儀回饋），上限是 duckd 回報的 `yaw_max_body` 照速度檔位按比例縮。按住停在死區＝出力、速度 0 |
 | 放開／停 | `drive-cmd` 速度 0（照斜坡停下、扭力保持；停著 10 s duckd 自己關扭力） |
 | 轉到角度（±45°、±90°、180°、輸入框） | `drive-turn {deg, turn_id, duration 0.5}`，同一個 turn_id 每 0.15 s 重送當心跳；關分頁、切走、按停、動搖桿就停送，duckd 0.5 s 後停。結果：到了／取消／心跳斷／IMU 讀不到／安全停止／逾時。**轉向或按住搖桿時 3D 暫停重繪**（主執行緒留給心跳），轉完、放開再補畫 |
-| 頭頸四條滑桿（範圍用 duckd 回報的 `bounds_deg`） | 拖動時每 0.2 s 送 `look {targets_deg, hold_s 2}`；最後一個指令贏，放手 2 s 交還對話；Nous 的轉頭、動作可以蓋過。頭本來沒出力或停放時 duckd 照對話的方式自動接手（回 `auto_engaged`，頁面會寫）；「對話時讓頭出力」關著、緊急停止、跌倒、低電壓或過熱、頭正在放回休息姿勢時 duckd 拒絕，頁面照實顯示 |
+| 頭頸四條滑桿（範圍用 duckd 回報的 `bounds_deg`） | 拖動時每 0.2 s 送 `look {targets_deg, hold_s 2}`；最後一個指令贏，放手 2 s 交還對話；Nous 的轉頭、動作可以蓋過。醒著時段（ADR-0031，A 線 #301）交還後頭會自己回到對話姿勢、每 20～40 s 東張西望一下，不停在拖到的角度。頭本來沒出力或停放時 duckd 照對話的方式自動接手（回 `auto_engaged`，頁面會寫）；「對話時讓頭出力」關著、緊急停止、跌倒、低電壓或過熱、頭正在放回休息姿勢時 duckd 拒絕，頁面照實顯示 |
 | 表情按鈕（只列 duckd `expressions` 裡 `nous_allowed` 的；有音效的標喇叭） | `express {name, duration_s 5, sound: true}`。眼睛和聲音分兩行：`played` true＝開始播了（第一段聲音已寫進播放裝置；沒有麥克風回讀）、false＝沒播＋原因、null＝不知道。原因代碼照 duck-voice 的 `REASON_ZH` 與 duckd 實際回的代碼翻成中文（`tests/test_sound_reasons.py` 核對兩邊一致），對不到的照原文顯示。等回覆時不拿鎖，不卡搖桿與心跳 |
 | 履帶放鬆 | `drive-stop` |
 | 「導航任務進行中」的「停止導航」（duckd 回報開車的是導航時才出現） | `drive-stop {source: operator}`：車照減速斜坡停下後放鬆。導航下一筆指令會被擋，任務結束 |
 | 緊急停止／解除（頂端按鈕、Esc） | `estop`／`clear-estop`（履帶照斜坡停、頭也停） |
-| 狀態 | `status`（每 1 s：頭的 owner、對話狀態、自動接手、表情來源）、`drive-status`（每 0.25 s：航向、零偏、要求的車身轉速、陀螺儀量到的車身轉速、給輪子的轉速、內迴路飽和、前進讓路、轉向進度）、`imu-status`（每 0.5 s）、`expressions`（連上時與每 30 s） |
+| 醒著／休息（ADR-0031，A 線 #301） | 讀 `status.awake`：醒著（時段）、休息時段、休息（Pi 時鐘沒對時，當成休息）、功能關閉（`features.awake_head_up`）。醒著閒置時「頭」那一格寫「醒著閒置：對話姿勢＋東張西望（頭自己在動是正常的）」。`docked_charging` 目前沒有量測（永遠 null），頁面寫「不知道有沒有在充電」，不寫成沒在充電或充電中。舊版 duckd 沒有 `awake` 就寫「這版 duckd 沒有醒著時段」 |
+| 狀態 | `status`（每 1 s：頭的 owner、對話狀態、自動接手、表情來源、醒著時段）、`drive-status`（每 0.25 s：航向、零偏、要求的車身轉速、陀螺儀量到的車身轉速、給輪子的轉速、內迴路飽和、前進讓路、轉向進度）、`imu-status`（每 0.5 s）、`expressions`（連上時與每 30 s） |
 
 **誰在開車**（ADR-0028 §2.3 第 3 點、§5 第 7 項；duckd #258；使用者 2026-12-20 確認「控制台優先、導航讓」，整合線轉述）：
 - 控制台送的 `drive-start`／`drive-cmd`／`drive-turn`／`drive-stop` 都明確帶 `source: "operator"`（人）。導航帶 `mission`，優先序較低。
@@ -231,7 +232,7 @@ cd nous_duck/assembly_viewer/web && npm ci && npm run build:console && npm run b
 cd nous_duck/robot/servo_console && python3 -m servo_console --mock --fake-duckd --bind 127.0.0.1 --port 8765 --html ../../assembly_viewer/dist/duck_console.html --html-legless ../../assembly_viewer/dist/duck_console_tracks.html --joints ../../assembly_viewer/dist/console_joints.json --config /tmp/duck_config.json --poses /tmp/duck_poses.json
 ```
 
-開 `http://127.0.0.1:8765/`，預設分頁是「操控」。加 `--fake-mission` 讓假 duckd 模擬「導航在開車」（mock，沒有地圖與路徑規劃：啟動 8 s 後用 `source: mission` 慢慢繞圈 30 s，結束或被人接手後 20 s 再來一次），看「導航任務進行中」橫幅與人接手；測試裡用 `fake-mission {action: start|stop}` 指令。加 `--fake-duckd-old` 看 A2a 之前的 duckd（A2a 部署到 Pi 之前的狀態）時頁面怎麼寫不能用的原因。
+開 `http://127.0.0.1:8765/`，預設分頁是「操控」。加 `--fake-mission` 讓假 duckd 模擬「導航在開車」（mock，沒有地圖與路徑規劃：啟動 8 s 後用 `source: mission` 慢慢繞圈 30 s，結束或被人接手後 20 s 再來一次），看「導航任務進行中」橫幅與人接手；測試裡用 `fake-mission {action: start|stop}` 指令。加 `--fake-duckd-old` 看 A2a 之前的 duckd（A2a 部署到 Pi 之前的狀態）時頁面怎麼寫不能用的原因。假 duckd 預設是「醒著時段」（mock，不看時鐘）：頭出力而且閒置時會回到對話姿勢、每 30 s 換一個方向東張西望（真的 duckd 是 20～40 s 隨機、平滑）；對 socket 送 `{"cmd": "fake-awake", "period": "rest"}`、`{"reason": "clock_unsynced"}`、`{"enabled": false}`、`{"present": false}`（拿掉 `awake` 欄位，像 #301 之前的 duckd）看其他狀態。
 假 duckd 的表情清單從 `robot/eyes/duck_eyes` 產生（要能 import numpy）；匯入不了時表情區照實寫原因，其他功能照常。
 需要 Python 3.10 以上；`duck_tracks` 從 repo 的 `robot/tracks/` 自動找到，不用另外安裝。
 
@@ -321,7 +322,12 @@ cd nous_duck/robot/servo_console && python3 -m servo_console --mock --fake-duckd
   3. 等 6 s，續約一次 `rise`，讀回覆的電壓與 throttled：
      - `filtered_v` 要是 2 s 內的讀數，而且 ≥ 7.8 V（頭抬著、出力中量的）。
      - throttled 讀不到，或 `t & 0xF` 不是 0（目前欠壓、降頻）就不出發；`0x10000` 以上的歷史位不擋，頁面明顯提醒。
-  4. 開 `tapgo run`，任務期間每 20 s 續約抬頭。續約回 `superseded`（你在操控頁動了頭）就不再續、任務照跑，頁面寫原因。
+  4. 開 `tapgo run`，任務期間每 20 s 續約抬頭。續約回 `superseded` 就不再續、任務照跑：`owner` 是 `nav_look`（導航程式在看路）是正常的，頁面不當成「頭被接手」；其他來源（操控頁的頭頸、手勢、追蹤）頁面寫出是誰。
+- **頭：行進中低頭看路、到了抬頭待命**（使用者 2026-12-21，整合線轉述：「低頭看路移動到那邊後，抬頭進入對話模式」；ADR-0030 §7「頭」的改版、ADR-0029 §2.1、A 線 #295）：
+  - 出發前照舊由控制台抬頭量電壓。行進中由**導航程式**送 `head-look`，duckd 把頭低到看路姿勢；**控制台不送看路請求**。
+  - 結束（導航程式放開或請求過期）由 duckd 自己抬回對話姿勢待命，不自己開始講話。一般失敗與按停止也抬；低電壓停車、履帶停車、頭部保護、電池預警時不抬（`head.look.last.rise_veto`）。
+  - 頁面：行進中依 duckd 的 `head.owner`／`head.look` 寫「頭：低頭看路中」、看路請求被擋的原因（對話中、手勢、操控頁…），或「頭：抬著（導航程式沒有送看路請求）」；停止列在別的分頁也帶這一句。結束後控制台最多等 3 s 讀 `head.look.last`，寫「頭：已抬回對話姿勢待命」或沒抬的原因。
+  - 導航程式送看路請求是 C 線另一個 PR；還沒合併時頭整趟抬著（控制台照舊續約），頁面照實寫，不寫死成一定會低頭。
 - **停止的順序**：先用操作者身分送 `drive-stop`（人的停止一定有效）→ 關 `run` 的 stdin → 等 2 s 還沒結束就 SIGTERM → 再等 3 s 就 SIGKILL。子行程沒回 `result` 就結束：寫結束碼，再補送一次 `drive-stop`。網頁關掉任務照跑（使用者決定）。
 - **頁面**：「家」分頁多一個切換「改鴨子的家」／「點地圖出發」，伺服器有打開才出現。
   - 點一下＝目的地；按住拖出箭頭＝到了以後面向這邊，不拖就不另外轉。
@@ -341,14 +347,18 @@ cd nous_duck/robot/servo_console && python3 -m servo_console --mock --fake-duckd
   - `{"cmd": "fake-power", "pack_v": 7.6}`：電池電壓不足。
   - `{"cmd": "fake-power", "throttled": 4}`：目前降頻；`327680`（0x50000）是歷史位；`null` 是讀不到。
   - `{"cmd": "fake-power", "drive_v": 7.0}`：行駛中驅動電壓連續兩筆 < 7.3 V 就停車，之後 10 s 內不能出發。
+  - `{"cmd": "fake-head", "sim_nav_look": true}`（或啟動時加 `--fake-nav-look`）：假 duckd 模擬導航程式送看路請求（mock）。導航在開車時頭低到看路姿勢（−38°，照 duckd 預設），結束後抬回對話姿勢；搭配上一條的低電壓停車，看「頭沒有抬回」的畫面。不開就是導航程式還沒送看路請求時的行為。
 - 驗證層級：
   - 單元測試 `tests/test_navgo.py`：
     - 假的 `duck_nav.tapgo`（mock）＋假 duckd：開關、雙足 404、state 沒有座標、三條使用條件、抬頭與電壓與 throttled 的每一種擋法、歷史位只提醒、續約被接手、停止順序、還沒出發就取消、子行程沒回結果、任務中擋改位置與改家。
     - 假 duckd 的行駛中低電壓停車與保留期。
     - 真的 `duck_nav.tapgo`（repo 的 `robot/navigation`）＋合成地圖＋假 duckd 的 unix socket：pose、check、set-home；`run` 端到端（控制台抬頭、電壓檢查 → 開到點、寫位姿；第二趟中途按停止）。duck_nav 要 numpy：沒有 numpy 時這兩項略過（CI 的控制台工作就是這樣，和 `test_homebase.py` 一樣）。
+    - 頭（A 線 #295）：導航在看路時續約拿到 `superseded`（`owner: nav_look`）就安靜地停、控制台不送 `head-look`；結束後讀 `look.last`：一般結束抬回、低電壓停車保持期不抬；沒有看路請求時是 `none`；舊版 duckd 沒有 `head.look` 就不記。
+    - `tests/test_fake_duckd_matches_duckd.py`：假 duckd 的 `head-look` 回覆、`head.look`、`look.last`、`rise` 的 `superseded`／`owner` 和真的 duckd（`duckd/tests/conftest.py` 的 MockBody）欄位一樣；要 jsonschema，沒裝就略過。
     - 任務執行緒的兜底：出發前或讀導航輸出時丟出沒預料到的例外，任務都會結束（讀取中那種先送操作者的 `drive-stop`、再結束子行程），之後能再出發。
   - 本機無頭瀏覽器（C 線 #287 的 `tapgo run`＋合成地圖＋假 duckd，mock）：點目的地與拖方向、出發到達並對準方向、到不了、停止、任務中重新整理頁面、在地圖上指定位置；四種出發前失敗、歷史降頻提醒、行駛中低電壓停車都看過。
-  - 沒有在 Pi 上跑過；真的 duckd 的 `rise`（#289）與低電壓停車（#288）只對過格式，沒有實機。
+  - 頭（`--fake-nav-look`，假 duckd 模擬導航程式的看路請求，mock）：行進中「頭：低頭看路中」（頭 −38°）→ 到了「頭：已抬回對話姿勢待命」（頭 0°）；行駛中低電壓停車「頭：沒有抬回對話姿勢（行駛中低電壓停車…）」；關掉模擬時「頭：抬著（導航程式沒有送看路請求…）」、結束後「這趟導航程式沒有送看路請求」；在「操控」分頁的停止列也看得到頭的狀態，按停止後頭抬回。
+  - 沒有在 Pi 上跑過；真的 duckd 的 `rise`（#289）、低電壓停車（#288）、看路請求（#295）只對過格式，沒有實機。
 
 ## 鴨子設定頁的腿部上下限（2026-12-01）
 

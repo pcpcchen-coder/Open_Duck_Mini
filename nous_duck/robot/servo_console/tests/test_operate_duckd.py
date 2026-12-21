@@ -149,7 +149,9 @@ def test_turn_refused_before_torque_and_bad_args(rig):
         rig.app.command("drive_turn", {"deg": 90, "turn_id": ""})
 
 
-def test_look_last_command_wins_and_returns_to_conversation(rig):
+@pytest.mark.parametrize("period", ["rest", "awake"])
+def test_look_last_command_wins_and_returns_to_conversation(rig, period):
+    rig.fake.handle({"cmd": "fake-awake", "period": period})
     rig.app.command("look", {"targets_deg": {"head_yaw": 30, "neck_pitch": 100}})
     sent = rig.last("look")
     assert sent["hold_s"] == LOOK_HOLD_S == 2.0 and sent["targets_deg"]["head_yaw"] == 30.0
@@ -159,7 +161,12 @@ def test_look_last_command_wins_and_returns_to_conversation(rig):
     assert rig.app.state()["tracks"]["last_look"]["clamped"]
     rig.run(5.0)  # 放手：走到目標＋2 s 後交還對話
     head = rig.app.state()["tracks"]["head"]
-    assert head["owner"] == "conversation" and head["actual_deg"]["head_yaw"] == pytest.approx(30.0)
+    assert head["owner"] == "conversation"
+    if period == "rest":  # 休息時段（或 #301 之前）：交還後頭停在原地
+        assert head["actual_deg"]["head_yaw"] == pytest.approx(30.0)
+    else:  # 醒著時段（ADR-0031）：交還後走向對話姿勢＋東張西望（mock 的固定方向）
+        aw = rig.app.state()["tracks"]["awake"]
+        assert aw["idle_pose"] == "talk" and abs(head["actual_deg"]["head_yaw"] - aw["glance"]["now_deg"]["head_yaw"]) < 1
 
 
 def test_look_rejects_unknown_joint(rig):
@@ -383,3 +390,34 @@ def test_old_duckd_without_owner_field_shows_nothing(joints_file, config_file, t
     r.run(0.5)
     tr = r.app.state()["tracks"]
     assert tr["owner_known"] is False and tr["owner"] is None and tr["last_preempted"] is None and tr["last_stop"] is None
+
+
+# ------------------------------------------------------------ 醒著時段（A 線 #301，ADR-0031；假 duckd，mock）
+def test_awake_status_passed_through_and_old_duckd_is_none(rig):
+    rig.run(0.2)
+    aw = rig.app.state()["tracks"]["awake"]
+    assert aw["period"] == "awake" and aw["reason"] == "schedule" and aw["docked_charging"] is None  # 沒有充電量測
+    rig.fake.handle({"cmd": "fake-awake", "reason": "clock_unsynced"})
+    rig.t.tick(force=True)
+    aw = rig.app.state()["tracks"]["awake"]
+    assert aw["period"] == "rest" and aw["clock_synced"] is False and aw["idle_pose"] == "level"
+    rig.fake.handle({"cmd": "fake-awake", "present": False})  # #301 之前的 duckd：沒有 awake
+    rig.t.tick(force=True)
+    assert rig.app.state()["tracks"]["awake"] is None
+
+
+def test_awake_idle_moves_head_only_when_idle_and_engaged(rig):
+    rig.fake.handle({"cmd": "engage"})
+    rig.run(3.0)
+    assert rig.app.state()["tracks"]["awake"]["idle_pose"] == "talk"
+    rig.fake.handle({"cmd": "fake-presence", "state": "listening"})  # 對話中：頭給對話用
+    rig.t.tick(force=True)
+    assert rig.app.state()["tracks"]["awake"]["idle_pose"] == "level"
+
+
+def test_nav_look_wins_over_awake_idle(rig):
+    """醒著閒置（ADR-0031）和看路請求（ADR-0029 §2.1）同時：看路優先，頭低著不東張西望（假 duckd，mock）。"""
+    rig.fake.handle({"cmd": "engage"})
+    rig.run(3.0)
+    rig.run(3.0, every=lambda i: rig.fake.handle({"cmd": "head-look", "source": "mission"}))
+    assert rig.fake.head_actual["head_pitch"] == pytest.approx(-38.0, abs=1) and rig.fake.head_actual["head_yaw"] == pytest.approx(0.0, abs=1)

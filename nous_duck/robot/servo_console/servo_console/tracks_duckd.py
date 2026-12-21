@@ -308,6 +308,16 @@ class DuckdTrackDrive:
         連不上 duckd 丟 TrackError。"""
         return self._call("rise", RISE_TIMEOUT_S, auto=True, hold_s=float(hold_s))
 
+    def head_status(self) -> dict | None:
+        """**當下**問 duckd 的 status `head`（不用快取；點地圖出發看「看路請求」結束後頭有沒有抬回，A 線 #295）。
+        問不到、舊版沒有 head 欄位回 None。"""
+        try:
+            st = self._ok("status", FAST_TIMEOUT_S * 2)
+        except TrackError:
+            return None
+        head = st.get("head")
+        return head if isinstance(head, dict) else None
+
     def homebase_block(self) -> str | None:
         """「鴨子的家」存檔前**當下**問 duckd 誰在開車（不用快取的 drive-status）。None＝可以存；否則是不能存的原因。
         問不到、舊版 duckd 不回報 owner 時也不存：確認不了導航沒在開車，就不改它要用的地圖。"""
@@ -486,6 +496,8 @@ class DuckdTrackDrive:
             head = st.get("head") if isinstance(st.get("head"), dict) else None
             snap["head"] = head
             snap["presence"] = (st.get("state") or {}).get("presence")
+            # 醒著時段（A 線 #301，ADR-0031）；舊版 duckd 沒有這個欄位 → None，頁面照實說
+            snap["awake"] = st.get("awake") if isinstance(st.get("awake"), dict) else None
             eyes = st.get("eyes") if isinstance(st.get("eyes"), dict) else None
             snap["eyes"] = None if eyes is None else {k: eyes.get(k) for k in ("expression", "expression_source", "expression_until_s", "panel", "fps_actual")}
             snap["expressions"] = [e for e in self._expr or [] if e.get("nous_allowed")]
