@@ -22,6 +22,9 @@ export const ACK_REASONS = [
   "estop_latched", "fallen", "not_standing", "paused",
   "controller_active", "link_degraded", "busy_mission", "no_mission",
   "unknown_name", "privacy", "hardware_fault", "low_battery", "overheat", "not_localized", "internal", "not_allowed",
+  // ADR-0032（2026-12-21，只新增、不升版號；protocol README「ack 原因」）
+  "not_present", "voice_not_listening", "no_path", "forbidden", "too_far_distance", "too_far_uncertain",
+  "dock_not_installed", "no_dock", "already_there",
 ] as const;
 export type AckReason = (typeof ACK_REASONS)[number];
 

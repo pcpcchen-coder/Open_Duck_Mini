@@ -171,6 +171,15 @@ export const DUCK_REJECT_TEXT: Record<AckReason, string> = {
   not_localized: "鴨子不知道自己在哪裡（還沒定位）。",
   internal: "鴨子內部錯誤。",
   not_allowed: "這一項不能用說的往這個方向改（例如語音只能關、不能開，或這一項不開放語音），要改請到鴨子的設定頁。",
+  not_present: "要在鴨子旁邊、用鴨子的喚醒詞叫它，它才會出發。",
+  voice_not_listening: "鴨子現在聽不到「停」，所以先不出發。",
+  no_path: "鴨子從現在的位置走不到那裡（或那裡站不下）。",
+  forbidden: "那裡是禁區，鴨子不能去。",
+  too_far_distance: "那裡太遠了，超過鴨子能走的距離。",
+  too_far_uncertain: "那裡太遠了，走過去鴨子會估不準自己在哪，所以不出發。",
+  dock_not_installed: "充電座還沒裝好，鴨子沒有回去。",
+  no_dock: "鴨子的地圖上沒有充電座的位置。",
+  already_there: "鴨子已經在那裡了。",
 };
 
 export const DUCK_REJECT_TEXT_EN: Record<AckReason, string> = {
@@ -194,4 +203,13 @@ export const DUCK_REJECT_TEXT_EN: Record<AckReason, string> = {
   not_localized: "The duck does not know where it is (not localized yet).",
   internal: "Internal error on the duck.",
   not_allowed: "This setting cannot be changed by voice in that direction (e.g. voice may only turn it off, not on, or it is not open to voice); to change it, use the duck's settings page.",
+  not_present: "Call the duck with its wake word while you are next to it; only then will it set off.",
+  voice_not_listening: "The duck cannot hear \"stop\" right now, so it will not set off.",
+  no_path: "The duck cannot get there from where it is (or there is no room to stand there).",
+  forbidden: "That is a keep-out zone; the duck cannot go there.",
+  too_far_distance: "That is too far; it is beyond the distance the duck can go.",
+  too_far_uncertain: "That is too far; the duck would lose track of where it is on the way, so it will not set off.",
+  dock_not_installed: "The dock is not installed yet, so the duck did not go back.",
+  no_dock: "There is no dock on the duck's map.",
+  already_there: "The duck is already there.",
 };

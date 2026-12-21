@@ -54,6 +54,8 @@ export interface MockDuckOptions {
   leaseMs?: number;
   /** 每個指令怎麼回 ack：normal 正常；silent 不回（測逾時）；disconnect 收到就斷線。 */
   ackMode?: (command: CommandMessage) => AckMode;
+  /** 晚多久才回 ack（毫秒；ADR-0032 的 go_to 要等 tapgo check 1～3 s）。 */
+  ackDelayMs?: (command: CommandMessage) => number;
   /** 強制拒絕某些指令（測拒絕原因）。 */
   reject?: (command: CommandMessage) => AckReason | null;
   /** 以暫停狀態啟動（第一個 walk 之前要 resume）。 */
@@ -328,6 +330,15 @@ export class MockDuck {
     const mode = this.options.ackMode?.(command) ?? "normal";
     if (mode === "disconnect") return this.disconnect();
     if (mode === "silent") return;
+    const delay = this.options.ackDelayMs?.(command) ?? 0;
+    if (delay > 0) {
+      setTimeout(() => this.answer(command), delay);
+      return;
+    }
+    this.answer(command);
+  }
+
+  private answer(command: CommandMessage): void {
     // 重複的 request_id：回原本的 ack，不重做。
     const previous = this.acks.get(command.request_id);
     if (previous) return this.send({ ...previous });

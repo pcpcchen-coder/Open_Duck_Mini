@@ -151,7 +151,7 @@ Each tool's `effect`, parameters and description are as defined in [`adapters/du
 | `app.duck.where` | read | The duck returned its location | `navigation` |
 | `app.duck.places` | read | The duck returned the list of places | `navigation` |
 | `app.duck.mission_status` | read | The duck returned the mission status (no mission is also a successful read) | — |
-| `app.duck.go_to` | reversible_write | **Accepted, announcing, not yet set off** (reads back `announcing` or a later phase of the same mission; ADR-0032 option b), `data.mission_id`, `data.phase` | `navigation`, `walk` |
+| `app.duck.go_to` | reversible_write | **Accepted, announcing, not yet set off** (reads back `announcing` or a later phase of the same mission; ADR-0032 option b; the ack waits for the duck's route check, usually 1–3 s, up to 22 s), `data.mission_id`, `data.phase` | `navigation`, `walk` |
 | `app.duck.find_person` | reversible_write | The search has started (not found) | `navigation`, `walk`, `camera` |
 | `app.duck.return_home` | reversible_write | Same as `go_to`: accepted, announcing, not yet set off (not docked, not charging) | `navigation`, `walk`, `dock` |
 | `app.duck.cancel_mission` | reversible_write | state shows no mission in progress | — |

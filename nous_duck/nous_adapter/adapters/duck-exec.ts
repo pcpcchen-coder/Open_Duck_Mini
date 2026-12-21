@@ -21,6 +21,8 @@ export interface DuckTiming {
   ackTimeoutMs: number;
   /** ack 之後等 state 回讀的時間（鴨子每秒至少送一次 state，接受指令後會立刻送一次）。 */
   readbackMs: number;
+  /** ADR-0032：go_to／return_home 的 ack 要等 duckd 跑完 tapgo check（通常 1～3 s，檢查逾時 20 s）。沒給時 22 s。 */
+  navAckTimeoutMs?: number;
   /** 頭部到位最多等多久。 */
   lookSettleMaxMs: number;
   /** 預錄動作的回讀（gesture_done 事件）最多等多久。 */
@@ -72,7 +74,11 @@ export interface CommandSpec {
   requestId?: string;
   /** 不做「能力 unsupported 就不送」的事前檢查（stop、status）。 */
   skipCapabilityCheck?: boolean;
+  /** 這個指令等 ack 的時間（沒給時用 timing.ackTimeoutMs）。 */
+  ackTimeoutMs?: number;
 }
+
+export const NAV_ACK_TIMEOUT_MS = 22_000;
 
 const INVALID_REASONS: readonly AckReason[] = ["invalid", "out_of_range", "unknown_name"];
 
@@ -140,7 +146,7 @@ export async function runDuckCommand(link: DuckLink, spec: CommandSpec, timing: 
   const before = snapshot.state;
   const outcome: CommandOutcome = await link.sendCommand(spec.action, spec.params, {
     ttlMs: spec.ttlMs,
-    ackTimeoutMs: timing.ackTimeoutMs,
+    ackTimeoutMs: spec.ackTimeoutMs ?? timing.ackTimeoutMs,
     ...(spec.signal ? { signal: spec.signal } : {}),
     ...(spec.requestId ? { requestId: spec.requestId } : {}),
   });

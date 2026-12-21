@@ -151,7 +151,7 @@ npx tsx scripts/e2e-duckd.ts --port 18792
 | `app.duck.where` | read | 鴨子回了位置 | `navigation` |
 | `app.duck.places` | read | 鴨子回了地點清單 | `navigation` |
 | `app.duck.mission_status` | read | 鴨子回了任務狀態（沒有任務也是成功的讀取） | — |
-| `app.duck.go_to` | reversible_write | **已受理、正在複誦，還沒出發**（讀回同一個任務的 `announcing` 或之後的階段；ADR-0032 b 案），`data.mission_id`、`data.phase` | `navigation`、`walk` |
+| `app.duck.go_to` | reversible_write | **已受理、正在複誦，還沒出發**（讀回同一個任務的 `announcing` 或之後的階段；ADR-0032 b 案；ack 要等鴨子跑完路線檢查，通常 1～3 s，最多等 22 s），`data.mission_id`、`data.phase` | `navigation`、`walk` |
 | `app.duck.find_person` | reversible_write | 開始找（不是找到） | `navigation`、`walk`、`camera` |
 | `app.duck.return_home` | reversible_write | 同 `go_to`：已受理、正在複誦，還沒出發（不是已到充電座、不是已充電） | `navigation`、`walk`、`dock` |
 | `app.duck.cancel_mission` | reversible_write | state 讀到沒有進行中的任務 | — |
