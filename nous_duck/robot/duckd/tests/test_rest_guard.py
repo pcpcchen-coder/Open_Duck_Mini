@@ -91,3 +91,24 @@ def test_engaged_head_does_not_follow_nous_conversation_motion_at_night():
     r.run(4.0)
     assert abs(r.h.body.head["head_yaw"] - before["head_yaw"]) < math.radians(1)
     assert r.core.rest_guard_stats["presence_motion"] >= 1
+
+
+def test_nous_talking_after_the_local_conversation_ended_does_not_keep_the_head_up_all_night():
+    """整合線 12-21 指出的漏洞：本機對話結束、尾巴過後頭還在出力時，Nous 持續送 speaking 不能讓閒置計時一直歸零。"""
+    from duckd.core import AUTO_RELEASE_IDLE_S
+
+    r = Rig()
+    r.feed(wake())
+    r.run(0.5)
+    r.h.cmd("presence", {"state": "listening"})
+    r.run(5.0)
+    assert r.core.arbiter.head_enabled and r.core._auto_engaged
+    r.h.cmd("presence", {"state": "idle"})
+    r.run(LOCAL_CONV_TAIL_S + 1)
+    assert not r.core.local_conversation(r.h.t)
+    r.h.cmd("presence", {"state": "speaking"})  # Nous 自己開口，之後一直送對話狀態
+    for _ in range(int(AUTO_RELEASE_IDLE_S // 10) + 2):
+        r.h.cmd("presence", {"state": "speaking" if r.core.presence.state != "speaking" else "thinking"})
+        r.run(10.0)
+    assert r.core.auto_engage["releases"] >= 1  # 照閒置時間放下
+    assert r.core.rest_guard_stats["auto_engage"] >= 1

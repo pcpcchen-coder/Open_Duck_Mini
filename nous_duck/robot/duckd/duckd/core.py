@@ -212,6 +212,7 @@ class Duckd:
         self._local_conv: dict | None = None
         self.rest_guard_stats = {"auto_engage": 0, "look": 0, "gesture": 0, "track": 0, "presence_motion": 0}
         self.rest_guard_last: dict | None = None
+        self._rest_guard_idle_noted = False
         #: 用說的出發（ADR-0032）：__main__ 給了 --nav-map／--nav-python 才打開（missions.cfg）
         self.missions = VoiceMissions(self, None)
         self._battery_next = -math.inf  # 下一次可以插播的時間
@@ -1900,6 +1901,15 @@ class Duckd:
         if not self._auto_engaged:
             st.update(state="manual", reason="")
             return
+        if active and self._rest_guard(now):
+            # 休息時段、本機喚醒的對話已結束（含尾巴）：Nous 自己送的對話狀態不算對話，閒置計時照走，頭照時間放下
+            # （ADR-0031 §2.11）。看路（_nav_requested）、本機停留（head_hold）、履帶在開（tracks_active）照舊不放
+            active = False
+            if not self._rest_guard_idle_noted:
+                self._rest_guard_idle_noted = True
+                self._note_rest_guard("auto_engage", now)
+        else:
+            self._rest_guard_idle_noted = False
         if r.block and self._releasing_until is None:  # 低電壓、過熱等：放開，過一陣子再試
             self.begin_release(now)
             st["releases"] += 1
