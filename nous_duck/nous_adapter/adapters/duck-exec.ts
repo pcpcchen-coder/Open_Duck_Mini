@@ -284,8 +284,9 @@ export async function navReadback(ctx: ReadbackContext, text: { confirmed: strin
   }
   const phase = seen.kind === "state" ? (seen.state.mission?.phase ?? null) : seen.event.event === "mission_done" ? "done" : phaseOf(seen.event.data);
   // 讀回時已經出發或已經結束（例如讀回慢了）：不用「正在等你念複誦」那句，免得模型說錯。
-  const message = phase === "announcing" ? text.confirmed : phase === "done" ? DUCK_TEXT.navAlreadyDone : DUCK_TEXT.navAlreadyDeparted;
-  return { status: "confirmed", message, data: { phase, departed: phase !== "announcing" } };
+  // preparing＝tapgo run 開了、還沒送第一筆動作：複誦已經過去、馬上要出發，還不算出發。
+  const message = phase === "announcing" ? text.confirmed : phase === "preparing" ? DUCK_TEXT.navPreparing : phase === "done" ? DUCK_TEXT.navAlreadyDone : DUCK_TEXT.navAlreadyDeparted;
+  return { status: "confirmed", message, data: { phase, departed: phase !== "announcing" && phase !== "preparing" } };
 }
 
 /** 任務類：ack 要帶 mission_id，之後 state.mission 或 mission_* 事件要對得上。 */

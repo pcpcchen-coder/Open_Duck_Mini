@@ -497,6 +497,13 @@ export class MockDuck {
     }
   }
 
+  /** 測試用：把進行中任務的階段改成指定值並送 state（例如導航心跳的 preparing，不發事件）。 */
+  setMissionPhase(phase: string): void {
+    if (!this.mission) return;
+    this.mission = { ...this.mission, phase };
+    this.sendState();
+  }
+
   private startMission(kind: "go_to" | "find_person" | "return_home" | "follow_me", onDone: () => void): Omit<AckMessage, "protocol_version" | "type" | "sent_at_ms" | "request_id"> {
     if (this.mode === "paused") return this.reject("paused");
     if (this.mission) return this.reject("busy_mission");

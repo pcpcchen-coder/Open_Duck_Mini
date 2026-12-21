@@ -425,6 +425,17 @@ describe("任務（非同步）", () => {
     expect(result.message).not.toContain("還沒出發");
   });
 
+  it("讀回是 preparing（tapgo run 開了、還沒動）：departed 是 false，訊息是「馬上要出發」", async () => {
+    r = await rig({ duck: { navAnnounce: "none", missionOutcome: "hold" } });
+    const pending = r.adapter.execute(DUCK_TOOL.goTo, { place: "brother_room" }, ctx());
+    await until(() => r!.duck.received.some((c) => c.action === "go_to"));
+    r.duck.setMissionPhase("preparing");
+    const result = await pending;
+    expect(result.status).toBe("confirmed");
+    expect(data(result)).toMatchObject({ phase: "preparing", departed: false });
+    expect(result.message).toContain("馬上要出發");
+  });
+
   it("go_to 的 ack 晚到（duckd 要跑完 tapgo check）：比一般指令的 ack 時限久也照樣等到", async () => {
     r = await rig({ duck: { missionOutcome: "hold", ackDelayMs: (c) => (c.action === "go_to" ? FAST.ackTimeoutMs + 300 : 0) } });
     const result = await r.adapter.execute(DUCK_TOOL.goTo, { place: "brother_room" }, ctx());
