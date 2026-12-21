@@ -220,7 +220,7 @@ def test_check_usage_error_and_busy():
     r.converse()
     r.send("go_to", {"place": "kitchen"})
     r.run(0.05)
-    assert r.ack()["detail"] == "usage"
+    assert r.ack()["detail"] == "usage" and r.ack()["reason"] == "internal"
     r.check_out = {"ok": False, "code": "busy"}
     r.send("go_to", {"place": "kitchen"}, rid="req_voice_0002")
     r.run(0.05)
@@ -257,27 +257,68 @@ def test_accept_announce_then_gap_then_spawn_and_forward_events():
     assert st["status"] == "accepted" and st["data"]["last"]["mission_id"] == mid
 
 
-def test_announce_timeout_still_departs_and_is_recorded():
+def test_announce_timeout_does_not_depart():
+    """10 s 內沒播完複誦：不開 tapgo run，以 announce_timeout 結束、放開心跳（整合線 12-21）。"""
     r = Rig()
     r.converse()
     r.send("go_to", {"place": "kitchen"})
     r.run(0.1)
     mid = r.ack()["mission_id"]
-    for _ in range(int(vm.ANNOUNCE_MAX_S) + 1):  # Nous 一直沒播複誦
-        r.listen(mid)
-        r.run(1.0)
-    assert not r.procs
-    for _ in range(4):
-        r.listen(mid)
-        r.run(1.0)
-    assert r.procs and r.core.missions.m["announce_timeout"]
-    pr = r.procs[-1]
-    pr.say(type="result", ok=False, code="lost")
-    pr.exit(1)
-    r.run(0.1)
+    r.run(vm.ANNOUNCE_MAX_S + 4)  # Nous 一直沒播複誦
+    assert not r.procs and r.core.missions.m is None
     f = r.h.events("mission_failed")[-1]
-    assert f["reason"] == "lost" and f["data"]["announce_timeout"] is True
+    assert f["mission_id"] == mid and f["reason"] == "announce_timeout" and f["data"]["announce_timeout"] is True
+    assert (mid, False, "voice") in r.voice.missions and r.core.missions.hb is None
+    assert not r.tracks.stops
 
+
+def test_chatter_already_playing_at_accept_is_not_the_announcement():
+    """受理當下正在講的那句（例如「好，我看看」）講完不算複誦：要等受理後新的一段 speaking 開始又結束。"""
+    r = Rig()
+    r.converse()
+    r.h.cmd("presence", {"state": "speaking"})  # 工具回來前先講一句
+    r.send("go_to", {"place": "kitchen"})
+    r.run(0.1)
+    assert r.ack()["status"] == "accepted"
+    r.run(1.0)
+    r.h.cmd("presence", {"state": "thinking"})  # 閒話講完
+    r.run(vm.ANNOUNCE_GAP_S + 1)
+    assert not r.procs  # 不能當成複誦播完
+    r.h.cmd("presence", {"state": "speaking"})  # 真正的複誦
+    r.run(1.5)
+    r.h.cmd("presence", {"state": "listening"})
+    r.run(vm.ANNOUNCE_GAP_S - 0.5)
+    assert not r.procs  # 播完後還要等滿 3 s
+    r.run(1.0)
+    assert r.procs
+
+
+def test_running_voice_mission_continues_when_nous_link_drops():
+    """Nous 斷線時已經在跑的語音任務照走（停車規則都在本機）；事件存著，重連後補送。"""
+    r = Rig()
+    mid, pr = r.start_mission()
+    r.core.missions.nav_heartbeat(r.h.t, mid, "voice", "moving", 1.0, False)
+    r.h.heartbeats = False
+    r.core.on_close(r.h.t)
+    for _ in range(6):
+        r.core.missions.nav_heartbeat(r.h.t, mid, "voice", "moving", 1.0, False)
+        r.run(0.5)
+    assert not r.core.arbiter.lease_ok
+    assert not r.tracks.stops and not pr.stdin_closed and r.core.missions.m["state"] == "running"
+    pr.say(type="event", event="mission_done", data={"kind": "go_to", "place": "kitchen"})
+    pr.say(type="result", ok=True)
+    pr.exit(0)
+    r.run(0.1)
+    assert r.core.missions.m is None and r.core.missions.last["ok"]
+    before = len(r.h.events("mission_done"))
+    r.h.heartbeats = True
+    r.h.open()  # 重連：斷線期間的事件補送
+    assert len(r.h.events("mission_done")) == before + 1
+    # 本機停車規則照樣有效：斷線中停止句一樣停車
+    r.core.on_close(r.h.t)
+    r.feed(json.dumps({"v": 1, "kind": "stop_phrase", "keyword_id": "STOP_YAZI_TING", "t_ms": 77, "mission_id": "x"}).encode())
+    r.run(0.1)
+    assert r.tracks.stops
 
 def test_stop_phrase_during_announce_cancels_without_spawning():
     r = Rig()

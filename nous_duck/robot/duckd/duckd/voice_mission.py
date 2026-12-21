@@ -8,7 +8,8 @@
 2. 都過了，在背景跑一次 `tapgo check --place …`（或 `--return-home`）。**ack 等檢查完才送**（約 1～3 s，主迴圈不等）。
 3. 檢查通過：ack `accepted`＋`mission_id`，發 `mission_progress {phase: announcing}`，開始送任務心跳給 duck-voice
    （停止句從這時開始聽）。
-4. 等複誦播完：presence 從 `speaking` 回到其他狀態；最多等 10 s（逾時記 `announce_timeout`）。再等 3 s（第 8 題）。
+4. 等複誦播完：受理**之後才開始**的一段 `speaking` 結束（受理當下正在講的不算）；10 s 內沒播完就**不出發**，
+   以 `mission_failed`（`announce_timeout`）結束。播完再等 3 s（第 8 題）。
 5. 開 `tapgo run --origin voice --mission-id …`（不加 `--no-fail-express`）。stdout 的 `event` 行轉成 duck-link 事件（加 mission_id），`result`
    沒有對應的結束事件就補一個。開了以後 5 s 內導航沒送同 id 的 `mission`，就取消（`mission_not_started`）。
 
@@ -63,7 +64,7 @@ _REASON = {
     "dock_not_installed": "dock_not_installed", "no_dock": "no_dock", "no_start": "no_dock", "no_home_spot": "no_dock",
     "already_here": "already_there",
     # 沿用現有的值
-    "busy": "busy_mission", "lock_unreadable": "busy_mission", "operator_driving": "controller_active",
+    "busy": "busy_mission", "lock_unreadable": "internal", "operator_driving": "controller_active",
     "pose_unknown": "not_localized", "pose_stale": "not_localized", "not_localized": "not_localized",
     "unknown_place": "unknown_name", "navigation_off": "unsupported", "low_voltage": "low_battery",
     "voltage_unknown": "hardware_fault", "throttled": "hardware_fault", "head_not_engaged": "hardware_fault",
@@ -400,7 +401,7 @@ class VoiceMissions:
                 continue
             self._n += 1
             m.update(state="announcing", id=f"m_{self._n:04d}_{int(now * 1000) % 1000000:06d}", t_accept=now,
-                     saw_speaking=self.core.presence.state == "speaking", phase="announcing")
+                     saw_speaking=False, armed=self.core.presence.state != "speaking", phase="announcing")
             self.stats["accepted"] += 1
             self.core._voice_ack(rid, True, mission_id=m["id"])
             self._emit("mission_progress", request_id=rid, mission_id=m["id"],
@@ -433,15 +434,21 @@ class VoiceMissions:
         self.core._voice_ack(rid, False, code=code)
 
     def _announce_step(self, m: dict, now: float) -> None:
+        """只認受理之後才開始的那段 speaking：受理當下正在講的（例如工具回來前的「好，我看看」）要先講完，
+        再等新的一段開始、結束，才算複誦播完（整合線 12-21）。"""
         speaking = self.core.presence.state == "speaking"
-        if speaking:
+        if not speaking:
+            m["armed"] = True
+        elif m["armed"]:
             m["saw_speaking"] = True
-        done = m["saw_speaking"] and not speaking
-        if not done and now - m["t_accept"] >= ANNOUNCE_MAX_S:
-            m["announce_timeout"] = True
-            done = True
-        if done:
+        if m["saw_speaking"] and not speaking:
             m.update(state="gap", gap_until=now + ANNOUNCE_GAP_S)
+            return
+        if now - m["t_accept"] >= ANNOUNCE_MAX_S:
+            # 沒聽到複誦就不出發：使用者「複誦後直接執行，有不對我會叫停」的前提是他聽到了要去哪（整合線 12-21，收緊）
+            m["announce_timeout"] = True
+            log.warning("語音任務 %s：%.0f s 內沒有播完複誦，不出發", m["id"], ANNOUNCE_MAX_S)
+            self._finish(now, ok=False, reason="announce_timeout", data={})
 
     def _start_run(self, m: dict, now: float) -> None:
         cfg = self.cfg

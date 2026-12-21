@@ -351,6 +351,8 @@ D 線提出三個缺口（經整合線轉給 A、C 線）。A 線提了合併格
     - ack 的 `reason` 用 protocol PR #317 新增的列舉值（整合線決定改 schema，B／C／A 三方定對應表），精確代碼放 `detail`。
     - `return_home` 在 duckd 沒加 `--dock-installed` 時直接拒絕（`dock_not_installed`，整合線 2026-12-21 確認）。
     - 語音任務不帶 `--no-fail-express`；ack `accepted` 與 `mission_progress {phase: announcing}` 在同一拍送出（`confirmed` 用 b 案）。
+    - 複誦（整合線 2026-12-21 收緊）：只認受理**之後才開始**的一段 `speaking`；10 s 內沒播完就**不出發**，`mission_failed`（`announce_timeout`）。
+    - Nous 斷線時已在跑的語音任務照走：停車規則（停止句、沒在聽約 1 s 停車、低電壓、緊急停止、控制台）都在本機。本 ADR 沒寫斷線要停，照整合線的預設；測試固定這個行為。
 
 ### 4.2 頭
 
