@@ -165,7 +165,7 @@ ssh duck-pi4 'sudo systemctl stop duckd'
   2. 身體檢查：頭出力、`filtered_v` ≥ 7.8 V 而且讀值新、throttled 目前位是 0；
   3. 背景跑 `tapgo check --place`／`--return-home`，**ack 等檢查完才送**（主迴圈不等）。
 - 拒絕時 ack 的 `reason` 用 duck-link v0 的列舉，精確代碼在 `data.code` 與 `detail`（例如 `not_present` → `not_allowed`、`busy` → `busy_mission`、`pose_unknown` → `not_localized`、`too_far_*` → `out_of_range`）。ADR-0032 原本寫「直接用 tapgo 的代碼當 reason、不改 schema」，但 `ack.reason` 是固定列舉，所以先這樣做，等整合線決定要不要改 schema。
-- 受理：ack `accepted`＋`mission_id`，發 `mission_progress {phase: announcing}`，開始送任務心跳給 duck-voice（UDP 8794 `kind: mission`，每 0.5 s）。等複誦播完（presence 離開 `speaking`；最多 10 s，逾時記 `announce_timeout`），再等 3 s，開 `tapgo run --origin voice --mission-id … --no-fail-express`。導航的 `event` 行轉成 duck-link 事件（不轉座標、路徑）；`result` 沒有對應的結束事件就補一個。
+- 受理：ack `accepted`＋`mission_id`，發 `mission_progress {phase: announcing}`，開始送任務心跳給 duck-voice（UDP 8794 `kind: mission`，每 0.5 s）。等複誦播完（presence 離開 `speaking`；最多 10 s，逾時記 `announce_timeout`），再等 3 s，開 `tapgo run --origin voice --mission-id …`（不加 `--no-fail-express`：Nous 還不會主動說任務結果，失敗時保留鴨子本機的頭暈表情與音效）。導航的 `event` 行轉成 duck-link 事件（不轉座標、路徑）；`result` 沒有對應的結束事件就補一個。
 - 停止：
   - 停止句（UDP 8793 `stop_phrase`）：用操作者身分 `drive-stop`、放開看路並抬回對話姿勢；`mission_id` 對不上也照停（記 `stale`）；導航 3.5 s 內沒結束就關 stdin 取消。
   - `run` 開了以後約 1 s 沒收到這個任務的 `listening: true`：停車，原因 `voice_not_listening`（`degraded: self_playback` 不停）。

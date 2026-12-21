@@ -233,7 +233,7 @@ def test_accept_announce_then_gap_then_spawn_and_forward_events():
     ev = r.h.events("mission_progress")
     assert ev[0]["mission_id"] == mid and ev[0]["data"]["phase"] == "announcing" and ev[0]["data"]["place"] == "kitchen"
     assert pr.cmd[3] == "run" and "--place" in pr.cmd and pr.cmd[pr.cmd.index("--mission-id") + 1] == mid
-    assert pr.cmd[pr.cmd.index("--origin") + 1] == "voice" and "--no-fail-express" in pr.cmd
+    assert pr.cmd[pr.cmd.index("--origin") + 1] == "voice" and "--no-fail-express" not in pr.cmd
     # duckd 自己送任務心跳（交接前）
     assert (mid, True, "voice") in r.voice.missions
     # 導航接手心跳；轉事件；座標不轉
@@ -487,6 +487,17 @@ def test_duplicate_request_while_checking_gets_exactly_one_ack():
     pending[0]()
     r.run(0.1)
     assert r.ack()["status"] == "accepted" and len(pending) == 1
+
+
+def test_announcing_goes_out_in_the_same_tick_as_the_ack():
+    """Nous 的工具讀到 ack＋同一個 mission_id 的 announcing 才回傳（整合線 12-21，b 案）：兩則要一起送。"""
+    r = Rig()
+    r.converse()
+    r.send("go_to", {"place": "kitchen"})
+    out = r.h.tick()
+    kinds = [(m["type"], m.get("event")) for m in out if m["type"] in ("ack", "event")]
+    assert kinds[:2] == [("ack", None), ("event", "mission_progress")]
+    assert out[[m["type"] for m in out].index("event")]["mission_id"] == r.ack()["mission_id"]
 
 
 def test_bad_output_from_nav_does_not_break_the_control_loop():

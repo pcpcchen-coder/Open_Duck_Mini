@@ -9,7 +9,7 @@
 3. 檢查通過：ack `accepted`＋`mission_id`，發 `mission_progress {phase: announcing}`，開始送任務心跳給 duck-voice
    （停止句從這時開始聽）。
 4. 等複誦播完：presence 從 `speaking` 回到其他狀態；最多等 10 s（逾時記 `announce_timeout`）。再等 3 s（第 8 題）。
-5. 開 `tapgo run --origin voice --mission-id …`。stdout 的 `event` 行轉成 duck-link 事件（加 mission_id），`result`
+5. 開 `tapgo run --origin voice --mission-id …`（不加 `--no-fail-express`）。stdout 的 `event` 行轉成 duck-link 事件（加 mission_id），`result`
    沒有對應的結束事件就補一個。開了以後 5 s 內導航沒送同 id 的 `mission`，就取消（`mission_not_started`）。
 
 ack 的 `reason` 是 duck-link v0 的固定列舉，所以精確代碼（`not_present`、`busy`、`pose_unknown`…）放在 `data.code` 與
@@ -436,8 +436,9 @@ class VoiceMissions:
 
     def _start_run(self, m: dict, now: float) -> None:
         cfg = self.cfg
-        cmd = cfg.base("run") + cfg.target(m["kind"], m["place"]) + ["--origin", "voice", "--mission-id", m["id"],
-                                                                      "--no-fail-express"]
+        # 不加 --no-fail-express：第一版 Nous 不會主動說任務結果，失敗時保留鴨子本機的頭暈表情與音效
+        # （使用者 12-20「任務失敗要講一聲」；整合線 12-21）。Nous 能主動講之後再改
+        cmd = cfg.base("run") + cfg.target(m["kind"], m["place"]) + ["--origin", "voice", "--mission-id", m["id"]]
         if cfg.odom_cal is not None:
             cmd += ["--odom-cal", str(cfg.odom_cal)]
         if cfg.front_camera:
