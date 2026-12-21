@@ -107,7 +107,7 @@ bin/duckctl stop
 注意事項：
 
 - 先看 `duckctl link` 顯示的 `duck` 那一行：有「⚠ 模擬」就是還連到 mock。
-- 夜間規則（[總體設計 §5](../docs/companion/README.md#5-安全與夜間規則)，2026-12-21 依 [ADR-0031](../docs/adr/ADR-0031-awake-head-up.md)（草案）修訂）：休息時段（預設 23:00～06:00）沒人叫時只做頭部小幅慢速動作，不走路、不出聲；被叫醒後的互動照白天，可以移動、可以出聲。醒著時段（預設 06:00～23:00）沒人看著時頭頸也可以出力、閒置時在對話姿勢；「在充電座上整天抬頭」還沒啟用（沒有充電量測、沒有實體充電座）。`walk` 在鴨子回報 `walk: unsupported` 時不會送出。
+- 夜間規則（[總體設計 §5](../docs/companion/README.md#5-安全與夜間規則)，2026-12-21 依 [ADR-0031](../docs/adr/ADR-0031-awake-head-up.md)（草案）修訂）：休息時段（預設 23:00～06:00；鴨子的 Pi 沒對時也算）沒人叫時不主動出聲、不主動動作，不走路。被本機喚醒詞叫醒後的那段對話照白天，可以移動、可以出聲。duckd 在鴨子本機強制：休息時段不是本機喚醒開始的對話裡（例如 Nous 主動開口），頭不出力、不跟著對話動作，Nous 的 `look`／`gesture`／`track` 會被拒絕（`head is not engaged (rest period: not a local wake)`）；本機喚醒的對話結束 30 s 後恢復強制，包括頭還沒放下的那幾分鐘。醒著時段（預設 06:00～23:00）頭自己抬著、在對話姿勢東張西望，沒人看著時也出力，直到電池預警、過熱或連續出力 2 小時才放下；在不在充電座上都一樣（沒有充電量測，座上少了觸點監看等保護）。`walk` 在鴨子回報 `walk: unsupported` 時不會送出。
 - 只想確認通道、不想啟動 duckd：`ssh duck-pi4 python3 - < scripts/tunnel-probe.py`（不碰硬體的探測程式，會以「不是鴨子」的身分回應幾秒心跳）。
 - 結束：`scripts/duck-link-dev.sh tunnel-stop`、`scripts/duck-link-dev.sh hub-stop`。
 

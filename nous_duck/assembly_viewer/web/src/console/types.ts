@@ -568,6 +568,19 @@ export interface AwakeState {
   glance: { yaw_max_deg: number; pitch_max_deg: number; now_deg: { head_pitch: number; head_yaw: number } };
   /** 有沒有在充電座上充電；目前沒有量測，一律 null */
   docked_charging: boolean | null;
-  dock_all_day: { wants: boolean; veto: string | null; engaged_s: number | null; break_remaining_s: number | null; last_rest: { at: number; why: string } | null };
+  /** 醒著時段整天抬頭（ADR-0031 第二版，A 線 #313）。veto：頭被放下（或等對話、看路、履帶結束後要放下）的原因 */
+  all_day?: AwakeAllDay;
+  /** 第一版（#301）的名字，只在充電座上整天抬頭；舊版 duckd 才有 */
+  dock_all_day?: AwakeAllDay;
   mock?: boolean;
+}
+
+export interface AwakeAllDay {
+  wants: boolean;
+  /** temperature／battery_warn／battery_critical／head_block:*／break；null＝沒有擋 */
+  veto: string | null;
+  engaged_s: number | null;
+  break_remaining_s: number | null;
+  /** why 也可能是 max_engaged（連續出力上限，之後 veto 是 break） */
+  last_rest: { at: number; why: string } | null;
 }

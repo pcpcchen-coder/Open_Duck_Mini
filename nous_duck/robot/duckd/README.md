@@ -352,6 +352,7 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
   - 2026-12-21 醒著時段（[ADR-0031](../../docs/adr/ADR-0031-awake-head-up.md)，草案；單元測試，沒上 Pi）：
     - 醒著時段（設定 `head.awake_start`／`head.awake_end`，預設 06:00～23:00；**Pi 沒對時就當休息時段**）presence 閒置時，頭的目標是對話姿勢＋東張西望（`head.glance_pitch_deg` ±5°、`head.glance_yaw_deg` ±10°，每 20～40 s 換方向），不是平視。開關 `features.awake_head_up`（預設開）。
     - 醒著時段自己接手抬頭、閒置不放，在不在充電座上都一樣（2026-12-21 第二版，使用者「抬到電壓偏低才放下」）；電池預警（預警解除要再讀到電壓）、過熱 55 °C（45 °C 才再抬）、連續出力 2 小時（休 10 分）放到休息姿勢。`docked_charging` 只回報（沒有充電量測，一律 null）。status 的 `awake.all_day`（第一版叫 `dock_all_day`）。
+    - 休息時段的本機強制（§2.11）：休息時段（含 Pi 沒對時）只有本機喚醒詞開始的對話才讓 Nous 動頭；Nous 主動開口時不接手、不做對話動作，`look`／`gesture`／`track` 回 `head is not engaged (rest period: not a local wake)`；本機喚醒的對話離開對話狀態 30 s 後恢復。控制台與 `duckd-ctl` 不受影響。`awake.rest_guard` 看得到被擋的次數與最後一次。
     - status 多了 `awake`。
   - 2026-12-21 看路請求 `head-look`（ADR-0029 §2.1 的 PR 5；使用者：移動時「低頭看路」，到點後「抬頭進入對話模式」）：
     - `{"cmd":"head-look","source":"mission","ttl_s":1.0}`（`duckd-ctl head-look`）：導航想前進時每 0.5 s 送一次，`ttl_s` 上限 1 s，不再送就過期（deadman）。**不帶角度**：看路姿勢只在 duckd 定（脖子、左右、側傾 0，`head_pitch` 預設 −38°，啟動參數 `--nav-look-head-pitch-deg`，夾在 −45～0）。
