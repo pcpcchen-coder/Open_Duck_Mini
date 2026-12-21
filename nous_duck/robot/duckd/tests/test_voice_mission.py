@@ -474,7 +474,7 @@ def test_stop_while_the_check_is_still_running_rejects_instead_of_accepting():
     pending[0]()
     r.run(0.1)
     a = r.ack()
-    assert a["status"] == "rejected" and a["detail"] == "cancelled" and not r.procs
+    assert a["status"] == "rejected" and a["reason"] == "cancelled" and a["detail"] == "cancelled" and not r.procs
 
 
 def test_duplicate_request_while_checking_gets_exactly_one_ack():

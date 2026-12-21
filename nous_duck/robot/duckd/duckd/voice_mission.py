@@ -67,7 +67,7 @@ _REASON = {
     "pose_unknown": "not_localized", "pose_stale": "not_localized", "not_localized": "not_localized",
     "unknown_place": "unknown_name", "navigation_off": "unsupported", "low_voltage": "low_battery",
     "voltage_unknown": "hardware_fault", "throttled": "hardware_fault", "head_not_engaged": "hardware_fault",
-    "estop": "estop_latched", "cancelled": "paused",
+    "estop": "estop_latched", "cancelled": "cancelled",
     "check_failed": "internal", "check_timeout": "internal", "duckd_unreachable": "internal", "usage": "internal",
 }
 
