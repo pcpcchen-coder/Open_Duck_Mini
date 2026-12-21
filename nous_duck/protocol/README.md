@@ -127,6 +127,7 @@ v0 的重點：
 
 - **舊的 Nous 收到新的值**：驗不過 schema，整則 ack 丟掉；指令等不到 ack 逾時，工具結果是 `unknown`，不會說成功。舊的 duckd 不會送新的值。
 - **出發後的失敗**（`mission_failed`）用 `event.reason`，它本來就是開放的 name 格式，不受這張表影響。`reason` 直接放導航或 duckd 的代碼（例如 `cancelled`、`blocked`、`lost`、`dock_failed`、`timeout`、`voice_not_listening`、`mission_not_started`、`conversation_ended`、`nav_exited`、`nav_bad_output`），細的原因在 `data.cause` 或 `data.detail`（例如停止句：`cancelled`＋`data.cause: local_voice`）。
+- **兩個 `cancelled` 不一樣**：ack 的 `reason: cancelled`＝這一則 `go_to`／`return_home` 在路線檢查途中被 `stop` 取消，**沒有受理、沒有 `mission_id`、車沒動**；事件 `mission_failed` 的 `reason: cancelled`＝已經受理、出發後的任務被取消（停止句、控制台、Nous 的 `cancel_mission`），細的原因看 `data.cause`。Nous 用訊息類型（ack 或 event）分辨，不會混在一起。
 - 階段改變的 `mission_progress` 帶 `data.phase_change: true`，`data.phase` 是對外的名稱（ADR-0032 §4.3）。
 - **ack 會晚**：duckd 要等 `tapgo check` 跑完才回 accepted／rejected，通常 1～3 秒，最長約 20 秒（檢查逾時）。Nous 等 `go_to`／`return_home` 的 ack 要等得比這久，也比 `ttl_ms` 久。`ttl_ms` 是 duckd 收到指令、開始處理前判斷的（`expired`），檢查跑多久不影響。
 - 受理之後的階段：ack `accepted`＋`mission_id`，接著 `mission_progress {phase: "announcing", place}`；Nous 念完複誦句後才有 `departing`。
