@@ -87,14 +87,35 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
   return e;
 }
 
+/** 電池預警放下後不會自己再抬（ADR-0031 第二版 §2.5）：放鬆後讀不到電壓，預警一直保留 */
+const BATTERY_REST_NOTE =
+  "頭放下後讀不到電壓，不會自己再抬；要等下一次頭出力（例如被叫醒對話、換電池重開機）讀到電壓連續 30 秒 ≥ 7.35 V，才再整天抬頭。充一下電不會讓頭自己抬起來";
+
+/** 醒著時段整天抬頭被擋的原因（`awake.all_day.veto`，A 線 #313）→ 一句話 */
+export function awakeVetoText(veto: string, breakRemainingS: number | null | undefined): string {
+  if (veto === "battery_warn") return `電池預警。${BATTERY_REST_NOTE}`;
+  if (veto === "battery_critical") return `電池危險（快沒電）。${BATTERY_REST_NOTE}`;
+  if (veto === "temperature") return "頭部舵機過熱（≥ 55 °C）：至少休息 15 分鐘，再出力時仍高於 45 °C 就再休息";
+  if (veto.startsWith("head_block:")) return `頭部保護（${veto.slice("head_block:".length)}）：保護解除才再抬`;
+  if (veto === "break") {
+    const left = breakRemainingS === null || breakRemainingS === undefined ? "" : `，還剩約 ${Math.max(1, Math.ceil(breakRemainingS / 60))} 分鐘`;
+    return `連續出力 2 小時，休息 10 分鐘${left}`;
+  }
+  return veto;
+}
+
 /** duckd status.awake → 一句話（ADR-0031）。舊版 duckd 沒有這個欄位。充電沒有量測時照實說「不知道」。 */
 export function awakeText(a: AwakeState | null | undefined): string {
   if (!a) return "這版 duckd 沒有醒著時段（頭閒置時照舊）";
   const win = `${a.window[0]}～${a.window[1]}`;
   let s: string;
   if (!a.enabled) s = `功能關閉（設定頁 features.awake_head_up）：頭閒置時照舊，不抬頭`;
-  else if (a.period === "awake") s = `醒著（時段 ${win}）：頭閒置時抬到對話姿勢、東張西望`;
-  else if (a.reason === "clock_unsynced") s = "休息：Pi 的時鐘還沒對時，不知道幾點，先當成休息";
+  else if (a.period === "awake") {
+    const allDay = a.all_day ?? a.dock_all_day; // dock_all_day：#313 之前的名字
+    s = allDay?.veto
+      ? `醒著（時段 ${win}），但閒置時頭放下休息：${awakeVetoText(allDay.veto, allDay.break_remaining_s)}`
+      : `醒著（時段 ${win}）：頭閒置時抬到對話姿勢、東張西望`;
+  } else if (a.reason === "clock_unsynced") s = "休息：Pi 的時鐘還沒對時，不知道幾點，先當成休息";
   else s = `休息時段（醒著時段是 ${win}）`;
   const charge = a.docked_charging === null ? "不知道有沒有在充電（還沒有充電量測）" : a.docked_charging ? "在充電座上充電中" : "沒在充電";
   return `${s} · ${charge}${a.mock ? " · mock" : ""}`;
