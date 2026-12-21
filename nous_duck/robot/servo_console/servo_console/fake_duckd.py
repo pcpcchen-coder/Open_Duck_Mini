@@ -31,7 +31,7 @@ A 線提案第 1、8 節）回覆，讓頁面不用真的鴨子就能開發與�
   filtered_v_age_s, throttled}`。再送一次＝續約（`renewed`）；別人在控制頭回 `superseded`；對話中回 `conversation`；
   「對話時讓頭出力」關著回 `auto_engage_off`。**假 duckd 預設這個開關是開的**（真的 duckd 預設關），`fake-head` 可以改。
 - 醒著時段（A 線 #301，ADR-0031；mock）：status 有 `awake {enabled, period, reason, clock_synced, window, idle_pose, glance,
-  docked_charging, dock_all_day}`。醒著、閒置（presence idle）、頭出力而且沒有停留時，頭走到對話姿勢並東張西望
+  docked_charging, all_day}`（`all_day` 原名 `dock_all_day`，A 線醒著時段整天抬頭 PR 改名：不論在不在充電座）。醒著、閒置（presence idle）、頭出力而且沒有停留時，頭走到對話姿勢並東張西望
   （**簡化**：每 30 s 換一個固定的方向，真的 duckd 是 20～40 s 隨機、平滑）。`docked_charging` 和真的 duckd 一樣是 null（沒有充電量測）。
   `fake-awake {present, enabled, period: awake|rest, reason: schedule|clock_unsynced}` 改；`present: false` 拿掉這個欄位，
   模擬 #301 之前的 duckd。**時段不看時鐘**，預設「醒著」。
@@ -332,7 +332,7 @@ class FakeDuckd:
                 "glance": {"yaw_max_deg": GLANCE_YAW_MAX_DEG, "pitch_max_deg": GLANCE_PITCH_MAX_DEG,
                            "now_deg": {"head_pitch": p, "head_yaw": y}},
                 "docked_charging": None,  # 和真的 duckd 一樣：沒有充電量測
-                "dock_all_day": {"wants": False, "veto": None, "engaged_s": None, "break_remaining_s": None, "last_rest": None},
+                "all_day": {"wants": a["enabled"] and a["period"] == "awake", "veto": None, "engaged_s": None, "break_remaining_s": None, "last_rest": None},
                 "mock": True}
 
     def _c_fake_awake(self, req, now):
