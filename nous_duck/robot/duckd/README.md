@@ -164,6 +164,7 @@ ssh duck-pi4 'sudo systemctl stop duckd'
   1. 在場檢查（§3.2）：本機喚醒詞開始的對話還沒結束、這段裡 Nous 送過 presence、心跳租約正常、本機喚醒後不超過 10 分鐘；
   2. 身體檢查：頭出力、`filtered_v` ≥ 7.8 V 而且讀值新、throttled 目前位是 0；
   3. 背景跑 `tapgo check --place`／`--return-home`，**ack 等檢查完才送**（主迴圈不等）。
+- **TTL 與 ack 的時間**：`ttl_ms` 在 duckd **收到指令開始處理時**判斷一次（和其他指令一樣），不是等 `tapgo check` 跑完才判斷；過了 TTL 的指令回 `expired`，不會跑檢查。檢查通常 1～3 s（沒在 Pi 上量過），最久等到 `CHECK_TIMEOUT_S` 20 s，逾時回 `internal`（`detail: check_timeout`）。所以 Nous 等 `go_to`／`return_home` 的 ack 要等得比 `ttl_ms`（5 s）久，最長約 20 s。
 - 拒絕時 ack 的 `reason` 用 duck-link `$defs/reason` 的值，ADR-0032 新增 `not_present`、`no_path`、`forbidden`、`too_far_distance`、`too_far_uncertain`、`dock_not_installed`、`no_dock`、`already_there` 等（protocol PR #317，B／C／A 三方定的對應表在 [protocol README](../../protocol/README.md)）；tapgo 或 duckd 的精確代碼放 `detail`。
 - 受理：ack `accepted`＋`mission_id`，發 `mission_progress {phase: announcing}`，開始送任務心跳給 duck-voice（UDP 8794 `kind: mission`，每 0.5 s）。等複誦播完（presence 離開 `speaking`；最多 10 s，逾時記 `announce_timeout`），再等 3 s，開 `tapgo run --origin voice --mission-id …`（不加 `--no-fail-express`：Nous 還不會主動說任務結果，失敗時保留鴨子本機的頭暈表情與音效）。導航的 `event` 行轉成 duck-link 事件（不轉座標、路徑）；`result` 沒有對應的結束事件就補一個。
 - 停止：
