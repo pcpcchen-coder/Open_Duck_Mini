@@ -55,6 +55,7 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
                 "settings": getattr(core, "settings_status", None),
                 "wake": dict(getattr(core, "wake_stats", {})),
                 "voice_relay": core.voice.stats() if getattr(core, "voice", None) else None,
+                "voice_mission": core.missions.view(now) if getattr(core, "missions", None) is not None else None,
                 "posture": core.posture_status() if hasattr(core, "posture_status") else None,
                 "tracks": core.tracks.snapshot(now) if getattr(core, "tracks", None) is not None else None,
                 "body_profile": {**core.body_profile.snapshot(), **dict(getattr(core, "body_profile_notes", {})),
@@ -179,7 +180,9 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
             source = request.get("source", "operator")  # 沒帶＝operator（現有客戶端都是人，ADR-0028 §2.3）
             with core.lock:
                 if cmd == "drive-status":
-                    return {"ok": True, **t.snapshot(now)}
+                    vm = getattr(core, "missions", None)
+                    extra = {} if vm is None else {"mission_listen": vm.listen_view(now), "voice_stop": vm.voice_stop}
+                    return {"ok": True, **t.snapshot(now), **extra}
                 if cmd == "drive-stop":
                     return t.stop(now, f"local drive-stop（{source}）", source=source)
                 if cmd == "drive-start":
@@ -240,6 +243,20 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
             r["filtered_v"], r["filtered_v_age_s"] = b.get("filtered_v"), b.get("reading_age_s")
             r["throttled"] = getattr(core, "read_throttled", read_throttled)()  # 讀不到（不是 Pi）是 null
             return r
+        if cmd == "mission":
+            # 任務心跳（ADR-0032 §4.1.2）：導航每 0.5 s 送一次 {id, origin, phase, ttl_s ≤ 1}；release:true 結束。
+            # duckd 轉成給 duck-voice 的 kind: mission（停止句只在心跳有效時聽）
+            vm = getattr(core, "missions", None)
+            if vm is None:
+                return {"ok": False, "error": "這個 duckd 沒有任務心跳"}
+            try:
+                ttl = float(request.get("ttl_s", 1.0))
+            except (TypeError, ValueError):
+                return {"ok": False, "error": "ttl_s 要是數字"}
+            phase = request.get("phase")
+            with core.lock:
+                return vm.nav_heartbeat(now, request.get("id"), request.get("origin", "console"),
+                                        phase if isinstance(phase, str) else None, ttl, bool(request.get("release", False)))
         if cmd == "head-look":
             # 看路請求（ADR-0029 §2.1）：導航想前進時每 0.5 s 送一次，ttl ≤ 1 s；release 立刻放開（rise:false 不抬頭）
             return core.local_head_look(now, ttl_s=request.get("ttl_s", 1.0), release=bool(request.get("release", False)),

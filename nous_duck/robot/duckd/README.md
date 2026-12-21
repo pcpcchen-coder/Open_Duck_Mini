@@ -151,7 +151,30 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 | `track` | 有感知來源在餵 UDP 8793 時支援（只動頭；`body: true` 會被改成 false 並回報）；沒有來源回 `unsupported`。`sound` 見下面「聽聲辨位轉頭」 |
 | `walk` | `unsupported`：步態 host 還沒接進主程式、實機走路要有人在場（足底開關已接上，按壓與站姿讀值正確，走路踩地沒測；見[走路前提清單](../../docs/walk-prerequisites.md)） |
 | `antennas`、`sound` | `unsupported`：沒有天線舵機；聲音還沒接進 duckd（D 線） |
-| `where`、`places`、`go_to`、`find_person`、`return_home`、`follow_me`、`wait_here` | `unsupported`（導航還沒接進 duckd，C 線）；`mission_status`、`cancel_mission` 回 `no_mission` |
+| `go_to`、`return_home` | 啟動時給 `--nav-map`＋`--nav-python` 才打開（用說的出發，[ADR-0032](../../docs/adr/ADR-0032-voice-go-to-attended.md)，見下面「用說的出發」）；沒給回 `unsupported`（`data.code: navigation_off`） |
+| `mission_status`、`cancel_mission` | 語音任務進行中或結束過才有內容；否則 `no_mission` |
+| `where`、`places`、`find_person`、`follow_me`、`wait_here` | `unsupported`（規劃中：`where`、`places` 等 tapgo 有只回地點 id 的輸出再接） |
+
+## 用說的出發（`go_to`、`return_home`，ADR-0032）
+
+驗證層級：**單元測試**（假 tapgo、假履帶、假 duck-voice，MockBody；另有一個測試開真的子行程，一個測試對照 D 線的 `duck_audio.stop_phrase`）。**沒上 Pi、沒有實機、沒接過 Nous。** 程式在 `duckd/voice_mission.py`。
+
+- 啟動參數：`--nav-map`、`--nav-python`（必要）、`--nav-dir`、`--nav-state-dir`、`--nav-odom-cal`、`--nav-front-camera`（同控制台）；`--dock-installed`（預設關：`return_home` 直接拒絕，`dock_not_installed`；實機回充驗過才加）。
+- 收到指令：
+  1. 在場檢查（§3.2）：本機喚醒詞開始的對話還沒結束、這段裡 Nous 送過 presence、心跳租約正常、本機喚醒後不超過 10 分鐘；
+  2. 身體檢查：頭出力、`filtered_v` ≥ 7.8 V 而且讀值新、throttled 目前位是 0；
+  3. 背景跑 `tapgo check --place`／`--return-home`，**ack 等檢查完才送**（主迴圈不等）。
+- **TTL 與 ack 的時間**：`ttl_ms` 在 duckd **收到指令開始處理時**判斷一次（和其他指令一樣），不是等 `tapgo check` 跑完才判斷；過了 TTL 的指令回 `expired`，不會跑檢查。檢查通常 1～3 s（沒在 Pi 上量過），最久等到 `CHECK_TIMEOUT_S` 20 s，逾時回 `internal`（`detail: check_timeout`）。所以 Nous 等 `go_to`／`return_home` 的 ack 要等得比 `ttl_ms`（5 s）久，最長約 20 s。
+- 拒絕時 ack 的 `reason` 用 duck-link `$defs/reason` 的值，ADR-0032 新增 `not_present`、`no_path`、`forbidden`、`too_far_distance`、`too_far_uncertain`、`dock_not_installed`、`no_dock`、`already_there` 等（protocol PR #317，B／C／A 三方定的對應表在 [protocol README](../../protocol/README.md)）；tapgo 或 duckd 的精確代碼放 `detail`。
+- 受理：ack `accepted`＋`mission_id`，發 `mission_progress {phase: announcing}`，開始送任務心跳給 duck-voice（UDP 8794 `kind: mission`，每 0.5 s）。等複誦播完：只認受理**之後才開始**的一段 `speaking`（受理當下正在講的閒話不算）；10 s 內沒播完就**不出發**，以 `mission_failed`（`reason: announce_timeout`）結束、放開心跳，頭留在對話姿勢。播完再等 3 s，開 `tapgo run --origin voice --mission-id …`（不加 `--no-fail-express`：Nous 還不會主動說任務結果，失敗時保留鴨子本機的頭暈表情與音效）。導航的 `event` 行轉成 duck-link 事件（不轉座標、路徑）；`result` 沒有對應的結束事件就補一個。
+- 停止：
+  - 停止句（UDP 8793 `stop_phrase`）：用操作者身分 `drive-stop`、放開看路並抬回對話姿勢；`mission_id` 對不上也照停（記 `stale`）；導航 3.5 s 內沒結束就關 stdin 取消。
+  - `run` 開了以後約 1 s 沒收到這個任務的 `listening: true`：停車，原因 `voice_not_listening`（`degraded: self_playback` 不停）。
+  - 開 `run` 後 5 s 內導航沒接手心跳：取消（`mission_not_started`）。
+  - Nous 的 `cancel_mission`／`stop`：停車、關 stdin，2 s 沒結束送 SIGTERM。出發前對話結束：取消（`conversation_ended`）。
+- **Nous 斷線（租約過期、Wi-Fi 斷）時**：受理時要租約正常；已經在跑的語音任務**不因斷線停下**，照走到結束。理由：用說的出發靠的是鴨子本機的停止句與 duck-voice 的「在聽」回報，不靠 Nous（ADR-0032 §4.1）；停車規則（停止句、沒在聽約 1 s 停車、低電壓、緊急停止、控制台）全在本機，斷線不影響。斷線期間的任務事件先存著，重連後補送。還沒開 `tapgo run` 的複誦那段照同樣的規則：Nous 斷了通常播不了複誦，10 s 後以 `announce_timeout` 不出發。ADR-0032 沒有寫斷線要停；之後若決定要停，再改。有測試固定這個行為。
+- 本機指令 `mission`（導航送）：`{"cmd":"mission","id","origin","phase","ttl_s"≤1}`、`release:true`。`drive-status` 多 `mission_listen {id, listening, reason, degraded, age_s}` 與 `voice_stop {mission_id, keyword_id, t_ms, at, stale, cause}`，`last_stop` 帶 `cause` 與 `mission_id`；`status` 多 `voice_mission`。
+- C 線那一端（#316）：`tapgo check/run` 的 `--place`、`--return-home`、`--origin`、`--mission-id`，送 `mission` 心跳，出發前讀 `drive-status.mission_listen`，看到 `voice_stop` 以 `cancelled` 結束。
 
 ## 聽聲辨位轉頭（`track sound`）
 

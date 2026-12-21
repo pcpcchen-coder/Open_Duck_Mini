@@ -118,6 +118,42 @@ def parse_wake(data: bytes, now: float) -> WakeWord | None:
         return None
 
 
+_MISSION_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_LISTEN_REASONS = ("disabled", "no_mic", "model_not_loaded", "starting", "error")
+
+
+def parse_mission_msg(data: bytes) -> dict | None:
+    """duck-voice 的任務回覆與停止句（ADR-0032 §4.1.2，D 線 #314）：
+    `{"v":1,"kind":"mission_ack","id","listening","reason","degraded"}`、
+    `{"v":1,"kind":"stop_phrase","keyword_id","t_ms","mission_id"}`。格式不對回 None。"""
+    try:
+        m = json.loads(data.decode("utf-8"))
+        if not isinstance(m, dict) or m.get("v") != 1:
+            return None
+        if m.get("kind") == "mission_ack":
+            mid, listening = m.get("id"), m.get("listening")
+            if not isinstance(mid, str) or not _MISSION_ID.match(mid) or not isinstance(listening, bool):
+                return None
+            reason, degraded = m.get("reason"), m.get("degraded")
+            if reason is not None and not (isinstance(reason, str) and _KEYWORD_ID.match(reason)):
+                return None
+            if degraded is not None and not (isinstance(degraded, str) and _KEYWORD_ID.match(degraded)):
+                return None
+            return {"kind": "mission_ack", "id": mid, "listening": listening, "reason": reason, "degraded": degraded}
+        if m.get("kind") == "stop_phrase":
+            kw, t_ms, mid = m.get("keyword_id"), m.get("t_ms"), m.get("mission_id")
+            if not isinstance(kw, str) or not _KEYWORD_ID.match(kw):
+                return None
+            if isinstance(t_ms, bool) or not isinstance(t_ms, int):
+                return None
+            if mid is not None and not (isinstance(mid, str) and _MISSION_ID.match(mid)):
+                return None
+            return {"kind": "stop_phrase", "keyword_id": kw, "t_ms": t_ms, "mission_id": mid}
+        return None
+    except (ValueError, TypeError, UnicodeDecodeError, AttributeError):
+        return None
+
+
 class PerceptInput:
     def __init__(self, clock, addr: tuple[str, int] = DEFAULT_ADDR):
         self.clock = clock
@@ -127,6 +163,9 @@ class PerceptInput:
         self.dropped = 0
         self.wakes_received = 0
         self._wakes: deque[WakeWord] = deque(maxlen=8)
+        self._mission_acks: deque[dict] = deque(maxlen=16)
+        self._stop_phrases: deque[dict] = deque(maxlen=8)
+        self.mission_msgs_received = 0
         self._sock: socket.socket | None = None
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
@@ -136,6 +175,7 @@ class PerceptInput:
         obs = parse(data, now)
         st = parse_status(data, now) if obs is None else None
         wake = parse_wake(data, now) if obs is None and st is None else None
+        mm = parse_mission_msg(data) if obs is None and st is None and wake is None else None
         with self._lock:
             if obs is not None:
                 self.latest[obs.kind] = obs
@@ -144,6 +184,9 @@ class PerceptInput:
             elif wake is not None:
                 self.wakes_received += 1
                 self._wakes.append(wake)
+            elif mm is not None:
+                self.mission_msgs_received += 1
+                (self._mission_acks if mm["kind"] == "mission_ack" else self._stop_phrases).append(mm)
             else:
                 self.dropped += 1
 
@@ -152,6 +195,19 @@ class PerceptInput:
         with self._lock:
             out = list(self._wakes)
             self._wakes.clear()
+        return out
+
+    def take_mission_acks(self) -> list[dict]:
+        with self._lock:
+            out = list(self._mission_acks)
+            self._mission_acks.clear()
+        return out
+
+    def take_stop_phrases(self) -> list[dict]:
+        """停止句一則只會被取走一次（不會因為佇列滿了而丟：最多 8 則，停車是冪等的）。"""
+        with self._lock:
+            out = list(self._stop_phrases)
+            self._stop_phrases.clear()
         return out
 
     def source(self, kind: str, max_age_s: float = 3.0) -> SourceStatus | None:
