@@ -434,7 +434,7 @@ describe("任務（非同步）", () => {
     expect(go.message).toContain("喚醒詞");
     const home = await r.adapter.execute(DUCK_TOOL.returnHome, {}, ctx());
     expect(data(home).duck_reason).toBe("dock_not_installed");
-    expect(home.message).toContain("充電座還沒裝好");
+    expect(home.message).toContain("充電座還沒設定好");
   });
 
   it("find_person／follow_me 不受 ADR-0032 影響：照舊看任何任務讀回", async () => {

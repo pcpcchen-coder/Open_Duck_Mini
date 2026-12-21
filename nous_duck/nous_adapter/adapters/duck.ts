@@ -247,8 +247,8 @@ const ALL_TOOLS: readonly ToolDefinition[] = [
   },
   {
     id: DUCK_TOOL.returnHome,
-    description: `讓鴨子回充電座（「回家」就是回充電座）。和 app.duck.go_to 一樣只在使用者用鴨子喚醒詞開始的那段對話受理。confirmed 是「已受理、正在複誦，還沒出發」：只說一句「我要回充電座」。不是「已到充電座」或「已在充電」；結果要等鴨子檢查路線，約 1～3 秒，等的時候不要先說話。之後問到結果時，mission_done 帶 docked: false 要說「我回到充電座前了，充電座還沒裝好，沒辦法自己接上充電。」不能說已在充電；被拒絕 dock_not_installed 就照實說充電座還沒裝好。`,
-    descriptionEn: `Send the duck back to its dock ("go home" means the dock). Like app.duck.go_to, accepted only in a conversation the user started with the duck's wake word. Confirmed means "accepted, now announcing, not yet set off": say only "I'm going back to my dock". It does not mean docked or charging; the result waits for the duck's route check, about 1–3 s, so do not speak while waiting. When asked later, mission_done with docked: false means "I'm back in front of the dock, but the dock is not installed yet, so I can't plug myself in to charge." Never say it is charging; a dock_not_installed rejection means the dock is not installed yet.`,
+    description: `讓鴨子回充電座（「回家」就是回充電座）。和 app.duck.go_to 一樣只在使用者用鴨子喚醒詞開始的那段對話受理。confirmed 是「已受理、正在複誦，還沒出發」：只說一句「我要回充電座」。不是「已到充電座」或「已在充電」；結果要等鴨子檢查路線，約 1～3 秒，等的時候不要先說話。回充功能還沒開（設定頁 dock_installed 關著）時鴨子直接拒絕（dock_not_installed），要說「充電座還沒設定好，我還不能自己回去充電」，不能說已在充電。`,
+    descriptionEn: `Send the duck back to its dock ("go home" means the dock). Like app.duck.go_to, accepted only in a conversation the user started with the duck's wake word. Confirmed means "accepted, now announcing, not yet set off": say only "I'm going back to my dock". It does not mean docked or charging; the result waits for the duck's route check, about 1–3 s, so do not speak while waiting. While docking is not switched on (dock_installed off on the settings page) the duck rejects it outright (dock_not_installed): say "The dock isn't set up yet, so I can't go back and charge by myself", and never say it is charging.`,
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     effect: "reversible_write",
     enabled: true,

@@ -262,7 +262,7 @@ export async function lookReadback(ctx: ReadbackContext, requested: Record<strin
  * 只認同一個 mission_id、phase 是 announcing 或之後的階段（或已經 mission_done）；phase 是 starting 之類的不算。
  * 不能等到 departing 才回（a 案）：語音模型要拿到工具結果才會念複誦句，鴨子又要等複誦念完才出發，兩邊會互等。
  */
-export const NAV_ANNOUNCED_PHASES: ReadonlySet<string> = new Set(["announcing", "departing", "turning", "moving", "stopped_obstacle", "replanning", "arriving", "undocking", "docking"]);
+export const NAV_ANNOUNCED_PHASES: ReadonlySet<string> = new Set(["announcing", "preparing", "departing", "turning", "moving", "stopped_obstacle", "replanning", "arriving", "undocking", "docking"]);
 
 export async function navReadback(ctx: ReadbackContext, text: { confirmed: string }): Promise<ReadbackVerdict | "link_lost" | "aborted"> {
   const missionId = ctx.ack.mission_id;
