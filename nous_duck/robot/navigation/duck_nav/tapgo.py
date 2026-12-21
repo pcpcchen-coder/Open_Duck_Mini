@@ -9,8 +9,12 @@
     python -m duck_nav.tapgo pose show --map M                  # 現在的位姿與它從哪來（§5）
     python -m duck_nav.tapgo pose set-home --map M              # 「鴨子在家」：擺在起點記號上
     python -m duck_nav.tapgo pose set --map M --at X,Y,YAW      # 「在地圖上指定」
+    python -m duck_nav.tapgo run --map M --at X,Y[,YAW]         # 出發（ADR-0030 §4.2）
+    python -m duck_nav.tapgo check|run --map M --place ID       # 去地圖上的地點（ADR-0032 §2.3）
+    python -m duck_nav.tapgo check|run --map M --return-home --dock-installed   # 回充（ADR-0032 §2.4）
+    python -m duck_nav.tapgo run ... --origin voice --mission-id ID             # 用說的出發（ADR-0032 §4.1.2）
 
-- 這一版還**沒有** `run`（真的出發）：等 ADR-0030 §9 的使用者決定與頭部姿勢的做法定案後另開 PR。
+- 回充沒給 `--dock-installed` 一律拒絕（`dock_not_installed`）。鴨子側沒有充電量測，回充一定以 `dock_failed` 結束。
 - 結束碼：0 通過、1 檢查沒過（照常有 JSON）、2 用法錯或地圖讀不了（`error`）。
 - **不寫 log**：地圖座標、位姿、路線只寫到 stdout 給呼叫的人（本機控制台），不印到 stderr、不記檔（真實地圖是私人資料）。
 - 位姿檔 `<state>/pose.json`（0600，目錄 0700；`--state-dir`，預設 `~/duck/nav/state`）：真實地圖上的座標，只在 Pi 本機。
@@ -28,14 +32,15 @@ import json
 import math
 import os
 import sys
+import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .geometry import Pose2D, wrap
-from .homebase import _atomic_write, load_map_with_home
+from .homebase import _atomic_write, load_map_with_home, read_home
 from .localization import Localizer
-from .mapfile import DuckMap, MapError
+from .mapfile import Dock, DuckMap, MapError
 from .planner import CostMap, PlanError, plan_path
 from .runner import default_socket, stage1_navigator, unix_request
 
@@ -75,6 +80,10 @@ MESSAGES = {
     "no_path": "從現在位置過不去",
     "too_far_distance": "太遠：路徑 {length:.1f} m，超過上限 {limit:.0f} m",
     "too_far_uncertain": "太遠：只靠里程，大約走到 {reach:.1f} m 位置就會估不準（上限 {limit:.2f} m），不出發",
+    "unknown_place": "地圖上沒有這個地點",
+    "dock_not_installed": "充電座還沒設定成可以用（dock_installed 關著），不能自己回充",
+    "no_dock": "不知道充電座在哪：請先在控制台的「鴨子的家」設定充電座位置",
+    "voice_not_listening": "停止句沒在聽（{why}），用說的出發先不動",
 }
 POSE_WHY = {
     "no_file": "還沒有記錄過位置",
@@ -357,7 +366,7 @@ class Checker:
         return None
 
     def check(self, start: PoseState | None, x: float, y: float, yaw: float | None = None, busy: bool = False,
-              pose_why: str | None = None, suggest: bool = True, operator: bool | dict = False) -> dict:
+              pose_why: str | None = None, suggest: bool = True, operator: bool | dict = False, here_ok: bool = False) -> dict:
         out = {"ok": False, "code": None, "message": None, "goal": {"at": [_r(x, 4), _r(y, 4)], "yaw": _r(yaw, 4)},
                "start": None, "path": None, "length_m": None, "doors": [], "predicted_sigma_m": None, "reach_m": None,
                "predicted_time_s": None, "limit_sigma_m": self.limit, "suggest": None, "reach_at": None, "mock": self.map.synthetic}
@@ -386,7 +395,12 @@ class Checker:
                 out["suggest"] = self._suggest(start, x, y, yaw)
             return fail(why)
         if math.hypot(x - start.pose.x, y - start.pose.y) < self.cfg.arrive_tol_m:
-            return fail("already_here")
+            if not here_ok:
+                return fail("already_here")
+            # 回充：已經在座前，接著轉身、倒退（不用走路）
+            out.update(path=[[_r(x, 4), _r(y, 4)]], length_m=0.0, predicted_sigma_m=_r(start.sigma_xy), reach_m=None,
+                       predicted_time_s=0.0, ok=True, message="可以出發：已經在充電座前")
+            return out
         try:
             plan = plan_path(self.cm, (start.pose.x, start.pose.y), (x, y))
         except PlanError:
@@ -429,6 +443,106 @@ class Checker:
         return None
 
 
+# ------------------------------------------------------------------ 目的地：點、地點、回充（ADR-0030、ADR-0032）
+
+#: 充電座：牆到觸點平面的距離（hardware/dock；同 homebase 的尺寸說明），倒退前的站位距離（同合成的家的 dock 段）
+DOCK_CONTACT_FROM_WALL_M = 0.07
+DOCK_STAGING_M = 0.5
+#: 用控制台設的鴨子的家當充電座時的地點 id（事件的 `place`）；不是地圖本體 dock 段那個（真實地圖上那段是掃地機的舊座）
+DOCK_PLACE = "dock"
+#: 回充：倒退進座最多 3 次、每次最多約 40 s（導航核心），另加轉身、退出重試的時間
+DOCK_EXTRA_S = 180.0
+#: duck-link 的 id 形狀（任務 id 由 duckd 給）
+MISSION_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
+#: 出發前讀 mission_listen：最舊幾秒還算數（ADR-0032 §4.1.2）、最多等多久
+LISTEN_MAX_AGE_S = 1.0
+LISTEN_WAIT_S = 1.0
+LISTEN_POLL_S = 0.1
+
+
+def dock_from_home(home: dict | None) -> Dock | None:
+    """控制台設的鴨子的家（覆蓋檔的 `dock_wall`：牆點 x, y 與鴨子面向）→ 導航核心的充電座位姿。
+
+    充電座位姿是觸點平面：牆點往房間 0.07 m，面向房間（同導航核心的座標：x 往房間為正）。
+    沒有覆蓋檔、沒有 `dock_wall`：None。**沒有標籤**（`tag_id` -1）：第一階段沒有鏡頭對位（ADR-0032 §2.4.1 第 6 項）。"""
+    if not home or not home.get("dock_wall"):
+        return None
+    wx, wy, f = (float(v) for v in home["dock_wall"])
+    return Dock(DOCK_PLACE, Pose2D(wx + DOCK_CONTACT_FROM_WALL_M * math.cos(f), wy + DOCK_CONTACT_FROM_WALL_M * math.sin(f), wrap(f)),
+                -1, DOCK_STAGING_M)
+
+
+def home_dock_goal(duck_map: DuckMap, speed: float = DEFAULT_SPEED, turn_rate: float = DEFAULT_TURN_RATE) -> tuple[float, float, float]:
+    """回充的第一段（走到座前、面向充電座）的目標點，和導航核心 `return_home` 算的一樣。地圖要有 `dock`。"""
+    from .geometry import to_map
+
+    nav = stage1_navigator(duck_map, speed=speed, turn_rate=turn_rate)
+    d = duck_map.dock.pose
+    gx, gy = to_map(d, nav.cfg.dock_far_m, nav._dock_pre_turn_offset())
+    return gx, gy, wrap(d.yaw + math.pi)
+
+
+def resolve_target(duck_map: DuckMap, *, at=None, place: str | None = None, return_home: bool = False,
+                   dock_installed: bool = False, home: dict | None = None, speed: float = DEFAULT_SPEED,
+                   turn_rate: float = DEFAULT_TURN_RATE) -> tuple[DuckMap, dict]:
+    """目的地 → (要用的地圖, {kind, place, x, y, yaw})；不能去時 dict 只有 {kind, place, code}。
+    回充時回傳的地圖換上控制台設的充電座（不改原本的地圖物件）。"""
+    if return_home:
+        t = {"kind": "return_home", "place": DOCK_PLACE}
+        if not dock_installed:
+            return duck_map, {**t, "code": "dock_not_installed"}
+        dock = dock_from_home(home)
+        if dock is None:
+            return duck_map, {**t, "code": "no_dock"}
+        m = replace(duck_map, dock=dock)
+        x, y, yaw = home_dock_goal(m, speed, turn_rate)
+        return m, {**t, "x": x, "y": y, "yaw": yaw}
+    if place is not None:
+        p = duck_map.places.get(place)
+        if p is None:
+            return duck_map, {"kind": "place", "place": place, "code": "unknown_place"}
+        return duck_map, {"kind": "place", "place": place, "x": p.x, "y": p.y, "yaw": p.yaw}
+    x, y, yaw = at
+    return duck_map, {"kind": "point", "place": None, "x": x, "y": y, "yaw": yaw}
+
+
+def target_json(t: dict) -> dict:
+    """輸出用：只有種類與地點 id（座標另外在 `goal`）。"""
+    return {"kind": t["kind"], "place": t.get("place")}
+
+
+def listen_problem(status: dict | None, mission_id: str) -> str | None:
+    """語音任務出發前：duckd 回報的 `mission_listen`（duck-voice 的 `mission_ack`）要 id 對得上、`listening: true`、
+    `age_s` ≤ 1.0（ADR-0032 §4.1.2）。通過回 None，否則回原因（給訊息用）。`degraded` 只記錄、不擋（第 11 題選 c）。"""
+    if not status or not status.get("ok"):
+        return "duckd_unreachable"
+    ml = status.get("mission_listen")
+    if not isinstance(ml, dict):
+        return "no_listen_report"
+    if ml.get("id") != mission_id:
+        return "other_mission"
+    if ml.get("listening") is not True:
+        return str(ml.get("reason") or "not_listening")
+    age = ml.get("age_s")
+    if not isinstance(age, (int, float)) or isinstance(age, bool) or not 0 <= age <= LISTEN_MAX_AGE_S:
+        return "stale"
+    return None
+
+
+LISTEN_WHY = {
+    "duckd_unreachable": "連不上身體程式",
+    "no_listen_report": "身體程式沒有回報停止句的狀態",
+    "other_mission": "回報的是別的任務",
+    "stale": "停止句的回報太舊",
+    "not_listening": "停止句偵測沒在跑",
+    "disabled": "停止句偵測關著",
+    "no_mic": "沒有麥克風",
+    "model_not_loaded": "停止句模型沒載入",
+    "starting": "停止句偵測還在啟動",
+    "error": "停止句偵測出錯",
+}
+
+
 # ------------------------------------------------------------------ 命令列
 
 
@@ -457,10 +571,10 @@ def current_pose(duck_map: DuckMap, state_dir: Path, request, boot: str | None) 
     return st, why, marks, operator_driving(status)
 
 
-def _check_one(chk: Checker, state_dir: Path, request, boot, x, y, yaw) -> dict:
+def _check_one(chk: Checker, state_dir: Path, request, boot, x, y, yaw, here_ok: bool = False) -> dict:
     busy = mission_locked(state_dir)
     st, why, _, op = (None, None, None, False) if busy is not False else current_pose(chk.map, state_dir, request, boot)
-    return chk.check(st, x, y, yaw, busy=busy, pose_why=why, operator=op)
+    return chk.check(st, x, y, yaw, busy=busy, pose_why=why, operator=op, here_ok=here_ok)
 
 
 SERVE_IDLE_S = 120.0
@@ -566,6 +680,9 @@ RESULT_ZH = {
     "timeout": "超過預估時間，停下來了",
     "internal_error": "導航程式出錯，已停車",
     "low_voltage": "電壓太低，停下來了，請充電或換電池",
+    "local_voice": "聽到停止，任務取消",
+    "voice_not_listening": "停止句沒在聽了，先停下來",
+    "dock_failed": "沒有接上充電座",
 }
 
 
@@ -596,10 +713,19 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
                 emit, stop_requested=lambda: False, clock=time.monotonic, sleep=time.sleep,
                 speed: float = DEFAULT_SPEED, turn_rate: float = DEFAULT_TURN_RATE, max_distance: float = DEFAULT_MAX_DISTANCE,
                 odom_scale: float = 1.0, odom_cal: bool = False, front=None, rise_at_home: str = "auto",
-                hour: int | None = None, fail_express: bool = True, settings_dir: Path | None = None) -> int:
+                hour: int | None = None, fail_express: bool = True, settings_dir: Path | None = None,
+                target: dict | None = None, origin: str = "console", mission_id: str | None = None) -> int:
     """拿鎖 → 再檢查一次 → `accepted` → 跑任務（20 Hz）→ 寫位姿檔 → `result`。`emit(dict)` 印一行 JSON。
-    `stop_requested()` 為真（stdin EOF、SIGTERM）就取消任務（`console_gone`）。回傳結束碼。"""
-    from .runner import NavRunner, RunnerConfig, home_rise, is_home_goal  # 延後 import：避免和 runner 互相 import
+    `stop_requested()` 為真（stdin EOF、SIGTERM）就取消任務（`console_gone`）。回傳結束碼。
+
+    `target`：`resolve_target` 的結果（點、地點或回充；沒給就是 x, y, yaw 這一點）。回充時 `duck_map` 要是換上充電座的那份。
+    `origin`／`mission_id`：ADR-0032 §4.1.2。語音任務（`voice`）出發前要讀到 duck-voice 正在聽停止句，否則 `voice_not_listening`。"""
+    from .runner import (PHASE_PREPARING, NavRunner, RunnerConfig, home_rise,  # 延後 import：避免和 runner 互相 import
+                         is_home_goal)
+
+    target = target or {"kind": "point", "place": None, "x": x, "y": y, "yaw": yaw}
+    homing = target["kind"] == "return_home"
+    beats = {"pre": 0}
 
     mock = duck_map.synthetic
     out_ok = [True]
@@ -615,10 +741,26 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
             out_ok[0] = False
 
     def result(ok: bool, code=None, message=None, **kw) -> int:
+        kw.setdefault("mission_id", mission_id)
         emit({"type": "result", "ok": ok, "code": code, "reason": kw.pop("reason", None), "cause": kw.pop("cause", None),
               "message": message, "pose": kw.pop("pose", None), "travel_m": kw.pop("travel_m", None),
-              "final_yaw": kw.pop("final_yaw", None), "mock": mock, **kw})
+              "final_yaw": kw.pop("final_yaw", None), "target": target_json(target), "origin": origin, "mock": mock, **kw})
         return 0 if ok else 1
+
+    def pre_beat() -> None:
+        """出發前的任務心跳（語音任務：接續 duckd 自己送的那段，同一個 id；ADR-0032 §4.1.2「交接」）。"""
+        if mission_id is None:
+            return
+        beats["pre"] += 1
+        request({"cmd": "mission", "id": mission_id, "origin": origin, "phase": PHASE_PREPARING, "ttl_s": 1.0})
+
+    def pre_fail(code: str, message: str, **kw) -> int:
+        if beats["pre"]:
+            request({"cmd": "mission", "id": mission_id, "release": True})
+        return result(False, code, message, **kw)
+
+    if "code" in target:  # 目的地本身不行（地點不存在、回充沒打開、沒有充電座）：不拿鎖、不動
+        return result(False, target["code"], _msg(target["code"]))
 
     try:
         lock = mission_lock(state_dir)
@@ -628,26 +770,44 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
     except OSError:
         return result(False, "lock_unreadable", _msg("lock_unreadable"))
     try:
+        pre_beat()
+        x, y, yaw = target["x"], target["y"], target["yaw"]
         chk = Checker(duck_map, speed=speed, turn_rate=turn_rate, max_distance=max_distance)
         st, why, _, op = current_pose(duck_map, state_dir, request, boot)
-        c = chk.check(st, x, y, yaw, pose_why=why, operator=op, suggest=False)
+        c = chk.check(st, x, y, yaw, pose_why=why, operator=op, suggest=False, here_ok=homing)
         if not c["ok"]:
-            return result(False, c["code"], c["message"], **({"pose_why": c["pose_why"]} if "pose_why" in c else {}))
-        limit = time_limit(c["predicted_time_s"])
+            return pre_fail(c["code"], c["message"], **({"pose_why": c["pose_why"]} if "pose_why" in c else {}))
+        if origin == "voice":
+            # 停止句要在聽才出發（ADR-0032 §4.1.2 缺口 2）：送一次心跳，等 duck-voice 回 ack、duckd 回報（最多 1 s）
+            pre_beat()
+            t_end, lp = clock() + LISTEN_WAIT_S, "no_listen_report"
+            while True:
+                lp = listen_problem(request({"cmd": "drive-status"}), mission_id)
+                if lp is None or clock() >= t_end:
+                    break
+                sleep(LISTEN_POLL_S)
+            if lp is not None:
+                return pre_fail("voice_not_listening", _msg("voice_not_listening", why=LISTEN_WHY.get(lp, lp)), listen_why=lp)
+        limit = time_limit(c["predicted_time_s"] + (DOCK_EXTRA_S / TIME_FACTOR if homing else 0.0))
         nav = stage1_navigator(duck_map, speed=speed, turn_rate=turn_rate, dr_max_distance_m=max_distance,
                                mission_timeout_s=limit, odom_scale=odom_scale, odom_scale_calibrated=odom_cal,
                                front_vision=front is not None)
         # 到點放開看路：回到家照 --rise-at-home（auto：休息時段不抬），其他地點抬頭進入對話姿勢
         # 醒著時段讀設定 head.awake_start／awake_end（ADR-0031）；Pi 沒對時當成休息
-        arrive_rise = home_rise(rise_at_home, hour, settings_dir=settings_dir) if is_home_goal(duck_map, x, y) else True
+        home_goal = homing or is_home_goal(duck_map, x, y)
+        arrive_rise = home_rise(rise_at_home, hour, settings_dir=settings_dir) if home_goal else True
         # 失敗時的頭暈表情與音效（ADR-0029 §8.8）：控制台開的任務沒有 Nous，由執行器做；Nous 下的任務用 --no-fail-express
         runner = NavRunner(nav, request, clock=clock, front=front, arrive_rise=arrive_rise,
-                           cfg=RunnerConfig(fail_express=fail_express))
-        r = runner.begin_point(x, y, yaw, st.pose, st.sigma_xy, st.sigma_yaw)
+                           cfg=RunnerConfig(fail_express=fail_express, origin=origin, mission_id=mission_id))
+        if homing:
+            r = runner.begin_home(st.pose, st.sigma_xy, st.sigma_yaw)
+        else:
+            r = runner.begin_point(x, y, yaw, st.pose, st.sigma_xy, st.sigma_yaw)
         if r.get("status") != "accepted":
-            return result(False, "rejected", f"導航沒有接受這個任務（{r.get('reason')}）")
+            return pre_fail("rejected", f"導航沒有接受這個任務（{r.get('reason')}）")
         emit({"type": "accepted", **{k: c[k] for k in ("start", "goal", "path", "length_m", "doors", "predicted_sigma_m",
-                                                       "predicted_time_s")}, "time_limit_s": limit, "mock": mock})
+                                                       "predicted_time_s")}, "time_limit_s": limit,
+              "target": target_json(target), "origin": origin, "mission_id": runner.beat_id(), "mock": mock})
         period = 1.0 / runner.cfg.hz
         t0 = clock()
         next_progress, n_ev = t0, 0
@@ -695,14 +855,20 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
         else:
             key = res.reason if res.reason in RESULT_ZH and res.reason is not None else "__other__"
         msg = RESULT_ZH.get(key) or f"沒有完成（{res.reason}，{res.cause}）"
+        if res.ok and homing:
+            msg = "接上充電座了"
+        elif key == "dock_failed" and data.get("detail") == "no_charging_signal":
+            msg += "（等不到充電訊號：鴨子側還沒有充電量測，倒退到底也確認不了）"
         travel = round(nav._dr_distance, 2)
         if not res.ok and key in ("dead_reckoning_limit", "timeout", "drive_mismatch"):
             msg += f"（走了 {travel:.1f} m）"
         code = result(res.ok, None, msg, reason=res.reason, cause=res.cause,
                       pose=None if end is None else end.to_json(), travel_m=travel,
-                      final_yaw=data.get("final_yaw") if yaw is not None else None, pose_written=written,
-                      mission_id=None if last is None else last.mission_id, head_look=res.head_look,
-                      fail_express=res.fail_express)
+                      final_yaw=data.get("final_yaw") if yaw is not None and not homing else None, pose_written=written,
+                      mission_id=mission_id or (None if last is None else last.mission_id), head_look=res.head_look,
+                      fail_express=res.fail_express, mission_beat=res.mission_beat, voice_stop=res.voice_stop,
+                      phases=res.phases, **({"dock": {k: data.get(k) for k in ("detail", "attempts", "charging",
+                                                                               "charging_signal_mock")}} if homing else {}))
         return code if out_ok[0] else (code or 1)
     finally:
         lock.__exit__(None, None, None)
@@ -728,7 +894,15 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
     ap.add_argument("pose_op", nargs="?", choices=["show", "set-home", "set"], help="pose 的子命令")
     ap.add_argument("--map", required=True, type=Path, help="本機的 .duckmap.json（旁邊的鴨子的家覆蓋檔會套上）")
     ap.add_argument("--home", type=Path, help="鴨子的家覆蓋檔（預設地圖旁的 <名稱>.home.json）")
-    ap.add_argument("--at", help="check：X,Y[,YAW]；pose set：X,Y,YAW（m、m、rad）")
+    ap.add_argument("--at", help="check／run：X,Y[,YAW]；pose set：X,Y,YAW（m、m、rad）")
+    ap.add_argument("--place", help="check／run：地圖上的地點 id（ADR-0032 §2.3；用地點的朝向）")
+    ap.add_argument("--return-home", action="store_true",
+                    help="check／run：回充（走到座前、轉身、倒退進座、等充電訊號；ADR-0032 §2.4）。充電座位置取自控制台設的鴨子的家")
+    ap.add_argument("--dock-installed", action="store_true",
+                    help="check／run：充電座已設定成可以用（duckd 的 dock_installed）。沒給時 --return-home 一律拒絕（dock_not_installed）")
+    ap.add_argument("--origin", choices=["console", "voice"], default="console",
+                    help="run：任務從哪來（ADR-0032 §4.1.2）。voice：出發前要讀到停止句正在聽，要給 --mission-id")
+    ap.add_argument("--mission-id", help="run：任務 id（duckd 給的；任務心跳與事件的 request_id 都用它）")
     ap.add_argument("--state-dir", type=Path, default=DEFAULT_STATE_DIR, help="位姿檔與任務鎖的目錄（預設 ~/duck/nav/state）")
     ap.add_argument("--socket", default=default_socket())
     ap.add_argument("--speed", type=float, default=DEFAULT_SPEED)
@@ -753,13 +927,25 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
         if (a.action == "pose") != (a.pose_op is not None):
             raise ValueError("pose 要接 show／set-home／set；其他動作不接子命令")
         at = None
-        if a.action in ("check", "run") or a.pose_op == "set":
+        if a.action in ("check", "run"):
+            if sum((a.at is not None, a.place is not None, a.return_home)) != 1:
+                raise ValueError("--at、--place、--return-home 要給其中一個")
+            if a.at is not None:
+                at = _parse_at(a.at)
+        elif a.pose_op == "set":
             if not a.at:
                 raise ValueError("要給 --at")
-            at = _parse_at(a.at, need_yaw=a.pose_op == "set")
+            at = _parse_at(a.at, need_yaw=True)
+        if a.action != "run" and (a.origin != "console" or a.mission_id is not None):
+            raise ValueError("--origin、--mission-id 只給 run")
+        if a.mission_id is not None and not MISSION_ID_RE.match(a.mission_id):
+            raise ValueError("--mission-id 只能用英數字與 _ . : -，最長 64 字")
+        if a.origin == "voice" and a.mission_id is None:
+            raise ValueError("--origin voice 要給 --mission-id（duckd 給的任務 id）")
         if not (0 < a.sigma_xy <= 1.0 and 0 < a.sigma_yaw_deg <= 45):
             raise ValueError("--sigma-xy 要在 0～1 m、--sigma-yaw-deg 要在 0～45 度")
-        duck_map, _ = load_map_with_home(a.map, a.home)
+        duck_map, hp = load_map_with_home(a.map, a.home)
+        home_doc = read_home(hp) if (hp is not None and a.return_home) else None
     except (OSError, ValueError, MapError) as exc:
         _out({"ok": False, "error": {"code": "usage", "message": str(exc)}, "mock": None}, stdout)
         return 2
@@ -768,7 +954,12 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
         out.setdefault("mock", duck_map.synthetic)
         _out(out, stdout)
         return code
+    target = None
     try:
+        if a.action in ("check", "run"):
+            duck_map, target = resolve_target(duck_map, at=at, place=a.place, return_home=a.return_home,
+                                              dock_installed=a.dock_installed, home=home_doc, speed=a.speed,
+                                              turn_rate=a.turn_rate)
         chk = Checker(duck_map, speed=a.speed, turn_rate=a.turn_rate, max_distance=a.max_distance)
     except ValueError as exc:
         _out({"ok": False, "error": {"code": "usage", "message": str(exc)}, "mock": duck_map.synthetic}, stdout)
@@ -776,13 +967,19 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
     if a.action == "serve":
         return _serve(chk, a.state_dir, request, boot, stdin, stdout)
     if a.action == "run":
-        return _run_cli(a, duck_map, at, request, boot, stdin, stdout)
-    out = _check_one(chk, a.state_dir, request, boot, *at)
+        return _run_cli(a, duck_map, target, request, boot, stdin, stdout)
+    if "code" in target:
+        _out({"ok": False, "code": target["code"], "message": _msg(target["code"]), "target": target_json(target),
+              "mock": duck_map.synthetic}, stdout)
+        return 1
+    out = _check_one(chk, a.state_dir, request, boot, target["x"], target["y"], target["yaw"],
+                     here_ok=target["kind"] == "return_home")
+    out["target"] = target_json(target)
     _out(out, stdout)
     return 0 if out["ok"] else 1
 
 
-def _run_cli(a, duck_map: DuckMap, at, request, boot, stdin, stdout) -> int:
+def _run_cli(a, duck_map: DuckMap, target: dict, request, boot, stdin, stdout) -> int:
     """`run` 的命令列外殼：stdin 讀到 EOF、SIGTERM、SIGINT 都當「控制台斷了」，取消任務後照樣寫位姿、印 result。"""
     import signal
     import threading
@@ -823,7 +1020,8 @@ def _run_cli(a, duck_map: DuckMap, at, request, boot, stdin, stdout) -> int:
         except ValueError:  # 不在主執行緒（測試）就不裝
             pass
     try:
-        return run_mission(duck_map, at[0], at[1], at[2], a.state_dir, request, boot, emit=lambda o: _out(o, stdout),
+        return run_mission(duck_map, target.get("x"), target.get("y"), target.get("yaw"), a.state_dir, request, boot,
+                           emit=lambda o: _out(o, stdout), target=target, origin=a.origin, mission_id=a.mission_id,
                            stop_requested=stop.is_set, speed=a.speed, turn_rate=a.turn_rate, max_distance=a.max_distance,
                            odom_scale=k, odom_cal=k_cal, front=front, rise_at_home=a.rise_at_home,
                            fail_express=not a.no_fail_express, settings_dir=a.settings_dir)

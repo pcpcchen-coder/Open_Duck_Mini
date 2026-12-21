@@ -115,7 +115,8 @@ def test_goes_to_hallway_through_door_and_stops(home):
     assert math.hypot(r.true[0] - goal.x, r.true[1] - goal.y) < 0.3
     drive = [s for s in r.sent if s["cmd"].startswith("drive-") and s["cmd"] != "drive-status"]
     assert drive[-1]["cmd"] == "drive-stop"  # 最後一筆開車指令是停車（之後才放開看路）
-    assert r.sent[-1] == {"cmd": "head-look", "source": "mission", "release": True, "rise": True}  # 到點抬頭
+    assert r.sent[-2] == {"cmd": "head-look", "source": "mission", "release": True, "rise": True}  # 到點抬頭
+    assert r.sent[-1] == {"cmd": "mission", "id": "m_0001", "release": True}  # 再放開任務心跳（ADR-0032 §4.1.2）
     assert all(s["vy"] == 0.0 and s["duration"] == 0.3 for s in r.sent if s["cmd"] == "drive-cmd")
     r.run_fake(1.0)
     assert r.speeds() == 0.0
@@ -374,8 +375,8 @@ def test_mission_with_and_without_new_status_fields(home, rig):
 
 
 def _runner_cmds(r, cmd=None):
-    """執行器送的開車指令（不含 drive-status 與看路請求 head-look；head-look 另外測，test_head_look.py）。"""
-    return [s for s in r.sent if s["cmd"] not in ("drive-status", "head-look") and (cmd is None or s["cmd"] == cmd)]
+    """執行器送的開車指令（不含 drive-status、看路請求 head-look 與任務心跳 mission；另外測：test_head_look.py、test_voice_go.py）。"""
+    return [s for s in r.sent if s["cmd"] not in ("drive-status", "head-look", "mission") and (cmd is None or s["cmd"] == cmd)]
 
 
 def _operator(r, cmd="drive-cmd", **kw):
