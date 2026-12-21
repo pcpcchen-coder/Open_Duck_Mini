@@ -90,6 +90,57 @@ The user sets "how long the duck waits for you to start speaking after it wakes"
 - **When it counts as applied**: the settings page shows "applied" only when the value Nous reports equals the value the duck sent. When Nous is not connected, does not report the field (older version), or reports a different value, the page shows that reason instead.
 - **Privacy cost**: the longer the wait, the longer microphone audio from a false wake is sent to Nous; the settings page description says so.
 
+## Sending the duck somewhere at home by voice: ack reasons (2026-12-21, no version bump)
+
+[ADR-0032](../docs/adr/ADR-0032-voice-go-to-attended.md): the user, next to the duck, says the wake word and tells it "go to <place>" or "go home". When `go_to` / `return_home` is rejected, the user needs to hear **why**, and the old `ack.reason` enum cannot tell the cases apart. Following the [version rule](#version-rule-when-a-change-may-skip-the-version-bump-written-down-2026-12-21) above, 9 values are only **added** to `$defs/reason`; `protocol_version` stays `"0.1"`.
+
+**Principle** (decided 2026-12-21 by the integration line with lines A, B and C): reuse an existing value only when the meaning is truly the same; every case where the user should hear something different gets its own new value. The exact duckd / tapgo code goes in `ack.detail` (plain text for people reading logs; Nous **never picks its words from it**). No private `data.code` convention.
+
+New values:
+
+| `reason` | When | What the user hears | Exact codes (in `detail`) |
+|---|---|---|---|
+| `not_present` | Presence check failed: not a conversation started by the duck's own wake word, no presence in it, lease not OK, or more than 10 minutes since the wake | Call it with the wake word next to the duck and it will go | `not_present` |
+| `voice_not_listening` | The stop phrase cannot be heard right now (duck-voice not listening) | The duck cannot hear "stop" right now, so it will not set off | `voice_not_listening` |
+| `no_path` | Cannot get there, or cannot stand there | It cannot get there from here | `no_path`, `unknown_area`, `not_standable`, `outside_map`, `blocked_goal` |
+| `forbidden` | The destination is in or too close to a keep-out zone | That is a keep-out zone | `forbidden` |
+| `too_far_distance` | The path is longer than the distance limit (10 m) | Too far, beyond the distance it can go | `too_far_distance` |
+| `too_far_uncertain` | Odometry only; the position estimate would go bad on the way (σ limit 0.30 m) | Too far; it would lose track of where it is | `too_far_uncertain` |
+| `dock_not_installed` | The dock is not set up yet (`dock_installed` off on the settings page) and the duck decides not to go | The dock is not installed yet | `dock_not_installed` |
+| `no_dock` | No dock (or no start point) on the map | There is no dock on the map | `no_dock`, `no_start`, `no_home_spot` |
+| `already_there` | Already at the destination | It is already there | `already_here` |
+
+Existing values reused (same meaning):
+
+| Existing `reason` | Exact codes (in `detail`) |
+|---|---|
+| `busy_mission` | `busy` |
+| `controller_active` | `operator_driving` |
+| `not_localized` | `pose_unknown`, `pose_stale`, `not_localized` |
+| `unknown_name` | `unknown_place` |
+| `unsupported` | `navigation_off` |
+| `low_battery` | `low_voltage` |
+| `hardware_fault` | `voltage_unknown`, `throttled`, `head_not_engaged` |
+| `estop_latched` | `estop` |
+| `internal` | `check_failed`, `check_timeout`, `lock_unreadable`, `duckd_unreachable` |
+
+- **An old Nous receiving a new value**: fails schema validation and drops the whole ack; the command times out waiting for it and the tool result is `unknown`, never success. An old duckd never sends the new values.
+- **Failures after setting off** (`mission_failed`) use `event.reason`, which is already an open name format and is not affected by this table.
+- **The ack comes late**: duckd waits for `tapgo check` to finish before answering accepted / rejected, usually 1–3 s and at most about 20 s (the check timeout). Nous must wait longer than that for the `go_to` / `return_home` ack.
+- Phases after acceptance: ack `accepted` + `mission_id`, then `mission_progress {phase: "announcing", place}`; `departing` comes only after Nous has spoken the announcement.
+
+## Change log
+
+Changes since v0 (none bumped the version; see the [version rule](#version-rule-when-a-change-may-skip-the-version-bump-written-down-2026-12-21)):
+
+| Date | Change | Old end |
+|---|---|---|
+| 2026-11-29 | `hello.moves` (named moves) | Ignores it |
+| 2026-12-04 | `hello.voice_settings`, `hello.voice_expressions`, commands `settings_get`, `settings_change`, ack reason `not_allowed` | Ignores the new fields; drops new commands and the new reason as schema-invalid |
+| 2026-12-04 | `hello.speech_emotions`, `express.until` | Ignores them; `until` is sent only to a duck whose hello lists `speech_emotions` |
+| 2026-12-04 | `hello.wake_silence_s` | Ignores it |
+| 2026-12-21 | New ack reasons `not_present`, `voice_not_listening`, `no_path`, `forbidden`, `too_far_distance`, `too_far_uncertain`, `dock_not_installed`, `no_dock`, `already_there` (ADR-0032) | An old Nous drops that ack; the tool result is `unknown` |
+
 ## Responsibility
 
 duck-link is the **only** interface between the duck (Pi Zero 2 W) and Nous (Mac mini). The two sides share no code. They share only the versioned JSON Schemas here. The Mac side (TypeScript) and the duck side (Python) validate every message they send and receive against the same schemas.

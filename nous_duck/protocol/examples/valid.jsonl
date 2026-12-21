@@ -35,3 +35,14 @@
 {"protocol_version":"0.1","type":"command","sent_at_ms":1796500002000,"request_id":"req_00000202","action":"express","ttl_ms":3000,"params":{"expression":"happy","until":"speech_end"}}
 {"protocol_version":"0.1","type":"hello","sent_at_ms":1796600000000,"role":"duck","software":"duckd 0.1.0","duck_id":"duck1","mock":true,"capabilities":{"head":{"status":"mock"}},"gestures":[],"expressions":[],"sounds":[],"wake_silence_s":25}
 {"protocol_version":"0.1","type":"hello","sent_at_ms":1796600000001,"role":"nous","software":"duck-link-hub 0.1.0","mock":true,"wake_silence_s":25}
+{"protocol_version":"0.1","type":"ack","sent_at_ms":1796500000000,"request_id":"req_00000201","status":"rejected","reason":"not_present","detail":"not_present"}
+{"protocol_version":"0.1","type":"ack","sent_at_ms":1796500000010,"request_id":"req_00000202","status":"rejected","reason":"voice_not_listening","detail":"voice_not_listening"}
+{"protocol_version":"0.1","type":"ack","sent_at_ms":1796500000020,"request_id":"req_00000203","status":"rejected","reason":"no_path","detail":"not_standable"}
+{"protocol_version":"0.1","type":"ack","sent_at_ms":1796500000030,"request_id":"req_00000204","status":"rejected","reason":"forbidden","detail":"forbidden"}
+{"protocol_version":"0.1","type":"ack","sent_at_ms":1796500000040,"request_id":"req_00000205","status":"rejected","reason":"too_far_distance","detail":"too_far_distance"}
+{"protocol_version":"0.1","type":"ack","sent_at_ms":1796500000050,"request_id":"req_00000206","status":"rejected","reason":"too_far_uncertain","detail":"too_far_uncertain"}
+{"protocol_version":"0.1","type":"ack","sent_at_ms":1796500000060,"request_id":"req_00000207","status":"rejected","reason":"dock_not_installed","detail":"dock_not_installed"}
+{"protocol_version":"0.1","type":"ack","sent_at_ms":1796500000070,"request_id":"req_00000208","status":"rejected","reason":"no_dock","detail":"no_dock"}
+{"protocol_version":"0.1","type":"ack","sent_at_ms":1796500000080,"request_id":"req_00000209","status":"rejected","reason":"already_there","detail":"already_here"}
+{"protocol_version":"0.1","type":"ack","sent_at_ms":1796500000090,"request_id":"req_00000210","status":"accepted","mission_id":"m_0201"}
+{"protocol_version":"0.1","type":"event","sent_at_ms":1796500000200,"event":"mission_progress","event_id":"e_0201","mission_id":"m_0201","data":{"phase":"announcing","place":"living_room"}}
