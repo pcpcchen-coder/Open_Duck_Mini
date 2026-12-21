@@ -112,6 +112,12 @@ AWAKE_TEMP_RESUME_C = 45  # 降到這個溫度以下才再抬（遲滯）
 AWAKE_TEMP_COOL_S = 15 * 60.0  # 頭放鬆後匯流排關著、讀不到溫度：過熱休息至少這麼久才再試；再接手時仍 > 45 °C 就再休息
 AWAKE_MAX_ENGAGED_S = 2 * 3600.0  # 座上連續出力這麼久：休息一次
 AWAKE_BREAK_S = 10 * 60.0  # 休息多久才再抬
+#: 休息時段的本機強制（ADR-0031 §2.11，使用者 2026-12-21 第 7 題「照建議」，整合線轉述）：
+#: 只有本機喚醒詞開始的對話才讓頭出力；presence 離開對話狀態超過這麼久，這段對話就算結束（同 ADR-0032 的尾巴，暫定）
+LOCAL_CONV_TAIL_S = 30.0
+#: Nous 的這些頭部指令在休息時段、不是本機喚醒開始的對話裡，照頭沒出力時的方式拒絕
+REST_GUARDED_ACTIONS = ("look", "gesture", "track")
+ACTIVE_STATES = ("wake", "listening", "thinking", "speaking", "working")  # 算「對話還在」的 presence 狀態
 NAV_LOOK_HEAD_PITCH_DEFAULT_DEG = -38.0  # 暫定（ADR-0029 §2.1；鏡頭實際俯角待實機量）
 NAV_LOOK_HEAD_PITCH_RANGE_DEG = (-45.0, 0.0)
 NAV_LOOK_TOL = math.radians(5.0)  # 到位容差（重力下垂，暫定 ±5°，待實機量；容差只在這裡定）
@@ -194,6 +200,11 @@ class Duckd:
         self._awake_engaged_since: float | None = None
         self._awake_break_until: float | None = None
         self.awake_last_rest: dict | None = None
+        #: 本機喚醒開始的對話：{"started_at", "last_active_at"}；None＝沒有（或已結束）
+        self._local_conv: dict | None = None
+        self.rest_guard_stats = {"auto_engage": 0, "look": 0, "gesture": 0, "track": 0, "presence_motion": 0}
+        self.rest_guard_last: dict | None = None
+        self._rest_guard_idle_noted = False
         self._battery_next = -math.inf  # 下一次可以插播的時間
         self._battery_shown_level = "ok"  # 最近一次插播（並提示音效）時的等級：等級升高才再提示音效
         self.battery_alerts = 0  # 插播了幾次
@@ -547,6 +558,10 @@ class Duckd:
         self.commands_by_action[action] = self.commands_by_action.get(action, 0) + 1
         if now - received_at > ttl_ms / 1000.0:
             self._ack(rid, Decision(False, "expired"))
+            return
+        if action in REST_GUARDED_ACTIONS and self._rest_guard(now):
+            self._note_rest_guard(action, now)
+            self._ack(rid, Decision(False, "unsupported", "head is not engaged (rest period: not a local wake)"))
             return
         try:
             handler = getattr(self, f"_do_{action}", None)
@@ -1715,7 +1730,8 @@ class Duckd:
         r = self.reading
         veto = self._awake_veto(now, r) if r is not None else None
         p, y = (self.glance._current(now) if self._awake_idle(now) else (0.0, 0.0))
-        return {"enabled": self.features["awake_head_up"], "period": period, "reason": reason,
+        return {"rest_guard": self.rest_guard_view(now),
+                "enabled": self.features["awake_head_up"], "period": period, "reason": reason,
                 "clock_synced": self.awake.synced(now), "window": self.awake.window_text(),
                 "idle_pose": "talk" if self._awake_idle(now) else "level",
                 "glance": {"yaw_max_deg": round(math.degrees(self.glance.yaw_max), 1),
@@ -1728,6 +1744,37 @@ class Duckd:
                                  "break_remaining_s": None if self._awake_break_until is None
                                  else round(max(0.0, self._awake_break_until - now), 1),
                                  "last_rest": self.awake_last_rest}}
+
+    # ---------------------------------------------------------------- 休息時段的本機強制（ADR-0031 §2.11）
+    def _local_conv_step(self, now: float) -> None:
+        c = self._local_conv
+        if c is None:
+            return
+        if self.presence.state in ACTIVE_STATES:
+            c["last_active_at"] = now
+        elif now - c["last_active_at"] > LOCAL_CONV_TAIL_S:
+            self._local_conv = None
+
+    def local_conversation(self, now: float) -> bool:
+        """現在是不是在本機喚醒詞開始的那段對話裡（含結束後 LOCAL_CONV_TAIL_S 的尾巴）。"""
+        c = self._local_conv
+        return c is not None and (self.presence.state in ACTIVE_STATES or now - c["last_active_at"] <= LOCAL_CONV_TAIL_S)
+
+    def _rest_guard(self, now: float) -> bool:
+        """休息時段（含 Pi 沒對時），而且不在本機喚醒開始的對話裡：Nous 不能讓頭出力或動頭。本機操作（duckd-ctl、
+        控制台）不經過這裡，不受影響。"""
+        return self.awake.period(now)[0] == "rest" and not self.local_conversation(now)
+
+    def _note_rest_guard(self, what: str, now: float) -> None:
+        self.rest_guard_stats[what] += 1
+        self.rest_guard_last = {"at": round(now, 2), "what": what, "presence": self.presence.state}
+        log.info("休息時段：%s 被擋（不是本機喚醒開始的對話；presence=%s）", what, self.presence.state)
+
+    def rest_guard_view(self, now: float) -> dict:
+        c = self._local_conv
+        return {"active": self._rest_guard(now), "local_conversation": self.local_conversation(now),
+                "local_conversation_started_at": None if c is None else round(c["started_at"], 2),
+                "tail_s": LOCAL_CONV_TAIL_S, "blocked": dict(self.rest_guard_stats), "last": self.rest_guard_last}
 
     def _auto_engage_step(self, now: float, r: BodyReading) -> None:
         """「對話時讓頭出力」：對話開始（presence 進入 wake／listening／thinking／speaking）時接手頭部，
@@ -1757,6 +1804,11 @@ class Duckd:
                 if st["state"] != "blocked" or now >= self._auto_next_try:
                     st.update(state="waiting", reason="")
                 return
+            if self._rest_guard(now):  # 休息時段、不是本機喚醒開始的對話（Nous 主動開口）：不接手
+                if st.get("reason") != "rest_period":
+                    self._note_rest_guard("auto_engage", now)
+                st.update(state="blocked", reason="rest_period")
+                return
             if now < self._auto_next_try or self._releasing_until is not None:
                 return
             why = None
@@ -1785,6 +1837,15 @@ class Duckd:
         if not self._auto_engaged:
             st.update(state="manual", reason="")
             return
+        if active and self._rest_guard(now):
+            # 休息時段、本機喚醒的對話已結束（含尾巴）：Nous 自己送的對話狀態不算對話，閒置計時照走，頭照時間放下
+            # （ADR-0031 §2.11）。看路（_nav_requested）、本機停留（head_hold）、履帶在開（tracks_active）照舊不放
+            active = False
+            if not self._rest_guard_idle_noted:
+                self._rest_guard_idle_noted = True
+                self._note_rest_guard("auto_engage", now)
+        else:
+            self._rest_guard_idle_noted = False
         if r.block and self._releasing_until is None:  # 低電壓、過熱等：放開，過一陣子再試
             self.begin_release(now)
             st["releases"] += 1
@@ -2150,6 +2211,7 @@ class Duckd:
                 # 本機先反應（真的聽到喚醒詞了）；之後的 listening／thinking… 由 Nous 的 presence 接手
                 self._set_presence("wake", None, now)
                 self._local_wake_until = now + WAKE_LOCAL_HOLD_S
+                self._local_conv = {"started_at": now, "last_active_at": now}
                 if face_yaw is not None and self.features["track_sound"]:
                     lim = self._sound_yaw_limit
                     self.presence.face_yaw = max(-lim, min(lim, face_yaw))
@@ -2165,6 +2227,7 @@ class Duckd:
             a = self.arbiter
             self.reading = r = self.body.read(now)
             self._reading_t = now
+            self._local_conv_step(now)
             if r.estop and not a.estop_reason:
                 a.estop(r.estop, now)
                 self._cancel_gesture("estop")
@@ -2223,6 +2286,11 @@ class Duckd:
                     self._begin_rise(now)
                 elif self._nav_requested(now) and self.presence.state not in CONVERSATION_STATES:
                     self._nav_step(now)
+                elif (self.presence_motion and self.presence.state in CONVERSATION_STATES
+                      and self._rest_guard(now)):
+                    # 休息時段、不是本機喚醒開始的對話（Nous 主動開口）：頭不跟著對話動作，停在原地（ADR-0031 §2.11）
+                    if self.rest_guard_last is None or self.rest_guard_last.get("what") != "presence_motion":
+                        self._note_rest_guard("presence_motion", now)
                 elif self.presence_motion:  # 停留結束、或 presence 狀態改變時打開
                     self._follow_voice(now)
                     tgt = head_target(

@@ -101,8 +101,18 @@ def h():
     return make_harness()
 
 
+def pytest_configure(config):
+    config.addinivalue_line("markers", "rest_guard: 這個測試要用真的休息時段本機強制（ADR-0031 §2.11）")
+
+
 @pytest.fixture(autouse=True)
-def _awake_clock_unknown(monkeypatch):
-    """測試不跟著當下時間與機器的對時狀態變：預設不知道幾點＝休息時段（醒著時段的測試自己注入）。"""
+def _awake_clock_unknown(monkeypatch, request):
+    """測試不跟著當下時間與機器的對時狀態變：預設不知道幾點＝休息時段（醒著時段的測試自己注入）。
+
+    休息時段的本機強制（只有本機喚醒才讓 Nous 動頭）預設關掉，既有測試照原本的情境跑；
+    要測它的測試標 `@pytest.mark.rest_guard`。"""
     import duckd.awake
+    from duckd.core import Duckd
     monkeypatch.setattr(duckd.awake, "clock_synced", lambda: None)
+    if request.node.get_closest_marker("rest_guard") is None:
+        monkeypatch.setattr(Duckd, "_rest_guard", lambda self, now: False)
