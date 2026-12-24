@@ -2,8 +2,10 @@
 
 執行：uv run --with jsonschema --with pytest python -m pytest nous_duck/protocol/tests -q
 """
+import importlib.util
 import json
 import pathlib
+import re
 
 import jsonschema
 import pytest
@@ -350,6 +352,19 @@ def test_errand_state_and_source_are_open_names():
     for key in ("kind", "state", "source", "reason"):
         spec = SCHEMA["$defs"]["errand"]["properties"][key]
         assert spec["$ref"] == "#/$defs/name" and "enum" not in spec, key
+
+
+def test_errand_states_match_duckd_store():
+    # duckd 存 ended＋result，送出時把 result 直接當 state（README 的對照表）。兩邊的名稱改了一邊就會在這裡失敗
+    spec = importlib.util.spec_from_file_location("duckd_errands", ROOT.parent / "robot" / "duckd" / "duckd" / "errands.py")
+    duckd = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(duckd)
+    expected = (set(duckd.STATES) - {duckd.ENDED}) | set(duckd.RESULTS)
+    listed = SCHEMA["$defs"]["errand"]["properties"]["state"]["description"].split("Known values: ")[1].split(". ")[0]
+    assert set(re.findall(r"[a-z]+", listed)) - {"not", "ended"} == expected
+    for name in ("README.md", "README.en.md"):
+        row = next(line for line in (ROOT / name).read_text(encoding="utf-8").splitlines() if line.startswith("| `state` |"))
+        assert {s for s in expected if f"`{s}`" in row} == expected, name
 
 
 def test_errand_ack_data_examples_match_their_definitions():

@@ -12,11 +12,12 @@
 - 建立、修改、取消、開關、「順利／不順利」每一次都記進變更紀錄（時間、來源 IP、結果），只記單號、地點代號與時間。
 - 送出後沒有收到回覆時，說「不知道有沒有成功」，不說失敗，也不自動重送。
 
-介面照 A 線 `duckd/errand_service.py`（分支 claude/duck-a-errands c227b940，寫這裡時還沒合併）。
+介面照 `robot/duckd/duckd/errand_service.py`，格式有沒有走樣由 `test_errand.py` 的契約測試比對。
 驗證層級：單元測試、對假 duckd 的無頭瀏覽器（`tests/fake_errands.py`）；沒有上 Pi。
 """
 from __future__ import annotations
 
+import math
 import re
 import time
 
@@ -61,6 +62,7 @@ CHECKS = {
     "mac_notice": ("Mac 通知", "鴨子半路停下時，Mac 可能不會跳出通知"),
     "route_and_undock": ("路線誤差與離開充電座", "現在不知道會不會過；每一趟出發前才算，沒過那一趟就不出發"),
 }
+BAD_REPLY = {"reachable": True, "supported": False, "why": "讀不到：duckd 的回覆格式不對。"}
 _CHECK_STATE = {"ok": "ok", "not_ok": "failed", "unreadable": "unknown"}
 
 
@@ -69,7 +71,7 @@ def _text(v, n: int = 200) -> str:
 
 
 def _num(v):
-    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
 
 
 def _dicts(v) -> list[dict]:
@@ -102,7 +104,7 @@ def check_name(cid: str) -> str:
 def _why(reply: dict) -> str:
     if "unknown cmd" in str(reply.get("error") or "") and reply.get("code") in (None, "unknown_command"):
         return OLD_DUCKD
-    why = CODES.get(reply.get("code")) or _text(reply.get("error")) or _text(reply.get("code")) or "沒有說明原因"
+    why = CODES.get(_text(reply.get("code"), 48)) or _text(reply.get("error")) or _text(reply.get("code")) or "沒有說明原因"
     names = [check_name(_text(c.get("id"), 64)) for c in _dicts(reply.get("failed"))]
     return why + ("：" + "、".join(names) if names else "")
 
@@ -123,20 +125,31 @@ def switch_view(sw, prerequisites) -> dict | None:
         cid = _text(c.get("id"), 64)
         checks.append({"id": cid, "label": check_name(cid), "effect": CHECKS[cid][1] if cid in CHECKS else "",
                        # 不認得的狀態、沒說會不會擋：都往保守的那邊算
-                       "state": _CHECK_STATE.get(c.get("status"), "unknown"), "blocks": c.get("blocks", "switch") == "switch",
+                       "state": _CHECK_STATE.get(_text(c.get("status"), 48), "unknown"), "blocks": c.get("blocks", "switch") == "switch",
                        "reason": reason_text(c.get("reason")), "checked_local": _local(c.get("confirmed_at_ms"))})
     return {"enabled": sw["enabled"], "checking": sw.get("checking") is True, "changed_local": _local(sw.get("changed_at_ms")),
             "reason": reason_text(sw.get("reason")), "checks": checks}
 
 
 def status_view(reply: dict | None) -> dict:
-    """duckd 的 errand-list → 頁面要的樣子。duckd 不在、舊版、檔案讀不到，各自照實說；不留上一次的清單。"""
+    """duckd 的 errand-list → 頁面要的樣子；回覆的格式不對就說讀不到，不能讓頁面以為是連不上或沒有預約。"""
+    try:
+        return _status_view(reply)
+    except (TypeError, ValueError, AttributeError, KeyError):
+        return dict(BAD_REPLY)
+
+
+def _status_view(reply: dict | None) -> dict:
+    """duckd 不在、舊版、檔案讀不到，各自照實說；不留上一次的清單。"""
     if reply is None:
         return {"reachable": False, "supported": False, "why": "讀不到：duckd 沒在跑（或連不上它的本機控制介面）。這時鴨子不會出發。"}
     if not reply.get("ok"):
         return {"reachable": True, "supported": False, "why": _why(reply)}
     if reply.get("store_problem") == "store_unreadable":  # 這時 duckd 給的清單是空的，不代表沒有預約
         return {"reachable": True, "supported": False, "why": "讀不到：" + CODES["store_unreadable"] + "。"}
+    errands = reply.get("errands")
+    if not isinstance(errands, list) or not all(isinstance(e, dict) and isinstance(e.get("id"), str) for e in errands):
+        return dict(BAD_REPLY)  # 少列一張預約，比說讀不到更糟
     sw = switch_view(reply.get("switch"), reply.get("prerequisites"))
     can_depart = reply.get("departure_available") is True
     rooms = {_text(r.get("place"), 48): r for r in _dicts(reply.get("rooms"))}
@@ -155,8 +168,8 @@ def status_view(reply: dict | None) -> dict:
         "clock_synced": reply.get("clock_synced") is True, "can_depart": can_depart, "returns_to_dock": reply.get("returns_to_dock") is True,
         "store_reset": reply.get("store_problem") == "store_reset", "max": _num(limits.get("max_pending")),
         "places": [{"id": p, "streak": _num(rooms.get(p, {}).get("smooth_runs")), "needed": _num(rooms.get(p, {}).get("needed")), "on_due": on_due(p)} for p in places],
-        "places_error": CODES.get(err, _text(err)),
-        "errands": [errand_view(e, on_due(_text(e.get("place"), 48))) for e in _dicts(reply.get("errands"))],
+        "places_error": CODES.get(_text(err), _text(err)),
+        "errands": [errand_view(e, on_due(_text(e.get("place"), 48))) for e in errands],
         "unattended": sw,
         "unanswered": [{"id": _text(r.get("id"), 64), "place": _text(r.get("place"), 48), "ended_local": _local(r.get("ended_at_ms"))}
                        for r in _dicts(reply.get("unanswered_runs"))],
@@ -203,8 +216,13 @@ class ErrandControl:
             ack = body.get("acknowledged", [])
             if not isinstance(ack, list) or not all(isinstance(a, str) for a in ack):
                 raise SaveError({"_": "acknowledged 要是前提代號的清單"})
-            sw = self.status().get("unattended")
-            bad = [c for c in sw["checks"] if c["state"] != "ok"] if sw else []
+            now = self.status()
+            sw = now.get("unattended")
+            if sw is None:  # 不知道有哪些項目沒成立，就沒辦法先給使用者看後果：不送
+                why = now.get("why") or "讀不到「沒人在場」開關的狀態"
+                self.log("errand_unattended", client, {"enabled": True}, "not_sent", why)
+                raise SaveError({"_": f"沒有打開：{why}"}, code="unavailable")
+            bad = [c for c in sw["checks"] if c["state"] != "ok"]
             # 有會擋的就直接送，讓 duckd 拒絕並說原因；只剩可以開的，要先看過後果
             if bad and not any(c["blocks"] for c in bad) and any(c["id"] not in ack for c in bad):
                 err = SaveError({"_": "有項目沒成立，請先看後果，再按一次打開"}, code="try_failed")
@@ -219,7 +237,7 @@ class ErrandControl:
         place, date, clock = body.get("place"), body.get("date"), body.get("time")
         if not isinstance(place, str) or not _PLACE.fullmatch(place):
             raise SaveError({"_": "請從清單裡選一個地點"})
-        if not (isinstance(date, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", date) and isinstance(clock, str) and re.fullmatch(r"\d{2}:\d{2}", clock)):
+        if not (isinstance(date, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", date) and isinstance(clock, str) and re.fullmatch(r"[0-9]{2}:[0-9]{2}", clock)):
             raise SaveError({"_": "請選日期和時間"})
         return {"place": place, "date": date, "time": clock}
 
