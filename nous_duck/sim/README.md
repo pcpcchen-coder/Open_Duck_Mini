@@ -68,6 +68,7 @@ uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requi
 .venv/bin/python -m tracks_sim.chassis_study --out ../docs/validation/data/tracks-narrow-dock-sim-2026-12-13.json   # 設定檔的來回任務，有／沒有扶手（1440 趟，12 核實測 3 分 22 秒）
 PYTHONPATH=.:../robot/navigation:../robot/tracks .venv/bin/python -m tracks_sim.tag_study --time   # 標籤貼法比較（ADR-0037；--time 只量單趟時間）
 PYTHONPATH=.:../robot/navigation:../robot/tracks .venv/bin/python -m tracks_sim.errand_study --time   # 叫人起床的來回（ADR-0035 批 5；--time 只量單趟時間；--align 跑座前對位的各組）
+PYTHONPATH=.:../robot/navigation:../robot/tracks .venv/bin/python -m tracks_sim.precheck_trial ../docs/validation/data/precheck-tags-trial-2026-12-25.json   # 出發前檢查算進標籤的離線試算（ADR-0037 §6 提案，沒有改放行規則）
 ```
 
 無頭執行；截圖、GIF 與 `tagcheck` 需要離螢幕 OpenGL（macOS 直接可用，Linux 設 `MUJOCO_GL=egl`）。
