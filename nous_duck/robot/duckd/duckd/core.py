@@ -1337,7 +1337,7 @@ class Duckd:
         電池預警或危險：不再多出一次抬頭出力，交給 presence（之後照既有規則放開）。急停、跌倒另外在呼叫端擋。"""
         t = self.tracks
         if t is not None:
-            if hasattr(t, "_low_v_held") and t._low_v_held(now) is not None:
+            if t._low_v_held(now, "mission") is not None:  # 舵機低電壓與 Pi 欠壓都算
                 return "low_voltage"
             if t.fault:
                 return "drive_fault"
