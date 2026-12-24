@@ -118,6 +118,8 @@ NAV_LOOK_TTL_MAX_S = 1.0
 #: 任務中停車抬頭看（找標籤、看門口、座前對位）的固定姿勢（度；整合線 2026-12-25）。**名目值，沒有實機量測**；照頭部範圍夾。
 #: 和使用者設定的對話姿勢無關：對話姿勢可以調低，低了就看不到牆上的標籤
 LOOK_UP_POSE_DEG = {"neck_pitch": 5.0, "head_pitch": 17.0}
+#: 導航每 0.5 s 重送一次抬頭看的請求；這麼久沒再收到（導航當掉）就回對話姿勢
+LOOK_UP_HOLD_S = 5.0
 #: 醒著時段在充電座上整天抬頭（ADR-0031，草案）的保護。安全門檻不上設定頁（ADR-0019 §2.6）；數值都是暫定，待實機量。
 AWAKE_TEMP_REST_C = 55  # 頭部任一顆 ≥ 這個溫度：放到休息姿勢
 AWAKE_TEMP_RESUME_C = 45  # 降到這個溫度以下才再抬（遲滯）
@@ -1395,6 +1397,7 @@ class Duckd:
         - 結束（`release: true` 或過期）：頭從看路姿勢抬回對話姿勢並停留 RISE_HOLD_MAX_S（到點後進入對話模式；
           ADR-0030 改版）。`rise: false`（導航因安全條件失敗時）不抬，交給 presence。
         - 結束時帶 `pose: "look_up"`（任務中停車抬頭看標籤或門口）：抬到固定角度 `LOOK_UP_POSE_DEG`，不看使用者設定的對話姿勢。
+          導航看的時候每 0.5 s 重送同一則：已經在抬或到位就只延長停留；被對話打斷的，對話結束後收到下一則再抬。
           沒帶、或不認得的名稱照舊抬到對話姿勢。實際用了哪個、夾過後的角度在 `look.last` 的 `pose`、`goal_deg`。
         """
         with self.lock:
@@ -1457,12 +1460,45 @@ class Duckd:
         elif self.head_hold is None or now >= self.head_hold["until"]:
             self._leave_look_up(now, rise=self._nav_rise_veto(now) is None)
 
+    def _can_raise(self) -> bool:
+        a = self.arbiter
+        return (a.head_enabled and not self.parked and self._releasing_until is None
+                and not a.estop_reason and not a.fallen)
+
+    def _look_up(self, now: float) -> bool:
+        """抬到（或留在）任務中抬頭看的姿勢；重送也走這裡。對話、手勢、追蹤、本機 look 用著頭時不搶。
+        不會讓放鬆的頭出力。回傳頭有沒有在這個姿勢或正往那裡去。呼叫端拿著鎖。"""
+        h = self.head_hold
+        if (not self._can_raise() or self._nav_rise_veto(now) is not None or self.presence.state in CONVERSATION_STATES
+                or self.player.active or self.tracking != "none" or (h is not None and h["kind"] != "rise")):
+            return False
+        if not self._look_up_held:
+            goal = self._pose_goal("look_up")
+            self._begin_rise(now, goal=goal, kind="look_up")
+            if (self._rise is None or self._rise["kind"] != "look_up") and any(
+                    abs(goal[n] - self.arbiter.head_cmd[n]) >= RISE_MIN for n in goal):
+                return False  # 仲裁器沒有接受
+            self._look_up_held = True
+        self._set_hold("rise", now + LOOK_UP_HOLD_S, "local")
+        return True
+
+    def _look_up_again(self, now: float) -> None:
+        """沒有看路請求時收到抬頭看＝重送。只有真的再抬才改 `look.last`。"""
+        was = self._look_up_held
+        if self._look_up(now) and not was:
+            goal = {n: round(math.degrees(v), 1) for n, v in self._pose_goal("look_up").items()}
+            self.nav_look_last = {"at": round(now, 2), "why": "again", "rise": True, "rise_veto": None, "seconds": 0.0,
+                                  "pose": "look_up", "goal_deg": goal}
+            log.info("任務中抬頭看：再抬一次")
+
     def _end_nav_look(self, now: float, why: str, rise: bool, look_up: bool = False) -> None:
         """看路請求結束。頭往看路姿勢走過（接手視窗改到看路姿勢）就抬回對話姿勢（`look_up`：任務中抬頭看的姿勢）並停留；
         否則交給 presence。呼叫端拿著鎖。"""
         req = self._nav_look
         if req is None:
-            if self._look_up_held and not look_up:  # 抬頭看的途中任務結束：不留在抬頭看的姿勢
+            if look_up and rise:
+                self._look_up_again(now)
+            elif self._look_up_held:  # 抬頭看的途中任務結束：不留在抬頭看的姿勢
                 up = rise and self._nav_rise_veto(now) is None
                 self._leave_look_up(now, rise=up)
                 if up and self.presence.state not in CONVERSATION_STATES and self.head_hold is None:
@@ -1472,18 +1508,14 @@ class Duckd:
         held, self._nav_pose_held = self._nav_pose_held, False
         if self._rise is not None and self._rise.get("kind") == "nav":
             self._end_rise(now, None, "nav_look_end")
-        a = self.arbiter
-        can = (a.head_enabled and not self.parked and self._releasing_until is None
-               and not a.estop_reason and not a.fallen)
+        can = self._can_raise()
         safety = self._nav_rise_veto(now)  # 過期（runner 當掉）也擋得到：不靠 runner 記得帶 rise:false
         raised, pose = False, "look_up" if look_up else "talk"
         goal = self._pose_goal(pose)
-        if rise and held and can and safety is None:
-            if look_up:
-                self._begin_rise(now, goal=goal, kind="look_up")
-                self._look_up_held = self._rise is not None
-            else:
-                self._begin_rise(now)
+        if look_up:
+            raised = rise and self._look_up(now)
+        elif rise and held and can and safety is None:
+            self._begin_rise(now)
             if self._rise is not None:
                 raised = True
                 if self.presence.state not in CONVERSATION_STATES and self.head_hold is None:
@@ -1491,7 +1523,7 @@ class Duckd:
                     self._set_hold("rise", now + RISE_HOLD_MAX_S, "local")
         if not raised and self.head_hold is None:
             self.presence_motion = True
-        self.nav_look_last = {"at": round(now, 2), "why": why, "rise": raised, "rise_veto": safety if rise and held else None,
+        self.nav_look_last = {"at": round(now, 2), "why": why, "rise": raised, "rise_veto": safety if rise and (held or look_up) else None,
                               "seconds": round(now - req["since"], 2), "pose": pose if raised else None,
                               "goal_deg": {n: round(math.degrees(v), 1) for n, v in goal.items()} if raised else None}
         log.info("看路請求結束（%s）：%s", why, "交給 presence" if not raised else

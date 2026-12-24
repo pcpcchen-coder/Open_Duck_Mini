@@ -552,8 +552,9 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
     - 結束：`{"release":true}` 或過期 → 頭抬回對話姿勢並停留 60 s（`RISE_HOLD_MAX_S`），之後交給 presence、照既有規則放開。`{"release":true,"rise":false}`（安全條件失敗時）不抬、交給 presence。**duckd 自己也擋**（過期時 runner 帶不了 rise:false）：行駛低電壓停車保持期、履帶安全停車的 fault（IMU、堵轉…）、頭部的電壓或溫度保護、電池預警或危險時不抬，`look.last.rise_veto` 寫原因。`rise` 回 `superseded` 時帶 `owner`（`nav_look`／`gesture`／`tracking`／`local`）。
     - **任務中停車抬頭看**（找標籤、看門口、座前對位；2026-12-25，整合線的決定，使用者還沒表示意見）：`{"release":true,"pose":"look_up"}`（`duckd-ctl head-look --release --look-up`）抬到**固定角度**，名目脖子 5°、頭 17°，照頭部範圍夾，**這兩個數字沒有實機量測**。不看使用者設定的對話姿勢，也不改它：對話姿勢調低時看不到牆上的標籤。
       - 沒帶 `pose` 或名稱不認得，照舊抬到對話姿勢（到點、回充確認都是這樣）。
-      - `look.last` 多 `pose`（實際用的：`look_up`／`talk`，沒抬是 null）、`goal_deg`（夾過後）；抬完再多 `reached`、`reached_why`、`actual_deg`。
-      - 有人開始對話就回對話姿勢，對話結束後不會自己再抬；要接著看由導航重新要求。停留 60 秒到期、或任務結束（不帶 `pose` 的 release），也回對話姿勢。安全原因照上一條擋。
+      - `look.last` 多 `pose`（實際用的：`look_up`／`talk`，沒抬是 null）、`goal_deg`（夾過後）；抬完再多 `reached`、`reached_why`、`actual_deg`。被打斷後再抬的，`why` 是 `again`。
+      - 導航看的時候每 0.5 秒重送同一則：已經在抬或到位就只延長停留；**5 秒沒再收到**（導航當掉）就回對話姿勢。
+      - 有人開始對話就回對話姿勢；對話結束後收到下一則再抬，不用先低頭。手勢、追蹤、本機 look 用著頭時不搶；頭放鬆、停放、急停時不理它。任務結束（不帶 `pose` 的 release），也回對話姿勢。安全原因照上一條擋。
       - 驗證層級：單元測試（MockBody），沒有實機。
     - status `head` 加 `actual_t`（讀回時間，`time.monotonic()`）、owner 新值 `nav_look`、`look{requested, active, source, target_deg, at_pose, tol_deg, blocked, expires_in_s, last}`；`at_pose` 容差 ±5°（暫定，重力下垂待實機量）。
     - 驗證層級：單元測試（MockBody，`tests/test_nav_look.py` 11 項），**沒有實機**；看路姿勢的線束與眼睛螢幕要使用者同意後做靜態檢查。
