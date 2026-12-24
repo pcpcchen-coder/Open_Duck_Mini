@@ -8,6 +8,7 @@
 - 這份文件定案時**沒有讀插座的程式**：這一批只有本文與 duck-link schema（`nous_duck/protocol/`）。duckd、AIOS、導航、控制台的實作另開 PR（§9）。§2.3～§2.6 的分析只讀了中控的程式碼與文件，**沒有連正在跑的中控或 Nous，也沒有看金鑰或設定**。
 - 日期：2026-12-24
 - 修訂：2026-12-24，§6 依 C 線核對現有回充流程的結果改寫（導航讀原始報告、只認停下之後的讀值、重試與時限），連帶改 §3、§4.1、§9、§10、§14.1；`dock_power` 多一個選填欄位 `evidence_age_s`。狀態仍是提議。
+- 修訂二：2026-12-24，§4.2 加「動過之後只認停下之後的 `drawing`」（審核 #333 時發現離座後可能誤報開始充電），連帶改 §10；`charging_why` 多一個已知值 `await_reading`，schema 不變。狀態仍是提議。
 - 相關：
   - [ADR-0004](ADR-0004-docking-and-charging.md)：充電座；「已充電」以電氣訊號為準。§4 不加電流感測（2026-11-26 使用者決定）。
   - [ADR-0012](ADR-0012-low-battery-return-interaction.md)：電量等級與電壓對照表（§3.5）、快沒電時眼睛警示（2026-12-05 補充）。
@@ -157,9 +158,21 @@ AIOS 的 `app.duck.status` 現在給模型的只有 `battery: {voltage_v, source
 
 | `charging` | 條件 | Nous 怎麼說 |
 |---|---|---|
-| `true` | 插座 `drawing`，且鴨子不在行駛中的任務裡；導航定位在離充電座 1 m 以外時改 `null`（`away_from_dock`，矛盾就當不知道） | 「充電座有在供電，我應該在充電。」不說充了幾成 |
+| `true` | 插座 `drawing`，鴨子不在行駛中的任務裡，而且 `drawing` 的依據在最後一次移動停下之後（見下面「動過之後」）；導航定位在離充電座 1 m 以外時改 `null`（`away_from_dock`，矛盾就當不知道） | 「充電座有在供電，我應該在充電。」不說充了幾成 |
 | `false` | 插座 `idle` 或 `plug_off`（讀值新） | 「現在沒有在充電。」`plug_off` 加「充電座那顆插座是關的」。**不說「不在座上」**：空座和「在座上但沒接觸好」插座分不出來 |
-| `null` | `unknown`、`foreign_load`、30 s 沒收到、斷線、旗標沒開 | 「我現在不知道有沒有在充電」，加上原因 |
+| `null` | `unknown`、`foreign_load`、30 s 沒收到、斷線、旗標沒開、任務進行中、動過之後還沒有新的 `drawing` 依據 | 「我現在不知道有沒有在充電」，加上原因 |
+
+**動過之後，只認停下之後的 `drawing`**（2026-12-24 修訂二）
+
+- 為什麼：鴨子在座上充電時，用說的往前走 0.3 m 就離座了。插座的舊 `drawing` 可能還沒過期（`valid_s` 區網 90 s、雲端 360 s），離座又不到 1 m，`away_from_dock` 擋不住，`charging` 會變回 true，剛離座卻送 `charging_started`。
+- 規則：`drawing` 要同時滿足 `oldest_age_s ≤ 停下後經過的秒數 − 5`，`charging` 才能是 true。公式與餘裕和 §6.3 第 3 條**相同，不另訂一套**；5 s 同樣是暫定、未量測，要改就兩邊一起改。
+- 「停下」的起算點是**duckd 最後一次送出非零的履帶速度**（含減速斜坡），不是任務結束，也不是關扭力：確認窗裡導航會持續送 0 速度，履帶一直開著，用關扭力起算會永遠等不到。
+  - 不看輪子的速度回讀：停住時回讀可能有小雜訊，起算點會一直往後推，`charging` 就停在 `await_reading`（推論，速度回讀還沒在實機上跑過）。輪子比指令晚停的時間靠 5 s 餘裕吸收，**待實機確認**。
+- **任何來源的移動都算**，判斷的是「履帶動過」，不是哪一種指令：控制台搖桿、點地圖導航、用說的出發、`move` 都一樣。搖桿的擁有者是 `operator`，不算「任務進行中」，但一樣可能把鴨子開離座。正在動的時候，`drawing` 也不能判成 true。
+- **「動過」由 duckd 在本機判斷**，用它自己送給履帶的速度，不靠 Nous，也不靠導航回報。
+- duckd 剛啟動時不知道之前有沒有動過，起算點用啟動時間。代價是重啟後要等新的讀值。
+- 還不滿足時 `charging` 是 null，`charging_why` 是 `await_reading`（在等停下之後的讀值）；任務進行中仍用 `in_mission`。`oldest_age_s` 是 null 時無法證明，同樣是 null／`await_reading`。
+- 只管 `drawing`。**沒有涵蓋的情況**：人用手把鴨子從座上拿走時履帶沒有動，duckd 不會知道，`charging` 會維持 true，照舊要等新讀值或報告過期才更正。另外，剛接上時，舊的 `idle` 也會讓 `charging` 暫時是 false，直到新讀值進來。
 
 **充飽分不分得出來：目前分不出來，要量過才知道。**鴨子關機時，充電板充飽後應該會停，功率掉到接近空載，但那和「推出座」一樣是 `idle`。鴨子開機時 Pi 和舵機一直在用電，充電板可能永遠不會停，功率停在鴨子的耗電附近。量了 §7 的第 5 步才知道有沒有分得出來的平台。量之前**不做 `charge_complete`**。
 
@@ -302,7 +315,7 @@ AIOS 的 `app.duck.status` 現在給模型的只有 `battery: {voltage_v, source
 | `charging` | §4.2 的表 |
 | `charging_source` | `"dock_plug"`；沒有報告時 null |
 | `charging_age_s` | 現在 −（接收時間 − `reading_age_s`） |
-| `charging_why` | `charging` 是 null 時：`not_supported`（沒收過任何報告）、`expired`（超過 30 s）、`plug_unknown`、`foreign_load`、`away_from_dock`（只用在導航定位離座 1 m 以外）、`in_mission`（任務進行中收到 `drawing`，還沒判定；回充確認窗裡鴨子可能就在座上，不能說「不在充電座」）。開放的 name 字串，不是封閉列舉；Nous 不認得時當「不知道原因」 |
+| `charging_why` | `charging` 是 null 時：`not_supported`（沒收過任何報告）、`expired`（超過 30 s）、`plug_unknown`、`foreign_load`、`away_from_dock`（只用在導航定位離座 1 m 以外）、`in_mission`（任務進行中收到 `drawing`，還沒判定；回充確認窗裡鴨子可能就在座上，不能說「不在充電座」）、`await_reading`（動過之後，還在等停下之後的讀值，§4.2）。開放的 name 字串，不是封閉列舉；Nous 不認得時當「不知道原因」 |
 | `dock_power` | 最後一次報告＋`received_age_s`；不含 `reading_age_s`（總年齡看 `charging_age_s`） |
 
 **本機 `drive-status`**（給導航，§6.1）
@@ -331,9 +344,9 @@ AIOS 的 `app.duck.status` 現在給模型的只有 `battery: {voltage_v, source
 
 **事件**
 - `charging` 從非 true 變 true 時送 `charging_started`，從 true 變 false 時送 `charging_stopped`，`data: {signal: "dock_plug", watts}`。
-- 變成 null **不送** `charging_stopped`（不知道不等於停了），只在 state 照實寫。
-- 開機後的第一筆報告如果就是 drawing，照樣送 `charging_started`。
-- 同一個狀態不重送。
+- 變成 null **不送** `charging_stopped`（不知道不等於停了），只在 state 照實寫。Nous 端不能把 null 記成斷電。
+- 開機後第一次判成 true 時照樣送 `charging_started`；依據要在啟動之後（§4.2「動過之後」）。
+- 同一個狀態不重送。但 true → null → true 會再送一次 `charging_started`，例如在座上原地動了一下、其實沒斷電。這是接受的代價，Nous 的充電紀錄要把它們合併成同一次充電。
 - **回充任務中不會送 `charging_started`，這是預期行為**：§4.2 規定任務中 `charging` 不是 true，所以事件要等任務結束後才送。Nous 要說「接上充電座了」，看導航的任務結果（`mission_done` 的 `data.docked`、`data.charging_signal`），不要等這個事件。
 - **「任務進行中」（§4.2 的「行駛中的任務」）在 duckd 的算法**：有語音任務（`voice_mission` 從受理到結束），**或**履帶目前的擁有者是 `mission`，任一成立就算。控制台開的任務 duckd 只看得到後者，所以導航在確認窗內要持續送 0 速度（§6.2 第 1 點）；中間斷掉，duckd 會以為任務結束而提早送 `charging_started`。
 - `voice_mission.py` 的 `FORWARD_EVENTS` 現在會把導航送的 `charging_started`、`charging_stopped` 轉給 Nous。批 2 要把這兩個從清單拿掉，不然批 5 上線前會送兩次。`docked` 與 `mission_progress` 照舊轉送。
@@ -346,9 +359,12 @@ AIOS 的 `app.duck.status` 現在給模型的只有 `battery: {voltage_v, source
 5. `pi_power` 在讀不到 `vcgencmd`（不是 Pi）時，全部是 null、`source: none`，不丟例外。
 6. 每一則送出的 state、ack、event 都通過 schema（duckd 既有的驗證）。
 7. `estop`、`paused`、操作員接手中、任務中收到 `dock_power` 都回 `accepted`，而且 `control_source` 與租約不變。
-8. 回充任務中收到 `drawing`：`battery.charging` 是 null、`charging_why` 是 `in_mission`、不送 `charging_started`，但 `drive-status.dock_power` 看得到完整報告；任務結束後還是 `drawing` 且讀值沒過期，才變 true、送一次 `charging_started`。
+8. 回充任務中收到 `drawing`：`battery.charging` 是 null、`charging_why` 是 `in_mission`、不送 `charging_started`，但 `drive-status.dock_power` 看得到完整報告；任務結束後還是 `drawing`、讀值沒過期、依據在停下之後，才變 true、送一次 `charging_started`。
 9. `drive-status.dock_power`：沒收過是 `null`；`received_age_s`、`age_s`、`oldest_age_s` 隨時間增加；斷線、超過 30 s、超過 `valid_s`、`unknown` 時 `usable` 都是 false，`usable_why` 各是對應的代碼；沒帶 `evidence_age_s`、或它比 `reading_age_s` 小時，`oldest_age_s` 是 null，報告照樣接受。
 10. 假 duckd（`robot/servo_console` 的 `fake_duckd.py`）的 `drive-status` 也要有 `dock_power`，內容可由測試設定；批 5 的測試要用。
+11. 在座上 `charging: true` 時短距離移動離座，舊的 `drawing` 還沒過期 → 移動中與停下後都不是 true、不送 `charging_started`；停下後 `charging_why` 是 `await_reading`。之後收到 `idle` → false。控制台搖桿移動也一樣。
+12. 停下之後湊滿新的 `drawing` 依據 → true。履帶一直開著、持續收到 0 速度時，照樣從最後一次送出非零速度起算。
+13. duckd 剛啟動時收到依據在啟動之前的 `drawing` → null（`await_reading`）；`oldest_age_s` 是 null 時也一樣。
 
 ## 11. 電量回報（批 4，AIOS `app.duck.battery`）
 
