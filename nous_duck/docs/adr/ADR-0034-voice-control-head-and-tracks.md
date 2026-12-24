@@ -139,6 +139,7 @@
 
 1. **新的方向參數**（Nous 端，只改 adapter，不改 duck-link）：`app.duck.look` 加上可省略的 `direction`（`left`／`right`／`up`／`down`／`center`）和 `amount`（`a_little`／`normal`／`max`，或 `degrees` 1～90）。
    - 換算放在 adapter，目標值用度數換弧度。正負號照 duckd 已在實機確認的慣例：`head_yaw` 正＝左，`head_pitch` 正＝抬頭（`docs/validation/duckd-head-hardware-2026-11-26.md:74`）。
+   - **左右一律是鴨子自己的左右**（使用者 2026-12-24：「鴨子自己的右邊」）：`right` → 負的 `head_yaw`，`left` → 正的。不依使用者站的位置換邊；工具說明寫明這一點，並有測試固定「右 → 負的 `head_yaw`」。`move` 的左轉、右轉同理（右轉 → 負的 `turn_deg`）。
    - 幅度暫定「一點」15°、「一般」30°、「到底」45°，都未校準。
    - 舊的弧度欄位**保留**，給已經會用的模型和具名動作以外的細調用；兩組同時給就拒絕（`invalid_arguments`）。
    - 取捨：方向介面讓模型不用換算正負號，這是 §2.2-6 的根本解；保留弧度不會破壞現有的說明與測試。
