@@ -1,6 +1,6 @@
 """委託單的排程與本機介面（ADR-0035 §3.3.1、§3.3.2、§3.5）。
 
-**現在還不會讓鴨子出發**：出發流程（`errand_launch.py`）預設不建立（`launcher` 是 None），建立了也還沒有叫人的程式；
+**現在還不會讓鴨子出發**：出發流程（`errand_launch.py`）與叫人的程式（`errand_call.py`）預設都不建立，正式音檔也還沒有；
 會擋的前提也沒有任何實機紀錄，總開關打不開。時間到了只會把單子記成「只提醒」。
 
 執行緒：自己一條，不在控制迴圈裡，因為寫檔要 fsync，SD 卡慢的時候會卡住控制迴圈。
@@ -488,7 +488,7 @@ class ErrandService:
 
 
 def build(core, directory: Path, map_path: Path, launch: LaunchConfig | None = None, caller: Caller | None = None) -> ErrandService:
-    """接上 duckd。`launch` 是 None 就沒有出發流程；`caller`（叫人的程式）還沒有實作。
+    """接上 duckd。`launch` 是 None 就沒有出發流程；`caller` 是 None 就沒有叫人的程式，一律不出發。
     停止句與紙箱停車的參數 duckd 拿不到（在 duck-voice、感知與導航那邊），先當成不知道＝不成立。"""
     probes = CoreProbes(core)
     store = Store(directory)

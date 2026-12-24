@@ -38,7 +38,8 @@ duckd 不做語音、視覺、決策（那是 Nous 的事，[ADR-0001](../../doc
 | `duckd/posture.py`、`duckd/postures/postures.json` | 原地蹲低／起立（ADR-0020 草案）：站姿 ↔ 蹲姿一條路徑、時間軸每拍最多前進 0.03 秒、收手停在原地、跟隨誤差自動停住。姿勢檔由 `sim/posture_sim/poses.py` 產生 | 姿勢 |
 | `duckd/settings_in.py` | 讀「[鴨子設定](../settings/README.md)」（ADR-0019）：啟動時讀頭部角速度與活動範圍，之後每秒看一次有沒有變，即時套用功能開關、聽聲轉頭的時間與死區、對話小動作幅度、presence 的表情對應；回報實際在用的值 | 設定 |
 | `duckd/errands.py`、`duckd/errand_gate.py`、`duckd/errand_service.py` | 委託單（ADR-0035）：存檔與狀態機、「沒人在場」總開關與前提檢查、到點判斷與本機介面。`--errands` 才有 | 委託單 |
-| `duckd/errand_launch.py` | 委託單的出發流程：準備、去程、叫人、回程或留在原地。`--errand-launch` 才有，**還沒有叫人的程式，不會出發** | 委託單 |
+| `duckd/errand_launch.py` | 委託單的出發流程：準備、去程、叫人、回程或留在原地。`--errand-launch` 才有，沒有叫人的程式就不出發 | 委託單 |
+| `duckd/errand_call.py` | 叫人與聽回答的 duckd 端：叫幾次、隔多久、對話中暫停、結果；播與聽在聲音服務 `duck-voice`。`--errand-call` 才有，**正式音檔還沒有，不會出發** | 委託單 |
 | `duckd/errand_link.py` | 委託單接 duck-link：五個 `errand_*` 指令、兩個事件、存檔 ↔ 協定的轉換與拒絕原因 | 委託單 |
 | `duckd/mock_hub.py` | **假的** hub（mock）：測試與開發用，不是 Nous，也不是 B 線的 hub | 測試 |
 | [`../deploy/pi4/deploy_duckd.sh`](../deploy/pi4/deploy_duckd.sh) | 部署到 Pi、systemd 服務 `duckd` | A8 |
@@ -209,7 +210,7 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 
 ## 委託單：「去叫人起床」的預約（`--errands`，ADR-0035）
 
-**現在不會讓鴨子動。** 出發流程寫好了但預設關，也還沒有叫人的程式；會擋的前提沒有任何實機紀錄，所以總開關打不開，時間到了只把單子記成「只提醒」。部署腳本沒有帶 `--errands`。只有單元測試（假時鐘、假 tapgo），沒有上 Pi。
+**現在不會讓鴨子動。** 出發流程與叫人的程式寫好了但預設關，正式的「起床了」音檔也還沒有；會擋的前提沒有任何實機紀錄，所以總開關打不開，時間到了只把單子記成「只提醒」。部署腳本沒有帶 `--errands`。只有單元測試（假時鐘、假 tapgo），沒有上 Pi。
 
 - **啟動**：`--errands` 要和 `--nav-places` 一起給；資料夾 `--errands-dir`（預設 `~/duck/errands`，不在部署會覆蓋的資料夾裡）。
 - **單子只有 duckd 一份**（`state.json`，權限 600）：單號、種類、地點 ID、時間、來源、狀態、結果代碼。沒有姓名，沒有自由輸入的欄位。
@@ -244,7 +245,7 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 
 **5 趟**：每個房間各自算，綁地圖檔（含充電座位置）的指紋。失敗、被叫停、傾角停車自動歸零。`rooms` 裡沒走完的房間，預約只提醒。
 
-還沒做：叫人的程式、「現在去叫」的對外入口（所以 5 趟現在累計不起來）、失敗時眼睛的黃色環、任務失敗卻沒通知到人時自動關總開關、寫驗證紀錄的工具。
+還沒做：正式的「起床了」音檔、叫人時說名字、「現在去叫」的對外入口（所以 5 趟現在累計不起來）、失敗時眼睛的黃色環、任務失敗卻沒通知到人時自動關總開關、寫驗證紀錄的工具。
 
 ### 出發流程（`--errand-launch`，預設關）
 
@@ -253,6 +254,7 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 | 旗標 | 作用 | 要一起給 |
 |---|---|---|
 | `--errand-launch` | 建立出發流程 | `--errands`、`--nav-front-camera` |
+| `--errand-call` | 接上叫人的程式；`duck-voice` 也要加 `--call-out` | `--errand-launch`；`--voice-port` 不能是 0、不能有 `--no-percept` |
 | `--errand-return-home` | 叫完試著自己回充電座；沒給就留在原地 | `--errand-launch`、`--dock-installed` |
 | `--errand-find-tags`、`--errand-door-look` | `tapgo run` 加 `--find-tags`、去程加 `--door-look` | `--errand-launch` |
 | `--errand-dock-align` | 回程的 `tapgo check`、`run` 加 `--dock-align`，座前看標籤對準。旋轉中心還沒量，**先不要在實機打開** | `--errand-return-home` |
@@ -275,33 +277,49 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 - **完成與失敗**：有叫到人就是 `completed`，沒人回答、被擋下沒回座也算；沒走到、聲音播不出來、中途被叫停或安全停車是 `failed`（或 `cancelled`、`voided`）。
 - **`errand-list` 的 `returns_to_dock`**：`--errand-return-home` 開著，而且這條路線最近一次要回座的那一趟真的 `docked`，才是 true。
 - **`near`**：回程沒動就被擋下時，回程的 `near` 是空的，單子留著去程的，所以「我留在哪裡」看 `outcome.near`。
-- **`departure_available`**：有出發流程、也有叫人的程式才是 true，所以現在一定是 false。
+- **`departure_available`**：有出發流程、也有叫人的程式才是 true，所以沒給 `--errand-call` 一定是 false。它不看音檔在不在。
 - **「現在去叫」**（`ErrandService.start_now`）：和 `go_to` 同一個在場檢查；複誦要在 10 秒內講完，再等 3 秒才走；這一趟記成有人在場。**還沒有對外的入口**，要先在協定加指令。
 
 **已知限制**：鴨子已經在那個房間時，出發前檢查回 `already_here`，單子記成失敗，**不會叫人**。意思是「已經在那個房間，沒有出發」，不是走不到。要不要改成直接叫，待使用者決定。
 
-### 叫人的介面（`errand_launch.Caller`，還沒有人實作）
+### 叫人與聽回答（`--errand-call`，預設關）
 
-duckd 決定**在哪裡叫、叫幾次**；實作的一方負責出聲、計時、聽回答。四個方法都在控制迴圈裡呼叫，**不能等待**，要馬上回來。
+`errand_call.LocalCaller`。duckd 決定**在哪裡叫、叫幾次、隔多久、結果是什麼**；播一次和聽回答由 `duck-voice --call-out` 做，兩邊的訊息見[聲音說明](../audio/README.md)的「叫人起床」。**這一批只播本機那句不含名字的「起床了」**。
 
-| 方法 | 內容 |
-|---|---|
-| `ready()` | `None`＝可以叫；否則回原因代碼（小寫英數字與底線），例如本機「起床了」的檔案不在。到點時與開車前一刻各問一次，**沒準備好就不出發** |
-| `start(request)` | `{"errand_id", "place", "where", "times", "interval_s"}`。`where` 是 `inside`（房間裡）或 `at_door`（門口，大聲一點）；`times` 是 3、`interval_s` 是 30 |
-| `poll(nous_connected)` | `{"phase": "calling" 或 "ended", "calls": 已經叫了幾次, "result": …}`。`result` 只在 `ended` 時看 |
-| `stop(cause)` | 馬上停止出聲與聽回答；可能重複呼叫 |
+驗證層級：單元測試，加上跑**真的 `duck-voice` 程式**的契約測試（真的 UDP；麥克風、喇叭、關鍵詞引擎是假的，音檔是合成的）。沒有上 Pi、沒有真的出聲、沒有真人回答過。
+
+- **次數與間隔**：最多 3 次，每次播完聽 30 秒再叫下一次；聽到「起來了」「知道了」就停。門關著時用門口那一級音量。
+- **能不能叫**：每 5 秒問 `duck-voice` 一次，答案最多用 15 秒。到點時與開車前一刻各看一次，沒準備好就**不出發、不抬頭**，單子的原因是 `call_` 加它的代碼（例如 `call_clip_missing`）。合成的佔位檔算沒準備好（`call_clip_mock`），`duck-voice` 沒回覆是 `call_voice_silent`。duckd 剛啟動、還沒問到時先等。
+- **播放期限**：送出到開始播最多 10 秒，這段沒回覆就每秒重送（同一次不會重播）；開始播到播完最多 10 秒。還沒出聲就失敗，隔 2 秒再試；已經出聲才失敗的不重播。
+- **有人喊喚醒詞開始對話**：暫停叫人，正在播的會停。「對話中」以 `duck-voice` 的回報為準。心跳照送，停止句照樣有效。對話結束後靜 5 秒，從停下的地方接著做：這次還沒播完就重叫一次，已經播完就把剩下的時間聽完。對話裡說「起來了」不算回答。一趟總共暫停超過 5 分鐘就不再叫（`call_interrupted`）。
 
 | `result` | 意思 | 單子 |
 |---|---|---|
-| `answered` | 聽到「起來了」「知道了」。只代表有人回答，不代表叫醒了 | 完成 |
-| `no_answer` | 叫完次數、最後一次也等完了，沒有人回答 | 完成 |
-| `not_played` | 一次都沒播出來 | 失敗，留在原地 |
+| `answered` | 聽到回答。只代表有人回答，不代表叫醒了 | 完成 |
+| `no_answer` | 叫完、最後一次也聽完了，沒有人回答。叫了幾次看 `outcome.calls` | 完成 |
+| `not_listening` | 有播，但總共超過 10 秒沒在聽，**不能說沒有人回答** | 失敗 `call_not_listening`，留在原地 |
+| `not_played` | 一次都沒播完 | 失敗 `call_not_played`，留在原地 |
+| `interrupted` | 對話太久，沒有叫完 | 失敗 `call_interrupted`，留在原地 |
 
-- **沒有姓名**：duckd 只給地點 ID。名字只在 Nous 那邊；要說名字，由 Nous 即時出聲。
-- **`nous_connected` 是 false 時，只能播本機那句不含名字的「起床了」**，次數與間隔不變。
+`calls` 只算播完的次數；播完代表聲音交給播放裝置，不代表有人聽到。
+
+#### 介面（`errand_launch.Caller`）
+
+方法都在控制迴圈裡呼叫，**不能等待**。`request` 裡的 `where` 是 `inside` 或 `at_door`。
+
+| 方法 | 內容 |
+|---|---|
+| `ready()` | `None`＝可以叫；`busy`＝還不知道，在時間窗內再問；其他代碼＝不出發 |
+| `start(request)` | `{"errand_id", "place", "where", "times", "interval_s"}` |
+| `poll(nous_connected)` | `{"phase": "calling" 或 "ended", "calls", "result", "paused_s"}`；`result` 只在 `ended` 時看 |
+| `stop(cause)` | 馬上停止出聲與聽回答；可能重複呼叫 |
+| `step(now)` | 每一圈都叫，沒有單子時也叫 |
+
+- **沒有姓名**：duckd 只給地點 ID。名字只在 Nous 那邊；要說名字，由 Nous 即時出聲。**這一半還沒接**：現在 Nous 沒有只播不收的路徑，照現有通話開會開麥克風。
+- `nous_connected` 是 false 時，只能播本機那句不含名字的，次數與間隔不變。現在不管有沒有連線都只播這句。
 - 鴨子自己出聲時不算回答。回答在本機比對，聲音不送出去、不存檔。
 - 叫人的時候任務心跳還在送（`phase: calling`），停止句照樣在聽，由 duckd 處理。
-- 回了不認得的內容或出錯，當成 `not_played`。超過預定時間 30 秒還沒結束，duckd 會呼叫 `stop`，記成 `call_timeout`。
+- 回了不認得的內容或出錯，當成 `not_played`。超過 3 次的最長時間（每次 50 秒，另加 30 秒；暫停不算）還沒結束，duckd 會呼叫 `stop`，記成 `call_timeout`。
 
 ## 充電座插座：有沒有在充電（`dock_power`，ADR-0033）
 

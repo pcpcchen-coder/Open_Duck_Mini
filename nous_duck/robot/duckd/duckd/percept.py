@@ -154,6 +154,39 @@ def parse_mission_msg(data: bytes) -> dict | None:
         return None
 
 
+_CALL_KEYS = {
+    "call_ack": ("id", "n", "listening", "reason", "answer"),
+    "call_say_result": ("id", "n", "status", "reason"),
+    "call_ready_result": ("req", "ready", "reason", "clip_mock"),
+}
+
+
+def parse_call_msg(data: bytes) -> dict | None:
+    """duck-voice 叫人起床的回覆（`call_ack`、`call_say_result`、`call_ready_result`，見 `errand_call.py`）。格式不對回 None。"""
+    try:
+        m = json.loads(data.decode("utf-8"))
+        if not isinstance(m, dict) or m.get("v") != 1 or m.get("kind") not in _CALL_KEYS:
+            return None
+        kind = m["kind"]
+        out = {"kind": kind, **{k: m.get(k) for k in _CALL_KEYS[kind]}}
+        ident = out.get("req" if kind == "call_ready_result" else "id")
+        ok = isinstance(ident, str) and _MISSION_ID.match(ident) and (
+            out["reason"] is None or (isinstance(out["reason"], str) and _KEYWORD_ID.match(out["reason"])))
+        if kind != "call_ready_result":
+            ok = ok and type(out["n"]) is int and 0 <= out["n"] <= 3
+        if kind == "call_ack":
+            a = out["answer"]
+            ok = ok and isinstance(out["listening"], bool) and (a is None or (
+                isinstance(a, dict) and isinstance(a.get("keyword_id"), str) and _KEYWORD_ID.match(a["keyword_id"])))
+        elif kind == "call_say_result":
+            ok = ok and out["status"] in ("started", "done", "failed")
+        else:
+            ok = ok and isinstance(out["ready"], bool) and isinstance(out["clip_mock"], bool)
+        return out if ok else None
+    except (ValueError, TypeError, UnicodeDecodeError):
+        return None
+
+
 class PerceptInput:
     def __init__(self, clock, addr: tuple[str, int] = DEFAULT_ADDR):
         self.clock = clock
@@ -165,6 +198,7 @@ class PerceptInput:
         self._wakes: deque[WakeWord] = deque(maxlen=8)
         self._mission_acks: deque[dict] = deque(maxlen=16)
         self._stop_phrases: deque[dict] = deque(maxlen=8)
+        self._call_msgs: deque[dict] = deque(maxlen=32)
         self.mission_msgs_received = 0
         self._sock: socket.socket | None = None
         self._thread: threading.Thread | None = None
@@ -176,6 +210,7 @@ class PerceptInput:
         st = parse_status(data, now) if obs is None else None
         wake = parse_wake(data, now) if obs is None and st is None else None
         mm = parse_mission_msg(data) if obs is None and st is None and wake is None else None
+        cm = parse_call_msg(data) if obs is None and st is None and wake is None and mm is None else None
         with self._lock:
             if obs is not None:
                 self.latest[obs.kind] = obs
@@ -187,6 +222,8 @@ class PerceptInput:
             elif mm is not None:
                 self.mission_msgs_received += 1
                 (self._mission_acks if mm["kind"] == "mission_ack" else self._stop_phrases).append(mm)
+            elif cm is not None:
+                self._call_msgs.append(cm)
             else:
                 self.dropped += 1
 
@@ -201,6 +238,12 @@ class PerceptInput:
         with self._lock:
             out = list(self._mission_acks)
             self._mission_acks.clear()
+        return out
+
+    def take_call_msgs(self) -> list[dict]:
+        with self._lock:
+            out = list(self._call_msgs)
+            self._call_msgs.clear()
         return out
 
     def take_stop_phrases(self) -> list[dict]:
