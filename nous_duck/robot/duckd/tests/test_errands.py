@@ -254,7 +254,7 @@ def test_used_is_on_disk_before_departure(rig):
     assert saved["used"] is True and saved["state"] == "running"
     rig.launcher.phase = {"phase": "ended", "ok": True}
     rig.go()
-    assert rig.state(e) == ("ended", "done", None)
+    assert rig.state(e) == ("ended", "completed", None)
 
 
 def test_no_departure_when_used_cannot_be_written(rig):
@@ -351,7 +351,7 @@ def test_one_at_a_time_second_waits_then_goes(rig):
     assert rig.state(b)[0] == "active"
     rig.launcher.phase = {"phase": "ended", "ok": True}
     rig.go()
-    assert rig.state(a)[1] == "done" and rig.state(b)[0] == "preparing"
+    assert rig.state(a)[1] == "completed" and rig.state(b)[0] == "preparing"
 
 
 def test_launcher_refusal_and_busy(rig):

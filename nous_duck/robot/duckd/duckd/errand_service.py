@@ -285,7 +285,7 @@ class ErrandService:
             elif stopped is not None:
                 self._finish(eid, *stopped, now_ms)
             else:
-                self._finish(eid, "done" if ok else "failed", code, now_ms)
+                self._finish(eid, "completed" if ok else "failed", code, now_ms)
 
     # ------------------------------------------------------------ 本機介面（設定頁）
     def handle(self, cmd: str, req: dict) -> dict:

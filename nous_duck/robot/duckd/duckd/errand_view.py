@@ -111,6 +111,6 @@ def unattended(switch: dict, items: list[dict]) -> dict:
 
 
 def trip(r: dict, latest: bool) -> dict:
-    return {"id": r["id"], "place": r["place"], "ended_at_ms": r["ended_at_ms"], "outcome": "done" if r["completed"] else "failed",
+    return {"id": r["id"], "place": r["place"], "ended_at_ms": r["ended_at_ms"], "outcome": "completed" if r["completed"] else "failed",
             "answer": r["verdict"], "can_smooth": r["completed"] and r["attended"], "can_change": latest or r["verdict"] is None,
             **_reason(r.get("reason"))}

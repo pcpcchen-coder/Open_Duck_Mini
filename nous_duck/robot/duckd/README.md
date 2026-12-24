@@ -207,7 +207,7 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 
 - **啟動**：`--errands` 要和 `--nav-places` 一起給；資料夾 `--errands-dir`（預設 `~/duck/errands`，不在部署會覆蓋的資料夾裡）。
 - **單子只有 duckd 一份**（`state.json`，權限 600）：單號、種類、地點 ID、時間、來源、狀態、結果代碼。沒有姓名，沒有自由輸入的欄位。
-- **狀態**：`active` → `preparing` → `running` → `ended`。`result` 是 `done`、`failed`、`missed`、`voided`、`cancelled`、`reminded`（名稱同 duck-link 協定）。
+- **狀態**：`active` → `preparing` → `running` → `ended`。`result` 是 `completed`、`failed`、`missed`、`voided`、`cancelled`、`reminded`（名稱同 duck-link 協定）。
 - **只用一次**：出發前先把「用過了」寫進檔案，寫不進去就不出發。duckd 重開時還沒跑完的單子一律結束，不重跑。
 - **上限**：還沒結束的 50 張、30 天內、同地點同一分鐘算重複；時間窗 10 分鐘，過了不補跑。
 - 排程在自己的執行緒，不在 50 Hz 控制迴圈裡，因為寫檔要等 SD 卡。

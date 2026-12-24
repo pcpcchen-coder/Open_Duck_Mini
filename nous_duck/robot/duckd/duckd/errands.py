@@ -36,7 +36,7 @@ KEEP_ENDED_MS = 7 * 24 * 3600 * 1000
 ACTIVE, PREPARING, RUNNING, ENDED = "active", "preparing", "running", "ended"
 STATES = (ACTIVE, PREPARING, RUNNING, ENDED)
 #: 結束的方式（名稱同 duck-link 協定的 `state`）。reminded＝時間到了只提醒、沒有出發（總開關關著，或那個房間還沒走順）
-RESULTS = ("done", "failed", "missed", "voided", "cancelled", "reminded")
+RESULTS = ("completed", "failed", "missed", "voided", "cancelled", "reminded")
 #: 因為這些停下就直接作廢（§3.5）：扶正之後也不會自己再走，要使用者重新設
 VOID_REASONS = ("tilt", "tilt_unknown")
 
