@@ -10,6 +10,7 @@
 - 修訂：2026-12-24，§6 依 C 線核對現有回充流程的結果改寫（導航讀原始報告、只認停下之後的讀值、重試與時限），連帶改 §3、§4.1、§9、§10、§14.1；`dock_power` 多一個選填欄位 `evidence_age_s`。狀態仍是提議。
 - 修訂二：2026-12-24，§4.2 加「動過之後只認停下之後的 `drawing`」（審核 #333 時發現離座後可能誤報開始充電），連帶改 §10；`charging_why` 多一個已知值 `await_reading`，schema 不變。狀態仍是提議。
 - 修訂三：2026-12-24，批 2（duckd）實作（單元測試，mock；沒有接過真的 Nous 或插座，沒有上 Pi）。§4.2 補調校模式借走匯流排的情況與 `away_from_dock` 還沒有來源；§6.2、§6.5 寫入使用者決定雲端也重試 3 次。狀態仍是提議。
+- 修訂四：2026-12-24，§3、§14 對齊 AIOS 的實作（[AIOS#179](https://github.com/pcpcchen-coder/AIOS/pull/179)、[AIOS#180](https://github.com/pcpcchen-coder/AIOS/pull/180)，寫這行時都還沒合併）：要讀哪一台與門檻放在 Nous 本機設定檔，不用環境變數；補上充電紀錄的實際行為與還沒做的部分。給鴨子端的規格不變。狀態仍是提議。
 - 相關：
   - [ADR-0004](ADR-0004-docking-and-charging.md)：充電座；「已充電」以電氣訊號為準。§4 不加電流感測（2026-11-26 使用者決定）。
   - [ADR-0012](ADR-0012-low-battery-return-interaction.md)：電量等級與電壓對照表（§3.5）、快沒電時眼睛警示（2026-12-05 補充）。
@@ -123,7 +124,8 @@ AIOS 的 `app.duck.status` 現在給模型的只有 `battery: {voltage_v, source
 
 - **鴨子不連中控**、不拿中控的權杖（鴨子不該自己連智慧家庭；權杖只留在 Nous 本機核心，AIOS docs/12 §5）。
 - Nous 端新增一個監看模組，平常每 10 s 讀一次那**一台**設備（`GET /devices/{id}`，只讀中控已經有的資料），依 §4 分類，用新指令 **`dock_power`** 送給鴨子（每 10 s 一次，狀態改變時立刻送）。什麼時候請中控多讀（`refresh`）見 §14。
-  - 旗標 `NOUS_DUCK_DOCK_PLUG`（預設關）。要讀哪一台由本機設定 `NOUS_DUCK_DOCK_PLUG_DEVICE` 指定。關著時不讀、不送，行為和現在一樣。
+  - 旗標是環境變數 `NOUS_DUCK_DOCK_PLUG`（預設關，另需 `NOUS_DUCK=on`）。關著時不讀、不送，行為和現在一樣。
+  - 要讀哪一台、§4.1 的門檻與 §14.1 的頻率，都放在 Nous 本機設定目錄的 `duck/dock-plug.json`（預設 `~/.config/nous/duck/dock-plug.json`）。只有 `device_id` 必填，其他省略時用暫定的預設值。有不合理的值時整個監看不啟動並記一行原因，不會默默換成別的值。這個檔不進 repo，設備 ID 也不進 log。
 - 協定：照 [`protocol/README.md`](../../protocol/README.md) 的版本規則「只新增」，`protocol_version` 維持 `"0.1"`（細節見 README 的「充電座插座與電量回報」一節）：
   - `hello.dock_power: true`（鴨子才有）：收得下 `dock_power`。**Nous 只送給帶了它的鴨子**。舊的 duckd 驗不過 schema 回 `ack rejected invalid`；用了新 schema、還沒實作的 duckd 回 `unsupported`。兩種都不是假成功。
   - 指令 `dock_power` 的 params：`state`、`watts`、`plug_on`、`reading_age_s`、`source`、`valid_s`、`evidence_age_s`、`why`。**沒有**設備 ID 或名稱的欄位。
@@ -409,7 +411,7 @@ AIOS 的 `app.duck.status` 現在給模型的只有 `battery: {voltage_v, source
 
 本文定案時（批 1）：§2.3～§2.6 只讀了中控的程式碼與文件，沒有連中控。13 W／0 W 與 30 秒是使用者看歷史曲線的概略值，不是正式量測。另外**只有 schema 單元測試**（`nous_duck/protocol/tests`），加上 duckd、導航、模擬的既有測試照跑（它們用同一份 schema）。沒有讀插座的程式、沒有連過中控或 Nous、沒有上 Pi、沒有實機。所有門檻都是暫定、未量測。
 
-## 14. 持續讀與充電紀錄（使用者第 4、5 題，設計，待實作）
+## 14. 持續讀與充電紀錄（使用者第 4、5 題；實作在 AIOS#179，只有單元測試與假中控）
 
 ### 14.1 什麼時候請中控多讀
 
@@ -436,8 +438,8 @@ Nous 自己平常每 10 s 讀中控**已經有的資料**（`GET`，不會讓中
 
 **超過限制時怎麼退讓**：
 - 中控回 429（太快）：等到中控說的 15 s 再讀。
-- 中控回 `tuya_cloud_rejected`（Tuya 拒絕，可能是額度用完）或雲端連續讀不到：停止另外讀 30 分鐘（暫定），只靠中控背景讀。充電紀錄標「讀值稀疏」。
-- 每日上限：Nous 本機設定 `NOUS_DUCK_DOCK_PLUG_MAX_REFRESH_PER_DAY`，暫定 1,000 次 `refresh`（雲端約 2,000 個請求）。到了就只靠背景，並在 `app.duck.battery` 與紀錄裡照實寫。
+- 中控回 `tuya_cloud_rejected`（Tuya 拒絕，可能是額度用完）或雲端連續讀不到：停止另外讀 30 分鐘（暫定），只靠中控背景讀。充電紀錄沒有另外標「讀值稀疏」，要看 `samples` 與 `max_gap_s`。
+- 每日上限：`duck/dock-plug.json` 的 `max_refresh_per_day`，暫定 1,000 次 `refresh`（雲端約 2,000 個請求）。到了就只靠背景。**還沒做**：`app.duck.battery` 目前不會說「今天到上限了、讀值比較稀疏」，只會報讀值多舊。
 - 退讓時鴨子收到的 `valid_s` 跟著變長（雲端背景 360 s），`charging` 不會因為讀得少就一直跳成「不知道」；真的超過 `valid_s` 才是不知道。
 
 ### 14.2 充電紀錄
@@ -454,10 +456,11 @@ Nous 自己平常每 10 s 讀中控**已經有的資料**（`GET`，不會讓中
 | `energy_kwh` | 插座有回報累積用電（`add_ele`）才記：結束減開始。沒有就 null，**不用功率自己積分冒充量測** |
 | `source` | `lan`／`cloud`／`mixed` |
 | `confirmed_by` | `dock_window`（回充確認窗確認的）或 `plug_only`（只看插座） |
-| `duck_v_start`、`duck_v_end` | 開始與結束時鴨子的舵機電壓（`filtered_v`＋讀值多舊）；讀不到就 null |
+| `duck_v_start`、`duck_v_end` | 開始與結束時鴨子 `state.battery.voltage_v` 的值；讀不到就 null。當時的讀值多舊沒有記 |
 
+- **同一次充電只記一段**：紀錄看的是插座的分類，不是 duckd 的事件，所以重送的 `charging_started`（§10）不會多一段。鴨子回報離座後，依據早於離座時間的舊 `drawing` 也不會再開一段。
 - **原始讀值不重存一份**：中控本來就有 30 天的讀值歷史，紀錄只存時間範圍和摘要，30 天內要看細節就去中控查。
-- **留多久**：365 天（暫定、設定值）。一筆約 300 bytes，一年不到 200 KB。
+- **留多久**：365 天（暫定，寫在程式裡，設定檔不能調）。一筆約 300 bytes，一年不到 200 KB。
 - **使用者怎麼看到**：
   - `app.duck.battery` 回答「上次充電…」，並附最近 7 天充了幾次、共幾小時。
   - 控制台跑在 Pi 上，紀錄在 Nous 上，這版**不顯示**，要的話另外設計。
