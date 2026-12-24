@@ -20,7 +20,7 @@ Key points of v0:
 
 - **Transport**: WebSocket text frames, one JSON message per frame. The duck is the client and connects to its own `127.0.0.1:<port>/duck-link`, which an SSH tunnel carries to the Mac's loopback ([ADR-0009](../docs/adr/ADR-0009-duck-link-transport-and-command-bridge.md) §2.1).
 - **Lease**: Nous sends a `heartbeat` every 500 ms; after 1.5 s without one the duck stops moving and sends `link_lost`.
-- **Commands** (`action`): `settings_get`, `settings_change` (2026-12-04), `status`, `stop`, `resume`, `walk`, `look`, `track`, `gesture`, `express`, `antennas`, `sound`, `presence`, `where`, `places`, `mission_status`, `go_to`, `find_person`, `return_home`, `follow_me`, `wait_here`, `cancel_mission`, `dock_power` (2026-12-24, ADR-0033 proposed).
+- **Commands** (`action`): `settings_get`, `settings_change` (2026-12-04), `status`, `stop`, `resume`, `walk`, `look`, `track`, `gesture`, `express`, `antennas`, `sound`, `presence`, `where`, `places`, `mission_status`, `go_to`, `find_person`, `return_home`, `follow_me`, `wait_here`, `cancel_mission`, `dock_power` (2026-12-24, ADR-0033 proposed), `move` (ADR-0034), `errand_*` (ADR-0035, see [errands](#wake-up-errands-2026-12-24-no-version-bump)).
 - **`presence`**: the real state of the Nous voice session (`idle` / `wake` / `listening` / `thinking` / `speaking` / `working` / `error` / `sleeping`); the duck acts it out with its eyes, head, and antennas.
 - **`track`**: vision- or sound-linked head (optionally body) following, computed on the duck; Nous only switches it on and off.
 - **`capabilities`**: each capability reports `available` / `degraded` / `unsupported` / `mock`. Hardware that is absent or unverified must not be reported as `available`.
@@ -238,6 +238,76 @@ The event name `battery_low` already existed; this section defines its `data`. I
 - **Do not send a mode the duck does not really enforce.** Guest mode in ADR-0006 also means no identity recognition, no looking for people on its own, and not entering bedrooms; until these work, the duck must not report `guest`.
 - When the mode changes the duck sends an extra `state` at once; on a normal connection Nous knows within about 1 second. If the duck cannot read its own setting it sends `full` (ADR-0006 §3).
 
+## Wake-up errands (2026-12-24, no version bump)
+
+"Go to this room at this time and wake someone" is an errand stored on the duck. duckd watches the clock and decides by itself whether it may set off ([ADR-0035](../docs/adr/ADR-0035-wake-errand-unattended.md) §3, §9, §10, Chinese). The protocol only lets Nous read errands, cancel them, create one on the user's behalf, and report notifications. **There is no "start" command and no command to turn the main switch on.** Neither side has implemented this yet; there is only the schema and unit tests.
+
+**Check support first**: `hello.errands` (both sides, optional).
+
+- The duck sends `{"max": 50}`: it accepts the commands below. `max` is how many errands that have not ended it keeps; the duck decides it, and 50 is only the current default. Nous sends these commands only to a duck that lists `errands`.
+- Nous sends `{}`: it understands the events below. The duck sends these events only to a Nous that lists `errands`.
+- Listing it only means the messages are understood, not that the duck can set off now.
+
+**Commands** (none is a motion command; they are accepted while paused or in emergency stop):
+
+| Command | `params` | `ack.data` on success |
+|---|---|---|
+| `errand_list` | none | `{errands: [errand…], unattended: {enabled, changed_at_ms}}` |
+| `errand_create` | `kind` (only `wake` for now), `place` (place ID), `due_at_ms` | `{errand: errand}` |
+| `errand_cancel` | `errand_id` | `{errand: errand}` |
+| `errand_notice` | `errand_id` | none |
+| `errand_unattended_off` | none | `{unattended: {enabled: false, changed_at_ms}}` |
+
+- **`errand_create`** is only for planning by speaking next to the duck. duckd does the presence check (`not_present`). Nous must first say the place and time and hear a clear "yes" before sending it; duckd cannot check whether the user said so. `accepted` means **stored**, not that the duck will certainly set off.
+- **`errand_cancel`** works from any terminal, and cancelling twice also counts as success. If the duck is already under way, it stops where it is.
+- **`errand_notice`** means "macOS took the notification for this errand and returned no error". **It does not mean the notification was shown or that anyone saw it.** duckd writes it to its file before answering `accepted`, and answers `accepted` again for repeats. It is only shown on the settings page and **does not affect whether the errand may set off**. Nous sends it again if no answer arrives.
+- **`errand_unattended_off`** can only turn the switch off. It also succeeds when the switch is already off. If the duck is on its way to wake someone, it stops where it is, and Nous must say so in its reply.
+
+**Errand fields** (the `data` of `errand_changed` and each entry of `errand_list` are exactly the same):
+
+| Field | Content |
+|---|---|
+| `errand_id` | Made by the duck. A change voids the old errand and creates a new one, so the ID changes |
+| `kind`, `place`, `due_at_ms` | Kind, place ID, planned time (epoch milliseconds) |
+| `state` | Not ended: `active`, `preparing`, `running`. Ended: `reminded` (the main switch was off, so the duck only reminded when the time came), `done`, `failed`, `missed`, `voided`, `cancelled` |
+| `source` | `settings_page`, `voice` |
+| `notice_accepted` | Optional. Whether the Mac took the notification; omitted for errands made by voice |
+| `reason` | Optional. Why it did not end well |
+
+- `kind`, `state`, `source` and `reason` are open names, not enums. **An unknown `state` must be treated as "not known", never as done.**
+- **There is no field for a name, a form of address or a note.** Who to wake is stored only on the Nous machine and looked up by place ID.
+- `errand_list` always lists every errand that has not ended, and only the most recent ended ones (one frame holds at most 64 KiB). An errand missing from the list is "not known", not done.
+
+**Events**:
+
+- **`errand_changed`**: sent when an errand is added, changes state, or its `notice_accepted` changes.
+- **`errand_unattended_changed`**: sent when the main switch changes; `data` is `{enabled, changed_at_ms, reason?}`. The duck may also turn it off by itself, and then adds `reason`.
+- Changes during a disconnection are not queued. Each time Nous connects it catches up with `errand_list`, then shows any notifications still due.
+- When the main switch is turned on, Nous must show a Mac notification: if `enabled` is `true` and `changed_at_ms` is **different** from the one last notified about, notify once and record it (compare only for difference, not order, so a clock adjustment on the duck does not hide it). With no record, also notify once.
+
+**Rejection causes**: `reason` reuses existing values and the finer cause goes in `cause`.
+
+| `reason` | `cause` | Meaning | What Nous says |
+|---|---|---|---|
+| `not_allowed` | `errand_duplicate` | The same place already has an errand in the same minute that has not ended; `data.errand_id` names it | "That time is already set", not a failure |
+| `not_allowed` | `errand_full` | Too many errands that have not ended | The list is full; cancel some first |
+| `not_allowed` | `errand_clock_unsynced` | The duck's clock is not synchronised yet | The duck does not know the time yet; try again shortly |
+| `out_of_range` | `errand_too_far` | Too far ahead (the current limit is 30 days) | That is too far ahead to plan |
+| `out_of_range` | `errand_past` | The time has already passed | That time has already passed |
+| `forbidden` | `room_not_allowed` | The room is set to keep the duck out. `forbidden` without a `cause` still means a keep-out zone on the map. **This room setting is still planned (ADR-0006) and does not exist on the duck, so it is not sent for now** | That room is set to keep me out |
+| `unknown_name` | `errand_unknown` | No such errand | I cannot find that plan |
+| `unknown_name` | `errand_closed` | The errand has already ended (cancelling a cancelled one again does not count) | That plan has already ended |
+
+- A place ID that does not exist is also `unknown_name`, with no `cause`.
+- If the same `request_id` is sent again, the duck returns the original `ack`. `errand_duplicate` appears only with a new `request_id` or after duckd restarted.
+- When Nous gets `errand_unknown` or `errand_closed` for an `errand_notice`, it stops sending it.
+
+**What the old end does**: an old Nous and an old duckd both ignore `hello.errands`, so the other side never sends the new commands and events. If an old duckd did receive one, it would answer `rejected invalid` and not move; an old Nous would fail validation on a new event and drop it. `ack.reason` has no new values, and `cause` was already an open name.
+
+**Safety does not depend on these fields**: the checks before setting off, the presence check and stopping are all on the duck. Cancelling and turning the switch off can only make the duck stay still.
+
+**Not in this batch**: stages and the "say it for the nth time" event while waking someone, result fields, catching up on results from a disconnection, and daily repeats (ADR-0035 §3.6, §12). These need a separate agreement.
+
 ## Change log
 
 Changes since v0 (none bumped the version; see the [version rule](#version-rule-when-a-change-may-skip-the-version-bump-written-down-2026-12-21)):
@@ -256,6 +326,7 @@ Changes since v0 (none bumped the version; see the [version rule](#version-rule-
 | 2026-12-24 | `data` fields of the `battery_low` event (duck side: unit tests only) | schema unchanged; a Nous that does not know them ignores them |
 | 2026-12-24 (revision 2) | One more known value, `await_reading`, for `state.battery.charging_why` (ADR-0033 §4.2) | The schema does not change: the field is an open name string, and a Nous that does not recognise the value treats it as reason unknown |
 | 2026-12-24 | `state.privacy_mode` (not implemented on the duck yet) | an old Nous ignores the field and memory works as before; an old duck does not send it and a new Nous uses memory as usual |
+| 2026-12-24 | `hello.errands`, commands `errand_list`, `errand_create`, `errand_cancel`, `errand_notice`, `errand_unattended_off`, events `errand_changed`, `errand_unattended_changed` (ADR-0035; neither side has implemented it yet) | Ignores `hello.errands`; the new commands and events are sent only to an end that lists it |
 
 ## Responsibility
 

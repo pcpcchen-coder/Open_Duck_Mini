@@ -38,7 +38,8 @@
         "voice_settings": { "$ref": "#/$defs/voice_settings", "description": "Duck only (added 2026-12-04, optional): duck settings the user may change by speaking, the directions voice may change them in, and the phrases the user configured for each direction (ADR-0021). Use settings_change / settings_get. When the list changes the duck re-sends hello. Peers that predate this field ignore it." },
         "speech_emotions": { "type": "array", "maxItems": 32, "uniqueItems": true, "items": { "$ref": "#/$defs/name" }, "description": "Duck only (added 2026-12-04, optional): expressions the duck shows for the emotion of what Nous is saying (express with until: speech_end). Each name is also in expressions. Absent: the duck does not accept until. Peers that predate this field ignore it." }, "voice_expressions": { "$ref": "#/$defs/voice_expressions", "description": "Duck only (added 2026-12-04, optional): phrases the user configured for eye expressions, e.g. 眼睛給我愛心 -> love. Each name is also in expressions and is requested with the express command (pass duration_s; the duck suggests 5 s). Peers that predate this field ignore it." },
         "move_limits": { "type": "object", "description": "Duck only (added 2026-12-24, optional): the duck can carry out the move command now, with these per-command caps (ADR-0034). Nous refuses beyond the caps itself. A duck that lists look_relative but not this knows move but cannot do it now: Nous still sends move and the ack cause says why (move_disabled, move_not_available). A duck that lists neither gets no move. The duck rejects a move beyond its caps with out_of_range; it never clamps a distance or an angle.", "required": ["forward_m", "backward_m", "turn_deg", "speed_mps"], "properties": { "forward_m": { "type": "number", "exclusiveMinimum": 0, "maximum": 2 }, "backward_m": { "type": "number", "exclusiveMinimum": 0, "maximum": 2 }, "turn_deg": { "type": "number", "exclusiveMinimum": 0, "maximum": 360 }, "speed_mps": { "type": "number", "exclusiveMinimum": 0, "maximum": 0.12, "description": "Default speed when move has no speed_mps." } }, "additionalProperties": false },
-        "look_relative": { "const": true, "description": "Duck only (added 2026-12-24, optional): the duck accepts look.relative and knows the move command (added in the same version). Nous sends relative only to a duck that lists this (older ducks reject the field)." }
+        "look_relative": { "const": true, "description": "Duck only (added 2026-12-24, optional): the duck accepts look.relative and knows the move command (added in the same version). Nous sends relative only to a duck that lists this (older ducks reject the field)." },
+        "errands": { "type": "object", "description": "Added 2026-12-24, optional, both roles (ADR-0035). Duck: it keeps errands (planned wake-up trips) and accepts errand_list, errand_create, errand_cancel, errand_notice and errand_unattended_off; Nous sends those only to a duck that lists this. Nous: it understands errand_changed and errand_unattended_changed; the duck sends those events only to a Nous that lists this. Listing it does not mean an errand can set off now. Peers that predate this field ignore it.", "properties": { "max": { "type": "integer", "minimum": 1, "description": "Duck only, optional: how many errands that have not ended the duck keeps, e.g. 50. The duck's own limit, not a protocol constant." } } }
       }
     },
     "heartbeat": {
@@ -77,8 +78,10 @@
         { "if": { "properties": { "action": { "const": "settings_get" } } }, "then": { "properties": { "params": { "type": "object", "properties": { "keys": { "type": "array", "minItems": 1, "maxItems": 128, "items": { "$ref": "#/$defs/setting_key" }, "description": "Omitted: every setting listed in hello.voice_settings." } }, "additionalProperties": false } } } },
         { "if": { "properties": { "action": { "const": "settings_change" } } }, "then": { "required": ["params"], "properties": { "params": { "type": "object", "required": ["key", "direction"], "properties": { "key": { "$ref": "#/$defs/setting_key" }, "direction": { "$ref": "#/$defs/voice_direction" }, "value": { "type": "number", "description": "Optional target for number settings; must lie in the asked direction and inside min..max (never clamped). Omitted: one step (hello.voice_settings[].step)." } }, "additionalProperties": false } } } },
         { "if": { "properties": { "action": { "const": "dock_power" } } }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/dock_power_params" } } } },
+        { "if": { "properties": { "action": { "const": "errand_create" } } }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/errand_create_params" } } } },
+        { "if": { "properties": { "action": { "enum": ["errand_cancel", "errand_notice"] } } }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/errand_ref_params" } } } },
         { "if": { "properties": { "action": { "enum": ["cancel_mission", "mission_status"] } } }, "then": { "properties": { "params": { "type": "object", "properties": { "mission_id": { "type": "string", "maxLength": 64 } }, "additionalProperties": false } } } },
-        { "if": { "properties": { "action": { "enum": ["status", "stop", "resume", "where", "places", "return_home"] } } }, "then": { "properties": { "params": { "type": "object", "maxProperties": 0 } } } }
+        { "if": { "properties": { "action": { "enum": ["status", "stop", "resume", "where", "places", "return_home", "errand_list", "errand_unattended_off"] } } }, "then": { "properties": { "params": { "type": "object", "maxProperties": 0 } } } }
       ]
     },
     "action": {
@@ -90,7 +93,8 @@
         "settings_get", "settings_change",
         "go_to", "find_person", "return_home", "follow_me", "wait_here", "cancel_mission",
         "dock_power",
-        "move"
+        "move",
+        "errand_list", "errand_create", "errand_cancel", "errand_notice", "errand_unattended_off"
       ]
     },
     "walk_params": {
@@ -132,6 +136,60 @@
         { "required": ["turn_deg"], "not": { "required": ["distance_m"] } }
       ],
       "additionalProperties": false
+    },
+    "errand_create_params": {
+      "type": "object",
+      "description": "Added 2026-12-24 (ADR-0035). A wake-up trip planned by speaking next to the duck. Attended only: the duck applies its own presence check (not_present). Nous sends it only after repeating place and time and hearing a clear yes; the duck cannot verify that. No person's name anywhere: place is an ID from the duck's places list. The duck keeps the errand, watches the clock itself and never waits for Nous to say go. Accepted means stored, not that the duck will set off.",
+      "required": ["kind", "place", "due_at_ms"],
+      "properties": {
+        "kind": { "enum": ["wake"] },
+        "place": { "$ref": "#/$defs/name" },
+        "due_at_ms": { "$ref": "#/$defs/epoch_ms" }
+      },
+      "additionalProperties": false
+    },
+    "errand_ref_params": {
+      "type": "object",
+      "description": "Added 2026-12-24 (ADR-0035). errand_cancel: any terminal may cancel; an errand already under way stops where it is. errand_notice: macOS accepted the notification for this errand without an error, which does not mean it was shown or seen; the duck stores it for its settings page only and it never decides whether the duck sets off.",
+      "required": ["errand_id"],
+      "properties": { "errand_id": { "$ref": "#/$defs/errand_id" } },
+      "additionalProperties": false
+    },
+    "epoch_ms": { "type": "integer", "minimum": 0, "description": "Wall clock, Unix epoch milliseconds." },
+    "errand_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$", "description": "Made by the duck. Changing an errand voids the old one and makes a new one with a new ID." },
+    "errand": {
+      "type": "object",
+      "description": "Added 2026-12-24 (ADR-0035). One errand as the duck stores it: the data of an errand_changed event, each entry of an errand_list ack, and data.errand of an errand_create or errand_cancel ack. Never carries a person's name. Receivers ignore fields they do not know.",
+      "required": ["errand_id", "kind", "place", "due_at_ms", "state", "source"],
+      "properties": {
+        "errand_id": { "$ref": "#/$defs/errand_id" },
+        "kind": { "$ref": "#/$defs/name", "description": "Known value: wake." },
+        "place": { "$ref": "#/$defs/name" },
+        "due_at_ms": { "$ref": "#/$defs/epoch_ms" },
+        "state": { "$ref": "#/$defs/name", "description": "Deliberately not an enum. Known values: active, preparing, running (not ended); reminded, done, failed, missed, voided, cancelled (ended). A receiver shows a value it does not know as unknown, never as done." },
+        "source": { "$ref": "#/$defs/name", "description": "Known values: settings_page, voice." },
+        "notice_accepted": { "type": "boolean", "description": "Whether Nous reported that the Mac accepted the notification. Display only. Omitted for errands made by voice." },
+        "reason": { "$ref": "#/$defs/name", "description": "Why it ended, when it did not end as done." }
+      }
+    },
+    "errand_unattended": {
+      "type": "object",
+      "description": "Added 2026-12-24 (ADR-0035). The duck's switch for setting off with nobody present. The protocol has no command to turn it on; only the duck's settings page can.",
+      "required": ["enabled", "changed_at_ms"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "changed_at_ms": { "$ref": "#/$defs/epoch_ms", "description": "When it last changed. Nous compares it for difference, not order, with the one it last notified about." },
+        "reason": { "$ref": "#/$defs/name", "description": "Event only, optional: why it changed, e.g. when the duck turned it off itself." }
+      }
+    },
+    "errand_list_data": {
+      "type": "object",
+      "description": "Added 2026-12-24 (ADR-0035). data of an accepted errand_list ack: every errand that has not ended, plus the most recent ended ones as far as they fit in one frame (64 KiB). An errand that is missing is unknown, not done.",
+      "required": ["errands", "unattended"],
+      "properties": {
+        "errands": { "type": "array", "items": { "$ref": "#/$defs/errand" } },
+        "unattended": { "$ref": "#/$defs/errand_unattended" }
+      }
     },
     "track_params": {
       "type": "object",
@@ -201,7 +259,7 @@
         "cause": { "$ref": "#/$defs/name", "description": "Added 2026-12-24, optional, rejected acks only: why, finer than reason, so Nous can say the real cause (e.g. reason unsupported with cause head_not_engaged, head_engaging, head_releasing, rest_period). Illustrative codes; peers that predate this field ignore it." },
         "clamped": { "type": "boolean" },
         "mission_id": { "type": "string", "maxLength": 64 },
-        "data": { "type": "object", "description": "Result of read actions (status, where, places, mission_status, settings_get) and of settings_change (from, to, effective at ack time)." }
+        "data": { "type": "object", "description": "Result of read actions (status, where, places, mission_status, settings_get) and of settings_change (from, to, effective at ack time). Errand commands (added 2026-12-24): see $defs errand_list_data, errand and errand_unattended, and ../README.md; an ack does not name its action, so the receiver checks data against the definition for the command it sent." }
       },
       "allOf": [
         { "if": { "properties": { "status": { "const": "rejected" } } }, "then": { "required": ["reason"] } }
@@ -298,14 +356,19 @@
             "gesture_done", "walk_done", "tracking_lost", "tracking_acquired",
             "mission_progress", "mission_done", "mission_failed",
             "wake_word", "docked", "undocked", "charging_started", "charging_stopped",
-            "privacy_switch", "capability_changed"
+            "privacy_switch", "capability_changed",
+            "errand_changed", "errand_unattended_changed"
           ]
         },
         "request_id": { "type": "string", "description": "Command this event belongs to, if any." },
         "mission_id": { "type": "string" },
         "reason": { "$ref": "#/$defs/name" },
         "data": { "type": "object" }
-      }
+      },
+      "allOf": [
+        { "if": { "properties": { "event": { "const": "errand_changed" } }, "required": ["event"] }, "then": { "required": ["data"], "properties": { "data": { "$ref": "#/$defs/errand" } } } },
+        { "if": { "properties": { "event": { "const": "errand_unattended_changed" } }, "required": ["event"] }, "then": { "required": ["data"], "properties": { "data": { "$ref": "#/$defs/errand_unattended" } } } }
+      ]
     },
     "capabilities": {
       "type": "object",
