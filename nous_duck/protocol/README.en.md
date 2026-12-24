@@ -164,6 +164,29 @@ Existing values reused (same meaning):
 - Neither is a false success, and Nous sends the command only to a duck whose `hello` carries `dock_power` anyway.
 - An old Nous ignores `hello.dock_power`, the new `state.battery` fields and `state.pi_power` (all of those positions are open).
 
+## Short voice moves and relative head turns (2026-12-24, no version bump)
+
+[ADR-0034](../docs/adr/ADR-0034-voice-control-head-and-tracks.md): the user tells the duck "go forward 10 cm", "turn right 90 degrees", "look a bit more to the right". Following the [version rule](#version-rule-when-a-change-may-skip-the-version-bump-written-down-2026-12-21) this only adds; `protocol_version` stays `"0.1"`. Lines A and B agreed the interface on 2026-12-24 (A proposed `move`/`walk_done`, B set the fields); the caps are the user's 2026-12-24 decisions (relayed by the integration line).
+
+- **Command `move`** (new action, closed params): **exactly one** of `distance_m` (straight, forward positive, backward negative) and `turn_deg` (turn in place, counter-clockwise = to the duck's own left positive), never 0; optional `speed_mps` (0–0.12; the duck may go slower, actual value in `applied`).
+  - The duck chooses the speed, default `hello.move_limits.speed_mps` (the user chose slow; line A proposes 0.06 m/s, the same as navigation stage 1).
+  - Turns are closed loop on the BNO055 heading; straight lines hold heading with the gyro and measure distance with sprocket odometry (slip and skipped teeth are not seen).
+  - **Attended only**: the same presence check as voice go_to (`not_present`, see the previous section).
+  - **Beyond the caps it is always rejected, never clamped**: `out_of_range` with the cap in `detail`. The schema's ±2 m and ±360° are format bounds only; the real caps are in `hello.move_limits`.
+  - While a navigation mission (map tap or voice go_to) runs: `busy_mission` (the user decided on 2026-12-24 to reject; Nous asks "shall I stop first?"). A new `move` cancels a running `move`.
+  - Other rejections reuse existing values: `voice_not_listening`, `low_battery`, `hardware_fault`, `controller_active`, `estop_latched`, `fallen`.
+  - **Stopping**: the local stop phrase, Nous `stop`, the console, low voltage and the e-stop must all stop it at once.
+  - **Result**: ack `accepted` means only "started" and carries **no** `mission_id` (it is not a mission). When done, stopped or failed the duck sends the existing `walk_done` event with the same `request_id`:
+    - `data.kind: "move"`, `data.result` is `done`/`stopped`/`failed`;
+    - `data.requested` (the asked distance or angle), `data.actual {distance_m, turn_deg}` (odometry and gyro readings), `data.duration_s`;
+    - for `stopped`/`failed`, `event.reason` carries the cause, e.g. `local_voice`, `stop`, `operator`, `superseded`, `voice_not_listening`, `low_voltage`, `imu_lost`, `timeout` (illustrative, name format).
+- **`hello.move_limits`** (duck only, optional): `{forward_m, backward_m, turn_deg, speed_mps}`; the user chose 0.5, 0.2, 180, slow. **Nous sends `move` only to a duck that lists it**, and refuses beyond the caps itself, saying the cap.
+- **`look.relative`** (optional): when `true` each joint value is an offset (radians) from the duck's current head target, not an absolute angle. Send only to a duck with `hello.look_relative: true`: older duckd rejects it (`look` params take no extra fields).
+- **look `ack.applied`**: always absolute targets (also for `relative`), and optionally `hold_s` (seconds the head stays after arriving before the duck's own head choreography takes over; the user chose 10 s with no turning to the speaker meanwhile, which is a duckd setting, not protocol). With `clamped: true` Nous says plainly "this is as far as it goes".
+- **`ack.cause`** (optional, rejected only): a cause finer than `reason`, name format, so Nous can say the real cause instead of "no such capability". E.g. `reason: unsupported` with `cause` `head_not_engaged` (head has no torque), `head_engaging` (auto engage in progress; Nous waits briefly and resends), `head_releasing` (being put down), `rest_period` (rest hours, not a local-wake conversation). Illustrative; ack is an open object, so older Nous ignores it.
+- **Older peers**: older duckd answers `move` or `look.relative` with `rejected invalid` and does not move; Nous only sends them to ducks whose hello lists support anyway. Older Nous ignores the new hello fields, `ack.cause` and `applied.hold_s`; `walk_done` was already in the event list.
+- **Safety never relies on the new fields**: presence, voltage, e-stop and the stop phrase are all decided on the duck; without a `move` from Nous nothing moves.
+
 ## Change log
 
 Changes since v0 (none bumped the version; see the [version rule](#version-rule-when-a-change-may-skip-the-version-bump-written-down-2026-12-21)):
@@ -176,6 +199,7 @@ Changes since v0 (none bumped the version; see the [version rule](#version-rule-
 | 2026-12-04 | `hello.wake_silence_s` | Ignores it |
 | 2026-12-21 | New ack reasons `not_present`, `voice_not_listening`, `no_path`, `forbidden`, `too_far_distance`, `too_far_uncertain`, `dock_not_installed`, `no_dock`, `already_there`, `cancelled` (ADR-0032) | An old Nous drops that ack; the tool result is `unknown` |
 | 2026-12-24 | `hello.dock_power`, command `dock_power`, new `state.battery` fields, `state.pi_power`, `data.signal: dock_plug` on `charging_*` (ADR-0033 proposed; neither end implements it yet) | An old duckd answers `rejected invalid` to `dock_power` (Nous sends it only to a duck whose hello carries `dock_power`); an old Nous ignores the new fields |
+| 2026-12-24 | command `move`, `look.relative`, `hello.move_limits`, `hello.look_relative`, `ack.cause`, look `applied.hold_s` (ADR-0034) | ignores the new fields; the new command and `relative` fail validation and get `rejected invalid`; sent only to ducks whose hello lists support |
 
 ## Responsibility
 
