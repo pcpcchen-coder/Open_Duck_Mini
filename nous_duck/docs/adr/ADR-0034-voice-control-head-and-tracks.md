@@ -97,6 +97,8 @@
 | 5 | **模型沒呼叫工具就說好**：api_key 路徑的 `DUCK_RULE` 沒有「結果回來前不能說好」這一句；live 路徑有（`realtime.ts:466-469`） | — | 推測；要看通話紀錄 |
 | 6 | 弧度換算錯：「向右看」要給負值，模型給錯號或給度數。度數超過 ±1.6 會被 schema 擋下，回「參數不正確」 | `adapters/duck.ts:120`、`dispatcher.ts:103-104` | 第 5 項只固定介面現況；錯號要看紀錄 |
 
+**補充（2026-12-24 做批 1 時發現，初稿漏掉）：7. 走具名動作時，2 秒後就自動回正。** 內建的 `look_left`／`look_right`／`look_up`／`look_down` 都是「轉過去、停 2.0 秒、回正」（`duck_settings/moves.py` 的 `_pose`），而 Nous 的規則與 `gesture` 說明都叫模型**優先**用它們。所以「看右邊」走這條路時一定是轉了就回來。這是讀程式確認的行為；使用者那幾次走的是哪一條，仍是推測。它和第 1 項同樣可能是主因。
+
 「要換幾種說法才成功」最可能是 2.1-1、2.1-2、2.2-1、2.2-2 的組合：
 - 第一次說時頭還沒接手，或在休息時段，所以失敗；
 - 換說法時頭已經接手了，所以成功；
@@ -110,7 +112,7 @@
 |---|---|---|---|---|---|---|
 | 頭四軸（`look`） | 有（直接控制，視窗＋限速） | `look`（絕對弧度） | `app.duck.look` | 是 | duckd 實機（11-26 方向確認）；Nous mock | 加方向介面（§4.1） |
 | 內建動作（`nod`、`shake`、`tilt`、`look_around`） | 有，實機驗證 | `gesture` | `app.duck.gesture` | 是 | 實機（動作庫 `verification`） | 留 |
-| 具名動作（`look_left` ±40°、`look_right`、`look_up`、`look_down`、`look_front` 等） | 有 | `gesture`＋`hello.moves` | 同上，說明裡列說法 | 是，但**只有頭接手了或 `head_auto_engage` 開著才列**（`core.py:383-392`） | 設定頁實機；Nous mock | 這是現在最穩的「向左看」路徑，見 §4.1 |
+| 具名動作（`look_left` ±40°、`look_right`、`look_up`、`look_down`、`look_front` 等） | 有 | `gesture`＋`hello.moves` | 同上，說明裡列說法 | 是，但**只有頭接手了或 `head_auto_engage` 開著才列**（`core.py:383-392`） | 設定頁實機；Nous mock | 停 2 秒就回正，所以單純的方向改走 `look`（§4.1 第 8 點） |
 | 眼睛表情 | 有（`--eyes-hw` 部署） | `express` | `app.duck.express` | 是 | 看執行時的 capability `eyes`；程式確認不了螢幕有沒有裝 | 留 |
 | 音效 | 本機表情音效（ADR-0024）；Nous 不能點播 | `sound` 一律 `unsupported` | 沒有 | 否 | — | 不開（沒有實作） |
 | 天線 | 沒裝 | `antennas` 一律 `unsupported` | `app.duck.antennas` | 否 | — | 不開（沒裝舵機） |
@@ -154,7 +156,7 @@
    - 舊的 Nous 驗不過，整則 ack 丟掉，結果是 `unknown`，不是假成功，符合版本規則。
    - 要 A 線在 duckd 改：`arbiter.py:179-180`、`core.py:575-578`、`core.py:637-640`。
 4. **送出前的能力檢查**：頭的 `unsupported` 而且原因是停放、或「auto engage on conversation is on」時，Nous **不在送出前拒絕**，最多等 3 s，看頭有沒有接手（`state` 更新）。
-   - 等到了就送；等不到就照第 3 點的原因說。
+   - 等不到也照樣送出，由鴨子的拒絕說出原因：休息時段時頭也是停放中，Nous 自己判斷會說錯。只有「自動接手關著」才在 Nous 端直接拒絕。
    - 拿到第 3 點的新值之前，先依 `capabilities.head.reason` 的開頭字串分類。這是過渡做法，要寫明是比對 duckd 的英文字串。
 5. **結果的說法**：
    - `reached:false` 改成 `unconfirmed`，並寫明「還沒到位，不要說好了」。
@@ -167,7 +169,7 @@
    - duck-link 的 `look_params` 是封閉物件，要加 `hold_s` 就要只新增，而且只送給 `hello` 帶了 `look_hold` 的鴨子（照版本規則第 2 條）。
    - 也可以不動協定，只在 duckd 設定頁加一個 `head.look_hold_s`。這比較簡單，但 Nous 不知道會停多久，B 線建議用協定。
 8. **說法清單**：工具說明與 catalog 例句加上「向右看、往右看、看右邊、頭轉右邊、右轉頭、看上面、抬頭、低頭、看前面、頭轉回來」。
-   - 並寫明：有 `hello.moves` 的 `look_left`／`look_right` 時，優先用它們，因為它們有實機驗證。
+   - 單純的方向（左右上下、看前面）一律走 `look`，**不**優先用 `hello.moves` 的 `look_left`／`look_right`：它們停 2 秒就回正，和使用者決定的停 10 秒衝突。點頭、搖頭、歪頭和使用者自己設定的動作照舊走 `gesture`。（初稿寫反了，2026-12-24 更正。）
 
 ### 4.2 短距離移動（在場版）
 
