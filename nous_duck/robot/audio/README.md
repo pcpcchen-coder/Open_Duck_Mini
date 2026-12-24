@@ -30,7 +30,7 @@ Pi 上的現況與怎麼照 repo 重建：[`pi4-audio-state-2026-11-29.md`](../.
 | `config/stop_phrases.json` | 停止句清單（一律「鴨子」開頭；同一個 KWS 模型，**未校準**） | 2026-12-21 |
 | `duck_audio/call_out.py`、`config/call_answers.json`、`config/call_out.json` | 叫人起床（[ADR-0035 §5～§7](../../docs/adr/ADR-0035-wake-errand-unattended.md)）：播本機句、聽回答的規則；回答的關鍵詞；音檔位置與兩級音量。**預設關、正式音檔還沒有** | 2026-12-25 |
 | `config/wake_keywords.candidates.json` | 喚醒詞**候選**（量測用；使用者還沒決定） | D7 |
-| `fixtures/` | **合成語音 fixture**（MeloTTS，MIT；不是真人錄音）：變聲用的一句、喚醒詞用的 14 句、停止句 6 句與對照 2 句、叫人起床的佔位句 1 句、回答 6 句與對照 4 句 | D6、D7、2026-12-21 |
+| `fixtures/` | **合成語音 fixture**（MeloTTS，MIT；不是真人錄音）：變聲用的一句、喚醒詞用的 14 句、停止句 6 句與對照 2 句、叫人起床的佔位句 1 句、回答 6 句與對照 4 句、「我繼續走了」佔位句 1 句與對照 3 句 | D6、D7、2026-12-21 |
 | `tools/fetch_models.py` | 下載 KWS／TTS 模型並核對 SHA-256（不進版控） | D6、D7 |
 | `tools/make_speech_fixture.py` | 用 MeloTTS 產生 `fixtures/` | D6、D7 |
 | `tools/make_say_fixture.sh` | 用 macOS `say -o` 產生更多合成語音到 `build/say_kws/`（**不進版控**） | D7 |
@@ -89,6 +89,7 @@ Chromium 語音終端（B 線）同時讀 duck_mic、直接播到喇叭；對話
 |---|---|
 | `duck_audio/voice_service.py` | 常駐服務。`--mode wake`（預設）＝上面這條；`--mode native`＝實驗的原生上下行通道（未採用，見下） |
 | `duck_audio/chores.py` | 背景雜事：寫設定回報檔、查喇叭音量在另一條執行緒做，不擋心跳回覆與停止句 |
+| `duck_audio/mission_say.py`、`config/mission_say.json` | 任務途中的短句「我繼續走了」的規則、音檔位置與音量（預設關，正式音檔還沒有） |
 | `duck_audio/capture.py` | `arecord` 收音（只經管線進記憶體）；3 秒湊不滿一框就丟 `CaptureStalled`，不會無限期卡住 |
 | `duck_audio/mic_health.py`、`duck_audio/xvf3800.py` | 麥克風卡住時的自動恢復：規則（純邏輯）與 XVF3800 的 USB 控制介面（`REBOOT`、版本；標準函式庫 usbfs，不需要 sudo） |
 | `alsa/duck-audio.conf` | ALSA dsnoop 的共用麥克風 `duck_mic`：喚醒服務與 Chromium 同時讀 |
@@ -152,13 +153,31 @@ duck-voice ─ UDP 127.0.0.1:8793 ─► {"v":1,"kind":"mission_ack","id":"…",
 - **開關和喚醒詞分開**：只在心跳有效期間偵測（`active:false` 或超過 ttl 就停），平常不聽（ADR-0007 §6.2 的情境限定）。任務期間對話中、播音效時**也照聽**。
 - **同一個模型、另一組關鍵詞**（`config/stop_phrases.json`：鴨子，停／停下來／在這等／你在這等我）。不用下載新東西。門檻沿用喚醒詞的預設值，**未校準**。
 - `listening`：停止句引擎最近 0.5 s 內真的吃到麥克風的聲音才算 `true`；否則照實帶原因（`disabled`、`model_not_loaded`、`no_mic`、`starting`、`error`）。設定關掉收音（`features.wake_word`、`privacy.wake_listening`）時麥克風不開，任務也不會偷開，回 `disabled`。
-- **磁碟或 `amixer` 變慢時心跳照回**（2026-12-25）：寫設定回報檔（`fsync`）與每 5 秒查喇叭音量，以前在事件迴圈上做，卡多久就多久不回心跳、停止句也送不出去；現在交給背景執行緒。只在電腦上用卡住的假磁碟與假 `amixer` 測過，Pi 的 SD 卡實際多慢**沒量**。
+- **磁碟或 `amixer` 變慢時心跳照回**（2026-12-25）：寫設定回報檔（`fsync`）與每 5 秒查喇叭音量，以前在事件迴圈上做，卡多久就多久不回心跳、停止句也送不出去；現在交給背景執行緒。**代價**：同一條執行緒依序做，`amixer` 卡住時（每個指令最久 3 秒），設定頁上的麥克風警示會跟著晚幾秒；心跳裡的 `no_mic` 不受影響。只在電腦上用卡住的假磁碟與假 `amixer` 測過，Pi 的 SD 卡實際多慢**沒量**。
 - `degraded: "self_playback"`：鴨子正在出聲（Nous 說話中、提示音、表情音效、剛播完的餘音）時標出「可能聽不清楚」。**ADR-0032 §4.1.1 的硬卡點沒有解決**：複誦句經 Chromium 直接播到 USB 喇叭，XVF3800 拿不到回音消除的參考，這幾秒很可能聽不到人喊停。使用者決定先接受（做法 c）：等複誦說完再叫停，複誦後保證至少 3 s 安靜才出發。
 - 隱私：停止句引擎和喚醒引擎一樣，音訊只在記憶體裡經過；送出去的只有代號、時間、任務 id 與狀態，**沒有音訊、沒有辨識文字**，不寫檔、不進 trace。
 - 驗證層級：單元測試（假 duckd 走真的 UDP、假麥克風、假引擎；有模型時真的引擎吃合成語音）。合成語音的數字**不是辨識率**（[紀錄](../../docs/validation/stop-phrase-synthetic-2026-12-21.md)）。
 - **待實機量測**：
   - 多一份 KWS 的 CPU：Pi 4 上喚醒詞引擎約佔一顆核心 15%（[2026-11-25](../../docs/validation/audio-2026-11-25.md)），停止句是同一個模型，估計任務期間再多約 15%，**沒量**。
   - 行駛中的漏聽率（門檻：人在 1 m 內平常音量說 20 次，漏聽 ≤ 1 次）、說完到 `drive-stop` ≤ 1.0 s、複誦期間的漏聽率（另外記）、誤觸次數、低頭看路時的收音。都要使用者在場、A 線執行。
+
+### 任務途中的短句「我繼續走了」（2026-12-25，預設關）
+
+走到一半有人跟鴨子講話，等超過 10 秒才接著走時說一句（使用者採用的建議）。什麼時候說由 duckd 決定；這裡只管播，規則在 `duck_audio/mission_say.py`。服務要加 `--mission-say`；部署腳本沒有帶。**正式音檔還沒有**，現在開了也只會回 `clip_missing`、不出聲。
+
+```text
+duckd ─ UDP 8794 ─► {"v":1,"kind":"mission_say","id":"<任務心跳的 id>","n":1,"say":"resume"}（只送一次）
+duck-voice ─ UDP 8793 ─► {"v":1,"kind":"mission_say_result","id":"…","n":1,"status":"done"|"failed","reason":null|代碼}（一次一則）
+```
+
+- **不能擋住走路**：duckd 只記錄結果，不等它。
+- **不補說**：對話中、鴨子正在出別的聲音就不說，也不排隊。超過「音檔長度＋1 秒」就停掉（`playback_timeout`）。
+- **馬上停**：任務結束、聽到停止句、開始對話。聽到停止句時先送給 duckd，再停自己的聲音。
+- **播的時候停止句照聽**，`mission_ack` 照回 `listening: true`、`degraded: self_playback`。但這一兩秒裡有人喊停可能聽漏，漏多少**沒量**。
+- 同一個 (`id`,`n`) 不重播，再收到只回上一次的結果。格式不對、不認得的 `say` 不回。
+- `reason`：`disabled`、`not_active`、`conversation`、`busy`、`clip_missing`、`clip_bad`、`clip_mock`、`speaker_not_found`、`stopped`、`playback_error`、`playback_timeout`，或音量閘門的原因（例如 `hard_mute`）。`done` 不代表有人聽到。
+- **音檔**：放 `sounds/mission_resume.wav`，和「起床了」一起錄。檔名有 `synthetic`、`fixture` 的一律不播。
+- 驗證層級：單元測試（假喇叭、假麥克風）。合成語音直接餵引擎，沒有誤觸發停止句、喚醒詞或叫人的回答（MeloTTS 3 種速度、macOS `say` 7 個語音）；**沒有經過喇叭和麥克風**，正式音檔錄好後要再測。
 
 ### 叫人起床：播本機句、聽回答（ADR-0035，2026-12-25，預設關）
 
@@ -185,7 +204,7 @@ duck-voice ─ UDP 8793 ─► {"v":1,"kind":"call_ack","id":"…","n":1,"listen
 - `answer` 是 `{"keyword_id","n","t_ms"}`：聽到就馬上多送一則 `call_ack`，之後每一則都帶著，直到這張單結束。
 - **`listening:false` 不能當成沒有人回答**。`reason`：`disabled`、`model_not_loaded`、`no_mic`、`starting`、`error`、`self_playback`、`conversation`。
 - `call_say` 的失敗原因：`disabled`、`not_active`、`conversation`、`busy`、`stopped`、`clip_missing`、`clip_bad`、`speaker_not_found`、`playback_error`、`playback_timeout`，或音量閘門的原因（例如 `hard_mute`）。`started` 只代表第一段聲音交給了 `aplay`，**喇叭打不開時也會先回 `started`**，算不算播出來要看 `done`；`done` 也不代表有人聽到。
-- 8 秒還沒播完就強制停掉，回 `playback_timeout`：喇叭被佔用時 `aplay` 可能一直等，不能很久以後才突然出聲。
+- 8 秒還沒播完就強制停掉，回 `playback_timeout`，不能很久以後才突然出聲。喇叭被別的程式佔用時，照 ALSA 原始碼 `aplay` 會**馬上報錯**（`Device or resource busy`），所以通常是 `playback_error`；沒有上機確認過。
 - 心跳停了、`active:false`、換一張單或對話開始，正在播的馬上停。
 - **對話中**的判斷和喚醒詞一樣，包含 Nous 的 `working`；duckd 叫人時以這裡回的 `conversation` 為準。
 - **音檔**：正式的要用 Nous 的聲音產生，放 `sounds/call_qichuangle.wav`，**現在還沒有**，所以 `call_ready` 會回 `clip_missing`。合成佔位檔只給測試：`--call-clip fixtures/call_qichuangle_synthetic_fixture.wav`（回覆帶 `clip_mock:true`）。

@@ -24,6 +24,8 @@ from duck_audio.wavio import read_wav
 HB = {"v": 1, "kind": "mission", "id": "m1", "active": True, "origin": "voice", "ttl_s": 1.0}
 #: 等一個條件最多等多久（秒）。只是「壞掉時不要永遠等」的上限，條件成立就馬上往下走。CI 變慢時最久的一項實測 7.5 s，取 4 倍。
 WAIT_S = 30.0
+#: 心跳停了以後最多多久要收掉（ttl 1 s＋每 0.1 s 檢查一次；留餘裕）。這個要收緊：收太慢是真的問題。
+EXPIRE_S = 5.0
 
 
 def inputs(**kw):
@@ -278,7 +280,7 @@ def test_service_listens_only_during_mission_acks_and_sends_stop(tmp_path, monke
         assert stops[0]["keyword_id"] == "STOP_YAZI_TING" and stops[0]["mission_id"] == "m1"
 
         # 不再送心跳：ttl 過了就不聽
-        await _until(lambda: not svc.stop_on.is_set())
+        await _until(lambda: not svc.stop_on.is_set(), EXPIRE_S)
         fed = FakeEngine.stop_engine().fed
         await asyncio.sleep(0.4)
         assert FakeEngine.stop_engine().fed <= fed + 1  # 停的那一刻可能正在吃最後一塊；還在聽的話會多 4 塊

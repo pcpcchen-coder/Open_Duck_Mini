@@ -50,7 +50,7 @@
 這份只測聲音服務這一半。duckd 那一半已合併，兩邊的契約測試在 [`duckd/tests/test_errand_call.py`](../../robot/duckd/tests/test_errand_call.py)（真的 UDP，麥克風、喇叭、引擎是假的）。下面各項都還沒有實機量測。
 
 - **正式音檔還沒有**：要用 Nous 的聲音產生，放 `robot/audio/sounds/call_qichuangle.wav`。現在會回 `clip_missing`，鴨子不出發。合成佔位檔 `fixtures/call_qichuangle_synthetic_fixture.wav` 只能用 `--call-clip` 指定，回覆會帶 `clip_mock:true`。
-- **喇叭被 Chromium 佔著時播不播得出來**沒看過；喇叭沒有混音，同時只能一個程式用。播不出來會回 `playback_error` 或 `playback_timeout`；真的 `aplay` 遇到喇叭被佔用是馬上報錯還是一直等，要上機看。
+- **喇叭被 Chromium 佔著時播不播得出來**沒看過；喇叭沒有混音，同時只能一個程式用。播不出來會回 `playback_error` 或 `playback_timeout`；照 ALSA 原始碼，`aplay` 遇到喇叭被佔用會馬上報錯，還沒上機確認。
 - 真人在房間裡、隔著門、蒙著被子的漏聽率；電視與旁人的誤認次數。
 - 兩級音量在喇叭上的差別、門口叫房間裡聽不聽得到。增益是 0.35／0.5（約差 3 dB），門口已經用到白天上限的預設值。
 - 多一組關鍵詞在 Pi 上的記憶體與運算量。叫人時停止句與喚醒詞也在跑，最多三組同時算。

@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from test_stop_phrase import Duckd, _free_port, _have_runtime, _until
+from test_stop_phrase import EXPIRE_S, Duckd, _free_port, _have_runtime, _until
 from test_stop_phrase import _hold as _hold_msgs
 
 from duck_audio import call_out as co
@@ -282,7 +282,7 @@ def test_off_by_default_loads_no_engine_and_says_disabled(tmp_path, monkeypatch)
         assert _results(duckd) == [(1, "failed", "disabled")]
         assert _of(duckd, "call_ready_result")[0]["reason"] == "disabled"
 
-    assert vs.VoiceService.__init__.__defaults__[-2:] == (False, None)
+    assert vs.VoiceService.__init__.__defaults__[-3:] == (False, None, False)
     _run(tmp_path, monkeypatch, scenario, call_out=False, clip=None)
 
 
@@ -313,7 +313,7 @@ def test_say_then_listen_then_answer(tmp_path, monkeypatch):
         assert set(_of(duckd, "call_ack")[-1]) == {"v", "kind", "id", "n", "listening", "reason", "answer"}
         k = len(_answers(duckd))
         await _hold(duckd, lambda: len(_answers(duckd)) >= k + 2)  # 之後每一則都帶著
-        await _until(lambda: not svc.answer_on.is_set())  # 心跳停了：不再聽
+        await _until(lambda: not svc.answer_on.is_set(), EXPIRE_S)  # 心跳停了：不再聽
         fed = eng.fed
         await asyncio.sleep(0.4)
         assert eng.fed <= fed + 1  # 還在聽的話會多 4 塊
@@ -348,8 +348,9 @@ def test_playback_stops_at_once(tmp_path, monkeypatch, how, reason):
         if how is not None:
             svc.on_control(json.dumps(how).encode())  # 直接交給服務，不必猜「多久算馬上」
             svc.wake_tick()  # 對話開始是下一個 0.1 s 週期停
-            assert Speaker.made[0].killed.is_set()
-        await _until(lambda: _results(duckd)[-1] == (1, "failed", reason))  # 沒有明確訊息就等心跳過期
+            assert svc._call_abort == reason
+            await _until(Speaker.made[0].killed.is_set)
+        await _until(lambda: _results(duckd)[-1] == (1, "failed", reason), EXPIRE_S)  # 沒有明確訊息就等心跳過期
         assert Speaker.made[0].killed.is_set() and not svc._expr_lock.locked() and not svc.answer_on.is_set()
 
     long_clip = tmp_path / "long_fixture.wav"

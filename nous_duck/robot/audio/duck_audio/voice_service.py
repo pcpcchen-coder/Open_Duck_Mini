@@ -41,8 +41,8 @@ from urllib.parse import urlparse
 
 import numpy as np
 
-from . import xvf3800
-from .call_out import PLAY_LIMIT_S, CallConfig, CallInputs, CallListen, ClipError, say_result
+from . import mission_say, xvf3800
+from .call_out import PLAY_LIMIT_S, CallConfig, CallInputs, CallListen, ClipError, is_mock_clip, read_local_clip, say_result
 from .capture import MIC_DEVICE, ArecordSource, CaptureError, CaptureStalled
 from .chores import Chores
 from .mic_health import MicHealth
@@ -67,6 +67,7 @@ STOP_CONFIG = AUDIO_ROOT / "config" / "stop_phrases.json"
 #: 叫人起床（ADR-0035，`--call-out` 才用）：回答的關鍵詞、本機句與音量
 ANSWER_CONFIG = AUDIO_ROOT / "config" / "call_answers.json"
 CALL_CONFIG = AUDIO_ROOT / "config" / "call_out.json"
+MISSION_SAY_CONFIG = AUDIO_ROOT / "config" / "mission_say.json"
 
 #: 設定鍵 → 這個服務用到的值（登記在 robot/settings/duck_settings/schema.py）。
 KEYS = (
@@ -124,11 +125,21 @@ def loopback_url(url: str) -> str:
     return url
 
 
+class _Saying:
+    """正在播的一句任務短句。"""
+
+    def __init__(self, mid: str, n: int, t0: float) -> None:
+        self.mid, self.n, self.t0 = mid, n, t0
+        self.sink = None
+        self.why: str | None = None  # 被停掉的原因
+        self.over = False
+
+
 class VoiceService:
     def __init__(self, url: str, settings_dir: Path | None, mic_device: str | None = None, speaker: str | None = SPEAKER,
                  notify_duckd: tuple[str, int] | None = None, models_dir: Path | None = None, mode: str = "wake",
                  wake_udp: tuple[str, int] | None = WAKE_UDP, control_udp: tuple[str, int] | None = CONTROL_UDP,
-                 call_out: bool = False, call_clip: Path | None = None) -> None:
+                 call_out: bool = False, call_clip: Path | None = None, mission_say_on: bool = False) -> None:
         if mode not in ("wake", "native"):
             raise ValueError("mode 必須是 wake 或 native")
         self.mode = mode
@@ -186,6 +197,11 @@ class VoiceService:
         self._call_seq = 0  # 第幾次播放（逾時只能停掉它自己那一次）
         self._call_for: str | None = None  # 正在播的是哪一張委託單
         self._call_abort: str | None = None  # 停掉這一次播放的原因
+        #: 任務途中的短句（「我繼續走了」）：沒開就一律回 `disabled`
+        self.say_lines = mission_say.load_lines(MISSION_SAY_CONFIG, AUDIO_ROOT) if mission_say_on else dict.fromkeys(mission_say.SAYS)
+        self.say_on = mission_say_on
+        self._said = mission_say.SaidLog()
+        self._saying: _Saying | None = None  # 正在播的那一句
         self._presence_state = "idle"
         self._health_reported = ""
         self.wakes = 0
@@ -256,7 +272,8 @@ class VoiceService:
         self._report()
 
     def _report(self) -> None:
-        values = {k: self.values[k] for k in KEYS}
+        v = self.values  # 整份一起取：在背景執行緒跑，逐項讀會讀到換到一半的設定
+        values = {k: v[k] for k in KEYS}
         actual = self.speaker_volume_actual
         # 回讀和設定值差在捨入範圍內就回報設定值（設定頁才會顯示「已生效」）；差太多或失敗就回報實際值（None＝讀不到）。
         if actual is None or abs(actual - values["audio.speaker_volume"]) > TOLERANCE_PCT:
@@ -518,6 +535,9 @@ class VoiceService:
         if m.get("kind") == "mission":
             self.on_mission(m)
             return
+        if m.get("kind") == "mission_say":
+            self.on_mission_say(m)
+            return
         if m.get("kind") in ("call", "call_say", "call_ready"):
             self.on_call(m)
             return
@@ -628,12 +648,18 @@ class VoiceService:
         if self._call_abort is not None:
             return
         self._call_abort = why
-        sink = self._call_live
-        if sink is not None:
+        self._kill_sink(self._call_live)
+
+    def _kill_sink(self, sink) -> None:
+        """停掉正在播的聲音。`aplay` 收掉要等（最久 5 秒），所以在執行緒裡做，不擋事件迴圈。"""
+        def kill() -> None:
             try:
                 sink.abort()
             except Exception as e:  # noqa: BLE001
-                log.error("停不了叫人的聲音：%s", e)
+                log.error("停不了正在播的聲音：%s", e)
+
+        if sink is not None:
+            threading.Thread(target=kill, name="duck-voice-kill", daemon=True).start()
 
     def _play_call(self, cid: str, n: int, where: str) -> None:
         """在執行緒裡播一次本機句。"""
@@ -665,6 +691,87 @@ class VoiceService:
             self._expr_lock.release()
         tell(status, reason)
 
+    # ---- 任務途中的短句（規則在 mission_say.py）----
+
+    def on_mission_say(self, m: dict) -> None:
+        if not self._said.valid(m, self.say_lines):
+            return
+        mid, n, now = m["id"], m["n"], self._now()
+        if self._said.seen(mid, n):  # 不重播；還在播就先不回，播完會回
+            if (r := self._said.result(mid, n)) is not None:
+                self._send_up(r)
+            return
+        why = None
+        if not self.say_on:
+            why = "disabled"
+        elif not self.mission.active(now) or self.mission.id != mid:
+            why = "not_active"
+        elif now < self._busy_until:
+            why = "conversation"
+        elif self.sfx.is_playing or self.player.is_playing or not self._expr_lock.acquire(blocking=False):
+            why = "busy"
+        if why is not None:
+            if why not in ("disabled", "not_active"):
+                self._said.begin(mid, n)
+                self._said.finish(mid, n, why)
+            self._send_up(mission_say.result(mid, n, why))
+            return
+        # 從這裡開始佔著喇叭（`_expr_lock`），由 `_play_say` 放開
+        self._said.begin(mid, n)
+        s = self._saying = _Saying(mid, n, now)
+        assert self.loop is not None
+        self.loop.run_in_executor(None, self._play_say, s, self.say_lines[m["say"]])
+
+    def _sync_say(self) -> None:
+        """任務結束或開始對話：馬上停。"""
+        s, now = self._saying, self._now()
+        if s is not None and now < self._busy_until:
+            self._abort_say(s, "conversation")
+        elif s is not None and (not self.mission.active(now) or self.mission.id != s.mid):
+            self._abort_say(s, "stopped")
+
+    def _abort_say(self, s: "_Saying", why: str) -> None:
+        if s.why is None and not s.over:
+            s.why = why
+            self._kill_sink(s.sink)
+
+    def _play_say(self, s: "_Saying", line: mission_say.Line) -> None:
+        """在執行緒裡播一次。"""
+        def open_sink():
+            if s.why is not None:
+                raise PlaybackError("還沒開始播就被停掉")
+            s.sink = self._sink()
+            if s.why is not None:  # 開裝置的時候被停掉
+                s.sink.abort()
+            return s.sink
+
+        reason: str | None = "playback_error"
+        try:
+            if is_mock_clip(line.clip):
+                raise ClipError("clip_mock", f"合成的佔位檔不播：{line.clip.name}")
+            x, rate = read_local_clip(line.clip)
+            if self._now() - s.t0 > mission_say.SLACK_S:  # 光讀檔就太久：不說了
+                s.why = s.why or "playback_timeout"
+            left = s.t0 + len(x) / rate + mission_say.SLACK_S - self._now()
+            self._post(lambda: self.loop.call_later(max(0.0, left), self._abort_say, s, "playback_timeout"))
+            r = DuckAudioOut(open_sink, self.gate).play_raw(x, rate, kind="voice", volume=line.volume)
+            reason = None if r.status == "played" else r.reason
+        except ClipError as e:
+            reason = e.reason
+        except SpeakerNotFound:
+            reason = "speaker_not_found"
+        except Exception as e:  # noqa: BLE001  例如 Chromium 正佔著喇叭
+            if s.why is None:
+                log.error("任務短句播放失敗：%s", e)
+        finally:
+            s.over = True
+            reason = s.why or reason
+            self._quiet_until = self._now() + KWS_TAIL_S
+            self._saying = None
+            self._expr_lock.release()
+        log.info("任務短句（第 %d 次）：%s", s.n, reason or "播完")
+        self._post(lambda: self._send_up(self._said.finish(s.mid, s.n, reason)))
+
     # ---- 停止句（ADR-0032 §4.1.2）----
 
     def on_mission(self, m: dict) -> None:
@@ -673,6 +780,7 @@ class VoiceService:
         was = self.mission.id
         reply = self.mission.on_heartbeat(m, now)
         self._sync_stop(was)
+        self._sync_say()
         if reply:
             self._send_up(self.mission.ack(self._listen_inputs(now), now))
 
@@ -701,6 +809,8 @@ class VoiceService:
             return
         log.info("停止句 %s（任務 %s）", keyword_id, msg["mission_id"])
         self._send_up(msg)
+        if self._saying is not None:  # 先送出停止句，再停自己的聲音
+            self._abort_say(self._saying, "stopped")
 
     def _send_up(self, msg: dict) -> None:
         """送給 duckd 的感知埠（只到 loopback）。只有代號、時間與狀態，沒有任何音訊。"""
@@ -720,8 +830,9 @@ class VoiceService:
                 self._sync_stop(was)
         if self.call_cfg is not None:
             self._sync_call()
+        self._sync_say()
         want = (self.session.state is State.IDLE and now >= self._holdoff_until and now >= self._busy_until and not self.sfx.is_playing
-                and not self._call_playing and now >= self._quiet_until)
+                and not self._call_playing and self._saying is None and now >= self._quiet_until)
         if want != self.kws_on.is_set():
             (self.kws_on.set if want else self.kws_on.clear)()
 
@@ -971,7 +1082,10 @@ def main() -> int:
     ap.add_argument("--call-out", action="store_true",
                     help="叫人起床：播本機句、聽回答（ADR-0035，預設關）。多載入一組關鍵詞；只在 duckd 的叫人心跳有效時聽")
     ap.add_argument("--call-clip", type=Path, default=None, help="（測試用）改用這個本機句音檔，例如 fixtures/ 的合成佔位檔")
+    ap.add_argument("--mission-say", action="store_true", help="任務途中的短句（「我繼續走了」，預設關）：duckd 要求時播本機音檔")
     a = ap.parse_args()
+    if a.mission_say and a.mode != "wake":
+        ap.error("--mission-say 只能用在 --mode wake")
     if a.call_clip and not a.call_out:
         ap.error("--call-clip 要和 --call-out 一起用")
     if a.call_out and a.mode != "wake":
@@ -986,7 +1100,7 @@ def main() -> int:
     svc = VoiceService(a.url, a.settings_dir, a.mic_device, a.speaker, notify, a.models_dir, a.mode,
                        ("127.0.0.1", a.wake_udp_port) if a.wake_udp_port else None,
                        ("127.0.0.1", a.control_udp_port) if a.control_udp_port else None,
-                       call_out=a.call_out, call_clip=a.call_clip)
+                       call_out=a.call_out, call_clip=a.call_clip, mission_say_on=a.mission_say)
     try:
         asyncio.run(svc.run())
     except KeyboardInterrupt:
