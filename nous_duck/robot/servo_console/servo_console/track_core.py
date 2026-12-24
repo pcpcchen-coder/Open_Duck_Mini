@@ -301,7 +301,8 @@ class TrackCore:
         if self.heading is None or now < self._next_idle:
             return
         self._next_idle = now + FAST_EVERY_S
-        self._poll_heading(now, still=self.turn is None and self._body is None)
+        # 轉完的 self.turn 會留著結果，要看 active：只看 None 的話，IMU 重新初始化後偏差永遠估不了、也就不能再出力
+        self._poll_heading(now, still=(self.turn is None or not self.turn.active) and self._body is None)
 
     def _wheels_still(self) -> bool:
         ts = [self.telemetry.get(i) for i in self.ids]
