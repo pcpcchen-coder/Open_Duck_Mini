@@ -197,7 +197,10 @@ class Duckd:
                          # 在充電座上（確認在充電）整天抬頭。休息時段照舊。要「對話時讓頭出力」也開著才會自己出力
                          "awake_head_up": True,
                          # 快沒電時眼睛警示（2026-12-05）：預設開；音效照表情音效的規則（ADR-0024），那邊預設關
-                         "low_battery_alert": True}
+                         "low_battery_alert": True,
+                         # 用說的短距離移動（ADR-0034）：預設關。沒有防撞、行駛噪音下停止句的漏聽率沒量過，
+                         # 而且鴨子常放在桌上；使用者自己在設定頁打開
+                         "voice_move": False}
         self.battery = BatteryWatch()
         self.awake = AwakeSchedule()
         self.glance = Glance()
@@ -1676,6 +1679,8 @@ class Duckd:
             src = self.percept.source("sound", 5.0) if self.percept else None
             if src is None or not src.ok:
                 out["features.track_sound"] = "聽聲轉頭的來源（duck-doa）沒有在跑"
+        if self.features["voice_move"] and not self.drive_moves.available:
+            out["features.voice_move"] = "duckd 沒有開履帶（--tracks）或沒有和 duck-voice 的通道：不能用說的移動"
         if self.features["low_battery_alert"]:
             if self.eyes is None:
                 out["features.low_battery_alert"] = "duckd 沒有開眼睛渲染：不會顯示"

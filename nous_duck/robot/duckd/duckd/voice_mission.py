@@ -72,6 +72,7 @@ _REASON = {
     # 用說的短距離移動（voice_move.py）：check_motion 的 reason 本來就是列舉值
     "expired": "expired", "estop_latched": "estop_latched", "fallen": "fallen", "controller_active": "controller_active",
     "low_battery": "low_battery", "overheat": "overheat", "not_started": "hardware_fault",
+    "move_disabled": "unsupported",
     "check_failed": "internal", "check_timeout": "internal", "duckd_unreachable": "internal", "usage": "internal",
 }
 

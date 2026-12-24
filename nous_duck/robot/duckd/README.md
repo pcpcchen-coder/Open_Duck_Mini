@@ -181,12 +181,13 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 
 驗證層級：**單元測試**（模擬匯流排的履帶、假陀螺儀、假 duck-voice、MockBody，都是 mock）。**沒上 Pi、沒有實機、沒接過 Nous。** 程式在 `duckd/voice_move.py`；協定見 [`protocol/README.md`](../../protocol/README.md) 的「用說的短距離移動與相對轉頭」。上限與規則是使用者 2026-12-24 的決定（整合線轉述）。
 
-- **什麼時候支援**：duckd 用 `--tracks` 啟動，而且有和 duck-voice 的通道。支援時 `hello.move_limits` 是 `{forward_m: 0.5, backward_m: 0.2, turn_deg: 180, speed_mps: 0.06}`；不支援就不帶，指令回 `unsupported`。**沒有另外的開關**：部署後有 `--tracks` 就會宣告。
+- **什麼時候支援**：duckd 用 `--tracks` 啟動，而且有和 duck-voice 的通道。支援時 `hello.move_limits` 是 `{forward_m: 0.5, backward_m: 0.2, turn_deg: 180, speed_mps: 0.06}`；不支援就不帶，指令回 `unsupported`（`cause`：關著是 `move_disabled`，沒有履帶或通道是 `move_not_available`）。而且設定 `features.voice_move` 要打開。
+- **開關 `features.voice_move` 預設關**：沒有防撞、行駛噪音下停止句的漏聽率沒量過，而且鴨子常放在桌上，聽錯一句就可能開下桌。改了立刻生效並重送 hello；行駛中關掉就停車（`walk_done` 是 `stopped`、`operator`）。開關在設定頁的「功能開關」；不能用說的打開。
 - **上限**：超過一律拒絕（`out_of_range`），不夾限。只有 `speed_mps` 會夾到 0.03～0.06（ack `clamped: true`）。
 - **開始前的檢查**：在場（和用說的出發同一套）、急停、跌倒、`filtered_v` ≥ 7.8 V、throttled 是 0、沒有導航任務（`busy_mission`，語音或控制台開的都算）、控制台沒有在開車（`controller_active`）。不複誦。
 - **先確定停止句在聽才動**：送任務心跳給 duck-voice，收到 `listening: true` 才開履帶；1 s 內沒收到就拒絕（`voice_not_listening`）。ack 等這一步與開履帶都成功才送，所以 `accepted` 就是已經開始動；履帶開不起來是拒絕（`hardware_fault`、`cause: not_started`，`detail` 是細原因，例如 `imu_unavailable`）。
 - **怎麼動**：直行用陀螺儀維持出發時的方向，距離是鏈輪里程（打滑、跳齒量不到）；原地轉用 `drive-turn` 同一套（BNO055）。左右是鴨子自己的左右，`turn_deg` 正＝左。
-- **停**：停止句、Nous 的 `stop`、控制台（搖桿或停止鈕，一定蓋過）、停止句約 1 s 沒在聽、低電壓停車、急停、跌倒、IMU 讀不到。新的 `move` 會先停下舊的再開始；被拒絕的新 `move` 不影響正在跑的。行駛中受理了 `go_to` 或控制台開始導航，`move` 就停。
+- **停**：停止句、Nous 的 `stop`、控制台（搖桿或停止鈕，一定蓋過）、停止句約 1 s 沒在聽、低電壓停車、急停、跌倒、IMU 讀不到。新的 `move` 會先停下舊的再開始；被拒絕的新 `move` 不影響正在跑的。這時新 `move` 的 ack 要等舊的停穩（最多 2 s）再等停止句（最多 1 s），可能比一般的 1 s 久；超過指令的 `ttl_ms` 就回 `expired`、不動。行駛中受理了 `go_to` 或控制台開始導航，`move` 就停。
 - **結果**：停穩後送一次 `walk_done`（`data.kind: "move"`、`result`、`requested`、`actual {distance_m, turn_deg}`、`duration_s`，原因在 `event.reason`）。與 Nous 斷線時照走完，重連後補送。
 - **限制**：**沒有防撞**，不看前方鏡頭，前面有東西會撞上，後退看不到。throttled 只在出發前查一次，行駛中只有履帶的低電壓停車（7.3 V）。停止句在行駛噪音下的漏聽率還沒量。
 - `duckd-ctl status` 的 `voice_move` 看得到上限、進行中的與上一次結果。

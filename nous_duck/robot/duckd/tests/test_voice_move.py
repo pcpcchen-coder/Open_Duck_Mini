@@ -32,6 +32,7 @@ class Rig:
         self.core.read_throttled = lambda: 0
         self.tracks, self.bus, self.gyro = track_rig(tmp_path)
         self.core.tracks = self.tracks
+        self.core.apply_settings({"features.voice_move": True})  # 預設關；這裡測打開之後
         self.run(1.5)  # 電壓有讀值、陀螺儀零偏估好
 
     def run(self, s):
@@ -215,6 +216,68 @@ def test_hello_announces_the_limits(r):
     hello = [m for m in r.h.sent if m["type"] == "hello"][-1]
     assert hello["move_limits"] == {"forward_m": 0.5, "backward_m": 0.2, "turn_deg": 180.0, "speed_mps": 0.06}
     assert hello["look_relative"] is True
+
+
+# ------------------------------------------------------------ 開關（features.voice_move，預設關）
+def test_is_off_by_default_and_says_so(tmp_path):
+    assert make_harness().core.features["voice_move"] is False
+    r = Rig(tmp_path)
+    r.core.apply_settings({"features.voice_move": False})
+    r.converse()
+    assert "move_limits" not in r.core._hello()
+    r.send({"distance_m": 0.1})
+    a = r.ack()
+    assert (a["status"], a["reason"], a["cause"]) == ("rejected", "unsupported", "move_disabled")
+    r.run(0.5)
+    assert r.tracks.state == "off"
+
+
+def test_switching_resends_hello(r):
+    r.run(1.2)
+    for on in (False, True):
+        n = len([m for m in r.h.sent if m["type"] == "hello"])
+        r.core.apply_settings({"features.voice_move": on})
+        r.run(1.2)
+        hellos = [m for m in r.h.sent if m["type"] == "hello"]
+        assert len(hellos) == n + 1 and ("move_limits" in hellos[-1]) is on
+
+
+@pytest.mark.parametrize("params", [{"distance_m": 0.5}, {"turn_deg": 180}])
+def test_switching_off_while_moving_stops(r, params):
+    r.converse().go(params)
+    r.run(0.5)
+    r.core.apply_settings({"features.voice_move": False})
+    r.run(0.5)
+    assert r.done()["data"]["result"] == "stopped" and r.done()["reason"] == "operator"
+    assert r.tracks.state == "off" and not any(r.bus.torque[i] for i in DRIVE_IDS)
+
+
+def test_switching_off_before_it_starts_rejects_and_never_moves(r):
+    r.converse()
+    r.voice.reply = None
+    r.send({"distance_m": 0.1})
+    r.run(0.3)
+    r.core.apply_settings({"features.voice_move": False})
+    r.run(0.1)
+    assert r.ack()["cause"] == "move_disabled" and r.ack()["reason"] == "unsupported"
+    r.run(1.0)
+    assert r.tracks.state == "off" and r.done() is None
+
+
+def test_switching_off_also_rejects_the_queued_replacement(r):
+    r.converse().go({"distance_m": 0.5})
+    r.send({"turn_deg": 45}, "req_move_00002")
+    r.core.apply_settings({"features.voice_move": False})
+    r.run(1.0)
+    assert r.ack("req_move_00002")["cause"] == "move_disabled"
+    assert r.done()["data"]["result"] == "stopped" and r.tracks.state == "off"
+
+
+def test_settings_page_is_told_when_the_switch_has_no_effect(r):
+    assert "features.voice_move" not in r.core.settings_inactive()
+    h = make_harness()
+    h.core.apply_settings({"features.voice_move": True})
+    assert "--tracks" in h.core.settings_inactive()["features.voice_move"]
 
 
 # ------------------------------------------------------------ 停

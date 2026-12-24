@@ -6,7 +6,7 @@
 接受；不複誦、受理後直接動；導航任務進行中拒絕；左右一律是鴨子自己的左右（`turn_deg` 正＝左＝逆時針）。
 
 流程：
-1. 立刻能判斷的先判斷：履帶有沒有、上限（**拒絕、不夾限**）、在場（和語音出發同一套）、身體（急停、跌倒、電壓、throttled）、
+1. 立刻能判斷的先判斷：履帶有沒有、開關（設定 `features.voice_move`，**預設關**）、上限（**拒絕、不夾限**）、在場（和語音出發同一套）、身體（急停、跌倒、電壓、throttled）、
    導航任務（`busy_mission`）、控制台正在開（`controller_active`）。
 2. 開始送任務心跳給 duck-voice，等它回「停止句在聽」。**沒在聽就不動**（`voice_not_listening`）。這段通常幾十毫秒，
    最多 `ARM_MAX_S`；ack 等這段結束才送，所以 accepted 就代表已經開始動。
@@ -72,9 +72,19 @@ class VoiceMoves:
         self.stats = {"requested": 0, "accepted": 0, "rejected": 0, "done": 0, "stopped": 0, "failed": 0}
 
     @property
-    def supported(self) -> bool:
-        """有履帶驅動，而且有和 duck-voice 的通道（停止句）才宣告。"""
+    def available(self) -> bool:
+        """做得到：有履帶驅動，而且有和 duck-voice 的通道（停止句）。"""
         return self.core.tracks is not None and self.core.voice is not None
+
+    @property
+    def enabled(self) -> bool:
+        """設定頁的 `features.voice_move`（預設關）。"""
+        return self.core.features["voice_move"]
+
+    @property
+    def supported(self) -> bool:
+        """做得到而且打開了，才在 hello 宣告 `move_limits`。"""
+        return self.available and self.enabled
 
     def active(self) -> bool:
         return self.m is not None
@@ -108,8 +118,10 @@ class VoiceMoves:
 
     def _refuse(self, params: dict, now: float) -> Decision | None:
         c = self.core
-        if not self.supported:
+        if not self.available:
             return Decision(False, "unsupported", "move: track drive or duck-voice relay not enabled", cause="move_not_available")
+        if not self.enabled:
+            return Decision(False, "unsupported", "move: disabled in duck settings (features.voice_move)", cause="move_disabled")
         value = params.get("turn_deg", params.get("distance_m"))
         if value is None or not math.isfinite(float(value)) or not math.isfinite(float(params.get("speed_mps", SPEED_MPS))):
             return Decision(False, "invalid", "non-finite value")
@@ -184,6 +196,13 @@ class VoiceMoves:
         hb = self.core.missions.hb
         if hb is not None and hb["id"] == m["id"]:
             hb["until"] = now + 1.0
+        if not self.enabled and m["state"] != "settling":  # 開關被關掉：還沒動就拒絕，在動就停
+            if self.next is not None:
+                self._reject(self.next, "move_disabled")
+                self.next = None
+            if m["state"] == "arming":
+                return self._abort(m, now, "move_disabled")
+            return self._settle(m, now, "stopped", "operator")
         if m["state"] == "arming":
             self._arm_step(m, now)
         elif m["state"] == "running":
@@ -320,6 +339,6 @@ class VoiceMoves:
 
     def view(self, now: float) -> dict:
         m = self.m
-        return {"supported": self.supported, "limits": limits_view(), "stats": dict(self.stats), "last": self.last,
+        return {"supported": self.supported, "available": self.available, "enabled": self.enabled, "limits": limits_view(), "stats": dict(self.stats), "last": self.last,
                 "active": None if m is None else {"id": m["id"], "state": m["state"],
                                                   "turn_deg" if m["turn"] else "distance_m": m["target"]}}
