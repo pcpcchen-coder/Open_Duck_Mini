@@ -4,6 +4,7 @@
 `ack` 的 schema 不看 `data`，所以每一則 ack 的 data 在 `Rig.ask` 裡另外照該指令的 `$defs` 驗；其他訊息由 Harness 驗。
 """
 import json
+import threading
 import time
 
 import jsonschema
@@ -379,6 +380,30 @@ def test_ack_finished_after_disconnect_is_kept_for_the_retry(rig):
     assert rig.h.open()[0]["type"] == "hello" and rig.acks() == []
     rig.send("errand_cancel", {"errand_id": e["id"]})
     assert rig.acks()[0]["data"]["errand"]["state"] == "cancelled"
+
+
+def test_ack_is_never_older_than_an_event_sent_before_it(rig, monkeypatch):
+    """清單組好、ack 還沒送的空檔，設定頁剛好取消：ack 要先到，不然 Nous 會拿舊內容蓋掉新的。"""
+    e = rig.add()
+    rig.svc.step()
+    rig.h.run(0.02)
+    start, orig, page = len(rig.h.sent), rig.svc.nous, []
+
+    def nous(action, params):
+        data = orig(action, params)
+        page.append(threading.Thread(target=rig.svc.handle, args=("errand-cancel", {"id": e["id"]})))
+        page[0].start()
+        page[0].join(0.2)
+        return data
+
+    monkeypatch.setattr(rig.svc, "nous", nous)
+    rig.send("errand_list")
+    rig.link.drain()
+    page[0].join(5)
+    rig.h.run(0.02)
+    got = [m for m in rig.h.sent[start:] if m["type"] == "ack" or m.get("event") == "errand_changed"]
+    assert [m["type"] for m in got] == ["ack", "event"]
+    assert got[0]["data"]["errands"][0]["state"] == "active" and got[1]["data"]["state"] == "cancelled"
 
 
 def test_full_queue_and_internal_errors_still_answer(rig, monkeypatch):
