@@ -129,6 +129,27 @@
    }
   },
   {
+   "name": "head_not_up",
+   "what": "頭停在低頭姿勢沒抬起來：head_pose，不是「看了、沒有標籤」",
+   "message": {
+    "type": "tag_observations",
+    "v": 1,
+    "seq": 30,
+    "mission_id": "m-1",
+    "req": 1,
+    "t_capture": 1002.9,
+    "frame": "base",
+    "valid": false,
+    "reason": "head_pose",
+    "head": {
+     "pitch_deg": -38.0,
+     "yaw_deg": 0.0
+    },
+    "tags": [],
+    "mock": true
+   }
+  },
+  {
    "name": "head_pose",
    "what": "頭側傾",
    "message": {
@@ -188,7 +209,7 @@
      "yaw_deg": 0.0
     },
     "tags": [],
-    "mock": false
+    "mock": true
    }
   },
   {
@@ -209,7 +230,7 @@
      "yaw_deg": 0.0
     },
     "tags": [],
-    "mock": false
+    "mock": true
    }
   },
   {
@@ -230,7 +251,7 @@
      "yaw_deg": 0.0
     },
     "tags": [],
-    "mock": false
+    "mock": true
    }
   },
   {
@@ -251,7 +272,7 @@
      "yaw_deg": 0.0
     },
     "tags": [],
-    "mock": false
+    "mock": true
    }
   },
   {
@@ -272,7 +293,7 @@
      "yaw_deg": 0.0
     },
     "tags": [],
-    "mock": false
+    "mock": true
    }
   }
  ]

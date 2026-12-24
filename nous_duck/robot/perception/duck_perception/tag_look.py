@@ -4,17 +4,21 @@
 
     {"type":"tag_look","v":1,"mission_id":"m-12","req":3,"active":true,"ttl_s":1.0,"tags":[{"id":3,"size_m":0.15}]}
 
-什麼時候算數（`TagLookRequests.active`，全部成立）：
+什麼時候算數（`TagLookRequests.update`，全部成立）：
 
 - 還沒過期（`ttl_s` 最多 1 s，所以導航當掉 1 s 後就結束）。
 - duckd `status` 的導航任務心跳（`voice_mission.heartbeat`）沒過期、是導航送的、任務編號相同。**光送請求開不了鏡頭**，
   鏡頭照舊只在導航任務期間開（使用者 2026-12-20）。
 - duckd 偶爾沒回答時，沿用上次核對的結果最多 1 秒；有回答但沒有任務就立刻結束。
-- 同一個 `req` 從第一包起不超過 `MAX_LOOK_S`（20 s）。過期不能續，要換 `req`。
+- 三個時間上限都沒到（`MAX_*`）。只算請求有效、鏡頭因此開著的時間；到了就回到原本的規則（只有看路時開），不再回覆：
+  同一個 `req` 10 秒；同一次停車 30 秒；同一個任務 120 秒。**送請求的一方重設不了**：任務編號以 duckd 的心跳為準（別的編號的請求
+  直接丟掉），鏈輪里程離開原地 `NEW_STOP_M` 以上才算新的一次停車。
 
 這裡**不開鏡頭**：`camera_service` 讓前方障礙那個鏡頭繼續開著，隱私設定、眼睛心跳、青色環、借用鎖都照舊先檢查。
 
-這裡 → 導航（`tag_observations`，UDP `127.0.0.1:8798`）：請求有效時才送。`valid: true` 而 `tags` 是空的＝看了、沒認出標籤。
+這裡 → 導航（`tag_observations`，UDP `127.0.0.1:8798`）：請求有效時才送。`valid: true` 而 `tags` 是空的＝頭抬到位、看了、沒認出標籤；
+頭還沒抬到位時一律是 `valid: false`。`x` 往前、`y` 往左（公尺），`yaw` 是標籤面朝的方向（弧度，逆時針為正），
+原點是「鴨子軀幹位置」（ADR-0029 §8.1 的 `base`，和導航位姿同一點）。
 抬頭時鏡頭會拍到人：影像只在記憶體裡，不寫檔、不外傳；送出去的只有請求裡列的標籤編號與位置。
 
 驗證層級：**單元測試（假 duckd、合成畫面 mock、假 UDP）**。沒有上 Pi、沒有拍過真的標籤。
@@ -36,7 +40,16 @@ VERSION = 1
 REQUEST_PORT = 8797
 OBS_PORT = 8798
 MAX_TTL_S = 1.0
-MAX_LOOK_S = 20.0
+#: 導航一個方向最多等 8 s（`tag_look_timeout_s`）
+MAX_REQ_S = 10.0
+#: 導航一次停車最多看 3 個方向（3 × 8 s）
+MAX_STOP_S = 30.0
+#: 和導航為找標籤多給的時間一樣（`tapgo.TAG_EXTRA_S`）
+MAX_MISSION_S = 120.0
+#: 離開上次停的地方這麼遠（直線距離，原地轉不算）才是新的一次停車
+NEW_STOP_M = 0.20
+#: 記住最近幾個任務用掉的時間
+KEEP_MISSIONS = 16
 #: duckd 偶爾一次沒回答時，沿用上次核對的任務編號多久（不然鏡頭會關掉重開）
 STATUS_GAP_S = 1.0
 MAX_TAGS = 64
@@ -45,7 +58,12 @@ REASONS = ("ok", "head_moving", "head_pose", "too_dark", "no_calibration", "priv
 
 
 def _num(x) -> bool:
-    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+    if not isinstance(x, (int, float)) or isinstance(x, bool):
+        return False
+    try:
+        return math.isfinite(x)
+    except OverflowError:  # 大到轉不成浮點數的整數
+        return False
 
 
 def _int(x) -> bool:
@@ -91,47 +109,106 @@ def heartbeat_mission(status: dict | None) -> str | None:
     return hb.get("id") if isinstance(hb.get("id"), str) else None
 
 
+def chassis_xy(status: dict | None) -> tuple[float, float] | None:
+    """duckd `status` 裡的鏈輪里程位置；沒有就是 None。"""
+    tracks = status.get("tracks") if isinstance(status, dict) else None
+    od = tracks.get("odometry") if isinstance(tracks, dict) else None
+    if not isinstance(od, dict) or not _num(od.get("x_m")) or not _num(od.get("y_m")):
+        return None
+    return float(od["x_m"]), float(od["y_m"])
+
+
+@dataclass
+class _MissionUse:
+    used_s: float = 0.0
+    req: int = -1  # 看過最大的編號
+    req_since: float = 0.0
+
+
 class TagLookRequests:
-    """收請求、管期限。`recv()` 回傳這個週期收到的所有封包（bytes）。"""
+    """收請求、管期限與時間上限。`recv()` 回傳這個週期收到的所有封包（bytes）。"""
 
     def __init__(self, recv: Callable[[], list[bytes]]) -> None:
         self.recv = recv
         self.bad = 0
+        #: 任務編號和 duckd 的心跳不同而丟掉的
+        self.ignored = 0
+        #: 因為時間上限而不看的週期數
+        self.limited = 0
         self._look: TagLook | None = None
         self._until = -math.inf
-        self._key: tuple[str, int] | None = None
-        self._first = 0.0
         self._confirmed: tuple[str, float] | None = None  # 上次核對的（任務編號, 時間）
+        self._missions: dict[str, _MissionUse] = {}
+        self._stop_used = 0.0
+        self._stop_xy: tuple[float, float] | None = None
+        self._active_t: float | None = None  # 上一個週期有效的話，那時的時間
 
-    def poll(self, now: float) -> None:
-        for data in self.recv():
-            try:
-                r = parse_request(json.loads(data.decode("utf-8")))
-            except (UnicodeDecodeError, ValueError, RecursionError):
-                r = None
-            if r is None:
-                self.bad += 1
-                continue
-            key = (r.mission_id, r.req)
-            if self._key is not None and self._key[0] == r.mission_id and r.req < self._key[1]:
-                continue  # 比較舊的請求晚到
-            if not r.active:
-                if key == self._key:
-                    self._look = None
-                continue
-            if key != self._key:
-                self._key, self._first = key, now
-            self._look, self._until = r, now + r.ttl_s
-
-    def active(self, status: dict | None, now: float) -> TagLook | None:
-        if self._look is None or now >= self._until or now - self._first > MAX_LOOK_S:
+    def update(self, status: dict | None, now: float) -> TagLook | None:
+        """每個週期呼叫一次；回傳現在有效的請求。"""
+        if self._active_t is not None:  # 上個週期到現在，鏡頭是為了這個請求開著的
+            spent, self._active_t = max(0.0, now - self._active_t), None
+            self._stop_used += spent
+            self._missions[self._look.mission_id].used_s += spent
+        mission = self._mission(status, now)
+        self._new_stop(status)
+        self._receive(mission, now)
+        look = self._look
+        if look is None or now >= self._until or look.mission_id != mission:
             return None
+        use = self._missions[mission]
+        if now - use.req_since >= MAX_REQ_S or self._stop_used >= MAX_STOP_S or use.used_s >= MAX_MISSION_S:
+            self.limited += 1
+            return None
+        self._active_t = now
+        return look
+
+    def _mission(self, status: dict | None, now: float) -> str | None:
         if isinstance(status, dict) and status.get("ok"):
             mission = heartbeat_mission(status)
             self._confirmed = None if mission is None else (mission, now)
         elif self._confirmed is not None and now - self._confirmed[1] > STATUS_GAP_S:
             self._confirmed = None
-        return self._look if self._confirmed is not None and self._confirmed[0] == self._look.mission_id else None
+        if self._confirmed is None:
+            return None
+        mission = self._confirmed[0]
+        if mission not in self._missions:  # 沒見過的任務（duckd 說的，不是請求說的）
+            self._missions[mission] = _MissionUse()
+            self._stop_used, self._stop_xy = 0.0, None
+            while len(self._missions) > KEEP_MISSIONS:
+                del self._missions[next(iter(self._missions))]
+        return mission
+
+    def _new_stop(self, status: dict | None) -> None:
+        xy = chassis_xy(status)
+        if xy is None:
+            return  # 讀不到就不當成開走了
+        if self._stop_xy is None:
+            self._stop_xy = xy
+        elif math.dist(xy, self._stop_xy) >= NEW_STOP_M:
+            self._stop_used, self._stop_xy = 0.0, xy
+
+    def _receive(self, mission: str | None, now: float) -> None:
+        for data in self.recv():
+            try:
+                r = parse_request(json.loads(data.decode("utf-8")))
+            except (ValueError, OverflowError, RecursionError):  # 壞掉的封包不能弄停鏡頭服務（前方障礙也在這裡）
+                r = None
+            if r is None:
+                self.bad += 1
+                continue
+            if r.mission_id != mission:
+                self.ignored += 1
+                continue
+            use = self._missions[mission]
+            if r.req < use.req:
+                continue  # 比較舊的請求晚到
+            if not r.active:
+                if r.req == use.req:
+                    self._look = None
+                continue
+            if r.req > use.req:
+                use.req, use.req_since = r.req, now
+            self._look, self._until = r, now + r.ttl_s
 
 
 @dataclass(frozen=True)
@@ -140,6 +217,8 @@ class TagLookConfig:
     max_head_speed_deg_s: float = 5.0  # 讀回角度變得比這快＝還在動（未校準）
     settle_s: float = 0.3  # 停下來後再等多久（未校準）
     roll_tol_deg: float = 2.0
+    #: 讀回的俯仰和低於這個＝頭還沒抬到位（對話姿勢名目約 22°；未校準）
+    min_up_pitch_deg: float = 15.0
     idle_every_s: float = 0.2  # 沒有畫面可看時多久送一次原因
 
 
@@ -180,6 +259,8 @@ class HeadWatch:
             return "head_pose"
         if self._still_since is None or t_capture - self._still_since < self.cfg.settle_s:
             return "head_moving"
+        if self.angles.pitch < self.cfg.min_up_pitch_deg:  # 停著但沒抬起來：看不到牆上，不能說「看了、沒有」
+            return "head_pose"
         return None
 
 
@@ -246,8 +327,7 @@ class TagFinder:
     def update(self, status: dict | None) -> bool:
         """每個週期先呼叫：現在要不要讓鏡頭繼續開著找標籤。"""
         now = self.clock()
-        self.requests.poll(now)
-        look = self.requests.active(status, now)
+        look = self.requests.update(status, now)
         if look is not None and (self.look is None or look.req != self.look.req or look.mission_id != self.look.mission_id):
             self.counters.looks += 1
             self._next_idle = 0.0
