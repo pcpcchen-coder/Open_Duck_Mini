@@ -326,6 +326,8 @@ def main() -> int:
             core.percept = None
     if core.eyes:
         core.eyes.start()
+    with core.lock:
+        core.places.load()  # 先在背景讀好地點清單（沒有導航地圖就不做事）
     link.start_control()
     if args.engage:
         try:

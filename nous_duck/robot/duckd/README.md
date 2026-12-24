@@ -154,7 +154,8 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 | `go_to`、`return_home` | 啟動時給 `--nav-map`＋`--nav-python` 才打開（用說的出發，[ADR-0032](../../docs/adr/ADR-0032-voice-go-to-attended.md)，見下面「用說的出發」）；沒給回 `unsupported`（`data.code: navigation_off`） |
 | `mission_status`、`cancel_mission` | 語音任務進行中或結束過才有內容；否則 `no_mission` |
 | `move` | 用說的短距離移動，有 `--tracks` 與 duck-voice 通道才支援（只有單元測試，見下面「用說的短距離移動」） |
-| `where`、`places`、`find_person`、`follow_me`、`wait_here` | `unsupported`（規劃中：`where`、`places` 等 tapgo 有只回地點 id 的輸出再接） |
+| `places` | 地圖上的地點 ID：`data.places` 是 `[{"id": …}]`，**只有 ID**，沒有座標、叫法或地圖路徑（合成地圖多帶 `mock: true`）。來源是背景跑的 `tapgo places`，結果快取到地圖檔變了為止。沒設定導航地圖：`unsupported`、`cause: navigation_off`。讀不到：`internal`，`cause` 是 `map_unreadable`、`places_timeout` 或 `places_failed`，**不回空清單**。要 duckd 帶 `--nav-map`、`--nav-python` 啟動，這也會同時打開 `go_to`。只有單元測試（合成地圖） |
+| `where`、`find_person`、`follow_me`、`wait_here` | `unsupported`（規劃中） |
 
 ## 用說的出發（`go_to`、`return_home`，ADR-0032）
 
