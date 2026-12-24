@@ -36,7 +36,7 @@ OLD_DUCKD = "執行中的 duckd 還沒有預約功能（要 ADR-0035 那一版�
 #: duckd 拒絕的代碼 → 給人看的話
 CODES = {
     "errands_off": "duckd 啟動時沒有打開預約功能（--errands）",
-    "errand_duplicate": "同一個地點、同一分鐘已經有一張預約", "errand_full": "待執行的預約已經滿了，要先取消幾張",
+    "errand_duplicate": "同一個地點、同一分鐘已經有一張預約", "errand_full": "還沒結束的預約已經滿了，要先取消幾張",
     "errand_clock_unsynced": "鴨子還沒對時，不知道現在幾點，等一下再設", "errand_too_far": "太久以後的還不能設",
     "errand_past": "這個時間已經過了", "errand_unknown": "沒有這張預約", "errand_closed": "這張預約已經開始或結束了",
     "unknown_place": "地圖上沒有這個地點", "invalid_time": "日期或時間不對",
@@ -45,12 +45,17 @@ CODES = {
     "run_unknown": "沒有這一趟的紀錄", "run_not_completed": "這一趟沒有跑完，不能算順利", "run_unattended": "這一趟沒有人看著，不能算順利",
     "run_not_latest": "已經回答過的，只能改那個房間最近一趟",
 }
+#: 關總開關、取消時的 store_write_failed：duckd 已經照做（關掉並停車；那張不出發），每一圈會自己再試著寫檔
+NOT_SAVED = {
+    "errand_unattended": "已經關了，但沒存進檔案。鴨子會自己再試；存好之前如果重新啟動，查過前提後可能又變回開著",
+    "errand_cancel": "這張不會出發了，但取消還沒存進檔案。鴨子會自己再試；存好之前如果重新啟動，這張可能又變回有效",
+}
 #: 單子的結束原因、等待原因、總開關關掉的原因、前提沒成立的原因
 REASONS = {
     "replaced": "改成新的一張", "cancelled": "取消", "unattended_off": "「沒人在場」關著", "room_not_ready": "這個房間還沒走順", "window_passed": "過了時間窗",
     "prerequisites_not_met": "前提沒成立", "departure_not_available": "鴨子還不會自己出發", "duckd_restarted": "跑到一半 duckd 重新啟動",
     "nous_disconnected": "Nous 沒連上", "switch_checking": "重新啟動後還在重查前提", "busy": "前一張還在跑", "clock_unsynced": "鴨子還沒對時",
-    "tilt": "傾斜停車", "tilt_unknown": "讀不到傾角", "drive_mismatch": "輪子轉得和命令不合", "settings_page": "在設定頁關掉",
+    "tilt": "傾斜停車", "tilt_unknown": "讀不到傾角", "drive_mismatch": "輪子轉得和命令不合", "settings_page": "在設定頁關掉", "nous": "從 Nous 關掉",
     "records_unreadable": "驗證紀錄檔讀不到", "not_verified": "還沒有實機驗證紀錄", "record_invalid": "驗證紀錄格式不對",
     "test_version_changed": "停車程式改過了，要重新驗證", "parameters_changed": "參數改過了，要重新驗證", "parameters_unknown": "讀不到現在的參數",
     "live_state_unknown": "讀不到現在的狀態", "pi_power_unknown": "讀不到 Pi 供電狀態", "not_reported": "鴨子現在不知道", "checked_each_trip": "每一趟出發前才算",
@@ -117,6 +122,15 @@ def errand_view(e: dict, on_due: str = "") -> dict:
             "notice_accepted": e["notice_accepted"] if isinstance(e.get("notice_accepted"), bool) else None}
 
 
+def last_run_view(r) -> dict | None:
+    """那個房間最近一趟（duckd 的 rooms[].last_run）；沒跑過、沒帶或格式不對是 None。"""
+    if not isinstance(r, dict) or not isinstance(r.get("id"), str):
+        return None
+    return {"id": _text(r["id"], 64), "ended_local": _local(r.get("ended_at_ms")), "completed": r.get("completed") is True,
+            "attended": r.get("attended") is True, "verdict": None if r.get("verdict") is None else _text(r["verdict"], 48),
+            "can_smooth": r.get("can_smooth") is True}
+
+
 def switch_view(sw, prerequisites) -> dict | None:
     if not isinstance(sw, dict) or not isinstance(sw.get("enabled"), bool):
         return None  # 讀不到：頁面顯示讀不到，不能當成關
@@ -167,7 +181,8 @@ def _status_view(reply: dict | None) -> dict:
         "reachable": True, "supported": True, "mock": reply.get("mock") is True, "now_local": _local(time.time() * 1000),
         "clock_synced": reply.get("clock_synced") is True, "can_depart": can_depart, "returns_to_dock": reply.get("returns_to_dock") is True,
         "store_reset": reply.get("store_problem") == "store_reset", "max": _num(limits.get("max_pending")),
-        "places": [{"id": p, "streak": _num(rooms.get(p, {}).get("smooth_runs")), "needed": _num(rooms.get(p, {}).get("needed")), "on_due": on_due(p)} for p in places],
+        "places": [{"id": p, "streak": _num(rooms.get(p, {}).get("smooth_runs")), "needed": _num(rooms.get(p, {}).get("needed")), "on_due": on_due(p),
+                    "last_run": last_run_view(rooms.get(p, {}).get("last_run"))} for p in places],
         "places_error": CODES.get(_text(err), _text(err)),
         "errands": [errand_view(e, on_due(_text(e.get("place"), 48))) for e in errands],
         "unattended": sw,
@@ -200,7 +215,7 @@ class ErrandControl:
                     "warnings": (["和另一張預約太近，後面那張可能會錯過"] if near else []) + other}
         if action == "errand_cancel":
             r = self._send(action, {"id": _id(body.get("id"), "id")}, client)
-            return {"stopping": r.get("stopping") is True}
+            return {"stopping": r.get("stopping") is True, "warning": "" if r.get("ok") else NOT_SAVED[action]}
         if action == "errand_unattended":
             return self._switch(body, client)
         if not isinstance(body.get("smooth"), bool):
@@ -228,8 +243,8 @@ class ErrandControl:
                 err = SaveError({"_": "有項目沒成立，請先看後果，再按一次打開"}, code="try_failed")
                 err.extra = {"cause": "needs_ack", "unattended": sw}
                 raise err
-        self._send("errand_unattended", {"enabled": on}, client)
-        return {"enabled": on}
+        r = self._send("errand_unattended", {"enabled": on}, client)
+        return {"enabled": on, "warning": "" if r.get("ok") else NOT_SAVED["errand_unattended"]}
 
     @staticmethod
     def _when_where(body: dict) -> dict:
@@ -248,6 +263,9 @@ class ErrandControl:
             raise SaveError({"_": "沒有收到 duckd 的回覆，不知道有沒有成功。請看頁面上的實際狀態；讀不到時表示 duckd 沒在跑。"}, code="unavailable")
         if not reply.get("ok"):
             why, code = _why(reply), _text(reply.get("code"), 48)
+            if code == "store_write_failed" and action in NOT_SAVED and not req.get("enabled"):
+                self.log(action, client, req, "not_saved", NOT_SAVED[action], cause=code)
+                return reply  # 已經照做了，不能說成 duckd 沒有接受
             self.log(action, client, req, "rejected", why, cause=code or None)
             err = SaveError({"_": why}, code="try_failed")
             err.extra = {"cause": code}

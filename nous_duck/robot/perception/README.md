@@ -6,7 +6,7 @@
 **還沒有**：雙目校正與估距。頭跟著臉轉使用者決定先不做（11-29），鏡頭之後主要用在定位導航。鏡頭開著時眼睛外環變青色由 duckd 畫，2026-11-29 實機看過（[`eyes-ring-2026-11-29.md`](../../docs/validation/eyes-ring-2026-11-29.md)）。面板沒有回讀，所以鏡頭目前只在使用者知情的測試時開，還沒有部署常駐服務。
 **前方障礙偵測程式庫**（ADR-0029 PR 1，2026-12-20）：雙目視差→高出地面的點→機身座標障礙點與 `reason`，只在合成雙目 fixture（mock）上驗證（[`front-obstacles-synthetic-2026-12-20.md`](../../docs/validation/front-obstacles-synthetic-2026-12-20.md)）；校正流程（PR 2）只在合成棋盤格（mock）上驗證（[`front-calib-synthetic-2026-12-20.md`](../../docs/validation/front-calib-synthetic-2026-12-20.md)）；開鏡頭的互動校正程式（2026-12-21）只在合成棋盤格＋假 duckd 上測過（[`front-calib-run-synthetic-2026-12-21.md`](../../docs/validation/front-calib-run-synthetic-2026-12-21.md)）；送出服務（PR 3）只有單元測試；**還沒用真的鏡頭校正過、沒上 Pi**。
 **鏡頭服務**（ADR-0036 階段 1b，2026-12-24）：唯一會開鏡頭的常駐程式，分給前方障礙與「看到臉」的狀態；後者**預設關**。只在合成畫面（mock）與假 duckd 上測過，沒有部署（[`camera-service-synthetic-2026-12-24.md`](../../docs/validation/camera-service-synthetic-2026-12-24.md)）。
-驗證層級：單元測試（663 項）＋合成資料模擬＋**Pi 4 實機（使用者在場，只看數字；人臉與鏡頭部分）**。內參是名目值、**未校準**。
+驗證層級：單元測試（668 項）＋合成資料模擬＋**Pi 4 實機（使用者在場，只看數字；人臉與鏡頭部分）**。內參是名目值、**未校準**。
 紀錄：[`camera-ar0144-2026-11-29.md`](../../docs/validation/camera-ar0144-2026-11-29.md)（現在的鏡頭）、[`camera-uvc-2026-11-29.md`](../../docs/validation/camera-uvc-2026-11-29.md)（換掉的鏡頭）、[`perception-2026-11-25.md`](../../docs/validation/perception-2026-11-25.md)（合成資料）。
 
 ## 職責
@@ -61,7 +61,7 @@ cd nous_duck/robot/perception
 uv venv --python 3.13 .venv
 uv pip install --python .venv/bin/python -r requirements-dev.txt
 .venv/bin/python tools/fetch_models.py     # 沒有它會略過 2 項 YuNet 測試
-.venv/bin/python -m pytest tests -q         # 663 passed（沒有 YuNet 模型時 2 項略過）
+.venv/bin/python -m pytest tests -q         # 668 passed（沒有 YuNet 模型時 2 項略過）
 .venv/bin/python tools/stereo_error_table.py
 .venv/bin/python tools/front_obstacle_table.py
 ```
@@ -308,7 +308,7 @@ ssh -t duck-pi4 'cd ~/duck/d-line/perception && ~/duck/perception-venv/bin/pytho
 | 等什麼 | 到貨後要做 |
 |---|---|
 | 雙目鏡頭（11-29 接上；來源已寫） | 雙目校正（V1）取代名目內參（要使用者拿棋盤格，見驗證紀錄 §6）；用真人量偵測距離與角度誤差；幀率只有標示的一半的原因；估距誤差 |
-| 停車抬頭找標籤（`--tags`） | [上實機前要量的清單](../../docs/validation/tag-detect-synthetic-2026-12-24.md#上實機前要量的)；每次都要使用者同意 |
+| 停車抬頭找標籤（`--tags`） | [上實機前要量的清單](../../docs/validation/tag-detect-synthetic-2026-12-24.md#上實機前要量的)；座前對位另外要量[頭重複抬起的變動](../../docs/validation/tag-near-synthetic-2026-12-24.md#上實機要量的)；每次都要使用者同意 |
 | 家庭監控等 1b 以外的常駐用途之前 | 面板回讀或其他確認螢幕真的亮著的方法、硬體鏡頭指示燈（1b 不裝） |
 | 鏡頭裝上頭 | 光軸相對頭部關節的偏移；舵機回讀當 `gaze_at_capture`；頭轉動時的模糊 |
 | 麥克風陣列（XVF3800） | `sound` 訊息（DOA）；`SelectPolicy.SOUND` 實測 |
