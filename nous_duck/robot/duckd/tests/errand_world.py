@@ -49,6 +49,8 @@ NAV, SHIM = ROBOT / "navigation", Path(__file__).with_name("e2e_shim")
 FIXTURE_CLIP = ROBOT / "audio" / "fixtures" / "call_qichuangle_synthetic_fixture.wav"
 DT = 0.02
 T0_MS = 1_800_000_000_000
+#: 一次等待最多用多少真實時間（s），只防測試卡死：CI 上最久的一條整條約 35.5 s（2026-12-25），取 4 倍以上
+REAL_WAIT_S = 150.0
 PORTS = (8796, 8797, 8798)  # 前方障礙、抬頭看的請求、抬頭看的回覆
 S = -math.pi / 2
 ROUTE_TAGS = [(2.7, 2.949, S, 0.9), (2.2, 3.949, S, 0.9)]
@@ -407,7 +409,7 @@ class World:
         while self.t < end - 1e-9:
             self._step()
 
-    def until(self, cond, seconds, real_s=60.0):
+    def until(self, cond, seconds, real_s=REAL_WAIT_S):
         """推進到 `cond()` 成立；`seconds` 是測試的時間上限，`real_s` 是真的時間上限。"""
         end, stop = self.t + seconds, time.monotonic() + real_s
         while not cond():
