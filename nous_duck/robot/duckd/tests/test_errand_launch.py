@@ -1,0 +1,930 @@
+"""委託單的出發流程（ADR-0035 §3.4.1、§5、§8）：準備、去程、叫人、回程或留在原地。
+
+全部是 mock：tapgo 是假的（多數是假物件，兩個測試開真的子行程跑假的 tapgo），叫人的程式是假的，履帶是假的（只記停止），
+MockBody，合成的地點與驗證紀錄。驗證層級：單元測試，沒有 Pi、沒有實機。"""
+import json
+import sys
+from types import SimpleNamespace
+
+import pytest
+from test_errands import PARAMS, PLACES, T0
+from test_voice_mission import FakeProc
+from test_voice_mission import Rig as VoiceRig
+
+from duckd import __main__ as main_mod
+from duckd import errand_launch as el
+from duckd import voice_mission as vm
+from duckd.errand_gate import BLOCKING, SMOOTH_RUNS_NEEDED, Gate, digest
+from duckd.errand_launch import ErrandLauncher, LaunchConfig, leg_info, tapgo_args
+from duckd.errand_service import CoreProbes, ErrandService
+from duckd.errands import Book, ErrandError, Store, write_atomic
+from duckd.voice_mission import NavConfig
+
+NAV = dict(python="/nav/python", map_path="/nav/home.duckmap.json", front_camera=True)
+
+
+class Proc(FakeProc):
+    """假 tapgo：關 stdin 就退出（`stubborn` 不肯）。"""
+
+    def __init__(self, cmd, stubborn=False):
+        super().__init__(cmd)
+        self.stubborn, self.killed = stubborn, False
+
+    def close_stdin(self):
+        super().close_stdin()
+        if not self.stubborn and self.code is None:
+            self.exit(1)
+
+    def kill(self):
+        self.killed = True
+        self.exit(-9)
+
+
+class FakeCaller:
+    """假的叫人程式（mock）：由測試決定叫了幾次、有沒有人回答。"""
+
+    def __init__(self):
+        self.why, self.requests, self.stops, self.nous = None, [], [], []
+        self.st = {"phase": "calling", "calls": 0}
+
+    def ready(self):
+        return self.why
+
+    def start(self, request):
+        self.requests.append(request)
+
+    def poll(self, nous_connected):
+        self.nous.append(nous_connected)
+        return self.st
+
+    def stop(self, cause):
+        self.stops.append(cause)
+
+    def end(self, result, calls=1):
+        self.st = {"phase": "ended", "calls": calls, "result": result}
+
+
+class Rig(VoiceRig):
+    def __init__(self, tmp_path, return_home=False, caller=True, engage=False, period="awake", **cfg):
+        super().__init__(engage=engage)
+        self.core.awake.period = lambda now: (period, "test")
+        self.core.features["head_auto_engage"] = True
+        self.core.features["awake_head_up"] = False  # 頭只由委託單抬
+        self.tracks.state, self.tracks.fault, self.tracks.core = "off", [], SimpleNamespace(limits=None)
+        self.stubborn = False
+
+        def spawn(cmd, env=None):
+            self.procs.append(Proc(cmd, self.stubborn))
+            return self.procs[-1]
+
+        self.core.missions.spawn = spawn
+        self.core.missions.cfg = None  # 沒開 --voice-go-to 也能用
+        self.fail_writes, self.ms, self.live = False, T0, {}
+        self.dir = tmp_path / "errands"
+        self.store = Store(self.dir, writer=self.writer)
+        gate = Gate(self.store, self.dir, {n: (lambda n=n: PARAMS[n]) for n in BLOCKING},
+                    {n: (lambda n=n: self.live.get(n)) for n in BLOCKING}, lambda: "route1")
+        self.gate = gate
+        probes = CoreProbes(self.core)
+        probes.clock_synced, probes.places = (lambda: True), (lambda: list(PLACES))
+        self.caller = FakeCaller() if caller else None
+        nav = NavConfig(**NAV, dock_installed=return_home)
+        self.launcher = ErrandLauncher(self.core, LaunchConfig(nav, return_home=return_home, **cfg), self.caller, clock=lambda: self.h.t)
+        self.svc = ErrandService(Book(self.store), gate, probes, self.launcher, wall_ms=lambda: self.ms, clock=lambda: self.h.t)
+        probes.present = lambda: self.core.missions._presence_code(self.h.t) is None
+        recs = {n: {"passed": True, "confirmed_at_ms": T0 - 1, "test_version": v,
+                    "fingerprint": {k: digest(x) for k, x in PARAMS[n].items()}} for n, v in BLOCKING.items()}
+        self.dir.mkdir(exist_ok=True)
+        (self.dir / "verifications.json").write_text(json.dumps({"format": 1, "records": recs}))
+        for i in range(SMOOTH_RUNS_NEEDED):
+            gate.record_run(f"r{i}", "room_a", True, True, T0, "route1")
+            gate.set_verdict(f"r{i}", True)
+        assert self.svc.handle("errand-switch", {"enabled": True})["ok"]
+
+    def writer(self, path, doc):
+        if self.fail_writes:
+            raise OSError(28, "No space left")
+        write_atomic(path, doc)
+
+    def go(self, seconds):
+        """控制迴圈照 20 ms 跑，委託單每 0.5 s 一圈（和真的一樣是分開的節奏）。"""
+        for _ in range(round(seconds / 0.5)):
+            self.run(0.5)
+            self.ms += 500
+            self.svc.step()
+
+    def book_now(self):
+        e = self.svc.book.create("room_a", self.ms + 1, "settings_page", self.ms, PLACES)
+        return e["id"]
+
+    def until_proc(self, n=1, seconds=20):
+        for _ in range(seconds * 2):
+            if len(self.procs) >= n:
+                break
+            self.go(0.5)
+
+    def depart(self):
+        """到點 → 開去程的 tapgo run。"""
+        eid = self.book_now()
+        self.until_proc()
+        assert self.errand(eid)["state"] == "running", (self.errand(eid), self.launcher.r)
+        assert len(self.procs) == 1
+        return eid
+
+    def beat(self, leg="go"):
+        eid = self.launcher.r["id"]
+        return self.core.missions.nav_heartbeat(self.h.t, f"{eid}_{leg}", "voice", "going", 1.0, False)
+
+    def result(self, leg, result, ok=False, call="none", **kw):
+        info = {"leg": leg, "code": result, "call": call, "door": kw.pop("door", None), "near": kw.pop("near", None)}
+        self.beat(leg)
+        self.procs[-1].say(type="result", ok=ok, errand=info, **kw)
+        self.procs[-1].exit(0 if ok else 1)
+
+    def arrive(self):
+        eid = self.depart()
+        self.result("go", "arrived", ok=True, call="inside", near="room_a")
+        self.go(1)
+        return eid
+
+    def errand(self, eid):
+        return self.svc.book.get(eid)
+
+    def end(self, eid):
+        e = self.errand(eid)
+        assert e["state"] == "ended", (e, self.launcher.r)
+        assert self.core.missions.m is None and self.core.missions.hb is None and self.launcher.r is None
+        return e["result"], e.get("reason"), e.get("outcome") or {}
+
+
+@pytest.fixture
+def make(tmp_path):
+    return lambda **kw: Rig(tmp_path, **kw)
+
+
+# ------------------------------------------------------------------ 出發前
+def test_prepares_silently_then_waits_three_seconds(make):
+    r = make(engage=False)
+    eid = r.book_now()
+    r.go(0.5)
+    assert r.errand(eid)["state"] == "preparing" and r.core.engaged and not r.procs
+    t = None
+    for _ in range(60):
+        r.go(0.5)
+        if t is None and r.launcher.r["head_at"] is not None:
+            t = r.launcher.r["head_at"]
+        if r.procs:
+            break
+    assert r.procs and r.h.t - t >= el.HEAD_WAIT_S
+    assert r.h.events("mission_progress") == [] and r.h.events("mission_started") == []
+    assert r.errand(eid)["used"] is True
+    cmd = r.procs[0].cmd
+    assert cmd[cmd.index("--place") + 1] == "room_a" and "--errand" in cmd and "--front-camera" in cmd
+    assert cmd[cmd.index("--mission-id") + 1] == f"{eid}_go"
+    assert "--errand" in r.checks[0] and "--origin" not in r.checks[0]
+
+
+def test_stop_phrase_must_be_listening_before_departure(make):
+    r = make()
+    r.voice.reply = {"listening": False, "reason": "mic", "degraded": None}
+    eid = r.book_now()
+    r.go(el.PREPARE_MAX_S + 5)
+    assert not r.procs and r.end(eid)[:2] == ("failed", "voice_not_listening")
+
+
+@pytest.mark.parametrize("setup,reason", [
+    (lambda r: r.check_out.update(ok=False, code="too_far_uncertain"), "too_far_uncertain"),
+    (lambda r: setattr(r.core, "read_throttled", lambda: 0x1), "low_voltage"),
+    (lambda r: setattr(r.core, "read_throttled", lambda: None), "throttled"),
+    (lambda r: r.core.features.update(head_auto_engage=False), "auto_engage_off"),
+])
+def test_failed_checks_never_drive(make, setup, reason):
+    r = make()
+    setup(r)
+    eid = r.book_now()
+    r.go(el.PREPARE_MAX_S + 5)
+    assert not r.procs and r.end(eid)[:2] == ("failed", reason) and r.errand(eid)["used"] is False
+
+
+@pytest.mark.parametrize("setup", [
+    lambda r: setattr(r.tracks, "state", "ready"),
+    lambda r: setattr(r.tracks, "owner_view", lambda now: {"source": "operator"}),
+    lambda r: setattr(r.core.missions, "m", {"state": "other", "id": "m_1", "kind": "go_to"}),
+])
+def test_console_and_other_missions_go_first(make, setup):
+    r = make()
+    setup(r)
+    eid = r.book_now()
+    r.svc.step()
+    r.ms += 10
+    r.svc.step()
+    assert r.errand(eid)["state"] == "active" and r.svc._waiting[eid] == "busy"
+
+
+def test_no_caller_or_no_camera_never_departs(make):
+    r = make(caller=False)
+    eid = r.book_now()
+    r.go(1)
+    assert r.end(eid)[:2] == ("failed", "call_not_available") and not r.core.engaged
+    assert r.svc.handle("errand-list", {})["departure_available"] is False
+
+
+def test_caller_not_ready_never_departs(make):
+    r = make()
+    r.caller.why = "local_voice_missing"
+    eid = r.book_now()
+    r.go(1)
+    assert r.end(eid)[:2] == ("failed", "local_voice_missing") and not r.procs
+
+
+def test_used_flag_write_failure_means_no_departure(make):
+    r = make()
+    eid = r.book_now()
+    r.go(1)
+    r.fail_writes = True
+    for _ in range(40):
+        r.run(0.5)
+        r.ms += 500
+        try:
+            r.svc.step()
+        except ErrandError as exc:
+            assert exc.code == "store_write_failed"
+    assert not r.procs and r.launcher.r is None and r.core.missions.m is None
+    r.fail_writes = False
+    r.go(1)
+    assert r.end(eid)[:2] == ("failed", "store_write_failed")
+
+
+def test_write_failure_after_the_run_is_retried_with_outcome(make):
+    r = make()
+    eid = r.arrive()
+    r.caller.end("answered")
+    r.run(0.5)
+    r.fail_writes = True
+    with pytest.raises(ErrandError):
+        r.svc.step()
+    r.fail_writes = False
+    r.go(1)
+    result, _, out = r.end(eid)
+    assert result == "completed" and out["answer"] == "answered" and len(r.procs) == 1
+
+
+def test_conditions_lost_between_ready_and_departure_do_not_drive(make):
+    r = make()
+    r.book_now()
+    r.svc.step()
+    r.ms += 10
+    r.svc.step()
+    for _ in range(1000):
+        r.run(0.02)
+        if r.launcher.r["ready"]:
+            break
+    assert r.launcher.r["ready"]
+    r.core.battery.filtered_v = 7.0
+    r.launcher.depart({"id": r.launcher.r["id"]})
+    assert not r.procs and r.launcher.r is None
+
+
+# ------------------------------------------------------------------ 去程與叫人
+def test_round_trip(make):
+    r = make(return_home=True)
+    eid = r.arrive()
+    assert r.caller.requests == [{"errand_id": eid, "place": "room_a", "where": "inside", "times": 3, "interval_s": 30.0}]
+    r.caller.end("answered", calls=2)
+    r.go(6)
+    assert len(r.procs) == 2, r.launcher.r
+    back = r.procs[1].cmd
+    assert "--return-home" in back and "--dock-installed" in back and "--place" not in back and back[back.index("--mission-id") + 1] == f"{eid}_return"
+    r.result("return", "docked", ok=True)
+    r.go(1)
+    assert r.end(eid) == ("completed", None, {"go": "arrived", "near": "room_a", "call": "inside", "calls": 2, "answer": "answered",
+                                             "returned": "docked"})
+    assert r.svc.handle("errand-list", {})["returns_to_dock"] is True
+    run = r.store.doc["runs"][-1]
+    assert run["completed"] and run["docked"] is True and run["attended"] is False
+
+
+@pytest.mark.parametrize("code", ["door_closed", "room_unreachable"])
+def test_closed_door_calls_at_the_door(make, code):
+    r = make()
+    eid = r.depart()
+    r.result("go", code, call="at_door", door="d_a", near="hall", reason=code)
+    r.go(1)
+    assert r.caller.requests[0]["where"] == "at_door"
+    r.caller.end("no_answer", calls=3)
+    r.go(1)
+    assert r.end(eid) == ("completed", None, {"go": code, "door": "d_a", "near": "hall", "call": "at_door", "calls": 3,
+                                             "answer": "no_answer", "returned": "stayed", "return_reason": "return_off"})
+
+
+@pytest.mark.parametrize("code,kw,reason", [
+    ("not_reached", {"reason": "blocked", "cause": "front_obstacle"}, "front_obstacle"),
+    ("not_reached", {"reason": "blocked"}, "blocked"),
+    ("not_started", {"code": "too_far_uncertain"}, "too_far_uncertain"),
+    ("stopped", {"reason": "cancelled", "cause": "operator_preempted"}, "operator_preempted"),
+    ("not_reached", {"reason": "Bad Reason!"}, "not_reached"),
+])
+def test_not_reaching_the_room_stays_and_does_not_call(make, code, kw, reason):
+    r = make(return_home=True)
+    eid = r.depart()
+    r.result("go", code, near="hall", **kw)
+    r.go(3)
+    result, why, out = r.end(eid)
+    assert (result, why) == ("failed", reason) and out == {"go": code, "near": "hall"}
+    assert not r.caller.requests and len(r.procs) == 1
+
+
+@pytest.mark.parametrize("info", [
+    None, "x", {"leg": "return", "code": "docked"}, {"leg": "go", "code": "arrived", "call": "none"},
+    {"leg": "go", "code": "arrived", "call": "at_door"}, {"leg": "go", "code": ["arrived"], "call": "inside"},
+    {"leg": "go", "code": "new_code", "call": "inside"}, {"leg": "go", "code": "not_reached", "call": "none"}])
+def test_contradicting_result_is_not_trusted(info):
+    assert leg_info({"ok": True, "errand": info}, "go") is None
+
+
+def test_old_navigation_without_errand_result_fails(make):
+    r = make()
+    eid = r.depart()
+    r.beat()
+    r.procs[0].say(type="result", ok=True)
+    r.go(1)
+    assert r.end(eid)[:2] == ("failed", "nav_bad_output") and not r.caller.requests
+
+
+def test_nous_disconnect_keeps_going_and_tells_the_caller(make):
+    """使用者 2026-12-24：出發後斷線照走。叫人的程式要知道斷線了（只能播不含名字的那句）。"""
+    r = make()
+    eid = r.depart()
+    r.h.heartbeats = False
+    r.core.on_close(r.h.t)
+    for _ in range(10):
+        r.beat()
+        r.go(0.5)
+    assert r.errand(eid)["state"] == "running" and not r.procs[0].stdin_closed
+    r.result("go", "arrived", ok=True, call="inside")
+    r.go(1)
+    assert r.caller.nous and not any(r.caller.nous)
+    r.caller.end("no_answer", 3)
+    r.go(1)
+    assert r.end(eid)[0] == "completed"
+
+
+def test_not_played_is_a_failure_and_stays(make):
+    r = make(return_home=True)
+    eid = r.arrive()
+    r.caller.end("not_played", 0)
+    r.go(3)
+    result, why, out = r.end(eid)
+    assert (result, why) == ("failed", "call_not_played") and "returned" not in out and len(r.procs) == 1
+
+
+@pytest.mark.parametrize("bad", [None, {}, {"phase": "ended", "result": "woke_up"}])
+def test_broken_caller_is_not_reported_as_called(make, bad):
+    r = make()
+    eid = r.arrive()
+    r.caller.st = bad
+    r.go(1)
+    assert r.end(eid)[:2] == ("failed", "call_not_played")
+
+
+def test_caller_that_never_ends_is_stopped(make):
+    r = make()
+    eid = r.arrive()
+    r.go(125)
+    assert r.end(eid)[:2] == ("failed", "call_timeout") and r.caller.stops[0] == "call_timeout"
+
+
+# ------------------------------------------------------------------ 回程
+def test_return_blocked_by_check_stays_in_the_room(make):
+    """C 線：照現在的出發前檢查，多數回程會被擋下。這是主要情況。"""
+    r = make(return_home=True)
+    eid = r.arrive()
+    r.check_out = {"ok": False, "code": "too_far_uncertain"}
+    r.caller.end("answered")
+    r.go(6)
+    result, why, out = r.end(eid)
+    assert (result, why, out["returned"], out["return_reason"]) == ("completed", None, "stayed", "too_far_uncertain")
+    assert len(r.procs) == 1 and r.svc.handle("errand-list", {})["returns_to_dock"] is False
+    assert r.store.doc["runs"][-1]["docked"] is False
+
+
+def test_low_battery_after_calling_stays(make):
+    r = make(return_home=True)
+    eid = r.arrive()
+    r.caller.end("answered")
+    r.core.missions._body_code = lambda now: "low_voltage"
+    r.go(el.PREPARE_MAX_S + 5)
+    result, _, out = r.end(eid)
+    assert result == "completed" and out["return_reason"] == "low_voltage" and len(r.procs) == 1
+
+
+@pytest.mark.parametrize("code,kw,returned,why", [
+    ("not_started", {"code": "pose_unknown"}, "stayed", "pose_unknown"),
+    ("return_failed", {"reason": "blocked"}, "return_failed", "blocked"),
+    ("dock_unconfirmed", {"reason": "dock_failed"}, "dock_unconfirmed", "dock_failed"),
+])
+def test_return_that_does_not_dock_is_not_docked(make, code, kw, returned, why):
+    r = make(return_home=True)
+    eid = r.arrive()
+    r.caller.end("answered")
+    r.go(6)
+    r.result("return", code, **kw)
+    r.go(3)
+    result, _, out = r.end(eid)
+    assert result == "completed" and (out["returned"], out["return_reason"]) == (returned, why)
+    assert len(r.procs) == 2 and r.svc.handle("errand-list", {})["returns_to_dock"] is False
+
+
+def test_latest_return_decides_returns_to_dock(make):
+    r = make(return_home=True)
+    r.gate.record_run("x1", "room_a", True, False, T0, "route1", True)
+    assert r.svc._list({})["returns_to_dock"] is True
+    r.gate.record_run("x2", "room_a", True, False, T0, "route1")  # 這趟沒有要回座：不影響
+    r.gate.record_run("x3", "room_a", True, False, T0, "other", False)  # 別的路線
+    assert r.svc._list({})["returns_to_dock"] is True
+    r.gate.record_run("x4", "room_b", True, False, T0, "route1", False)
+    assert r.svc._list({})["returns_to_dock"] is False
+    r.gate.record_run("x5", "room_a", True, False, T0, "route1", True)
+    r.launcher.cfg.return_home = False
+    assert r.svc._list({})["returns_to_dock"] is False
+
+
+# ------------------------------------------------------------------ 停下
+def stop_phrase(r):
+    hb = r.core.missions.hb
+    r.feed(json.dumps({"v": 1, "kind": "stop_phrase", "keyword_id": "STOP_YAZI_TING", "t_ms": int(r.h.t * 1000),
+                       "mission_id": hb and hb["id"]}).encode())
+
+
+def test_stop_phrase_while_driving(make):
+    r = make(return_home=True)
+    eid = r.depart()
+    stop_phrase(r)
+    r.run(0.1)
+    assert r.tracks.stops
+    r.result("go", "stopped", reason="cancelled", cause="local_voice")
+    r.go(3)
+    assert r.end(eid)[:2] == ("failed", "local_voice") and not r.caller.requests and len(r.procs) == 1
+
+
+def test_stop_phrase_while_calling_stops_the_voice_and_does_not_return(make):
+    r = make(return_home=True)
+    eid = r.arrive()
+    assert r.core.missions.hb["phase"] == "calling"  # duck-voice 靠任務心跳知道要聽停止句
+    stop_phrase(r)
+    r.go(6)
+    assert r.end(eid)[:2] == ("failed", "local_voice") and r.caller.stops and len(r.procs) == 1
+
+
+def test_stop_phrase_while_preparing(make):
+    r = make()
+    eid = r.book_now()
+    r.go(1)
+    stop_phrase(r)
+    r.go(5)
+    assert r.end(eid)[:2] == ("failed", "local_voice") and not r.procs
+
+
+SAFETY = {
+    "tilt": lambda r: setattr(r.tracks, "last_stop", {"t": round(r.h.t, 3), "cause": "tilt"}),
+    "tilt_unknown": lambda r: setattr(r.tracks, "last_stop", {"t": round(r.h.t, 3), "cause": "tilt_unknown"}),
+    "low_voltage": lambda r: setattr(r.core, "read_throttled", lambda: 0x1),
+    "estop": lambda r: r.core.local_estop("test", r.h.t),
+}
+
+
+@pytest.mark.parametrize("why", list(SAFETY))
+@pytest.mark.parametrize("leg", ["go", "return"])
+def test_safety_stop_ends_tapgo_and_fails(make, why, leg):
+    r = make(return_home=True)
+    eid = r.depart() if leg == "go" else r.arrive()
+    if leg == "return":
+        r.caller.end("answered")
+        r.go(6)
+        assert len(r.procs) == 2
+    r.beat(leg)
+    SAFETY[why](r)
+    r.go(3)
+    assert r.procs[-1].stdin_closed and r.tracks.stops
+    result, reason, out = r.end(eid)
+    assert reason == why and result == ("voided" if why.startswith("tilt") else "failed")
+    assert out.get("returned") == (None if leg == "go" else "return_failed")
+    assert r.svc.gate.enabled is not why.startswith("tilt")
+    r.go(5)
+    assert len(r.procs) == (1 if leg == "go" else 2)  # 不重試
+    assert r.store.doc["runs"][-1]["completed"] is False
+
+
+@pytest.mark.parametrize("why,setup", [
+    ("tilt", lambda r: setattr(r.tracks, "tilt_problem", lambda now, s: ("tilt", "x"))),
+    ("low_voltage", lambda r: setattr(r.core, "read_throttled", lambda: 0x1)),
+    ("low_voltage", lambda r: setattr(r.tracks, "_low_v_held", lambda now, s: {"ok": False})),
+    ("estop", lambda r: r.core.local_estop("test", r.h.t)),
+])
+def test_safety_while_calling(make, why, setup):
+    r = make(return_home=True)
+    eid = r.arrive()
+    setup(r)
+    r.go(3)
+    assert r.end(eid)[1] == why and r.caller.stops and len(r.procs) == 1
+
+
+def test_one_bad_tilt_reading_while_calling_is_not_a_trip(make):
+    r = make()
+    r.arrive()
+    r.tracks.tilt_problem = lambda now, s: ("tilt_unknown", "x")
+    r.run(0.5)
+    r.tracks.tilt_problem = lambda now, s: None
+    r.go(3)
+    assert r.launcher.r["stage"] == "calling"
+
+
+def test_stop_phrase_not_heard_while_driving_stops(make):
+    r = make()
+    eid = r.depart()
+    r.beat()
+    r.voice.reply = {"listening": False, "reason": "mic", "degraded": None}
+    for _ in range(12):
+        if not r.launcher.r:
+            break
+        r.beat()
+        r.go(0.5)
+    assert r.end(eid)[:2] == ("failed", "voice_not_listening") and r.procs[0].stdin_closed
+
+
+def test_tapgo_crash(make):
+    r = make(return_home=True)
+    eid = r.depart()
+    r.beat()
+    r.procs[0].exit(1)
+    r.go(3)
+    assert r.end(eid)[:2] == ("failed", "nav_exited") and not r.caller.requests and len(r.procs) == 1
+
+
+def test_tapgo_crash_on_the_way_back(make):
+    r = make(return_home=True)
+    eid = r.arrive()
+    r.caller.end("answered")
+    r.go(6)
+    r.beat("return")
+    r.procs[1].exit(1)
+    r.go(3)
+    result, why, out = r.end(eid)
+    assert (result, why, out["returned"]) == ("failed", "nav_exited", "return_failed")
+
+
+def test_tapgo_that_never_takes_over_or_goes_silent(make):
+    r = make()
+    eid = r.depart()
+    r.go(vm.HANDOVER_S + 2)
+    assert r.end(eid)[:2] == ("failed", "mission_not_started")
+
+
+def test_silent_navigation_is_stopped(make):
+    r = make()
+    eid = r.depart()
+    r.beat()
+    # duck-voice 還在聽（這個測試只看導航沒回應）
+    r.core.missions._listen_guard = lambda now: None
+    r.go(el.NAV_SILENT_S + 3)
+    assert r.end(eid)[:2] == ("failed", "nav_silent") and r.procs[0].stdin_closed
+
+
+def test_tapgo_that_refuses_to_exit_is_killed(make):
+    r = make()
+    r.stubborn = True
+    eid = r.depart()
+    r.beat()
+    r.svc.handle("errand-cancel", {"id": eid})
+    r.go(8)
+    p = r.procs[0]
+    assert p.stdin_closed and p.terminated and p.killed
+    assert r.end(eid)[:2] == ("cancelled", "cancelled")
+
+
+def test_lingering_tapgo_is_reaped_before_returning(make):
+    """去程有結果了但行程沒退出：先收掉，回程才開（任務鎖與鏡頭的埠都還在它手上）。"""
+    r = make(return_home=True)
+    r.stubborn = True
+    r.depart()
+    r.beat()
+    r.procs[0].say(type="result", ok=True, errand={"leg": "go", "code": "arrived", "call": "inside"})
+    r.go(0.5)
+    r.caller.end("answered")
+    r.go(1)
+    assert len(r.procs) == 1 and r.procs[0].stdin_closed
+    for _ in range(18):
+        r.go(0.5)
+        assert len(r.procs) == 1 or r.procs[0].killed
+    assert r.procs[0].killed and len(r.procs) == 2
+
+
+@pytest.mark.parametrize("stage", ["prepare", "driving", "calling"])
+def test_cancel_and_switch_off(make, stage):
+    r = make(return_home=True)
+    if stage == "prepare":
+        eid = r.book_now()
+        r.go(1)
+        r.svc.handle("errand-cancel", {"id": eid})
+    else:
+        eid = r.depart() if stage == "driving" else r.arrive()
+        assert r.svc.handle("errand-switch", {"enabled": False})["ok"]
+    r.go(3)
+    assert r.end(eid)[0] == "cancelled" and len(r.procs) == (0 if stage == "prepare" else 1)
+
+
+@pytest.mark.parametrize("action", ["stop", "cancel_mission"])
+def test_nous_stop_commands_stop_the_errand(make, action):
+    r = make()
+    eid = r.depart()
+    r.beat()
+    assert r.h.cmd(action, {} if action == "cancel_mission" else None)["status"] == "accepted"
+    r.go(2)
+    assert r.end(eid)[0] == "failed" and r.procs[0].stdin_closed
+
+
+# ------------------------------------------------------------------ 一次一趟、在場檢查
+def test_other_moves_are_busy_during_an_errand(make):
+    r = make()
+    eid = r.arrive()
+    r.core.missions.cfg = NavConfig(**NAV)
+    r.converse()
+    r.send("go_to", {"place": "room_b"})
+    assert r.ack()["reason"] == "busy_mission"
+    with pytest.raises(ErrandError) as x:
+        r.svc.start_now("room_b")
+    assert x.value.code == "busy"
+    assert r.errand(eid)["state"] == "running" and len(r.procs) == 1
+
+
+def test_go_to_still_needs_presence_with_the_switch_on(make):
+    r = make()
+    r.book_now()
+    r.core.missions.cfg = NavConfig(**NAV)
+    r.h.cmd("presence", {"state": "listening"})  # Nous 自己開口：不是本機喚醒
+    r.send("go_to", {"place": "room_a"})
+    assert r.ack()["reason"] == "not_present"
+
+
+# ------------------------------------------------------------------ 「現在去叫」（有人在場）
+def attended(r):
+    r.svc.handle("errand-switch", {"enabled": False})  # 階段一：總開關關著
+    r.converse()
+    return r.svc.start_now("room_a")["id"]
+
+
+def say(r, seconds=1.0):
+    r.h.cmd("presence", {"state": "speaking"})
+    r.go(seconds)
+    r.h.cmd("presence", {"state": "listening"})
+
+
+def test_go_now_waits_for_the_spoken_confirmation_and_counts_as_attended(make):
+    r = make(engage=True)
+    eid = attended(r)
+    r.go(1)
+    say(r)
+    r.go(2)
+    assert not r.procs  # 說完還沒過 3 s
+    r.until_proc()
+    assert len(r.procs) == 1
+    r.result("go", "arrived", ok=True, call="inside")
+    r.go(1)
+    r.caller.end("answered")
+    r.go(1)
+    assert r.end(eid)[0] == "completed" and r.store.doc["runs"][-1]["attended"] is True
+    assert r.svc.handle("errand-run-verdict", {"run_id": eid, "smooth": True})["ok"]
+
+
+def test_go_now_without_confirmation_does_not_go(make):
+    r = make(engage=True)
+    eid = attended(r)
+    r.go(12)
+    assert r.end(eid)[:2] == ("failed", "announce_timeout") and not r.procs
+
+
+def test_go_now_confirmation_must_finish_in_time(make):
+    r = make(engage=True)
+    eid = attended(r)
+    r.go(1)
+    say(r, 15)
+    r.go(5)
+    assert r.end(eid)[:2] == ("failed", "announce_timeout") and not r.procs
+
+
+def test_go_now_needs_someone_at_the_duck(make):
+    r = make(engage=True)
+    with pytest.raises(ErrandError) as x:
+        r.svc.start_now("room_a")
+    assert x.value.code == "not_present"
+    r.h.cmd("presence", {"state": "listening"})
+    with pytest.raises(ErrandError):
+        r.svc.start_now("room_a")
+    assert r.svc.book.all() == []
+
+
+def test_go_now_has_no_outside_entry(make):
+    r = make()
+    assert r.svc.handle("errand-start-now", {"place": "room_a"})["code"] == "unknown_command"
+    with pytest.raises(ErrandError):
+        r.svc.nous("errand_start_now", {"place": "room_a"})
+
+
+def test_go_now_ends_when_the_conversation_ends(make):
+    r = make(engage=True)
+    eid = attended(r)
+    r.go(1)
+    r.core._local_conv = None
+    r.go(1)
+    assert r.end(eid)[:2] == ("failed", "conversation_ended") and not r.procs
+
+
+def test_go_now_does_not_need_the_unattended_prerequisites(make):
+    """階段一就是用來走順的：沒有實機驗證紀錄也能走（身體、路線、停止句的檢查照舊）。"""
+    r = make(engage=True)
+    eid = attended(r)
+    (r.dir / "verifications.json").unlink()
+    r.go(1)
+    say(r)
+    r.until_proc()
+    assert len(r.procs) == 1 and r.errand(eid)["state"] == "running"
+
+
+# ------------------------------------------------------------------ 邊界
+def test_front_camera_is_required(make):
+    r = make()
+    r.launcher.cfg.nav.front_camera = False
+    eid = r.book_now()
+    r.go(1)
+    assert r.end(eid)[:2] == ("failed", "front_camera_off")
+
+
+def test_booking_waits_while_someone_is_talking_to_the_duck(make):
+    r = make(engage=True)
+    r.converse()
+    eid = r.book_now()
+    r.go(2)
+    assert r.errand(eid)["state"] == "active" and r.svc._waiting[eid] == "busy"
+
+
+def test_listening_for_another_mission_does_not_count(make):
+    r = make()
+    r.voice.reply = None
+    eid = r.book_now()
+    for _ in range(20):
+        r.listen("m_other")
+        r.go(0.5)
+    assert not r.procs and r.errand(eid)["state"] == "preparing" and r.launcher.r["waiting"] == "voice_not_listening"
+
+
+def test_arrival_after_a_cancel_does_not_start_calling(make):
+    r = make()
+    r.stubborn = True
+    eid = r.depart()
+    r.beat()
+    r.svc.handle("errand-cancel", {"id": eid})
+    r.run(0.1)
+    r.procs[0].say(type="result", ok=True, errand={"leg": "go", "code": "arrived", "call": "inside"})
+    r.go(1)
+    assert r.end(eid)[0] == "cancelled" and not r.caller.requests
+
+
+def test_docked_needs_an_ok_result():
+    assert leg_info({"ok": False, "errand": {"leg": "return", "code": "docked"}}, "return") is None
+    assert leg_info({"ok": True, "errand": {"leg": "return", "code": "return_failed"}}, "return") is None
+
+
+@pytest.mark.parametrize("leg,why", [("go", "tilt"), ("return", "tilt"), ("return", "drive_mismatch")])
+def test_safety_reason_reported_by_navigation(make, leg, why):
+    """導航自己先回報安全原因：回程也算失敗，不會被當成「留在原地」。"""
+    r = make(return_home=True)
+    eid = r.depart() if leg == "go" else r.arrive()
+    if leg == "return":
+        r.caller.end("answered")
+        r.until_proc(2)
+    r.result(leg, "not_reached" if leg == "go" else "return_failed", reason="cancelled", cause=why)
+    r.go(1)
+    result, reason, _ = r.end(eid)
+    assert reason == why and result == ("voided" if why == "tilt" else "failed") and not r.svc.gate.enabled
+
+
+def test_heartbeat_is_restored_while_calling(make):
+    """心跳被別的來源換掉又過期時補回來，不然停止句沒人在聽。"""
+    r = make()
+    r.arrive()
+    r.core.missions.nav_heartbeat(r.h.t, "m_late", "voice", None, 0.5, False)
+    r.go(2)
+    assert r.core.missions.hb["id"] == r.launcher.r["m"]["id"]
+
+
+def test_run_without_return_enabled_says_nothing_about_docking(make):
+    r = make()
+    r.arrive()
+    r.caller.end("answered")
+    r.go(1)
+    assert "docked" not in r.store.doc["runs"][-1]
+
+
+# ------------------------------------------------------------------ 收尾、參數、開關
+@pytest.mark.parametrize("period,rests", [("rest", True), ("awake", False)])
+def test_head_goes_back_to_rest_only_in_rest_hours(make, period, rests):
+    r = make(period=period)
+    r.arrive()
+    assert r.core.engaged
+    r.caller.end("answered")
+    r.go(15)
+    assert r.core.engaged is not rests
+
+
+def test_head_stays_up_while_calling(make):
+    r = make(period="rest")
+    r.arrive()
+    r.go(100)
+    assert r.core.engaged and r.launcher.r["stage"] == "calling" and r.core.head_hold["kind"] == "rise"
+
+
+def test_tapgo_arguments():
+    nav = NavConfig(**NAV, dock_installed=True, odom_cal="/o.json", settings_dir="/s")
+    plain = LaunchConfig(nav)
+    go = tapgo_args(plain, "run", "go", "room_a", "e_1_go")
+    assert go[-8:] == ["--origin", "voice", "--mission-id", "e_1_go", "--odom-cal", "/o.json", "--settings-dir", "/s"]
+    assert "--find-tags" not in go and "--door-look" not in go and "--speed" not in go
+    both = LaunchConfig(nav, find_tags=True, door_look=True)
+    assert {"--find-tags", "--door-look"} <= set(tapgo_args(both, "run", "go", "room_a", "x"))
+    back = tapgo_args(both, "run", "return", "room_a", "x")
+    assert "--find-tags" in back and "--door-look" not in back and "room_a" not in back
+    check = tapgo_args(both, "check", "go", "room_a")
+    assert check[-2:] == ["--errand", "--front-camera"]  # check 不收 run 才有的參數
+
+
+def _args(*extra):
+    base = dict(errands=False, nav_places=False, nav_front_camera=False, dock_installed=False, errand_launch=False,
+                errand_return_home=False, errand_find_tags=False, errand_door_look=False)
+    return SimpleNamespace(**{**base, **dict.fromkeys(extra, True)})
+
+
+class Refused(Exception):
+    pass
+
+
+class Parser:
+    def error(self, msg):
+        raise Refused(msg)
+
+
+@pytest.mark.parametrize("extra", [
+    ("errand_launch",), ("errands", "nav_places", "errand_launch"), ("errands", "nav_places", "errand_return_home"),
+    ("errands", "nav_places", "nav_front_camera", "errand_launch", "errand_return_home"), ("errand_door_look",), ("errands",)])
+def test_flags_need_their_prerequisites(extra):
+    with pytest.raises(Refused):
+        main_mod.check_errand_args(Parser(), _args(*extra))
+
+
+def test_default_has_no_launcher():
+    core = SimpleNamespace(places=SimpleNamespace(cfg=NavConfig(**NAV)))
+    assert main_mod.launch_config(core, _args("errands", "nav_places")) is None
+    main_mod.check_errand_args(Parser(), _args("errands", "nav_places", "nav_front_camera", "errand_launch"))
+    cfg = main_mod.launch_config(core, _args("errands", "nav_places", "nav_front_camera", "errand_launch"))
+    assert (cfg.return_home, cfg.find_tags, cfg.door_look) == (False, False, False)
+
+
+# ------------------------------------------------------------------ 真的子行程（假的 tapgo）
+FAKE_TAPGO = """
+import json, sys
+mode = sys.argv[1]
+if mode == "crash":
+    sys.exit(3)
+sys.stdin.read()  # 等 stdin 被關
+print(json.dumps({"type": "result", "ok": False, "reason": "cancelled", "cause": "console_gone",
+                  "errand": {"leg": "go", "code": "stopped", "call": "none", "door": None, "near": None}}), flush=True)
+"""
+
+
+@pytest.mark.parametrize("mode,reason", [("crash", "nav_exited"), ("wait", "cancelled")])
+def test_real_subprocess_is_collected(make, tmp_path, mode, reason):
+    import time
+
+    r = make()
+    script = tmp_path / "fake_tapgo.py"
+    script.write_text(FAKE_TAPGO)
+    procs = []
+
+    def spawn(cmd, env=None):
+        procs.append(vm.default_spawn([sys.executable, str(script), mode]))
+        return procs[-1]
+
+    r.core.missions.spawn = spawn
+    eid = r.book_now()
+    for _ in range(60):
+        r.go(0.5)
+        if procs:
+            break
+    if mode == "wait":
+        r.beat()
+        r.svc.handle("errand-cancel", {"id": eid})
+    end = time.monotonic() + 20
+    while r.launcher.r is not None and time.monotonic() < end:
+        r.run(0.02)
+        time.sleep(0.01)
+    r.go(0.5)
+    assert r.end(eid)[1] == reason and procs[0].p.wait(timeout=10) is not None

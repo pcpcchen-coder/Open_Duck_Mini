@@ -153,13 +153,14 @@ class Gate:
     def room_ready(self, place: str) -> bool:
         return self.streak(place) >= SMOOTH_RUNS_NEEDED
 
-    def record_run(self, run_id: str, place: str, completed: bool, attended: bool, now_ms: int, route: str | None) -> None:
+    def record_run(self, run_id: str, place: str, completed: bool, attended: bool, now_ms: int, route: str | None,
+                   docked: bool | None = None) -> None:
         """一趟結束。`completed=False`（失敗、被叫停、傾角或欠壓停車）直接歸零，之後不能改成順利。
-        `route` 是**出發當下**的指紋；同一個 ID 只記一次。"""
+        `route` 是**出發當下**的指紋；同一個 ID 只記一次。`docked`：開著回程時，這趟有沒有確認接上充電座；None＝沒有要回座。"""
         if any(r["id"] == run_id for r in self.store.doc["runs"]):
             return
         run = {"id": run_id, "place": place, "completed": bool(completed), "attended": bool(attended), "verdict": None,
-               "route": route, "ended_at_ms": now_ms}
+               "route": route, "ended_at_ms": now_ms, **({} if docked is None else {"docked": docked})}
 
         def change(d):
             runs = [*d["runs"], run]
@@ -195,6 +196,12 @@ class Gate:
         r = next((r for r in reversed(self.store.doc["runs"]) if r["place"] == place), None)
         return r and {**{k: r[k] for k in ("id", "ended_at_ms", "completed", "attended", "verdict")},
                       "can_smooth": r["completed"] and r["attended"]}
+
+    def last_docked(self) -> bool:
+        """現在這條路線上，最近一次要回座的那一趟真的確認接上了。沒有紀錄、路線不知道都是 False。"""
+        route = self.route()
+        r = next((r for r in reversed(self.store.doc["runs"]) if "docked" in r and r["route"] == route), None)
+        return route is not None and r is not None and r["docked"] is True
 
     def unanswered(self) -> list[dict]:
         return [{"id": r["id"], "place": r["place"], "ended_at_ms": r["ended_at_ms"]} for r in self.store.doc["runs"]

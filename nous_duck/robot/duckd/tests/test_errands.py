@@ -41,6 +41,8 @@ class FakeProbes:
 class FakeLauncher:
     """假的出發流程：記下呼叫順序，出發的當下把檔案內容存下來（查「先寫用過了」）。"""
 
+    available, returns_home = True, False
+
     def __init__(self, path):
         self.path, self.calls, self.phase, self.code, self.on_disk = path, [], None, None, None
 
