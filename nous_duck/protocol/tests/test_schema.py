@@ -406,15 +406,16 @@ def test_errand_call_voice_is_additive_and_carries_no_person_or_text():
     assert "call" not in SCHEMA["$defs"]["errand"]["required"]
     # 沒有姓名，也沒有要說的句子；指令的欄位是封閉的，多帶會被拒
     params = SCHEMA["$defs"]["errand_call_voice_params"]
-    assert set(params["properties"]) == {"errand_id", "n", "phase"} and params["additionalProperties"] is False
-    assert set(SCHEMA["$defs"]["errand_call"]["properties"]) == {"errand_id", "n", "place", "where", "reply_within_ms"}
+    assert set(params["properties"]) == {"errand_id", "call_id", "n", "phase"} and params["additionalProperties"] is False
+    assert set(SCHEMA["$defs"]["errand_call"]["properties"]) == {
+        "errand_id", "call_id", "n", "place", "where", "reply_within_ms", "finish_within_ms"}
     assert set(SCHEMA["$defs"]["errand_call_result"]["properties"]) == {"result", "calls", "where"}
 
 
 def test_errand_call_results_match_duckd():
-    # duckd 的 CALL_RESULTS 改了，這裡就會失敗。只讀那一行，不載入整個模組
+    # duckd 的 CALL_RESULTS 改了，這裡就會失敗。只讀那一行，不載入整個模組。unconfirmed 是提案，duckd 還沒加（加了也通過）
     source = (ROOT.parent / "robot" / "duckd" / "duckd" / "errand_launch.py").read_text(encoding="utf-8")
-    codes = set(re.findall(r'"([a-z_]+)"', re.search(r"^CALL_RESULTS = \((.*)\)$", source, re.M).group(1)))
+    codes = set(re.findall(r'"([a-z_]+)"', re.search(r"^CALL_RESULTS = \((.*)\)$", source, re.M).group(1))) | {"unconfirmed"}
     spec = SCHEMA["$defs"]["errand_call_result"]["properties"]["result"]
     assert "enum" not in spec
     assert set(re.findall(r"[a-z_]+", spec["description"].split("Known values: ")[1])) == codes

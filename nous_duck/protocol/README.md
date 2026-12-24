@@ -361,9 +361,9 @@ v0 的重點：
 
 | 步驟 | 誰 | 內容 |
 |---|---|---|
-| 1 | 鴨子 → Nous | 事件 `errand_call`：`{errand_id, n, place, where, reply_within_ms}`。`where` 是 `inside`（房間裡）或 `at_door`（門口） |
+| 1 | 鴨子 → Nous | 事件 `errand_call`：`{errand_id, call_id, n, place, where, reply_within_ms, finish_within_ms}`。`call_id` 由鴨子給，每問一次換一個新的。`where` 是 `inside`（房間裡）或 `at_door`（門口） |
 | 2 | Nous | 開一條只播不收的連線，不開麥克風。還不出聲 |
-| 3 | Nous → 鴨子 | 指令 `errand_call_voice`，`phase: "ready"`：連好了，可以說嗎 |
+| 3 | Nous → 鴨子 | 指令 `errand_call_voice`，`phase: "ready"`：連好了，可以說嗎。`errand_id`、`call_id`、`n` 照事件原樣帶回，第 5 步也一樣 |
 | 4 | 鴨子 → Nous | `accepted`＝這一次讓 Nous 說，鴨子不播自己的句子。拒絕＝Nous 不出聲，直接掛斷 |
 | 5 | Nous → 鴨子 | 說完之後再送一次 `errand_call_voice`，`phase` 是下表其中一個 |
 
@@ -374,18 +374,22 @@ v0 的重點：
 | `unknown` | 可能已經出聲，但不確定播完 | 不重播這一次，也不算播完；照樣聽回答 |
 
 - **等不到就自己播**：`reply_within_ms` 內沒有收到 `ready`，鴨子播自己的句子。之後才到的 `ready` 要拒絕：`not_allowed`，`cause: "errand_call_over"`。同一次不會兩邊都說。
-- **答應之後沒有下文**（逾時或斷線）：當成 `unknown`。等多久由鴨子決定。
+- **`call_id` 對不上就拒絕**，`cause` 也是 `errand_call_over`。被對話打斷時，鴨子會重叫同一個 `n`，只看 `errand_id` 和 `n` 分不出是哪一次。
+- **說完的期限**：`finish_within_ms` 由鴨子定，從 Nous 收到 `accepted` 起算。到時 Nous 一定要已經停止出聲，並送出結果。
+- **答應之後沒有下文**（逾時或斷線）：鴨子比 `finish_within_ms` 多等 2 秒，才當成 `unknown`。更晚到的結果照樣回 `accepted`，但不採計。
+- **這條連線不送 `presence`**：`speaking`、`listening` 等都不送。送了鴨子會當成有人在對話，先暫停叫人，之後再叫一遍。
 - 單子已經結束或不存在：`unknown_name`，`cause` 沿用 `errand_closed`、`errand_unknown`。
 - 結果的三種 `phase` 重複送時，鴨子只認第一個，照樣回 `accepted`。
-- 使用者這時開始和鴨子說話：Nous 馬上停、送 `unknown` 或 `not_spoken`；鴨子照自己的對話暫停規則走。
+- 使用者這時開始和鴨子說話：Nous 馬上停、送 `unknown` 或 `not_spoken`；鴨子照自己的對話暫停規則走。對話中才到的 `ready`，鴨子會拒絕；對話結束後用新的 `call_id` 再問。
 - 從答應到收到結果，鴨子要當成「自己在出聲」，不把這段聲音當成有人回答。
 - 頁面停播之後，Chromium 可能再占著音效卡約 5 秒（讀原始碼得知，沒有在 Pi 上量過）。鴨子要補播時，喇叭打不開要重試幾秒，不能一次失敗就當成沒播。
 
-**叫人的結果**：單子多一個選填欄位 `call`：`{result, calls, where}`，叫完才帶。
+**叫人的結果**：單子多一個選填欄位 `call`：`{result, calls, where}`，正常叫完才帶。**沒有這一欄不代表沒叫過**：叫到一半被叫停或逾時也不會有。
 
-- `result` 是開放的名稱：`answered`、`no_answer`、`not_listening`、`not_played`、`interrupted`（duckd `errand_launch.py` 的 `CALL_RESULTS`）。不認得的當成「不知道」。
+- `result` 是開放的名稱：`answered`、`no_answer`、`not_listening`、`not_played`、`interrupted`、`unconfirmed`（前五個是 duckd `errand_launch.py` 現有的 `CALL_RESULTS`，`unconfirmed` 還沒加進去）。不認得的當成「不知道」。
 - `answered` 只能說「有人回答」，不能說「已經叫醒」。`not_listening` 不能說成「沒有人回答」。
-- `calls` 是播完幾次，兩邊說的都算。
+- `unconfirmed`：可能叫了，但每一次都不確定有沒有播完，也沒有人回答。單子算失敗。
+- `calls` 是確定播完幾次，兩邊說的都算。`unknown` 不算在內，所以 `answered` 時也可能是 0，**不要說成「叫了 0 次」**。
 
 **舊的一端會怎樣**：舊的鴨子忽略 `call_voice`，照樣播自己的句子。舊的 Nous 不帶 `call_voice`，不會收到 `errand_call`，也會忽略單子的 `call`。新的 `cause` 是開放的名稱，`ack.reason` 沒有新值。
 

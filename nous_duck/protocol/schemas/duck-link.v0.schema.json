@@ -172,28 +172,32 @@
         "source": { "$ref": "#/$defs/name", "description": "Known values: settings_page, voice." },
         "notice_accepted": { "type": "boolean", "description": "Whether Nous reported that the Mac accepted the notification. Display only. Omitted for errands made by voice." },
         "reason": { "$ref": "#/$defs/name", "description": "Why it ended, when it did not end as completed." },
-        "call": { "$ref": "#/$defs/errand_call_result", "description": "Added 2026-12-25, optional (proposal): how calling the person went. Omitted until calling has ended, and when the duck never got to call." }
+        "call": { "$ref": "#/$defs/errand_call_result", "description": "Added 2026-12-25, optional (proposal): how calling the person went. Present only once calling has ended normally. Its absence does not mean that the duck never called: it is also omitted when calling was stopped or timed out part-way." }
       }
     },
+    "errand_call_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$", "description": "Made by the duck, new for every errand_call event. The same n is asked again with a new call_id when a conversation interrupted it." },
     "errand_call_n": { "type": "integer", "minimum": 1, "maximum": 20, "description": "Which call of this errand it is, from 1." },
     "errand_call": {
       "type": "object",
       "description": "Added 2026-12-25 (ADR-0035 §5, ADR-0036 §3.4; proposal, not implemented on either side). data of an errand_call event: the duck is where it calls from and asks whether Nous will say this call with the name. The duck plays its own clip if Nous has not sent errand_call_voice ready within reply_within_ms. Never carries a person's name. Receivers ignore fields they do not know.",
-      "required": ["errand_id", "n", "place", "where", "reply_within_ms"],
+      "required": ["errand_id", "call_id", "n", "place", "where", "reply_within_ms", "finish_within_ms"],
       "properties": {
         "errand_id": { "$ref": "#/$defs/errand_id" },
+        "call_id": { "$ref": "#/$defs/errand_call_id" },
         "n": { "$ref": "#/$defs/errand_call_n" },
         "place": { "$ref": "#/$defs/name" },
         "where": { "$ref": "#/$defs/name", "description": "Known values: inside, at_door." },
-        "reply_within_ms": { "type": "integer", "minimum": 500, "maximum": 20000, "description": "Counted from when the event is received. Set by the duck." }
+        "reply_within_ms": { "type": "integer", "minimum": 500, "maximum": 20000, "description": "Counted from when the event is received. Set by the duck." },
+        "finish_within_ms": { "type": "integer", "minimum": 1000, "maximum": 60000, "description": "Counted from when Nous receives the accepted ack for ready. By then Nous has stopped all sound and sent the result. The duck waits 2 s longer before it takes the call as unknown. Set by the duck." }
       }
     },
     "errand_call_voice_params": {
       "type": "object",
-      "description": "Added 2026-12-25 (proposal). Nous's side of one call. ready: Nous is connected and asks for the speaker; nothing has been heard yet, and Nous speaks only after an accepted ack. The rest report how an accepted call went. done: the duck's page played sound and it ended, which does not mean anyone heard it. not_spoken: the sentence was certainly never sent, so the duck may play its own clip for the same n. unknown: it may have been heard, so the duck does not play the same n again.",
-      "required": ["errand_id", "n", "phase"],
+      "description": "Added 2026-12-25 (proposal). Nous's side of one call. ready: Nous is connected and asks for the speaker; nothing has been heard yet, and Nous speaks only after an accepted ack. call_id and n are copied from the errand_call event. The rest report how an accepted call went. done: the duck's page played sound and it ended, which does not mean anyone heard it. not_spoken: the sentence was certainly never sent, so the duck may play its own clip for the same n. unknown: it may have been heard, so the duck does not play the same n again.",
+      "required": ["errand_id", "call_id", "n", "phase"],
       "properties": {
         "errand_id": { "$ref": "#/$defs/errand_id" },
+        "call_id": { "$ref": "#/$defs/errand_call_id" },
         "n": { "$ref": "#/$defs/errand_call_n" },
         "phase": { "enum": ["ready", "done", "not_spoken", "unknown"] }
       },
@@ -204,7 +208,7 @@
       "description": "Added 2026-12-25 (proposal). How calling went. A receiver shows a result it does not know as unknown. answered means someone answered, not that anyone got up.",
       "required": ["result", "calls", "where"],
       "properties": {
-        "result": { "$ref": "#/$defs/name", "description": "Deliberately not an enum. Known values: answered, no_answer, not_listening, not_played, interrupted." },
+        "result": { "$ref": "#/$defs/name", "description": "Deliberately not an enum. Known values: answered, no_answer, not_listening, not_played, interrupted, unconfirmed." },
         "calls": { "type": "integer", "minimum": 0, "maximum": 20, "description": "How many calls finished playing." },
         "where": { "$ref": "#/$defs/name", "description": "Known values: inside, at_door." }
       }
