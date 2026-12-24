@@ -27,6 +27,8 @@ from .geometry import Pose2D, rect_distance, to_body, to_map, wrap
 from .localization import Localizer, LocalizerConfig
 from .mapfile import DuckMap
 from .planner import CostMap, Plan, PlanError, PlannerConfig, plan_path
+from .tagscan import TagScan, plan_views
+from .tagview import HeadCam
 from .types import HeadTarget, NavOutput, SensorFrame
 
 PROTOCOL_VERSION = "0.1"
@@ -182,6 +184,28 @@ class NavConfig:
     #: （reason `lost`，data.cause `dead_reckoning_limit`）。預設關（雙足與模擬行為不變）。
     dead_reckoning: bool = False
     dr_max_distance_m: float = 8.0
+    #: 純里程模式途中停車、抬頭找牆上的標籤來修正位置（`tagscan`、ADR-0037）。預設關。數值都是**模擬**挑的，沒有實機。
+    tag_localization: bool = False
+    #: 位置不確定度超過這個、而且照地圖算看得到標籤，就停下來找
+    tag_soft_sigma_m: float = 0.12
+    #: 看完這一輪沒有改善時，不確定度再多這麼多才再停一次
+    tag_retry_growth_m: float = 0.04
+    #: 不確定度降到這個以下就不再看下一張
+    tag_target_sigma_m: float = 0.07
+    tag_max_views: int = 3
+    #: 規劃時只挑這麼近的標籤（鏡頭到牆，m）
+    tag_max_range_m: float = 2.4
+    tag_turn_tol: float = 0.08
+    tag_hold_s: float = 1.5
+    tag_min_obs: int = 5
+    tag_spread_m: float = 0.10
+    #: 抬頭約 60°、15°/s 要 4 s，加上收觀測
+    tag_look_timeout_s: float = 8.0
+    tag_lower_s: float = 6.0
+    #: 標籤貼的位置與方向量得多準（假設值），以及距離的比例誤差（鏡頭焦距沒校準）
+    tag_map_sigma_m: float = 0.03
+    tag_map_sigma_yaw: float = math.radians(3.0)
+    tag_range_frac: float = 0.03
     #: 路線追蹤（邊走邊修方向）的轉向指令上限。預設 1.0（原本寫死的值，雙足與模擬行為不變）；
     #: 第一階段慢速首跑（`stage1_navigator(turn_rate=...)`）設成原地轉的轉速，邊走邊轉不會比原地轉快。
     steer_yaw_max: float = 1.0
@@ -253,6 +277,7 @@ class Navigator:
         self._v_est = [0.0, 0.0, 0.0]
         self._turning = False
         self._scan: dict | None = None
+        self._tag_reset()
         self._moving_since: float | None = None
         self._gyro_missing_since: float | None = None
         self._dr_distance = 0.0
@@ -391,6 +416,7 @@ class Navigator:
         self._path_dirty = False
         self._turning = False
         self._scan = None
+        self._tag_reset()
         self._moving_since = None
         self._stopzone_since = None
         self._near.clear()
@@ -473,6 +499,7 @@ class Navigator:
                                               **(detail or {})})
         self.last_mission, self.mission = m, None
         self._scan = None
+        self._tag_scan = None
 
     def _reset_drive_check(self, seen: bool | None = None) -> None:
         self._dc_since: float | None = None  # 直行條件從何時開始成立
@@ -607,7 +634,8 @@ class Navigator:
         self.loc.predict(frame.dt, vx, vy, wz, gyro, vel_sigma_scale=noise)
         if self.mission is not None:
             self._dr_distance += math.hypot(vx, vy) * max(frame.dt, 0.0)
-        self.loc.update(frame.tags)
+        if not cfg.dead_reckoning:  # 純里程模式：標籤只在停車抬頭時由 `tagscan` 收齊再融合一次
+            self.loc.update(frame.tags)
         if frame.charging is True and self.map.dock is not None:
             self.set_docked()
         elif frame.charging is False:
@@ -711,6 +739,11 @@ class Navigator:
                 self._fail("lost", {"cause": "dead_reckoning_limit", "pos_sigma_m": round(self.loc.pos_sigma, 3),
                                     "distance_m": round(self._dr_distance, 2), "limit": "distance" if too_far else "uncertainty"})
                 return stop, head0
+            if self.cfg.tag_localization:
+                if self._tag_scan is None and ph == "navigating" and self.t >= self._tag_next_t:
+                    self._tag_maybe_start()
+                if self._tag_scan is not None:
+                    return self._tag_step(frame), head0
         # 掃描（未定位或不確定度偏高）可以打斷大部分階段。
         elif ph in ("planning", "navigating", "final_turn", "final_settle", "dock_approach", "localizing"):
             need = not self.loc.localized
@@ -777,6 +810,45 @@ class Navigator:
         if ph == "dock_retreat":
             return self._dock_retreat_step(), head0
         return stop, head0
+
+    # ---------------------------------------------------------------- 停車抬頭找標籤（純里程模式；`tagscan`）
+    def _tag_reset(self) -> None:
+        self._tag_scan: TagScan | None = None
+        self._tag_skip = 0.0
+        self._tag_next_t = -math.inf
+
+    @property
+    def looking_up(self) -> bool:
+        """停車抬頭找標籤中：執行器據此放開看路，讓頭抬到對話姿勢。"""
+        return self.mission is not None and self._tag_scan is not None and self._tag_scan.head_up
+
+    def _tag_maybe_start(self) -> None:
+        if self.loc.pos_sigma <= max(self.cfg.tag_soft_sigma_m, self._tag_skip):
+            return
+        self._tag_next_t = self.t + 0.5  # 看不到標籤的地方不必每拍重算
+        p = self.loc.pose
+        if self.cm.blocked_xy(p.x, p.y):  # 離東西太近，不在這裡原地轉
+            return
+        views = plan_views(self.map, p, HeadCam(), self.cfg.tag_max_range_m)
+        if views:
+            self._tag_scan = TagScan(views, self.t, self.loc.pos_sigma)
+            self._set_phase("localizing")
+
+    def _tag_step(self, frame: SensorFrame):
+        s = self._tag_scan
+        wz, done = s.step(self, frame)
+        if not done:
+            return (0.0, 0.0, wz)
+        self._tag_scan = None
+        data = {"tags_used": s.used, "tags_rejected": s.rejected, "views": s.looked,
+                "sigma_before_m": round(s.sigma0, 3), "sigma_after_m": round(self.loc.pos_sigma, 3)}
+        if s.rejected and not s.used:
+            self._fail("lost", {"cause": "tag_mismatch", **data})
+            return (0.0, 0.0, 0.0)
+        self.note("tag_fix" if s.used else "tag_not_seen", data)
+        self._tag_skip = self.loc.pos_sigma + self.cfg.tag_retry_growth_m
+        self._set_phase("planning")
+        return (0.0, 0.0, 0.0)
 
     # ---------------------------------------------------------------- 掃描找標籤
     def _scan_step(self, frame: SensorFrame):

@@ -173,6 +173,13 @@ class Localizer:
             self.since_tag_s = 0.0
         return used
 
+    def fuse(self, obs: TagObservation) -> bool:
+        """停車抬頭收齊之後的一筆標籤觀測（`tagscan`）。被閘門擋掉就回 False、估計不變；不動 `rejects`（由 `tagscan` 決定怎麼辦）。"""
+        if self.x is None or obs.tag_id not in self.map.tags or not self._ekf_update(obs):
+            return False
+        self.since_tag_s = 0.0
+        return True
+
     def _noise(self, obs: TagObservation) -> np.ndarray:
         sxy = max(obs.sigma_xy, self.cfg.min_sigma_xy)
         syaw = max(obs.sigma_yaw, self.cfg.min_sigma_yaw)

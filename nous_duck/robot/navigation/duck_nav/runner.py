@@ -329,7 +329,7 @@ class RunResult:
     #: `heading.t`，和當下導航自己的偏航與時間。只印到 stdout，不進事件、不改 schema。
     yaw_check: dict = field(default_factory=dict)
     #: 看路請求的紀錄：送了幾次、失敗幾次（舊版 duckd 回 unknown cmd）、頭不能用的原因（`blocked`）、結束時放開的結果、
-    #: 回充確認窗開著時放開的結果（`raised`，每個窗一筆）
+    #: 回充確認窗開著時放開的結果與停車找標籤（`raised`，每次一筆）
     head_look: dict = field(default_factory=lambda: {"sent": 0, "failed": 0, "error": None, "blocked_first": None,
                                                       "last_blocked": None, "at_pose": None, "released": None, "raised": []})
     #: 失敗時的頭暈表情（§8.8）：沒送是 None；送了記 {expression, ok, error, sound}。`sound` 照抄 duckd 回覆
@@ -503,11 +503,13 @@ class NavRunner:
     """一個任務的執行器。`request(req) -> dict | None` 是 duckd 本機控制介面（測試時換成假 duckd）。"""
 
     def __init__(self, nav: Navigator, request, clock=time.monotonic, cfg: RunnerConfig | None = None, front=None,
-                 arrive_rise: bool = True, stop_baseline=None):
+                 arrive_rise: bool = True, stop_baseline=None, tags=None):
         """`front`：前方鏡頭的來源（`duck_nav.front.FrontReceiver` 或測試的假來源，要有 `poll(now)`）。
         只有 navigator 開了 `front_vision` 才有意義；None＝第一階段，沒有鏡頭。
         `arrive_rise`：到點放開看路時抬不抬頭（回到家由呼叫端照 `home_rise` 決定；其他地點抬頭進入對話姿勢）。"""
         self.nav, self.request, self.clock = nav, request, clock
+        #: 標籤觀測的來源（`poll(now) -> list[TagObservation]`）；只有 `NavConfig.tag_localization` 打開才讀（ADR-0037）
+        self.tags = tags
         self.arrive_rise = arrive_rise
         self._look_t = -math.inf
         self._look_paused = False  # 回充確認窗開著：不送看路請求
@@ -619,6 +621,9 @@ class NavRunner:
         frame = self.frames.build(st, now)
         if self.front is not None:
             frame.front = self.front.poll(now)  # 沒過期的最新一包；過期或沒收到是 None（navigator 當成看不清楚）
+        if self.tags is not None and self.nav.cfg.tag_localization:
+            frame.tags = list(self.tags.poll(now))
+            frame.head_down = None if self._look_paused else self.result.head_look["at_pose"]
         h = (st or {}).get("heading") or {} if st and st.get("ok") else {}
         if h.get("yaw_deg") is not None:
             self._last_heading = {"duckd_yaw_deg": float(h["yaw_deg"]), "duckd_t": h.get("t"), "runner_t": now}
@@ -708,7 +713,10 @@ class NavRunner:
         if not self.cfg.head_look:
             return
         if self.nav.confirming:
-            self._pause_look()
+            self._pause_look(self.arrive_rise)
+            return
+        if self.nav.looking_up:  # 停車找標籤：任務中，照「停下才抬頭」，和到了哪裡、休息時段無關；安全原因由 duckd 擋
+            self._pause_look(True)
             return
         if self._look_paused:  # 窗結束、要開出去重試：馬上再低頭
             self._look_paused, self._look_t = False, -math.inf
@@ -732,16 +740,17 @@ class NavRunner:
         hl["last_blocked"] = blocked
         hl["at_pose"] = look.get("at_pose")
 
-    def _pause_look(self) -> None:
+    def _pause_look(self, rise: bool) -> None:
         """回充確認窗開著（車停穩、在座上等 1～2 分鐘）：放開看路，頭回對話姿勢（整合線 2026-12-24 定；移動＝低頭、到了＝抬頭）。
         抬不抬照 `arrive_rise`，和回到家一樣：休息時段不抬。只送頭的請求，開車的 0 速度指令照送，扭力與開車權不變。"""
         hl = self.result.head_look
         if self._look_paused or hl["sent"] == 0:
             return
         self._look_paused = True
-        rep = self.request({"cmd": "head-look", "source": SOURCE, "release": True, "rise": self.arrive_rise})
+        hl["at_pose"] = None
+        rep = self.request({"cmd": "head-look", "source": SOURCE, "release": True, "rise": rise})
         last = (((rep or {}).get("look") or {}).get("last") or {}) if isinstance(rep, dict) else {}
-        hl["raised"].append({"rise": self.arrive_rise, "ok": bool(rep and rep.get("ok")), "rise_veto": last.get("rise_veto")})
+        hl["raised"].append({"rise": rise, "ok": bool(rep and rep.get("ok")), "rise_veto": last.get("rise_veto")})
 
     def _release_look(self) -> None:
         """任務結束：放開看路。到點照 arrive_rise；失敗照原因（release_rise）。只在送過看路請求時送。"""

@@ -265,3 +265,15 @@ def test_no_arms_map_drops_only_the_arms():
     assert ids == {"dock_arm_left", "dock_arm_right"}
     t = _trip("chassis_tracks", dock_arms=False)
     assert t["ok"] and t["return_home"]["arm_entries"] == []
+
+
+# ---------------------------------------------------------------- 標籤定位（ADR-0037；mock 標籤）
+def test_three_tags_make_the_room_round_trip_possible_and_low_tags_do_not():
+    from tracks_sim.tag_study import ARRIVED_M, round_trip
+
+    r = round_trip({"layout": "end2_door1", "goal": "room", "seed": 1000})
+    assert r["out"]["ok"] and r["back"]["ok"]
+    assert max(r["out"]["err_m"], r["back"]["err_m"]) < ARRIVED_M and r["out"]["hits"] + r["back"]["hits"] == 0
+    assert r["moved_head_up_s"] == 0 and r["tags_seen_moving"] == 0
+    low = round_trip({"layout": "end2_door1", "goal": "room", "seed": 1000, "z": 0.35})
+    assert low["out"]["stops"] == 0 and low["back"]["cause"] == "dead_reckoning_limit"
