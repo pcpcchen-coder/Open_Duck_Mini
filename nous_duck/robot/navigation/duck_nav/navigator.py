@@ -29,7 +29,7 @@ from .planner import CostMap, Plan, PlanError, PlannerConfig, plan_path
 from .types import HeadTarget, NavOutput, SensorFrame
 
 PROTOCOL_VERSION = "0.1"
-FAIL_REASONS = ("door_closed", "lost", "blocked", "forbidden", "timeout", "fell", "cancelled", "dock_failed")
+FAIL_REASONS = ("door_closed", "lost", "blocked", "forbidden", "timeout", "fell", "cancelled", "dock_failed", "undock_failed")
 
 #: 機身原點到背後觸點凸台外表面的距離（m）：`robot.xml` 的 body_back 幾何在 base 的 x = −0.019，
 #: 凸台外表面在列印座標 x = −0.143（`hardware/dock/cad/dock_cad/params.py` 的 `BOSS_FACE_X`）。
@@ -132,7 +132,12 @@ class NavConfig:
     dock_back_k_h: float = 1.5
     dock_max_attempts: int = 3
     dock_max_align_retries: int = 4
+    #: 出座（ADR-0032 §2.4.1 第 9 項）：前進到機身原點離觸點平面 `BASE_TO_CONTACT_M`＋這麼遠才算出座。
+    #: **未校準**：0.55 m 是模擬（照 ADR-0004 設計 v0）的值，實體充電座沒量過；`tapgo --undock-m` 可調。
     undock_m: float = 0.55
+    #: 出座的時間上限（s）：只算真的在往前開的時間；被鏡頭擋住、看不清楚停著時不算（不然逾時就照「已出座」進規畫，
+    #: 人可能還在扶手之間）。**未校準**（模擬值）；`tapgo --undock-timeout-s` 可調。
+    undock_timeout_s: float = 15.0
     #: 讀不到陀螺儀（`frame.gyro_z` 是 None）時停車，是鴨子本機 0.3 s 停車之外的第二層（ADR-0027 §2.4）。
     #: 雙足預設關（維持原本「退回反應表推偏航」）；履帶設定檔打開（2026-12-19 使用者決定移動一律參考 BNO055）。
     require_gyro: bool = False
@@ -242,6 +247,7 @@ class Navigator:
         self._moving_since: float | None = None
         self._gyro_missing_since: float | None = None
         self._dr_distance = 0.0
+        self._undock_s = 0.0
         self._reset_drive_check(seen=False)
         self._start_pose: Pose2D | None = None
         self._wz = 0.0
@@ -382,6 +388,7 @@ class Navigator:
         self._seen.clear()
         self._front_reset()
         self._dr_distance = 0.0
+        self._undock_s = 0.0
         self._reset_drive_check(seen=False)
         self._src_time = {"odometry": 0.0, "applied": 0.0}
         self._final, self._final_yaw = {"fixes": 0, "sign": 0.0}, None
@@ -625,6 +632,8 @@ class Navigator:
             cmd_out = self._front_gate(frame, cmd_out)
             if self.mission is None:
                 return self._finish(out)
+        if self.mission.phase == "undocking" and cmd_out[0] > 0.0:
+            self._undock_s += max(frame.dt, 0.0)
         # 沒起步的偵測（有足底訊號才做）。
         moving_cmd = abs(cmd_out[0]) > 1e-6 or abs(cmd_out[2]) > 1e-6
         if moving_cmd and frame.stepping is not None:
@@ -798,8 +807,17 @@ class Navigator:
 
     # ---------------------------------------------------------------- 離開充電座
     def _undock_step(self, frame: SensorFrame):
+        """直線往前開出充電座（扶手之間不轉彎、不規畫），開到 `undock_m` 或開滿 `undock_timeout_s` 才進規畫。
+        速度：`gait.FWD_CMD` 是雙足時代留下的名字，值是底盤設定檔的前進指令；`stage1_navigator(speed=…)` 會把它改成
+        第一階段的慢速（`tapgo` 一律 0.06 m/s），和行駛、進座同一個上限。"""
         xd, yd = self._dock_xy()
-        if xd >= BASE_TO_CONTACT_M + self.cfg.undock_m or self.t - self._phase_t0 > 15.0:
+        if self._undock_s > self.cfg.undock_timeout_s:
+            # 往前開滿時間上限還沒開到：人可能還在扶手之間，不能當成已出座去規畫（會原地轉）。任務失敗、不發 undocked，
+            # 呼叫端保留「可能在座上」（2026-12-24 整合線定）。原因不用 dock_failed：Nous 會說成「沒有接上充電座」。
+            # 限制：距離是里程推算的，履帶打滑而鏈輪照轉時推算照樣走滿，這裡抓不到（實機前只有鏡頭與人在旁邊兩道）
+            self._fail("undock_failed", {"detail": "undock_timeout", "moved_m": round(max(xd - BASE_TO_CONTACT_M, 0.0), 3)})
+            return (0.0, 0.0, 0.0), HeadTarget()
+        if xd >= BASE_TO_CONTACT_M + self.cfg.undock_m:
             self.on_dock = False
             self._emit("undocked", None, {"place": self.map.dock.place})
             self._set_phase("planning")
@@ -1412,7 +1430,9 @@ class Navigator:
             return (0.0, 0.0, 0.0)
         if xd < BASE_TO_CONTACT_M - cfg.dock_overrun_m or self.t - self._phase_t0 > 40.0:
             # 推算的位置已經超過觸點平面，卻沒有充電訊號：沒對準，或訊號沒來。
-            self._retreat_or_fail("no_charging_signal")
+            # `reached_contact`：倒退段走完（推算到了觸點）才是真，逾時是假。最後一次失敗不退出來，人可能就在座裡
+            #（呼叫端據此記「可能在座上」，下一趟先直線出座；ADR-0032 §2.4.1）。
+            self._retreat_or_fail("no_charging_signal", reached_contact=xd < BASE_TO_CONTACT_M - cfg.dock_overrun_m)
             return (0.0, 0.0, 0.0)
         gap = xd - BASE_TO_CONTACT_M
         # 倒退時，車頭往左偏（e > 0）會讓機身往 −Y 走；yd > 0 時要 e > 0。
@@ -1423,10 +1443,10 @@ class Navigator:
         w = max(-0.3, min(0.3, self._back_trim_w() + cfg.dock_back_k_h * (des - e)))
         return (self.gait.BACK_CMD, 0.0, w)
 
-    def _retreat_or_fail(self, why: str) -> None:
+    def _retreat_or_fail(self, why: str, reached_contact: bool = False) -> None:
         m = self.mission
         if m.dock_attempts >= self.cfg.dock_max_attempts:
-            self._fail("dock_failed", {"detail": why, "attempts": m.dock_attempts})
+            self._fail("dock_failed", {"detail": why, "attempts": m.dock_attempts, "reached_contact": bool(reached_contact)})
             return
         self._emit("mission_progress", None, {"kind": m.kind, "phase": "dock_retry", "detail": why, "attempt": m.dock_attempts, "progress": round(m.progress, 3)})
         self._set_phase("dock_retreat")

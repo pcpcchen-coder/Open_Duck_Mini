@@ -470,17 +470,42 @@ def test_undock_blind_does_not_move_and_fails_after_10s(home):
     assert nav.mission is None and nav.last_mission.reason == "lost"
 
 
-def test_undock_blocked_keeps_waiting_then_original_timeout(home):
-    """離座被擋：停著等，不繞；離座原本的 15 s 逾時照舊先到（進入規劃，之後由 navigating 的規則接手）。"""
+def test_undock_blocked_keeps_waiting_and_never_counts_as_undocked(home):
+    """離座被擋：停著等，不繞；**被擋的時間不算進離座的 15 s**（2026-12-24 改：以前 15 s 一到就照「已出座」進規劃，
+    人可能還在扶手之間，ADR-0032 §2.4.1）。連續被擋 20 s（ADR-0029 §8.6 暫定）以 blocked 失敗，一直沒進規劃。"""
     nav = _undocking_nav(home)
-    t = 10.0
-    for _ in range(int(16 / 0.05)):
+    t, evs = 10.0, []
+    for _ in range(int(25 / 0.05)):
         t += 0.05
         out = nav.step(_frame(t, _cam(t, [(0.20, 0.0)])))
-        if nav.mission is None or nav.mission.phase != "undocking":
+        evs += out.events
+        if nav.mission is None:
             break
-        assert out.vx == 0.0
-    assert nav.mission is not None and nav.mission.phase in ("planning", "navigating")
+        assert nav.mission.phase == "undocking" and out.vx == 0.0
+    assert nav.mission is None and not [e for e in evs if e["event"] == "undocked"]
+    ev = [e for e in evs if e["event"] == "mission_failed"][-1]
+    assert ev["reason"] == "blocked" and ev["data"]["cause"] == "front_obstacle" and ev["data"]["detail"] == "undocking"
+
+
+def test_undock_timeout_without_reaching_distance_fails_and_never_plans(home):
+    """往前開了 15 s（沒被擋）還沒開滿 0.55 m（鏈輪不轉：卡住）：任務失敗 `undock_failed`＋`undock_timeout`，
+    不發 undocked、從沒進規劃（人可能還在扶手之間，不能原地轉；2026-12-24 整合線定）。
+    原因不用 dock_failed：Nous 會說成「沒有接上充電座」。限制：打滑而鏈輪照轉時里程照樣走滿，這裡抓不到。"""
+    nav = _undocking_nav(home)
+    pose0 = nav.loc.pose
+    t, evs, phases = 10.0, [], set()
+    for _ in range(int(20 / 0.05)):
+        t += 0.05
+        out = nav.step(_frame(t, _cam(t)))
+        evs += out.events
+        if nav.mission is None:
+            break
+        phases.add(nav.mission.phase)
+        nav.loc.set_pose(pose0, 0.02, 0.02)  # 鏈輪不轉：推算位置一直沒動
+    assert phases == {"undocking"} and not [e for e in evs if e["event"] == "undocked"]
+    ev = [e for e in evs if e["event"] == "mission_failed"][-1]
+    assert ev["reason"] == "undock_failed" and ev["data"]["detail"] == "undock_timeout"
+    assert 15.0 <= t - 10.0 <= 15.5
 
 
 def test_phase_block_fails_after_limit(home):
