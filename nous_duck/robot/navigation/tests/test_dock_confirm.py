@@ -404,6 +404,7 @@ def test_head_is_up_in_the_window_and_down_again_to_retry(homed, tmp_path):
     code, out, rig = _go_home(homed, tmp_path, contact=lambda n: n >= 2, engaged=True)
     assert code == 0
     raised = out[-1]["head_look"]["raised"]
+    assert not any("pose" in q for q in _look_reqs(rig))  # 回充確認不是抬頭看：不帶 look_up
     assert len(raised) == 2 and all(x["rise"] and x["ok"] and x["rise_veto"] is None for x in raised)
     recs = out[-1]["dock"]["dock_confirm"]
     assert [x["restarts"] for x in recs] == [0, 0]
