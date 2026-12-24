@@ -507,9 +507,10 @@ class NavRunner:
         return r
 
     def begin_point(self, x: float, y: float, yaw: float | None, start_pose: Pose2D, sigma_xy: float = 0.02,
-                    sigma_yaw: float = 0.05) -> dict:
-        """從給定的位姿與不確定度出發，走到地圖上的任意一點（ADR-0030）。"""
-        self.nav.on_dock = False
+                    sigma_yaw: float = 0.05, on_dock: bool = False) -> dict:
+        """從給定的位姿與不確定度出發，走到地圖上的任意一點（ADR-0030）。
+        `on_dock`：可能停在充電座上（`tapgo` 位姿檔的 `maybe_on_dock`）：先直線出座再規畫（地圖要有 `dock`）。"""
+        self.nav.on_dock = bool(on_dock)
         self.nav.loc.set_pose(start_pose, sigma_xy, sigma_yaw)
         r = self.nav.go_to_point(x, y, yaw, request_id=self.cfg.mission_id)
         if r.get("status") != "accepted":
@@ -519,10 +520,10 @@ class NavRunner:
         self._drive_start(self.clock())
         return r
 
-    def begin_home(self, start_pose: Pose2D, sigma_xy: float = 0.02, sigma_yaw: float = 0.05) -> dict:
+    def begin_home(self, start_pose: Pose2D, sigma_xy: float = 0.02, sigma_yaw: float = 0.05, on_dock: bool = False) -> dict:
         """回充（ADR-0032 §2.4）：走到座前 → 轉身 → 倒退進座 → 等充電訊號（導航核心的 `return_home`）。
-        地圖要有充電座（`nav.map.dock`）。從座前或其他地點出發；**不是從座上出發**（出座另外處理，§2.4.1 第 9 項）。"""
-        self.nav.on_dock = False
+        地圖要有充電座（`nav.map.dock`）。`on_dock`：可能已在座上時先直線出座，再照常回充。"""
+        self.nav.on_dock = bool(on_dock)
         self.nav.loc.set_pose(start_pose, sigma_xy, sigma_yaw)
         r = self.nav.return_home(request_id=self.cfg.mission_id)
         if r.get("status") != "accepted":
