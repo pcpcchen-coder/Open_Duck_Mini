@@ -548,6 +548,8 @@ class VoiceMissions:
         if t == "progress":
             if isinstance(o.get("phase"), str):
                 m["phase"] = o["phase"]
+            if m.get("errand"):
+                self.launcher.progress(now, o)
         elif m.get("errand"):  # 不轉事件：Nous 看的是 errand_changed，不是一個它沒下過的任務
             if t == "result":
                 self.launcher.leg_ended(now, o)

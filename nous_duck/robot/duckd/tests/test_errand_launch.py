@@ -4,6 +4,8 @@
 MockBody，合成的地點與驗證紀錄。驗證層級：單元測試，沒有 Pi、沒有實機。"""
 import json
 import sys
+from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -1220,6 +1222,143 @@ def test_bad_time_limit_is_ignored(make, bad):
     r.beat()
     r.run(0.1)
     assert "deadline" not in r.launcher.r["m"]
+
+
+def _running(make, limit=100.0, leg="go"):
+    r = make(return_home=True)
+    eid = r.depart() if leg == "go" else r.arrive()
+    if leg == "return":
+        r.caller.end("answered")
+        r.go(6)
+    r.procs[-1].say(type="accepted", time_limit_s=limit)
+    r.beat(leg)
+    r.run(0.1)
+    return r, eid
+
+
+def _drive(r, eid, seconds, paused=None, leg="go"):
+    """導航照常送心跳與 progress；`paused(經過秒數)` 是回報的累計等待。回傳停下時過了幾秒，沒停是 None。"""
+    for i in range(round(seconds / 0.5)):
+        t = i * 0.5
+        extra = {} if paused is None else {"paused_s": paused(t)}
+        r.procs[-1].say(type="progress", phase="docking", **extra)
+        r.beat(leg)
+        r.listen(f"{eid}_{leg}")
+        r.run(0.5)
+        if r.procs[-1].stdin_closed:
+            return t + 0.5
+    return None
+
+
+LIMIT = 100.0 + el.RUN_GRACE_S
+
+
+@pytest.mark.parametrize("leg", ["go", "return"])
+def test_reported_wait_extends_the_outer_limit(make, leg):
+    r, eid = _running(make, leg=leg)
+    # 第 20 秒開始等 60 秒
+    t = _drive(r, eid, 300, lambda t: min(max(t - 20.0, 0.0), 60.0), leg)
+    assert t == pytest.approx(LIMIT + 60, abs=1.5)
+    r.go(1)
+    assert r.end(eid)[:2] == ("failed", "nav_timeout")
+
+
+def test_old_navigation_without_the_field_keeps_the_limit(make, caplog):
+    r, eid = _running(make)
+    assert _drive(r, eid, 300) == pytest.approx(LIMIT, abs=1.5)
+    assert not any("paused_s" in x.getMessage() for x in caplog.records)
+
+
+@pytest.mark.parametrize("bad", [None, "60", True, [60], float("nan"), float("inf"), -5, 1e9, 60.0])
+def test_unreasonable_wait_is_ignored(make, bad, caplog):
+    """60.0：第一筆就說等了 60 秒，比時間走得快。"""
+    r, eid = _running(make)
+    assert _drive(r, eid, 20, lambda t: bad) is None
+    assert (r.launcher.r["m"].get("paused") or (0.0,))[0] == 0.0
+    assert sum("paused_s 不合理" in x.getMessage() for x in caplog.records) == 1
+    assert _drive(r, eid, 300) == pytest.approx(LIMIT - 20, abs=1.5)
+
+
+def test_wait_never_goes_back_or_jumps(make):
+    r, eid = _running(make)
+    assert _drive(r, eid, 30, lambda t: t) is None
+    for v in (5.0, 0.0, 40.0):  # 變小、突然多 10 秒：沿用 29.5
+        _drive(r, eid, 0.5, lambda t: v)
+        assert r.launcher.r["m"]["paused"][0] == 29.5
+    assert _drive(r, eid, 0.5, lambda t: 31.0) is None
+    assert r.launcher.r["m"]["paused"][0] == 31.0  # 之後合理的照樣採用
+
+
+def test_sudden_wait_late_in_the_run_is_ignored(make):
+    r, eid = _running(make)
+    _drive(r, eid, 60, lambda t: 0.0)
+    _drive(r, eid, 5, lambda t: 40.0)  # 沒超過經過的時間，但不可能突然等了 40 秒
+    assert r.launcher.r["m"]["paused"][0] == 0.0
+
+
+def test_wait_reported_after_missing_lines_is_accepted(make):
+    r, eid = _running(make)
+    _drive(r, eid, 20, lambda t: 0.0)
+    _drive(r, eid, 10)  # 這 10 秒的 progress 沒帶到欄位
+    _drive(r, eid, 0.5, lambda t: 10.0)
+    assert r.launcher.r["m"]["paused"][0] == 10.0
+
+
+def test_slack_does_not_add_up(make):
+    r, eid = _running(make)
+    _drive(r, eid, 60, lambda t: t * 4)  # 每行都多報一點，仍然不會超過真的經過的時間
+    m = r.launcher.r["m"]
+    assert m["paused"][0] <= r.h.t - m["t_spawn"]
+
+
+def test_total_wait_is_capped(make):
+    r, eid = _running(make)
+    t = _drive(r, eid, el.RUN_PAUSE_MAX_S + 400, lambda t: t)  # 導航出錯：一直說在等
+    assert t == pytest.approx(LIMIT + el.RUN_PAUSE_MAX_S, abs=1.5)
+    r.go(1)
+    assert r.end(eid)[:2] == ("failed", "nav_timeout")
+
+
+def test_wait_of_the_first_leg_does_not_carry_over(make):
+    r, eid = _running(make)
+    assert _drive(r, eid, 30, lambda t: t) is None
+    r.result("go", "arrived", ok=True, call="inside", near="room_a")
+    r.go(1)
+    r.caller.end("answered")
+    r.go(6)
+    assert len(r.procs) == 2 and not r.launcher.r["m"].get("paused")
+
+
+def test_wait_limit_covers_the_longest_dock_confirmation():
+    """和導航的數字核對：`dock_confirm.py` 改長時這裡會失敗。"""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "navigation"))
+    try:
+        from duck_nav.dock_confirm import ConfirmConfig, window_s
+    finally:
+        sys.path.pop(0)
+    c = ConfirmConfig()
+    longest = c.still_timeout_s + max(window_s("voice", s) for s in ("lan", None)) + c.restart_extra_s + c.still_timeout_s
+    assert 3 * longest == 480.0 < el.RUN_PAUSE_MAX_S
+
+
+@pytest.mark.parametrize("leg", ["go", "return"])
+def test_head_low_voltage_protection_is_recorded_as_low_voltage(make, leg):
+    """頭部保護先發生：履帶跟著頭放開而停（操作者身分），導航回報被接手；單子要記真的原因。"""
+    r, eid = _running(make, leg=leg)
+    r.procs[-1].stubborn = True  # 先印結果再退出
+    read = r.h.body.read
+    r.h.body.read = lambda now: replace(read(now), block=("low_battery", "servo bus 6.5 V"), faults=["low_voltage"])
+    r.run(0.1)
+    r.result(leg, "stopped", cause="operator_preempted")
+    r.go(2)
+    assert r.end(eid)[:2] == ("failed", "low_voltage") and r.procs[-1].stdin_closed
+
+
+def test_operator_takeover_is_still_recorded_as_such(make):
+    r, eid = _running(make)
+    r.result("go", "stopped", cause="operator_preempted")
+    r.go(2)
+    assert r.end(eid)[:2] == ("failed", "operator_preempted")
 
 
 @pytest.mark.parametrize("by", ["check", "run"])

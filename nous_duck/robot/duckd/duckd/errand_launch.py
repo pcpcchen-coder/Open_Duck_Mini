@@ -41,6 +41,11 @@ HOLD_S, HOLD_RENEW_S = 60.0, 20.0
 NAV_SILENT_S = 5.0
 #: tapgo 自己會在 `accepted` 行的 `time_limit_s` 停下；再過這麼久還沒有結果才由這裡停。上限不寫死：開對位時比較長
 RUN_GRACE_S = 30.0
+#: tapgo 在 `progress` 行回報的 `paused_s`（這一趟沒算進它自己時限的累計等待）最多讓外層時限延長多少（暫定）。
+#: 現在只有回充確認窗：每次最久 5＋120＋30＋5 s、最多 3 次＝480 s（`duck_nav/dock_confirm.py`），留一點餘裕
+RUN_PAUSE_MAX_S = 600.0
+#: 累計等待不會比時間走得快；兩行 progress 的間隔會抖，每一行容許多這麼多
+RUN_PAUSE_SLACK_S = 2.0
 #: 停車時讀不到或超過傾角持續多久才算數（同行駛中的 1 s）
 TILT_HOLD_S = 1.0
 #: 結束後子行程還在：多久送 SIGTERM、多久強制結束
@@ -373,6 +378,20 @@ class ErrandLauncher:
         if isinstance(limit, (int, float)) and not isinstance(limit, bool) and math.isfinite(limit) and limit > 0:
             self.r["m"]["deadline"] = now + limit + RUN_GRACE_S
 
+    def progress(self, now: float, out: dict) -> None:
+        """tapgo 的 `progress` 行：累計等待 `paused_s` 讓外層的上限跟著延長。沒有這一欄（舊的導航）就不延長。
+        不照單全收：不是數字、變小、或增加得比時間還快的那一筆不採用，沿用上一個值。"""
+        if "paused_s" not in out:
+            return
+        m, v = self.r["m"], out["paused_s"]
+        last, at = m.get("paused") or (0.0, m["t_spawn"])
+        if (isinstance(v, (int, float)) and not isinstance(v, bool)  # NaN、無限大過不了下面的比較
+                and last <= v <= min(last + now - at + RUN_PAUSE_SLACK_S, now - m["t_spawn"])):
+            m["paused"] = (float(v), now)
+        elif not m.get("paused_bad"):
+            m["paused_bad"] = True
+            log.warning("委託單 %s：導航回報的 paused_s 不合理（%.40r，上一個 %.1f s），不採用", self.r["id"], v, last)
+
     # ------------------------------------------------------------ 各階段
     def _enter(self, stage: str, leg: str, now: float) -> None:
         """換階段：佔住任務，開始送這一段的任務心跳（停止句從準備時就在聽）。"""
@@ -536,7 +555,8 @@ class ErrandLauncher:
         if bad is None and s is not None and s.get("t", 0.0) >= round(m["t_spawn"], 3) and s.get("cause") in SAFETY:
             bad = s["cause"]
         v = c.read_throttled()
-        if bad is None and v is not None and v & 0x1:
+        # 頭部的低電壓保護（6.6 V）先發生時，履帶是跟著頭放開而停的，導航只看得到「被操作者停」：原因在這裡記對
+        if bad is None and ((v is not None and v & 0x1) or (c.reading is not None and "low_voltage" in (c.reading.faults or ()))):
             bad = "low_voltage"
         if bad is None:
             hb = c.missions.hb
@@ -544,7 +564,8 @@ class ErrandLauncher:
                 m["beat_at"] = now
             elif now - m["beat_at"] > NAV_SILENT_S:
                 bad = "nav_silent"
-        if bad is None and m.get("deadline") is not None and now > m["deadline"]:
+        paused = min((m.get("paused") or (0.0,))[0], RUN_PAUSE_MAX_S)
+        if bad is None and m.get("deadline") is not None and now > m["deadline"] + paused:
             bad = "nav_timeout"
         if bad is not None:
             self.cancel(now, bad)
