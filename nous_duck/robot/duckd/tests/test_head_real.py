@@ -270,3 +270,37 @@ def test_bus_read_failures_block_motion(tmp_path):
         h.t += 0.02
     assert h.cmd("look", {"head_yaw": 0.1})["reason"] == "hardware_fault"
     assert h.cmd("status")["data"]["head"]["age_ms"] >= 300
+
+
+def test_bus_failure_logs_last_voltage_and_throttled_once(tmp_path, caplog):
+    """2026-12-24 整條匯流排沒回應過一次，log 沒有當時的電壓。開始失敗時記一筆、恢復時記一筆。"""
+    body, bus, clock = make_body(tmp_path)
+    h = make_harness(body=body)
+    h.core.read_throttled = lambda: 0x50005
+
+    def run(seconds):
+        for _ in range(round(seconds / 0.02)):
+            clock.t = h.t
+            h.tick()
+            h.t += 0.02
+
+    def lines(text):
+        return [r.getMessage() for r in caplog.records if text in r.getMessage()]
+
+    bus.voltage = 7.4
+    run(3.0)
+    bus.voltage = 7.1  # 失敗前先掉
+    run(3.0)
+    bus.fail_reads = 40
+    run(0.6)
+    got = lines("舵機匯流排讀取失敗")
+    assert len(got) == 1  # 一直失敗也只記一筆
+    assert "最後電壓 7.10 V" in got[0] and "最低 7.10 V" in got[0] and "throttled=0x50005" in got[0]
+    assert "連續" in got[0]  # Controller 記下的原因
+    bus.fail_reads = 0
+    run(1.0)
+    assert len(lines("舵機匯流排恢復讀取")) == 1
+    h.core.read_throttled = lambda: None
+    bus.fail_reads = 40
+    run(0.6)
+    assert "throttled=讀不到" in lines("舵機匯流排讀取失敗")[-1]

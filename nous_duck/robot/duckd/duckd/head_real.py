@@ -422,6 +422,12 @@ class HeadBody:
         except CommandError as exc:
             raise EngageError(str(exc)) from exc
 
+    @property
+    def comm_error(self) -> str | None:
+        """匯流排連續讀取失敗時 Controller 記下的原因（給 log 用）；沒有失敗是 None。"""
+        a = self.controller.alarms.get("comm")
+        return None if a is None else a[1]
+
     #: 拆腿版：duckd 長時間持有匯流排（開履帶），定期確認髖部還是關扭力（控制台是每次讀狀態都查）
     LOCKED_CHECK_S = 2.0
 
