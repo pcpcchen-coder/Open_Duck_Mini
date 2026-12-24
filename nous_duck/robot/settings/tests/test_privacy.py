@@ -36,7 +36,9 @@ def test_guest_restrictions_and_stricter_modes_include_them():
 
 
 def test_effective_mode_from_file(store):
-    assert effective_mode(store.load()) == "normal"  # 從來沒存過
+    assert effective_mode(store.load()) == "full"  # 檔案不存在：分不出從沒存過還是被刪掉
+    store.apply({"features.speaking_bob": False}, "web")  # 從沒存過：網頁照常可以存第一次
+    assert effective_mode(store.load()) == "normal"  # 檔案好的、只是沒有這個 key
     write(store, json.dumps({"schema_version": 1, "revision": 1, "values": {MODE_KEY: "guest"}}))
     assert effective_mode(store.load()) == "guest"
 
@@ -63,6 +65,19 @@ def test_web_cannot_save_over_an_unreadable_file(store):
             store.apply({"features.speaking_bob": False}, source)
     assert (store.directory / "settings.json").read_text(encoding="utf-8") == "{壞掉"
     store.apply({"features.speaking_bob": False}, "local_cli")
+    assert effective_mode(store.load()) == "normal"
+
+
+def test_deleted_file_is_strictest_and_web_cannot_recreate_it(store, opened):
+    """在訪客模式時檔案被刪掉：不能變回一般，網頁也不能存一份新的蓋過去。"""
+    store.apply({MODE_KEY: "guest"}, "web")
+    (store.directory / "settings.json").unlink()
+    view = store.load()
+    assert effective_mode(view) == "full" and "不見了" in view.problems[0]
+    with pytest.raises(SaveError, match="可能會放寬隱私"):
+        store.apply({"features.speaking_bob": False}, "web")
+    assert effective_mode(store.load()) == "full"
+    store.apply({MODE_KEY: "normal"}, "local_cli")
     assert effective_mode(store.load()) == "normal"
 
 

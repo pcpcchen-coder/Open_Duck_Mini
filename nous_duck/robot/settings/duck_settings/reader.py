@@ -24,6 +24,7 @@ from . import schema
 SETTINGS_FILE = "settings.json"  # 使用者偏好
 CALIBRATION_FILE = "calibration.json"  # 機體量測值
 APPLIED_DIR = "applied"
+HISTORY_DIR = "history"  # 每次儲存前留的上一版；偏好的第一次儲存就會建立 settings-*.json
 FILE_FOR_KIND = {"preference": SETTINGS_FILE, "measurement": CALIBRATION_FILE}
 
 
@@ -40,7 +41,9 @@ class View:
     revision: dict[str, int]  # {"preference": n, "measurement": n}
     problems: tuple[str, ...] = ()
     stored: dict[str, Any] = field(default_factory=dict)  # 檔案裡有寫（且合格）的 key
-    #: False＝偏好設定檔讀不到、壞掉，或裡面有不合格的隱私設定：`values` 的隱私項目只是預設值，不知道使用者原本收緊了什麼
+    #: 偏好設定檔存在。不存在時分不出「從沒存過」和「被刪掉」，隱私模式要當成最嚴的（`privacy.effective_mode`）
+    preference_file: bool = True
+    #: False＝偏好設定檔讀不到、壞掉、存過卻不見了，或裡面有不合格的隱私設定：`values` 的隱私項目只是預設值，不知道使用者原本收緊了什麼
     privacy_known: bool = True
 
     def __getitem__(self, key: str) -> Any:
@@ -95,7 +98,11 @@ def load(directory: Path | None = None) -> View:
         for key in ("hearing.settle_s", "hearing.window_s"):
             values[key] = schema.BY_KEY[key].default
             stored.pop(key, None)
-    return View(values, revision, tuple(problems), stored, privacy_known)
+    exists = (directory / SETTINGS_FILE).exists()
+    if not exists and any((directory / HISTORY_DIR).glob("settings-*.json")):
+        privacy_known = False
+        problems.append(f"{SETTINGS_FILE} 不見了（以前存過）；先用預設值")
+    return View(values, revision, tuple(problems), stored, preference_file=exists, privacy_known=privacy_known)
 
 
 def _signature(directory: Path) -> tuple:

@@ -22,11 +22,10 @@ from pathlib import Path
 from typing import Any
 
 from . import schema
-from .reader import CALIBRATION_FILE, FILE_FOR_KIND, SETTINGS_FILE, View, atomic_write_json, default_dir, load, read_file
+from .reader import HISTORY_DIR, CALIBRATION_FILE, FILE_FOR_KIND, SETTINGS_FILE, View, atomic_write_json, default_dir, load, read_file
 
 SOURCES = ("web", "duck_link", "local_cli")
 LOOSEN_SOURCES = frozenset({"local_cli"})
-HISTORY_DIR = "history"
 HISTORY_KEEP = 20
 CHANGES_FILE = "changes.jsonl"
 CHANGES_KEEP = 500
@@ -72,7 +71,7 @@ class Store:
             if source not in LOOSEN_SOURCES and not view.privacy_known and any(
                     k in schema.BY_KEY and schema.BY_KEY[k].kind == "preference" for k in changes):
                 # 照存的話，讀不出來的隱私設定會被預設值（最寬）蓋掉，等於放寬
-                raise SaveError({"_": "設定檔壞掉了，讀不出原本的隱私設定；在這裡儲存可能會放寬隱私，所以沒有存。"
+                raise SaveError({"_": "設定檔壞掉或不見了，讀不出原本的隱私設定；在這裡儲存可能會放寬隱私，所以沒有存。"
                                       "請登入鴨子本機，看過 ~/duck/settings/settings.json 之後用 ~/duck/settings/duck-settings set 重新設定"})
             errors: dict[str, str] = {}
             new_values = dict(view.values)

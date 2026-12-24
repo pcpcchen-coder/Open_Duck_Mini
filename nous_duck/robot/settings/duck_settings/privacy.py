@@ -8,7 +8,8 @@
 
 - `reader` 讀到壞掉的檔案時會退回預設值，模式的預設值是最寬的 `normal`。照用就等於檔案一壞就放寬，
   所以讀不到、解析不了、或值不合格時，`effective_mode` 回最嚴的 `full`（ADR-0006 §4、duck-link 協定的 `privacy_mode`）。
-- 檔案不存在＝從來沒有在這隻鴨子上存過設定，照預設值算 `normal`。
+- 檔案不存在也回 `full`：讀的時候分不出「從來沒存過」和「在訪客模式時被刪掉」（ADR-0006 §4：從來沒有拿到過就用最嚴的）。
+  檔案好的、只是沒有這個 key，才照預設算 `normal`。
 - 這裡只定義「要限制什麼」。真的擋下來是各服務的事（ADR-0006 §4：在資料產生處執行）。
 """
 from __future__ import annotations
@@ -30,7 +31,7 @@ GUEST = frozenset({NO_IDENTITY, NO_SEEK_PEOPLE, NO_BEDROOM, NO_FAMILY_MEMORY})
 def effective_mode(view: View) -> str:
     """現在生效的模式。不確定使用者設了什麼時回最嚴的 `full`。"""
     mode = view.values.get(MODE_KEY)
-    return mode if view.privacy_known and mode in MODES else STRICTEST
+    return mode if view.preference_file and view.privacy_known and mode in MODES else STRICTEST
 
 
 def restrictions(mode: str) -> frozenset[str]:

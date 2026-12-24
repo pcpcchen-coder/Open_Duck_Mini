@@ -31,7 +31,7 @@
 
 共 108 項，其中 98 項可以設定（有程式在讀：duckd 53、duck-doa 10、duck-voice 15、duck-console 20）、10 項顯示但停用（2026-12-24 數，`tests/test_schema.py` 會核對）。另外「語音動作」存在 `moves.json`，不算在這 108 項裡。
 
-**隱私模式怎麼讀**：各服務用 `duck_settings/privacy.py` 的 `effective_mode(view)` 與 `restrictions(mode)`，不要直接讀 `view["privacy.mode"]`。設定檔壞掉或隱私設定的值不合格時，`effective_mode` 回最嚴的 `full`；這時設定頁也不能存偏好設定，因為讀不出來的隱私設定會被預設值（最寬）蓋掉，要登入鴨子本機處理。離開訪客模式算放寬，只能在鴨子本機用指令（ADR-0019 §2.5）。
+**隱私模式怎麼讀**：各服務用 `duck_settings/privacy.py` 的 `effective_mode(view)` 與 `restrictions(mode)`，不要直接讀 `view["privacy.mode"]`。設定檔壞掉、不存在，或隱私設定的值不合格時，`effective_mode` 回最嚴的 `full`。壞掉、或以前存過卻不見了時，設定頁也不能存偏好設定，因為讀不出來的隱私設定會被預設值（最寬）蓋掉，要登入鴨子本機處理。離開訪客模式算放寬，只能在鴨子本機用指令（ADR-0019 §2.5）。
 
 每一項的生效狀態照各服務的回報顯示：「已生效」、「已讀到，但現在沒有效果」（例如頭沒有出力，所以頭部小動作不會動；Nous 還沒回報支援喚醒後等待時間；原因由服務回報）、「要重啟才生效」、「等服務套用」、「套用失敗：原因」、「沒在跑」、「還是舊版程式」。
 
