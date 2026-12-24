@@ -196,7 +196,8 @@ def build(args) -> tuple[Duckd, LinkRunner]:
         core.tracks = TrackDrive(body.drive_io, calibration=cal, heading=core.imu.gyro,
                                  imu_calibration=core.imu.calibration, heading_required=True,
                                  scale_source=core.imu.scale_source,
-                                 low_voltage_stop_v=args.drive_low_voltage_stop_v)
+                                 low_voltage_stop_v=args.drive_low_voltage_stop_v,
+                                 tilt=core.imu.tilt, tilt_stop_deg=args.tracks_tilt_stop_deg)
         if cal.reason:
             logging.warning("履帶驅動啟用，但%s：drive-start 會拒絕", cal.reason)
         else:
@@ -254,6 +255,9 @@ def main() -> int:
     p.add_argument("--drive-low-voltage-stop-v", type=float, default=7.3,
                    help="履帶行駛中低電壓停車門檻（V，預設 7.3，夾在 6.8～7.8）：扭力開著時兩顆驅動舵機電壓"
                    "連續兩筆有任一顆低於它就照斜坡停車，10 s 內不能再出發（使用者 2026-12-20 同意）")
+    p.add_argument("--tracks-tilt-stop-deg", type=float, default=15.0,
+                   help="履帶傾角停車門檻（度，預設 15，夾在 8～20，沒有在實機校準）：扭力開著時車身傾斜持續 0.2 s "
+                   "超過它，任何來源都照斜坡停車、關履帶扭力；扶正放平後自動解除")
     p.add_argument("--imu-calibration", default=None,
                    help="IMU 校正檔（陀螺儀 z 軸比例係數，ADR-0027）。預設 ~/duck/imu_calibration.json；"
                    "沒有＝未校正（1.0）、壞掉＝履帶拒絕開車")
