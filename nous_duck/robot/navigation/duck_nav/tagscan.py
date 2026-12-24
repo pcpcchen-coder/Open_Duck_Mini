@@ -10,6 +10,9 @@
 4. 還不夠準就看下一張（最多 `tag_max_views` 個方向），然後低頭、重新規劃、繼續走。
 5. 觀測和估計的位置差太多（馬氏距離超過閘門）就不採用。整輪看到的標籤**全部**對不上：不知道是標籤錯還是位置錯，
    停車、任務失敗（`lost`，`data.cause = "tag_mismatch"`），不猜。
+6. 一個方向**真的看了**（收到 `tag_min_obs` 張以上有效影像）卻一張標籤都沒有：原本要在那個方向看的標籤當成不在，這趟不再為它們停車
+   （`gone`）；其他標籤照樣找。每找一次要原地轉，航向誤差變大，一直為不在的標籤停車會比不找還差。頭被擋下、在動、姿勢不對、太暗、
+   沒有回覆都是「沒看成」，不算。不做「一次沒看到就整趟不找」：模擬裡後面的站看得到時會差很多（ADR-0037）。
 """
 
 from __future__ import annotations
@@ -20,6 +23,9 @@ from statistics import median
 from .geometry import Pose2D, wrap
 from .tagview import HEAD_UP_DEG, HeadCam, facing, map_boxes, tag_sight
 from .types import TagObservation
+
+#: 差不到這個角度的標籤算同一個方向，在同一個畫面裡一起看（rad）
+SAME_VIEW = math.radians(20)
 
 
 def plan_views(duck_map, pose: Pose2D, cam: HeadCam, max_range_m: float, margin_px: float = 40.0) -> list[tuple[int, float]]:
@@ -62,6 +68,9 @@ class TagScan:
         self.first_obs_t: float | None = None
         self.used: list[int] = []
         self.rejected: list[int] = []
+        self.valid_views = 0  # 這個方向收到幾張有效影像
+        self.planned = list(views)
+        self.gone: list[int] = []  # 真的看了、確定不在的標籤
 
     @property
     def head_up(self) -> bool:
@@ -78,7 +87,7 @@ class TagScan:
             return False
         while self.views:
             _, yaw = self.views.pop(0)
-            if self.head is None or abs(wrap(yaw - self.head)) > math.radians(20):
+            if self.head is None or abs(wrap(yaw - self.head)) > SAME_VIEW:
                 self.head = yaw
                 self.looked += 1
                 self._go("turn", t)
@@ -101,15 +110,18 @@ class TagScan:
                 return math.copysign(nav.gait.TURN_CMD if abs(e) > 0.6 else nav.gait.TURN_CMD_FINE, e), False
         elif self.stage == "turn_settle":
             if (still and el > 0.5) or el > 2.0:
-                self.obs, self.first_obs_t = {}, None
+                self.obs, self.first_obs_t, self.valid_views = {}, None, 0
                 self._go("look", t)
         elif self.stage == "look":
             if still:  # 車還在動的影像不用
+                self.valid_views += frame.tag_views or 0
                 for o in frame.tags:
                     if o.tag_id in nav.map.tags:
                         self.obs.setdefault(o.tag_id, []).append(o)
                         self.first_obs_t = t if self.first_obs_t is None else self.first_obs_t
             if (self.first_obs_t is not None and t - self.first_obs_t >= cfg.tag_hold_s) or el > cfg.tag_look_timeout_s:
+                if not self.obs and self.valid_views >= cfg.tag_min_obs:
+                    self.gone += [i for i, yaw in self.planned if abs(wrap(yaw - self.head)) <= SAME_VIEW and i not in self.gone]
                 self._fuse(loc, cfg)
                 self._go("lower", t)
         elif self.stage == "lower":

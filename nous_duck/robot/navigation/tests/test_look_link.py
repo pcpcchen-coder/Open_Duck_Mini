@@ -422,6 +422,24 @@ def test_dock_align_looks_go_through_the_link(homed, tl, answers):
         assert r.runner.result.cause == "dock_align" and not back() and {q["result"] for q in looks} == {"not_seen"}
 
 
+@pytest.mark.parametrize("kw,counts", [({}, True), ({"never_up": True}, False), ({"talk": (0.5, 200.0)}, False)])
+def test_tags_are_gone_only_when_the_pictures_were_good(home, tl, kw, counts):
+    """牆上其實沒有標籤：感知端回 `ok` 而且沒有標籤才算不在；一直 `head_pose`（姿勢不對、對話）不算看過，下一站照樣找。"""
+    r, _ = _tag_run(home, tl, tagcam=HeadTagCamera(replace(home, tags={}), seed=3), **kw)
+    stops = [d for e in r.runner.result.events if (d := e.get("data") or {}).get("detail") in ("tag_fix", "tag_not_seen")]
+    assert stops and all(d["detail"] == "tag_not_seen" and bool(d["tags_gone"]) is counts for d in stops)
+    gone = [i for d in stops for i in d["tags_gone"]]
+    assert len(gone) == len(set(gone))  # 同一張不會再停一次
+
+
+def test_dock_align_still_looks_at_tags_marked_gone(homed, tl, monkeypatch):
+    """路上當成不在的標籤，座前對位照樣看（另一個開關）。"""
+    from duck_nav import navigator as NV
+    reset = NV.Navigator._tag_reset
+    monkeypatch.setattr(NV.Navigator, "_tag_reset", lambda self: (reset(self), self._tag_gone.update(range(200)))[0])
+    test_dock_align_looks_go_through_the_link(homed, tl, True)
+
+
 def test_nothing_is_requested_when_off(home, tl):
     r, p = _tag_run(home, tl, on=False)
     assert r.runner.result.ok and p.active == [] and p.wire.link.stats["sent"] == 0

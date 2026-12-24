@@ -69,19 +69,21 @@ class TagLoop:
     """第一階段導航器＋履帶平面車身＋會低頭抬頭的合成標籤鏡頭。"""
 
     def __init__(self, nav_map: DuckMap, seed: int, true_map: DuckMap | None = None, extra_boxes=(), start: Pose2D = START,
-                 tags_on: bool = True, **nav_kw):
+                 tags_on: bool = True, sigma0: float = 0.02, tell: bool = True, hide_first: bool = False, **nav_kw):
         rng = np.random.default_rng(seed + 5000)
         slip = SlipConfig(yaw_eff=0.61, gyro_bias=float(rng.normal(0, 0.001)))
         self.nav = stage1_navigator(nav_map, speed=0.06, turn_rate=0.29, tag_localization=tags_on, dr_max_distance_m=10.0, **nav_kw)
         self.nav.mock = True
         self.nav.on_dock = False
-        self.nav.loc.set_pose(start, 0.02, 0.05)
-        # 人擺的起點也有誤差（和導航相信的 0.02 m、0.05 rad 一致）
-        real = Pose2D(start.x + rng.normal(0, 0.02), start.y + rng.normal(0, 0.02), start.yaw + rng.normal(0, 0.05))
+        self.nav.loc.set_pose(start, sigma0, 0.05)
+        # 人擺的起點也有誤差（和導航相信的 `sigma0`、0.05 rad 一致）
+        real = Pose2D(start.x + rng.normal(0, sigma0), start.y + rng.normal(0, sigma0), start.yaw + rng.normal(0, 0.05))
         self.body = TrackedBody(true_map or nav_map, real, seed=seed, slip=slip)
         self.cam = HeadTagCamera(true_map or nav_map, seed=seed + 1)
         self.cam.extra_boxes = list(extra_boxes)
         self.pitch, self.n = LOOK_DOWN_DEG, 0
+        #: `tell`：告訴導航哪些影像真的看了（False＝不會把看不到的標籤當成不在）；`hide_first`：第一次停車打算看的標籤實際上都不在
+        self.tell, self.hide_first = tell, hide_first
         self.moved_head_up = 0.0
         self.events: list[dict] = []
         self.tags_seen_moving = 0
@@ -90,16 +92,21 @@ class TagLoop:
         b, nav = self.body, self.nav
         goal = HEAD_UP_DEG if nav.looking_up else LOOK_DOWN_DEG
         self.pitch += max(-15.0 * CONTROL_DT, min(15.0 * CONTROL_DT, goal - self.pitch))
-        tags = []
+        tags, views = [], 0
+        if self.hide_first and nav._tag_scan is not None:
+            gone, self.hide_first = {i for i, _ in nav._tag_scan.views}, False
+            self.cam.map = replace(self.cam.map, tags={i: t for i, t in self.cam.map.tags.items() if i not in gone})
         # 抬頭時 5 Hz；低頭移動時只是統計看不看得到，1 Hz 就夠
         if self.n % (10 if self.pitch > LOOK_DOWN_DEG + 5.0 else 50) == 0:
             tags = self.cam.observe(b.true_pose, self.pitch)
+            views = int(abs(self.pitch - HEAD_UP_DEG) < 1.0)  # 頭到位才算真的看了
             if b.stepping and tags:
                 self.tags_seen_moving += 1
         if b.stepping and self.pitch > LOOK_DOWN_DEG + 5.0:
             self.moved_head_up += CONTROL_DT
         f = SensorFrame(t=b.t, dt=CONTROL_DT, tags=tags, gyro_z=b.gyro_z, applied_cmd=tuple(b.cmd), stepping=bool(b.stepping),
-                        track_speed=abs(b.vl + b.vr) / 2, head_down=abs(self.pitch - LOOK_DOWN_DEG) < 5.0)
+                        track_speed=abs(b.vl + b.vr) / 2, head_down=abs(self.pitch - LOOK_DOWN_DEG) < 5.0,
+                        tag_views=views if self.tell else None)
         out = nav.step(f)
         self.events += out.events
         b.apply(out)
@@ -124,7 +131,7 @@ class TagLoop:
 
 
 def round_trip(job: dict) -> dict:
-    """job：layout、size、z、goal、seed，選填 soft、place_sigma（標籤量錯）、misread、hide。"""
+    """job：layout、size、z、goal、seed，選填 soft、place_sigma（標籤量錯）、misread、hide、sigma0、tell、hide_first、off（不找標籤）。"""
     rng = np.random.default_rng(job["seed"] + 9000)
     base = synthetic_home()
     layout = LAYOUTS.get(job["layout"], [])
@@ -143,7 +150,8 @@ def round_trip(job: dict) -> dict:
     hide = set(job.get("hide", ()))
     if hide:
         true_map = replace(true_map, tags={i: t for i, t in true_map.tags.items() if i not in hide})
-    lp = TagLoop(nav_map, job["seed"], true_map=true_map, tags_on=job["layout"] != "none", **kw)
+    kw |= {k: job[k] for k in ("sigma0", "tell", "hide_first") if k in job}
+    lp = TagLoop(nav_map, job["seed"], true_map=true_map, tags_on=job["layout"] != "none" and not job.get("off"), **kw)
     lp.cam.pitch_err += job.get("pitch_bias_deg", 0.0)
     lp.cam.misread = {int(k): v for k, v in job.get("misread", {}).items()}
     gx, gy = GOALS[job["goal"]]

@@ -78,6 +78,9 @@ class SensorFrame:
     door_looks: list = field(default_factory=list)
     #: 抬頭看的時間還夠不夠再看一次（感知端的上限）；None＝沒有上限的來源（mock）
     look_ok: bool | None = None
+    #: 這一拍收到幾張「真的看了」的找標籤影像（感知端 `reason: ok`，有沒有標籤都算；頭在動、姿勢不對、太暗的不算）。
+    #: None＝來源說不出來，不能當成「看了但沒有標籤」
+    tag_views: int | None = None
 
 
 @dataclass
