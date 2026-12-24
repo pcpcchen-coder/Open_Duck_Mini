@@ -179,6 +179,8 @@ class BackgroundGyro:
         self.last_error = ""
         self._last: tuple[float, float] | None = None  # (t, 扣偏差後的 rate)
         self._raw: float | None = None
+        #: 第幾段航向。晶片重新初始化後 +1（`new_epoch`）：之前記下的航向與零點偏差都不能再用
+        self.epoch = 0
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -191,6 +193,15 @@ class BackgroundGyro:
         """換零點偏差（`BiasTracker` 靜止時估的）；之後的讀值用新的扣，已經積分的航向不重算。"""
         with self._lock:
             self.bias = float(bias)
+
+    def new_epoch(self) -> None:
+        """航向斷過、接不回來（晶片重新初始化）：開始新的一段。
+
+        `yaw` 的數字不歸零：歸零會讓拿兩次讀值相減算轉速的人（導航）看到一下很大的假轉動。中間真的轉了多少
+        沒有人知道，所以拿舊讀值當基準的都要看 `epoch` 作廢；下一筆讀值不和舊的那一筆積分。"""
+        with self._lock:
+            self.epoch += 1
+            self._last = self._raw = None
 
     def start(self) -> None:
         if self._thread is None:

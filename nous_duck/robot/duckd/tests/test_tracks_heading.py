@@ -351,6 +351,10 @@ def test_imu_responding_with_empty_values_is_not_ok(tmp_path):
     """2026-12-24 實機：晶片像是斷電重置過，I2C 讀得到、值全是 None；`ok` 還是 true，控制台會顯示成正常。"""
     class ResetBno(FakeBno055):
         dead = False
+        mode = 0x0C  # 模式沒變、只是值全空：不算重置，不重新初始化
+
+        def _read_register(self, reg):
+            return 0
 
         def _r(self, name, val):
             v = super()._r(name, val)
@@ -380,6 +384,130 @@ def test_imu_responding_with_empty_values_is_not_ok(tmp_path):
     run_for(2.0)
     st = imu.status(clock.t)
     assert not st["ok"] and "過期" in st["error"]
+
+
+class ResettableBno(FakeBno055):
+    """mock：可以「斷電重置」（停在設定模式、值全空）與「斷線」（I2C 丟例外）。重置後暫存器的實際值沒有在實機確認。"""
+
+    def __init__(self):
+        super().__init__()
+        self._mode, self.unplugged = 0x0C, False
+
+    @property
+    def mode(self):
+        if self.unplugged:
+            raise OSError(6, "No such device or address（fixture）")
+        return self._mode
+
+    def _read_register(self, reg):
+        return {0x39: 0x00, 0x3A: 0x00}[reg]
+
+    def _r(self, name, val):
+        if self.unplugged:
+            raise OSError(6, "No such device or address（fixture）")
+        val = super()._r(name, val)
+        if self._mode == 0x0C:
+            return val
+        return 0 if name == "temperature" else (0, 0, 0, 0) if name == "calibration_status" else (None, None, None)
+
+
+def resettable(tmp_path, fail=False):
+    calls = []
+
+    def reinit(dev):
+        calls.append(dev)
+        if fail:
+            raise OSError("fixture")
+        dev._mode = 0x0C
+    dev, clock = ResettableBno(), FakeClock()
+    imu = DuckdImu(opener=lambda: (dev, lambda: None, "BNO055（fixture）"), reinit=reinit,
+                   calibration_path=tmp_path / "none.json", clock=clock, start_thread=False)
+
+    def run_for(seconds):
+        for _ in range(round(seconds / 0.02)):
+            clock.t += 0.02
+            imu.gyro.sample_once()
+    run_for(1.0)
+    return imu, dev, clock, calls, run_for
+
+
+def test_imu_reset_is_reinitialised_and_waits_until_stable(tmp_path, caplog):
+    imu, dev, clock, calls, run_for = resettable(tmp_path)
+    yaw = imu.gyro.read(clock.t).yaw
+    dev._mode = 0x00
+    run_for(0.4)
+    assert not calls  # 還沒滿 RESET_CONFIRM_S
+    run_for(0.2)
+    assert len(calls) == 1 and imu.gyro.epoch == 1
+    assert "操作模式 0x00、系統狀態 0x00、系統錯誤 0x00" in caplog.text
+    run_for(4.0)
+    st = imu.status(clock.t)
+    assert not st["ok"] and "重新初始化後等" in st["error"] and imu.gyro.read(clock.t) is None
+    assert st["reinit"]["settling"] and st["reinit"]["count"] == 1 and not st["reinit"]["gave_up"]
+    errors = st["read_errors"]
+    run_for(1.2)
+    st = imu.status(clock.t)
+    assert st["ok"] and not st["reinit"]["settling"] and st["read_errors"] == errors  # 等穩定不算讀取錯誤
+    # 數字接著舊的（不歸零、也不補斷掉那一段）：拿兩次讀值相減的人看不到假的大轉動
+    assert 0 <= imu.gyro.read(clock.t).yaw - yaw < 0.2
+
+
+def test_imu_disconnect_alone_never_reinitialises(tmp_path):
+    imu, dev, clock, calls, run_for = resettable(tmp_path)
+    dev.unplugged = True
+    run_for(5.0)
+    assert not calls and "過期" in imu.status(clock.t)["error"]
+    dev.unplugged = False  # 接回來、晶片沒重置過：照舊直接恢復
+    run_for(0.1)
+    assert imu.status(clock.t)["ok"] and not calls and imu.gyro.epoch == 0
+
+
+def test_imu_dropout_while_settling_restarts_the_wait(tmp_path):
+    imu, dev, clock, calls, run_for = resettable(tmp_path)
+    dev._mode = 0x00
+    run_for(4.0)
+    dev.unplugged = True
+    run_for(0.1)
+    dev.unplugged = False
+    run_for(4.0)
+    assert imu.gyro.read(clock.t) is None
+    run_for(1.2)
+    assert imu.gyro.read(clock.t) is not None and len(calls) == 1
+
+
+def test_imu_gives_up_after_repeated_resets(tmp_path, caplog):
+    imu, dev, clock, calls, run_for = resettable(tmp_path)
+    for _ in range(4):
+        dev._mode = 0x00
+        run_for(6.0)
+    st = imu.status(clock.t)
+    assert len(calls) == 3 and st["reinit"]["gave_up"] and st["reinit"]["count"] == 3
+    assert not st["ok"] and "停止重試" in st["error"] and imu.gyro.read(clock.t) is None
+    assert sum("不再重試" in m for m in caplog.messages) == 1  # 只記一次
+
+
+def test_imu_failed_reinit_counts_as_an_attempt(tmp_path):
+    imu, dev, clock, calls, run_for = resettable(tmp_path, fail=True)
+    dev._mode = 0x00
+    run_for(10.0)
+    st = imu.status(clock.t)
+    assert len(calls) == 3 and st["reinit"]["failed"] == 3 and st["reinit"]["gave_up"]
+
+
+def test_new_heading_epoch_voids_bias_and_running_turn(tmp_path):
+    """重新初始化後不沿用舊的零點偏差與轉向起點；停掉的轉向不自己續走，要重新出力。"""
+    t, bus, g, now = started(tmp_path)
+    assert t.turn(90, "a", 1.0, None, now)["ok"]
+    now = run(t, now, 0.1)
+    core = t.core
+    assert core.turn.active and core.bias.ready
+    g.epoch = 1
+    now = run(t, now, DT)
+    assert not core.turn.active and core.turn.result == "imu_lost"
+    assert core.heading_problem(now)[0] == "imu_bias_not_ready"
+    assert core.heading_snapshot(now)["epoch"] == 1
+    now = run(t, now, 3.0)
+    assert core.bias.ready and not core.turn.active
 
 
 def test_imu_bad_calibration_file_is_invalid(tmp_path):
