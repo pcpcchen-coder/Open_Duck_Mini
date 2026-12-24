@@ -26,7 +26,7 @@
    執行器被殺掉時，duckd 最多 0.3 s 後照斜坡停車。
 4. 外部停止：送出過指令之後，`drive-status` 的 `state` 變成 `stopping`／`off`（不是自己送的停止）→ 任務取消，
    `cause: stopped_externally`（這一趟發生的行駛中低電壓停車——`fault` 有 `low_voltage` 開頭的一條或 `low_voltage.hold_remaining_s` > 0——改成 `cause: low_voltage`，A 線 #288；
-   `drive-start`／`drive-cmd` 回 `reason: low_voltage` 也一樣），不再 `drive-start`、不送指令、不送 `drive-stop`。重新 `drive-start` 只在任務一開始、
+   `drive-start`／`drive-cmd` 回 `reason: low_voltage` 也一樣；傾斜停車 `tilt`、讀不到傾角 `tilt_unknown`（A 線 #345）同樣處理，只看 `fault`），不再 `drive-start`、不送指令、不送 `drive-stop`。重新 `drive-start` 只在任務一開始、
    還沒送出過指令時做（例如等零偏）。
 5. 看門狗：`drive-status` 連續讀不到超過 0.3 s、duckd 回 estop 或 `imu_*` → 送一次 `drive-stop`，任務取消（cause 照實）。
 6. 任務結束（成功、失敗、看門狗取消）→ `drive-stop`；讓給人或外部停止的取消不送。
@@ -132,8 +132,9 @@ class RunnerConfig:
 
 
 #: 失敗時不抬頭的原因（安全或硬體；A 線 2026-12-21 提案、整合線定）。其他失敗（被停下、被擋、看不清楚、迷路）抬頭：旁邊多半有人。
+#: 傾斜（A 線 #345）：車歪著時抬頭會讓重心變高。
 #: duckd 自己也會擋（`look.last.rise_veto`：行駛低電壓保持期、履帶 fault、頭部保護、電池預警），runner 當掉過期時也擋得到。
-NO_RISE_CAUSES = frozenset({"low_voltage", "estop", "duckd_unreachable", "drive_mismatch", "odometry_lost"})
+NO_RISE_CAUSES = frozenset({"low_voltage", "tilt", "tilt_unknown", "estop", "duckd_unreachable", "drive_mismatch", "odometry_lost"})
 #: 失敗時做頭暈表情＋音效的失敗（reason, cause）：ADR-0029 的兩種（暫定範圍；要擴大另外問使用者）。
 FAIL_EXPRESS = frozenset({("lost", "vision_unavailable"), ("blocked", "front_obstacle")})
 FAIL_EXPRESSION = "dizzy"  # 眼睛的頭暈表情；duckd 依表情配音效 dizzy_wobble（ADR-0024）
@@ -453,6 +454,25 @@ def low_voltage_stop(st: dict | None) -> bool:
         return False
 
 
+#: duckd 傾角停車的原因（A 線 #345）：`fault` 那一條的開頭，也是 `drive-*` 回覆的 `reason`
+TILT_CAUSES = ("tilt_unknown", "tilt")
+
+
+def tilt_stop(st: dict | None) -> str | None:
+    """duckd 是不是**這一趟**因為傾斜（`tilt`）或讀不到傾角（`tilt_unknown`）停車。只看 `fault`（drive-start 時清掉）：
+    `tilt.latched` 也可能是別的原因先停、之後車才歪，`last_trip`、`last_stop` 可能是上一趟的，都不拿來當原因。"""
+    for f in (st or {}).get("fault") or []:
+        code = str(f).partition("：")[0]
+        if code in TILT_CAUSES:
+            return code
+    return None
+
+
+def tilt_latched(st: dict | None) -> bool:
+    t = (st or {}).get("tilt")
+    return isinstance(t, dict) and bool(t.get("latched"))
+
+
 class NavRunner:
     """一個任務的執行器。`request(req) -> dict | None` 是 duckd 本機控制介面（測試時換成假 duckd）。"""
 
@@ -543,8 +563,9 @@ class NavRunner:
             self.result.preempted = {"from": "drive-start", "owner": r.get("owner")}
             self._abort(self._voice_stop(self._last_st) or "operator_preempted", send_stop=False)
             return False
-        if r and str(r.get("reason", "")) in ("imu_unavailable", "imu_calibration_invalid", "low_voltage"):
-            # imu_bias_not_ready 是暫時的：靜止 1 s 後再試。low_voltage：duckd 剛因行駛中低電壓停車、保留期內（A 線 #288）
+        if r and str(r.get("reason", "")) in ("imu_unavailable", "imu_calibration_invalid", "low_voltage", *TILT_CAUSES):
+            # imu_bias_not_ready 是暫時的：靜止 1 s 後再試。low_voltage：duckd 剛因行駛中低電壓停車、保留期內（A 線 #288）。
+            # tilt：要人扶正才會解除，重試沒有用（A 線 #345）
             self._abort(str(r["reason"]), send_stop=False)
         return False
 
@@ -592,7 +613,7 @@ class NavRunner:
             # 只看 owner 抓不到）。
             self.result.stopped = {"state": st.get("state"), "fault": list(st.get("fault") or [])}
             vs = self._voice_stop(st)
-            self._abort(vs or ("low_voltage" if low_voltage_stop(st) else "stopped_externally"), send_stop=False)
+            self._abort(vs or tilt_stop(st) or ("low_voltage" if low_voltage_stop(st) else "stopped_externally"), send_stop=False)
             return self.result
 
         out = self.nav.step(frame)
@@ -625,8 +646,8 @@ class NavRunner:
             if reason == "preempted":  # 人在開車：讓，不重試、不搶回來（§2.3 第 1 點）；本機語音停車也是操作者身分
                 self.result.preempted = {"from": "drive-cmd", "owner": r.get("owner")}
                 self._abort(self._voice_stop(self._last_st) or "operator_preempted", send_stop=False)
-            elif reason == "low_voltage":  # duckd 已照斜坡停車（A 線 #288）：不送 drive-stop，任務失敗
-                self._abort("low_voltage", send_stop=False)
+            elif reason == "low_voltage" or reason in TILT_CAUSES:  # duckd 已照斜坡停車（A 線 #288、#345）：不送 drive-stop，任務失敗
+                self._abort(reason, send_stop=False)
             elif reason.startswith("imu_") or reason == "estop" or "estop" in str(r.get("error", "")).lower() or "緊急停止" in str(r.get("error", "")):
                 self._abort(reason or "estop")
         return self.result
@@ -679,7 +700,8 @@ class NavRunner:
         if not self.cfg.head_look or hl["sent"] == 0 or hl["released"] is not None:
             return
         r = self.result
-        rise = release_rise(r.ok, r.reason, r.cause, self.arrive_rise)
+        # 別的原因先停、之後車才歪也一樣不抬（A 線 #345 的 latched）
+        rise = release_rise(r.ok, r.reason, r.cause, self.arrive_rise) and not tilt_latched(self._last_st)
         rep = self.request({"cmd": "head-look", "source": SOURCE, "release": True, "rise": rise})
         last = (((rep or {}).get("look") or {}).get("last") or {}) if isinstance(rep, dict) else {}
         hl["released"] = {"rise": rise, "ok": bool(rep and rep.get("ok")), "rise_veto": last.get("rise_veto")}
