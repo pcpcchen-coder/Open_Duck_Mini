@@ -15,7 +15,6 @@ import threading
 import time
 from pathlib import Path
 
-from .walk_session import read_throttled
 from .body import EngageError
 
 
@@ -55,6 +54,7 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
                 "settings": getattr(core, "settings_status", None),
                 "wake": dict(getattr(core, "wake_stats", {})),
                 "voice_relay": core.voice.stats() if getattr(core, "voice", None) else None,
+                "pi_power": core.pi_power.view() if getattr(core, "pi_power", None) is not None else None,
                 "voice_move": core.drive_moves.view(now) if getattr(core, "drive_moves", None) is not None else None,
                 "voice_mission": core.missions.view(now) if getattr(core, "missions", None) is not None else None,
                 "posture": core.posture_status() if hasattr(core, "posture_status") else None,
@@ -242,7 +242,7 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
             r["actual_deg"] = core.head_view(t).get("actual_deg")
             b = core.battery.status(t) if hasattr(core, "battery") else {}
             r["filtered_v"], r["filtered_v_age_s"] = b.get("filtered_v"), b.get("reading_age_s")
-            r["throttled"] = getattr(core, "read_throttled", read_throttled)()  # 讀不到（不是 Pi）是 null
+            r["throttled"] = core.read_throttled()  # 背景讀的快取；讀不到（不是 Pi）是 null
             return r
         if cmd == "mission":
             # 任務心跳（ADR-0032 §4.1.2）：導航每 0.5 s 送一次 {id, origin, phase, ttl_s ≤ 1}；release:true 結束。

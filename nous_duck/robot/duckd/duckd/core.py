@@ -220,6 +220,9 @@ class Duckd:
         self._rest_guard_idle_noted = False
         #: 用說的出發（ADR-0032）：__main__ 給了 --nav-map／--nav-python 才打開（missions.cfg）
         self.missions = VoiceMissions(self, None)
+        #: Pi 供電旗標的快取（pi_power.py，__main__ 接上背景讀取）；沒接就是「不知道」。**不能在這裡開子行程**
+        self.read_throttled = lambda: None
+        self.pi_power = None
         #: 用說的短距離移動（duck-link `move`，ADR-0034）：有 --tracks 與 duck-voice 通道才支援
         self.drive_moves = VoiceMoves(self)
         self._battery_next = -math.inf  # 下一次可以插播的時間
@@ -2379,6 +2382,7 @@ class Duckd:
             if self.walk is not None:
                 self.walk.step(now)
             if self.tracks is not None:
+                self.tracks.pi_throttled = self.read_throttled()
                 self.tracks.step(now)
             self._auto_engage_step(now, r)
             r = self.reading  # 接手或放開後重讀過

@@ -189,7 +189,7 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 - **怎麼動**：直行用陀螺儀維持出發時的方向，距離是鏈輪里程（打滑、跳齒量不到）；原地轉用 `drive-turn` 同一套（BNO055）。左右是鴨子自己的左右，`turn_deg` 正＝左。
 - **停**：停止句、Nous 的 `stop`、控制台（搖桿或停止鈕，一定蓋過）、停止句約 1 s 沒在聽、低電壓停車、急停、跌倒、IMU 讀不到。新的 `move` 會先停下舊的再開始；被拒絕的新 `move` 不影響正在跑的。這時新 `move` 的 ack 要等舊的停穩（最多 2 s）再等停止句（最多 1 s），可能比一般的 1 s 久；超過指令的 `ttl_ms` 就回 `expired`、不動。行駛中受理了 `go_to` 或控制台開始導航，`move` 就停。
 - **結果**：停穩後送一次 `walk_done`（`data.kind: "move"`、`result`、`requested`、`actual {distance_m, turn_deg}`、`duration_s`，原因在 `event.reason`）。與 Nous 斷線時照走完，重連後補送。
-- **限制**：**沒有防撞**，不看前方鏡頭，前面有東西會撞上，後退看不到。throttled 只在出發前查一次，行駛中只有履帶的低電壓停車（7.3 V）。停止句在行駛噪音下的漏聽率還沒量。
+- **限制**：**沒有防撞**，不看前方鏡頭，前面有東西會撞上，後退看不到。行駛中的電壓監看見「履帶驅動」的低電壓停車與 Pi 欠壓停車；`walk_done` 的 `data.cause` 是 `drive_servo` 或 `pi_under_voltage`。停止句在行駛噪音下的漏聽率還沒量。
 - `duckd-ctl status` 的 `voice_move` 看得到上限、進行中的與上一次結果。
 - **相對轉頭**：`look` 帶 `relative: true` 時，各軸是相對「目前頭部目標」的位移；ack 的 `applied` 一律是絕對目標，一樣受上下限與視窗限制。`hello.look_relative: true`。
 - **`ack.cause`**：`look`／`gesture`／`track` 被拒絕時多帶細原因：`head_not_engaged`、`head_engaging`（對話中正要自動接手，稍後再送）、`head_releasing`、`rest_period`。`move` 的 `cause` 是檢查沒過的那一項（例如 `throttled`、`voltage_unknown`）。
@@ -421,6 +421,13 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
   - 分得出原因：`drive-status.last_stop` 是 `{source:null, cause:"low_voltage", why, t}`；`fault` 有一條 `low_voltage：…`；正在跑的 `drive-turn` 結果是 `low_voltage`（不是 safety）；`drive-status.low_voltage` 是 `{stop_v, confirm, hold_s, consecutive, hold_remaining_s, last_trip{t, threshold_v, consecutive, readings[{id, voltage}], why}}`。
   - 這是電池撐不住大電流的早期停車，不鎖住；duck_tracks 安全監看的電壓門檻（6.6 V，舵機保護，鎖住）、duckd 的 6.6 V 電池門檻照舊。Pi 的 throttled 不在這裡（台架腳本照舊「非 0x0 就停」）。
   - 驗證層級：單元測試（SpyBus 模擬匯流排＋假陀螺儀，mock，`tests/test_tracks_low_voltage.py`）。假 duckd 只有欄位形狀、不會觸發。**沒有實機**。
+- **任務行駛中 Pi 欠壓停車**（2026-12-24，整合線的決定，使用者還沒表示意見）：`duckd/pi_power.py`。
+  - 背景執行緒每秒跑一次 `vcgencmd get_throttled` 放進快取，控制迴圈與出發前的檢查只看快取，不會等。超過 5 s 沒更新就是「不知道」。
+  - 導航或用說的移動（來源 `mission`）行駛中，旗標的 0x1（現在欠壓）出現一次就照斜坡停車，走和低電壓停車同一套欄位（`cause: "low_voltage"`、`fault`），`low_voltage.last_trip.kind` 是 `pi_under_voltage`（驅動舵機的是 `drive_servo`）。10 s 內任務不能再出發。
+  - **人自己開車（`operator`）不停、也不擋**。降頻、過熱旗標（0x2、0x4、0x8）行駛中不停，只有出發前會拒絕。
+  - 行駛中讀不到旗標不停車：那是讀取失敗，不是欠壓，驅動舵機的低電壓停車照常在看。出發前讀不到就不出發。**沒停不代表沒欠壓**：這時記一筆 log，`drive-status.low_voltage.pi` 是 `{throttled, monitored, unmonitored_s}`（`unmonitored_s` 是 duckd 啟動以來、履帶扭力開著卻讀不到旗標的累計秒數，只增不減，duckd 重啟歸零；要看某一趟就取前後的差），`walk_done` 與語音任務的 `mission_done`／`mission_failed` 帶 `data.pi_unmonitored_s`（那一趟沒監看幾秒，沒有就不帶）。從控制台點地圖開的導航，結果是導航自己寫的，**目前不帶**，之後由導航取上面的前後差。快取過期前的 5 s 不算進去。
+  - 限制：每秒才讀一次，很短的欠壓看不到；突然斷電來不及停。**不取代共用電源期間實機測試的人工監控**（throttled 與舵機電壓照舊要記）。`duckd-ctl status` 的 `pi_power` 有 `label`（例如「Pi 供電：不知道」）、旗標與 `age_s`（多久前讀到的）。
+  - 驗證層級：單元測試（假旗標、模擬匯流排，`tests/test_pi_power.py`）。**沒有實機**。
 - **還沒有**：翻倒（傾角）保護（duckd 有 BNO055 了，但只用 z 軸當航向）。
 - **控制端消失時輪子不會停**：輪模式（模式 1）的舵機照最後寫進去的速度一直轉，直到收到新指令或斷電。三種情況：
   1. **Pi 斷電或當機、舵機電源還在**（12-11 的斷電就是這樣，腿還硬著）：duckd、systemd 都不在了，軟體完全救不到。**最需要處理。**
