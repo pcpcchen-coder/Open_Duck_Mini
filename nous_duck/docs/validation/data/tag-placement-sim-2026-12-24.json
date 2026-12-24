@@ -1,0 +1,1471 @@
+{
+ "mock": true,
+ "note": "平面運動學模擬＋合成的家＋mock 標籤觀測；不是實機。tracks_sim.tag_study --first-seed 1000",
+ "layouts": {
+  "seeds": 40,
+  "groups": [
+   {
+    "layout": "none",
+    "tags": 0,
+    "goal": "hall",
+    "n": 40,
+    "out_real": 32,
+    "back_real": 34,
+    "wrong_ok": 14,
+    "touched_trips": 4,
+    "out_err_p50_p95": [
+     0.14,
+     0.39
+    ],
+    "back_err_p50_p95": [
+     0.13,
+     0.41
+    ],
+    "stops": 0.0,
+    "time_s": 55,
+    "rejected": 0,
+    "fail": {},
+    "used": {},
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "none",
+    "tags": 0,
+    "goal": "room",
+    "n": 40,
+    "out_real": 30,
+    "back_real": 0,
+    "wrong_ok": 10,
+    "touched_trips": 16,
+    "out_err_p50_p95": [
+     0.23,
+     1.01
+    ],
+    "back_err_p50_p95": null,
+    "stops": 0.0,
+    "time_s": 64,
+    "rejected": 0,
+    "fail": {
+     "dead_reckoning_limit": 40
+    },
+    "used": {},
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door2_hall",
+    "tags": 2,
+    "goal": "hall",
+    "n": 40,
+    "out_real": 40,
+    "back_real": 40,
+    "wrong_ok": 0,
+    "touched_trips": 2,
+    "out_err_p50_p95": [
+     0.08,
+     0.13
+    ],
+    "back_err_p50_p95": [
+     0.1,
+     0.23
+    ],
+    "stops": 2.2,
+    "time_s": 113,
+    "rejected": 0,
+    "fail": {},
+    "used": {
+     "1": 163
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door2_hall",
+    "tags": 2,
+    "goal": "room",
+    "n": 40,
+    "out_real": 39,
+    "back_real": 38,
+    "wrong_ok": 2,
+    "touched_trips": 2,
+    "out_err_p50_p95": [
+     0.13,
+     0.29
+    ],
+    "back_err_p50_p95": [
+     0.14,
+     0.3
+    ],
+    "stops": 3.0,
+    "time_s": 141,
+    "rejected": 0,
+    "fail": {
+     "dead_reckoning_limit": 1
+    },
+    "used": {
+     "0": 101,
+     "1": 124
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "end2_door1",
+    "tags": 3,
+    "goal": "hall",
+    "n": 40,
+    "out_real": 40,
+    "back_real": 40,
+    "wrong_ok": 0,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.05,
+     0.1
+    ],
+    "back_err_p50_p95": [
+     0.06,
+     0.09
+    ],
+    "stops": 1.6,
+    "time_s": 94,
+    "rejected": 0,
+    "fail": {},
+    "used": {
+     "0": 117,
+     "2": 46
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "end2_door1",
+    "tags": 3,
+    "goal": "room",
+    "n": 40,
+    "out_real": 40,
+    "back_real": 40,
+    "wrong_ok": 0,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.15,
+     0.22
+    ],
+    "back_err_p50_p95": [
+     0.05,
+     0.08
+    ],
+    "stops": 3.1,
+    "time_s": 160,
+    "rejected": 0,
+    "fail": {},
+    "used": {
+     "0": 115,
+     "1": 79,
+     "2": 107
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "tags": 6,
+    "goal": "hall",
+    "n": 40,
+    "out_real": 40,
+    "back_real": 40,
+    "wrong_ok": 0,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.05,
+     0.1
+    ],
+    "back_err_p50_p95": [
+     0.06,
+     0.09
+    ],
+    "stops": 1.6,
+    "time_s": 94,
+    "rejected": 0,
+    "fail": {},
+    "used": {
+     "2": 46,
+     "4": 117
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "tags": 6,
+    "goal": "room",
+    "n": 40,
+    "out_real": 40,
+    "back_real": 40,
+    "wrong_ok": 0,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.11,
+     0.14
+    ],
+    "back_err_p50_p95": [
+     0.05,
+     0.1
+    ],
+    "stops": 3.0,
+    "time_s": 177,
+    "rejected": 0,
+    "fail": {},
+    "used": {
+     "1": 89,
+     "2": 92,
+     "4": 118,
+     "5": 81
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "wall_2.0m",
+    "tags": 13,
+    "goal": "hall",
+    "n": 40,
+    "out_real": 40,
+    "back_real": 40,
+    "wrong_ok": 0,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.04,
+     0.07
+    ],
+    "back_err_p50_p95": [
+     0.05,
+     0.11
+    ],
+    "stops": 2.0,
+    "time_s": 139,
+    "rejected": 0,
+    "fail": {},
+    "used": {
+     "0": 132,
+     "1": 41,
+     "4": 36,
+     "7": 75,
+     "8": 55,
+     "9": 63
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "wall_2.0m",
+    "tags": 13,
+    "goal": "room",
+    "n": 40,
+    "out_real": 40,
+    "back_real": 40,
+    "wrong_ok": 0,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.1,
+     0.13
+    ],
+    "back_err_p50_p95": [
+     0.05,
+     0.11
+    ],
+    "stops": 3.2,
+    "time_s": 209,
+    "rejected": 0,
+    "fail": {},
+    "used": {
+     "0": 159,
+     "1": 42,
+     "4": 55,
+     "5": 71,
+     "7": 74,
+     "8": 38,
+     "9": 154,
+     "10": 75,
+     "12": 1
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "wall_1.0m",
+    "tags": 17,
+    "goal": "hall",
+    "n": 40,
+    "out_real": 40,
+    "back_real": 40,
+    "wrong_ok": 0,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.06,
+     0.11
+    ],
+    "back_err_p50_p95": [
+     0.06,
+     0.1
+    ],
+    "stops": 1.6,
+    "time_s": 104,
+    "rejected": 0,
+    "fail": {},
+    "used": {
+     "0": 83,
+     "1": 39,
+     "4": 1,
+     "5": 2,
+     "9": 44,
+     "10": 2,
+     "11": 1,
+     "12": 42,
+     "13": 3
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "wall_1.0m",
+    "tags": 17,
+    "goal": "room",
+    "n": 40,
+    "out_real": 40,
+    "back_real": 40,
+    "wrong_ok": 0,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.11,
+     0.17
+    ],
+    "back_err_p50_p95": [
+     0.05,
+     0.1
+    ],
+    "stops": 3.2,
+    "time_s": 194,
+    "rejected": 0,
+    "fail": {},
+    "used": {
+     "0": 90,
+     "1": 54,
+     "4": 1,
+     "5": 15,
+     "6": 14,
+     "7": 53,
+     "9": 84,
+     "11": 3,
+     "12": 122,
+     "13": 44,
+     "15": 33,
+     "16": 35
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   }
+  ]
+ },
+ "sensitivity": {
+  "seeds": 15,
+  "groups": [
+   {
+    "layout": "door4_end2",
+    "z": 0.35,
+    "tags": 6,
+    "goal": "hall",
+    "n": 15,
+    "out_real": 13,
+    "back_real": 13,
+    "wrong_ok": 4,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.18,
+     0.34
+    ],
+    "back_err_p50_p95": [
+     0.19,
+     0.34
+    ],
+    "stops": 0.0,
+    "time_s": 55,
+    "rejected": 0,
+    "fail": {},
+    "used": {},
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "z": 0.35,
+    "tags": 6,
+    "goal": "room",
+    "n": 15,
+    "out_real": 11,
+    "back_real": 0,
+    "wrong_ok": 4,
+    "touched_trips": 4,
+    "out_err_p50_p95": [
+     0.24,
+     0.95
+    ],
+    "back_err_p50_p95": null,
+    "stops": 0.0,
+    "time_s": 64,
+    "rejected": 0,
+    "fail": {
+     "dead_reckoning_limit": 15
+    },
+    "used": {},
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "z": 0.6,
+    "tags": 6,
+    "goal": "hall",
+    "n": 15,
+    "out_real": 15,
+    "back_real": 15,
+    "wrong_ok": 0,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.07,
+     0.09
+    ],
+    "back_err_p50_p95": [
+     0.06,
+     0.08
+    ],
+    "stops": 1.5,
+    "time_s": 85,
+    "rejected": 0,
+    "fail": {},
+    "used": {
+     "2": 30,
+     "4": 15
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "z": 0.6,
+    "tags": 6,
+    "goal": "room",
+    "n": 15,
+    "out_real": 14,
+    "back_real": 13,
+    "wrong_ok": 0,
+    "touched_trips": 1,
+    "out_err_p50_p95": [
+     0.15,
+     0.23
+    ],
+    "back_err_p50_p95": [
+     0.05,
+     0.08
+    ],
+    "stops": 2.2,
+    "time_s": 113,
+    "rejected": 0,
+    "fail": {
+     "dead_reckoning_limit": 2
+    },
+    "used": {
+     "1": 4,
+     "2": 26,
+     "3": 13,
+     "4": 13
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "z": 0.75,
+    "tags": 6,
+    "goal": "hall",
+    "n": 15,
+    "out_real": 15,
+    "back_real": 15,
+    "wrong_ok": 0,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.06,
+     0.08
+    ],
+    "back_err_p50_p95": [
+     0.05,
+     0.08
+    ],
+    "stops": 2.0,
+    "time_s": 117,
+    "rejected": 0,
+    "fail": {},
+    "used": {
+     "2": 43,
+     "4": 44
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "z": 0.75,
+    "tags": 6,
+    "goal": "room",
+    "n": 15,
+    "out_real": 15,
+    "back_real": 15,
+    "wrong_ok": 0,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.11,
+     0.13
+    ],
+    "back_err_p50_p95": [
+     0.06,
+     0.08
+    ],
+    "stops": 3.0,
+    "time_s": 177,
+    "rejected": 0,
+    "fail": {},
+    "used": {
+     "1": 32,
+     "2": 37,
+     "3": 3,
+     "4": 41,
+     "5": 29
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "z": 1.1,
+    "tags": 6,
+    "goal": "hall",
+    "n": 15,
+    "out_real": 15,
+    "back_real": 15,
+    "wrong_ok": 0,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.06,
+     0.08
+    ],
+    "back_err_p50_p95": [
+     0.12,
+     0.19
+    ],
+    "stops": 1.0,
+    "time_s": 82,
+    "rejected": 0,
+    "fail": {},
+    "used": {
+     "2": 15,
+     "4": 29
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "z": 1.1,
+    "tags": 6,
+    "goal": "room",
+    "n": 15,
+    "out_real": 15,
+    "back_real": 15,
+    "wrong_ok": 0,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.1,
+     0.14
+    ],
+    "back_err_p50_p95": [
+     0.1,
+     0.13
+    ],
+    "stops": 2.5,
+    "time_s": 163,
+    "rejected": 0,
+    "fail": {},
+    "used": {
+     "1": 33,
+     "2": 24,
+     "4": 35,
+     "5": 29
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "z": 1.3,
+    "tags": 6,
+    "goal": "hall",
+    "n": 15,
+    "out_real": 15,
+    "back_real": 15,
+    "wrong_ok": 0,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.06,
+     0.08
+    ],
+    "back_err_p50_p95": [
+     0.11,
+     0.2
+    ],
+    "stops": 1.1,
+    "time_s": 85,
+    "rejected": 0,
+    "fail": {},
+    "used": {
+     "2": 15,
+     "4": 30
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "z": 1.3,
+    "tags": 6,
+    "goal": "room",
+    "n": 15,
+    "out_real": 15,
+    "back_real": 15,
+    "wrong_ok": 0,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.13,
+     0.2
+    ],
+    "back_err_p50_p95": [
+     0.08,
+     0.19
+    ],
+    "stops": 2.2,
+    "time_s": 145,
+    "rejected": 0,
+    "fail": {},
+    "used": {
+     "1": 19,
+     "2": 22,
+     "4": 30,
+     "5": 29
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "size": 0.1,
+    "tags": 6,
+    "goal": "hall",
+    "n": 15,
+    "out_real": 15,
+    "back_real": 15,
+    "wrong_ok": 0,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.05,
+     0.08
+    ],
+    "back_err_p50_p95": [
+     0.05,
+     0.1
+    ],
+    "stops": 2.5,
+    "time_s": 113,
+    "rejected": 0,
+    "fail": {},
+    "used": {
+     "2": 45,
+     "4": 29
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "size": 0.1,
+    "tags": 6,
+    "goal": "room",
+    "n": 15,
+    "out_real": 15,
+    "back_real": 15,
+    "wrong_ok": 0,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.14,
+     0.18
+    ],
+    "back_err_p50_p95": [
+     0.06,
+     0.11
+    ],
+    "stops": 3.1,
+    "time_s": 144,
+    "rejected": 0,
+    "fail": {},
+    "used": {
+     "2": 43,
+     "3": 1,
+     "4": 29,
+     "5": 15
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "soft": 0.08,
+    "tags": 6,
+    "goal": "hall",
+    "n": 15,
+    "out_real": 15,
+    "back_real": 15,
+    "wrong_ok": 0,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.06,
+     0.09
+    ],
+    "back_err_p50_p95": [
+     0.06,
+     0.09
+    ],
+    "stops": 2.0,
+    "time_s": 105,
+    "rejected": 0,
+    "fail": {},
+    "used": {
+     "2": 17,
+     "4": 57
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "soft": 0.08,
+    "tags": 6,
+    "goal": "room",
+    "n": 15,
+    "out_real": 14,
+    "back_real": 15,
+    "wrong_ok": 1,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.1,
+     0.23
+    ],
+    "back_err_p50_p95": [
+     0.06,
+     0.1
+    ],
+    "stops": 4.1,
+    "time_s": 191,
+    "rejected": 0,
+    "fail": {},
+    "used": {
+     "1": 23,
+     "2": 36,
+     "3": 7,
+     "4": 56,
+     "5": 24
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "soft": 0.16,
+    "tags": 6,
+    "goal": "hall",
+    "n": 15,
+    "out_real": 15,
+    "back_real": 15,
+    "wrong_ok": 0,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.06,
+     0.1
+    ],
+    "back_err_p50_p95": [
+     0.06,
+     0.11
+    ],
+    "stops": 1.0,
+    "time_s": 81,
+    "rejected": 0,
+    "fail": {},
+    "used": {
+     "2": 28,
+     "4": 16
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "soft": 0.16,
+    "tags": 6,
+    "goal": "room",
+    "n": 15,
+    "out_real": 15,
+    "back_real": 15,
+    "wrong_ok": 0,
+    "touched_trips": 1,
+    "out_err_p50_p95": [
+     0.16,
+     0.21
+    ],
+    "back_err_p50_p95": [
+     0.08,
+     0.14
+    ],
+    "stops": 1.6,
+    "time_s": 114,
+    "rejected": 0,
+    "fail": {},
+    "used": {
+     "1": 3,
+     "2": 35,
+     "4": 16,
+     "5": 2
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "pitch_bias_deg": -10,
+    "tags": 6,
+    "goal": "hall",
+    "n": 15,
+    "out_real": 15,
+    "back_real": 15,
+    "wrong_ok": 0,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.06,
+     0.08
+    ],
+    "back_err_p50_p95": [
+     0.08,
+     0.15
+    ],
+    "stops": 1.6,
+    "time_s": 96,
+    "rejected": 0,
+    "fail": {},
+    "used": {
+     "2": 17,
+     "4": 37
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "pitch_bias_deg": -10,
+    "tags": 6,
+    "goal": "room",
+    "n": 15,
+    "out_real": 15,
+    "back_real": 15,
+    "wrong_ok": 0,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.1,
+     0.12
+    ],
+    "back_err_p50_p95": [
+     0.06,
+     0.17
+    ],
+    "stops": 2.9,
+    "time_s": 182,
+    "rejected": 0,
+    "fail": {},
+    "used": {
+     "1": 33,
+     "2": 25,
+     "4": 37,
+     "5": 30
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "pitch_bias_deg": 10,
+    "tags": 6,
+    "goal": "hall",
+    "n": 15,
+    "out_real": 15,
+    "back_real": 15,
+    "wrong_ok": 0,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.06,
+     0.08
+    ],
+    "back_err_p50_p95": [
+     0.06,
+     0.09
+    ],
+    "stops": 1.5,
+    "time_s": 89,
+    "rejected": 0,
+    "fail": {},
+    "used": {
+     "2": 15,
+     "4": 42
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "pitch_bias_deg": 10,
+    "tags": 6,
+    "goal": "room",
+    "n": 15,
+    "out_real": 15,
+    "back_real": 15,
+    "wrong_ok": 0,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.11,
+     0.14
+    ],
+    "back_err_p50_p95": [
+     0.05,
+     0.09
+    ],
+    "stops": 3.0,
+    "time_s": 171,
+    "rejected": 0,
+    "fail": {},
+    "used": {
+     "1": 32,
+     "2": 36,
+     "3": 1,
+     "4": 44,
+     "5": 30
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "place_sigma": 0.05,
+    "tags": 6,
+    "goal": "hall",
+    "n": 15,
+    "out_real": 15,
+    "back_real": 15,
+    "wrong_ok": 0,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.06,
+     0.1
+    ],
+    "back_err_p50_p95": [
+     0.07,
+     0.12
+    ],
+    "stops": 1.6,
+    "time_s": 94,
+    "rejected": 0,
+    "fail": {},
+    "used": {
+     "2": 17,
+     "4": 41
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "place_sigma": 0.05,
+    "tags": 6,
+    "goal": "room",
+    "n": 15,
+    "out_real": 15,
+    "back_real": 15,
+    "wrong_ok": 0,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.1,
+     0.13
+    ],
+    "back_err_p50_p95": [
+     0.06,
+     0.11
+    ],
+    "stops": 3.1,
+    "time_s": 183,
+    "rejected": 0,
+    "fail": {},
+    "used": {
+     "1": 34,
+     "2": 34,
+     "4": 44,
+     "5": 30
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "place_sigma": 0.1,
+    "tags": 6,
+    "goal": "hall",
+    "n": 15,
+    "out_real": 15,
+    "back_real": 15,
+    "wrong_ok": 0,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.08,
+     0.16
+    ],
+    "back_err_p50_p95": [
+     0.09,
+     0.15
+    ],
+    "stops": 1.6,
+    "time_s": 94,
+    "rejected": 0,
+    "fail": {},
+    "used": {
+     "2": 18,
+     "4": 42
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "place_sigma": 0.1,
+    "tags": 6,
+    "goal": "room",
+    "n": 15,
+    "out_real": 15,
+    "back_real": 15,
+    "wrong_ok": 0,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.11,
+     0.15
+    ],
+    "back_err_p50_p95": [
+     0.08,
+     0.19
+    ],
+    "stops": 3.0,
+    "time_s": 180,
+    "rejected": 0,
+    "fail": {},
+    "used": {
+     "1": 35,
+     "2": 34,
+     "4": 44,
+     "5": 30
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "bad_tag": 2,
+    "place_off": 0.2,
+    "tags": 6,
+    "goal": "hall",
+    "n": 15,
+    "out_real": 15,
+    "back_real": 15,
+    "wrong_ok": 0,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.11,
+     0.18
+    ],
+    "back_err_p50_p95": [
+     0.06,
+     0.07
+    ],
+    "stops": 1.6,
+    "time_s": 95,
+    "rejected": 0,
+    "fail": {},
+    "used": {
+     "2": 17,
+     "4": 43
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "bad_tag": 2,
+    "place_off": 0.2,
+    "tags": 6,
+    "goal": "room",
+    "n": 15,
+    "out_real": 15,
+    "back_real": 15,
+    "wrong_ok": 0,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.1,
+     0.12
+    ],
+    "back_err_p50_p95": [
+     0.05,
+     0.09
+    ],
+    "stops": 3.0,
+    "time_s": 182,
+    "rejected": 0,
+    "fail": {},
+    "used": {
+     "1": 40,
+     "2": 35,
+     "4": 45,
+     "5": 30
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "bad_tag": 2,
+    "place_off": 0.4,
+    "tags": 6,
+    "goal": "hall",
+    "n": 15,
+    "out_real": 14,
+    "back_real": 14,
+    "wrong_ok": 1,
+    "touched_trips": 11,
+    "out_err_p50_p95": [
+     0.24,
+     0.3
+    ],
+    "back_err_p50_p95": [
+     0.06,
+     0.16
+    ],
+    "stops": 1.7,
+    "time_s": 102,
+    "rejected": 0,
+    "fail": {
+     "dead_reckoning_limit": 1
+    },
+    "used": {
+     "2": 20,
+     "4": 40
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "bad_tag": 2,
+    "place_off": 0.4,
+    "tags": 6,
+    "goal": "room",
+    "n": 15,
+    "out_real": 15,
+    "back_real": 15,
+    "wrong_ok": 0,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.1,
+     0.12
+    ],
+    "back_err_p50_p95": [
+     0.06,
+     0.1
+    ],
+    "stops": 3.0,
+    "time_s": 180,
+    "rejected": 0,
+    "fail": {},
+    "used": {
+     "1": 42,
+     "2": 32,
+     "4": 42,
+     "5": 30
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "bad_tag": 2,
+    "place_off": 1.0,
+    "tags": 6,
+    "goal": "hall",
+    "n": 15,
+    "out_real": 15,
+    "back_real": 14,
+    "wrong_ok": 0,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.09,
+     0.19
+    ],
+    "back_err_p50_p95": [
+     0.11,
+     0.19
+    ],
+    "stops": 1.7,
+    "time_s": 109,
+    "rejected": 12,
+    "fail": {
+     "dead_reckoning_limit": 1
+    },
+    "used": {
+     "0": 1,
+     "4": 44
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "bad_tag": 2,
+    "place_off": 1.0,
+    "tags": 6,
+    "goal": "room",
+    "n": 15,
+    "out_real": 15,
+    "back_real": 15,
+    "wrong_ok": 0,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.11,
+     0.13
+    ],
+    "back_err_p50_p95": [
+     0.1,
+     0.15
+    ],
+    "stops": 2.9,
+    "time_s": 181,
+    "rejected": 7,
+    "fail": {},
+    "used": {
+     "1": 32,
+     "4": 47,
+     "5": 29
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "misread": {
+     "2": 3
+    },
+    "tags": 6,
+    "goal": "hall",
+    "n": 15,
+    "out_real": 14,
+    "back_real": 14,
+    "wrong_ok": 0,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.09,
+     0.21
+    ],
+    "back_err_p50_p95": [
+     0.11,
+     0.21
+    ],
+    "stops": 1.6,
+    "time_s": 103,
+    "rejected": 31,
+    "fail": {
+     "tag_mismatch": 1
+    },
+    "used": {
+     "4": 42
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "misread": {
+     "2": 3
+    },
+    "tags": 6,
+    "goal": "room",
+    "n": 15,
+    "out_real": 12,
+    "back_real": 11,
+    "wrong_ok": 0,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.11,
+     0.14
+    ],
+    "back_err_p50_p95": [
+     0.08,
+     0.16
+    ],
+    "stops": 2.5,
+    "time_s": 163,
+    "rejected": 36,
+    "fail": {
+     "tag_mismatch": 4
+    },
+    "used": {
+     "1": 24,
+     "4": 41,
+     "5": 24
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "hide": [
+     2
+    ],
+    "tags": 6,
+    "goal": "hall",
+    "n": 15,
+    "out_real": 15,
+    "back_real": 14,
+    "wrong_ok": 0,
+    "touched_trips": 1,
+    "out_err_p50_p95": [
+     0.07,
+     0.19
+    ],
+    "back_err_p50_p95": [
+     0.11,
+     0.19
+    ],
+    "stops": 1.6,
+    "time_s": 107,
+    "rejected": 0,
+    "fail": {
+     "dead_reckoning_limit": 1
+    },
+    "used": {
+     "4": 43
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "hide": [
+     2
+    ],
+    "tags": 6,
+    "goal": "room",
+    "n": 15,
+    "out_real": 15,
+    "back_real": 15,
+    "wrong_ok": 0,
+    "touched_trips": 0,
+    "out_err_p50_p95": [
+     0.11,
+     0.13
+    ],
+    "back_err_p50_p95": [
+     0.1,
+     0.16
+    ],
+    "stops": 2.9,
+    "time_s": 183,
+    "rejected": 0,
+    "fail": {},
+    "used": {
+     "1": 31,
+     "4": 46,
+     "5": 30
+    },
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "hide": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "tags": 6,
+    "goal": "hall",
+    "n": 15,
+    "out_real": 11,
+    "back_real": 0,
+    "wrong_ok": 4,
+    "touched_trips": 3,
+    "out_err_p50_p95": [
+     0.17,
+     0.76
+    ],
+    "back_err_p50_p95": null,
+    "stops": 1.5,
+    "time_s": 109,
+    "rejected": 0,
+    "fail": {
+     "dead_reckoning_limit": 15
+    },
+    "used": {},
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   },
+   {
+    "layout": "door4_end2",
+    "hide": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "tags": 6,
+    "goal": "room",
+    "n": 15,
+    "out_real": 0,
+    "back_real": 0,
+    "wrong_ok": 0,
+    "touched_trips": 5,
+    "out_err_p50_p95": null,
+    "back_err_p50_p95": null,
+    "stops": 3.0,
+    "time_s": 171,
+    "rejected": 0,
+    "fail": {
+     "dead_reckoning_limit": 15
+    },
+    "used": {},
+    "seen_moving": 0,
+    "moved_head_up_s": 0.0
+   }
+  ]
+ }
+}

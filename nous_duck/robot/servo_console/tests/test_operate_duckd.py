@@ -549,3 +549,78 @@ def test_same_process_listed_once(rig):
     with pytest.raises(CommandError) as e:
         c.connect()
     assert str(e.value).count("3572250") == 1
+
+
+# ---- 兩把鎖的順序（2026-12-24 實機：進入調校模式後控制台整個不回應）
+class OrderedLock:
+    """包住 RLock，記下「拿著履帶的鎖、還沒拿控制台的鎖，就去拿控制台的鎖」：和控制迴圈的順序相反，會互相卡死。"""
+
+    def __init__(self, inner, name, held, bad):
+        self.inner, self.name, self.held, self.bad = inner, name, held, bad
+
+    def __enter__(self):
+        h = self.held.__dict__.setdefault("names", [])
+        if self.name == "controller" and "tracks" in h and "controller" not in h:
+            self.bad.append(threading.current_thread().name)
+        self.inner.acquire()
+        h.append(self.name)
+        return self
+
+    def __exit__(self, *exc):
+        self.held.names.remove(self.name)
+        self.inner.release()
+
+
+def test_service_mode_always_takes_controller_lock_first(rig):
+    """控制迴圈是「控制台 → 履帶」。調校模式的每個動作（含緊急停止）都要照同一個順序。"""
+    held, bad = threading.local(), []
+    c = rig.app.controller
+    c.lock = OrderedLock(c.lock, "controller", held, bad)
+    rig.t.local.lock = c.lock  # 只讀履帶狀態的那支共用控制台的鎖
+    rig.t.lock = OrderedLock(rig.t.lock, "tracks", held, bad)
+
+    def order(what, fn):
+        fn()
+        assert not bad, f"{what}：先拿了履帶的鎖才拿控制台的鎖"
+
+    order("進入調校模式", lambda: rig.app.command("connect", {}))
+    assert rig.t.service
+    order("讀狀態", rig.app.state)
+    order("記一筆歷史", rig.app.sample)
+    order("緊急停止", lambda: rig.app.command("estop", {}))
+    order("解除緊急停止", lambda: rig.app.command("reset_estop", {}))
+    order("履帶放鬆", lambda: rig.app.command("drive_torque", {"on": False}))
+    order("速度上限", lambda: rig.app.command("drive_speed", {"mps": rig.t.speed_mps}))
+    order("結束調校", lambda: rig.app.command("release", {}))
+    order("平常讀狀態", rig.app.state)
+
+
+def test_service_mode_state_does_not_hang_with_loop(rig):
+    """真的開兩條執行緒：控制迴圈拿著控制台的鎖等履帶的鎖時，頁面同時讀狀態，兩邊都要能結束。"""
+    rig.app.command("connect", {})
+    c, real = rig.app.controller, rig.t.local.snapshot
+    page_inside, loop_ready = threading.Event(), threading.Event()
+
+    def slow_snapshot():
+        page_inside.set()
+        loop_ready.wait(1.0)
+        return real()
+
+    rig.t.local.snapshot = slow_snapshot
+
+    def loop():
+        page_inside.wait(2.0)
+        got = c.lock.acquire(timeout=0.3)  # 修好後頁面先拿著控制台的鎖：這裡拿不到、照順序再等
+        loop_ready.set()
+        if not got:
+            c.lock.acquire()
+        try:
+            rig.t.tick()
+        finally:
+            c.lock.release()
+
+    page = threading.Thread(target=rig.t.snapshot, daemon=True)
+    ctl = threading.Thread(target=loop, daemon=True)
+    page.start(), ctl.start()
+    page.join(5.0), ctl.join(5.0)
+    assert not page.is_alive() and not ctl.is_alive(), "頁面讀狀態和控制迴圈互相卡死"
