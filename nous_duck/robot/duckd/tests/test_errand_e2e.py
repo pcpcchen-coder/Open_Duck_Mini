@@ -71,6 +71,18 @@ def test_conversation_during_a_look_resumes_in_the_same_look(world):
     assert (result, reason, out["returned"]) == ("completed", None, "docked") and w.on_dock()
 
 
+@pytest.mark.xfail(reason="duckd 的外層時限還沒加上導航回報的 paused_s（A 線另開 PR）；改好後拿掉這個標記", strict=False)
+def test_waiting_for_the_plug_does_not_run_into_the_outer_limit(world):
+    """回充三次都等不到插座：等待不算進導航的任務時限，duckd 也不能在它等的時候當成逾時停車。"""
+    w = world(plug_sees=False, dock_align=False, find_tags=False)
+    eid = w.book("living_near")
+    w.until_calling(eid)
+    w.answer()
+    _, _, out = w.until_ended(eid)
+    assert out["return_reason"] != "nav_timeout"
+    assert (out["returned"], out["return_reason"]) == ("dock_unconfirmed", "dock_failed")
+
+
 def test_far_return_refused_stays_in_the_room(world):
     w = world()
     eid = w.book("brother_far")

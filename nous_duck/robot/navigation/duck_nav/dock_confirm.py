@@ -58,6 +58,11 @@ def unavailable(dp: dict | None) -> str | None:
     return None
 
 
+def max_wait_s(origin: str = "voice", source: str | None = None, cfg: ConfirmConfig = ConfirmConfig()) -> float:
+    """倒退到底一次，最久等多久：等停穩＋窗＋延長＋最後又在動時再等一次停穩。duckd 訂外層時限的總上限時用（一趟最多 `dock_max_attempts` 次）。"""
+    return cfg.still_timeout_s + window_s(origin, source) + cfg.restart_extra_s + cfg.still_timeout_s
+
+
 class DockConfirm:
     """一個任務一個。時間都是導航的 `frame.t`。"""
 

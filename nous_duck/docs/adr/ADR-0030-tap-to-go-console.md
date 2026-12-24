@@ -271,7 +271,7 @@
   ```
 - 每 0.5 s 一筆：
   ```json
-  {"type": "progress", "phase": "planning|navigating|final_turn|final_settle", "pose": [x, y, yaw], "sigma_xy": 0.12, "sigma_yaw": 0.06, "travel_m": 1.1, "remaining_m": 1.3, "t": 12.5, "mock": false}
+  {"type": "progress", "phase": "planning|navigating|final_turn|final_settle", "pose": [x, y, yaw], "sigma_xy": 0.12, "sigma_yaw": 0.06, "travel_m": 1.1, "remaining_m": 1.3, "paused_s": 0.0, "t": 12.5, "mock": false}
   ```
   `phase` 就是導航現有的階段名稱（`starting`、`planning`、`navigating`、`final_turn`、`final_settle`；回充的 `dock_*` 這裡用不到）。
 - 導航事件原樣轉出：`{"type": "event", ..., "mock": ...}`，也就是 `mission_progress`、`mission_done`、`mission_failed`，內容和現在一樣（含 `travel`、`final_yaw`）。
