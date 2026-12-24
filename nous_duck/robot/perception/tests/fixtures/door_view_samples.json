@@ -1,0 +1,269 @@
+{
+ "note": "mock：合成畫面、假 duckd，不是真的門；數字不代表實機",
+ "request": {
+  "type": "door_look",
+  "v": 1,
+  "mission_id": "m-1",
+  "req": 1,
+  "active": true,
+  "ttl_s": 1.0,
+  "door": {
+   "x": 0.6,
+   "y": 0.0,
+   "yaw": 3.141592653589793,
+   "width_m": 0.8
+  }
+ },
+ "samples": [
+  {
+   "name": "plain_low_box",
+   "what": "0.6 m 高的素色箱子：open_above_m 低於 0.8，不是關著的門；top_m 量不到",
+   "message": {
+    "type": "door_view",
+    "v": 1,
+    "seq": 50,
+    "mission_id": "m-1",
+    "req": 1,
+    "t_capture": 1004.9,
+    "frame": "base",
+    "valid": true,
+    "reason": "ok",
+    "head": {
+     "pitch_deg": 22.2,
+     "yaw_deg": 0.0
+    },
+    "dist_m": null,
+    "width_m": null,
+    "top_m": null,
+    "open_above_m": 0.6,
+    "flat": null,
+    "mock": true
+   }
+  },
+  {
+   "name": "textured_low_box",
+   "what": "0.7 m 高、有花紋的箱子：兩項都有",
+   "message": {
+    "type": "door_view",
+    "v": 1,
+    "seq": 50,
+    "mission_id": "m-1",
+    "req": 1,
+    "t_capture": 1004.9,
+    "frame": "base",
+    "valid": true,
+    "reason": "ok",
+    "head": {
+     "pitch_deg": 22.2,
+     "yaw_deg": 0.0
+    },
+    "dist_m": 0.6,
+    "width_m": 0.564,
+    "top_m": 0.695,
+    "open_above_m": 0.7,
+    "flat": true,
+    "mock": true
+   }
+  },
+  {
+   "name": "nothing_there",
+   "what": "門口沒有東西：open_above_m 是畫面下緣",
+   "message": {
+    "type": "door_view",
+    "v": 1,
+    "seq": 50,
+    "mission_id": "m-1",
+    "req": 1,
+    "t_capture": 1004.9,
+    "frame": "base",
+    "valid": true,
+    "reason": "ok",
+    "head": {
+     "pitch_deg": 22.2,
+     "yaw_deg": 0.0
+    },
+    "dist_m": null,
+    "width_m": null,
+    "top_m": null,
+    "open_above_m": 0.524,
+    "flat": null,
+    "mock": true
+   }
+  },
+  {
+   "name": "textured_door",
+   "what": "有花紋的門板：只有 top_m（畫面上緣），沒有 open_above_m",
+   "message": {
+    "type": "door_view",
+    "v": 1,
+    "seq": 50,
+    "mission_id": "m-1",
+    "req": 1,
+    "t_capture": 1004.9,
+    "frame": "base",
+    "valid": true,
+    "reason": "ok",
+    "head": {
+     "pitch_deg": 22.2,
+     "yaw_deg": 0.0
+    },
+    "dist_m": 0.6,
+    "width_m": 0.593,
+    "top_m": 0.978,
+    "open_above_m": null,
+    "flat": true,
+    "mock": true
+   }
+  },
+  {
+   "name": "plain_door",
+   "what": "素色門板：low_texture，不猜",
+   "message": {
+    "type": "door_view",
+    "v": 1,
+    "seq": 50,
+    "mission_id": "m-1",
+    "req": 1,
+    "t_capture": 1004.9,
+    "frame": "base",
+    "valid": false,
+    "reason": "low_texture",
+    "head": {
+     "pitch_deg": 22.2,
+     "yaw_deg": 0.0
+    },
+    "dist_m": null,
+    "width_m": null,
+    "top_m": null,
+    "open_above_m": null,
+    "flat": null,
+    "mock": true
+   }
+  },
+  {
+   "name": "door_farther_than_asked",
+   "what": "門其實在 1.2 m（請求 0.6）：distance_mismatch，不說成通的",
+   "message": {
+    "type": "door_view",
+    "v": 1,
+    "seq": 50,
+    "mission_id": "m-1",
+    "req": 1,
+    "t_capture": 1004.9,
+    "frame": "base",
+    "valid": false,
+    "reason": "distance_mismatch",
+    "head": {
+     "pitch_deg": 22.2,
+     "yaw_deg": 0.0
+    },
+    "dist_m": null,
+    "width_m": null,
+    "top_m": null,
+    "open_above_m": null,
+    "flat": null,
+    "mock": true
+   }
+  },
+  {
+   "name": "too_far",
+   "what": "門在 1.5 m：太遠，不看也不開鏡頭",
+   "message": {
+    "type": "door_view",
+    "v": 1,
+    "seq": 10,
+    "mission_id": "m-1",
+    "req": 1,
+    "t_capture": 1001.8,
+    "frame": "base",
+    "valid": false,
+    "reason": "too_far",
+    "head": {
+     "pitch_deg": -4.5,
+     "yaw_deg": 0.0
+    },
+    "dist_m": null,
+    "width_m": null,
+    "top_m": null,
+    "open_above_m": null,
+    "flat": null,
+    "mock": true
+   }
+  },
+  {
+   "name": "head_moving",
+   "what": "頭還在抬",
+   "message": {
+    "type": "door_view",
+    "v": 1,
+    "seq": 20,
+    "mission_id": "m-1",
+    "req": 1,
+    "t_capture": 1001.9,
+    "frame": "base",
+    "valid": false,
+    "reason": "head_moving",
+    "head": {
+     "pitch_deg": -3.0,
+     "yaw_deg": 0.0
+    },
+    "dist_m": null,
+    "width_m": null,
+    "top_m": null,
+    "open_above_m": null,
+    "flat": null,
+    "mock": true
+   }
+  },
+  {
+   "name": "privacy",
+   "what": "隱私設定不准鏡頭",
+   "message": {
+    "type": "door_view",
+    "v": 1,
+    "seq": 10,
+    "mission_id": "m-1",
+    "req": 1,
+    "t_capture": 1001.8,
+    "frame": "base",
+    "valid": false,
+    "reason": "privacy",
+    "head": {
+     "pitch_deg": -4.5,
+     "yaw_deg": 0.0
+    },
+    "dist_m": null,
+    "width_m": null,
+    "top_m": null,
+    "open_above_m": null,
+    "flat": null,
+    "mock": true
+   }
+  },
+  {
+   "name": "no_calibration",
+   "what": "沒有雙目校正檔",
+   "message": {
+    "type": "door_view",
+    "v": 1,
+    "seq": 10,
+    "mission_id": "m-1",
+    "req": 1,
+    "t_capture": 1001.8,
+    "frame": "base",
+    "valid": false,
+    "reason": "no_calibration",
+    "head": {
+     "pitch_deg": -4.5,
+     "yaw_deg": 0.0
+    },
+    "dist_m": null,
+    "width_m": null,
+    "top_m": null,
+    "open_above_m": null,
+    "flat": null,
+    "mock": true
+   }
+  }
+ ]
+}
