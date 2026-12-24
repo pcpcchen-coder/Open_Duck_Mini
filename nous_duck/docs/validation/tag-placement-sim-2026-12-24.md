@@ -99,4 +99,4 @@ PYTHONPATH=.:../robot/navigation:../robot/tracks .venv/bin/python -m tracks_sim.
 - 「自己說到了、其實差超過 0.30 m」的單程合計：都在 1 次（原本 1 次）；第一站不在 32 次（原本 27 次，到的趟數也較多）；全部不在 8 次（原本 0 次，因為原本一趟都到不了）。不找標籤是 126 次。
 - 標籤都在時回程少 5 趟（431 變 426）：位置估得不準，看了該有標籤的方向卻沒看到，就把它當成不在。
 
-逐格結果：[data/tag-missing-sim-2026-12-25.json](data/tag-missing-sim-2026-12-25.json)。重跑用 `tag_study --jobs`，每組可給 `sigma0`、`off`（不找）、`tell: false`（原本）、`hide_first`（第一站不在）、`hide`（不在的編號）；「整趟不找」的程式沒有留下。6 張與沿牆 2 m 兩種貼法，4 個行程合計約 25 分鐘。
+逐格結果：[data/tag-missing-sim-2026-12-25.json](data/tag-missing-sim-2026-12-25.json)。重跑用 `tag_study --jobs`，每組可給 `sigma0`、`off`（不找）、`tell: false`（原本）、`hide_first`（第一站不在）、`hide`（不在的編號）；「整趟不找」的程式沒有留下。6 張與沿牆 2 m 兩種貼法，4 個行程每 1,440 趟來回約 4 分鐘。
