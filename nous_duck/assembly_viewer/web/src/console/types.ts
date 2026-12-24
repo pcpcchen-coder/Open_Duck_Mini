@@ -323,6 +323,8 @@ export interface TracksState {
   presence?: string | null;
   /** 醒著時段（duckd status.awake，A 線 #301，ADR-0031）；舊版 duckd 沒有 → null */
   awake?: AwakeState | null;
+  /** 電池預警等級與門檻（設定頁 eyes.low_battery_warn_v）；舊版 duckd 沒有 → null */
+  battery_alert?: { level: string | null; warn_v: number | null } | null;
   eyes?: { expression: string | null; expression_source?: string | null; expression_until_s?: number | null; panel?: string | null; fps_actual?: number | null } | null;
   expressions?: ExpressionItem[];
   last_express?: ExpressResult | null;
@@ -572,7 +574,20 @@ export interface AwakeState {
   all_day?: AwakeAllDay;
   /** 第一版（#301）的名字，只在充電座上整天抬頭；舊版 duckd 才有 */
   dock_all_day?: AwakeAllDay;
+  /** 休息時段擋 Nous 的頭部指令（A 線 #315，ADR-0031 §2.7）；舊版 duckd 沒有 */
+  rest_guard?: AwakeRestGuard;
   mock?: boolean;
+}
+
+export interface AwakeRestGuard {
+  /** 休息時段而且不在本機喚醒的對話裡：Nous 的頭部指令被擋 */
+  active: boolean;
+  local_conversation: boolean;
+  local_conversation_started_at: number | null;
+  tail_s: number;
+  /** 各種被擋的次數（duckd 啟動後）：auto_engage、look、gesture、track、presence_motion */
+  blocked: Record<string, number>;
+  last: { at: number; what: string; presence: string | null } | null;
 }
 
 export interface AwakeAllDay {

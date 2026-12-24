@@ -454,3 +454,41 @@ def test_awake_break_counts_down_and_clears(rig):
 def test_awake_veto_invalid_is_rejected(rig):
     r = rig.fake.handle({"cmd": "fake-awake", "veto": "tired"})
     assert r["ok"] is False and r["reason"] == "invalid"
+
+
+def test_battery_warn_threshold_passed_through(rig):
+    """電池預警門檻（設定頁 eyes.low_battery_warn_v）照 duckd 的 battery_alert.warn_v 傳到頁面；舊版沒有 → None。"""
+    rig.run(0.2)
+    assert rig.app.state()["tracks"]["battery_alert"] == {"level": "ok", "warn_v": 7.2}
+    rig.fake.handle({"cmd": "fake-power", "warn_v": 7.0})
+    rig.fake.handle({"cmd": "fake-awake", "veto": "battery_warn"})
+    rig.t.tick(force=True)
+    assert rig.app.state()["tracks"]["battery_alert"] == {"level": "warn", "warn_v": 7.0}
+    orig = rig.fake.handle  # 舊版 duckd：status 沒有 battery_alert
+
+    def old(req):
+        r = orig(req)
+        if req.get("cmd") == "status":
+            r.pop("battery_alert", None)
+        return r
+
+    rig.fake.handle = old
+    rig.t.tick(force=True)
+    assert rig.app.state()["tracks"]["battery_alert"] is None
+
+
+def test_rest_guard_passed_through(rig):
+    """休息時段擋 Nous 的頭部指令（A 線 #315）：active、本機喚醒的對話、被擋次數照原樣傳到頁面（假 duckd，mock）。"""
+    rig.run(0.2)
+    g = rig.app.state()["tracks"]["awake"]["rest_guard"]
+    assert g["active"] is False and sum(g["blocked"].values()) == 0
+    rig.fake.handle({"cmd": "fake-awake", "period": "rest", "block": "look"})
+    rig.fake.handle({"cmd": "fake-awake", "block": "gesture"})
+    rig.t.tick(force=True)
+    g = rig.app.state()["tracks"]["awake"]["rest_guard"]
+    assert g["active"] is True and g["blocked"]["look"] == 1 and g["blocked"]["gesture"] == 1 and g["last"]["what"] == "gesture"
+    rig.fake.handle({"cmd": "fake-awake", "local_conversation": True})
+    rig.t.tick(force=True)
+    g = rig.app.state()["tracks"]["awake"]["rest_guard"]
+    assert g["active"] is False and g["local_conversation"] is True and g["local_conversation_started_at"] is not None
+    assert rig.fake.handle({"cmd": "fake-awake", "block": "nod"})["reason"] == "invalid"
