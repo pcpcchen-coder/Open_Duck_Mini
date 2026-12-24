@@ -285,6 +285,9 @@ def main() -> int:
     p.add_argument("--voice-go-to", action="store_true",
                    help="打開用說的出發（go_to、return_home，ADR-0032）：**鴨子會自己開車**。要 --nav-map、--nav-python；"
                         "沒加時兩個指令回 unsupported")
+    p.add_argument("--errands", action="store_true",
+                   help="打開委託單（「去叫人起床」的預約，ADR-0035）：存單子、看時間、總開關。**還沒接出發，時間到了只會提醒**。要 --nav-places")
+    p.add_argument("--errands-dir", type=Path, default=Path.home() / "duck" / "errands", help="委託單與實機驗證紀錄的資料夾")
     p.add_argument("--nav-map", type=Path, default=None,
                    help="導航地圖檔（例如 ~/duck/nav/maps/home.duckmap.json）。只給這個不會打開任何功能，"
                         "要另外加 --nav-places 或 --voice-go-to")
@@ -335,6 +338,8 @@ def main() -> int:
     args = p.parse_args()
     if (args.nav_places or args.voice_go_to) and not (args.nav_map and args.nav_python):
         p.error("--nav-places、--voice-go-to 要和 --nav-map、--nav-python 一起給")
+    if args.errands and not args.nav_places:
+        p.error("--errands 要和 --nav-places 一起給（單子只能選地圖上有的地點）")
     logging.basicConfig(level=args.log_level, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
     core, link = build(args)
@@ -365,6 +370,12 @@ def main() -> int:
         core.eyes.start()
     with core.lock:
         core.places.load()  # 先在背景讀好地點清單（沒有導航地圖就不做事）
+    if args.errands:
+        from .errand_service import build as build_errands  # noqa: PLC0415
+
+        core.errands = build_errands(core, args.errands_dir.expanduser(), args.nav_map.expanduser())
+        core.errands.start()
+        logging.warning("委託單：打開（還沒接出發，時間到了只提醒；只有單元測試驗證過）")
     link.start_control()
     if args.engage:
         try:
@@ -400,6 +411,8 @@ def main() -> int:
                 core.settings_status = settings.status()
                 logging.info("已套用新的鴨子設定（第 %s 版）", core.settings_status.get("revision"))
     link_thread.join(timeout=3.0)
+    if core.errands is not None:
+        core.errands.stop()
     # 控制迴圈還在跑：把釋放做完再停
     # 停止服務（含 Pi 關機）：不能留著扭力沒人看管 → 頭慢慢放到休息姿勢、關扭力（ADR-0014 §G）
     if core.begin_shutdown(time.monotonic()):
