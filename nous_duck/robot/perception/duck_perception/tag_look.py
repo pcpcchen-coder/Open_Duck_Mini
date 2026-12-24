@@ -230,7 +230,8 @@ class TagLookConfig:
     max_head_speed_deg_s: float = 5.0  # 讀回角度變得比這快＝還在動（未校準）
     settle_s: float = 0.3  # 停下來後再等多久（未校準）
     roll_tol_deg: float = 2.0
-    #: 讀回的俯仰和低於這個＝頭還沒抬到位（對話姿勢名目約 22°；未校準）
+    #: 讀回的俯仰和（脖子＋頭）低於這個＝頭還沒抬到位（未校準）。導航停車抬頭看時，duckd 抬到固定角度
+    #: `duckd/core.py` 的 `LOOK_UP_POSE_DEG`：脖子 5°＋頭 17°＝22°，名目值、沒有實機量測；和使用者設定的對話姿勢無關
     min_up_pitch_deg: float = 15.0
     idle_every_s: float = 0.2  # 沒有畫面可看時多久送一次原因
 
