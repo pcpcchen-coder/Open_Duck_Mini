@@ -179,11 +179,12 @@ v0 的重點：
   - **結果**：ack `accepted` 只代表「開始動」，**沒有** `mission_id`（不是任務）。做完、被停或失敗時送現有的事件 `walk_done`，帶同一個 `request_id`：
     - `data.kind: "move"`，`data.result` 是 `done`／`stopped`／`failed`；
     - `data.requested`（原本要的距離或角度）、`data.actual {distance_m, turn_deg}`（里程與陀螺儀讀值）、`data.duration_s`；
-    - `stopped`／`failed` 時 `event.reason` 放原因，例如 `local_voice`、`stop`、`operator`、`superseded`、`voice_not_listening`、`low_voltage`、`imu_lost`、`timeout`（舉例，name 格式）。
+    - `event.reason` 放原因（name 格式，A 線 2026-12-24 確認）。`stopped`：`local_voice`（停止句）、`voice_not_listening`、`stop`（Nous 的 stop）、`operator`（控制台）、`superseded`（新的 `move`）。`failed`：`low_voltage`、`imu_lost`、`timeout`、`estop`、`fell`、`hardware_fault`、`not_started`（履帶開不起來，例如沒有校正檔或 IMU 零偏還沒好）。
+    - 開始前就被拒絕的走 ack 的 `reason`，不會有 `walk_done`。
 - **`hello.move_limits`**（鴨子才有、可省略）：`{forward_m, backward_m, turn_deg, speed_mps}`，使用者決定的是 0.5、0.2、180，慢速。**Nous 只對帶了它的鴨子送 `move`**，超過上限在 Nous 端就拒絕並說出上限。
 - **`look.relative`**（可省略）：`true` 時各軸的值是相對鴨子目前頭部目標的位移（弧度），不是絕對角度。只送給 `hello.look_relative: true` 的鴨子：舊的 duckd 會拒收（`look` 的 params 不收多的欄位）。
 - **look 的 `ack.applied`**：一律是絕對目標（`relative` 也一樣），另外可帶 `hold_s`（到位後停幾秒才交還給鴨子自己的頭部編排；使用者決定 10 s，停留中不跟說話的人轉，這部分是 duckd 設定，不在協定）。`clamped: true` 時 Nous 照實說「只能轉到這裡」。
-- **`ack.cause`**（可省略，只在 rejected）：比 `reason` 細的原因，name 格式，讓 Nous 說得出真正的原因，不要說成「沒有這項能力」。例如 `reason: unsupported` 加上 `cause`：`head_not_engaged`（頭沒出力）、`head_engaging`（正在自動接手，Nous 稍等再送）、`head_releasing`（正在放回）、`rest_period`（休息時段，不是本機喚醒開始的對話）。舉例；ack 是開放物件，舊的 Nous 忽略它。
+- **`ack.cause`**（可省略，只在 rejected）：比 `reason` 細的原因，name 格式，讓 Nous 說得出真正的原因，不要說成「沒有這項能力」。例如 `reason: unsupported` 加上 `cause`：`head_not_engaged`（頭沒出力）、`head_engaging`（正在自動接手，很短，Nous 稍等再送；接手失敗後的 30 s 內回 `head_not_engaged`）、`head_releasing`（正在放回）、`rest_period`（休息時段，不是本機喚醒開始的對話）。舉例；ack 是開放物件，舊的 Nous 忽略它。
 - **舊的一端**：舊的 duckd 收到 `move` 或 `look.relative` 回 `rejected invalid`，不會動；Nous 本來就只送給 hello 帶了支援欄位的鴨子。舊的 Nous 忽略 `hello` 的新欄位、`ack.cause`、`applied.hold_s`；`walk_done` 本來就在事件列舉裡。
 - **安全不靠新欄位**：在場、電壓、急停、停止句都在鴨子本機判斷；Nous 沒送 `move` 就不會動。
 
