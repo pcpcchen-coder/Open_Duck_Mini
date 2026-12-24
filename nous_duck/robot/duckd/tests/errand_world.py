@@ -168,7 +168,7 @@ class SyncRelay(PresenceRelay):
 
 
 class World:
-    def __init__(self, tmp_path, monkeypatch, *, clip=True, door_closed=False, return_home=True, find_tags=True, dock_align=True, talk=(5, 20)):
+    def __init__(self, tmp_path, monkeypatch, *, clip=True, door_closed=False, return_home=True, find_tags=True, dock_align=True, talk=(5, 20), plug_sees=True):
         import_siblings(monkeypatch)
         from duck_nav import tapgo as T
         from duck_nav.geometry import Pose2D, compose
@@ -181,6 +181,7 @@ class World:
 
         self.t, self.goal_t, self.realtime, self.runs, self.checks = 100.0, 100.0, False, [], []
         self.tmp, self.looks, self.plug_reads = tmp_path, [], []
+        self.plug_sees = plug_sees  # False：車停在座上，插座也一直讀不到充電
         self.dir = Path(tempfile.mkdtemp(prefix="duck-e2e-", dir="/tmp"))  # unix socket 的路徑長度有上限
         self.map_path, doc = self._make_map(T, compose, Pose2D)
         m, _ = T.resolve_target(load_map(self.map_path), return_home=True, dock_installed=True, home=doc)
@@ -443,7 +444,7 @@ class World:
 
     def _plug(self):
         """假的 Nous 每 5 秒報一次插座（mock）：連兩次一樣才算。"""
-        self.plug_reads = [*self.plug_reads, (self.t, self.on_dock())][-2:]
+        self.plug_reads = [*self.plug_reads, (self.t, self.on_dock() and self.plug_sees)][-2:]
         if len(self.plug_reads) == 2 and self.plug_reads[0][1] == self.plug_reads[1][1]:
             on, age = self.plug_reads[1][1], self.t - self.plug_reads[0][0]
             self.h.cmd("dock_power", {"state": "drawing" if on else "idle", "watts": 5.0 if on else 0.0, "plug_on": True, "source": "lan",

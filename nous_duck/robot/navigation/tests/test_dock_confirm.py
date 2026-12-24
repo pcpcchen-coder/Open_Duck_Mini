@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from duck_nav import tapgo as T
-from duck_nav.dock_confirm import EVIDENCE_MARGIN_S, REPORT_EXPIRE_S, ConfirmConfig, DockConfirm, unavailable, window_s
+from duck_nav.dock_confirm import EVIDENCE_MARGIN_S, REPORT_EXPIRE_S, ConfirmConfig, DockConfirm, max_wait_s, unavailable, window_s
 from duck_nav.geometry import to_body
 from duck_nav.navigator import BASE_TO_CONTACT_M
 from duck_nav.runner import FrameBuilder
@@ -86,6 +86,21 @@ def test_window_expires():
     c, w = opened()
     assert c.step(101 + w - 0.1, False, dp("idle"))[0] == "wait"
     assert c.step(101 + w, False, dp("idle"))[0] == "ended" and c.log[-1]["end"] == "expired"
+
+
+@pytest.mark.parametrize("source,want", [("lan", 100.0), ("cloud", 160.0)])
+def test_longest_wait_is_bounded(source, want):
+    """輪子讀值一直抖、每次都卡在最後一刻：最久就是 `max_wait_s`（duckd 的總上限照它訂）。"""
+    assert max_wait_s("voice", source) == want
+    c = DockConfirm("voice")
+    c.watch(50.0, dp("idle", source=source))
+    c.begin(100.0, 1)
+    w = window_s("voice", source)
+    still = lambda t: 4.9 <= t < w + 4.8 or w + 9.7 <= t < w + 34.8  # noqa: E731
+    n = 0
+    while c.step(100.0 + n / 10, None if n < 49 else not still(n / 10), dp("idle", source=source))[0] in ("wait", "opened"):
+        n += 1
+    assert want - 1.0 < n / 10 <= want + 0.1
 
 
 def test_unknown_moving_is_not_stopped():
@@ -287,6 +302,16 @@ def test_window_time_is_not_taken_from_the_mission_limit(homed, tmp_path):
     total = rig.states[-1][0] - rig.states[0][0]
     assert res["reason"] == "dock_failed" and waited > 350
     assert total > out[0]["time_limit_s"] > total - waited
+
+
+def test_progress_reports_the_time_not_counted(homed, tmp_path):
+    """每筆 progress 都有 `paused_s`：只在座上等的時候增加（對外的階段名是 `docking`），累計等於三次等待的合計。"""
+    _, out, _ = _go_home(homed, tmp_path, contact=lambda n: False)
+    prog = [(o["phase"], o["paused_s"]) for o in out if o["type"] == "progress"]
+    got = [p for _, p in prog]
+    waited = sum(r["waited_s"] for r in out[-1]["dock"]["dock_confirm"])
+    assert got[0] == 0.0 and got == sorted(got) and got[-1] == pytest.approx(waited, abs=0.8)
+    assert all(b == a or "docking" in (p, q) for (p, a), (q, b) in zip(prog, prog[1:]))
 
 
 def test_mission_limit_still_applies_to_driving(homed, tmp_path, monkeypatch):

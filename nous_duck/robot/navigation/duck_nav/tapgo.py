@@ -1071,7 +1071,8 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
                     emit({"type": "progress", "phase": nav.event_phase(),
                           "pose": pj and pj["pose"], "sigma_xy": pj and pj["sigma_xy"], "sigma_yaw": pj and pj["sigma_yaw"],
                           "travel_m": round(nav._dr_distance, 3), "remaining_m": _r(_remaining(nav), 2),
-                          "t": round(now - t0, 2), "mock": mock})
+                          # 不計入任務時限的累計等待（回充確認窗）：duckd 的外層時限要跟著加
+                          "paused_s": round(nav.confirm.spent_s, 1), "t": round(now - t0, 2), "mock": mock})
                 sleep(period)
         except Exception as exc:  # noqa: BLE001  迴圈裡任何例外都要先停車，再照樣寫位姿、印 result（整合線 2026-12-20）
             print(f"任務迴圈出錯，停車：{exc!r}", file=sys.stderr)
