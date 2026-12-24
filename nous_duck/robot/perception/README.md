@@ -6,7 +6,7 @@
 **還沒有**：雙目校正與估距。頭跟著臉轉使用者決定先不做（11-29），鏡頭之後主要用在定位導航。鏡頭開著時眼睛外環變青色由 duckd 畫，2026-11-29 實機看過（[`eyes-ring-2026-11-29.md`](../../docs/validation/eyes-ring-2026-11-29.md)）。面板沒有回讀，所以鏡頭目前只在使用者知情的測試時開，還沒有部署常駐服務。
 **前方障礙偵測程式庫**（ADR-0029 PR 1，2026-12-20）：雙目視差→高出地面的點→機身座標障礙點與 `reason`，只在合成雙目 fixture（mock）上驗證（[`front-obstacles-synthetic-2026-12-20.md`](../../docs/validation/front-obstacles-synthetic-2026-12-20.md)）；校正流程（PR 2）只在合成棋盤格（mock）上驗證（[`front-calib-synthetic-2026-12-20.md`](../../docs/validation/front-calib-synthetic-2026-12-20.md)）；開鏡頭的互動校正程式（2026-12-21）只在合成棋盤格＋假 duckd 上測過（[`front-calib-run-synthetic-2026-12-21.md`](../../docs/validation/front-calib-run-synthetic-2026-12-21.md)）；送出服務（PR 3）只有單元測試；**還沒用真的鏡頭校正過、沒上 Pi**。
 **鏡頭服務**（ADR-0036 階段 1b，2026-12-24）：唯一會開鏡頭的常駐程式，分給前方障礙與「看到臉」的狀態；後者**預設關**。只在合成畫面（mock）與假 duckd 上測過，沒有部署（[`camera-service-synthetic-2026-12-24.md`](../../docs/validation/camera-service-synthetic-2026-12-24.md)）。
-驗證層級：單元測試（415 項）＋合成資料模擬＋**Pi 4 實機（使用者在場，只看數字；人臉與鏡頭部分）**。內參是名目值、**未校準**。
+驗證層級：單元測試（488 項）＋合成資料模擬＋**Pi 4 實機（使用者在場，只看數字；人臉與鏡頭部分）**。內參是名目值、**未校準**。
 紀錄：[`camera-ar0144-2026-11-29.md`](../../docs/validation/camera-ar0144-2026-11-29.md)（現在的鏡頭）、[`camera-uvc-2026-11-29.md`](../../docs/validation/camera-uvc-2026-11-29.md)（換掉的鏡頭）、[`perception-2026-11-25.md`](../../docs/validation/perception-2026-11-25.md)（合成資料）。
 
 ## 職責
@@ -34,6 +34,9 @@
 | `duck_perception/front_calib.py` | 前方障礙偵測的雙目校正參數：JSON 格式、檢查、讀寫、鏡頭姿勢（含低頭角度修正）、校正重映射 | ADR-0029 |
 | `duck_perception/front_obstacles.py` | 前方障礙偵測：StereoBM 視差→機身座標→高出地面 4 cm 的點→分格分團；走廊裡沒視差的成片「洞」也當成可能有東西→最多 64 點（標 `point_src`）、停車走廊的 `coverage`、給繞路用的 `seen`（偵測半寬 0.40 m）、`reason`；送給 duck-nav 的 JSON 與格式檢查 | ADR-0029 |
 | `duck_perception/front_service.py` | 前方障礙送出服務：導航的看路請求有效時才開鏡頭、讀 duckd 的頭角度、送 `front_obstacles` 到 UDP `127.0.0.1:8796`（單元測試，沒接真的鏡頭跑） | ADR-0029 |
+| `duck_perception/tag_detect.py` | 牆上標籤（tag36h11，OpenCV 內建）→ 機身座標的位置與方向（只在合成畫面測過） | ADR-0037 |
+| `duck_perception/tag_look.py` | 導航「找標籤」的請求、期限與送出的觀測；預設關 | ADR-0037 |
+| `duck_perception/synthetic_tag.py` | **mock**：牆上標籤的合成畫面 | ADR-0037 |
 | `duck_perception/face_measure.py` | 看臉功能的限時量測（只印數字；使用者同意才跑） | ADR-0036 1b |
 | `duck_perception/camera_service.py` | 鏡頭服務：唯一會開鏡頭的常駐程式；隱私設定、借用、導航任務、休息時段的優先順序；前方障礙與看臉同一時間只跑一種 | ADR-0036 1b |
 | `duck_perception/face_state.py` | 「最近有沒有看到臉、在鴨子的哪一邊」：方位換算成身體座標、防抖、給 duckd 的 `face_state` 訊息與格式檢查（純邏輯） | ADR-0036 1b |
@@ -57,7 +60,7 @@ cd nous_duck/robot/perception
 uv venv --python 3.13 .venv
 uv pip install --python .venv/bin/python -r requirements-dev.txt
 .venv/bin/python tools/fetch_models.py     # 沒有它會略過 2 項 YuNet 測試
-.venv/bin/python -m pytest tests -q         # 415 passed（沒有 YuNet 模型時 2 項略過）
+.venv/bin/python -m pytest tests -q         # 488 passed（沒有 YuNet 模型時 2 項略過）
 .venv/bin/python tools/stereo_error_table.py
 .venv/bin/python tools/front_obstacle_table.py
 ```
@@ -195,6 +198,24 @@ msg = front_obstacles_message(r, seq, t_capture, mock)   # ADR-0029 §8.2 的 JS
 - 人臉與前方障礙各自開關鏡頭，不會同時開，所以任務開始時會先關再開；多花多少時間**沒量**。
 - 鎖檔在 `~/duck/run`（`DUCK_CAMERA_LOCK_DIR` 可改），是空檔；服務和工具要用同一個帳號。
 
+### 停車抬頭找標籤（ADR-0037，2026-12-24，預設關）
+
+`camera_service --tags`。**只有單元測試與合成畫面**：沒有拍過真的標籤、沒有上 Pi。導航端還沒有送這個請求（C 線）。
+
+| 方向 | 內容 | 位置（只走 loopback） |
+|---|---|---|
+| 導航 → 鏡頭服務 | `tag_look`：任務編號、第幾次看（`req`）、要找的標籤編號與黑框邊長；每 0.5 s 一包，1 秒沒收到就結束 | UDP `127.0.0.1:8797` |
+| 鏡頭服務 → 導航 | `tag_observations`：標籤編號、機身座標的 `x`、`y`、`yaw`（標籤面朝的方向）、`sigma_xy`、`sigma_yaw`、`mock` | UDP `127.0.0.1:8798` |
+
+共用樣本：[`tests/fixtures/tag_observations_samples.json`](tests/fixtures/tag_observations_samples.json)（mock）。
+
+- **鏡頭什麼時候開著**：看路放開後，鏡頭原本 5 秒就關，抬頭（約 4 秒）加收觀測會來不及。找標籤的請求有效時，前方障礙的那個鏡頭繼續開著，不關掉重開，青色環也不會熄。
+- **只在導航任務期間**：請求裡的任務編號要和 duckd 的任務心跳相同才算數，光送請求開不了鏡頭。同一次最多 20 秒，之後要換 `req`。
+- 隱私設定、眼睛心跳、青色環、借用鎖都和前方障礙一樣先檢查；環確認是青色之前不看畫面。
+- **隱私**：抬頭時鏡頭會拍到人。影像只在記憶體裡，不寫檔、不外傳；只送請求裡列的標籤編號與位置，不找臉。
+- 頭還在動、側傾、讀回太舊時不看（`head_moving`、`head_pose`）。頭抬著時前方障礙照樣送 `head_pose`，不會說前面看得清楚。
+- `valid: true` 而 `tags` 是空的＝看了、沒認出標籤；偵測程式出錯時什麼都不送，不會說成沒有標籤。
+
 ### 視覺連動走路（D3）
 
 ```python
@@ -258,6 +279,7 @@ ssh -t duck-pi4 'cd ~/duck/d-line/perception && ~/duck/perception-venv/bin/pytho
 | 等什麼 | 到貨後要做 |
 |---|---|
 | 雙目鏡頭（11-29 接上；來源已寫） | 雙目校正（V1）取代名目內參（要使用者拿棋盤格，見驗證紀錄 §6）；用真人量偵測距離與角度誤差；幀率只有標示的一半的原因；估距誤差 |
+| 停車抬頭找標籤（`--tags`） | [上實機前要量的清單](../../docs/validation/tag-detect-synthetic-2026-12-24.md#上實機前要量的)；每次都要使用者同意 |
 | 家庭監控等 1b 以外的常駐用途之前 | 面板回讀或其他確認螢幕真的亮著的方法、硬體鏡頭指示燈（1b 不裝） |
 | 鏡頭裝上頭 | 光軸相對頭部關節的偏移；舵機回讀當 `gaze_at_capture`；頭轉動時的模糊 |
 | 麥克風陣列（XVF3800） | `sound` 訊息（DOA）；`SelectPolicy.SOUND` 實測 |

@@ -164,6 +164,8 @@ class FrontObstacleService:
         self.source = None
         #: 最近一次開不起來或掉線的例外；鏡頭開著時是 None
         self.open_failure: Exception | None = None
+        #: 這個週期抓到的畫面（還沒看過頭在不在位）；沒有就是 None。找標籤用同一張（`tag_look`）
+        self.frame = None
         self.seq = 0
         self._last_requested: float | None = None
         self._next_open = 0.0
@@ -191,9 +193,9 @@ class FrontObstacleService:
     def _failed(self, now: float, exc: Exception) -> None:
         self.open_failure = exc
         self.counters.last_open_error = str(exc)[:120]
-        self._next_open = now + (self.cfg.retry_ring_s if self._off_reason() == "ring_not_shown" else self.cfg.retry_open_s)
+        self._next_open = now + (self.cfg.retry_ring_s if self.off_reason() == "ring_not_shown" else self.cfg.retry_open_s)
 
-    def _off_reason(self) -> str:
+    def off_reason(self) -> str:
         """任務中鏡頭沒開的原因代碼。"""
         from .uvc import CameraBlocked
 
@@ -250,18 +252,20 @@ class FrontObstacleService:
             self._last_requested = now
         return self._last_requested is not None and now - self._last_requested <= self.cfg.grace_s
 
-    def step(self, blocked: str | None = None) -> dict | None:
+    def step(self, blocked: str | None = None, hold: bool = False) -> dict | None:
         """跑一個週期；回傳這個週期送出的訊息（沒送就 None）。
 
         `blocked`：現在不准開鏡頭的原因（`camera_service` 給的，例如隱私設定）；有給就關鏡頭，
         `"privacy"` 照送，其他送 `camera_off`。
+        `hold`：看路已經放開，但導航在停車找標籤，鏡頭要繼續開著（`tag_look`）。頭不在看路姿勢，所以照樣送 `head_pose`。
         """
         from .uvc import CameraError
 
         now = self.clock()
+        self.frame = None
         status = self.status_fn()
         head = head_from_status(status)
-        mission = self.mission_active(status, now)
+        mission = self.mission_active(status, now) or hold
 
         if blocked is not None:
             self._close()
@@ -277,7 +281,7 @@ class FrontObstacleService:
         if self.source is None:
             self._try_open(now)
         if self.source is None:
-            return self._emit_idle(now, invalid(self._off_reason(), head.reading, error=self.counters.last_open_error or "camera not open"),
+            return self._emit_idle(now, invalid(self.off_reason(), head.reading, error=self.counters.last_open_error or "camera not open"),
                                    self.cfg.waiting_rate_hz)
 
         try:
@@ -287,9 +291,10 @@ class FrontObstacleService:
             self._close()
             self._failed(now, exc)
             self._next_idle_send = 0.0
-            return self._emit_idle(now, invalid(self._off_reason(), head.reading, error=self.counters.last_open_error), self.cfg.waiting_rate_hz)
+            return self._emit_idle(now, invalid(self.off_reason(), head.reading, error=self.counters.last_open_error), self.cfg.waiting_rate_hz)
         if frame is None or frame.right is None:
             return None  # 暫時沒有新畫面：這一拍不送，導航靠過期判斷
+        self.frame = frame
 
         problem = self._head_problem(head, frame.t_capture)
         if problem is not None:
