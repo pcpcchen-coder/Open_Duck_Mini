@@ -361,3 +361,13 @@ def test_awake_fields_match_real_duckd():
     assert set(real["rest_guard"]) == set(fake["rest_guard"]) and set(real["rest_guard"]["blocked"]) == set(fake["rest_guard"]["blocked"])
     assert real["docked_charging"] is None and fake["docked_charging"] is None
     assert real["window"] == fake["window"] == ["06:00", "23:00"]
+
+
+def test_battery_alert_fields_match_real_duckd():
+    """假 duckd 的 status `battery_alert` 欄位和真的 duckd（localctl：battery.status＋alerts）一樣，預設門檻也一樣。"""
+    pytest.importorskip("jsonschema")  # 真的 duckd 的 protocol 要用；CI 的控制台工作沒裝就略過
+    h = _duckd_harness()
+    real = {**h.core.battery.status(h.t), "alerts": 0}
+    fake = FakeDuckd(clock=Clock()).handle({"cmd": "status"})["battery_alert"]
+    assert set(fake) - set(real) == {"mock"} and set(real) <= set(fake)
+    assert fake["warn_v"] == real["warn_v"] == 7.2 and fake["refuse_v"] == real["refuse_v"]

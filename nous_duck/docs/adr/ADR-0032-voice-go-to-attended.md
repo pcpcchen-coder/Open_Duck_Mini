@@ -334,6 +334,12 @@ D 線提出三個缺口（經整合線轉給 A、C 線）。A 線提了合併格
 - **導航端**（C 線）：收到帶自己 `mission_id` 的 `stop_phrase` 事件，任務以 `cancelled`、`cause: local_voice` 結束；收到 `voice_not_listening` 的停車，任務以 `cancelled`、`cause: voice_not_listening` 結束。兩者都在假 duckd 上測。
 - D 線：duck-voice 的停止句偵測、心跳的收與回、假 duckd 的單元測試。D 線不宣稱解決 §4.1.1 的硬卡點。
   - **進度（2026-12-21，D 線）**：duck-voice 端照上面的格式做了（`robot/audio/duck_audio/stop_phrase.py`、`config/stop_phrases.json`），驗證層級是單元測試（假 duckd 走真的 UDP、假麥克風、假引擎）＋真的引擎吃合成語音；**沒有量漏聽率、反應時間、CPU**，§4.1.1 的硬卡點沒有解決（[紀錄](../validation/stop-phrase-synthetic-2026-12-21.md)）。
+  - **進度（2026-12-21，A 線）**：duckd 端照上面的格式做了（`robot/duckd/duckd/voice_mission.py`，見 [duckd README](../../robot/duckd/README.md#用說的出發go_toreturn_homeadr-0032)）。驗證層級：單元測試（假 tapgo、假履帶、假 duck-voice；一個測試開真的子行程，一個測試對照 D 線的 `duck_audio.stop_phrase` 格式）。**沒上 Pi、沒有實機。**
+    - ack 的 `reason` 用 protocol PR #317 新增的列舉值（整合線決定改 schema，B／C／A 三方定對應表），精確代碼放 `detail`。
+    - `return_home` 在 duckd 沒加 `--dock-installed` 時直接拒絕（`dock_not_installed`，整合線 2026-12-21 確認）。
+    - 語音任務不帶 `--no-fail-express`；ack `accepted` 與 `mission_progress {phase: announcing}` 在同一拍送出（`confirmed` 用 b 案）。
+    - 複誦（整合線 2026-12-21 收緊）：只認受理**之後才開始**的一段 `speaking`；10 s 內沒播完就**不出發**，`mission_failed`（`announce_timeout`）。
+    - Nous 斷線時已在跑的語音任務照走：停車規則（停止句、沒在聽約 1 s 停車、低電壓、緊急停止、控制台）都在本機。本 ADR 沒寫斷線要停，照整合線的預設；測試固定這個行為。
 
 ### 4.2 頭
 

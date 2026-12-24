@@ -54,6 +54,8 @@ export interface MockDuckOptions {
   leaseMs?: number;
   /** 每個指令怎麼回 ack：normal 正常；silent 不回（測逾時）；disconnect 收到就斷線。 */
   ackMode?: (command: CommandMessage) => AckMode;
+  /** 晚多久才回 ack（毫秒；ADR-0032 的 go_to 要等 tapgo check 1～3 s）。 */
+  ackDelayMs?: (command: CommandMessage) => number;
   /** 強制拒絕某些指令（測拒絕原因）。 */
   reject?: (command: CommandMessage) => AckReason | null;
   /** 以暫停狀態啟動（第一個 walk 之前要 resume）。 */
@@ -62,6 +64,8 @@ export interface MockDuckOptions {
   speed?: number;
   /** 任務怎麼結束。 */
   missionOutcome?: "done" | "failed" | "hold";
+  /** ADR-0032：go_to／return_home 受理後的複誦階段。normal＝先送 announcing、200 ms 後 departing；none＝停在 starting、不送任何進度（測 unconfirmed）；late＝沒送 announcing 就直接 departing（測讀回時已出發）。 */
+  navAnnounce?: "normal" | "none" | "late";
   /** 接受指令後不送 state（測「已接受但沒有回讀」）。 */
   muteState?: boolean;
   /** 事件編號怎麼編：unique（預設，不會撞號）或 counter（照 duckd：e_000001 起跳，行程重啟就從頭編）。 */
@@ -112,6 +116,8 @@ export class MockDuck {
   private readonly head: Record<HeadJoint, number> = { neck_pitch: 0, head_pitch: 0, head_yaw: 0, head_roll: 0 };
   private headMove: { from: Record<HeadJoint, number>; to: Record<HeadJoint, number>; startedAt: number; durationMs: number } | null = null;
   private walk: { vx: number; vy: number; yaw_rate: number; until: number; requestId: string } | null = null;
+  /** ADR-0032：announcing 事件帶的地點 id（只有 id，沒有名稱）。 */
+  private pendingPlace = "";
   private mission: { mission_id: string; kind: "go_to" | "find_person" | "return_home" | "follow_me"; phase: string; progress: number } | null = null;
   private place: string | null = "living_room";
   private onDock = false;
@@ -324,6 +330,15 @@ export class MockDuck {
     const mode = this.options.ackMode?.(command) ?? "normal";
     if (mode === "disconnect") return this.disconnect();
     if (mode === "silent") return;
+    const delay = this.options.ackDelayMs?.(command) ?? 0;
+    if (delay > 0) {
+      setTimeout(() => this.answer(command), delay);
+      return;
+    }
+    this.answer(command);
+  }
+
+  private answer(command: CommandMessage): void {
     // 重複的 request_id：回原本的 ack，不重做。
     const previous = this.acks.get(command.request_id);
     if (previous) return this.send({ ...previous });
@@ -452,6 +467,7 @@ export class MockDuck {
       case "go_to": {
         const place = String(params.place);
         if (!MOCK_PLACES.some((p) => p.id === place)) return this.reject("unknown_name", "place not on map");
+        this.pendingPlace = place;
         return this.startMission("go_to", () => {
           this.place = place;
         });
@@ -481,16 +497,47 @@ export class MockDuck {
     }
   }
 
+  /** 測試用：把進行中任務的階段改成指定值並送 state（例如導航心跳的 preparing，不發事件）。 */
+  setMissionPhase(phase: string): void {
+    if (!this.mission) return;
+    this.mission = { ...this.mission, phase };
+    this.sendState();
+  }
+
   private startMission(kind: "go_to" | "find_person" | "return_home" | "follow_me", onDone: () => void): Omit<AckMessage, "protocol_version" | "type" | "sent_at_ms" | "request_id"> {
     if (this.mode === "paused") return this.reject("paused");
     if (this.mission) return this.reject("busy_mission");
     const mission_id = `mock_m_${++this.missionSeq}`;
-    this.mission = { mission_id, kind, phase: "starting", progress: 0 };
-    this.mode = "walking";
-    this.onDock = false;
+    // ADR-0032 §3.3：go_to／return_home 受理後先 announcing（等 Nous 念複誦句），再 departing 才動；其他任務照舊 starting。
+    const nav = kind === "go_to" || kind === "return_home";
+    const announce = this.options.navAnnounce ?? "normal";
+    this.mission = { mission_id, kind, phase: nav && announce === "normal" ? "announcing" : "starting", progress: 0 };
+    this.mode = nav ? this.mode : "walking";
+    this.onDock = nav ? this.onDock : false;
     this.controlSource = "mission";
     const outcome = this.options.missionOutcome ?? "done";
-    this.later(400, () => {
+    if (nav && announce === "late") {
+      this.later(20, () => {
+        if (this.mission?.mission_id !== mission_id) return;
+        this.mission = { ...this.mission, phase: "departing" };
+        this.emitEvent("mission_progress", { mission_id, data: { phase: "departing", phase_change: true } });
+      });
+    }
+    if (nav && announce === "normal") {
+      this.later(20, () => {
+        if (this.mission?.mission_id !== mission_id) return;
+        this.emitEvent("mission_progress", { mission_id, data: { phase: "announcing", place: kind === "go_to" ? this.pendingPlace : "home" } });
+      });
+      this.later(200, () => {
+        if (this.mission?.mission_id !== mission_id) return;
+        this.mission = { ...this.mission, phase: "departing" };
+        this.mode = "walking";
+        this.onDock = false;
+        this.emitEvent("mission_progress", { mission_id, data: { phase: "departing" } });
+        this.sendState();
+      });
+    }
+    if (!(nav && announce === "none")) this.later(400, () => {
       if (this.mission?.mission_id !== mission_id) return;
       this.mission = { ...this.mission, phase: "moving", progress: 0.5 };
       this.emitEvent("mission_progress", { mission_id, data: { progress: 0.5, phase: "moving" } });

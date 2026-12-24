@@ -498,6 +498,9 @@ class DuckdTrackDrive:
             snap["presence"] = (st.get("state") or {}).get("presence")
             # 醒著時段（A 線 #301，ADR-0031）；舊版 duckd 沒有這個欄位 → None，頁面照實說
             snap["awake"] = st.get("awake") if isinstance(st.get("awake"), dict) else None
+            # 電池預警的門檻（設定頁 eyes.low_battery_warn_v）與等級；舊版 duckd 沒有 → None
+            ba = st.get("battery_alert") if isinstance(st.get("battery_alert"), dict) else None
+            snap["battery_alert"] = None if ba is None else {"level": ba.get("level"), "warn_v": ba.get("warn_v")}
             eyes = st.get("eyes") if isinstance(st.get("eyes"), dict) else None
             snap["eyes"] = None if eyes is None else {k: eyes.get(k) for k in ("expression", "expression_source", "expression_until_s", "panel", "fps_actual")}
             snap["expressions"] = [e for e in self._expr or [] if e.get("nous_allowed")]

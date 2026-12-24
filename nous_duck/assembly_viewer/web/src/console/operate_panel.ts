@@ -87,14 +87,24 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
   return e;
 }
 
-/** 電池預警放下後不會自己再抬（ADR-0031 第二版 §2.5）：放鬆後讀不到電壓，預警一直保留 */
-const BATTERY_REST_NOTE =
-  "頭放下後讀不到電壓，不會自己再抬；要等下一次頭出力（例如被叫醒對話、換電池重開機）讀到電壓連續 30 秒 ≥ 7.35 V，才再整天抬頭。充一下電不會讓頭自己抬起來";
+/** duckd battery_watch：預警解除要回到「門檻＋這個值」以上（HYSTERESIS_V）；門檻預設 7.2 V（WARN_DEFAULT_V，設定頁可改） */
+const BATTERY_HYSTERESIS_V = 0.15;
+const BATTERY_WARN_DEFAULT_V = 7.2;
+
+/** 電池預警放下後不會自己再抬（ADR-0031 第二版 §2.5）：放鬆後讀不到電壓，預警一直保留。
+ *  門檻是設定頁的 eyes.low_battery_warn_v：duckd 有帶（battery_alert.warn_v）就用實際值，舊版沒帶就寫預設 */
+export function batteryRestNote(warnV: number | null | undefined): string {
+  const line =
+    typeof warnV === "number"
+      ? `回到預警門檻 ${warnV.toFixed(2)} V 以上 ${BATTERY_HYSTERESIS_V} V（${(warnV + BATTERY_HYSTERESIS_V).toFixed(2)} V）`
+      : `回到預警門檻以上 ${BATTERY_HYSTERESIS_V} V（預設門檻 ${BATTERY_WARN_DEFAULT_V} V，也就是 ${(BATTERY_WARN_DEFAULT_V + BATTERY_HYSTERESIS_V).toFixed(2)} V；這版 duckd 沒帶實際門檻）`;
+  return `頭放下後讀不到電壓，不會自己再抬；要等下一次頭出力（例如被叫醒對話、換電池重開機）讀到電壓連續 30 秒${line}，才再整天抬頭。充一下電不會讓頭自己抬起來`;
+}
 
 /** 醒著時段整天抬頭被擋的原因（`awake.all_day.veto`，A 線 #313）→ 一句話 */
-export function awakeVetoText(veto: string, breakRemainingS: number | null | undefined): string {
-  if (veto === "battery_warn") return `電池預警。${BATTERY_REST_NOTE}`;
-  if (veto === "battery_critical") return `電池危險（快沒電）。${BATTERY_REST_NOTE}`;
+export function awakeVetoText(veto: string, breakRemainingS: number | null | undefined, warnV?: number | null): string {
+  if (veto === "battery_warn") return `電池預警。${batteryRestNote(warnV)}`;
+  if (veto === "battery_critical") return `電池危險（快沒電）。${batteryRestNote(warnV)}`;
   if (veto === "temperature") return "頭部舵機過熱（≥ 55 °C）：至少休息 15 分鐘，再出力時仍高於 45 °C 就再休息";
   if (veto.startsWith("head_block:")) return `頭部保護（${veto.slice("head_block:".length)}）：保護解除才再抬`;
   if (veto === "break") {
@@ -105,7 +115,7 @@ export function awakeVetoText(veto: string, breakRemainingS: number | null | und
 }
 
 /** duckd status.awake → 一句話（ADR-0031）。舊版 duckd 沒有這個欄位。充電沒有量測時照實說「不知道」。 */
-export function awakeText(a: AwakeState | null | undefined): string {
+export function awakeText(a: AwakeState | null | undefined, warnV?: number | null): string {
   if (!a) return "這版 duckd 沒有醒著時段（頭閒置時照舊）";
   const win = `${a.window[0]}～${a.window[1]}`;
   let s: string;
@@ -113,12 +123,40 @@ export function awakeText(a: AwakeState | null | undefined): string {
   else if (a.period === "awake") {
     const allDay = a.all_day ?? a.dock_all_day; // dock_all_day：#313 之前的名字
     s = allDay?.veto
-      ? `醒著（時段 ${win}），但閒置時頭放下休息：${awakeVetoText(allDay.veto, allDay.break_remaining_s)}`
+      ? `醒著（時段 ${win}），但閒置時頭放下休息：${awakeVetoText(allDay.veto, allDay.break_remaining_s, warnV)}`
       : `醒著（時段 ${win}）：頭閒置時抬到對話姿勢、東張西望`;
   } else if (a.reason === "clock_unsynced") s = "休息：Pi 的時鐘還沒對時，不知道幾點，先當成休息";
   else s = `休息時段（醒著時段是 ${win}）`;
   const charge = a.docked_charging === null ? "不知道有沒有在充電（還沒有充電量測）" : a.docked_charging ? "在充電座上充電中" : "沒在充電";
   return `${s} · ${charge}${a.mock ? " · mock" : ""}`;
+}
+
+const REST_GUARD_WHAT: Record<string, string> = {
+  auto_engage: "接手頭",
+  look: "look",
+  gesture: "手勢",
+  track: "追蹤",
+  presence_motion: "對話動作",
+};
+
+/** 休息時段擋 Nous 的頭部指令（`awake.rest_guard`，A 線 #315，ADR-0031 §2.7）→ 一句話。本機操作不受影響 */
+export function restGuardText(a: AwakeState | null | undefined): string {
+  if (!a) return "—";
+  const g = a.rest_guard;
+  if (!g) return "這版 duckd 沒有這條規則（休息時段 Nous 也能動頭）";
+  let s: string;
+  if (g.active)
+    s = "擋著：休息時段、不是本機喚醒的對話，Nous 不能讓頭出力、不能送 look／手勢／追蹤，頭已出力時也不做對話動作（控制台、duckd-ctl、導航看路不受影響）";
+  else if (a.period === "awake") s = "不擋：醒著時段";
+  else if (g.local_conversation) s = `不擋：本機喚醒的對話中，照白天（對話結束 ${g.tail_s} 秒後恢復擋）`;
+  else s = "不擋";
+  const counts = Object.entries(g.blocked ?? {}).filter(([, n]) => n > 0);
+  if (counts.length) {
+    const total = counts.reduce((x, [, n]) => x + n, 0);
+    s += ` · duckd 啟動後擋過 ${total} 次（${counts.map(([k, n]) => `${REST_GUARD_WHAT[k] ?? k} ${n}`).join("、")}）`;
+    if (g.last) s += `，最近一次是${REST_GUARD_WHAT[g.last.what] ?? g.last.what}`;
+  }
+  return s;
 }
 
 const fmt = (v: number | null | undefined, digits = 1, unit = "") => (v === null || v === undefined ? "—" : `${v.toFixed(digits)}${unit}`);
@@ -767,7 +805,8 @@ export class OperatePanel {
       ["duckd", t.reason && !t.available && /連不上/.test(t.reason) ? "連不上" : `履帶 ${dk?.state ?? "—"}`, !!t.reason && /連不上/.test(t.reason)],
       ["對話", `${PRESENCE[t.presence ?? ""] ?? t.presence ?? "—"} · 自動接手 ${dk?.auto_engage ?? "—"}`],
       ["頭", head ? this.headOwnerText(t) : dk ? (dk.engaged ? "出力中" : dk.parked ? "停放" : "沒出力") : "—"],
-      ["醒著／休息", awakeText(t.awake)],
+      ["醒著／休息", awakeText(t.awake, t.battery_alert?.warn_v)],
+      ["休息時段擋 Nous 動頭", restGuardText(t.awake)],
       [
         "航向（IMU）",
         h

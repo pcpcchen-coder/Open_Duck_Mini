@@ -53,7 +53,7 @@ bin/duckctl look --yaw 10 --deg       # use degrees
 bin/duckctl gesture nod               # nod
 bin/duckctl express happy             # eye expression
 bin/duckctl presence speaking --level 0.4   # manually send interaction state (dev-only, not a Nous event)
-bin/duckctl go_to brother_room        # mission: confirmed only means "has set off"
+bin/duckctl go_to brother_room        # mission: confirmed only means "accepted, announcing, not yet set off" (ADR-0032)
 bin/duckctl say-command "往左看"      # dev-only: text → tool (fixed rules, not Nous; not sent if not recognised)
 bin/duckctl events --follow           # watch the events the duck reports
 bin/duckctl help                      # full usage
@@ -151,9 +151,9 @@ Each tool's `effect`, parameters and description are as defined in [`adapters/du
 | `app.duck.where` | read | The duck returned its location | `navigation` |
 | `app.duck.places` | read | The duck returned the list of places | `navigation` |
 | `app.duck.mission_status` | read | The duck returned the mission status (no mission is also a successful read) | — |
-| `app.duck.go_to` | reversible_write | The mission has started (**has set off, not arrived**), `data.mission_id` | `navigation`, `walk` |
+| `app.duck.go_to` | reversible_write | **Accepted, announcing, not yet set off** (reads back `announcing` or a later phase of the same mission; ADR-0032 option b; the ack waits for the duck's route check, usually 1–3 s, up to 22 s), `data.mission_id`, `data.phase` | `navigation`, `walk` |
 | `app.duck.find_person` | reversible_write | The search has started (not found) | `navigation`, `walk`, `camera` |
-| `app.duck.return_home` | reversible_write | Has started returning to the charging dock (not already charging) | `navigation`, `walk`, `dock` |
+| `app.duck.return_home` | reversible_write | Same as `go_to`: accepted, announcing, not yet set off (not docked, not charging) | `navigation`, `walk`, `dock` |
 | `app.duck.cancel_mission` | reversible_write | state shows no mission in progress | — |
 | `app.duck.follow_me` | reversible_write | Has started looking for you (not already following) | `walk`, `camera` |
 | `app.duck.wait_here` | reversible_write | state shows `mode: waiting` | — |

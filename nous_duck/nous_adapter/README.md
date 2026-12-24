@@ -53,7 +53,7 @@ bin/duckctl look --yaw 10 --deg       # 用「度」
 bin/duckctl gesture nod               # 點頭
 bin/duckctl express happy             # 眼睛表情
 bin/duckctl presence speaking --level 0.4   # 手動送互動狀態（開發用，不是 Nous 的事件）
-bin/duckctl go_to brother_room        # 任務：confirmed 只代表「已出發」
+bin/duckctl go_to brother_room        # 任務：confirmed 只代表「已受理、正在複誦，還沒出發」（ADR-0032）
 bin/duckctl say-command "往左看"      # 開發用：文字 → 工具（固定規則，不是 Nous；認不得就不送）
 bin/duckctl events --follow           # 看鴨子回報的事件
 bin/duckctl help                      # 完整用法
@@ -151,9 +151,9 @@ npx tsx scripts/e2e-duckd.ts --port 18792
 | `app.duck.where` | read | 鴨子回了位置 | `navigation` |
 | `app.duck.places` | read | 鴨子回了地點清單 | `navigation` |
 | `app.duck.mission_status` | read | 鴨子回了任務狀態（沒有任務也是成功的讀取） | — |
-| `app.duck.go_to` | reversible_write | 任務已開始（**已出發，不是已到達**），`data.mission_id` | `navigation`、`walk` |
+| `app.duck.go_to` | reversible_write | **已受理、正在複誦，還沒出發**（讀回同一個任務的 `announcing` 或之後的階段；ADR-0032 b 案；ack 要等鴨子跑完路線檢查，通常 1～3 s，最多等 22 s），`data.mission_id`、`data.phase` | `navigation`、`walk` |
 | `app.duck.find_person` | reversible_write | 開始找（不是找到） | `navigation`、`walk`、`camera` |
-| `app.duck.return_home` | reversible_write | 開始回充電座（不是已充電） | `navigation`、`walk`、`dock` |
+| `app.duck.return_home` | reversible_write | 同 `go_to`：已受理、正在複誦，還沒出發（不是已到充電座、不是已充電） | `navigation`、`walk`、`dock` |
 | `app.duck.cancel_mission` | reversible_write | state 讀到沒有進行中的任務 | — |
 | `app.duck.follow_me` | reversible_write | 開始找你（不是已跟上） | `walk`、`camera` |
 | `app.duck.wait_here` | reversible_write | state 讀到 `mode: waiting` | — |

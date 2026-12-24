@@ -3,7 +3,7 @@ import { toolResult, type IntegrationToolId, type ToolResult } from "../shared/a
 import type { AdapterCatalog, ExecutionContext, HealthReport, IntegrationAdapter, ToolDefinition } from "../shared/aios-contracts.ts";
 import { VOICE_DIRECTIONS, type AckMessage, type DuckMove, type PresenceState, type VoiceExpression, type VoiceSetting } from "../shared/duck-link.ts";
 import type { Locale } from "../shared/aios-contracts.ts";
-import { compactState, DUCK_TIMING, isMock, lookReadback, missionReadback, runDuckCommand, sendDuckPresence, stateReadback, type CommandSpec, type DuckTiming, type ReadbackContext, type ReadbackVerdict } from "./duck-exec.ts";
+import { compactState, DUCK_TIMING, isMock, lookReadback, missionReadback, NAV_ACK_TIMEOUT_MS, navReadback, runDuckCommand, sendDuckPresence, stateReadback, type CommandSpec, type DuckTiming, type ReadbackContext, type ReadbackVerdict } from "./duck-exec.ts";
 import { DUCK_TEXT } from "./duck-text.ts";
 
 // DuckAdapter：AIOS IntegrationAdapter，service = "duck"（ADR-0001）。把 app.duck.* 工具轉成 duck-link 指令。
@@ -225,8 +225,8 @@ const ALL_TOOLS: readonly ToolDefinition[] = [
   },
   {
     id: DUCK_TOOL.goTo,
-    description: `讓鴨子自己導航到地圖上的一個地點（place 用 app.duck.places 的 ID）。這是非同步任務：${STARTED}——confirmed 是「已出發」，不是「已到達」。到達或失敗會之後以事件回報，也可以用 app.duck.mission_status 查。`,
-    descriptionEn: `Have the duck navigate by itself to a place on its map (place is an ID from app.duck.places). This is an asynchronous mission: ${STARTED_EN} — confirmed means "set off", not "arrived". Arrival or failure is reported later as an event, or query app.duck.mission_status.`,
+    description: `讓鴨子自己走到地圖上的一個地點（place 用 app.duck.places 的 ID）。只有使用者在鴨子旁邊、用鴨子的喚醒詞開始的那段對話才會受理（鴨子本機檢查，不在場回 not_present）。鴨子要先檢查路線，結果約 1～3 秒才回來（最長約 20 秒）；呼叫前和等結果時都不要先說要去哪、也不要說已經出發。confirmed 是「已受理、正在複誦，還沒出發」：拿到結果後只說一句「我要去〈地點的名稱〉」，鴨子念完後才出發，使用者可以叫停。不是「已出發」，更不是「已到達」；到了或失敗用 app.duck.mission_status 查。`,
+    descriptionEn: `Have the duck go by itself to a place on its map (place is an ID from app.duck.places). Accepted only in a conversation the user started next to the duck with the duck's wake word (checked on the duck; otherwise not_present). The duck checks the route first, so the result takes about 1–3 s (at most about 20 s); before calling and while waiting, do not say where it is going or that it has left. Confirmed means "accepted, now announcing, not yet set off": after the result, say only "I'm going to <the place's name>"; the duck sets off after that and the user can still stop it. It does not mean set off, let alone arrived; check arrival or failure with app.duck.mission_status.`,
     inputSchema: { type: "object", properties: { place: { type: "string", description: "地點 ID（小寫英數與底線）", minLength: 1, maxLength: 48 } }, required: ["place"], additionalProperties: false },
     effect: "reversible_write",
     enabled: true,
@@ -247,8 +247,8 @@ const ALL_TOOLS: readonly ToolDefinition[] = [
   },
   {
     id: DUCK_TOOL.returnHome,
-    description: `讓鴨子回充電座。非同步任務：${STARTED}——confirmed 是「開始回去」，不是「已到充電座」或「已在充電」；是否充電以鴨子之後回報的事件為準。`,
-    descriptionEn: `Send the duck back to its dock. Asynchronous mission: ${STARTED_EN} — confirmed means "heading back", not "docked" or "charging"; charging is established only by the duck's later events.`,
+    description: `讓鴨子回充電座（「回家」就是回充電座）。和 app.duck.go_to 一樣只在使用者用鴨子喚醒詞開始的那段對話受理。confirmed 是「已受理、正在複誦，還沒出發」：只說一句「我要回充電座」。不是「已到充電座」或「已在充電」；結果要等鴨子檢查路線，約 1～3 秒，等的時候不要先說話。回充功能還沒開時鴨子直接拒絕（dock_not_installed），要說「充電座還沒設定好，我還不能自己回去充電」。之後問到結果時，回充沒接上是 mission_failed 的 dock_failed，要照實說「我沒有接上充電座」；不能說已在充電，也不要說到了座前。`,
+    descriptionEn: `Send the duck back to its dock ("go home" means the dock). Like app.duck.go_to, accepted only in a conversation the user started with the duck's wake word. Confirmed means "accepted, now announcing, not yet set off": say only "I'm going back to my dock". It does not mean docked or charging; the result waits for the duck's route check, about 1–3 s, so do not speak while waiting. While docking is not switched on the duck rejects it outright (dock_not_installed): say "The dock isn't set up yet, so I can't go back and charge by myself". When asked later, a failed docking is mission_failed with dock_failed: say truthfully "I didn't manage to connect to the dock"; never say it is charging, and do not say it reached the spot in front of the dock.`,
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     effect: "reversible_write",
     enabled: true,
@@ -664,14 +664,14 @@ export class DuckAdapter implements IntegrationAdapter {
       case DUCK_TOOL.goTo: {
         const place = String(args.place);
         if (!NAME.test(place)) return refuse(DUCK_TEXT.badName);
-        return run({ action: "go_to", params: { place }, ttlMs: 5_000, readback: (c) => missionReadback(c, { confirmed: DUCK_TEXT.missionStarted }) });
+        return run({ action: "go_to", params: { place }, ttlMs: 5_000, ackTimeoutMs: this.timing.navAckTimeoutMs ?? NAV_ACK_TIMEOUT_MS, readback: (c) => navReadback(c, { confirmed: DUCK_TEXT.missionStarted }) });
       }
       case DUCK_TOOL.findPerson: {
         if (args.person !== undefined && !NAME.test(String(args.person))) return refuse(DUCK_TEXT.badName);
         return run({ action: "find_person", params: given(args, ["person"]), ttlMs: 5_000, readback: (c) => missionReadback(c, { confirmed: DUCK_TEXT.findStarted }) });
       }
       case DUCK_TOOL.returnHome:
-        return run({ action: "return_home", ttlMs: 5_000, readback: (c) => missionReadback(c, { confirmed: DUCK_TEXT.homeStarted }) });
+        return run({ action: "return_home", ttlMs: 5_000, ackTimeoutMs: this.timing.navAckTimeoutMs ?? NAV_ACK_TIMEOUT_MS, readback: (c) => navReadback(c, { confirmed: DUCK_TEXT.homeStarted }) });
       case DUCK_TOOL.followMe:
         return run({ action: "follow_me", params: { target: "speaker", ...given(args, ["distance_m"]) }, ttlMs: 5_000, readback: (c) => missionReadback(c, { confirmed: DUCK_TEXT.followStarted }) });
       case DUCK_TOOL.cancelMission:

@@ -21,6 +21,8 @@ export interface DuckTiming {
   ackTimeoutMs: number;
   /** ack 之後等 state 回讀的時間（鴨子每秒至少送一次 state，接受指令後會立刻送一次）。 */
   readbackMs: number;
+  /** ADR-0032：go_to／return_home 的 ack 要等 duckd 跑完 tapgo check（通常 1～3 s，檢查逾時 20 s）。沒給時 22 s。 */
+  navAckTimeoutMs?: number;
   /** 頭部到位最多等多久。 */
   lookSettleMaxMs: number;
   /** 預錄動作的回讀（gesture_done 事件）最多等多久。 */
@@ -72,7 +74,11 @@ export interface CommandSpec {
   requestId?: string;
   /** 不做「能力 unsupported 就不送」的事前檢查（stop、status）。 */
   skipCapabilityCheck?: boolean;
+  /** 這個指令等 ack 的時間（沒給時用 timing.ackTimeoutMs）。 */
+  ackTimeoutMs?: number;
 }
+
+export const NAV_ACK_TIMEOUT_MS = 22_000;
 
 const INVALID_REASONS: readonly AckReason[] = ["invalid", "out_of_range", "unknown_name"];
 
@@ -140,7 +146,7 @@ export async function runDuckCommand(link: DuckLink, spec: CommandSpec, timing: 
   const before = snapshot.state;
   const outcome: CommandOutcome = await link.sendCommand(spec.action, spec.params, {
     ttlMs: spec.ttlMs,
-    ackTimeoutMs: timing.ackTimeoutMs,
+    ackTimeoutMs: spec.ackTimeoutMs ?? timing.ackTimeoutMs,
     ...(spec.signal ? { signal: spec.signal } : {}),
     ...(spec.requestId ? { requestId: spec.requestId } : {}),
   });
@@ -248,6 +254,39 @@ export async function lookReadback(ctx: ReadbackContext, requested: Record<strin
     return { status: "confirmed", message: DUCK_TEXT.lookMoving, data: { reached: false, remaining_rad: Number(nowDistance.toFixed(3)) } };
   }
   return { status: "unconfirmed", message: DUCK_TEXT.lookUnconfirmed, data: { reached: false } };
+}
+
+/**
+ * ADR-0032 §3.3：用說的叫鴨子去某處（go_to／return_home）。鴨子受理後先發 mission_progress {phase: announcing}，
+ * 等 Nous 念完複誦句才出發。所以 confirmed 的意思是「已受理、正在複誦，還沒出發」（b 案，2026-12-21 整合線定）：
+ * 只認同一個 mission_id、phase 是 announcing 或之後的階段（或已經 mission_done）；phase 是 starting 之類的不算。
+ * 不能等到 departing 才回（a 案）：語音模型要拿到工具結果才會念複誦句，鴨子又要等複誦念完才出發，兩邊會互等。
+ */
+export const NAV_ANNOUNCED_PHASES: ReadonlySet<string> = new Set(["announcing", "preparing", "departing", "turning", "moving", "stopped_obstacle", "replanning", "arriving", "undocking", "docking"]);
+
+export async function navReadback(ctx: ReadbackContext, text: { confirmed: string }): Promise<ReadbackVerdict | "link_lost" | "aborted"> {
+  const missionId = ctx.ack.mission_id;
+  if (!missionId) return { status: "unconfirmed", message: DUCK_TEXT.missionNoId };
+  const phaseOf = (data: unknown): string | null => (data && typeof data === "object" && typeof (data as { phase?: unknown }).phase === "string" ? (data as { phase: string }).phase : null);
+  const seen = await ctx.link.waitFor(
+    (o: Observation) => {
+      if (o.kind === "state") return o.state.mission?.mission_id === missionId && NAV_ANNOUNCED_PHASES.has(o.state.mission.phase ?? "");
+      if (o.event.mission_id !== missionId) return false;
+      if (o.event.event === "mission_done" || o.event.event === "mission_failed") return true;
+      return o.event.event === "mission_progress" && NAV_ANNOUNCED_PHASES.has(phaseOf(o.event.data) ?? "");
+    },
+    { sinceSeq: ctx.sentSeq, timeoutMs: ctx.timing.readbackMs, ...(ctx.signal ? { signal: ctx.signal } : {}) },
+  );
+  if (seen === "link_lost" || seen === "aborted") return seen;
+  if (seen === "timeout") return { status: "unconfirmed", message: DUCK_TEXT.navNotAnnounced };
+  if (seen.kind === "event" && seen.event.event === "mission_failed") {
+    return { status: "failed", message: DUCK_TEXT.missionFailedEarly, data: { mission_reason: seen.event.reason ?? "unknown" } };
+  }
+  const phase = seen.kind === "state" ? (seen.state.mission?.phase ?? null) : seen.event.event === "mission_done" ? "done" : phaseOf(seen.event.data);
+  // 讀回時已經出發或已經結束（例如讀回慢了）：不用「正在等你念複誦」那句，免得模型說錯。
+  // preparing＝tapgo run 開了、還沒送第一筆動作：複誦已經過去、馬上要出發，還不算出發。
+  const message = phase === "announcing" ? text.confirmed : phase === "preparing" ? DUCK_TEXT.navPreparing : phase === "done" ? DUCK_TEXT.navAlreadyDone : DUCK_TEXT.navAlreadyDeparted;
+  return { status: "confirmed", message, data: { phase, departed: phase !== "announcing" && phase !== "preparing" } };
 }
 
 /** 任務類：ack 要帶 mission_id，之後 state.mission 或 mission_* 事件要對得上。 */
