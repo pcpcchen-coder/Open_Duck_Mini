@@ -19,7 +19,7 @@ class No(Exception):
 
 class FakeErrands:
     def __init__(self):
-        self.synced, self.can_depart, self.store_problem = True, True, None
+        self.synced, self.can_depart, self.store_problem, self.save_fails = True, True, None, False
         self.places = {"room_a": NEEDED, "room_b": 2}
         self.errands: list[dict] = []
         self.runs: list[dict] = []
@@ -34,8 +34,9 @@ class FakeErrands:
     def pass_blockers(self) -> None:
         self.verified = set(BLOCKING)
 
-    def add_run(self, place: str, completed: bool = True) -> str:
-        run = {"id": "e_" + secrets.token_hex(6), "place": place, "ended_at_ms": self.now(), "completed": completed, "smooth": None, "base": self.places[place]}
+    def add_run(self, place: str, completed: bool = True, attended: bool = True) -> str:
+        run = {"id": "e_" + secrets.token_hex(6), "place": place, "ended_at_ms": self.now(), "completed": completed, "attended": attended, "smooth": None,
+               "base": self.places[place]}
         if not completed:
             self.places[place] = 0
         self.runs.append(run)
@@ -47,6 +48,9 @@ class FakeErrands:
     def set_store_problem(self, problem=None) -> None:
         self.store_problem = problem
 
+    def set_save_fails(self, fails: bool) -> None:
+        self.save_fails = fails
+
     # ---- 回答
     def _prerequisites(self) -> list[dict]:
         out = [{"id": n, "status": "ok" if n in self.verified else "not_ok", "blocks": "switch",
@@ -56,8 +60,8 @@ class FakeErrands:
 
     def _last_run(self, place: str) -> dict | None:
         r = next((r for r in reversed(self.runs) if r["place"] == place), None)
-        return r and {"id": r["id"], "ended_at_ms": r["ended_at_ms"], "completed": r["completed"], "attended": True,
-                      "verdict": {None: None, True: "smooth", False: "not_smooth"}[r["smooth"]], "can_smooth": r["completed"]}
+        return r and {"id": r["id"], "ended_at_ms": r["ended_at_ms"], "completed": r["completed"], "attended": r["attended"],
+                      "verdict": {None: None, True: "smooth", False: "not_smooth"}[r["smooth"]], "can_smooth": r["completed"] and r["attended"]}
 
     def _list(self, _req) -> dict:
         return {"mock": True, "errands": sorted(self.errands, key=lambda e: e["due_at_ms"]), "places": list(self.places), "places_error": None,
@@ -65,7 +69,7 @@ class FakeErrands:
                 "rooms": [{"place": p, "smooth_runs": min(n, NEEDED), "needed": NEEDED, "status": "ok" if n >= NEEDED else "not_ok", "blocks": "room",
                            "last_run": self._last_run(p)}
                           for p, n in self.places.items()],
-                "unanswered_runs": [{k: r[k] for k in ("id", "place", "ended_at_ms")} for r in self.runs if r["completed"] and r["smooth"] is None],
+                "unanswered_runs": [{k: r[k] for k in ("id", "place", "ended_at_ms")} for r in self.runs if r["completed"] and r["attended"] and r["smooth"] is None],
                 "store_problem": self.store_problem, "departure_available": self.can_depart, "returns_to_dock": False,
                 "limits": {"max_pending": 50, "max_ahead_ms": 30 * 86400_000, "window_ms": 600_000}}
 
@@ -113,6 +117,8 @@ class FakeErrands:
         e = self._get(req)
         if e["state"] == "ended" and e["result"] != "cancelled":
             raise No("errand_closed", "the errand has ended")
+        if e["state"] != "ended" and self.save_fails:
+            raise No("store_write_failed", "could not write the errand file")
         if e["state"] != "ended":
             self._end(e, "cancelled", "cancelled")
         return {"errand": e}
@@ -122,6 +128,8 @@ class FakeErrands:
         if req["enabled"] and failed:
             raise No("prerequisites_not_met", "some prerequisites are not met", failed=failed)
         self.sw = {"enabled": req["enabled"], "checking": False, "changed_at_ms": self.now(), "reason": None if req["enabled"] else "settings_page"}
+        if self.save_fails:  # 真的 duckd 關掉時先在記憶體裡關
+            raise No("store_write_failed", "could not write the errand file")
         return {"switch": self.sw}
 
     def _verdict(self, req) -> dict:
@@ -130,7 +138,9 @@ class FakeErrands:
             raise No("run_unknown", "no such run")
         if req["smooth"] and not r["completed"]:
             raise No("run_not_completed", "the run did not finish")
-        if r["smooth"] is not None and r is not self.runs[-1]:
+        if req["smooth"] and not r["attended"]:
+            raise No("run_unattended", "nobody was watching this run")
+        if r["smooth"] is not None and r is not [x for x in self.runs if x["place"] == r["place"]][-1]:
             raise No("run_not_latest", "only the latest run of a room can be changed")
         r["smooth"] = req["smooth"]
         self.places[r["place"]] = r["base"] + 1 if req["smooth"] else 0

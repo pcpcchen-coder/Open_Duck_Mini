@@ -152,6 +152,45 @@ def test_trip_answers_count_once_and_failed_trip_cannot_be_smooth(c, duck):
     assert c.call("/api/errand_trip_answer", {"run_id": good, "smooth": "yes"})[0] == 400
 
 
+def last(c, place="room_b"):
+    return next(p["last_run"] for p in status(c)["places"] if p["id"] == place)
+
+
+def test_answer_of_the_latest_run_survives_a_reload(c, duck):
+    assert last(c) is None  # 沒跑過
+    first, second = duck.errands.add_run("room_b"), duck.errands.add_run("room_b")
+    assert last(c) == {"id": second, "ended_local": last(c)["ended_local"], "completed": True, "attended": True, "verdict": None, "can_smooth": True}
+    assert last(c)["ended_local"]
+    for run in (first, second):
+        assert c.call("/api/errand_trip_answer", {"run_id": run, "smooth": False})[0] == 200
+    assert last(c)["verdict"] == "not_smooth" and not status(c)["unanswered"]
+    assert c.call("/api/errand_trip_answer", {"run_id": second, "smooth": True})[0] == 200 and last(c)["verdict"] == "smooth"
+    code, r = c.call("/api/errand_trip_answer", {"run_id": first, "smooth": True})
+    assert code == 409 and r["cause"] == "run_not_latest"
+    duck.errands.add_run("room_b", attended=False)
+    assert last(c)["can_smooth"] is False and last(c)["attended"] is False and not status(c)["unanswered"]
+
+
+@pytest.mark.parametrize("run", [3, [], {}, {"id": 7}, "x"])
+def test_odd_last_run_is_dropped(run):
+    v = er.status_view({"ok": True, "errands": [], "places": ["room_a"], "rooms": [{"place": "room_a", "last_run": run}]})
+    assert v["supported"] and v["places"][0]["last_run"] is None
+
+
+def test_off_and_cancel_that_could_not_be_saved_are_not_called_refused(c, duck, store):
+    e = c.call("/api/errand_create", when())[1]["errand"]["id"]
+    duck.errands.pass_blockers()
+    ack = {"enabled": True, "acknowledged": ["mac_notice", "route_and_undock"]}
+    assert c.call("/api/errand_unattended", ack)[1]["warning"] == ""
+    duck.errands.set_save_fails(True)
+    code, r = c.call("/api/errand_unattended", {"enabled": False})
+    assert code == 200 and "已經關了" in r["warning"] and "沒存" in r["warning"] and status(c)["unattended"]["enabled"] is False
+    code, r = c.call("/api/errand_cancel", {"id": e})
+    assert code == 200 and "不會出發" in r["warning"] and "沒存" in r["warning"]
+    assert [x["result"] for x in log_of(store)[-2:]] == ["not_saved", "not_saved"]
+    assert c.call("/api/errand_unattended", ack)[0] == 409  # 打開沒存好就是沒打開
+
+
 def test_unreadable_store_is_not_an_empty_list(c, duck):
     duck.errands.set_store_problem("store_unreadable")
     s = status(c)
@@ -249,6 +288,10 @@ def real(tmp_path):
     return svc.ErrandService(errands.Book(store), errand_gate.Gate(store, tmp_path / "errands", {}, route=lambda: "r"), Probes())
 
 
+def errands_mod(real):
+    return sys.modules[type(real.book).__module__]
+
+
 def test_real_duckd_speaks_the_same_format(real, monkeypatch):
     from fake_errands import FakeErrands
     fake = FakeErrands()
@@ -273,6 +316,17 @@ def test_real_duckd_speaks_the_same_format(real, monkeypatch):
     assert ctl.status()["unanswered"][0]["place"] == "room_a"
     assert ctl.command("errand_trip_answer", {"run_id": "e_000000000001", "smooth": True}, "ip")["streak"] == 1
     assert logs == ["ok", "ok", "ok", "rejected", "ok"]
+    assert ctl.status()["places"][0]["last_run"]["verdict"] == "smooth"
+    # 存檔失敗時，真的 duckd 已經關掉、那張也不會出發：頁面的說法要成立
+    c1 = ctl.command("errand_create", when(4 * DAY), "ip")["errand"]
+    real.gate.store.doc["switch"]["enabled"] = real.gate.checked = True
+    with monkeypatch.context() as m:
+        m.setattr(real.gate.store, "commit", lambda *_a: (_ for _ in ()).throw(errands_mod(real).StoreError("store_write_failed", "disk")))
+        assert "已經關了" in ctl.command("errand_unattended", {"enabled": False}, "ip")["warning"]
+        assert ctl.status()["unattended"]["enabled"] is False
+        assert "不會出發" in ctl.command("errand_cancel", {"id": c1["id"]}, "ip")["warning"]
+        assert c1["id"] in real._abort  # duckd 不讓它出發，之後自己補寫
+    assert logs[-2:] == ["not_saved", "not_saved"]
     # 欄位名稱一模一樣（假的多一個 mock 標記）
     fake.add_run("room_a")
     real.gate.record_run("e_000000000002", "room_a", True, True, 2, "r")
@@ -282,6 +336,7 @@ def test_real_duckd_speaks_the_same_format(real, monkeypatch):
         assert set(fr[key]) == set(rr[key]), key
     for key in ("rooms", "prerequisites", "unanswered_runs"):
         assert set(fr[key][0]) == set(rr[key][0]), key
+    assert set(fr["rooms"][0]["last_run"]) == set(rr["rooms"][0]["last_run"])
     assert [c["id"] for c in fr["prerequisites"]] == [c["id"] for c in rr["prerequisites"]]
     new = {**when(3 * DAY), "cmd": ""}
     assert set(fake.handle("errand-create", new)["errand"]) == set(real.handle("errand-create", new)["errand"])

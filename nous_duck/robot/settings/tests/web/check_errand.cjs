@@ -60,9 +60,23 @@ async function checkErrand(t) {
   const trips = p.locator("#errand-trips [data-trip]");
   ok("走過的紀錄：沒回答的列出來", await until(async () => (await trips.count()) === 1) && /還沒回答/.test(await trips.first().innerText()));
   await trips.first().getByRole("button", { name: "順利", exact: true }).click();
-  ok("走過的紀錄：順利加一趟", await until(async () => /room_b：連續順利 3／5/.test(await text("#errand-trips")) && /你的回答：順利/.test(await text("#errand-trips"))), await text("#errand-trips"));
+  ok("走過的紀錄：順利加一趟", await until(async () => /room_b：連續順利 3／5/.test(await text("#errand-trips")) && /已回答：順利/.test(await text("#errand-trips"))), await text("#errand-trips"));
   await trips.first().getByRole("button", { name: "不順利" }).click();
-  ok("走過的紀錄：按錯可以改，不順利歸零", await until(async () => /room_b：連續順利 0／5/.test(await text("#errand-trips")) && /你的回答：不順利/.test(await text("#errand-trips"))));
+  ok("走過的紀錄：按錯可以改，不順利歸零", await until(async () => /room_b：連續順利 0／5/.test(await text("#errand-trips")) && /已回答：不順利/.test(await text("#errand-trips"))));
+  await p.reload(); await p.waitForSelector("#errand-save:not([disabled])");
+  ok("走過的紀錄：重新整理後，最近一趟的回答還在", await until(async () => (await trips.count()) === 1 && /已回答：不順利（按錯可以改）/.test(await trips.first().innerText())));
+  await trips.first().getByRole("button", { name: "順利", exact: true }).click();
+  ok("走過的紀錄：重新整理後還能改", await until(async () => /room_b：連續順利 3／5/.test(await text("#errand-trips")) && /已回答：順利/.test(await text("#errand-trips"))));
+  await ctl({ cmd: "errand-test", do: "add_run", args: ["room_b"] }); await ctl({ cmd: "errand-test", do: "add_run", args: ["room_b"] });
+  ok("走過的紀錄：不是最近一趟的，先說回答後不能改", await until(async () => (await trips.count()) === 2) && /回答後不能再改/.test(await trips.nth(0).innerText()) && !/不能再改/.test(await trips.nth(1).innerText()));
+  await p.locator("#errand-trips-card").screenshot({ path: path.join(outDir, "errand-trips.png") });
+  await trips.nth(0).getByRole("button", { name: "不順利" }).click();
+  await until(async () => (await trips.count()) === 1);
+  await ctl({ cmd: "errand-test", do: "add_run", args: ["room_a", true, false] });
+  const ta = trips.filter({ hasText: "room_a" }), tb = trips.filter({ hasText: "room_b" });
+  ok("走過的紀錄：沒有人看著的，不給按順利，並說明按不順利不能改回來", await until(async () => /沒有人看著，不算進連續順利/.test(await ta.innerText())) && /不能改回來/.test(await ta.innerText()) && (await ta.getByRole("button").count()) === 1);
+  await ctl({ cmd: "errand-test", do: "add_run", args: ["room_b", false] });
+  ok("走過的紀錄：沒跑完的寫不算順利，沒有按鈕", await until(async () => /沒有跑完，不算順利/.test(await text("#errand-trips"))) && (await tb.last().getByRole("button").count()) === 0);
 
   // 「沒人在場」總開關
   ok("總開關：預設關，每一項前提的狀態與會不會擋都列出來", (await text("#errand-unatt-chip")) === "關" && /沒成立・不能開/.test(await text('[data-check="tilt_stop"]'))
@@ -85,6 +99,14 @@ async function checkErrand(t) {
   ok("總開關：關掉不用確認", await until(async () => (await text("#errand-unatt-chip")) === "關" && /只提醒、不出發/.test(await text("#errand-list"))));
   await p.click("#errand-unatt-on"); await p.click("#errand-ask-yes");
   await until(async () => (await text("#errand-unatt-chip")) === "開");
+  await ctl({ cmd: "errand-test", do: "set_save_fails", args: [true] });
+  await p.click("#errand-unatt-off");
+  ok("總開關：關了但沒存好，說已經關了，不說沒有接受", await until(async () => /已經關了，但沒存進檔案/.test(await text("#errand-unatt-err")) && (await text("#errand-unatt-chip")) === "關"));
+  await items().first().getByRole("button", { name: "取消" }).click();
+  ok("預約：取消沒存好，說不會出發但還沒存好", await until(async () => /不會出發了，但取消還沒存進檔案/.test(await text("#errand-err"))));
+  await ctl({ cmd: "errand-test", do: "set_save_fails", args: [false] });
+  await p.click("#errand-unatt-on"); await p.click("#errand-ask-yes");
+  ok("總開關：存得進去後，沒存好的說明收掉", await until(async () => (await text("#errand-unatt-chip")) === "開") && (await p.locator("#errand-unatt-err").count()) === 0);
   await ctl({ cmd: "errand-test", do: "duckd_turns_off" });
   ok("總開關：鴨子自己關掉時，寫出原因", await until(async () => /傾斜停車，鴨子自己關掉/.test(await text("#errand-unatt")) && (await text("#errand-unatt-chip")) === "關"));
   ok("變更紀錄看得到預約與開關，附來源 IP", await until(async () => { const s = await text("#sysbody"); return /127\.0\.0\.1.*新增叫人預約 .*room_a/.test(s) && /打開「沒人在場」：duckd 已照做/.test(s) && /打開「沒人在場」：duckd 沒有接受/.test(s); }, 8000));

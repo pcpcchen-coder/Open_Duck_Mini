@@ -1279,7 +1279,7 @@ function walkEventText(c, tg) {
   return what + "：" + res + extra + (c.detail && c.result !== "started" && c.result !== "ok" ? "（" + c.detail + "）" : "");
 }
 // ---------------------------------------------------------------- 叫人起床（ADR-0035 §3.3、§10.4）：單子、時間、能不能出發都由 duckd 回答，這裡只顯示
-let errand = null, errandEl_ = null, errandBusy = false, errandErr = "", errandNote = "", errandEdit = null, errandAsk = null, unattErr = "", errandLast = null;
+let errand = null, errandEl_ = null, errandBusy = false, errandErr = "", errandNote = "", errandEdit = null, errandAsk = null, unattErr = "";
 const ER_STATE = { active: "有效", preparing: "準備中", running: "執行中", ended: "結束" };
 const ER_RESULT = { completed: "跑完了", failed: "失敗", missed: "錯過了", voided: "作廢", cancelled: "已取消", reminded: "只提醒，沒有出發" };
 const ER_DUE = { remind: "時間到了只提醒、不出發", depart: "時間到了會自己出發" };
@@ -1289,6 +1289,8 @@ async function erSend(path, body) {
   try { return await apiT(path, body, ER_SEND_MS); }
   catch (e) { throw e.lost ? { error: "沒有收到鴨子的回覆，不知道有沒有成功。連上後請看頁面上的實際狀態。" } : e; }
 }
+const erName = (table, code) => table[code] || (code ? "不知道（" + code + "）" : "不知道");  // 不認得的代碼照實寫出來，不猜
+const ER_VERDICT = { smooth: "順利", not_smooth: "不順利" };
 const erAnswer = (smooth) => smooth ? "順利" : "不順利";
 const erDue = (v) => ER_DUE[v] || "時間到了會怎麼做：讀不到";
 function erWhen(local) {  // duckd 給的鴨子當地時間，只加上星期幾
@@ -1356,7 +1358,7 @@ function updateErrand() {
     h("div", { class: "step", "data-errand": x.id }, h("div", { class: "row" },
       h("div", {}, h("div", { class: "label" }, erWhen(x.due_local) + "・", h("code", {}, x.place)),
         h("div", { class: "desc" }, x.waiting_for ? "時間到了，先等：" + x.waiting_for : x.state === "active" ? erDue(x.on_due) : x.reason),
-        h("div", { class: "meta" }, h("span", { class: "chip status " + (x.state === "active" ? "ok" : "warn") }, ER_STATE[x.state] || x.state || "狀態不明"),
+        h("div", { class: "meta" }, h("span", { class: "chip status " + (x.state === "active" ? "ok" : "warn") }, erName(ER_STATE, x.state)),
           x.source === "voice" ? h("span", { class: "chip" }, "用說的設定") : null,
           x.notice_accepted === false ? h("span", { class: "chip warn" }, "通知還沒送到 Mac") : x.notice_accepted ? h("span", { class: "chip" }, "Mac 已收下通知") : null)),
       h("div", { class: "walkrow", style: "margin-top: 0" },
@@ -1379,23 +1381,26 @@ function updateErrand() {
   q("errand-err").textContent = errandErr;
   q("errand-note").textContent = errandNote;
   q("errand-home").textContent = e.returns_to_dock ? "叫完會自己回充電座。" : "叫完會留在房間，要有人帶它回去。";
-  erPart("errand-trips", [e.unanswered, e.places, errandBusy, errandLast], () => [
+  erPart("errand-trips", [e.unanswered, e.places, errandBusy], () => [
     h("div", { class: "meta" }, e.places.map((x) => h("span", { class: "chip" }, x.id + "：連續順利 " + (x.streak === null ? "?" : x.streak) + "／" + (x.needed === null ? "?" : x.needed) + " 趟"))),
-    ...e.unanswered.map(tripEl), errandLast && !e.unanswered.some((r) => r.id === errandLast.id) ? tripEl(errandLast) : null,
-    !e.unanswered.length && !errandLast ? h("div", { class: "desc" }, "沒有等你回答的。") : null]);
+    ...e.unanswered.map((r) => tripEl({ ...r, completed: true, attended: true, verdict: null, can_smooth: true, latest: e.places.some((x) => x.last_run && x.last_run.id === r.id) })),
+    !e.unanswered.length ? h("div", { class: "desc" }, "沒有等你回答的。") : null,
+    ...e.places.filter((x) => x.last_run && !e.unanswered.some((r) => r.id === x.last_run.id)).map((x) => tripEl({ ...x.last_run, place: x.id, latest: true }))]);
   erPart("errand-unatt", [u, errandBusy, errandAsk, unattErr], () => unattEl(u));
   q("errand-ended-wrap").hidden = !ended.length;
   erPart("errand-ended", ended, () => h("table", {}, h("tbody", {}, ended.map((x) => h("tr", {}, h("th", {}, erWhen(x.due_local)),
-    h("td", {}, h("code", {}, x.place), "・" + (ER_RESULT[x.result] || x.result || "結果不明") + (x.reason && x.result !== "cancelled" ? "：" + x.reason : "")))))));
+    h("td", {}, h("code", {}, x.place), "・" + erName(ER_RESULT, x.result) + (x.reason && x.result !== "cancelled" ? "：" + x.reason : "")))))));
 }
-function tripEl(t) {  // t.smooth：undefined＝還沒回答；剛回答過的留著，按錯可以改
-  const done = t.smooth !== undefined;
-  const btn = (v) => h("button", { type: "button", class: "small" + (t.smooth === v ? " primary" : ""), "aria-pressed": String(t.smooth === v), disabled: errandBusy,
-    onclick: async () => { if (await errandDo("/api/errand_trip_answer", { run_id: t.id, smooth: v }, "已記下：" + erAnswer(v))) { errandLast = { ...t, smooth: v }; updateErrand(); } } }, erAnswer(v));
+function tripEl(t) {  // 等回答的，加上每個房間最近一趟（已回答的只有這一趟還能改）；能不能算順利看 duckd 的 can_smooth
+  const btn = (code, smooth) => h("button", { type: "button", class: "small" + (t.verdict === code ? " primary" : ""), "aria-pressed": String(t.verdict === code), disabled: errandBusy,
+    onclick: () => errandDo("/api/errand_trip_answer", { run_id: t.id, smooth }, "已記下：" + erAnswer(smooth)) }, erAnswer(smooth));
+  const answered = t.verdict !== null;
+  const chip = !t.completed ? "沒有跑完，不算順利" : answered ? "已回答：" + erName(ER_VERDICT, t.verdict) + (t.can_smooth ? "（按錯可以改）" : "") : t.attended ? "還沒回答" : "沒有人看著，不算進連續順利";
+  const note = !t.completed || answered ? "" : !t.can_smooth ? "如果知道它碰到東西，可以按「不順利」，連續順利會歸零。按了就不能改回來。" : !t.latest ? "這一趟之後又走過了，回答後不能再改。" : "";
   return h("div", { class: "step", "data-trip": t.id }, h("div", { class: "row" },
     h("div", {}, h("div", { class: "label" }, erWhen(t.ended_local) + "・", h("code", {}, t.place)),
-      h("div", { class: "meta" }, h("span", { class: "chip " + (done ? "" : "warn") }, done ? "你的回答：" + erAnswer(t.smooth) + "（按錯可以改）" : "還沒回答"))),
-    h("div", { class: "walkrow", style: "margin-top: 0" }, btn(true), btn(false))));
+      h("div", { class: "meta" }, h("span", { class: "chip " + (t.completed && !answered && t.attended ? "warn" : "") }, chip)), note ? h("div", { class: "why" }, note) : null),
+    !t.completed ? null : h("div", { class: "walkrow", style: "margin-top: 0" }, t.can_smooth ? btn("smooth", true) : null, t.can_smooth || !answered ? btn("not_smooth", false) : null)));
 }
 function unattEl(u) {
   const head = h("div", { class: "row" }, h("div", {}, h("div", { class: "label" }, "沒人在場時也自己出發"),
@@ -1426,7 +1431,10 @@ function unattOn() {
 }
 async function unattSend(on, ack) {
   errandBusy = true; unattErr = ""; updateErrand();
-  try { await erSend("/api/errand_unattended", on ? { enabled: true, acknowledged: ack } : { enabled: false }); errandAsk = null; toast(on ? "已打開" : "已關掉"); }
+  try {
+    const r = await erSend("/api/errand_unattended", on ? { enabled: true, acknowledged: ack } : { enabled: false });
+    errandAsk = null; unattErr = r.warning || ""; toast(unattErr || (on ? "已打開" : "已關掉"), !!unattErr);
+  }
   catch (e) {
     unattErr = e.error || "原因不明"; errandAsk = null; toast(unattErr, true);
     if (e.cause === "needs_ack" && e.unattended) errandAsk = e.unattended.checks.filter((c) => c.state !== "ok");
@@ -1450,7 +1458,7 @@ async function errandSave() {
 }
 async function errandDo(path, body, okText) {
   errandBusy = true; errandErr = errandNote = ""; updateErrand();
-  try { const r = await erSend(path, body); if (okText) toast(typeof okText === "function" ? okText(r) : okText); return r; }
+  try { const r = await erSend(path, body); errandErr = r.warning || ""; if (errandErr || okText) toast(errandErr || (typeof okText === "function" ? okText(r) : okText), !!errandErr); return r; }
   catch (e) { errandErr = e.error || "原因不明"; toast(errandErr, true); return null; }
   finally { errandBusy = false; await errandPoll(); }
 }
@@ -1470,7 +1478,7 @@ function errandEventText(c, tg) {
   const when = [tg.date, tg.time].filter(Boolean).join(" ") + (tg.place ? "・" + tg.place : "");
   const what = { errand_create: "新增叫人預約 " + when, errand_replace: "修改叫人預約 " + tg.id + " 成 " + when, errand_cancel: "取消叫人預約 " + tg.id,
     errand_unattended: (tg.enabled ? "打開" : "關掉") + "「沒人在場」", errand_trip_answer: "回答 " + tg.run_id + "「" + erAnswer(tg.smooth) + "」" }[c.event] || c.event;
-  return what + "：" + ({ ok: "duckd 已照做", rejected: "duckd 沒有接受", not_sent: "沒有送出", unknown: "不知道有沒有成功" }[c.result] || c.result) + (c.detail ? "（" + c.detail + "）" : "");
+  return what + "：" + ({ ok: "duckd 已照做", rejected: "duckd 沒有接受", not_sent: "沒有送出", not_saved: "已照做，但沒存好", unknown: "不知道有沒有成功" }[c.result] || c.result) + (c.detail ? "（" + c.detail + "）" : "");
 }
 // ---------------------------------------------------------------- 舵機控制台（同源 iframe，設定伺服器轉發到本機的 duck-console）
 function openConsole() {
