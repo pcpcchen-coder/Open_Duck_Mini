@@ -420,6 +420,11 @@ class DuckdTrackDrive:
             self._imu = dict(reply["imu"]) if isinstance(reply.get("imu"), dict) else dict(reply)
             self._imu_reason = None
 
+    def duckd_status(self) -> dict | None:
+        """最近一次輪詢到的 duckd `status`（只讀、不另外問）；連不上是 None。"""
+        with self.lock:
+            return self._status
+
     def imu_owned(self) -> bool:
         """duckd 在跑、而且是持有 BNO055 的版本（有 imu-status）：控制台不能自己開 I2C。
 

@@ -4,7 +4,8 @@ import { drawChart } from "./charts";
 import { type CameraView, PoseViewer } from "./pose_viewer";
 import { HomePanel } from "./home_panel";
 import { OperatePanel } from "./operate_panel";
-import type { ConsoleBundle, ConsoleState, HistorySample, HomeReply, JointState } from "./types";
+import type { ConsoleBundle, ConsoleState, HistorySample, HomeReply, JointState, VoltageHistory } from "./types";
+import { VoltagePanel } from "./voltage_panel";
 
 const TOKEN_KEY = "nous-duck-console:token";
 const POLL_MS = 200;
@@ -457,6 +458,7 @@ const BATT_LO = 6.0; // 電力條的左端：自動停止門檻
 const BATT_HI = 8.4; // 右端：2S 滿電
 let powerHistory: HistorySample[] = [];
 let historyAt = 0;
+let voltagePanel: VoltagePanel | null = null;
 
 function pct(v: number): string {
   return `${Math.min(100, Math.max(0, ((v - BATT_LO) / (BATT_HI - BATT_LO)) * 100)).toFixed(1)}%`;
@@ -555,6 +557,7 @@ function renderPower(s: ConsoleState): void {
 
 function drawPowerCharts(s: ConsoleState): void {
   if ($('[data-pane="power"]').hidden) return;
+  voltagePanel?.draw(s.limits.volt_warn_v, s.limits.volt_stop_v, s.tracks?.battery_alert?.warn_v ?? null);
   const t = powerHistory.map((h) => h.t);
   drawChart($<HTMLCanvasElement>("#chart-volt"), t, [{ label: "電池", values: powerHistory.map((h) => h.battery_v), color: "--accent", band: { lo: powerHistory.map((h) => h.v_min), hi: powerHistory.map((h) => h.v_max) } }], {
     unit: "V",
@@ -585,6 +588,7 @@ function drawPowerCharts(s: ConsoleState): void {
 async function pollHistory(): Promise<void> {
   if ($('[data-pane="power"]').hidden || Date.now() - historyAt < 2000) return;
   historyAt = Date.now();
+  void voltagePanel?.poll();
   try {
     const res = await request<{ samples: HistorySample[] }>("api/history");
     powerHistory = res.samples;
@@ -799,6 +803,7 @@ function bindControls(): void {
 
 async function main(): Promise<void> {
   bindControls();
+  voltagePanel = new VoltagePanel($("#voltage-history"), (range) => request<VoltageHistory>("api/voltage_history", { range }));
   const bundle = readBundle();
   if (bundle.cart) setupLegless(bundle);
   $("#build-info").textContent = `控制台建置 ${bundle.build.built_at} · commit ${bundle.build.git_commit} · three.js ${bundle.build.three_version}` + (bundle.cart ? " · 拆腿版頁面" : "");

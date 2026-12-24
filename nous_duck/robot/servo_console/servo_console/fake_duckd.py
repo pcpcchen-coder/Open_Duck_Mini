@@ -51,7 +51,7 @@ A 線提案第 1、8 節）回覆，讓頁面不用真的鴨子就能開發與�
 - 模擬導航程式送看路請求（mock）：`fake-head {sim_nav_look: true}`，或控制台加 `--fake-nav-look`。開著時，只要開車的是導航
   （`source: "mission"`），假 duckd 自己每個週期續送看路請求，模擬 C 線之後的導航程式。關著（預設）就是導航程式還沒送看路
   請求時的行為（頭整趟停在對話姿勢）。
-- 電壓與降頻（mock）：`filtered_v`、`throttled` 是固定的模擬值，用 `fake-power {pack_v, throttled, drive_v}` 改。
+- 電壓與降頻（mock）：`filtered_v`、`throttled` 是固定的模擬值，用 `fake-power {pack_v, throttled, drive_v, charging}` 改。
 - 行駛中低電壓停車（A 線 #288 的規則與欄位）：`fake-power {drive_v}` 調低之後，扭力開著時每 0.25 s 讀一次，
   連續兩筆 < 7.3 V 就停車；`drive-status.last_stop.cause` 是 `low_voltage`，10 s 內 drive-start／drive-cmd／新的 drive-turn
   回 `{ok:false, reason:"low_voltage", retry_after_s}`。**電壓是假的**，只為了在預覽示範頁面怎麼顯示。
@@ -235,6 +235,7 @@ class FakeDuckd:
         self.sim_nav_look = False  # fake-head：模擬導航程式送看路請求（mock）
         # 電壓與降頻（mock，fake-power 改）
         self.pack_v = 8.1
+        self.charging: bool | None = None  # mock：True／False／None（不知道），`fake-power {charging}` 改
         self.throttled: int | None = 0
         self.drive_v = 8.0
         self.lowv = {"consecutive": 0, "hold_until": None, "last_trip": None, "next_read": 0.0}
@@ -683,7 +684,7 @@ class FakeDuckd:
     def _c_status(self, req, now):
         return {
             "ok": True, "mock": True, "engaged": self.engaged, "parked": self.parked,
-            "state": {"presence": self.presence, "mock": True},
+            "state": {"presence": self.presence, "mock": True, "battery": {"charging": self.charging}},
             "auto_engage": {"state": "waiting" if not self.engaged else "engaged"},
             "bus_lent": dict(self.bus_lent) if self.bus_lent else None,
             "tracks": {"state": self.state},
@@ -1012,10 +1013,12 @@ class FakeDuckd:
             self.throttled = None if req["throttled"] is None else int(req["throttled"])
         if "drive_v" in req:
             self.drive_v = float(req["drive_v"])
+        if "charging" in req:
+            self.charging = None if req["charging"] is None else bool(req["charging"])
         if "warn_v" in req:  # 設定頁的 eyes.low_battery_warn_v（mock）
             self.warn_v = float(req["warn_v"])
         return {"ok": True, "mock": True, "pack_v": self.pack_v, "throttled": self.throttled, "drive_v": self.drive_v,
-                "warn_v": self.warn_v}
+                "warn_v": self.warn_v, "charging": self.charging}
 
     def _battery_level(self) -> str:
         """mock：不量電壓；fake-awake 的 veto 是電池的才跟著變（battery_warn → warn）。"""
