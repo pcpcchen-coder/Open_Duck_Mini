@@ -13,6 +13,8 @@
 
 眼睛沒在顯示就不開（ADR-0013 §2.3）：開鏡頭前與串流中每 0.25 秒問一次 duckd 眼睛的心跳（`eyes_gate`）；
 不合格就不開、已開就關，丟 `CameraBlocked` 並照實說原因。**沒有旁路。**
+開了之後青色環要真的畫出來（3 秒內），之後不是青色超過 1 秒就關（`eyes_gate`）。
+檢查跟著取畫面走；開著鏡頭卻暫時不取畫面時（等人按 Enter、算參數）要用 `kept_alive` 包起來。
 
 鏡頭狀態：開著時每秒送一次給 duckd（UDP `127.0.0.1:8793`，`{"v":1,"kind":"status","source":"face","ok":…,"mock":false,"detail":…}`），
 `detail` 開頭是 `streaming`（`ok:true`，只有這個是開著）、`off`、`blocked: <原因>`、`lost: <原因>`。眼睛外環照這個顯示；
@@ -25,7 +27,9 @@ duckd（F 線 PR #85）：`ok:true` 且 `mock:false` 才算開著，3 秒內沒�
 
 from __future__ import annotations
 
+import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -34,7 +38,7 @@ import numpy as np
 
 from .camera import AR0144_BASELINE_M, CameraModel, Frame, StereoRig
 from .camera_lock import BorrowLock
-from .eyes_gate import CHECK_EVERY_S
+from .eyes_gate import CHECK_EVERY_S, EYES_DOWN, RING_CYAN, RING_GRACE_S, RING_LOST_S, RING_NOT_SHOWN
 
 #: 開著時多久送一次「開著」給 duckd（秒）。
 ANNOUNCE_EVERY_S = 1.0
@@ -68,7 +72,11 @@ class CameraBusy(CameraError):
 
 
 class CameraBlocked(CameraError):
-    """眼睛沒在顯示（沒有心跳、duckd 連不到），不准開或被關掉。"""
+    """眼睛沒在顯示（`eyes_down`）或青色環沒畫出來（`ring_not_shown`），不准開或被關掉。"""
+
+    def __init__(self, message: str, kind: str = EYES_DOWN) -> None:
+        super().__init__(message)
+        self.kind = kind
 
 
 def _udp_announce() -> Callable[[bool, str], None]:
@@ -211,7 +219,7 @@ class UvcStereoSource:
         g = self._gate.check()
         if not g.ok:
             self._say(False, f"blocked: {g.reason}")
-            raise CameraBlocked(f"眼睛沒在顯示，不開鏡頭：{g.reason}")
+            raise CameraBlocked(f"眼睛沒在顯示，不開鏡頭：{g.reason}", g.kind)
         self.last_gate = g
         self._lock = BorrowLock() if lock is None else lock
         try:
@@ -229,6 +237,9 @@ class UvcStereoSource:
         except BaseException:
             self._lock.release()
             raise
+        #: 開了之後有沒有看到眼睛畫出青色環
+        self.ring_confirmed = False
+        self._ring_deadline = self.clock() + RING_GRACE_S
         self._next_check = self.clock() + CHECK_EVERY_S
         self._next_announce = self.clock() + ANNOUNCE_EVERY_S
         self._say(True, "streaming")
@@ -249,6 +260,12 @@ class UvcStereoSource:
             self._lock.release()
             self._say(False, detail)
 
+    def keep_alive(self) -> None:
+        """不取畫面，只做該做的檢查與回報（`kept_alive` 用）。"""
+        if self._closed:
+            raise CameraError("鏡頭已經關掉")
+        self._periodic()
+
     def _periodic(self) -> None:
         """每 `CHECK_EVERY_S` 再查一次眼睛的心跳；每 `ANNOUNCE_EVERY_S` 重送「開著」。"""
         now = self.clock()
@@ -259,7 +276,13 @@ class UvcStereoSource:
         self.last_gate = g
         if not g.ok:
             self._shutdown(f"blocked: {g.reason}")
-            raise CameraBlocked(f"眼睛沒在顯示，關掉鏡頭：{g.reason}")
+            raise CameraBlocked(f"眼睛沒在顯示，關掉鏡頭：{g.reason}", g.kind)
+        if g.ring in RING_CYAN:
+            self.ring_confirmed = True
+            self._ring_deadline = now + RING_LOST_S
+        elif now >= self._ring_deadline:
+            self._shutdown(f"blocked: ring is {g.ring}")
+            raise CameraBlocked(f"眼睛沒畫出鏡頭開著的青色環（現在是 {g.ring}），關掉鏡頭", RING_NOT_SHOWN)
         if now >= self._next_announce:
             self._next_announce = now + ANNOUNCE_EVERY_S
             self._say(True, "streaming")
@@ -329,3 +352,33 @@ class UvcStereoSource:
 
     def close(self) -> None:
         self._shutdown("off")
+
+
+@contextmanager
+def kept_alive(source, every_s: float = 0.1):
+    """鏡頭開著、但這段時間不取畫面（等人按 Enter、算參數）：在背景照樣查眼睛、回報「開著」。
+
+    裡面不能同時用 `source`。不合格時鏡頭當場關掉，離開這一段才丟例外。沒有 `keep_alive` 的來源（合成畫面）什麼都不做。
+    """
+    if not hasattr(source, "keep_alive"):
+        yield
+        return
+    stop, failed = threading.Event(), []
+
+    def loop() -> None:
+        try:
+            while not stop.is_set():
+                source.keep_alive()
+                stop.wait(every_s)
+        except Exception as exc:  # noqa: BLE001 帶回主執行緒再丟
+            failed.append(exc)
+
+    t = threading.Thread(target=loop, name="camera-keep-alive", daemon=True)
+    t.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        t.join()
+    if failed:
+        raise failed[0]

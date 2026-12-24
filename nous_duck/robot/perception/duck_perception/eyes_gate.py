@@ -19,8 +19,19 @@
 
 串流中每 0.25 秒查一次，所以眼睛停掉後最慢約 1.25 秒鏡頭會關（計算值，沒在實機上重量）。
 
-**測不到的事（已知限制）**：面板沒有回讀。螢幕斷電或排線鬆了、duckd 還在送，心跳照樣是新的——2026-11-29 下午
-兩片螢幕全暗時就是這樣。硬體直連的鏡頭指示燈也還沒裝。所以在這兩件事解決之前，鏡頭只在使用者知情的測試時開。
+**青色環沒在畫就關**（ADR-0036 1b；整合線 2026-12-24 裁定套用到所有開鏡頭的程式，不是使用者的決定）：心跳只代表眼睛
+有在畫，不代表畫的是「鏡頭開著」。duckd status 的 `eyes.ring` 是畫眼睛的程式最近一幀畫的環：
+
+- 沒有這個欄位（舊版 duckd）：不准開。
+- 開了之後 `RING_GRACE_S` 內要變成 `RING_CYAN` 其中一個，不然就關。環跟著「鏡頭真的開著」走，所以一定是先開、環才變色
+  （2026-11-29 實機約 1.6 秒）。
+- 之後不是青色超過 `RING_LOST_S` 就關。這兩條在 `uvc.UvcStereoSource` 裡。
+
+3 秒與 1 秒是起點，沒有用新的程式在實機上量過；休息時眼睛的幀率較低，可能更慢。
+
+**測不到的事（已知限制）**：面板沒有回讀。螢幕斷電或排線鬆了、duckd 還在送，心跳與 `eyes.ring` 照樣正常——2026-11-29 下午
+兩片螢幕全暗時就是這樣。這時鏡頭開著而**沒有任何看得見的提示**。看臉功能（1b）使用者 2026-12-24 決定不裝硬體指示燈，
+所以這個洞沒有別的東西補。
 """
 
 from __future__ import annotations
@@ -35,6 +46,13 @@ DUCKD_SOCKET = Path("/run/duckd/duckd.sock")
 MAX_HEARTBEAT_AGE_S = 1.0
 #: 串流中多久查一次（秒；ADR-0013 §2.3）。2026-12-24 之前是 1.0。
 CHECK_EVERY_S = 0.25
+#: 「鏡頭開著」的環（`duck_eyes.status.ring_spec` 的名字；需要幫忙時青黃交替）。
+RING_CYAN = ("camera_on", "camera_on+help")
+#: 開鏡頭後最多等多久環要變青色；變過之後最多多久可以不是青色（秒）。
+RING_GRACE_S = 3.0
+RING_LOST_S = 1.0
+#: 不准開的種類：眼睛沒在顯示（含連不到 duckd）、環沒畫出來。
+EYES_DOWN, RING_NOT_SHOWN = "eyes_down", "ring_not_shown"
 _TIMEOUT_S = 0.5
 
 
@@ -44,6 +62,10 @@ class GateResult:
     #: 不准開的原因（給人看、也放進送給 duckd 的狀態）；ok 時是空字串。
     reason: str = ""
     heartbeat_age_s: float | None = None
+    #: ok 是 False 時的種類
+    kind: str = EYES_DOWN
+    #: 眼睛最近一幀畫的環
+    ring: str | None = None
 
 
 def judge(status: dict | None, max_age_s: float = MAX_HEARTBEAT_AGE_S) -> GateResult:
@@ -71,7 +93,10 @@ def judge(status: dict | None, max_age_s: float = MAX_HEARTBEAT_AGE_S) -> GateRe
         age += float(proc["stats_age_s"])  # PR #85 之前的 duckd：回報本身的年齡也要算
     if age > max_age_s:
         return GateResult(False, f"eyes heartbeat stale ({age:.1f} s)", round(age, 2))
-    return GateResult(True, "", round(age, 2))
+    ring = eyes.get("ring")
+    if not isinstance(ring, str):
+        return GateResult(False, "duckd does not report the eye ring", round(age, 2), RING_NOT_SHOWN)
+    return GateResult(True, "", round(age, 2), ring=ring)
 
 
 def query_duckd(path: Path = DUCKD_SOCKET, timeout_s: float = _TIMEOUT_S) -> dict | None:

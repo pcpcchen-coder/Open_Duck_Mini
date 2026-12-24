@@ -250,7 +250,8 @@ def test_check_message_rejects(det, mutate):
 
 
 def test_reason_list_matches_adr():
-    assert REASONS == ("ok", "camera_off", "no_calibration", "head_pose", "too_dark", "low_texture", "overloaded")
+    assert REASONS == ("ok", "camera_off", "no_calibration", "head_pose", "too_dark", "low_texture", "overloaded",
+                       "privacy", "eyes_down", "ring_not_shown")
 
 
 def test_params_defaults_match_adr():

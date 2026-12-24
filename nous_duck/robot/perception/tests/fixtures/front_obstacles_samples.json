@@ -1266,7 +1266,7 @@
   },
   {
    "name": "camera_off",
-   "what": "任務中但鏡頭開不起來（眼睛沒在顯示）：camera_off",
+   "what": "任務中但鏡頭開不起來（沒接）：camera_off",
    "message": {
     "v": 1,
     "type": "front_obstacles",
@@ -1274,6 +1274,81 @@
     "t_capture": 1000.0,
     "valid": false,
     "reason": "camera_off",
+    "frame": "base",
+    "points": [],
+    "coverage": null,
+    "seen": null,
+    "point_src": [],
+    "head": {
+     "pitch_deg": -38.0,
+     "yaw_deg": 0.0,
+     "at_pose": true,
+     "owner": "nav_look",
+     "blocked": null
+    },
+    "mock": true
+   }
+  },
+  {
+   "name": "eyes_down",
+   "what": "任務中但眼睛沒在顯示，不准開鏡頭：eyes_down",
+   "message": {
+    "v": 1,
+    "type": "front_obstacles",
+    "seq": 1,
+    "t_capture": 1000.0,
+    "valid": false,
+    "reason": "eyes_down",
+    "frame": "base",
+    "points": [],
+    "coverage": null,
+    "seen": null,
+    "point_src": [],
+    "head": {
+     "pitch_deg": -38.0,
+     "yaw_deg": 0.0,
+     "at_pose": true,
+     "owner": "nav_look",
+     "blocked": null
+    },
+    "mock": true
+   }
+  },
+  {
+   "name": "ring_not_shown",
+   "what": "任務中但眼睛沒畫出青色環，鏡頭關掉：ring_not_shown",
+   "message": {
+    "v": 1,
+    "type": "front_obstacles",
+    "seq": 1,
+    "t_capture": 1000.0,
+    "valid": false,
+    "reason": "ring_not_shown",
+    "frame": "base",
+    "points": [],
+    "coverage": null,
+    "seen": null,
+    "point_src": [],
+    "head": {
+     "pitch_deg": -38.0,
+     "yaw_deg": 0.0,
+     "at_pose": true,
+     "owner": "nav_look",
+     "blocked": null
+    },
+    "mock": true
+   }
+  },
+  {
+   "name": "privacy",
+   "what": "隱私設定不准開鏡頭：privacy",
+   "message": {
+    "v": 1,
+    "type": "front_obstacles",
+    "seq": 1,
+    "t_capture": 1000.0,
+    "valid": false,
+    "reason": "privacy",
     "frame": "base",
     "points": [],
     "coverage": null,

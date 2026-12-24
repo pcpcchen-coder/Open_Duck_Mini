@@ -117,7 +117,7 @@ RestartSec=3
 # DUCKD_TEST_ARGS：測試腳本（duckd/tools/head_check.sh）用 drop-in 臨時加參數；平常是空的
 # 結束時（含 Pi 關機）：頭慢慢放到休息姿勢、關頭部扭力、放開匯流排（ADR-0014 §G；不留著扭力沒人看管）
 KillSignal=SIGTERM
-TimeoutStopSec=15
+TimeoutStopSec=25
 
 [Install]
 WantedBy=multi-user.target

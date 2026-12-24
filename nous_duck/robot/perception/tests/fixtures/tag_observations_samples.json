@@ -1,0 +1,279 @@
+{
+ "note": "mock：合成畫面、假 duckd，不是真的鏡頭；數字不代表實機",
+ "request": {
+  "type": "tag_look",
+  "v": 1,
+  "mission_id": "m-1",
+  "req": 1,
+  "active": true,
+  "ttl_s": 1.0,
+  "tags": [
+   {
+    "id": 3,
+    "size_m": 0.15
+   }
+  ]
+ },
+ "samples": [
+  {
+   "name": "one_tag",
+   "what": "正前方 1.4 m 的 3 號",
+   "message": {
+    "type": "tag_observations",
+    "v": 1,
+    "seq": 60,
+    "mission_id": "m-1",
+    "req": 1,
+    "t_capture": 1005.9,
+    "frame": "base",
+    "valid": true,
+    "reason": "ok",
+    "head": {
+     "pitch_deg": 22.2,
+     "yaw_deg": 0.0
+    },
+    "tags": [
+     {
+      "id": 3,
+      "family": "tag36h11",
+      "x": 1.3967,
+      "y": 0.0487,
+      "yaw": 3.1255,
+      "sigma_xy": 0.0464,
+      "sigma_yaw": 0.0524
+     }
+    ],
+    "mock": true
+   }
+  },
+  {
+   "name": "two_tags",
+   "what": "3 號正對、8 號斜的",
+   "message": {
+    "type": "tag_observations",
+    "v": 1,
+    "seq": 60,
+    "mission_id": "m-1",
+    "req": 1,
+    "t_capture": 1005.9,
+    "frame": "base",
+    "valid": true,
+    "reason": "ok",
+    "head": {
+     "pitch_deg": 22.2,
+     "yaw_deg": 0.0
+    },
+    "tags": [
+     {
+      "id": 3,
+      "family": "tag36h11",
+      "x": 1.601,
+      "y": 0.2487,
+      "yaw": 3.1343,
+      "sigma_xy": 0.0541,
+      "sigma_yaw": 0.0568
+     },
+     {
+      "id": 8,
+      "family": "tag36h11",
+      "x": 1.5996,
+      "y": -0.2511,
+      "yaw": 2.6405,
+      "sigma_xy": 0.0544,
+      "sigma_yaw": 0.0485
+     }
+    ],
+    "mock": true
+   }
+  },
+  {
+   "name": "no_tag",
+   "what": "看了、沒認出標籤：valid 是 true，tags 是空的",
+   "message": {
+    "type": "tag_observations",
+    "v": 1,
+    "seq": 60,
+    "mission_id": "m-1",
+    "req": 1,
+    "t_capture": 1005.9,
+    "frame": "base",
+    "valid": true,
+    "reason": "ok",
+    "head": {
+     "pitch_deg": 22.2,
+     "yaw_deg": 0.0
+    },
+    "tags": [],
+    "mock": true
+   }
+  },
+  {
+   "name": "head_moving",
+   "what": "頭還在抬",
+   "message": {
+    "type": "tag_observations",
+    "v": 1,
+    "seq": 20,
+    "mission_id": "m-1",
+    "req": 1,
+    "t_capture": 1001.9,
+    "frame": "base",
+    "valid": false,
+    "reason": "head_moving",
+    "head": {
+     "pitch_deg": -3.0,
+     "yaw_deg": 0.0
+    },
+    "tags": [],
+    "mock": true
+   }
+  },
+  {
+   "name": "head_pose",
+   "what": "頭側傾",
+   "message": {
+    "type": "tag_observations",
+    "v": 1,
+    "seq": 60,
+    "mission_id": "m-1",
+    "req": 1,
+    "t_capture": 1005.9,
+    "frame": "base",
+    "valid": false,
+    "reason": "head_pose",
+    "head": {
+     "pitch_deg": 22.2,
+     "yaw_deg": 0.0
+    },
+    "tags": [],
+    "mock": true
+   }
+  },
+  {
+   "name": "too_dark",
+   "what": "太暗",
+   "message": {
+    "type": "tag_observations",
+    "v": 1,
+    "seq": 60,
+    "mission_id": "m-1",
+    "req": 1,
+    "t_capture": 1005.9,
+    "frame": "base",
+    "valid": false,
+    "reason": "too_dark",
+    "head": {
+     "pitch_deg": 22.2,
+     "yaw_deg": 0.0
+    },
+    "tags": [],
+    "mock": true
+   }
+  },
+  {
+   "name": "privacy",
+   "what": "隱私設定不准鏡頭",
+   "message": {
+    "type": "tag_observations",
+    "v": 1,
+    "seq": 10,
+    "mission_id": "m-1",
+    "req": 1,
+    "t_capture": 1001.8,
+    "frame": "base",
+    "valid": false,
+    "reason": "privacy",
+    "head": {
+     "pitch_deg": -4.5,
+     "yaw_deg": 0.0
+    },
+    "tags": [],
+    "mock": false
+   }
+  },
+  {
+   "name": "eyes_down",
+   "what": "眼睛沒在顯示",
+   "message": {
+    "type": "tag_observations",
+    "v": 1,
+    "seq": 10,
+    "mission_id": "m-1",
+    "req": 1,
+    "t_capture": 1001.8,
+    "frame": "base",
+    "valid": false,
+    "reason": "eyes_down",
+    "head": {
+     "pitch_deg": -4.5,
+     "yaw_deg": 0.0
+    },
+    "tags": [],
+    "mock": false
+   }
+  },
+  {
+   "name": "ring_not_shown",
+   "what": "青色環沒畫出來",
+   "message": {
+    "type": "tag_observations",
+    "v": 1,
+    "seq": 10,
+    "mission_id": "m-1",
+    "req": 1,
+    "t_capture": 1001.8,
+    "frame": "base",
+    "valid": false,
+    "reason": "ring_not_shown",
+    "head": {
+     "pitch_deg": -4.5,
+     "yaw_deg": 0.0
+    },
+    "tags": [],
+    "mock": false
+   }
+  },
+  {
+   "name": "no_calibration",
+   "what": "沒有雙目校正檔",
+   "message": {
+    "type": "tag_observations",
+    "v": 1,
+    "seq": 10,
+    "mission_id": "m-1",
+    "req": 1,
+    "t_capture": 1001.8,
+    "frame": "base",
+    "valid": false,
+    "reason": "no_calibration",
+    "head": {
+     "pitch_deg": -4.5,
+     "yaw_deg": 0.0
+    },
+    "tags": [],
+    "mock": false
+   }
+  },
+  {
+   "name": "camera_off",
+   "what": "手動工具借用中",
+   "message": {
+    "type": "tag_observations",
+    "v": 1,
+    "seq": 10,
+    "mission_id": "m-1",
+    "req": 1,
+    "t_capture": 1001.8,
+    "frame": "base",
+    "valid": false,
+    "reason": "camera_off",
+    "head": {
+     "pitch_deg": -4.5,
+     "yaw_deg": 0.0
+    },
+    "tags": [],
+    "mock": false
+   }
+  }
+ ]
+}

@@ -36,6 +36,7 @@ CAMERA = (
 WHY = (
     "privacy",  # 隱私設定不准，或讀不到隱私設定
     "eyes_down",  # 眼睛沒在顯示，不准開鏡頭
+    "ring_not_shown",  # 眼睛沒畫出「鏡頭開著」的青色環，鏡頭關掉了
     "busy",  # 手動工具借用鏡頭中
     "mission",  # 導航任務中，鏡頭給前方障礙偵測用
     "resting",  # 休息時段
