@@ -370,7 +370,7 @@ cd nous_duck/robot/servo_console && python3 -m servo_console --mock --fake-duckd
 見 [ADR-0019 §2.9](../../docs/adr/ADR-0019-duck-settings-page.md)。
 
 - 使用者開鴨子設定頁 `http://duck-pi4.local:8081/` 的「舵機控制台」分區（設定頁轉發到本機 8080）。從區網打開 8080 會導過去（`--redirect-port`），本機照舊拿到頁面。
-- 「連線」改叫**進入調校模式**：先經 `/run/duckd/duckd.sock` 送 `lend_bus`，duckd 把頭放到休息姿勢、放鬆並放開匯流排，回報後控制台才連線。「釋放」改叫**結束調校**：放開（不改扭力）後送 `reclaim_bus`。程式在 [`servo_console/handoff.py`](servo_console/handoff.py)。
+- 「連線」改叫**進入調校模式**：先經 `/run/duckd/duckd.sock` 送 `lend_bus`，duckd 把頭放到休息姿勢、放鬆並放開匯流排，回報後控制台才連線。「釋放」改叫**結束調校**：放開（不改扭力）後送 `reclaim_bus`。歸還後頭可能會自己抬回對話姿勢（借出前是自動接手、現在是醒著時段；約 4 秒，duckd 決定），所以調校中「結束調校」旁邊會一直顯示「手請離開頭部」的提醒（兩個頁面都有，沒有多一個確認步驟）。程式在 [`servo_console/handoff.py`](servo_console/handoff.py)。
 - 連不上 duckd、duckd 是舊版、或讓不出來：**不連線**，原因照實寫在頁面上方。要在 duckd 停掉時用控制台，在 Pi 上手動加 `--no-duckd-handoff` 啟動（不是服務的預設）。
 - `--mock` 沒給 `--duckd-socket` 時不交接（開發用）。
 - 驗證層級：單元測試（假的 duckd）、端到端與無頭瀏覽器（模擬匯流排＋模擬身體的 duckd）。**還沒有實機。**
