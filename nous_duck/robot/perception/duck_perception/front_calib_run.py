@@ -12,9 +12,8 @@
 **終端機斷線**（ssh 掉了、關掉視窗）：收到 SIGHUP／SIGTERM 就當成中止——關鏡頭、送 `release`（頭抬回對話姿勢）、
 不寫檔。連這個都來不及（行程被硬砍）時，看路請求 1 s 後在 duckd 自己過期、頭一樣抬回去；參數檔只在最後一步
 一次寫（暫存檔＋改名），中途被砍不會留下半個檔。
-**和送出服務搶鏡頭**：這裡送的看路請求也是 `source: mission`，`front_service` 常駐且已有舊校正檔時會跟著開鏡頭。
-重新校正前要先停掉送出服務；沒停的話鏡頭開不起來或讀不到畫面，這裡照實報錯中止、不寫檔。第一次校正沒有校正檔，
-送出服務不會開鏡頭，不會搶。新的校正檔要重新啟動送出服務才會讀到。
+**和鏡頭服務共用鏡頭**：這裡開鏡頭時會先向 `camera_service` 借（`camera_lock`），它讓出來才開，這裡結束後它自己收回，
+不用先停掉它。等 5 秒還借不到就照實報錯中止、不寫檔。新的校正檔要重新啟動鏡頭服務才會讀到。
 
 使用者要做的事（README「前方障礙偵測的雙目校正」有完整步驟）：
 
@@ -374,7 +373,7 @@ class CalibRun:
             try:
                 src = self.open_source()
             except _camera_errors() as exc:
-                raise CalibAbort(f"鏡頭開不起來：{exc}。送出服務（front_service）在跑的話先停掉再校正") from exc
+                raise CalibAbort(f"鏡頭開不起來：{exc}。有別的程式在用鏡頭的話先結束它再校正") from exc
             w, h_ = src.mode.eye_size if hasattr(src, "mode") else (640, 360)
             session = CalibSession((w, h_))
 

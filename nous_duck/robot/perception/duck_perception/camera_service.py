@@ -1,0 +1,359 @@
+"""鏡頭服務：**唯一會開鏡頭的常駐程式**，把畫面分給前方障礙偵測（ADR-0029）與人臉偵測（ADR-0036 階段 1b）。
+
+    python -m duck_perception.camera_service --calib ~/duck/d-line/front_stereo_calib.json [--face]
+
+**`--face` 預設關**。關著時和原本的 `front_service` 一樣，只在導航任務期間開鏡頭，另外多了隱私設定與借用的檢查。
+
+同一時間只跑一種。由上往下，第一個成立的算數（`decide`）：
+
+| 情況 | 鏡頭 | 前方障礙 | 臉的狀態 |
+|---|---|---|---|
+| `privacy.camera` 關、完全隱私、讀不到隱私設定 | 關 | `camera_off` | None，`privacy` |
+| 手動工具借用中（`camera_lock`） | 工具在用 | `camera_off` | None，`busy` |
+| 導航任務中（結束後再等 5 秒） | 有校正檔才開 | 跑 | None，`mission` |
+| 沒加 `--face` | 關 | `camera_off` | 不送 |
+| 訪客、夜間模式（整合線 2026-12-24 裁定） | 關 | `camera_off` | None，`privacy` |
+| 讀不到 duckd 的狀態 | 關 | `camera_off` | None，`no_status` |
+| 休息時段（**使用者待決**，見 `--face-while-resting`） | 關 | `camera_off` | None，`resting` |
+| 其他 | 開 | `camera_off` | 跑 |
+
+眼睛沒在顯示時，`uvc.UvcStereoSource` 自己不准開、已開就關（沒有旁路），臉的狀態是 None、`eyes_down`；恢復後自動重開。
+
+休息時段先關，是因為現在那段時間開著沒有用途；**不是改掉 ADR-0013 的鏡頭常開**。家庭監控做出來時要照 ADR-0013 打開。
+
+隱私設定（`robot/settings`）每秒直接看一次檔案：不在、壞掉、值不合格都當成不准，不用設定套件的預設值代替（那等於放寬）。
+
+輸出都只送 loopback：前方障礙到 8796（格式不變）；臉的狀態到 duckd 的 8793（`face_state.face_state_message`），每秒一次、有變就立刻送。
+影像只在記憶體裡，這裡沒有寫檔或傳送影像的功能。log 只有次數與錯誤，**不記什麼時候看到臉**（那等於作息紀錄）。
+
+驗證層級：**單元測試（合成畫面 mock、假 duckd、假 UDP）**。沒有開過真的鏡頭、沒有上 Pi、沒有部署。要等鏡頭電源指示燈裝好、
+使用者同意、實機量測之後才能加 `--face` 跑。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import signal
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+from .face_state import (
+    FaceState,
+    FaceStateConfig,
+    FaceStateTracker,
+    face_state_message,
+    head_pose_from_status,
+    unknown,
+)
+from .front_calib import load_calib
+from .front_service import DEFAULT_HOST, DEFAULT_PORT, FrontObstacleService, ServiceConfig, udp_sender
+from .link import DEFAULT_PORT as DUCKD_PORT
+from .target import to_bearing
+
+PRIVACY_MODES = ("normal", "guest", "night", "full")
+
+
+@dataclass(frozen=True)
+class Privacy:
+    camera: bool
+    mode: str
+    #: 讀不到或不合格時的原因（給 log）；正常是空字串
+    problem: str = ""
+
+
+PRIVACY_CLOSED = Privacy(False, "full", "還沒讀到")
+
+
+def read_privacy(directory: Path | None = None) -> Privacy:
+    """直接看設定檔。設定頁這兩項現在還不能改（規劃中），檔案裡沒有就用登記的預設；檔案本身不能用就當成不准。"""
+    sibling = Path(__file__).resolve().parents[2] / "settings"
+    if (sibling / "duck_settings").is_dir() and str(sibling) not in sys.path:
+        sys.path.insert(0, str(sibling))
+    try:
+        from duck_settings import reader, schema  # noqa: PLC0415
+
+        path = (Path(directory) if directory else reader.default_dir()) / reader.SETTINGS_FILE
+        if not path.exists():
+            return Privacy(False, "full", f"{path.name} 不存在")
+        doc, problems = reader.read_file(path)
+        values = doc.get("values")
+        if not isinstance(values, dict):
+            return Privacy(False, "full", "；".join(problems) or f"{path.name} 沒有設定值")
+        got = {}
+        for key in ("privacy.camera", "privacy.mode"):
+            s = schema.BY_KEY[key]
+            got[key] = s.validate(values.get(key, s.default))
+        if not isinstance(got["privacy.camera"], bool) or got["privacy.mode"] not in PRIVACY_MODES:
+            return Privacy(False, "full", "隱私設定的值不合格")
+        return Privacy(got["privacy.camera"], got["privacy.mode"])
+    except Exception as exc:  # noqa: BLE001 任何讀不到都要收緊，不能放寬
+        return Privacy(False, "full", f"{type(exc).__name__}: {exc}"[:120])
+
+
+@dataclass(frozen=True)
+class Decision:
+    mode: str  # "off"｜"front"｜"face"
+    #: 不准前方障礙偵測開鏡頭的原因；None＝由它自己照任務決定
+    front_blocked: str | None = None
+    #: 臉的狀態不看的原因（`face_state.WHY`）；mode 是 "face" 時為 None
+    face_why: str | None = None
+
+
+def decide(privacy: Privacy, borrowed: bool, mission: bool, face_enabled: bool, status: dict | None, face_while_resting: bool) -> Decision:
+    """現在誰可以用鏡頭（純邏輯）。順序就是優先權。"""
+    if not privacy.camera or privacy.mode not in ("normal", "guest", "night"):
+        return Decision("off", "privacy", "privacy")
+    if borrowed:
+        return Decision("off", "camera borrowed", "busy")
+    if mission:
+        return Decision("front", None, "mission")
+    if not face_enabled:
+        return Decision("off")
+    if privacy.mode != "normal":
+        return Decision("off", None, "privacy")
+    awake = status.get("awake") if isinstance(status, dict) and status.get("ok") else None
+    period = awake.get("period") if isinstance(awake, dict) else None
+    if period not in ("awake", "rest"):
+        return Decision("off", None, "no_status")
+    if period == "rest" and not face_while_resting:
+        return Decision("off", None, "resting")
+    return Decision("face")
+
+
+@dataclass(frozen=True)
+class CameraServiceConfig:
+    detect_hz: float = 5.0
+    status_every_s: float = 0.2  # 看臉時多久問一次 duckd；導航任務中每個週期都問
+    privacy_every_s: float = 1.0
+    send_every_s: float = 1.0
+    retry_open_s: float = 2.0
+    face_while_resting: bool = False
+
+
+@dataclass
+class _Counters:
+    face_opens: int = 0
+    face_closes: int = 0
+    face_open_failures: int = 0
+    detections: int = 0
+    detect_errors: int = 0
+    last_error: str | None = None
+    sent: int = 0
+
+
+@dataclass
+class CameraService:
+    """一個週期一個 `step()`。所有對外的東西都可以換成假的。
+
+    - `front`：前方障礙；它自己開關鏡頭，但只有 `decide` 說可以時才輪得到它。`status_fn` 會被換成這裡問到的同一份狀態。
+    - `open_face`：開看臉用的鏡頭來源；`make_detector()`：做人臉偵測器。`open_face` 是 None＝沒加 `--face`。
+    """
+
+    front: FrontObstacleService
+    status_fn: Callable[[], dict | None]
+    privacy_fn: Callable[[], Privacy]
+    borrowed_fn: Callable[[], bool]
+    send_face: Callable[[dict], None]
+    open_face: Callable[[], object] | None = None
+    make_detector: Callable[[], object] | None = None
+    clock: Callable[[], float] = time.monotonic
+    cfg: CameraServiceConfig = field(default_factory=CameraServiceConfig)
+    face_cfg: FaceStateConfig = field(default_factory=FaceStateConfig)
+
+    def __post_init__(self) -> None:
+        self.counters = _Counters()
+        self.tracker = FaceStateTracker(self.face_cfg)
+        self.source = None
+        self.detector = None
+        self.decision = Decision("off")
+        self._status: dict | None = None
+        self._privacy = PRIVACY_CLOSED
+        self._why: str | None = None  # 看臉的鏡頭開不起來的原因
+        self._next_status = self._next_privacy = self._next_open = self._next_detect = self._next_send = 0.0
+        self._sent_key: tuple | None = None
+        self.front.status_fn = lambda: self._status
+
+    # ---- 看臉的鏡頭 ----
+
+    def _close_face(self) -> None:
+        if self.source is not None:
+            try:
+                self.source.close()
+            except Exception:  # noqa: BLE001 關的時候出錯也要算關了
+                pass
+            self.source = None
+            self.counters.face_closes += 1
+        self.tracker.reset(None)
+
+    def _fail(self, now: float, exc: Exception) -> None:
+        from .uvc import CameraBlocked, CameraBusy
+
+        self._close_face()
+        self._why = "eyes_down" if isinstance(exc, CameraBlocked) else "busy" if isinstance(exc, CameraBusy) else "no_camera"
+        self.counters.last_error = str(exc)[:120]
+        self._next_open = now + self.cfg.retry_open_s
+
+    def _try_open_face(self, now: float) -> None:
+        from .face_detect import ModelMissing
+        from .uvc import CameraError
+
+        if now < self._next_open:
+            return
+        try:
+            if self.detector is None:  # 沒有模型就不必開鏡頭
+                self.detector = self.make_detector()
+            self.source = self.open_face()
+            self.counters.face_opens += 1
+            self._why = None
+            self.tracker.reset(self.clock())
+            self._next_detect = 0.0
+        except ModelMissing as exc:
+            self._why, self.counters.last_error = "no_model", str(exc)[:120]
+            self._next_open = now + self.cfg.retry_open_s
+        except CameraError as exc:
+            self.counters.face_open_failures += 1
+            self._fail(now, exc)
+
+    def _face_step(self, now: float) -> None:
+        from .uvc import CameraError
+
+        if self.source is None:
+            self._try_open_face(now)
+        if self.source is None:
+            return
+        try:
+            if now < self._next_detect:
+                self.source.grab()  # 每一張都抓，才不會拿到緩衝裡的舊畫面
+                return
+            frame = self.source.read()
+        except CameraError as exc:
+            self._fail(now, exc)
+            return
+        self._next_detect = now + 1.0 / self.cfg.detect_hz
+        if frame is None:
+            return
+        try:
+            found = self.detector.detect(frame.left)
+        except Exception as exc:  # noqa: BLE001 偵測出錯：不送結果，太久沒有結果就會變 stale
+            self.counters.detect_errors += 1
+            self.counters.last_error = f"{type(exc).__name__}: {exc}"[:120]
+            return
+        self.counters.detections += 1
+        faces = [to_bearing(d, self.source.model) for d in found]
+        self.tracker.update(frame.t_capture, [(f.yaw, f.pitch, f.width_px) for f in faces],
+                            head_pose_from_status(self._status), bool(frame.mock))
+
+    def face_state(self) -> FaceState:
+        if self.decision.mode != "face":
+            return unknown(self.decision.face_why)
+        if self.source is None:
+            return unknown(self._why or "starting")
+        return self.tracker.state(self.clock())
+
+    # ---- 一個週期 ----
+
+    def step(self) -> None:
+        now = self.clock()
+        if now >= self._next_privacy:
+            self._next_privacy = now + self.cfg.privacy_every_s
+            self._privacy = self.privacy_fn()
+        if now >= self._next_status or self.decision.mode == "front":
+            self._next_status = now + self.cfg.status_every_s
+            self._status = self.status_fn()
+        mission = self.front.mission_active(self._status, now)
+        self.decision = decide(self._privacy, self.borrowed_fn(), mission, self.open_face is not None, self._status, self.cfg.face_while_resting)
+
+        if self.decision.mode != "face":
+            self._close_face()  # 一定要在前方障礙偵測開鏡頭之前
+            self._why = None
+            self._next_open = 0.0
+        self.front.step(self.decision.front_blocked)
+        if self.decision.mode == "face":
+            self._face_step(now)
+        if self.open_face is not None:
+            self._send(self.clock())
+
+    def _send(self, now: float) -> None:
+        s = self.face_state()
+        if s.key() == self._sent_key and now < self._next_send:
+            return
+        self._sent_key, self._next_send = s.key(), now + self.cfg.send_every_s
+        self.send_face(face_state_message(s, int(round(now * 1000))))
+        self.counters.sent += 1
+
+    def close(self) -> None:
+        self._close_face()
+        self.front.close()
+
+    def period_s(self) -> float:
+        """這個週期最少多久。看臉時由抓圖（20 fps）決定步調，這裡只防止空轉。"""
+        if self.source is not None:
+            return 0.01
+        return 1.0 / (self.front.cfg.rate_hz if self.front.camera_open else self.front.cfg.waiting_rate_hz)
+
+    def run(self, should_stop: Callable[[], bool], sleep: Callable[[float], None] = time.sleep) -> None:
+        try:
+            while not should_stop():
+                t0 = self.clock()
+                self.step()
+                sleep(max(0.0, self.period_s() - (self.clock() - t0)))
+        finally:
+            self.close()
+
+
+def main(argv: list[str] | None = None) -> int:  # pragma: no cover - 要真的鏡頭與 duckd
+    p = argparse.ArgumentParser(description="鏡頭服務：前方障礙（ADR-0029）與看到臉的狀態（ADR-0036 1b，預設關）")
+    p.add_argument("--calib", type=Path, required=True, help="雙目校正參數 JSON（front_calibrate 產生）；沒有這個檔時不跑前方障礙")
+    p.add_argument("--port", type=int, default=DEFAULT_PORT, help="前方障礙送到哪個 UDP 埠")
+    p.add_argument("--rate", type=float, default=ServiceConfig.rate_hz)
+    p.add_argument("--settings-dir", type=Path, default=None, help="鴨子設定的資料夾（預設 ~/duck/settings）")
+    p.add_argument("--face", action="store_true", help="待機時看有沒有臉（預設關；指示燈裝好、使用者同意之前不要開）")
+    p.add_argument("--face-while-resting", action="store_true", help="休息時段也看（預設關）")
+    args = p.parse_args(argv)
+
+    import cv2
+
+    from .camera_lock import ServiceLock, borrow_requested
+    from .eyes_gate import query_duckd
+    from .face_detect import DownscaledDetector, YuNetDetector, detect_size
+    from .uvc import DEFAULT_MODE, DETECT_WIDTH, StereoMode, UvcStereoSource
+
+    calib, err = load_calib(args.calib)
+    front_mode = StereoMode(2 * calib.eye_size[0], calib.eye_size[1]) if calib is not None else DEFAULT_MODE
+    all_threads = cv2.getNumThreads()
+
+    def open_front():
+        cv2.setNumThreads(all_threads)
+        return UvcStereoSource(mode=front_mode, lock=ServiceLock())
+
+    def open_face():
+        cv2.setNumThreads(1)  # 2026-11-29 量的 CPU 是單執行緒的數字
+        return UvcStereoSource(mode=DEFAULT_MODE, lock=ServiceLock())
+
+    def make_detector():
+        eye = DEFAULT_MODE.eye_size
+        return DownscaledDetector(YuNetDetector(detect_size(eye, DETECT_WIDTH)), eye)
+
+    front = FrontObstacleService(calib, query_duckd, open_front, udp_sender(DEFAULT_HOST, args.port), calib_error=err,
+                                 config=ServiceConfig(rate_hz=args.rate))
+    svc = CameraService(front, query_duckd, lambda: read_privacy(args.settings_dir), borrow_requested,
+                        udp_sender(DEFAULT_HOST, DUCKD_PORT), open_face if args.face else None, make_detector,
+                        cfg=CameraServiceConfig(face_while_resting=args.face_while_resting))
+    stop: list[int] = []
+    signal.signal(signal.SIGTERM, lambda *_: stop.append(1))  # 正常收尾：關鏡頭、告訴 duckd 關了
+    print(json.dumps({"service": "camera", "front_port": args.port, "calib": str(args.calib), "calib_error": err, "face": args.face},
+                     ensure_ascii=False), file=sys.stderr)
+    try:
+        svc.run(lambda: bool(stop))
+    except KeyboardInterrupt:
+        pass
+    print(json.dumps({"front": front.counters.__dict__, "face": svc.counters.__dict__}, ensure_ascii=False), file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())
