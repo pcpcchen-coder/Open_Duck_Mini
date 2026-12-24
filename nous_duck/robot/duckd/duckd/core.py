@@ -194,6 +194,9 @@ class Duckd:
         self.hello_resends = 0
         self._local_wake_until: float | None = None  # 本機因喚醒詞設的 wake，等 Nous 接手；到期回 idle
         self.wake_stats = {"received": 0, "forwarded": 0, "dropped_no_link": 0, "dropped_stale": 0}
+        #: 隱私模式（ADR-0006 §2.3）：None＝不回報（設定頁還沒做到，或沒有設定來源）。見 set_privacy_mode
+        self.privacy_mode: str | None = None
+        self.privacy_why = ""
         #: 鴨子設定（ADR-0019）給的功能開關與幅度；沒有設定來源時就是這些內建預設
         self.features = {"track_sound": True, "gestures": True, "presence_head_motion": True, "speaking_bob": True,
                          # 對話時讓頭出力（ADR-0014 補充 §A）：預設關；關著時 duckd 只有本機 engage 才會接手頭部
@@ -471,6 +474,17 @@ class Duckd:
         # limp＝duckd 沒有接手任何舵機（不代表舵機沒出力：可能有別的程式讓它出力中）
         return "holding" if self.reading.engaged else "limp"
 
+    def set_privacy_mode(self, mode: str | None, why: str = "") -> None:
+        """設定來源讀到的隱私模式（settings_in.read_privacy_mode）；有變就立刻補送 state。只回報，不在這裡執行模式的限制。"""
+        with self.lock:
+            if (mode, why) == (self.privacy_mode, self.privacy_why):
+                return
+            changed, self.privacy_mode, self.privacy_why = mode != self.privacy_mode, mode, why
+            if changed:
+                self._state_dirty = True
+        log.log(logging.WARNING if why and mode is not None else logging.INFO, "隱私模式：%s%s",
+                "不回報" if mode is None else mode, f"（{why}）" if why else "")
+
     def state_fields(self) -> dict:
         r, a = self.reading, self.arbiter
         faults = list(r.faults)
@@ -493,6 +507,8 @@ class Duckd:
             "link": {"lease_ok": a.lease_ok, "rtt_ms": None},  # 往返時間由 Nous 端用心跳回聲量
             "loop": {"hz": round(self.loop_hz, 1), "overruns": self.overruns},
         }
+        if self.privacy_mode is not None:
+            fields["privacy_mode"] = self.privacy_mode
         if self.eyes is not None:
             fields["expression"] = self.eyes.expression
         if r.head is not None:

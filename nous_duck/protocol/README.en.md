@@ -205,7 +205,7 @@ Existing values reused (same meaning):
 
 ## Privacy mode report (2026-12-24, no version bump)
 
-`state` gains an optional field `privacy_mode` so that Nous knows the duck's current privacy mode ([ADR-0006 §2.3](../docs/adr/ADR-0006-privacy-settings.md)). Its first use is whether a conversation next to the duck may use family memory ([ADR-0011 §3.2](../docs/adr/ADR-0011-duck-memory.md)). **The duck side is not implemented yet**: `privacy.mode` on the settings page is still planned. The Nous side is on an AIOS branch and has only passed unit tests.
+`state` gains an optional field `privacy_mode` so that Nous knows the duck's current privacy mode ([ADR-0006 §2.3](../docs/adr/ADR-0006-privacy-settings.md)). Its first use is whether a conversation next to the duck may use family memory ([ADR-0011 §3.2](../docs/adr/ADR-0011-duck-memory.md)). **The duck side only does the reporting** (duckd, 2026-12-24, unit tests only, not run on the duck): `privacy.mode` on the settings page is still planned, and duckd does not send the field until it is implemented. The Nous side is on an AIOS branch and has only passed unit tests.
 
 | Value (loose to strict) | Memory in conversations next to the duck |
 |---|---|
@@ -237,7 +237,7 @@ Changes since v0 (none bumped the version; see the [version rule](#version-rule-
 | 2026-12-24 | command `move`, `look.relative`, `hello.move_limits`, `hello.look_relative`, `ack.cause`, look `applied.hold_s` (ADR-0034) | ignores the new fields; the new command and `relative` fail validation and get `rejected invalid`; sent only to ducks whose hello lists support |
 | 2026-12-24 (revised) | when to send `move`: from "only to a duck that lists `move_limits`" to "a duck that lists `move_limits` or `look_relative`", and the causes `move_disabled` and `move_not_available` are written down. Wording only; schema validation is unchanged | a duck that lists neither still gets no `move`; a new duck without `move_limits` answers `rejected unsupported` and does not move |
 | 2026-12-24 (revision 2) | One more known value, `await_reading`, for `state.battery.charging_why` (ADR-0033 §4.2) | The schema does not change: the field is an open name string, and a Nous that does not recognise the value treats it as reason unknown |
-| 2026-12-24 | `state.privacy_mode` (not implemented on the duck yet) | an old Nous ignores the field and memory works as before; an old duck does not send it and a new Nous uses memory as usual |
+| 2026-12-24 | `state.privacy_mode` (duckd can report it, but does not send it until the settings page implements privacy modes) | an old Nous ignores the field and memory works as before; an old duck does not send it and a new Nous uses memory as usual |
 
 ## Responsibility
 

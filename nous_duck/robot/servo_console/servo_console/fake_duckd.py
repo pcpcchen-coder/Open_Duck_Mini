@@ -228,6 +228,7 @@ class FakeDuckd:
                            "blocked": dict.fromkeys(REST_GUARD_WHATS, 0), "last": None}
         self.warn_v = BATTERY_WARN_DEFAULT_V  # 電池預警門檻（mock，fake-power 改）
         # 醒著時段（mock，fake-awake 改）：present=False 模擬沒有 awake 欄位的舊版 duckd
+        self.privacy_mode: str | None = None
         self.awake = {"present": True, "enabled": True, "period": "awake", "reason": "schedule", "clock_synced": True}
         self._nav_look: dict | None = None  # 看路請求：{until, since, source}（A 線 #295）
         self._nav_pose_held = False  # 頭往看路姿勢走過了（結束時才抬回對話姿勢）
@@ -684,7 +685,10 @@ class FakeDuckd:
     def _c_status(self, req, now):
         return {
             "ok": True, "mock": True, "engaged": self.engaged, "parked": self.parked,
-            "state": {"presence": self.presence, "mock": True, "battery": {"charging": self.charging}},
+            "state": {"presence": self.presence, "mock": True, "battery": {"charging": self.charging},
+                      **({} if self.privacy_mode is None else {"privacy_mode": self.privacy_mode})},
+            # 和 duckd 一樣：None＝不回報（設定頁還沒做到隱私模式）；測試可以改這個屬性
+            "privacy": {"mode": self.privacy_mode, "why": None if self.privacy_mode else "mock：沒有設定來源"},
             "auto_engage": {"state": "waiting" if not self.engaged else "engaged"},
             "bus_lent": dict(self.bus_lent) if self.bus_lent else None,
             "tracks": {"state": self.state},

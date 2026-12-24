@@ -205,7 +205,7 @@ v0 的重點：
 
 ## 隱私模式回報（2026-12-24，不升版號）
 
-`state` 多一個選填欄位 `privacy_mode`，讓 Nous 知道鴨子現在的隱私模式（[ADR-0006 §2.3](../docs/adr/ADR-0006-privacy-settings.md)）。第一個用途是鴨子旁邊的對話能不能用家人記憶（[ADR-0011 §3.2](../docs/adr/ADR-0011-duck-memory.md)）。**鴨子端還沒實作**：設定頁的 `privacy.mode` 仍是規劃中。Nous 端在 AIOS 的分支上，只通過單元測試。
+`state` 多一個選填欄位 `privacy_mode`，讓 Nous 知道鴨子現在的隱私模式（[ADR-0006 §2.3](../docs/adr/ADR-0006-privacy-settings.md)）。第一個用途是鴨子旁邊的對話能不能用家人記憶（[ADR-0011 §3.2](../docs/adr/ADR-0011-duck-memory.md)）。**鴨子端只做了回報**（duckd，2026-12-24，單元測試，沒有上機）：設定頁的 `privacy.mode` 仍是規劃中，在它做好之前 duckd 不送這個欄位。Nous 端在 AIOS 的分支上，只通過單元測試。
 
 | 值（由寬到嚴） | Nous 對鴨子旁邊對話的記憶 |
 |---|---|
@@ -237,7 +237,7 @@ v0 之後的變更（都沒有升版號；規則見[版本規則](#版本規則�
 | 2026-12-24 | 指令 `move`、`look.relative`、`hello.move_limits`、`hello.look_relative`、`ack.cause`、look 的 `applied.hold_s`（ADR-0034） | 忽略新欄位；新指令與 `relative` 驗不過就回 `rejected invalid`；只送給 hello 帶了支援欄位的鴨子 |
 | 2026-12-24（修訂） | 什麼時候送 `move`：從「只對帶了 `move_limits` 的鴨子」改成「帶了 `move_limits` 或 `look_relative` 的鴨子」，並寫明 `cause` 的 `move_disabled`、`move_not_available`。只改說明，schema 的驗證不變 | 兩個欄位都沒有的鴨子還是收不到 `move`；沒帶 `move_limits` 的新鴨子回 `rejected unsupported`，不會動 |
 | 2026-12-24（修訂二） | `state.battery.charging_why` 多一個已知值 `await_reading`（ADR-0033 §4.2） | schema 不變：它是開放的 name 字串，不認得的 Nous 當成「不知道原因」 |
-| 2026-12-24 | `state.privacy_mode`（鴨子端還沒實作） | 舊的 Nous 忽略這個欄位，記憶照舊；舊的鴨子不送，新的 Nous 照常用記憶 |
+| 2026-12-24 | `state.privacy_mode`（duckd 會回報，但設定頁的隱私模式做好之前不送） | 舊的 Nous 忽略這個欄位，記憶照舊；舊的鴨子不送，新的 Nous 照常用記憶 |
 
 ## 職責
 

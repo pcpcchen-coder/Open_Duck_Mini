@@ -26,6 +26,35 @@ RESTART_KEYS = tuple(CONSERVATIVE)
 SERVICE = "duckd"
 
 
+#: 讀不到自己的隱私模式時回報的值：最嚴的（ADR-0006 §3、protocol/README「隱私模式回報」）
+PRIVACY_UNREADABLE = "full"
+
+
+def read_privacy_mode(directory) -> tuple[str | None, str]:
+    """設定檔裡現在的隱私模式。回傳（要回報給 Nous 的值，或 None＝不回報；原因，正常時是空字串）。
+
+    - 設定頁還沒做到這一項（`privacy.mode` 不可設定）：None。協定規定鴨子還沒真的做到的模式不要送。
+    - 設定檔不在、壞掉、這一項不合格：`full`。**不能**用 `Watcher` 給的值：它讀不到時退回預設的 `normal`，等於放寬。
+    - 設定檔好的、沒有人改過這一項：預設值（`normal`）。
+    """
+    from duck_settings import reader, schema  # noqa: PLC0415
+
+    s = schema.BY_KEY.get("privacy.mode")
+    if s is None or not s.writable:
+        return None, "設定頁還沒做隱私模式"
+    path = Path(directory) / reader.SETTINGS_FILE
+    if not path.exists():
+        return PRIVACY_UNREADABLE, f"{path.name} 不存在"
+    doc, problems = reader.read_file(path)
+    if not isinstance(doc.get("values"), dict):
+        return PRIVACY_UNREADABLE, "；".join(problems) or f"{path.name} 沒有設定值"
+    raw = doc["values"].get("privacy.mode", s.default)
+    try:
+        return str(s.validate(raw)), ""
+    except schema.SettingError as exc:
+        return PRIVACY_UNREADABLE, str(exc)
+
+
 class SettingsInput:
     def __init__(self, directory: Path | None):
         self.watcher = None
@@ -62,7 +91,13 @@ class SettingsInput:
         讓設定頁不要對這些項目顯示「已生效」。
         """
         if self.watcher is None:
+            core.set_privacy_mode(PRIVACY_UNREADABLE, f"讀不到鴨子設定（{self.error}）")
             return False
+        try:
+            # 每次都直接看設定檔，不等「檔案有變」：讀不到要馬上收緊，和其他設定套不套用得成無關
+            core.set_privacy_mode(*read_privacy_mode(self.watcher.directory))
+        except Exception as exc:  # noqa: BLE001
+            core.set_privacy_mode(PRIVACY_UNREADABLE, f"{type(exc).__name__}: {exc}")
         try:
             view = self.watcher.view if force else self.watcher.poll()
             inactive = core.settings_inactive() if hasattr(core, "settings_inactive") else {}

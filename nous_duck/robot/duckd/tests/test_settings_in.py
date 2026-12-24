@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import REPO, make_harness
+from conftest import PROTOCOL, REPO, make_harness
 from duckd import presence as pr
 from duckd.limits import Limits
 from duckd.settings_in import CONSERVATIVE, SettingsInput
@@ -250,3 +250,74 @@ def test_leg_limit_settings_match_console_and_duckd_ranges():
         assert mn.default == mn.min == pytest.approx(round(math.degrees(j.lo), 1), abs=0.05)
         assert mx.default == mx.max == pytest.approx(round(math.degrees(j.hi), 1), abs=0.05)
         assert mn.consumer == "duck-console" and mn.section == "servos"
+
+
+# ---- 隱私模式回報（ADR-0006 §2.3、protocol/README「隱私模式回報」）。設定頁這一項現在還是規劃中，測試把它改成可用
+@pytest.fixture
+def privacy_ready(monkeypatch):
+    import dataclasses
+    s = dataclasses.replace(schema.BY_KEY["privacy.mode"], status="implemented", blocked_by="")
+    monkeypatch.setitem(schema.BY_KEY, "privacy.mode", s)
+
+
+def write_mode(tmp_path, text):
+    (tmp_path / "settings.json").write_text(text if isinstance(text, str) else json.dumps(
+        {"schema_version": 1, "revision": 1, "values": text}))
+
+
+def reported(core):
+    fields = core.state_fields()
+    assert not PROTOCOL.errors(PROTOCOL.make("state", **fields))
+    return fields.get("privacy_mode")
+
+
+def test_privacy_mode_is_not_reported_until_the_setting_is_implemented(tmp_path, monkeypatch):
+    import dataclasses
+    s = dataclasses.replace(schema.BY_KEY["privacy.mode"], status="planned", blocked_by="fixture")
+    monkeypatch.setitem(schema.BY_KEY, "privacy.mode", s)
+    write_mode(tmp_path, {"privacy.mode": "guest"})
+    h = make_harness()
+    SettingsInput(tmp_path).poll(h.core, force=True)
+    assert "privacy_mode" not in h.core.state_fields()
+
+
+@pytest.mark.parametrize("content,want", [
+    ({}, "normal"),  # 設定檔好的、沒人改過
+    ({"privacy.mode": "guest"}, "guest"), ({"privacy.mode": "night"}, "night"), ({"privacy.mode": "full"}, "full"),
+    ({"privacy.mode": "party"}, "full"), ({"privacy.mode": None}, "full"),  # 不合格：不能退回 normal
+    ("{broken", "full"), ("[]", "full"), ('{"values": 3}', "full"), ("{}", "full"),
+])
+def test_privacy_mode_unreadable_is_full_never_normal(tmp_path, privacy_ready, content, want):
+    write_mode(tmp_path, content)
+    h = make_harness()
+    SettingsInput(tmp_path).poll(h.core, force=True)
+    assert reported(h.core) == want
+
+
+def test_privacy_mode_missing_file_and_missing_settings_package_are_full(tmp_path, privacy_ready):
+    h = make_harness()
+    si = SettingsInput(tmp_path)
+    si.poll(h.core, force=True)
+    assert reported(h.core) == "full" and "不存在" in h.core.privacy_why
+    h = make_harness()
+    si.watcher, si.error = None, "ImportError: fixture"
+    si.poll(h.core, force=True)
+    assert reported(h.core) == "full"
+
+
+def test_privacy_mode_change_sends_state_at_once_and_tightens_when_the_file_breaks(tmp_path, privacy_ready):
+    write_mode(tmp_path, {"privacy.mode": "normal"})
+    h = make_harness()
+    si = SettingsInput(tmp_path)
+    si.poll(h.core, force=True)
+    h.run(0.2)
+
+    def sent_after(change):
+        h.core._state_dirty = False
+        change()
+        si.poll(h.core)
+        return h.core._state_dirty
+    assert not sent_after(lambda: None)  # 沒變不補送
+    assert sent_after(lambda: write_mode(tmp_path, {"privacy.mode": "guest"})) and reported(h.core) == "guest"
+    assert sent_after(lambda: write_mode(tmp_path, "{broken")) and reported(h.core) == "full"
+    assert sent_after(lambda: write_mode(tmp_path, {"privacy.mode": "guest"})) and reported(h.core) == "guest"

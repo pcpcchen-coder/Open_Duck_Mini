@@ -214,6 +214,13 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 - 還沒有：離座 1 m 以外判成矛盾的規則寫好了，但 duckd 沒有離座距離的來源，現在不會生效；充電中的眼睛表情。
 - 時間門檻（30 s 沒收到、停下後 5 s 餘裕）都是暫定、未量測。驗證層級：單元測試（假報告，mock，`tests/test_dock_plug.py`）。**沒有接過真的 Nous 或插座，沒有上 Pi。**
 
+## 隱私模式回報（`state.privacy_mode`，ADR-0006 §2.3）
+
+- duckd 每秒直接看一次設定檔的 `privacy.mode`（`normal`／`guest`／`night`／`full`），放進 duck-link `state`；有變就立刻補送。只回報，**不執行**模式要求的限制。
+- 設定頁這一項還是「規劃中」時不送（協定：還沒真的做到的模式不要送）。`duck_settings` 把它改成可用之後（要重啟 duckd）才開始送。
+- 設定檔不在、壞掉、值不合格、讀不到設定套件：送 `full`，不會當成 `normal`。設定檔好的、只是沒人改過這一項：`normal`。
+- `duckd-ctl status` 的 `privacy` 有目前的值與原因。驗證層級：單元測試，沒有上實機。
+
 ## 聽聲辨位轉頭（`track sound`）
 
 驗證層級：單元測試＋ Mac↔Pi 真實通道（mock）；**實機**：2026-11-26 桌上用真的頭與頭頂的 XVF3800 跑過（[紀錄](../../docs/validation/duckd-head-hardware-2026-11-26.md)），2026-11-29 對話中轉向說話的人（不經 `track`，見「對話時讓頭出力」）左右 30 次 27 次轉對邊（[紀錄](../../docs/validation/duckd-voice-follow-2026-11-29.md)）。角度準不準沒有量。

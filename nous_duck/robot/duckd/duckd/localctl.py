@@ -67,6 +67,7 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
                 "speech_level_seen": getattr(core, "speech_level_seen", None),
                 "speech_emotions_received": getattr(core, "speech_emotions_received", None),
                 "tracking_paused": getattr(core, "tracking_paused", None),
+                "privacy": {"mode": getattr(core, "privacy_mode", None), "why": getattr(core, "privacy_why", "") or None},
                 "voice_follow": dict(getattr(core, "voice_follow", {})),
                 "head_hold": _hold_view(getattr(core, "head_hold", None)),
                 "head": core.head_view(now) if hasattr(core, "head_view") else None,
