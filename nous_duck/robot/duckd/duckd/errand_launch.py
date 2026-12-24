@@ -71,7 +71,10 @@ CALL_FAILED = {"not_played": "call_not_played", "not_listening": "call_not_liste
 #: 車停著的時候控制台接手開車、借走匯流排、或開了自己的導航（控制台優先）
 TAKEN_OVER = "operator_took_over"
 SAFETY = ("tilt", "tilt_unknown", "low_voltage", "drive_mismatch", "estop", "fallen")
-GO_CALL = {"arrived": "inside", "door_closed": "at_door", "room_unreachable": "at_door",
+#: 出發前就在目標點上：不走路，直接叫（使用者 2026-12-25：「直接叫」）
+HERE = "already_here"
+#: `room_reached`：進了目的地房間、但被擋在目標點之前，就地叫（使用者 2026-12-25：「叫。」；由導航判定）
+GO_CALL = {"arrived": "inside", "room_reached": "inside", "door_closed": "at_door", "room_unreachable": "at_door",
            "not_reached": "none", "not_started": "none", "stopped": "none"}
 RETURN_CODES = ("docked", "dock_unconfirmed", "return_failed", "not_started", "stopped")
 _NAME = re.compile(r"^[a-z0-9_]{1,48}$")
@@ -129,6 +132,13 @@ def tapgo_args(cfg: LaunchConfig, action: str, leg: str, place: str, mission_id:
 
 def _name(*codes) -> str | None:
     return next((c for c in codes if isinstance(c, str) and _NAME.match(c)), None)
+
+
+def position_ok(out: dict) -> bool:
+    """`tapgo check` 說已經在目標點上時，位置準不準（它判斷 `already_here` 時沒有比誤差）。缺欄位就是不知道，不能在這裡出聲。"""
+    start = out.get("start")
+    sigma, limit = start.get("sigma_xy") if isinstance(start, dict) else None, out.get("limit_sigma_m")
+    return all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (sigma, limit)) and 0 <= sigma < limit
 
 
 def leg_info(out: dict | None, leg: str) -> dict | None:
@@ -274,6 +284,10 @@ class ErrandLauncher:
         code = self._taken_over(now) or self._blocked(now) or self._safety(now) or self._caller_ready()
         if code is not None:
             self._end(now, False, code)
+        elif self.r["here"]:
+            log.warning("委託單 %s：已經在 %s，不走路，直接叫", self.r["id"], self.r["place"])
+            self.r["outcome"].update(go=HERE, near=self.r["place"])
+            self._start_calling(self.r, now, "inside")
         else:
             self._spawn(now)
 
@@ -396,7 +410,7 @@ class ErrandLauncher:
     def _enter(self, stage: str, leg: str, now: float) -> None:
         """換階段：佔住任務，開始送這一段的任務心跳（停止句從準備時就在聽）。"""
         r, ms = self.r, self.core.missions
-        r.update(stage=stage, leg=leg, t_stage=now, ready=False, head_at=None, check=None, checking=None, waiting=None, tilt_at=None)
+        r.update(stage=stage, leg=leg, t_stage=now, ready=False, here=False, head_at=None, check=None, checking=None, waiting=None, tilt_at=None)
         mid = f"{r['id']}_{leg}"
         phase = {"prepare": "preparing", "calling": "calling", "return": "returning"}[stage]
         r["m"] = {"state": "errand", "errand": True, "kind": "return_home" if stage == "return" else "go_to", "place": r["place"], "rid": None,
@@ -511,6 +525,12 @@ class ErrandLauncher:
                 continue  # 上一段或上一趟的
             r["checking"] = None
             code = check_code(out) if isinstance(out, dict) else "check_failed"
+            r["here"] = code == HERE and r["leg"] == "go"
+            if r["here"]:
+                if not position_ok(out):
+                    return "too_far_uncertain"
+                r["check"] = r["check_at"]
+                continue
             if code is not None:
                 return _name(code) or "check_failed"
             if not self._look_pose_ok(r, out) and r["leg"] == "return" and self.cfg.dock_align:
@@ -573,13 +593,20 @@ class ErrandLauncher:
     def _go_ended(self, r: dict, now: float, info: dict | None, cancelled: bool, why: str | None) -> None:
         if info is not None:
             r["outcome"]["go"] = info["code"]
+        if not cancelled and info is not None and info["code"] == "not_started" and why == HERE:
+            r["outcome"].update(go=HERE, near=r["place"])  # 出發前檢查（30 秒內、位置準）過了，tapgo 再查一次時剛好算在點上：車沒有動，一樣直接叫
+            self._start_calling(r, now, "inside")
+            return
         if cancelled or info is None or info["call"] == "none":
             self._end(now, False, why or ("nav_bad_output" if info is None else info["code"]))
             return
-        r["outcome"]["call"] = info["call"]
+        self._start_calling(r, now, info["call"])
+
+    def _start_calling(self, r: dict, now: float, where: str) -> None:
+        r["outcome"]["call"] = where
         self._enter("calling", "return", now)
         try:
-            self.caller.start({"errand_id": r["id"], "place": r["place"], "where": info["call"], "times": CALL_TIMES,
+            self.caller.start({"errand_id": r["id"], "place": r["place"], "where": where, "times": CALL_TIMES,
                                "interval_s": CALL_INTERVAL_S})
         except Exception:  # noqa: BLE001
             log.exception("委託單 %s：開始叫人失敗", r["id"])
