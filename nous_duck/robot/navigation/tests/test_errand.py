@@ -241,7 +241,8 @@ def test_return_is_refused_when_position_is_no_longer_good_enough(homed, tmp_pat
     """只靠里程：走到走廊到得了，回程的出發前檢查過不了 → 留在原地（ADR-0035 §8.3），不硬走。"""
     rig, m0, doc = _rig(homed, start=Pose2D(1.6, 1.5, 0.0), tmp=tmp_path)
     go, calls, back = errand_trip(rig, m0, doc, tmp_path, "hallway")
-    assert go["errand"]["code"] == "arrived" and (back["code"], back["errand"]["code"]) == ("too_far_uncertain", "not_started")
+    assert go["errand"]["code"] == "arrived" and (back["code"], back["errand"]["code"]) == ("no_tag_to_localize", "not_started")
+    assert back["tag_check"]["why"] == "tags_off"
 
 
 def test_position_not_good_enough_to_leave(homed, tmp_path):

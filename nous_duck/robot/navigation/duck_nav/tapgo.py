@@ -47,6 +47,7 @@ from .localization import Localizer
 from .mapfile import Dock, DuckMap, MapError
 from .planner import CostMap, PlanError, plan_path
 from .runner import LOOK_UP, default_socket, stage1_navigator, unix_request
+from .tagpredict import WHY as TAG_WHY, judge
 
 POSE_FORMAT = "duck-pose"
 POSE_FORMAT_VERSION = 1
@@ -86,6 +87,7 @@ MESSAGES = {
     "no_path": "從現在位置過不去",
     "too_far_distance": "太遠：路徑 {length:.1f} m，超過上限 {limit:.0f} m",
     "too_far_uncertain": "太遠：只靠里程，大約走到 {reach:.1f} m 位置就會估不準（上限 {limit:.2f} m），不出發",
+    "no_tag_to_localize": "回不去：沒有標籤可定位（{why}），只靠里程走到一半位置就會估不準，留在原地",
     "unknown_place": "地圖上沒有這個地點",
     "dock_not_installed": "充電座還沒設定成可以用（dock_installed 關著），不能自己回充",
     "no_dock": "不知道充電座在哪：請先在控制台的「鴨子的家」設定充電座位置",
@@ -192,11 +194,14 @@ class PoseState:
     #: 來源：控制台說「鴨子在充電座上」（`pose set-dock`）、回充倒退段走完卻等不到訊號、出座沒走完就結束。
     #: 位姿檔一失效（重開機、地圖改版、被開過或搬過）就跟著沒了；控制台重新設位姿也會清掉（ADR-0032 §2.4.1）。
     maybe_on_dock: bool = False
+    #: 走到這裡的路上真的靠標籤修正成功過（回充電座的出發前檢查用，`tagpredict`）。
+    #: 有找卻沒找到就變回 False；那一趟不需要找時沿用上一趟的；人重新設位姿就清掉。
+    tag_seen: bool = False
 
     def to_json(self) -> dict:
         return {"pose": [_r(self.pose.x, 4), _r(self.pose.y, 4), _r(self.pose.yaw, 4)], "sigma_xy": _r(self.sigma_xy, 4),
                 "sigma_yaw": _r(self.sigma_yaw, 4), "source": self.source, "updated_at": self.updated_at,
-                "maybe_on_dock": self.maybe_on_dock}
+                "maybe_on_dock": self.maybe_on_dock, "tag_seen": self.tag_seen}
 
 
 def pose_path(state_dir: Path) -> Path:
@@ -264,7 +269,7 @@ def read_pose(state_dir: Path, map_version: str, marks: dict | None, boot: str |
     if dd > POSE_MAX_ODOM_M or dyaw > POSE_MAX_YAW:
         return None, "moved"
     return PoseState(Pose2D(x, y, yaw), sxy + dd, syaw + dyaw, src, d.get("updated_at"),
-                     maybe_on_dock=d.get("maybe_on_dock") is True), None
+                     maybe_on_dock=d.get("maybe_on_dock") is True, tag_seen=d.get("tag_seen") is True), None
 
 
 # ------------------------------------------------------------------ 任務鎖（ADR-0030 §4.4）
@@ -403,7 +408,10 @@ class Checker:
         return None
 
     def check(self, start: PoseState | None, x: float, y: float, yaw: float | None = None, busy: bool = False,
-              pose_why: str | None = None, suggest: bool = True, operator: bool | dict = False, here_ok: bool = False) -> dict:
+              pose_why: str | None = None, suggest: bool = True, operator: bool | dict = False, here_ok: bool = False,
+              use_tags: bool | None = None) -> dict:
+        """`use_tags`：只給回充電座。True＝只算里程過不了時，改算路上的標籤（`tagpredict`，ADR-0037 §6）；False＝這趟沒開找標籤，
+        過不了時說「沒有標籤可定位」；None＝照舊只算里程（去程、點地圖、沒開這些功能的回充）。"""
         out = {"ok": False, "code": None, "message": None, "goal": {"at": [_r(x, 4), _r(y, 4)], "yaw": _r(yaw, 4)},
                "start": None, "path": None, "length_m": None, "doors": [], "predicted_sigma_m": None, "reach_m": None,
                "predicted_time_s": None, "limit_sigma_m": self.limit, "suggest": None, "reach_at": None, "mock": self.map.synthetic}
@@ -455,6 +463,16 @@ class Checker:
         if pr.reach_m is not None:
             out["reach_at"] = [_r(v, 4) for v in point_along(plan.points, pr.reach_m)]
         if pr.reach_m is not None or pr.sigma_m >= self.limit:
+            if use_tags is not None:
+                j = (judge(self.map, self.cfg, self.cm, start.pose, start.sigma_xy, start.sigma_yaw, plan.points, self.speed, self.turn_rate,
+                           yaw, start.tag_seen) if use_tags else {"ok": False, "why": "tags_off"})
+                out["tag_check"] = {k: _r(v) if isinstance(v, float) else v for k, v in j.items()}
+                if not j["ok"]:
+                    return fail("no_tag_to_localize", why=TAG_WHY[j["why"]])
+                # 只算里程會估不準的那一點不再適用
+                out.update(ok=True, predicted_sigma_m=_r(j["end_m"]), reach_m=None, reach_at=None,
+                           message=f"可以出發：路徑 {plan.length_m:.1f} m，路上靠標籤修正位置")
+                return out
             return fail("too_far_uncertain", reach=pr.reach_m if pr.reach_m is not None else plan.length_m, limit=self.limit)
         out["ok"] = True
         out["message"] = f"可以出發：路徑 {plan.length_m:.1f} m，預估到達時位置誤差約 {pr.sigma_m:.2f} m"
@@ -734,8 +752,13 @@ def undock_prep(st: PoseState | None, dcfg: DockCfg) -> tuple[Dock | None, PoseS
     return dock, replace(st, pose=undock_end(dock, dcfg.undock_m), maybe_on_dock=False), None
 
 
+def return_uses_tags(homing: bool, errand: bool, tags_on: bool) -> bool | None:
+    """`Checker.check` 的 `use_tags`。沒開找標籤的一般回充照舊（代碼也照舊）；委託單的回程說清楚是沒有標籤。"""
+    return tags_on if homing and (tags_on or errand) else None
+
+
 def _check_one(chk: Checker, state_dir: Path, request, boot, x, y, yaw, here_ok: bool = False,
-               dcfg: DockCfg | None = None) -> dict:
+               dcfg: DockCfg | None = None, use_tags: bool | None = None) -> dict:
     busy = mission_locked(state_dir)
     st, why, _, op = (None, None, None, False) if busy is not False else current_pose(chk.map, state_dir, request, boot)
     dock, st2, problem = undock_prep(st, dcfg or DockCfg())
@@ -743,7 +766,7 @@ def _check_one(chk: Checker, state_dir: Path, request, boot, x, y, yaw, here_ok:
         out = chk.check(st, x, y, yaw, busy=busy, pose_why=why, operator=op, here_ok=here_ok)
         out.update(ok=False, code=problem, message=_msg(problem) + "（鴨子可能在充電座上，要知道充電座在哪才能先出座）")
         return out
-    out = chk.check(st2, x, y, yaw, busy=busy, pose_why=why, operator=op, here_ok=here_ok)
+    out = chk.check(st2, x, y, yaw, busy=busy, pose_why=why, operator=op, here_ok=here_ok, use_tags=use_tags)
     out["undock_first"] = dock is not None
     return out
 
@@ -907,11 +930,12 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
     `target`：`resolve_target` 的結果（點、地點或回充；沒給就是 x, y, yaw 這一點）。回充時 `duck_map` 要是換上充電座的那份。
     `origin`／`mission_id`：ADR-0032 §4.1.2。語音任務（`voice`）出發前要讀到 duck-voice 正在聽停止句，否則 `voice_not_listening`。
     `dock_cfg`：控制台設的充電座與出座參數。位姿檔記著「可能在座上」時先直線出座（ADR-0032 §2.4.1），沒設充電座就不出發。
-    `tags`：標籤觀測的來源（ADR-0037）；沒給＝不用標籤，行為不變。命令列還沒有這個選項：感知端的格式沒定。
-    出發前的「太遠」檢查不因為有標籤而放寬。
+    `tags`：標籤觀測的來源（ADR-0037）；沒給＝不用標籤，行為不變。
+    出發前的「太遠」檢查：去程只算里程；回充電座而且這趟會找標籤時，把路上的標籤算進去（`tagpredict`，ADR-0037 §6）。
     `look`：向感知端要標籤或門口觀測的收送（`look_link.LookLink`，預設不給）。
     `find_tags`：路上要不要停車找標籤；None＝有給標籤來源就找。
     `dock_align`：回充倒退前先看充電座上的標籤對準（`dockalign`），同時把原地轉的位移算進里程；兩件要一起開才有用。只給回充。
+    打開時路上也會停車找標籤（出發前的檢查就是這樣算的）。
     `errand`：叫人起床的一趟（ADR-0035 批 5）：一定要有前方鏡頭、固定慢速、只收地點或回充；門口過不去時左右看清楚，
     結果多一段 `errand`（`errand.summarize`）。duckd 去一次、回一次，中間自己叫人。"""
     dcfg = dock_cfg or DockCfg()
@@ -1000,9 +1024,11 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
             return pre_fail(problem, _msg(problem) + "（鴨子可能在充電座上，要知道充電座在哪才能先出座）")
         if dock is not None:
             duck_map = replace(duck_map, dock=dock)  # 出座照控制台設的充電座（不用地圖本體的 dock 段）
-        c = chk.check(st_chk, x, y, yaw, pose_why=why, operator=op, suggest=False, here_ok=homing)
+        find_tags = dock_align or (tags is not None or (look is not None and look.want_tags) if find_tags is None else find_tags)
+        c = chk.check(st_chk, x, y, yaw, pose_why=why, operator=op, suggest=False, here_ok=homing,
+                      use_tags=return_uses_tags(homing, errand, find_tags))
         if not c["ok"]:
-            return pre_fail(c["code"], c["message"], **({"pose_why": c["pose_why"]} if "pose_why" in c else {}))
+            return pre_fail(c["code"], c["message"], **{k: c[k] for k in ("pose_why", "tag_check") if k in c})
         if origin == "voice":
             # 停止句要在聽才出發（ADR-0032 §4.1.2 缺口 2）：送一次心跳，等 duck-voice 回 ack、duckd 回報（最多 1 s）
             pre_beat()
@@ -1021,8 +1047,6 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
         vs = pre_voice_stop(request({"cmd": "drive-status"}))
         if vs is not None:
             return stopped_before_start(vs)
-        if find_tags is None:
-            find_tags = tags is not None or (look is not None and look.want_tags)
         door_look = errand and look is not None and look.want_door
         limit = time_limit(c["predicted_time_s"] + (DOCK_EXTRA_S / TIME_FACTOR if homing else 0.0)
                            + (dcfg.undock_timeout_s / TIME_FACTOR if dock is not None else 0.0)
@@ -1089,7 +1113,9 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
         maybe_on_dock = ((dock is not None and not undocked) or (homing and (res.ok or nav.maybe_on_dock))
                          or (homing and res.reason == "dock_failed" and data.get("reached_contact") is True))
         # 位姿檔：完成、失敗、取消都寫終點的估計與當時的不確定度（下一趟接著算，ADR-0030 §5.1）
-        end = (PoseState(nav.loc.pose, nav.loc.pos_sigma, nav.loc.yaw_sigma, "mission_end", maybe_on_dock=maybe_on_dock)
+        looked = {(e.get("data") or {}).get("detail") for e in res.events}
+        tag_seen = "tag_fix" in looked or (st.tag_seen and "tag_not_seen" not in looked)
+        end = (PoseState(nav.loc.pose, nav.loc.pos_sigma, nav.loc.yaw_sigma, "mission_end", maybe_on_dock=maybe_on_dock, tag_seen=tag_seen)
                if nav.loc.pose is not None else None)
         written = False  # 讀不到 duckd 或寫不了：下一趟會判成不知道位置（照實，不寫猜的）
         try:
@@ -1192,7 +1218,8 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
     ap.add_argument("--front-camera", action="store_true",
                     help="run（check 只在 --errand 時看有沒有給）：用前方鏡頭的障礙資料（ADR-0029，收 UDP 127.0.0.1:8796）；倒退沒有鏡頭保護；沒給＝第一階段，沒有鏡頭保護")
     ap.add_argument("--find-tags", action="store_true",
-                    help="run：停車抬頭找地圖上的標籤來修正位置（ADR-0037，預設關；向 camera_service --tags 要，沒有回覆就照舊用里程走）。要 --front-camera")
+                    help="check／run：停車抬頭找地圖上的標籤來修正位置（ADR-0037，預設關；向 camera_service --tags 要，沒有回覆就照舊用里程走）。"
+                         "run 要 --front-camera；check 帶了，回充電座的「太遠」檢查會把路上的標籤算進去")
     ap.add_argument("--dock-align", action="store_true",
                     help="check／run --return-home：倒退進座前先停車抬頭，看充電座上的標籤對準；對不準就不倒退（dockalign，預設關；"
                          "向 camera_service --tags 要）。run 要 --front-camera；check 只查地圖上有沒有貼在充電座上的標籤")
@@ -1238,8 +1265,8 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
                              f"--undock-timeout-s 要在 {UNDOCK_TIMEOUT_RANGE[0]:.0f}～{UNDOCK_TIMEOUT_RANGE[1]:.0f} s")
         if a.errand and a.action not in ("check", "run"):
             raise ValueError("--errand 只給 check、run")
-        if a.find_tags and not (a.action == "run" and a.front_camera):
-            raise ValueError("--find-tags 只給 run，而且要 --front-camera（用同一個鏡頭）")
+        if a.find_tags and not (a.action == "check" or (a.action == "run" and a.front_camera)):
+            raise ValueError("--find-tags 只給 check、run，run 還要 --front-camera（用同一個鏡頭）")
         if a.dock_align and not (a.return_home and (a.action == "check" or (a.action == "run" and a.front_camera))):
             raise ValueError("--dock-align 只給 check、run 的 --return-home，run 還要 --front-camera（用同一個鏡頭）")
         if a.door_look and not (a.action == "run" and a.errand):
@@ -1298,7 +1325,8 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
               "mock": duck_map.synthetic, **extra}, stdout)
         return 1
     out = _check_one(chk, a.state_dir, request, boot, target["x"], target["y"], target["yaw"],
-                     here_ok=target["kind"] == "return_home", dcfg=dcfg)
+                     here_ok=target["kind"] == "return_home", dcfg=dcfg,
+                     use_tags=return_uses_tags(target["kind"] == "return_home", a.errand, a.find_tags or a.dock_align))
     out.update(target=target_json(target), **extra)
     _out(out, stdout)
     return 0 if out["ok"] else 1
