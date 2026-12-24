@@ -93,7 +93,16 @@
     <section data-pane="power" class="pane" hidden>
       <div id="battery" class="battery"></div>
       <div id="power-totals"></div>
-      <h3>電池電壓（推估）</h3>
+      <section id="voltage-history" aria-label="電壓歷史記錄">
+        <h3>電壓歷史記錄 <span id="vh-mock" class="muted small" hidden>（模擬資料）</span></h3>
+        <div id="vh-ranges" class="seg" role="group" aria-label="時間範圍"></div>
+        <p class="legend-line"><span class="sw sw-accent"></span>平均 <span class="sw sw-band"></span>最低～最高 <span class="sw sw-ok"></span>充電中（圖下方橫條）</p>
+        <canvas id="chart-vh" class="chart chart-tall" tabindex="0" aria-label="電池電壓歷史。用左右鍵逐筆看數值"></canvas>
+        <p id="vh-readout" class="small" aria-live="polite"></p>
+        <p id="vh-note" class="muted small"></p>
+        <details class="small"><summary>每日最低與最高</summary><div id="vh-table" class="table-wrap"></div></details>
+      </section>
+      <h3>最近 15 分鐘：電池電壓（推估）</h3>
       <p class="legend-line"><span class="sw sw-accent"></span>中位數 <span class="sw sw-band"></span>最低～最高舵機</p>
       <canvas id="chart-volt" class="chart" aria-label="電池電壓趨勢"></canvas>
       <h3>舵機總電流</h3>

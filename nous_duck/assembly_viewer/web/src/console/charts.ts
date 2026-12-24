@@ -11,6 +11,20 @@ export interface ChartOptions {
   digits: number;
   minSpan: number; // y 軸最小跨度，避免雜訊被放大成大起伏
   marks?: { value: number; color: string; label: string }[]; // 門檻線
+  empty?: string; // 沒有資料時的字
+  /** 長期歷史用：固定的時間範圍、x 軸刻度、標記時段（例如充電中）、游標。沒給就是「幾分鐘前～現在」 */
+  span?: [number, number];
+  ticks?: { t: number; label: string }[];
+  periods?: { from: number; to: number; color: string }[];
+  cursor?: number | null;
+}
+
+const PAD_L = 40;
+const PAD_R = 8;
+
+/** 畫布上的 x（CSS 像素）對應的時間；給游標讀值用 */
+export function timeAt(canvas: HTMLCanvasElement, px: number, span: [number, number]): number {
+  return span[0] + ((px - PAD_L) / Math.max(canvas.clientWidth - PAD_L - PAD_R, 1)) * (span[1] - span[0]);
 }
 
 function cssColor(el: Element, c: string): string {
@@ -38,15 +52,15 @@ export function drawChart(canvas: HTMLCanvasElement, times: number[], series: Se
     for (const v of [...(s.band?.lo ?? []), ...(s.band?.hi ?? [])]) if (v !== null) all.push(v);
   }
   for (const m of opt.marks ?? []) all.push(m.value);
-  const padL = 40;
-  const padR = 8;
+  const padL = PAD_L;
+  const padR = PAD_R;
   const padT = 8;
-  const padB = 16;
+  const padB = opt.periods ? 26 : 16; // 標記時段的橫條畫在圖和刻度字之間，不蓋住線
   const pw = w - padL - padR;
   const ph = h - padT - padB;
-  if (!all.length || times.length < 2) {
+  if (!series.some((s) => s.values.some((v) => v !== null)) || (!opt.span && times.length < 2)) {
     ctx.fillStyle = ink;
-    ctx.fillText("還沒有資料（要連線匯流排）", padL, padT + ph / 2);
+    ctx.fillText(opt.empty ?? "還沒有資料（要連線匯流排）", padL, padT + ph / 2);
     return;
   }
   let lo = Math.min(...all);
@@ -61,8 +75,7 @@ export function drawChart(canvas: HTMLCanvasElement, times: number[], series: Se
     hi -= lo;
     lo = 0;
   }
-  const t0 = times[0];
-  const t1 = times[times.length - 1];
+  const [t0, t1] = opt.span ?? [times[0], times[times.length - 1]];
   const x = (t: number) => padL + ((t - t0) / Math.max(t1 - t0, 1)) * pw;
   const y = (v: number) => padT + (1 - (v - lo) / (hi - lo)) * ph;
 
@@ -77,11 +90,30 @@ export function drawChart(canvas: HTMLCanvasElement, times: number[], series: Se
     ctx.stroke();
     ctx.fillText(v.toFixed(opt.digits), 2, y(v) + 4);
   }
-  const minutes = Math.round((t1 - t0) / 60);
-  ctx.fillText(minutes >= 1 ? `${minutes} 分鐘前` : `${Math.round(t1 - t0)} 秒前`, padL, h - 3);
-  ctx.textAlign = "right";
-  ctx.fillText("現在", w - padR, h - 3);
-  ctx.textAlign = "left";
+  if (opt.ticks) {
+    let end = -Infinity;
+    for (const k of opt.ticks) {
+      const half = ctx.measureText(k.label).width / 2;
+      const at = Math.min(Math.max(x(k.t), padL + half), w - padR - half);
+      ctx.beginPath();
+      ctx.moveTo(x(k.t), padT);
+      ctx.lineTo(x(k.t), padT + ph);
+      ctx.stroke();
+      if (at - half < end + 8) continue; // 窄螢幕：會疊在一起的字不畫，格線照畫
+      ctx.fillText(k.label, at - half, h - 3);
+      end = at + half;
+    }
+  } else {
+    const minutes = Math.round((t1 - t0) / 60);
+    ctx.fillText(minutes >= 1 ? `${minutes} 分鐘前` : `${Math.round(t1 - t0)} 秒前`, padL, h - 3);
+    ctx.textAlign = "right";
+    ctx.fillText("現在", w - padR, h - 3);
+    ctx.textAlign = "left";
+  }
+  for (const p of opt.periods ?? []) {
+    ctx.fillStyle = cssColor(canvas, p.color);
+    ctx.fillRect(x(p.from), padT + ph + 3, Math.max(x(p.to) - x(p.from), 1), 5);
+  }
 
   for (const m of opt.marks ?? []) {
     if (m.value < lo || m.value > hi) continue;
@@ -98,45 +130,46 @@ export function drawChart(canvas: HTMLCanvasElement, times: number[], series: Se
 
   for (const s of series) {
     const color = cssColor(canvas, s.color);
+    // 連續有值的區段；中間沒有讀值的地方線和範圍帶都斷開，不跨過去
+    const runs: number[][] = [];
+    times.forEach((_, i) => {
+      if (s.values[i] === null) return;
+      if (i > 0 && s.values[i - 1] !== null) runs[runs.length - 1].push(i);
+      else runs.push([i]);
+    });
     if (s.band) {
       ctx.fillStyle = color;
       ctx.globalAlpha = 0.18;
-      ctx.beginPath();
-      let started = false;
-      const pts: [number, number][] = [];
-      times.forEach((t, i) => {
-        const a = s.band!.lo[i];
-        const b = s.band!.hi[i];
-        if (a === null || b === null) return;
-        pts.push([x(t), y(b)]);
-      });
-      for (const [px, py] of pts) {
-        if (!started) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-        started = true;
+      for (const run of runs) {
+        const ok = run.filter((i) => s.band!.lo[i] !== null && s.band!.hi[i] !== null);
+        if (!ok.length) continue;
+        ctx.beginPath();
+        for (const i of ok) ctx.lineTo(x(times[i]), y(s.band.hi[i]!));
+        for (const i of ok.reverse()) ctx.lineTo(x(times[i]), y(s.band.lo[i]!));
+        ctx.fill();
       }
-      for (let i = times.length - 1; i >= 0; i--) {
-        const a = s.band.lo[i];
-        if (a === null || s.band.hi[i] === null) continue;
-        ctx.lineTo(x(times[i]), y(a));
-      }
-      if (started) ctx.fill();
       ctx.globalAlpha = 1;
     }
     ctx.strokeStyle = color;
     ctx.lineWidth = 2;
-    ctx.beginPath();
-    let pen = false;
-    times.forEach((t, i) => {
-      const v = s.values[i];
-      if (v === null) {
-        pen = false;
-        return;
+    ctx.fillStyle = color;
+    for (const run of runs) {
+      ctx.beginPath();
+      if (run.length === 1) {
+        ctx.arc(x(times[run[0]]), y(s.values[run[0]]!), 1.5, 0, Math.PI * 2); // 前後都沒有讀值：畫成一點
+        ctx.fill();
+        continue;
       }
-      if (!pen) ctx.moveTo(x(t), y(v));
-      else ctx.lineTo(x(t), y(v));
-      pen = true;
-    });
+      for (const i of run) ctx.lineTo(x(times[i]), y(s.values[i]!));
+      ctx.stroke();
+    }
+  }
+  if (opt.cursor != null) {
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x(opt.cursor), padT);
+    ctx.lineTo(x(opt.cursor), padT + ph);
     ctx.stroke();
   }
 }
