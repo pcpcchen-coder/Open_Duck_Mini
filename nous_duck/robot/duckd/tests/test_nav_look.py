@@ -3,14 +3,16 @@
 使用者 2026-12-21：移動時「低頭看路」，到點後「抬頭進入對話模式」。
 """
 import math
+import sys
+from dataclasses import replace
 
 import pytest
 from conftest import make_harness
 from test_tracks import T3_CAL
 
-from duckd import localctl
+from duckd import ctl, localctl
 from duckd.body import MockBody
-from duckd.core import NAV_LOOK_TTL_MAX_S
+from duckd.core import LOOK_UP_MAX_S, NAV_LOOK_TTL_MAX_S
 from duckd.limits import Limits
 from duckd.tracks import TrackDrive
 
@@ -313,6 +315,16 @@ def test_driving_on_lowers_the_head_again_and_arrival_uses_the_talk_pose():
     assert neck(body) == pytest.approx(-16, abs=2)
 
 
+def test_driving_on_during_the_raise_turns_the_head_down_at_once():
+    h, _ = _low_talk()
+    look_up(h)
+    h.run(1.0)
+    assert h.core._rise["kind"] == "look_up"
+    h.core.local_head_look(h.t)
+    h.run(0.1)
+    assert h.core._rise["kind"] == "nav" and not h.core._look_up_held
+
+
 def test_failing_while_driving_after_a_look_up_does_not_raise_the_head():
     h, _ = _low_talk()
     look_up(h)
@@ -339,7 +351,7 @@ def test_mission_ending_while_looking_up(rise):
 def test_hold_expiry_returns_to_the_talk_pose_when_navigation_is_gone():
     h, body = _low_talk()
     look_up(h)
-    keep_looking(h, 70.0)  # 比一般抬頭的 60 s 久也不會掉
+    keep_looking(h, 20.0)
     assert neck(body) == pytest.approx(5, abs=2)
     h.run(4.0)
     assert neck(body) == pytest.approx(5, abs=2)
@@ -383,17 +395,149 @@ def test_first_request_during_a_conversation_is_raised_afterwards():
     assert neck(body) + pitch(body) > 20
 
 
-@pytest.mark.parametrize("busy", [
-    lambda h: h.core.local_look({"head_yaw": 0.1}, 20.0, h.t), lambda h: setattr(h.core, "tracking", "face"),
-    lambda h: _stub_tracks(h, held=True), lambda h: _stub_tracks(h, fault=["x"]), lambda h: h.core.local_estop("test", h.t),
+def _overheat(h):
+    r = h.core.reading
+    h.core.reading = replace(r, block=("over_temp", "測試"))
+
+
+@pytest.mark.parametrize("busy,blocked,safety", [
+    (lambda h: h.core.local_look({"head_yaw": 0.1}, 20.0, h.t), "local", False),
+    (lambda h: setattr(h.core, "tracking", "face"), "tracking", False),
+    (lambda h: h.cmd("gesture", {"name": "nod"}), "gesture", False),
+    (lambda h: h.cmd("presence", {"state": "speaking"}), "conversation", False),
+    (lambda h: _stub_tracks(h, held=True), "low_voltage", True), (lambda h: _stub_tracks(h, fault=["x"]), "drive_fault", True),
+    (_overheat, "head_block:over_temp", True), (lambda h: h.core.local_estop("test", h.t), "estop", False),
+    (lambda h: h.core.rest(h.t, "test"), "rest", False),
 ])
-def test_resend_does_not_take_the_head_from_others_or_pass_safety(busy):
+def test_resend_does_not_take_the_head_from_others_or_pass_safety(busy, blocked, safety):
     h, _ = _low_talk()
     h.run(0.1)
     busy(h)
-    before = (h.core.head_hold, h.core.nav_look_last)
+    hold, goal = h.core.head_hold, dict(h.core.arbiter.head_goal)
+    last = h.core.local_head_look(h.t, release=True, pose="look_up")["look"]["last"]
+    assert h.core._rise is None and not h.core._look_up_held and h.core.head_hold == hold and h.core.arbiter.head_goal == goal
+    assert (last["rise"], last["pose"], last["blocked"]) == (False, None, blocked)
+    assert last["rise_veto"] == (blocked if safety else None)  # 控制台把 rise_veto 當安全原因顯示
+
+
+def test_block_while_looking_up_is_reported_once_and_the_head_stops_holding():
+    h, _ = _low_talk()
+    look_up(h)
+    keep_looking(h, 6.0)
+    _stub_tracks(h, held=True)
+    first = keep_looking(h, 0.5)
+    assert (first["rise"], first["blocked"], first["why"]) == (False, "low_voltage", "again")
+    assert keep_looking(h, 6.0) is first  # 原因沒變就不改寫
+    assert h.core.head_hold is None and h.core._rise is None
+
+
+@pytest.mark.parametrize("delay", [0.0, 0.02, 0.1, 0.2, 0.5])
+def test_resend_right_after_the_head_starts_leaving_turns_it_back(delay):
+    """#416 審查：剛開始往對話姿勢走時離抬頭看的姿勢還很近，以前會被當成已經到位，頭卻繼續走開。"""
+    h, body = _low_talk()
+    look_up(h)
+    keep_looking(h, 6.0)
+    h.core.local_rise(h.t, hold_s=60)
+    if delay:
+        h.run(delay)
+    last = keep_looking(h, 6.0)
+    assert neck(body) == pytest.approx(5, abs=2) and last["pose"] == "look_up" and last["reached"] is True
+
+
+@pytest.mark.parametrize("gap", [5.0, 5.04, 5.1, 5.2, 5.5])
+def test_resend_after_navigation_stalled_looks_up_again(gap):
+    h, body = _low_talk()
+    look_up(h)
+    keep_looking(h, 6.0)
+    h.run(gap - 0.5)
+    keep_looking(h, 6.0)
+    assert neck(body) == pytest.approx(5, abs=2)
+
+
+@pytest.mark.parametrize("leave", ["conversation", "release", "rise"])
+def test_leaving_right_after_the_look_up_started_really_leaves(leave):
+    """反過來的同一種情況：剛開始往上抬時離對話姿勢還很近。"""
+    h, body = _low_talk(neck=-16, head=0)
+    h.run(0.1)
     h.core.local_head_look(h.t, release=True, pose="look_up")
-    assert h.core._rise is None and not h.core._look_up_held and (h.core.head_hold, h.core.nav_look_last) == before
+    h.run(0.06)
+    if leave == "conversation":
+        h.cmd("presence", {"state": "listening"})
+    elif leave == "release":
+        h.core.local_head_look(h.t, release=True)
+    else:
+        h.core.local_rise(h.t, hold_s=30)
+    h.run(5.0)
+    assert neck(body) == pytest.approx(-16, abs=3) and not h.core._look_up_held
+
+
+@pytest.mark.parametrize("rise", [True, False])
+@pytest.mark.parametrize("off", [lambda h: h.core.rest(h.t, "test"), lambda h: h.core.local_estop("test", h.t)])
+def test_release_in_the_same_tick_as_rest_does_not_raise_the_head(off, rise):
+    """#415 審查：頭正要放下時，任務結束的 release 不能把它改成抬頭。"""
+    h, body = _low_talk()
+    h.core.rest_pose = {"neck_pitch": math.radians(-58), "head_pitch": math.radians(-33), "head_yaw": 0.0, "head_roll": 0.0}
+    look_up(h)
+    keep_looking(h, 6.0)
+    off(h)
+    goal, motion, hold = dict(h.core.arbiter.head_goal), h.core.presence_motion, h.core.head_hold  # 急停下一圈才清停留
+    h.core._look_up_held = True  # 就算旗標還沒清掉
+    h.core.local_head_look(h.t, release=True, rise=rise)
+    assert h.core._rise is None and h.core.head_hold is hold and h.core.arbiter.head_goal == goal and h.core.presence_motion is motion
+    h.core.local_head_look(h.t, release=True, pose="look_up")
+    assert h.core.arbiter.head_goal == goal
+
+
+def test_rest_while_looking_up_goes_all_the_way_down_and_relaxes():
+    h, body = _low_talk()
+    h.core.rest_pose = {"neck_pitch": math.radians(-58), "head_pitch": math.radians(-33), "head_yaw": 0.0, "head_roll": 0.0}
+    look_up(h)
+    keep_looking(h, 6.0)
+    h.core.rest(h.t, "test")
+    assert not h.core._look_up_held
+    h.core.local_head_look(h.t, release=True)
+    keep_looking(h, 9.0)
+    assert not h.core.engaged and neck(body) < -50
+
+
+def test_resending_forever_is_limited():
+    h, body = _low_talk()
+    look_up(h)
+    assert LOOK_UP_MAX_S == 60.0
+    keep_looking(h, LOOK_UP_MAX_S - 3)
+    assert neck(body) == pytest.approx(5, abs=2)
+    keep_looking(h, 4.0)
+    assert h.core._rise["kind"] == "talk"  # 時間一到就回，不再多停 5 秒
+    last = keep_looking(h, 8.0)
+    assert neck(body) == pytest.approx(-16, abs=3) and last["blocked"] == "time_limit" and last["rise_veto"] is None
+    keep_looking(h, 120.0)
+    assert neck(body) == pytest.approx(-16, abs=3)
+    look_for(h, 2.0)  # 導航低過頭（比 5 秒短）：重新算
+    keep_looking(h, 6.0)
+    assert neck(body) == pytest.approx(5, abs=2)
+
+
+@pytest.mark.parametrize("reset", [lambda h: h.run(5.5), lambda h: h.core.local_head_look(h.t, release=True)])
+def test_time_limit_starts_again_after_a_pause_or_the_end_of_the_mission(reset):
+    h, body = _low_talk()
+    look_up(h)
+    keep_looking(h, LOOK_UP_MAX_S + 10)
+    reset(h)
+    keep_looking(h, 6.0)
+    assert neck(body) == pytest.approx(5, abs=2)
+
+
+def test_look_up_that_never_arrives_lets_the_head_go():
+    """頭抬不上去（太重、卡住）：到時限放回休息姿勢、關扭力，照實回報；重送不會又讓它出力。"""
+    h, body = _low_talk(neck=-16, head=0)
+    h.run(0.1)
+    step = body.step
+    body.step = lambda head, *a, **kw: step(head and {**head, "neck_pitch": math.radians(-16)}, *a, **kw)
+    keep_looking(h, 8.0)
+    assert h.core.auto_engage["failures"] == 1 and h.core._rise is None and not h.core._look_up_held
+    keep_looking(h, 12.0)
+    last = h.core.nav_look_last
+    assert not h.core.engaged and last["rise"] is False and last["blocked"] in ("rest", "relaxed")
 
 
 def test_blocked_or_refused_first_request_is_reported_as_not_raised(monkeypatch):
@@ -402,6 +546,7 @@ def test_blocked_or_refused_first_request_is_reported_as_not_raised(monkeypatch)
     monkeypatch.setattr(h.core.arbiter, "rise_goal", lambda goal, speed: False)
     last = h.core.local_head_look(h.t, release=True, pose="look_up")["look"]["last"]
     assert (last["rise"], last["pose"], last["rise_veto"]) == (False, None, None) and not h.core._look_up_held
+    assert last["blocked"] == "refused"
     h.core.local_head_look(h.t)
     _stub_tracks(h, held=True)
     last = h.core.local_head_look(h.t, release=True, pose="look_up")["look"]["last"]
@@ -411,7 +556,7 @@ def test_blocked_or_refused_first_request_is_reported_as_not_raised(monkeypatch)
 def test_resend_never_engages_a_relaxed_head():
     h, _ = _harness(neck=-58, head=-33, engage=False)
     keep_looking(h, 3.0)
-    assert not h.core.arbiter.head_enabled and h.core.nav_look_last is None
+    assert not h.core.arbiter.head_enabled and h.core.nav_look_last["blocked"] == "relaxed"
 
 
 @pytest.mark.parametrize("kw", [{}, {"pose": "look_up", "rise": False}])
@@ -469,3 +614,16 @@ def test_look_up_through_localctl():
     look_for(h, 8.0)
     r = localctl.handle(h.core, None, {"cmd": "head-look", "release": True, "rise": True, "pose": "look_up"}, h.t)
     assert r["look"]["last"]["pose"] == "look_up"
+
+
+@pytest.mark.parametrize("argv,sent", [
+    (["head-look", "--release", "--look-up"], {"release": True, "rise": True, "pose": "look_up"}),
+    (["head-look", "--release"], {"release": True, "rise": True}), (["head-look", "--look-up"], {}),
+])
+def test_ctl_look_up_flag(monkeypatch, argv, sent):
+    got = {}
+    monkeypatch.setattr(ctl, "request", lambda cmd, sock=None, **kw: got.update(cmd=cmd, **kw) or {"ok": True})
+    monkeypatch.setattr(sys, "argv", ["duckd-ctl", *argv])
+    ctl.main()
+    fields = {k: v for k, v in got.items() if k in ("release", "rise", "pose")}
+    assert got["cmd"] == "head-look" and fields == sent
