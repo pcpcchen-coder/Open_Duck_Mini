@@ -1,4 +1,4 @@
-"""產生 `door_view` 的共用樣本（**mock**，合成雙目畫面），給 duck-nav 的接收端測試共用（ADR-0035 §6.1）。
+"""產生 `door_view` 的共用樣本（**mock**，合成雙目畫面），給 duck-nav 的接收端測試共用（給 ADR-0035 的導航用）。
 
     .venv/bin/python tools/door_view_samples.py   # 寫 tests/fixtures/door_view_samples.json
 
@@ -19,7 +19,7 @@ OUT = ROOT / "tests" / "fixtures" / "door_view_samples.json"
 
 
 def build() -> list[dict]:
-    from test_door_view import DoorRig, box  # noqa: E402  測試裡的假 duckd 與合成鏡頭
+    from test_door_view import DOOR, DoorRig, box  # noqa: E402  測試裡的假 duckd 與合成鏡頭
 
     from duck_perception.camera_service import Privacy  # noqa: E402
 
@@ -34,6 +34,10 @@ def build() -> list[dict]:
     take("nothing_there", "門口沒有東西：open_above_m 是畫面下緣", DoorRig())
     take("textured_door", "有花紋的門板：只有 top_m（畫面上緣），沒有 open_above_m", DoorRig([box(2.0, deep=0.04)]))
     take("plain_door", "素色門板：low_texture，不猜", DoorRig([box(2.0, textured=False)]))
+    take("door_farther_than_asked", "門其實在 1.2 m（請求 0.6）：distance_mismatch，不說成通的", DoorRig([box(2.0, 1.2, y0=-1.2, y1=1.2)]))
+    r = DoorRig()
+    r.look_door(2.0, door={**DOOR, "x": 1.5})
+    out.append({"name": "too_far", "what": "門在 1.5 m：太遠，不看也不開鏡頭", "message": r.obs[-1]})
     take("head_moving", "頭還在抬", DoorRig([box(2.0)]), 2.0)
     r = DoorRig()
     r.privacy = Privacy(False, "normal")

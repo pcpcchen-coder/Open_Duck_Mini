@@ -141,6 +141,56 @@
    }
   },
   {
+   "name": "door_farther_than_asked",
+   "what": "門其實在 1.2 m（請求 0.6）：distance_mismatch，不說成通的",
+   "message": {
+    "type": "door_view",
+    "v": 1,
+    "seq": 50,
+    "mission_id": "m-1",
+    "req": 1,
+    "t_capture": 1004.9,
+    "frame": "base",
+    "valid": false,
+    "reason": "distance_mismatch",
+    "head": {
+     "pitch_deg": 22.2,
+     "yaw_deg": 0.0
+    },
+    "dist_m": null,
+    "width_m": null,
+    "top_m": null,
+    "open_above_m": null,
+    "flat": null,
+    "mock": true
+   }
+  },
+  {
+   "name": "too_far",
+   "what": "門在 1.5 m：太遠，不看也不開鏡頭",
+   "message": {
+    "type": "door_view",
+    "v": 1,
+    "seq": 10,
+    "mission_id": "m-1",
+    "req": 1,
+    "t_capture": 1001.8,
+    "frame": "base",
+    "valid": false,
+    "reason": "too_far",
+    "head": {
+     "pitch_deg": -4.5,
+     "yaw_deg": 0.0
+    },
+    "dist_m": null,
+    "width_m": null,
+    "top_m": null,
+    "open_above_m": null,
+    "flat": null,
+    "mock": true
+   }
+  },
+  {
    "name": "head_moving",
    "what": "頭還在抬",
    "message": {

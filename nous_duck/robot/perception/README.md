@@ -6,7 +6,7 @@
 **還沒有**：雙目校正與估距。頭跟著臉轉使用者決定先不做（11-29），鏡頭之後主要用在定位導航。鏡頭開著時眼睛外環變青色由 duckd 畫，2026-11-29 實機看過（[`eyes-ring-2026-11-29.md`](../../docs/validation/eyes-ring-2026-11-29.md)）。面板沒有回讀，所以鏡頭目前只在使用者知情的測試時開，還沒有部署常駐服務。
 **前方障礙偵測程式庫**（ADR-0029 PR 1，2026-12-20）：雙目視差→高出地面的點→機身座標障礙點與 `reason`，只在合成雙目 fixture（mock）上驗證（[`front-obstacles-synthetic-2026-12-20.md`](../../docs/validation/front-obstacles-synthetic-2026-12-20.md)）；校正流程（PR 2）只在合成棋盤格（mock）上驗證（[`front-calib-synthetic-2026-12-20.md`](../../docs/validation/front-calib-synthetic-2026-12-20.md)）；開鏡頭的互動校正程式（2026-12-21）只在合成棋盤格＋假 duckd 上測過（[`front-calib-run-synthetic-2026-12-21.md`](../../docs/validation/front-calib-run-synthetic-2026-12-21.md)）；送出服務（PR 3）只有單元測試；**還沒用真的鏡頭校正過、沒上 Pi**。
 **鏡頭服務**（ADR-0036 階段 1b，2026-12-24）：唯一會開鏡頭的常駐程式，分給前方障礙與「看到臉」的狀態；後者**預設關**。只在合成畫面（mock）與假 duckd 上測過，沒有部署（[`camera-service-synthetic-2026-12-24.md`](../../docs/validation/camera-service-synthetic-2026-12-24.md)）。
-驗證層級：單元測試（552 項）＋合成資料模擬＋**Pi 4 實機（使用者在場，只看數字；人臉與鏡頭部分）**。內參是名目值、**未校準**。
+驗證層級：單元測試（663 項）＋合成資料模擬＋**Pi 4 實機（使用者在場，只看數字；人臉與鏡頭部分）**。內參是名目值、**未校準**。
 紀錄：[`camera-ar0144-2026-11-29.md`](../../docs/validation/camera-ar0144-2026-11-29.md)（現在的鏡頭）、[`camera-uvc-2026-11-29.md`](../../docs/validation/camera-uvc-2026-11-29.md)（換掉的鏡頭）、[`perception-2026-11-25.md`](../../docs/validation/perception-2026-11-25.md)（合成資料）。
 
 ## 職責
@@ -36,7 +36,7 @@
 | `duck_perception/front_service.py` | 前方障礙送出服務：導航的看路請求有效時才開鏡頭、讀 duckd 的頭角度、送 `front_obstacles` 到 UDP `127.0.0.1:8796`（單元測試，沒接真的鏡頭跑） | ADR-0029 |
 | `duck_perception/tag_detect.py` | 牆上標籤（tag36h11，OpenCV 內建）→ 機身座標的位置與方向（只在合成畫面測過） | ADR-0037 |
 | `duck_perception/tag_look.py` | 導航「找標籤」的請求、期限與送出的觀測；預設關 | ADR-0037 |
-| `duck_perception/door_view.py` | 停在門口抬頭看：門口的東西是不是**確定不是**關著的門；預設關（只在合成畫面測過） | ADR-0035 §6.1 |
+| `duck_perception/door_view.py` | 停在門口抬頭看：門口的東西是不是**確定不是**關著的門；預設關（只在合成畫面測過） | ADR-0035 |
 | `duck_perception/synthetic_tag.py` | **mock**：牆上標籤的合成畫面 | ADR-0037 |
 | `duck_perception/face_measure.py` | 看臉功能的限時量測（只印數字；使用者同意才跑） | ADR-0036 1b |
 | `duck_perception/camera_service.py` | 鏡頭服務：唯一會開鏡頭的常駐程式；隱私設定、借用、導航任務、休息時段的優先順序；前方障礙與看臉同一時間只跑一種 | ADR-0036 1b |
@@ -61,7 +61,7 @@ cd nous_duck/robot/perception
 uv venv --python 3.13 .venv
 uv pip install --python .venv/bin/python -r requirements-dev.txt
 .venv/bin/python tools/fetch_models.py     # 沒有它會略過 2 項 YuNet 測試
-.venv/bin/python -m pytest tests -q         # 552 passed（沒有 YuNet 模型時 2 項略過）
+.venv/bin/python -m pytest tests -q         # 663 passed（沒有 YuNet 模型時 2 項略過）
 .venv/bin/python tools/stereo_error_table.py
 .venv/bin/python tools/front_obstacle_table.py
 ```
@@ -222,21 +222,25 @@ msg = front_obstacles_message(r, seq, t_capture, mock)   # ADR-0029 §8.2 的 JS
 - 頭還沒抬到位（俯仰和低於 15°，假設值）、還在動、側傾、讀回太舊時不看（`head_moving`、`head_pose`）。頭抬著時前方障礙照樣送 `head_pose`，不會說前面看得清楚。
 - `valid: true` 而 `tags` 是空的＝頭抬到位、看了、沒認出標籤；偵測程式出錯時什麼都不送，不會說成沒有標籤。
 
-### 停在門口抬頭看（ADR-0035 §6.1，2026-12-24，預設關）
+### 停在門口抬頭看（給 ADR-0035 的導航用，2026-12-24，預設關）
 
-`camera_service --door-view`。**只有單元測試與合成畫面**：沒有看過真的門、沒有上 Pi。導航端還沒有送這個請求（C 線）。
+`camera_service --door-view`。**只有單元測試與合成畫面**：沒有看過真的門、沒有上 Pi。導航端還沒有送這個請求（C 線）；導航怎麼用它寫在 ADR-0035 §6.1（待 PR #396 合併）。
 
 導航只有地面的 2D 點，「門關著」和「門口放了一樣寬的箱子」看起來一樣。這裡看門口那片東西的上方：
 
 | 送出的欄位 | 意思 |
 |---|---|
-| `open_above_m` | 從這個高度往上都看得到門口後面至少 0.5 m 的東西。低於約 0.8 m → **不是關著的門** |
+| `open_above_m` | 從這個高度往上都看得到門口後面至少 1 m 的東西。低於約 0.8 m → **不是關著的門** |
 | `top_m` | 門口那片平面看得到的最高點；碰到畫面上緣時，實際可能更高 |
 | `dist_m`、`width_m`、`flat` | 那片平面的距離、看得到的寬度、平不平 |
 | `valid: false`＋`low_texture` | 比對不到，不猜 |
+| `valid: false`＋`distance_mismatch` | 門口那個距離沒有東西，別的距離卻有一片：門的位置可能估錯，或後面不到 1 m 就有東西 |
+| `valid: false`＋`too_far` | 門中心離機身超過 1 m：不看，也不開鏡頭 |
 
 - 請求是 `door_look`（UDP `127.0.0.1:8797`），帶門中心的 `x`、`y`、門面朝向 `yaw`、門寬；回覆 `door_view` 送到 `127.0.0.1:8798`。期限、任務心跳、隱私與眼睛的檢查都和找標籤相同，`req` 共用同一串。
 - 共用樣本：[`tests/fixtures/door_view_samples.json`](tests/fixtures/door_view_samples.json)（mock）。
+- **任何不確定都是「不知道」**：這項結果只會讓「門關著」改判成「通的」，所以寧可不說。
+- **門的位置不能差太多**：關著的門比請求的遠 0.6 m 以內（加上左右眼偏 3 像素），合成畫面都不會說成通的；**差 0.8 m 以上仍可能說錯**。導航位置沒把握時不要用。
 - **只能拿來否定「門關著」**。素色門板比對不到，所以多半是 `valid: false`，不代表是門，也不代表不是。
 - **分不出來**：素色門板和 1 m 以上的素色高箱子（站 0.6 m 時）。半開的門不會說成看得到後面。
 - **可能看錯**：鏡面、玻璃門會看到「後面」有東西；門板上重複的直條紋可能比對錯。都沒有測過。

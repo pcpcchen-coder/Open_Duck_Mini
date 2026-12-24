@@ -1,4 +1,4 @@
-"""停車抬頭看：導航的請求與期限、送出的觀測。找標籤（ADR-0037）與看門口（`door_view`，ADR-0035 §6.1）共用。
+"""停車抬頭看：導航的請求與期限、送出的觀測。找標籤（ADR-0037）與看門口（`door_view`，給 ADR-0035 的導航用）共用。
 
 導航 → 這裡（`tag_look`，UDP `127.0.0.1:8797`）：放開看路的同一拍開始，每 0.5 s 一包，看完送 `active: false`。
 
@@ -347,7 +347,7 @@ class TagFinder:
             self._next_idle = 0.0
         self.look = look
         self.head.update(status)
-        return look is not None
+        return look is not None and not (look.door is not None and look.door.too_far)  # 太遠的門不看，不為它開鏡頭
 
     def step(self, frame, closed_reason: str | None, ring_confirmed: bool) -> dict | None:
         """`frame`：前方障礙這個週期抓到的畫面；`closed_reason`：鏡頭沒開的原因（開著是 None）。"""
@@ -359,11 +359,13 @@ class TagFinder:
             closed_reason = "no_calibration"
         if closed_reason is None and not ring_confirmed:  # 還沒有看得見的提示：不看
             closed_reason = "ring_not_shown"
+        if self.look.door is not None and self.look.door.too_far:
+            closed_reason = "too_far"
         if closed_reason is not None:
             if now < self._next_idle:
                 return None
             self._next_idle = now + self.cfg.idle_every_s
-            return self._emit(now, closed_reason if closed_reason in REASONS else "camera_off", [], self.mock_calib)
+            return self._emit(now, closed_reason if closed_reason in REASONS or closed_reason == "too_far" else "camera_off", [], self.mock_calib)
         if frame is None:
             return None
         mock = bool(frame.mock or self.mock_calib)

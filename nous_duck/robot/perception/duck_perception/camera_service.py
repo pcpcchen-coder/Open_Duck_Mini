@@ -317,7 +317,7 @@ class CameraService:
             if self._why != "ring_not_shown":
                 self._next_open, self._why = 0.0, None
         self.front.step(self.decision.front_blocked, hold=looking)
-        if looking:
+        if self.tags is not None:  # 沒有有效的請求時它自己不做事；太遠的門不開鏡頭，但要回覆
             self.tags.step(self.front.frame, self._closed_reason(), getattr(self.front.source, "ring_confirmed", False))
         if self.decision.mode == "face":
             self._face_step(now)
@@ -413,7 +413,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - 要真的�
     p.add_argument("--settings-dir", type=Path, default=None, help="鴨子設定的資料夾（預設 ~/duck/settings）")
     p.add_argument("--face", action="store_true", help="待機時看有沒有臉（預設關；使用者同意之前不要開）")
     p.add_argument("--tags", action="store_true", help="導航停車抬頭時找牆上的標籤（ADR-0037；預設關，實機量測之前不要開）")
-    p.add_argument("--door-view", action="store_true", help="停在門口抬頭看是不是箱子（ADR-0035 §6.1；預設關，實機量測之前不要開）")
+    p.add_argument("--door-view", action="store_true", help="停在門口抬頭看是不是箱子（給 ADR-0035 的導航用；預設關，實機量測之前不要開）")
     p.add_argument("--face-while-resting", action="store_true", help="休息時段也看（預設關）")
     args = p.parse_args(argv)
 

@@ -1,13 +1,16 @@
-"""停在門口抬頭看：前面這片是不是**確定不是**關著的門（ADR-0035 §6.1；C 線 2026-12-24 提出）。
+"""停在門口抬頭看：前面這片是不是**確定不是**關著的門（給 ADR-0035 叫人起床的導航用；C 線 2026-12-24 提出）。
 
 導航只有地面的 2D 點，「門關著」和「門口放了一個和門一樣寬的箱子」看起來一樣。這裡用雙目看門口那個平面的上半部：
 
 - `open_above_m`：從這個高度往上到畫面上緣，都看得到門口後面至少 `BEYOND_M` 的東西。箱子就算是素色，上方也看得到後面的房間，
   所以這一項低於約 0.8 m 就**不是**關著的門。值不會低於畫面下緣（站 0.6 m 時約 0.52 m）。
 - `top_m`：門口那片平面看得到的最高點；碰到畫面上緣時就是上緣的高度，實際可能更高。
+- 門口沒看到東西、卻在別的距離量到一片 → `distance_mismatch`（門的位置估錯，或後面不到 1 m 就有東西）。
+- 門中心離機身超過 `MAX_DOOR_M` → `too_far`，不看。
 - 素色門板沒有花紋，比對不到 → 兩項都沒有 → `valid: false`、`low_texture`。**不猜。**
 
-分不出來的：素色門板和 1 m 以上的素色高箱子（都是 `low_texture`）。看錯的可能：鏡面或玻璃門會看到「後面」有東西。
+分不出來的：素色門板和 1 m 以上的素色高箱子（都是 `low_texture`）。看錯的可能：門實際比導航給的位置遠 1 m 以上；鏡面或玻璃門會看到「後面」有東西。
+這項結果只會讓「門關著」改判成「通的」，所以**任何不確定都要落在「不知道」**。
 所以導航只能拿它來否定「門關著」，不能拿它來更肯定是門。
 
 作法：校正後的左右眼 → StereoBM 視差（參數和前方障礙相同）→ 用讀回的頭角度換到機身座標。每個像素的視線先算會穿過門口平面的
@@ -27,8 +30,11 @@ from .front_calib import FrontStereoCalib, rectify_maps
 from .front_obstacles import DetectorParams
 from .tag_detect import HeadAngles, camera_at_head
 
-BEYOND_M = 0.5
-REASONS = ("ok", "low_texture", "out_of_view", "head_moving", "head_pose", "too_dark", "no_calibration", "privacy", "eyes_down",
+#: 門口後面至少這麼遠的東西才算「看得到後面」。導航把門的位置估近了，關著的門也會落在「後面」，所以要比位置誤差大很多
+BEYOND_M = 1.0
+#: 門中心離機身超過這個距離不看（只在 0.6～0.9 m 驗過；再遠視差太小，校正歪一點就會看錯）
+MAX_DOOR_M = 1.0
+REASONS = ("ok", "low_texture", "distance_mismatch", "too_far", "out_of_view", "head_moving", "head_pose", "too_dark", "no_calibration", "privacy", "eyes_down",
            "ring_not_shown", "camera_off")
 
 
@@ -41,6 +47,10 @@ class DoorSpec:
     yaw: float
     width_m: float
 
+    @property
+    def too_far(self) -> bool:
+        return math.hypot(self.x, self.y) > MAX_DOOR_M
+
 
 @dataclass(frozen=True)
 class DoorParams:
@@ -50,7 +60,8 @@ class DoorParams:
     back_m: float = 0.20
     beyond_frac: float = 0.6
     on_frac: float = 0.4
-    max_on_in_open: float = 0.1
+    max_near_in_open: float = 0.1  # 「通的」高度格裡，比 `BEYOND_M` 近的最多佔多少
+    mismatch_frac: float = 0.3  # 沒看到門口平面、但有這麼多像素量到別的距離
     min_open_m: float = 0.15  # 看得到後面的部分至少要有多高
     min_px: int = 150  # 一個高度格至少要有幾個像素
     flat_rms_m: float = 0.02
@@ -96,6 +107,8 @@ class DoorViewer:
         import cv2
 
         p, ri = self.p, self.calib.rectified
+        if door.too_far:
+            return DoorView("too_far")
         gl, gr = (g if g.ndim == 2 else cv2.cvtColor(g, cv2.COLOR_BGR2GRAY) for g in (left, right))
         if self.maps is not None:
             gl, gr = cv2.remap(gl, *self.maps[0], cv2.INTER_LINEAR), cv2.remap(gr, *self.maps[1], cv2.INTER_LINEAR)
@@ -125,6 +138,7 @@ class DoorViewer:
             z = np.where(seen, ri.fx * ri.baseline_m / disp, np.nan)
         past = z * fwd - gap  # 比門口平面遠多少
         beyond = seen & (past >= BEYOND_M)
+        near = seen & (past < BEYOND_M)
         on = seen & (past >= -p.front_m) & (past <= p.back_m)
 
         idx = np.floor(height[roi] / p.bin_m).astype(int)
@@ -132,13 +146,14 @@ class DoorViewer:
         total = np.bincount(idx - lo, minlength=n)
         f_beyond = np.bincount(idx - lo, weights=beyond[roi], minlength=n) / np.maximum(total, 1)
         f_on = np.bincount(idx - lo, weights=on[roi], minlength=n) / np.maximum(total, 1)
+        f_near = np.bincount(idx - lo, weights=near[roi], minlength=n) / np.maximum(total, 1)
         bins = np.nonzero(total >= p.min_px)[0]
         if len(bins) == 0:
             return DoorView("out_of_view")
 
         open_from = None
         for b in bins[::-1]:  # 從畫面上緣往下，中間不能斷
-            if f_beyond[b] < p.beyond_frac or f_on[b] > p.max_on_in_open:
+            if f_beyond[b] < p.beyond_frac or f_near[b] > p.max_near_in_open:
                 break
             open_from = b
         open_above = None
@@ -154,11 +169,11 @@ class DoorViewer:
             top = float(min((solid[-1] + lo + 1) * p.bin_m, np.percentile(pts[:, 2], 99)))
             width = float(np.percentile(lateral, 98) - np.percentile(lateral, 2))
             A = np.stack([lateral, pts[:, 2], np.ones(len(pts))], axis=1)
-            near = np.abs(along - dist) < 0.10
-            res = along[near] - A[near] @ np.linalg.lstsq(A[near], along[near], rcond=None)[0]
-            flat = bool(near.mean() > 0.9 and np.sqrt(np.mean(res**2)) < p.flat_rms_m)
+            fit = np.abs(along - dist) < 0.10
+            res = along[fit] - A[fit] @ np.linalg.lstsq(A[fit], along[fit], rcond=None)[0]
+            flat = bool(fit.mean() > 0.9 and np.sqrt(np.mean(res**2)) < p.flat_rms_m)
         if open_above is None and top is None:
-            return DoorView("low_texture")
+            return DoorView("distance_mismatch" if seen.sum() >= p.mismatch_frac * roi.sum() else "low_texture")
         return DoorView("ok", dist, width, top, open_above, flat)
 
 

@@ -1,4 +1,4 @@
-"""停在門口抬頭看是不是箱子（ADR-0035 §6.1）：合成雙目畫面（mock）、假 duckd。**不是真的門。**"""
+"""停在門口抬頭看是不是箱子（給 ADR-0035 的導航用）：合成雙目畫面（mock）、假 duckd。**不是真的門。**"""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import re
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from duck_perception import door_view
@@ -44,11 +45,42 @@ def look(*boxes, spec=None, head=UP, true_head=None, **kw):
 
 
 @pytest.mark.parametrize("textured", [True, False])
-@pytest.mark.parametrize("top", [0.3, 0.5, 0.6, 0.7])
+@pytest.mark.parametrize("top", [0.0, 0.3, 0.5, 0.6, 0.7, 0.75])
 @pytest.mark.parametrize("d", [0.6, 0.9])
 def test_low_box_is_never_a_closed_door(top, textured, d):
-    v = look(box(top, d, textured), spec=DoorSpec(d, 0.0, math.pi, 0.8))
+    v = look(*([box(top, d, textured)] if top else []), spec=DoorSpec(d, 0.0, math.pi, 0.8))
     assert v.valid and v.open_above_m == pytest.approx(max(top, 0.53), abs=0.06) and v.open_above_m < 0.8
+
+
+@pytest.mark.parametrize("d, textured, reason, top_m, open_above_m", [
+    (0.6, True, "ok", 0.9, None), (0.6, False, "low_texture", None, None), (0.9, True, "ok", 0.9, 0.9), (0.9, False, "ok", None, 0.9)])
+def test_box_090_never_gets_below_the_threshold(d, textured, reason, top_m, open_above_m):
+    v = look(box(0.9, d, textured), spec=DoorSpec(d, 0.0, math.pi, 0.8))
+    assert v.reason == reason
+    assert v.top_m == (None if top_m is None else pytest.approx(top_m, abs=0.03))
+    assert v.open_above_m == (None if open_above_m is None else pytest.approx(open_above_m, abs=0.03))
+
+
+@pytest.mark.parametrize("asked", [0.4, 0.6, 0.9, 1.0])
+@pytest.mark.parametrize("off", [-0.3, 0.0, 0.3, 0.6])
+@pytest.mark.parametrize("shift_px", [-3, 0, 3])
+@pytest.mark.parametrize("yaw", [0.0, 0.4])
+def test_closed_door_is_never_open_when_the_estimate_is_off(asked, off, shift_px, yaw):
+    """審查找到的誤判：門比請求的遠 0.6 m、右眼偏 3 px，關著的門曾被說成通的。導航只看低於 0.8 m 的值。"""
+    left, right = render_pair(CALIB, FloorScene(boxes=[box(2.0, asked + off, y0=-1.2, y1=1.2)], back_wall_x_m=4.0), pose_of(UP))
+    v = VIEW.look(left, np.roll(right, shift_px, axis=1), UP, DoorSpec(asked, 0.0, math.pi + yaw, 0.8))
+    assert v.open_above_m is None or v.open_above_m > 1.0
+
+
+def test_door_much_farther_than_asked_says_why():
+    v = look(box(2.0, 1.2, y0=-1.2, y1=1.2))
+    assert (v.reason, v.valid, v.open_above_m) == ("distance_mismatch", False, None)
+
+
+def test_far_door_is_not_looked_at():
+    for x in (1.05, 2.0):
+        v = look(box(2.0, x, y0=-1.2, y1=1.2), spec=DoorSpec(x, 0.0, math.pi, 0.8))
+        assert v.reason == "too_far" and v.open_above_m is None
 
 
 def test_textured_door_reports_its_plane_up_to_the_top_of_the_picture():
@@ -76,7 +108,7 @@ def test_closed_door_is_not_called_open_when_position_and_head_are_off(true_d, p
 
 
 def test_near_wall_behind_a_box_is_not_enough():
-    """後面 0.4 m 就是牆：看到的可能是同一件東西的後段，不說看得到後面。"""
+    """後面 0.4 m 就是牆（不到 1 m）：看到的可能是同一件東西的後段，不說看得到後面。"""
     assert look(box(0.6, deep=0.05), back_wall_x_m=1.0).open_above_m is None
 
 
@@ -140,6 +172,13 @@ def test_doors_and_tags_share_the_limit_of_one_stop():
     r.look_door(0.1)
     ask = lambda i: r.ask(door_request(req=2 + i // 20) if i // 20 % 2 else request(req=2 + i // 20))  # noqa: E731
     assert held(r, 60, ask) == pytest.approx(MAX_STOP_S, abs=0.5)
+
+
+def test_far_door_never_opens_the_camera():
+    r = DoorRig()
+    r.look_door(2.0, door={**DOOR, "x": 1.5})
+    assert r.front_sources == [] and r.obs and {m["reason"] for m in r.obs} == {"too_far"}
+    assert all(check_message(m) is None for m in r.obs)
 
 
 def test_door_look_needs_mission_and_privacy():
