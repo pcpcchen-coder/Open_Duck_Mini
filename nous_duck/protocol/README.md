@@ -134,7 +134,7 @@ v0 的重點：
 
 ## 充電座插座與電量回報（2026-12-24，不升版號，ADR-0033 提議）
 
-[ADR-0033](../docs/adr/ADR-0033-dock-plug-charging-and-power-report.md)（**提議、未採用**）：充電座的變壓器插在一顆智慧插座上，Nous 從家裡的智慧家庭中控讀那顆插座的功率，判斷「充電座有沒有在供電」，再告訴鴨子；另外把鴨子量得到的電量資訊放進 `state`，讓 Nous 能完整回報。**前提「插座有功率計量、中控走區網輪詢」目前未確認**，這一節的欄位先定介面，兩端都還沒實作。照[版本規則](#版本規則什麼時候可以不升版號2026-12-21-寫明)只新增，`protocol_version` 維持 `"0.1"`：
+[ADR-0033](../docs/adr/ADR-0033-dock-plug-charging-and-power-report.md)（**提議、未採用**）：充電座的變壓器插在一顆智慧插座上，Nous 從家裡的智慧家庭中控讀那顆插座的功率，判斷「充電座有沒有在供電」，再告訴鴨子；另外把鴨子量得到的電量資訊放進 `state`，讓 Nous 能完整回報。插座有功率計量（使用者 2026-12-24 確認）；中控走區網還是雲端讀它還沒釐清，兩條路都支援。這一節的欄位先定介面，鴨子端還沒實作。照[版本規則](#版本規則什麼時候可以不升版號2026-12-21-寫明)只新增，`protocol_version` 維持 `"0.1"`：
 
 - **`hello.dock_power: true`**（鴨子才有、可省略）：鴨子收得下 `dock_power`。**Nous 只送給帶了它的鴨子。**
 - **新指令 `dock_power`**（Nous → 鴨子，約每 10 s 一次，狀態一變就立刻送）。
@@ -142,13 +142,16 @@ v0 的重點：
   - `ttl_ms` 照一般指令的規則：鴨子開始處理時已經超過就回 `expired`。這和讀值多舊（`reading_age_s`）是兩件事；建議 Nous 送 5000。
   - params 是封閉物件：
   - `state`：`drawing`（插座開、功率到充電門檻）、`idle`（插座開、功率低於空載門檻）、`plug_off`（插座開關是關的，充電座沒電）、`foreign_load`（超過 5 V 3 A 變壓器吸得到的上限，插座上接了別的東西）、`unknown`（沒有可用的讀值）。
-  - `watts`、`plug_on`、`source`（`lan`／`cloud`）。
+  - `watts`、`plug_on`、`source`（`lan`／`cloud`）。只要知道讀值來源就要帶 `source`，`unknown` 也一樣；沒帶會被當成來源不明（ADR-0033 §4.1）。
   - `valid_s`（10～900）：從中控收到讀值算起，Nous 認為它還算「現在」的秒數。`state` 不是 `unknown` 時必填。Nous 依路徑給：區網輪詢短（暫定 90），雲端讀值稀疏時長（暫定 360，中控背景讀雲端至少 300 s 一次）。
+  - `evidence_age_s`（選填，2026-12-24 修訂加入）：這次分類所依據的讀值裡**最舊一筆**的年齡，算法和 `reading_age_s` 一樣。`drawing`、`idle` 是最近連續 2 筆（讀值時間不同的兩筆，同一筆重複讀到不算）中較舊的那筆；`plug_off`、`foreign_load` 就是最新那筆。它會隨新讀值往前移，**不是**「這個狀態從多久前開始」，也不會小於 `reading_age_s`。回充用它只認「停下之後才讀到」的讀值（ADR-0033 §6）；沒帶時當「不知道」、不能用來確認進座，**不能當 0**。JSON Schema 比不了兩個欄位：鴨子收到 `evidence_age_s` 比 `reading_age_s` 小的報告時，照樣接受報告，但把這個欄位當成沒帶。`unknown` 不能帶。
+  - **不另加支援旗標**：從這次修訂起，`hello.dock_power` 的意思包含「認得 `evidence_age_s`」。宣告它的 duckd 必須用這一版以後的 schema；只有前一版 schema 的 duckd 不可以宣告。所以這次修訂要比 duckd 的實作（ADR-0033 批 2）先合併。
   - `reading_age_s`：中控收到這筆讀值到 Nous 送出的秒數（中控的時鐘）。鴨子用自己的接收時間減掉它，**不跨機器比牆上時間**。`state` 不是 `unknown` 時必填，而且必須是數字（不能是 null）；`unknown` 時可以是 null。
   - `why`：`state` 是 `unknown` 時必填，其他時候不能帶。值有 `not_configured`、`hub_unreachable`、`hub_error`、`plug_offline`、`stale`、`no_metering`、`no_reading`、`between_thresholds`。
   - **沒有**設備 ID、插座名稱、中控位址的欄位：那些只放 Nous 本機設定。
   - 分類的門檻全部是 Nous 端的設定值，**暫定、未量測**。
-- **`state.battery` 新增欄位**（都可省略）：`reading_age_s`、`alert_level`（`ok`／`warn`／`critical`／null，鴨子本機的快沒電預警；故意不叫 `level`，ADR-0012 §8 的 `level` 是還沒做的 L0～L4）、`warn_v`、`refuse_v`、`charging_source`（`dock_plug`；`contacts` 留給將來鴨子身上的量測）、`charging_age_s`、`charging_why`（`charging` 是 null 的原因）、`dock_power`（最後收到的報告：`state`、`watts`、`plug_on`、`source`、`why`，加上鴨子收到後經過的 `received_age_s`；報告裡的 `reading_age_s` 不照抄，讀值的總年齡看 `charging_age_s`）。
+- **`state.battery` 新增欄位**（都可省略）：`reading_age_s`、`alert_level`（`ok`／`warn`／`critical`／null，鴨子本機的快沒電預警；故意不叫 `level`，ADR-0012 §8 的 `level` 是還沒做的 L0～L4）、`warn_v`、`refuse_v`、`charging_source`（`dock_plug`；`contacts` 留給將來鴨子身上的量測）、`charging_age_s`、`charging_why`（`charging` 是 null 的原因，見下一點）、`dock_power`（最後收到的報告：`state`、`watts`、`plug_on`、`source`、`why`，加上鴨子收到後經過的 `received_age_s`；報告裡的 `reading_age_s` 不照抄，讀值的總年齡看 `charging_age_s`）。
+  - `charging_why` 是開放的 name 字串，不是封閉列舉（和 `event.reason` 同一種做法）：它只是說明用的，多一個原因不該讓舊的 Nous 丟掉整則 state。目前已知的值（舉例，之後可能增加）：`not_supported`、`no_report`、`expired`、`plug_unknown`、`foreign_load`、`away_from_dock`（離座 1 m 以外）、`in_mission`（任務進行中，還沒判定）。接收端遇到不認得的值，要當成「不知道原因」，**不是拒收**。
   - `charging` 的意思不變，仍是 true／false／null，**null＝不知道，不是沒在充**。鴨子 30 s 沒收到 `dock_power` 或與 Nous 斷線就是 null（`charging_why: expired`）。
   - **讀值過期**：Nous 讀到的讀值超過它自己給的 `valid_s` 就送 `unknown`／`stale`。鴨子這端也自己檢查：就算收到的是 `drawing`，只要 `charging_age_s`（接收後經過的時間＋`reading_age_s`）超過 `valid_s`，就當 null（`plug_unknown`）。
 - **`state.pi_power`**（新、可省略、封閉物件）：Pi 4 自己的供電旗標 `undervoltage_now`、`undervoltage_since_boot`、`throttled_now`、`throttled_since_boot`、`raw`、`source`、`age_s`，以及由人設定的 `supply`（`shared_servo_battery`／`separate_unmetered`／`unknown`）。**刻意沒有電壓欄位**：Pi 4 讀不到 5 V 輸入電壓，只有韌體的欠壓旗標。
@@ -200,6 +203,7 @@ v0 之後的變更（都沒有升版號；規則見[版本規則](#版本規則�
 | 2026-12-04 | `hello.wake_silence_s` | 忽略 |
 | 2026-12-21 | ack reason 新增 `not_present`、`voice_not_listening`、`no_path`、`forbidden`、`too_far_distance`、`too_far_uncertain`、`dock_not_installed`、`no_dock`、`already_there`、`cancelled`（ADR-0032） | 舊的 Nous 丟掉那則 ack，工具結果 `unknown` |
 | 2026-12-24 | `hello.dock_power`、指令 `dock_power`、`state.battery` 新欄位、`state.pi_power`、`charging_*` 的 `data.signal: dock_plug`（ADR-0033 提議，兩端還沒實作） | 舊的 duckd 對 `dock_power` 回 `rejected invalid`（Nous 只送給 hello 帶了 `dock_power` 的鴨子）；舊的 Nous 忽略新欄位 |
+| 2026-12-24（修訂） | `dock_power` 的 params 與 `state.battery.dock_power` 多一個選填欄位 `evidence_age_s`；`state.battery.charging_why` 多一個已知值 `in_mission`，並從封閉列舉改成開放的 name 字串（ADR-0033 §6、§10） | params 是封閉物件，只認得前一列 schema 的鴨子會回 `rejected invalid`。加入時沒有任何鴨子宣告 `hello.dock_power`，第一個宣告的 duckd（批 2）就認得它，所以 Nous 不會送到不認得的一端。`state.battery` 端：#326 之前的 Nous 忽略這些欄位。**放寬 `charging_why` 是版本規則「只新增」之外的例外**，根據是這個欄位當天才由 #326 加入，還沒有任何一端實作或送出，放寬不會讓任何已存在的訊息變成不合法。這個例外只適用這一個欄位，其他封閉列舉不能照辦；只認得前一列 schema 的 Nous 會丟掉帶 `in_mission` 的整則 state，所以 AIOS 直接同步這一版，不先發布前一列那版 |
 | 2026-12-24 | 指令 `move`、`look.relative`、`hello.move_limits`、`hello.look_relative`、`ack.cause`、look 的 `applied.hold_s`（ADR-0034） | 忽略新欄位；新指令與 `relative` 驗不過就回 `rejected invalid`；只送給 hello 帶了支援欄位的鴨子 |
 
 ## 職責
