@@ -866,6 +866,7 @@ class Navigator:
         self._look_prior = None
         self._look_s = 0.0  # 這個任務抬頭找標籤的時間合計
         self._tag_skip = 0.0
+        self._tag_gone: set[int] = set()  # 真的看了卻不在的標籤：這趟不再為它們停車（座前對位不受影響）
         self._tag_next_t = -math.inf
 
     @property
@@ -896,7 +897,7 @@ class Navigator:
         p = self.loc.pose
         if self.cm.blocked_xy(p.x, p.y):  # 離東西太近，不在這裡原地轉
             return
-        views = plan_views(self.map, p, HeadCam(), self.cfg.tag_max_range_m)
+        views = [v for v in plan_views(self.map, p, HeadCam(), self.cfg.tag_max_range_m) if v[0] not in self._tag_gone]
         if views:
             self._tag_scan = TagScan(views, self.t, self.loc.pos_sigma)
             self._set_phase("localizing")
@@ -907,7 +908,8 @@ class Navigator:
         if not done:
             return (0.0, 0.0, wz)
         self._tag_scan = None
-        data = {"tags_used": s.used, "tags_rejected": s.rejected, "views": s.looked,
+        self._tag_gone.update(s.gone)
+        data = {"tags_used": s.used, "tags_rejected": s.rejected, "views": s.looked, "tags_gone": sorted(s.gone),
                 "sigma_before_m": round(s.sigma0, 3), "sigma_after_m": round(self.loc.pos_sigma, 3)}
         if s.rejected and not s.used:
             self._fail("lost", {"cause": "tag_mismatch", **data})

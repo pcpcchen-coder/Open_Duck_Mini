@@ -3,6 +3,7 @@
 import math
 from dataclasses import replace
 
+import numpy as np
 import pytest
 
 from duck_nav.geometry import Pose2D
@@ -116,6 +117,62 @@ def test_scan_without_any_sighting_continues_and_keeps_sigma(home):
     d = next(e["data"] for e in ev if (e.get("data") or {}).get("detail") == "tag_not_seen")
     assert d["tags_used"] == [] and d["sigma_after_m"] >= d["sigma_before_m"]
     assert nav.mission is not None
+
+
+def _two_stops(home, views_of, obs_of=lambda nav, n: []):
+    """第一次停車後把不確定度拉高、站在看得到標籤的地方，看會不會再停一次。`views_of(第幾拍抬頭)`＝那一拍收到幾張有效影像。"""
+    nav = stage1_navigator(tagged(home, (2.7, 2.949, S, 0.9), (2.2, 0.001, N, 0.9)), tag_localization=True)
+    nav.on_dock = False
+    nav.loc.set_pose(Pose2D(2.4, 1.2, 1.2), 0.15, 0.05)
+    nav.go_to_point(2.0, 2.6)
+    ev, cmd, t, ups, scans = [], (0.0, 0.0, 0.0), 0.0, 0, 0
+    while t < 200 and nav.mission is not None:
+        t += 0.05
+        up = nav.looking_up
+        ups += up
+        f = SensorFrame(t=t, dt=0.05, gyro_z=cmd[2], applied_cmd=cmd, stepping=cmd != (0.0, 0.0, 0.0), head_down=not up,
+                        tags=obs_of(nav, ups) if up else [], tag_views=views_of(ups) if up else 0)
+        was = nav._tag_scan
+        out = nav.step(f)
+        cmd = out.velocity
+        ev += [d for e in out.events if (d := e.get("data") or {}).get("detail") in ("tag_fix", "tag_not_seen")]
+        scans += was is None and nav._tag_scan is not None
+        if was is not None and nav._tag_scan is None and len(ev) == 1:
+            nav.loc.P[:2, :2] += 0.012 * np.eye(2)
+        if scans == 2:
+            break
+    return ev[0], scans
+
+
+@pytest.mark.parametrize("views_of,gone", [
+    (lambda n: 1, [0, 1]),  # 每個方向都真的看了、沒有標籤
+    (lambda n: 0, []),  # 頭被擋下、在動、姿勢不對、太暗、沒有回覆：沒看成
+    (lambda n: None, []),  # 來源說不出來
+    (lambda n: int(n <= 4), []),  # 只看成幾張就被打斷
+    (lambda n: int(n <= 100), None),  # 第一個方向真的看了，第二個方向沒看成：只有第一張算不在
+])
+def test_only_tags_really_looked_for_are_skipped(home, views_of, gone):
+    first, scans = _two_stops(home, views_of)
+    assert first["detail"] == "tag_not_seen" and first["views"] == 2
+    if gone is None:
+        assert len(first["tags_gone"]) == 1
+    else:
+        assert first["tags_gone"] == gone
+    assert scans == (1 if gone == [0, 1] else 2)  # 還有沒看過的標籤就照樣再停
+
+
+def test_a_tag_seen_but_not_used_is_not_gone(home):
+    """看得到、只是筆數不夠而沒採用：不算不在。"""
+    first, scans = _two_stops(home, lambda n: 1, lambda nav, n: _exact(nav) if n % 160 == 1 else [])
+    assert first["detail"] == "tag_not_seen" and 0 not in first["tags_gone"] and scans == 2
+
+
+def test_the_next_trip_searches_again(home):
+    nav = stage1_navigator(home, tag_localization=True)
+    nav._tag_gone = {0}
+    nav.on_dock = False
+    nav.loc.set_pose(Pose2D(2.4, 1.2, 1.2), 0.05, 0.05)
+    assert nav.go_to_point(2.0, 2.6)["status"] == "accepted" and nav._tag_gone == set()
 
 
 def test_all_seen_tags_disagree_stops_mission(home):

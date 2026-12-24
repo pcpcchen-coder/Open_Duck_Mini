@@ -176,7 +176,7 @@ python -m duck_nav.runner --map ~/duck/nav/maps/home.duckmap.json --pose 0.6,0.6
 
 - 每個任務都從人擺好的起點出發（`--start` 是地圖裡帶 yaw 的地點，或用 `--pose`）。
 - 純里程模式（`NavConfig.dead_reckoning`）：不停下來找標籤。位置不確定度超過 0.30 m，或累積走超過 8 m（`--max-distance`），就停車、任務失敗（`lost`，`cause: dead_reckoning_limit`）。定位的 `vel_frac` 用 0.05。
-- 標籤定位（`NavConfig.tag_localization`，[ADR-0037](../../docs/adr/ADR-0037-tag-localization-stop-and-look-up.md)，**預設關**）：純里程模式下，位置不確定度超過 0.12 m 而且附近有看得到的標籤，就停車、抬頭、修正位置、低頭再走；找不到照上一條停車失敗。看到的標籤全部對不上：`lost`，`cause: tag_mismatch`。命令列是 `tapgo run --front-camera --find-tags`，向 `camera_service --tags` 要觀測；沒有回覆就照舊用里程走。單元測試＋模擬（mock 標籤），沒有實機。
+- 標籤定位（`NavConfig.tag_localization`，[ADR-0037](../../docs/adr/ADR-0037-tag-localization-stop-and-look-up.md)，**預設關**）：純里程模式下，位置不確定度超過 0.12 m 而且附近有看得到的標籤，就停車、抬頭、修正位置、低頭再走；真的看了（收到有效影像）卻不在的標籤，這趟不再為它停車，記在事件的 `tags_gone`；頭被擋下、姿勢不對、太暗都不算看過。一直找不到照上一條停車失敗。看到的標籤全部對不上：`lost`，`cause: tag_mismatch`。命令列是 `tapgo run --front-camera --find-tags`，向 `camera_service --tags` 要觀測；沒有回覆就照舊用里程走。單元測試＋模擬（mock 標籤），沒有實機。
 - 時間基準：執行器用 `time.monotonic()`（Pi 上是開機秒數，不從 0 起算）。執行器在第一拍之前就 `go_to`，任務的時間起點（`started_t`、階段起點）一律在任務開始後的下一個 frame 補上（之後常駐的呼叫端閒置很久再開任務也不會一開始就逾時）。2026-12-20 Pi 首跑曾因為起點用了初值 0 而一開始就 `timeout`（沒有送出任何 `drive-cmd`）；測試的假時鐘改成從 10000 s 起算，並另外測 0、100、800、1e6。
 - 慢速跑（ADR-0028 §6，首跑用慢速）：`--speed`（前進 m/s）、`--turn-rate`（原地轉 rad/s）只能比設定檔慢，大於設定檔就拒絕、不連 duckd；小角度轉用一半，邊走邊修方向的轉向也不超過原地轉速。走得慢會讓里程不確定度更快到 0.30 m（底噪隨時間累積），不要比 0.06 m/s 更慢。驗證層級：單元測試＋假 duckd（mock），沒上實機。
 - 停車的情況：

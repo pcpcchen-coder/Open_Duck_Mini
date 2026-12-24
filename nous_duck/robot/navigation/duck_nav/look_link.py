@@ -127,6 +127,8 @@ class LookLink:
         self._last: tuple[float, int] | None = None
         self._used_mission = self._used_stop = 0.0
         self._stop_at: float | None = None
+        #: 上一次 `poll` 收到幾張有效的找標籤影像（有沒有標籤都算）
+        self.tag_views = 0
         self.stats = {"looks": 0, "sent": 0, "send_errors": 0, "received": 0, "dropped": {}, "invalid": {}, "mock": False}
 
     # ---------------------------------------------------------------- 送
@@ -181,6 +183,7 @@ class LookLink:
         """讀完所有封包：這一次請求的（標籤觀測, 門口判斷）。沒有在看的時候讀掉、不用。"""
         tags: list[TagObservation] = []
         doors: list[DoorObs] = []
+        self.tag_views = 0
         for data in self.recv():
             try:
                 m = json.loads(data.decode("utf-8"))
@@ -219,6 +222,7 @@ class LookLink:
             why = _reason(m)
             self.stats["invalid"][why] = self.stats["invalid"].get(why, 0) + 1
         if cur["kind"] == "tags":
+            self.tag_views += m["valid"]
             tags += [o for o in got if o.tag_id in cur["ids"]]  # 沒問的編號不用
         else:
             doors.append(got)

@@ -637,7 +637,7 @@ class NavRunner:
         if self.look is not None:
             tags, frame.door_looks = self.look.poll(now)
             if use_tags:
-                frame.tags = tags
+                frame.tags, frame.tag_views = tags, self.look.tag_views
                 frame.head_down = None if self._look_paused else self.result.head_look["at_pose"]
             frame.look_ok = self.look.allowed(self.nav._dr_distance)
         h = (st or {}).get("heading") or {} if st and st.get("ok") else {}
