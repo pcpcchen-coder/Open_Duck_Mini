@@ -184,11 +184,13 @@ v0 的重點：
     - `data.requested`（原本要的距離或角度）、`data.actual {distance_m, turn_deg}`（里程與陀螺儀讀值）、`data.duration_s`；
     - `event.reason` 放原因（name 格式，A 線 2026-12-24 確認）。`stopped`：`local_voice`（停止句）、`voice_not_listening`、`stop`（Nous 的 stop）、`operator`（控制台）、`superseded`（新的 `move`）。`failed`：`low_voltage`、`imu_lost`、`timeout`、`estop`、`fell`、`hardware_fault`、`not_started`（履帶開不起來，例如沒有校正檔或 IMU 零偏還沒好）。
     - 開始前就被拒絕的走 ack 的 `reason`，不會有 `walk_done`。
-- **`hello.move_limits`**（鴨子才有、可省略）：`{forward_m, backward_m, turn_deg, speed_mps}`，使用者決定的是 0.5、0.2、180，慢速。**Nous 只對帶了它的鴨子送 `move`**，超過上限在 Nous 端就拒絕並說出上限。
+- **`hello.move_limits`**（鴨子才有、可省略）：`{forward_m, backward_m, turn_deg, speed_mps}`，使用者決定的是 0.5、0.2、180，慢速。**有帶才代表現在可以動**，超過上限在 Nous 端就拒絕並說出上限。
+  - `hello.look_relative: true` 的鴨子認得 `move`（兩者同一版加入）。這種鴨子沒帶 `move_limits` 時，Nous 照送、不查上限，由鴨子的 ack 決定：`unsupported` 加 `cause: move_disabled` 是設定頁的開關還沒打開，`cause: move_not_available` 是履帶或停止句的通道沒有開。Nous 因此說得出真正的原因。
+  - 兩個欄位都沒有的鴨子不送，說還不支援。
 - **`look.relative`**（可省略）：`true` 時各軸的值是相對鴨子目前頭部目標的位移（弧度），不是絕對角度。只送給 `hello.look_relative: true` 的鴨子：舊的 duckd 會拒收（`look` 的 params 不收多的欄位）。
 - **look 的 `ack.applied`**：一律是絕對目標（`relative` 也一樣），另外可帶 `hold_s`（到位後停幾秒才交還給鴨子自己的頭部編排；使用者決定 10 s，停留中不跟說話的人轉，這部分是 duckd 設定，不在協定）。`clamped: true` 時 Nous 照實說「只能轉到這裡」。
 - **`ack.cause`**（可省略，只在 rejected）：比 `reason` 細的原因，name 格式，讓 Nous 說得出真正的原因，不要說成「沒有這項能力」。例如 `reason: unsupported` 加上 `cause`：`head_not_engaged`（頭沒出力）、`head_engaging`（正在自動接手，很短，Nous 稍等再送；接手失敗後的 30 s 內回 `head_not_engaged`）、`head_releasing`（正在放回）、`rest_period`（休息時段，不是本機喚醒開始的對話）。舉例；ack 是開放物件，舊的 Nous 忽略它。
-- **舊的一端**：舊的 duckd 收到 `move` 或 `look.relative` 回 `rejected invalid`，不會動；Nous 本來就只送給 hello 帶了支援欄位的鴨子。舊的 Nous 忽略 `hello` 的新欄位、`ack.cause`、`applied.hold_s`；`walk_done` 本來就在事件列舉裡。
+- **舊的一端**：舊的 duckd 收到 `move` 或 `look.relative` 回 `rejected invalid`，不會動；Nous 本來就只送給 hello 帶了支援欄位（`move` 是 `move_limits` 或 `look_relative`，`relative` 是 `look_relative`）的鴨子。舊的 Nous 忽略 `hello` 的新欄位、`ack.cause`、`applied.hold_s`；`walk_done` 本來就在事件列舉裡。
 - **安全不靠新欄位**：在場、電壓、急停、停止句都在鴨子本機判斷；Nous 沒送 `move` 就不會動。
 
 ## 變更紀錄
@@ -205,6 +207,7 @@ v0 之後的變更（都沒有升版號；規則見[版本規則](#版本規則�
 | 2026-12-24 | `hello.dock_power`、指令 `dock_power`、`state.battery` 新欄位、`state.pi_power`、`charging_*` 的 `data.signal: dock_plug`（ADR-0033 提議，兩端還沒實作） | 舊的 duckd 對 `dock_power` 回 `rejected invalid`（Nous 只送給 hello 帶了 `dock_power` 的鴨子）；舊的 Nous 忽略新欄位 |
 | 2026-12-24（修訂） | `dock_power` 的 params 與 `state.battery.dock_power` 多一個選填欄位 `evidence_age_s`；`state.battery.charging_why` 多一個已知值 `in_mission`，並從封閉列舉改成開放的 name 字串（ADR-0033 §6、§10） | params 是封閉物件，只認得前一列 schema 的鴨子會回 `rejected invalid`。加入時沒有任何鴨子宣告 `hello.dock_power`，第一個宣告的 duckd（批 2）就認得它，所以 Nous 不會送到不認得的一端。`state.battery` 端：#326 之前的 Nous 忽略這些欄位。**放寬 `charging_why` 是版本規則「只新增」之外的例外**，根據是這個欄位當天才由 #326 加入，還沒有任何一端實作或送出，放寬不會讓任何已存在的訊息變成不合法。這個例外只適用這一個欄位，其他封閉列舉不能照辦；只認得前一列 schema 的 Nous 會丟掉帶 `in_mission` 的整則 state，所以 AIOS 直接同步這一版，不先發布前一列那版 |
 | 2026-12-24 | 指令 `move`、`look.relative`、`hello.move_limits`、`hello.look_relative`、`ack.cause`、look 的 `applied.hold_s`（ADR-0034） | 忽略新欄位；新指令與 `relative` 驗不過就回 `rejected invalid`；只送給 hello 帶了支援欄位的鴨子 |
+| 2026-12-24（修訂） | 什麼時候送 `move`：從「只對帶了 `move_limits` 的鴨子」改成「帶了 `move_limits` 或 `look_relative` 的鴨子」，並寫明 `cause` 的 `move_disabled`、`move_not_available`。只改說明，schema 的驗證不變 | 兩個欄位都沒有的鴨子還是收不到 `move`；沒帶 `move_limits` 的新鴨子回 `rejected unsupported`，不會動 |
 
 ## 職責
 
