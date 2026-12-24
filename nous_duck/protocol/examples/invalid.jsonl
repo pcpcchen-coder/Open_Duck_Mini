@@ -40,3 +40,4 @@
 {"protocol_version":"0.1","type":"state","sent_at_ms":1796600108000,"mode":"holding","control_source":"none","capabilities":{},"faults":[],"battery":{"voltage_v":7.9,"source":"servo_bus","charging":true,"alert_level":"L2"}}
 {"protocol_version":"0.1","type":"hello","sent_at_ms":1796600109000,"role":"duck","software":"t","dock_power":"yes"}
 {"protocol_version":"0.1","type":"command","sent_at_ms":1796600110000,"request_id":"req_00000318","action":"dock_power","ttl_ms":5000,"params":{"state":"drawing","watts":6.4,"reading_age_s":3,"source":"bluetooth"}}
+{"protocol_version":"0.1","type":"command","sent_at_ms":1796600111000,"request_id":"req_00000319","action":"dock_power","ttl_ms":5000,"params":{"state":"drawing","watts":6.4,"reading_age_s":null,"source":"lan"}}

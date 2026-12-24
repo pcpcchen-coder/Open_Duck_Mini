@@ -137,14 +137,17 @@ v0 的重點：
 [ADR-0033](../docs/adr/ADR-0033-dock-plug-charging-and-power-report.md)（**提議、未採用**）：充電座的變壓器插在一顆智慧插座上，Nous 從家裡的智慧家庭中控讀那顆插座的功率，判斷「充電座有沒有在供電」，再告訴鴨子；另外把鴨子量得到的電量資訊放進 `state`，讓 Nous 能完整回報。**前提「插座有功率計量、中控走區網輪詢」目前未確認**，這一節的欄位先定介面，兩端都還沒實作。照[版本規則](#版本規則什麼時候可以不升版號2026-12-21-寫明)只新增，`protocol_version` 維持 `"0.1"`：
 
 - **`hello.dock_power: true`**（鴨子才有、可省略）：鴨子收得下 `dock_power`。**Nous 只送給帶了它的鴨子。**
-- **新指令 `dock_power`**（Nous → 鴨子，約每 10 s 一次，狀態一變就立刻送）。params 是封閉物件：
+- **新指令 `dock_power`**（Nous → 鴨子，約每 10 s 一次，狀態一變就立刻送）。
+  - **不是動作指令**：鴨子在任何模式下都收，包括 `paused`、`estop`、`controller_active`、頭停放中、休息時段、語音任務中。它不算控制權、不續租約、不改 `control_source`，也不會因為在跑任務回 `busy_mission`。
+  - `ttl_ms` 照一般指令的規則：鴨子開始處理時已經超過就回 `expired`。這和讀值多舊（`reading_age_s`）是兩件事；建議 Nous 送 5000。
+  - params 是封閉物件：
   - `state`：`drawing`（插座開、功率到充電門檻）、`idle`（插座開、功率低於空載門檻）、`plug_off`（插座開關是關的，充電座沒電）、`foreign_load`（超過 5 V 3 A 變壓器吸得到的上限，插座上接了別的東西）、`unknown`（沒有可用的讀值）。
   - `watts`、`plug_on`、`source`（`lan`／`cloud`）。
-  - `reading_age_s`：中控收到這筆讀值到 Nous 送出的秒數（中控的時鐘）。鴨子用自己的接收時間減掉它，**不跨機器比牆上時間**。`state` 不是 `unknown` 時必填。
+  - `reading_age_s`：中控收到這筆讀值到 Nous 送出的秒數（中控的時鐘）。鴨子用自己的接收時間減掉它，**不跨機器比牆上時間**。`state` 不是 `unknown` 時必填，而且必須是數字（不能是 null）；`unknown` 時可以是 null。
   - `why`：`state` 是 `unknown` 時必填，其他時候不能帶。值有 `not_configured`、`hub_unreachable`、`hub_error`、`plug_offline`、`stale`、`no_metering`、`no_reading`、`between_thresholds`。
   - **沒有**設備 ID、插座名稱、中控位址的欄位：那些只放 Nous 本機設定。
   - 分類的門檻全部是 Nous 端的設定值，**暫定、未量測**。
-- **`state.battery` 新增欄位**（都可省略）：`reading_age_s`、`alert_level`（`ok`／`warn`／`critical`／null，鴨子本機的快沒電預警；故意不叫 `level`，ADR-0012 §8 的 `level` 是還沒做的 L0～L4）、`warn_v`、`refuse_v`、`charging_source`（`dock_plug`；`contacts` 留給將來鴨子身上的量測）、`charging_age_s`、`charging_why`（`charging` 是 null 的原因）、`dock_power`（最後收到的報告原樣，加 `received_age_s`）。
+- **`state.battery` 新增欄位**（都可省略）：`reading_age_s`、`alert_level`（`ok`／`warn`／`critical`／null，鴨子本機的快沒電預警；故意不叫 `level`，ADR-0012 §8 的 `level` 是還沒做的 L0～L4）、`warn_v`、`refuse_v`、`charging_source`（`dock_plug`；`contacts` 留給將來鴨子身上的量測）、`charging_age_s`、`charging_why`（`charging` 是 null 的原因）、`dock_power`（最後收到的報告：`state`、`watts`、`plug_on`、`source`、`why`，加上鴨子收到後經過的 `received_age_s`；報告裡的 `reading_age_s` 不照抄，讀值的總年齡看 `charging_age_s`）。
   - `charging` 的意思不變，仍是 true／false／null，**null＝不知道，不是沒在充**。鴨子 30 s 沒收到 `dock_power` 或與 Nous 斷線就是 null（`charging_why: expired`）。
   - **讀值過期**：Nous 讀到中控的讀值超過 90 s 就送 `unknown`／`stale`。鴨子這端也自己檢查：就算收到的是 `drawing`，只要 `charging_age_s`（接收後經過的時間＋`reading_age_s`）超過 90 s，就當 null（`plug_unknown`）。
 - **`state.pi_power`**（新、可省略、封閉物件）：Pi 4 自己的供電旗標 `undervoltage_now`、`undervoltage_since_boot`、`throttled_now`、`throttled_since_boot`、`raw`、`source`、`age_s`，以及由人設定的 `supply`（`shared_servo_battery`／`separate_unmetered`／`unknown`）。**刻意沒有電壓欄位**：Pi 4 讀不到 5 V 輸入電壓，只有韌體的欠壓旗標。

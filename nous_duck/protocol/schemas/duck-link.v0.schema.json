@@ -127,7 +127,7 @@
     },
     "dock_power_params": {
       "type": "object",
-      "description": "Added 2026-12-24 (ADR-0033, proposed). Nous -> duck: what the smart plug that feeds the dock reads, as Nous classified it. It is a wall-side, delayed (tens of seconds) signal: it says the dock's power adapter is drawing power, not which battery charges or how full it is. The duck shows it (battery.charging) and never uses it for any safety decision. Sent only to a duck whose hello carries dock_power: true, about every 10 s and on every change. All thresholds behind the classification are provisional and unmeasured.",
+      "description": "Added 2026-12-24 (ADR-0033, proposed). Not a motion command: the duck accepts it in every mode (paused, estop, controller_active, head parked, during a mission); it does not take control, renew the lease, change control_source or answer busy_mission. ttl_ms applies as for any command (expired if handled too late) and is separate from reading_age_s. Nous -> duck: what the smart plug that feeds the dock reads, as Nous classified it. It is a wall-side, delayed (tens of seconds) signal: it says the dock's power adapter is drawing power, not which battery charges or how full it is. The duck shows it (battery.charging) and never uses it for any safety decision. Sent only to a duck whose hello carries dock_power: true, about every 10 s and on every change. All thresholds behind the classification are provisional and unmeasured.",
       "required": ["state"],
       "properties": {
         "state": { "enum": ["drawing", "idle", "plug_off", "foreign_load", "unknown"], "description": "drawing: the plug is on and reads at or above the charging threshold; idle: on and below the idle threshold (no duck, no contact, or nothing charging); plug_off: the plug's switch is off, so the dock has no power; foreign_load: above the upper bound a 5 V 3 A adapter can draw, so something else is on that plug; unknown: no usable reading (see why)." },
@@ -138,7 +138,7 @@
         "why": { "enum": ["not_configured", "hub_unreachable", "hub_error", "plug_offline", "stale", "no_metering", "no_reading", "between_thresholds"], "description": "Required with state unknown: why there is no usable reading." }
       },
       "allOf": [
-        { "if": { "properties": { "state": { "const": "unknown" } } }, "then": { "required": ["why"] }, "else": { "required": ["reading_age_s"], "properties": { "why": false } } }
+        { "if": { "properties": { "state": { "const": "unknown" } } }, "then": { "required": ["why"] }, "else": { "required": ["reading_age_s"], "properties": { "why": false, "reading_age_s": { "type": "number", "minimum": 0 } } } }
       ],
       "additionalProperties": false
     },
@@ -231,7 +231,7 @@
             "charging_source": { "enum": ["dock_plug", "contacts", null], "description": "Where charging came from. dock_plug: the dock's smart plug via Nous (dock_power), wall-side and delayed. contacts is reserved for a future on-duck measurement." },
             "charging_age_s": { "type": ["number", "null"], "minimum": 0, "description": "Age of the reading behind charging, in seconds, on the duck's clock (time since receipt plus reading_age_s)." },
             "charging_why": { "enum": ["not_supported", "no_report", "expired", "plug_unknown", "foreign_load", "away_from_dock", null], "description": "Why charging is null." },
-            "dock_power": { "type": ["object", "null"], "description": "The last dock_power report the duck accepted, as received (state, watts, plug_on, source, why), plus received_age_s.", "properties": { "state": { "$ref": "#/$defs/dock_power_params/properties/state" }, "watts": { "type": ["number", "null"] }, "plug_on": { "type": ["boolean", "null"] }, "source": { "$ref": "#/$defs/dock_power_params/properties/source" }, "why": { "$ref": "#/$defs/dock_power_params/properties/why" }, "received_age_s": { "type": "number", "minimum": 0 } } }
+            "dock_power": { "type": ["object", "null"], "description": "The last dock_power report the duck accepted (state, watts, plug_on, source, why) plus received_age_s, the seconds since the duck received it. The report's reading_age_s is not echoed: the total age of the reading is charging_age_s.", "properties": { "state": { "$ref": "#/$defs/dock_power_params/properties/state" }, "watts": { "type": ["number", "null"] }, "plug_on": { "type": ["boolean", "null"] }, "source": { "$ref": "#/$defs/dock_power_params/properties/source" }, "why": { "$ref": "#/$defs/dock_power_params/properties/why" }, "received_age_s": { "type": "number", "minimum": 0 } } }
           }
         },
         "temperature_c": { "type": "object", "properties": { "servo_max": { "type": "number" }, "cpu": { "type": "number" } } },

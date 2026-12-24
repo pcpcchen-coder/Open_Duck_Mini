@@ -235,3 +235,11 @@ def test_battery_fields_are_additive_and_charging_stays_tri_state():
     # 電量預警叫 alert_level，不叫 level：ADR-0012 §8 的 level 是 L0～L4 回家等級，那還沒有
     assert "level" not in props and props["alert_level"]["enum"] == ["ok", "warn", "critical", None]
     assert "charge_percent" not in props and "percent" not in props
+
+
+def test_dock_power_classified_reading_needs_numeric_age():
+    # 有分類的讀值，鴨子要用 reading_age_s 算 charging_age_s：不能是 null；unknown 時可以是 null
+    for s in ("drawing", "idle", "plug_off", "foreign_load"):
+        assert list(VALIDATOR.iter_errors(_dock_power(state=s, reading_age_s=None))), s
+        assert list(VALIDATOR.iter_errors(_dock_power(state=s, reading_age_s=-1))), s
+    assert not list(VALIDATOR.iter_errors(_dock_power(state="unknown", why="stale", reading_age_s=None)))

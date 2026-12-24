@@ -150,7 +150,7 @@ AIOS 的 `app.duck.status` 現在給模型的只有 `battery: {voltage_v, source
 **收 `dock_power`**
 - `hello` 帶 `dock_power: true`。
 - 收到就回 `ack accepted`（只代表收到，不代表確認在充電），記下報告與接收時間（`time.monotonic()`）。
-- 不受休息時段的守門（`REST_GUARDED_ACTIONS`）影響：它不動任何舵機。
+- **不是動作指令**：任何模式下都收，包括 `paused`、`estop`、`controller_active`、頭停放中、休息時段（不放進 `REST_GUARDED_ACTIONS`）、語音任務中。不算控制權、不續租約、不改 `control_source`、不回 `busy_mission`。它不動任何舵機。`ttl_ms` 照一般指令（過期回 `expired`）。
 
 **`state.battery`**（新欄位都可省略；舊欄位不變）
 
@@ -186,6 +186,7 @@ AIOS 的 `app.duck.status` 現在給模型的只有 `battery: {voltage_v, source
 4. **安全隔離**：`charging: true` 時，低於 6.6 V 照樣拒絕動作；`battery_watch` 照樣預警；履帶 7.3 V 照樣停車；過熱照樣擋。外加靜態檢查：`battery_watch.py`、`limits.py`、`tracks.py`、`fall.py`、`arbiter.py` 不引用 `charging`／`dock_power`。
 5. `pi_power` 在讀不到 `vcgencmd`（不是 Pi）時，全部是 null、`source: none`，不丟例外。
 6. 每一則送出的 state、ack、event 都通過 schema（duckd 既有的驗證）。
+7. `estop`、`paused`、操作員接手中、任務中收到 `dock_power` 都回 `accepted`，而且 `control_source` 與租約不變。
 
 ## 11. 電量回報（批 4，AIOS `app.duck.battery`）
 
