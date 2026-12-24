@@ -242,6 +242,7 @@ class Duckd:
         self._battery_next = -math.inf  # 下一次可以插播的時間
         self._battery_shown_level = "ok"  # 最近一次插播（並提示音效）時的等級：等級升高才再提示音效
         self.battery_alerts = 0  # 插播了幾次
+        self.errands = None  # 委託單（ADR-0035，errand_service.py）：給了 --errands 才有；不在控制迴圈裡跑
         self.places = Places(self)  # 地圖上的地點 ID（duck-link `places`）：給了 --nav-places 才打開
         self.presence_amplitude = 1.0
         #: 講話時抬頭的角度（rad；設定頁 head.talk_pitch_deg）：對話中頭部俯仰往上加這麼多

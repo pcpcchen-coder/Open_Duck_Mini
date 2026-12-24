@@ -216,7 +216,7 @@ The event name `battery_low` already existed; this section defines its `data`. I
 | `source` | Always `servo_bus`: the servo battery only, not the Pi's supply, so it must not be described as the whole duck's charge |
 
 - **Sent once, only when it gets worse**: normal→`warn`, normal→`critical`, `warn`→`critical`. Recovery is not sent; the event can fire again only after the voltage has risen more than 0.15 V above the line and then dropped.
-- **Never sent late**: an event that happens while disconnected is not kept. If the voltage is already low when duckd restarts, nothing is sent either. On connecting, Nous reads `state.battery.alert_level`.
+- **Never sent late**: an event that happens while disconnected is not kept. If the voltage is already low when duckd restarts, nothing is sent either: **the first 10 seconds of voltage readings after startup count as the starting state**, so a movement blocked for low voltage in that time is not sent. On connecting, Nous reads `state.battery.alert_level`.
 - While the head is relaxed or the bus is lent out, the voltage cannot be read, so no new event fires.
 - The `L0`–`L4` levels, margin and time to get home planned in ADR-0012 §8 are not implemented and are not part of this.
 
