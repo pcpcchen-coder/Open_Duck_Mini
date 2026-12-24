@@ -37,7 +37,7 @@ duckd 不做語音、視覺、決策（那是 Nous 的事，[ADR-0001](../../doc
 | `duckd/imu_mount.py`、[`tools/imu_tilt_check.py`](tools/imu_tilt_check.py)、[`tools/imu_calibrate_mounted.py`](tools/imu_calibrate_mounted.py) | 這隻鴨子的 BNO055 裝轉了 90°：在上游 `Imu` 建構時改寫軸向對應（不改上游）；步態 host 預設套用。傾斜測試與用修正後軸向校正的工具（[紀錄](../../docs/validation/bno055-i2c-2026-11-28.md) §6、§7） | IMU |
 | `duckd/posture.py`、`duckd/postures/postures.json` | 原地蹲低／起立（ADR-0020 草案）：站姿 ↔ 蹲姿一條路徑、時間軸每拍最多前進 0.03 秒、收手停在原地、跟隨誤差自動停住。姿勢檔由 `sim/posture_sim/poses.py` 產生 | 姿勢 |
 | `duckd/settings_in.py` | 讀「[鴨子設定](../settings/README.md)」（ADR-0019）：啟動時讀頭部角速度與活動範圍，之後每秒看一次有沒有變，即時套用功能開關、聽聲轉頭的時間與死區、對話小動作幅度、presence 的表情對應；回報實際在用的值 | 設定 |
-| `duckd/errands.py`、`duckd/errand_gate.py`、`duckd/errand_service.py` | 委託單（ADR-0035）：存檔與狀態機、「沒人在場」總開關與前提檢查、到點判斷與本機介面。`--errands` 才有，**還沒接出發** | 委託單 |
+| `duckd/errands.py`、`duckd/errand_gate.py`、`duckd/errand_service.py`、`duckd/errand_view.py` | 委託單（ADR-0035）：存檔與狀態機、「沒人在場」總開關與前提檢查、到點判斷與本機介面。`--errands` 才有，**還沒接出發** | 委託單 |
 | `duckd/mock_hub.py` | **假的** hub（mock）：測試與開發用，不是 Nous，也不是 B 線的 hub | 測試 |
 | [`../deploy/pi4/deploy_duckd.sh`](../deploy/pi4/deploy_duckd.sh) | 部署到 Pi、systemd 服務 `duckd` | A8 |
 
@@ -207,25 +207,27 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 
 - **啟動**：`--errands` 要和 `--nav-places` 一起給；資料夾 `--errands-dir`（預設 `~/duck/errands`，不在部署會覆蓋的資料夾裡）。
 - **單子只有 duckd 一份**（`state.json`，權限 600）：單號、種類、地點 ID、時間、來源、狀態、結果代碼。沒有姓名，沒有自由輸入的欄位。
-- **狀態**：`active` → `preparing` → `running` → `ended`。`result` 是 `completed`、`failed`、`missed`、`voided`、`cancelled`、`reminded`。
+- **狀態**：`active` → `preparing` → `running` → `ended`。`result` 是 `done`、`failed`、`missed`、`voided`、`cancelled`、`reminded`（名稱同 duck-link 協定）。
 - **只用一次**：出發前先把「用過了」寫進檔案，寫不進去就不出發。duckd 重開時還沒跑完的單子一律結束，不重跑。
-- **上限**：待執行 50 張、30 天內、同地點同一分鐘算重複；時間窗 10 分鐘，過了不補跑。
+- **上限**：還沒結束的 50 張、30 天內、同地點同一分鐘算重複；時間窗 10 分鐘，過了不補跑。
 - 排程在自己的執行緒，不在 50 Hz 控制迴圈裡，因為寫檔要等 SD 卡。
 
-本機指令（同一個 UNIX socket，給設定頁用；失敗回 `{"ok": false, "code": …}`）：
+本機指令（同一個 UNIX socket，給設定頁用；形狀是 E 線提案，`duckd/errand_view.py`）。`reason`／`cause` 是代碼，`detail`、`error`、`label`、`effect` 是給人看的中文：
 
 | `cmd` | 參數 | 回覆 |
 |---|---|---|
-| `errand-list` | — | `errands`、`places`、`switch`、`prerequisites`、`rooms`、`unanswered_runs`、`clock_synced`、`store_problem`、`departure_available`、`limits` |
-| `errand-create` | `place`、`date`（`YYYY-MM-DD`）、`time`（`HH:MM`，鴨子的本地時間） | `errand`、`warnings`（`may_miss`：和別張太近） |
-| `errand-update` | `id`＋同上 | 新的 `errand`、`replaced_id`（舊單作廢，單號會變） |
+| `errand-status` | — | `clock`、`max`、`max_days`、`places`（`streak`／`needed`／`on_due`）、`return_home`、`errands`、`unattended`（含 `checks`）、`trips`、`store_problem`、`departure_available` |
+| `errand-create` | `kind: "wake"`、`place`、`date`（`YYYY-MM-DD`）、`time`（`HH:MM`，鴨子的本地時間） | `errand`、`warnings`（`close_to`：和別張太近） |
+| `errand-replace` | `id`＋同上 | 新的 `errand`、`replaced`（舊單作廢，單號會變） |
 | `errand-cancel` | `id` | `errand`；已出發的多 `stopping: true` |
-| `errand-switch` | `enabled` | `switch`；打不開時 `code: prerequisites_not_met` 加 `failed` |
-| `errand-run-verdict` | `run_id`、`smooth` | `place`、`smooth_runs` |
+| `errand-unattended` | `enabled`、`acknowledged`（看過後果的檢查代號，打開時要） | `unattended`；打不開是 `cause: blocked`，有沒看過的是 `cause: needs_ack` |
+| `errand-trip-answer` | `trip`、`answer`（`smooth`／`not_smooth`） | `trip`、`place` |
+
+`on_due` 是照現在的情況，時間到了會只提醒（`remind`）還是出發（`depart`）；這一版一定是 `remind`。
 
 **總開關的前提**：`tilt_stop`、`under_voltage_stop`、`stop_phrase`、`box_stop` 會擋。它們看 `verifications.json`，紀錄裡有測試版次與相關參數的指紋，和現在的不同就失效；**改了停車邏輯要把 `errand_gate.BLOCKING` 的版次加一**。停止句與紙箱停車的參數在別的程式，duckd 還拿不到，先當成不知道（不成立）。寫紀錄的工具還沒做。
 
-**5 趟**：每個房間各自算，綁地圖檔（含充電座位置）的指紋。失敗、被叫停、傾角停車自動歸零。`rooms` 裡沒走完的房間，預約只提醒。
+**5 趟**：每個房間各自算，綁地圖檔（含充電座位置）的指紋。失敗、被叫停、傾角停車自動歸零。`places` 裡 `streak` 不到 5 的房間，預約只提醒。
 
 還沒做：出發流程、有人在場的「現在去叫」（所以 5 趟現在累計不起來）、和 Nous 之間的協定（建立、取消、清單、通知送達）、任務失敗卻沒通知到人時自動關總開關、寫驗證紀錄的工具。
 

@@ -128,11 +128,6 @@ class Gate:
                 {"id": "route_and_undock", "status": UNREADABLE, "blocks": None, "reason": "checked_each_trip", "confirmed_at_ms": None}]
         return out
 
-    def rooms(self, places) -> list[dict]:
-        """每個房間走順了幾趟；沒走完的房間，預約只提醒（`blocks: "room"`）。"""
-        return [{"place": p, "smooth_runs": min(n := self.streak(p), SMOOTH_RUNS_NEEDED), "needed": SMOOTH_RUNS_NEEDED,
-                 "status": OK if n >= SMOOTH_RUNS_NEEDED else NOT_OK, "blocks": "room"} for p in places]
-
     # ------------------------------------------------------------ 5 趟
     def streak(self, place: str) -> int:
         """現在這條路線上，連續順利幾趟。路線不知道就是 0。"""
@@ -153,13 +148,14 @@ class Gate:
     def room_ready(self, place: str) -> bool:
         return self.streak(place) >= SMOOTH_RUNS_NEEDED
 
-    def record_run(self, run_id: str, place: str, completed: bool, attended: bool, now_ms: int, route: str | None) -> None:
+    def record_run(self, run_id: str, place: str, completed: bool, attended: bool, now_ms: int, route: str | None,
+                   reason: str | None = None) -> None:
         """一趟結束。`completed=False`（失敗、被叫停、傾角或欠壓停車）直接歸零，之後不能改成順利。
         `route` 是**出發當下**的指紋；同一個 ID 只記一次。"""
         if any(r["id"] == run_id for r in self.store.doc["runs"]):
             return
         run = {"id": run_id, "place": place, "completed": bool(completed), "attended": bool(attended), "verdict": None,
-               "route": route, "ended_at_ms": now_ms}
+               "route": route, "ended_at_ms": now_ms, "reason": reason}
 
         def change(d):
             runs = [*d["runs"], run]
@@ -188,11 +184,15 @@ class Gate:
             if run["verdict"] is not None and last["id"] != run_id:
                 raise ErrandError("run_not_latest", "only the latest run of a room can be changed")
             self.store.commit(lambda d: next(r for r in d["runs"] if r["id"] == run_id).update(verdict=verdict))
-        return {"place": run["place"], "smooth_runs": min(self.streak(run["place"]), SMOOTH_RUNS_NEEDED)}
+        return next(dict(r) for r in self.store.doc["runs"] if r["id"] == run_id)
 
-    def unanswered(self) -> list[dict]:
-        return [{"id": r["id"], "place": r["place"], "ended_at_ms": r["ended_at_ms"]} for r in self.store.doc["runs"]
-                if r["completed"] and r["attended"] and r["verdict"] is None]
+    def is_latest(self, run: dict) -> bool:
+        return [r["id"] for r in self.store.doc["runs"] if r["place"] == run["place"]][-1] == run["id"]
+
+    def trips(self) -> list[dict]:
+        """給頁面列的：還沒回答的全部，加上每個房間最近一趟（可以改答案），新的在前。"""
+        return [dict(r) for r in reversed(self.store.doc["runs"])
+                if (r["completed"] and r["attended"] and r["verdict"] is None) or self.is_latest(r)]
 
     # ------------------------------------------------------------ 總開關
     @property
@@ -214,15 +214,16 @@ class Gate:
         self.store.commit(change)
         self.checked = True
 
-    def turn_on(self, now_ms: int) -> dict:
-        items = self.prerequisites()
-        failed = [i for i in items if i["blocks"] == "switch" and i["status"] != OK]
-        if failed:
-            raise ErrandError("prerequisites_not_met", "some prerequisites are not met", failed=failed)
+    def turn_on(self, now_ms: int, acknowledged=()) -> None:
+        """會擋的有一項沒成立就拒絕（`blocked`）；不擋但沒成立的，使用者要看過後果（`needs_ack`）。"""
+        items = [i for i in self.prerequisites() if i["status"] != OK]
+        if any(i["blocks"] == "switch" for i in items):
+            raise ErrandError("blocked", "some prerequisites are not met")
+        if any(i["id"] not in acknowledged for i in items):
+            raise ErrandError("needs_ack", "the user has not seen every consequence")
         if not self.store.doc["switch"]["enabled"]:
             self._set(True, None, now_ms)
         self.checked = True
-        return {**self.switch_view(), "warnings": [i for i in items if i["status"] != OK]}
 
     def turn_off(self, reason: str, now_ms: int) -> dict:
         """關掉永遠可以，不檢查。寫不進檔案時也先在記憶體裡關掉，再把錯誤丟出去。"""

@@ -35,8 +35,8 @@ KEEP_ENDED_MS = 7 * 24 * 3600 * 1000
 
 ACTIVE, PREPARING, RUNNING, ENDED = "active", "preparing", "running", "ended"
 STATES = (ACTIVE, PREPARING, RUNNING, ENDED)
-#: 結束的方式。reminded＝時間到了只提醒、沒有出發（總開關關著，或那個房間還沒走順）
-RESULTS = ("completed", "failed", "missed", "voided", "cancelled", "reminded")
+#: 結束的方式（名稱同 duck-link 協定的 `state`）。reminded＝時間到了只提醒、沒有出發（總開關關著，或那個房間還沒走順）
+RESULTS = ("done", "failed", "missed", "voided", "cancelled", "reminded")
 #: 因為這些停下就直接作廢（§3.5）：扶正之後也不會自己再走，要使用者重新設
 VOID_REASONS = ("tilt", "tilt_unknown")
 
@@ -185,7 +185,7 @@ class Book:
         return [dict(e) for e in sorted(self.store.doc["errands"], key=lambda e: (e["due_at_ms"], e["created_at_ms"], e["id"]))]
 
     def pending(self) -> list[dict]:
-        """還沒執行的（上限與重複只看這些）。"""
+        """還沒出發的。"""
         return [e for e in self.all() if e["state"] in (ACTIVE, PREPARING)]
 
     def current(self) -> dict | None:
@@ -207,12 +207,12 @@ class Book:
             raise ErrandError("errand_past", "the time has already passed")
         if due - now_ms > MAX_AHEAD_MS:
             raise ErrandError("errand_too_far", "more than 30 days ahead")
-        others = [e for e in self.pending() if e["id"] != skip]
+        others = [e for e in self.all() if e["state"] != ENDED and e["id"] != skip]
         for e in others:
             if e["place"] == place and e["due_at_ms"] // 60000 == due // 60000:
-                raise ErrandError("errand_duplicate", "same place and minute already booked", errand_id=e["id"])
+                raise ErrandError("errand_duplicate", "same place and minute already booked", errand=e["id"])
         if len(others) >= MAX_PENDING:
-            raise ErrandError("errand_full", f"at most {MAX_PENDING} pending errands")
+            raise ErrandError("errand_full", f"at most {MAX_PENDING} open errands")
 
     def _new(self, place: str, due: int, source: str, now_ms: int) -> dict:
         if source not in SOURCES:

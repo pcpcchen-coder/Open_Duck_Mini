@@ -94,7 +94,7 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
         # 委託單（ADR-0035）：只有設定頁與本機用。service 自己有鎖，這裡不能拿著 core.lock 呼叫
         errands = getattr(core, "errands", None)
         if errands is None:
-            return {"ok": False, "code": "errands_off", "error": "duckd started without --errands"}
+            return {"ok": False, "error": "鴨子的主程式沒有打開預約功能", "reason": "unsupported", "cause": "errands_off"}
         return errands.handle(cmd, request)
     if cmd == "express":
         # 本機預覽表情（設定頁的「在鴨子上預覽」）：最多 10 秒，之後回到 presence 決定的表情。

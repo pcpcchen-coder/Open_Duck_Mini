@@ -24,9 +24,9 @@ import time
 from pathlib import Path
 from typing import Callable, Protocol
 
-from . import awake
-from .errand_gate import AUTO_OFF_REASONS, FileDigest, Gate
-from .errands import (ACTIVE, ENDED, MAX_AHEAD_MS, MAX_PENDING, PREPARING, RUNNING, VOID_REASONS, WINDOW_MS, Book,
+from . import awake, errand_view
+from .errand_gate import AUTO_OFF_REASONS, SMOOTH_RUNS_NEEDED, FileDigest, Gate
+from .errands import (ACTIVE, ENDED, KIND_WAKE, MAX_AHEAD_MS, MAX_PENDING, PREPARING, RUNNING, VOID_REASONS, WINDOW_MS, Book,
                       ErrandError, Store, local_due_ms)
 
 log = logging.getLogger("duckd.errand_service")
@@ -180,7 +180,7 @@ class ErrandService:
         for e in self.book.close_interrupted(now_ms):
             log.warning("委託單 %s：上次還沒跑完 duckd 就停了，結束，不重跑", e["id"])
             if e["used"]:  # 已經出發過：這一趟不算順利
-                self.gate.record_run(e["id"], e["place"], False, False, now_ms, self.gate.route())
+                self.gate.record_run(e["id"], e["place"], False, False, now_ms, self.gate.route(), "duckd_restarted")
 
     def _finish(self, eid: str, result: str, reason: str | None, now_ms: int) -> None:
         self._waiting.pop(eid, None)
@@ -216,7 +216,7 @@ class ErrandService:
             if bad is not None:
                 hold = ("reminded", "prerequisites_not_met")
             elif self.launcher is None:
-                hold = ("failed", "departure_not_available")
+                hold = ("reminded", "departure_not_available")
             elif (code := self.launcher.can_begin(e)) is not None:
                 hold = ("wait", code) if code == "busy" else ("failed", code)
         if hold is None:
@@ -277,7 +277,7 @@ class ErrandService:
         try:
             if auto_off is not None:
                 self.gate.turn_off(f"stopped_{auto_off}", now_ms)
-            self.gate.record_run(eid, e["place"], ok and stopped is None, False, now_ms, self._routes.get(eid))
+            self.gate.record_run(eid, e["place"], ok and stopped is None, False, now_ms, self._routes.get(eid), stopped[1] if stopped else code)
             self._routes.pop(eid, None)
         finally:
             if any(c in VOID_REASONS for c in codes):
@@ -285,69 +285,99 @@ class ErrandService:
             elif stopped is not None:
                 self._finish(eid, *stopped, now_ms)
             else:
-                self._finish(eid, "completed" if ok else "failed", code, now_ms)
+                self._finish(eid, "done" if ok else "failed", code, now_ms)
 
     # ------------------------------------------------------------ 本機介面（設定頁）
     def handle(self, cmd: str, req: dict) -> dict:
-        """`errand-*` 指令。失敗回 {"ok": False, "code", "error", …}。單子來源由入口決定，請求不能自己說是語音。"""
-        fn = {"errand-list": self._list, "errand-create": self._create, "errand-update": self._update,
-              "errand-cancel": self._cancel, "errand-switch": self._switch, "errand-run-verdict": self._verdict}.get(cmd)
+        """`errand-*` 指令。失敗回 {"ok": False, "error"（中文）, "reason", "cause", …}（errand_view.ERRORS）。
+        單子來源由入口決定，請求不能自己說是語音。"""
+        fn = {"errand-status": self._status, "errand-create": self._create, "errand-replace": self._replace,
+              "errand-cancel": self._cancel, "errand-unattended": self._unattended, "errand-trip-answer": self._answer}.get(cmd)
         if fn is None:
-            return {"ok": False, "code": "unknown_command", "error": f"unknown cmd {cmd!r}"}
+            return {"ok": False, "error": f"unknown cmd {cmd!r}"}
         with self.lock:
             try:
                 return {"ok": True, **fn(req)}
             except ErrandError as exc:
-                return {"ok": False, "code": exc.code, "error": exc.detail, **exc.extra}
+                return errand_view.error(exc)
 
     def _need_clock(self) -> int:
         if not self._clock_ok(self.clock()):
             raise ErrandError("errand_clock_unsynced", "the duck does not know what time it is yet")
         return self.wall_ms()
 
+    def _on_due(self, place: str) -> str:
+        """照現在的情況，時間到了會只提醒（remind）還是出發（depart）。出發前的檢查到時才做，所以不是保證。"""
+        return "depart" if self.launcher is not None and self.gate.enabled and self.gate.room_ready(place) else "remind"
+
+    def _show(self, e: dict) -> dict:
+        return errand_view.errand(e, self._on_due(e["place"]), self._waiting.get(e["id"]))
+
+    def _place(self, place: str) -> dict:
+        return {"id": place, "streak": min(self.gate.streak(place), SMOOTH_RUNS_NEEDED), "needed": SMOOTH_RUNS_NEEDED,
+                "on_due": self._on_due(place)}
+
     def _booked(self, e: dict) -> dict:
-        near = self.book.near(e)
-        return {"errand": e, "warnings": [{"code": "may_miss", "errand_ids": near}] if near else []}
+        return {"errand": self._show(e), "warnings": [
+            {"code": "close_to", "errand": i, "text": "和另一張預約相差不到 10 分鐘，後面那張可能會錯過"} for i in self.book.near(e)]}
+
+    @staticmethod
+    def _kind(req: dict) -> None:
+        if req.get("kind") != KIND_WAKE:
+            raise ErrandError("invalid", "kind must be wake")
 
     def _create(self, req: dict) -> dict:
+        self._kind(req)
         now_ms = self._need_clock()
         due = local_due_ms(req.get("date"), req.get("time"))
         return self._booked(self.book.create(req.get("place"), due, "settings_page", now_ms, self.probes.places()))
 
-    def _update(self, req: dict) -> dict:
+    def _replace(self, req: dict) -> dict:
+        self._kind(req)
         now_ms = self._need_clock()
+        old = self.book.get(req.get("id"))["id"]
         due = local_due_ms(req.get("date"), req.get("time"))
-        e = self.book.replace(req.get("id"), req.get("place"), due, now_ms, self.probes.places())
-        self._waiting.pop(req.get("id"), None)
-        return {**self._booked(e), "replaced_id": req.get("id")}
+        e = self.book.replace(old, req.get("place"), due, now_ms, self.probes.places())
+        self._waiting.pop(old, None)
+        return {**self._booked(e), "replaced": old}
 
     def _cancel(self, req: dict) -> dict:
         """取消不看時鐘、不看開關。已經取消過的再取消也算成功；出發了就停在原地。"""
         e = self.book.get(req.get("id"))
         if e["state"] == ENDED:
             if e["result"] == "cancelled":
-                return {"errand": e}
-            raise ErrandError("errand_closed", "the errand has ended", errand=e)
+                return {"errand": self._show(e)}
+            raise ErrandError("errand_closed", "the errand has ended")
         if e["state"] == RUNNING:
             self._stopping[e["id"]] = ("cancelled", "cancelled")
             if self.launcher is not None:
                 self.launcher.stop(e["id"], "cancelled")
-            return {"errand": e, "stopping": True}
+            return {"errand": self._show(e), "stopping": True}
         if e["state"] == PREPARING and self.launcher is not None:
             self.launcher.stop(e["id"], "cancelled")
         self._finish(e["id"], "cancelled", "cancelled", self.wall_ms())
-        return {"errand": self.book.get(e["id"])}
+        return {"errand": self._show(self.book.get(e["id"]))}
 
-    def _switch(self, req: dict) -> dict:
-        want = req.get("enabled")
-        if not isinstance(want, bool):
-            raise ErrandError("invalid", "enabled must be true or false")
+    def _unattended_view(self) -> dict:
+        return errand_view.unattended(self.gate.switch_view(), self.gate.prerequisites())
+
+    def _unattended(self, req: dict) -> dict:
+        want, seen = req.get("enabled"), req.get("acknowledged", [])
+        if not isinstance(want, bool) or not isinstance(seen, list):
+            raise ErrandError("invalid", "enabled must be true or false, acknowledged a list")
         if want:
-            return {"switch": self.gate.turn_on(self.wall_ms())}
-        try:
-            return {"switch": self.gate.turn_off("settings_page", self.wall_ms())}
-        finally:  # 寫檔失敗也照樣停車
-            self._stop_running("unattended_off")
+            try:
+                self.gate.turn_on(self.wall_ms(), seen)
+            except ErrandError as exc:
+                if exc.code in ("blocked", "needs_ack"):
+                    exc.extra["unattended"] = self._unattended_view()
+                raise
+        else:
+            try:
+                self.gate.turn_off("settings_page", self.wall_ms())
+            finally:  # 寫檔失敗也照樣停車
+                self._stop_running("unattended_off")
+        return {"unattended": self._unattended_view()}
 
     def _stop_running(self, cause: str) -> None:
         e = self.book.current()
@@ -355,22 +385,26 @@ class ErrandService:
             self._stopping[e["id"]] = ("cancelled", cause)
             self.launcher.stop(e["id"], cause)
 
-    def _verdict(self, req: dict) -> dict:
-        if not isinstance(req.get("smooth"), bool):
-            raise ErrandError("invalid", "smooth must be true or false")
-        return self.gate.set_verdict(req.get("run_id"), req["smooth"])
+    def _answer(self, req: dict) -> dict:
+        if req.get("answer") not in ("smooth", "not_smooth"):
+            raise ErrandError("invalid", "answer must be smooth or not_smooth")
+        r = self.gate.set_verdict(req.get("trip"), req["answer"] == "smooth")
+        return {"trip": errand_view.trip(r, self.gate.is_latest(r)), "place": self._place(r["place"])}
 
-    def _list(self, _req: dict) -> dict:
+    def _status(self, _req: dict) -> dict:
         try:
             places, places_error = self.probes.places(), None
         except ErrandError as exc:
             places, places_error = [], exc.code
-        return {"errands": [{**e, **({"waiting_for": self._waiting[e["id"]]} if e["id"] in self._waiting else {})} for e in self.book.all()],
-                "places": places, "places_error": places_error, "clock_synced": self._clock_ok(self.clock()),
-                "switch": self.gate.switch_view(), "prerequisites": self.gate.prerequisites(), "rooms": self.gate.rooms(places),
-                "unanswered_runs": self.gate.unanswered(), "store_problem": self.book.store.problem,
-                "departure_available": self.launcher is not None, "returns_to_dock": False,
-                "limits": {"max_pending": MAX_PENDING, "max_ahead_ms": MAX_AHEAD_MS, "window_ms": WINDOW_MS}}
+        now_ms = self.wall_ms()
+        return {"clock": {"synced": self._clock_ok(self.clock()), "now_ms": now_ms, "local": errand_view.local_text(now_ms)},
+                "max": MAX_PENDING, "max_days": MAX_AHEAD_MS // 86_400_000,
+                "places": [self._place(p) for p in places], **({"places_error": places_error} if places_error else {}),
+                "return_home": {"ok": False, "reason": "stays_in_room", "detail": errand_view.detail("stays_in_room")},
+                "errands": [self._show(e) for e in self.book.all()],
+                "unattended": self._unattended_view(),
+                "trips": [errand_view.trip(r, self.gate.is_latest(r)) for r in self.gate.trips()],
+                "store_problem": self.book.store.problem, "departure_available": self.launcher is not None}
 
 
 def build(core, directory: Path, map_path: Path) -> ErrandService:
