@@ -402,7 +402,7 @@ def main() -> int:
     link_thread.join(timeout=3.0)
     # 控制迴圈還在跑：把釋放做完再停
     # 停止服務（含 Pi 關機）：不能留著扭力沒人看管 → 頭慢慢放到休息姿勢、關扭力（ADR-0014 §G）
-    if core.rest(time.monotonic(), "duckd stopping"):
+    if core.begin_shutdown(time.monotonic()):
         end = time.monotonic() + 12.0
         while getattr(core.body, "engaged", False) and time.monotonic() < end:
             time.sleep(0.05)
@@ -411,6 +411,10 @@ def main() -> int:
             core.halt_tracks("duckd stopping")
             core.body.release(relax=True)
     link.stop()
+    if getattr(core.body, "engaged", False):  # 控制迴圈停了之後再看一次：不能留著扭力就結束
+        logging.error("控制迴圈停止後身體還在出力；直接關頭部扭力、放開匯流排")
+        core.halt_tracks("duckd stopping")
+        core.body.release(relax=True)
     if core.imu is not None:
         core.imu.close()
     if core.eyes:

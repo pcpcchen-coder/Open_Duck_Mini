@@ -290,6 +290,7 @@ class Duckd:
         #: 匯流排借給舵機控制台（調校模式，ADR-0019 補充 2026-12-03）：{"holder", "pid", "since", "was_engaged"}。
         #: 借出期間 engage、對話時自動接手、試播都不接手；借走的行程不在了就自己收回（不重新接手）。
         self.bus_lent: dict | None = None
+        self.stopping = False  # 程式正在結束（begin_shutdown）：不再接手
         #: 上一次借出怎麼結束的（給設定頁與 status 看，例如「控制台異常結束，已收回、頭沒有出力」）
         self.bus_lend_last: dict | None = None
         #: 走路時的匯流排交接（ADR-0022，walk_session.WalkSession）；只有 --legs 時由 __main__ 建立
@@ -1064,9 +1065,14 @@ class Duckd:
             self.bus_lend_last = {"at": round(now, 2), "how": "holder_died", "holder": info["holder"], "pid": info["pid"],
                                   "message": f"{info['holder']}異常結束（PID {info['pid']} 不在了）：已收回匯流排，頭沒有出力"}
 
+    def _refuse_when_stopping(self) -> None:
+        if self.stopping:
+            raise EngageError("duckd 正在結束，不再接手")
+
     def engage(self, now: float) -> dict[str, float]:
         """接手身體（開匯流排、頭部出力）。失敗丟 EngageError。"""
         with self.lock:
+            self._refuse_when_stopping()
             self._require_bus()
             if self.arbiter.estop_reason:
                 raise EngageError(f"緊急停止鎖定中：{self.arbiter.estop_reason}")
@@ -1091,6 +1097,7 @@ class Duckd:
         with self.lock:
             if self.posture is None:
                 raise EngageError(self.body_profile.legs_unavailable_reason() or "這個 duckd 沒有用 --legs 啟動，不能接手腿")
+            self._refuse_when_stopping()
             self._require_bus()
             if self.arbiter.estop_reason:
                 raise EngageError(f"緊急停止鎖定中：{self.arbiter.estop_reason}")
@@ -1629,6 +1636,15 @@ class Duckd:
     def parked(self) -> bool:
         return self.parked_since is not None
 
+    def begin_shutdown(self, now: float, why: str = "duckd stopping") -> bool:
+        """要結束程式了：把頭放到休息姿勢後放鬆，而且從現在起**不再接手**（自動或本機指令都不行）。
+
+        2026-12-24 實機：放鬆 0.3 s 後，醒著時段的自動抬頭又接手，程式接著結束，頭的扭力開著沒人看管。
+        """
+        with self.lock:
+            self.stopping = True
+            return self.rest(now, why)
+
     def rest(self, now: float, why: str) -> bool:
         """把頭慢慢放到休息姿勢，再關頭部扭力、放開匯流排（閒置、低電壓、過熱、停止服務、本機 duckd-ctl rest）。"""
         return self.begin_release(now, relax=True, why=why)
@@ -2027,6 +2043,8 @@ class Duckd:
     def _auto_engage_step(self, now: float, r: BodyReading) -> None:
         """「對話時讓頭出力」：對話開始（presence 進入 wake／listening／thinking／speaking）時接手頭部，
         對話結束 AUTO_RELEASE_IDLE_S 秒後放開。只接手頭部（和本機 engage 一樣），腿的規則不變。"""
+        if self.stopping:
+            return  # 正在結束：放下的動作由釋放流程做完，不再接手
         st = self.auto_engage
         engaged = self.engaged or (getattr(self.body, "engaged", False) and not self.parked)
         if not self.features["head_auto_engage"]:

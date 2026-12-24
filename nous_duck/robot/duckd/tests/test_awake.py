@@ -8,6 +8,7 @@ from conftest import make_harness
 
 from duckd.awake import AwakeSchedule, Glance, in_window, parse_hhmm
 from duckd.body import MockBody
+from duckd.body import EngageError
 from duckd.core import AWAKE_BREAK_S, AWAKE_MAX_ENGAGED_S, AWAKE_TEMP_COOL_S
 from duckd.limits import Limits
 
@@ -271,3 +272,41 @@ def test_reclaim_in_rest_period_does_not_raise_and_still_releases_after_idle():
     h.run(20.0)
     assert h.core.parked or not body.engaged
     assert pitch(body) < -20
+
+
+@pytest.mark.parametrize("presence", ["idle", "listening"])
+def test_shutdown_in_awake_hours_leaves_head_relaxed(presence):
+    """2026-12-24 實機：停止服務時頭放鬆 0.3 s 後，醒著時段的自動抬頭又接手，程式結束時扭力還開著。"""
+    h, body = _harness(engage=False)
+    h.run(8.0)
+    assert body.engaged  # 醒著時段自己接手
+    if presence != "idle":
+        h.heartbeat()
+        h.cmd("presence", {"state": presence})
+        h.run(0.2)
+    engages = h.core.auto_engage["engages"]
+    assert h.core.begin_shutdown(h.t)
+    seen_released = False
+    for _ in range(600):  # 放下之後控制迴圈還會再跑：30 s 內不能又接手
+        h.run(0.05)
+        seen_released = seen_released or not body.engaged
+        assert not (seen_released and body.engaged)
+    assert seen_released and h.core.auto_engage["engages"] == engages
+    with pytest.raises(EngageError):
+        h.core.engage(h.t)  # 本機指令也不行
+
+
+def test_shutdown_when_already_relaxed_does_not_engage():
+    h, body = _harness(engage=False)
+    assert not h.core.begin_shutdown(h.t)
+    h.run(10.0)
+    assert not body.engaged
+
+
+def test_rest_without_shutdown_still_comes_back():
+    """不是要結束的放鬆（例如匯流排讀取失敗後）照舊會再抬起來：只有結束時才不接手。"""
+    h, body = _harness(engage=False)
+    h.run(8.0)
+    h.core.rest(h.t, "fixture")
+    h.run(40.0)
+    assert body.engaged
