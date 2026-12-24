@@ -164,7 +164,7 @@ duckd 決定叫幾次、隔多久、什麼時候暫停、結果怎麼記；這�
 
 **現況（2026-12-25）：兩邊的程式都有了，但鴨子還不會去叫人。**
 
-- **兩個開關都預設關**，部署腳本都沒有帶：這裡的 `--call-out`、duckd 的 `--errand-call`（它還要 `--errands`、`--nav-front-camera`、`--errand-launch`）。
+- **兩個開關都預設關**，部署腳本都沒有帶：這裡的 `--call-out`、duckd 的 `--errand-call`（要一起給的旗標見 duckd README）。
 - **兩個都開也不會出發**：正式音檔還沒有，`call_ready` 一定回沒準備好（`clip_missing`）。合成佔位檔 duckd 也當成沒準備好。
 - **只播不含名字的「起床了」**。由 Nous 說名字還沒接。
 - **兩邊串接只在電腦上測過**：duckd 的契約測試跑真的 `duck-voice` 程式與 UDP，但麥克風、喇叭、關鍵詞引擎是假的。
