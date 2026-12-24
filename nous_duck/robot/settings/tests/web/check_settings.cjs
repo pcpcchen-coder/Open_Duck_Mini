@@ -618,12 +618,14 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
     const el = sel === "body" ? document.body : sel === "doc" ? document : document.querySelector(sel);
     el.dispatchEvent(new PointerEvent(type, { pointerId: id, bubbles: type !== "pointerleave", cancelable: true, isPrimary: id === 1, pointerType: "touch" }));
   }, [sel, type, id]);
-  const holdsSince = (t) => wreq.filter((r) => r.kind === "hold" && r.t > t).length;
+  // 用「第幾筆」數，不用時間：按下到送出常常不到 1 毫秒，和起點落在同一毫秒的那一筆，用 `r.t > t0` 會漏算成 0
+  // （2026-12-24 量到 120 次按壓漏算 35 次，每次其實都有送）。按之前記下 mark = wreq.length，之後的每一筆都算。
+  const sentSince = (mark, kind) => wreq.slice(mark).filter((r) => r.kind === kind).length;
   async function pressAndEnd(label, end) {
-    const t0 = Date.now();
+    const mark = wreq.length;
     await pe('[data-walk="forward"]', "pointerdown", 1);
     await sleep(450);
-    const during = holdsSince(t0);
+    const during = sentSince(mark, "hold");
     const holding = await W("forward").evaluate((e) => e.classList.contains("holding"));
     await end();
     const tEnd = Date.now();
@@ -643,19 +645,19 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   ok("走路：多點觸控停下後寫出原因", /另一根手指碰到畫面/.test(await wp.locator("#walk-err").innerText()));
   // 送失敗或逾時：前端停止送，不自動重試
   setMode("walk_slow");
-  let t0 = Date.now();
+  let mark = wreq.length;
   await pe('[data-walk="left"]', "pointerdown", 1);
   ok("走路：一筆逾時就停止送、顯示原因（不重試）", await until(async () => /已停止送：送失敗：超過 400 ms 沒有回應/.test(await wp.locator("#walk-err").innerText()), 4000), await wp.locator("#walk-err").innerText());
   await sleep(600);
-  ok("走路：逾時之後只送過那一筆、也送了 walk_release", holdsSince(t0) === 1 && wreq.some((r) => r.kind === "release" && r.t > t0), holdsSince(t0));
+  ok("走路：逾時之後只送過那一筆、也送了 walk_release", sentSince(mark, "hold") === 1 && sentSince(mark, "release") >= 1, { hold: sentSince(mark, "hold"), release: sentSince(mark, "release") });
   await pe("doc", "pointerup", 1);
   setMode("walk_owner");
   await sleep(1200);  // 假 duckd 一次只處理一個連線：等 walk_slow 那一筆睡完
-  t0 = Date.now();
+  mark = wreq.length;
   await pe('[data-walk="right"]', "pointerdown", 1);
   ok("走路：被別的來源占著 → 停止送，顯示誰在控制", await until(async () => /local_cli 正在控制/.test(await wp.locator("#walk-err").innerText()) && /本機指令/.test(await wp.locator("#walk-err").innerText()), 4000), await wp.locator("#walk-err").innerText());
   await sleep(400);
-  ok("走路：被拒絕之後沒有再送", holdsSince(t0) === 1, holdsSince(t0));
+  ok("走路：被拒絕之後沒有再送", sentSince(mark, "hold") === 1, sentSince(mark, "hold"));
   await pe("doc", "pointerup", 1);
   setMode("ok");
   const wtext = await wp.locator("#sec-walk").innerText();
@@ -665,7 +667,7 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   ok("走路：按住時顯示控制者是操作頁、速度 0.15", await until(async () => /操作頁（按住才走）/.test(await wp.locator("#walk-owner").innerText()) && /0\.15, 0\.00, 0\.00/.test(await wp.locator("#walk-gait").innerText()), 3000));
   await shot(wp.locator("#sec-walk"), { path: path.join(outDir, "walk-desktop-holding.png") });
   await pe("doc", "pointerup", 1);
-  ok("走路：鍵盤不會走（Enter／空白鍵不送 walk_hold）", await (async () => { const t = Date.now(); await W("forward").focus(); await wp.keyboard.press("Enter"); await wp.keyboard.down(" "); await sleep(400); await wp.keyboard.up(" "); return holdsSince(t) === 0; })());
+  ok("走路：鍵盤不會走（Enter／空白鍵不送 walk_hold）", await (async () => { const m = wreq.length; await W("forward").focus(); await wp.keyboard.press("Enter"); await wp.keyboard.down(" "); await sleep(400); await wp.keyboard.up(" "); return sentSince(m, "hold") === 0; })());
   await wp.click("#walk-pause-top");
   ok("走路：頂端的「暫停走路」→ 步態暫停、按鈕鎖住", await until(async () => (await wstate()).gait.paused === true && await W("forward").isDisabled(), 4000));
   await wp.click("#walk-resume");
