@@ -131,7 +131,7 @@ class Gate:
     def rooms(self, places) -> list[dict]:
         """每個房間走順了幾趟；沒走完的房間，預約只提醒（`blocks: "room"`）。"""
         return [{"place": p, "smooth_runs": min(n := self.streak(p), SMOOTH_RUNS_NEEDED), "needed": SMOOTH_RUNS_NEEDED,
-                 "status": OK if n >= SMOOTH_RUNS_NEEDED else NOT_OK, "blocks": "room"} for p in places]
+                 "status": OK if n >= SMOOTH_RUNS_NEEDED else NOT_OK, "blocks": "room", "last_run": self.last_run(p)} for p in places]
 
     # ------------------------------------------------------------ 5 趟
     def streak(self, place: str) -> int:
@@ -190,6 +190,12 @@ class Gate:
             self.store.commit(lambda d: next(r for r in d["runs"] if r["id"] == run_id).update(verdict=verdict))
         return {"place": run["place"], "smooth_runs": min(self.streak(run["place"]), SMOOTH_RUNS_NEEDED)}
 
+    def last_run(self, place: str) -> dict | None:
+        """那個房間最近一趟與它的回答（只有這一趟的回答還能改）。`can_smooth`＝`set_verdict` 收不收「順利」。"""
+        r = next((r for r in reversed(self.store.doc["runs"]) if r["place"] == place), None)
+        return r and {**{k: r[k] for k in ("id", "ended_at_ms", "completed", "attended", "verdict")},
+                      "can_smooth": r["completed"] and r["attended"]}
+
     def unanswered(self) -> list[dict]:
         return [{"id": r["id"], "place": r["place"], "ended_at_ms": r["ended_at_ms"]} for r in self.store.doc["runs"]
                 if r["completed"] and r["attended"] and r["verdict"] is None]
@@ -212,7 +218,7 @@ class Gate:
             d["switch"] = {"enabled": enabled, "changed_at_ms": now_ms if now_ms != last else last + 1, "reason": reason}
 
         self.store.commit(change)
-        self.checked = True
+        self.checked, self.off_unsaved = True, False
 
     def turn_on(self, now_ms: int) -> dict:
         items = self.prerequisites()
@@ -225,7 +231,8 @@ class Gate:
         return {**self.switch_view(), "warnings": [i for i in items if i["status"] != OK]}
 
     def turn_off(self, reason: str, now_ms: int) -> dict:
-        """關掉永遠可以，不檢查。寫不進檔案時也先在記憶體裡關掉，再把錯誤丟出去。"""
+        """關掉永遠可以，不檢查。寫不進檔案時也先在記憶體裡關掉，再把錯誤丟出去。
+        上次沒存好的，再關一次會重試寫檔，還是寫不進去就照樣丟錯誤。"""
         if self.store.doc["switch"]["enabled"]:
             try:
                 self._set(False, reason, now_ms)
@@ -234,6 +241,8 @@ class Gate:
                 self.checked = self.off_unsaved = True
                 raise
             log.warning("沒人在場的總開關關掉：%s", reason)
+        else:
+            self.flush()
         return self.switch_view()
 
     def flush(self) -> None:

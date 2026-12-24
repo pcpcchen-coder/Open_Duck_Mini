@@ -430,6 +430,41 @@ def test_stop_causes(rig, end, result, switch_on):
     assert rig.state(e)[1:] == result and rig.gate.enabled is switch_on and rig.gate.streak("room_a") == 0
 
 
+@pytest.mark.parametrize("cmd,req", [
+    ("errand-cancel", {"id": "e_000000000000"}), ("errand-switch", {"enabled": False}), ("errand-switch", {"enabled": True}),
+    ("errand-run-verdict", {"run_id": "x", "smooth": True})])
+def test_unreadable_store_refuses_instead_of_pretending(tmp_path, cmd, req):
+    """檔案讀不到時不知道有哪些單子：取消不能說「沒有這張」，關開關不能說成功。"""
+    (tmp_path / "state.json").mkdir()
+    rig = Rig(tmp_path)
+    r = rig.svc.handle(cmd, req)
+    assert not r["ok"] and r["code"] == "store_unreadable"
+    assert rig.svc.handle("errand-list", {})["store_problem"] == "store_unreadable"  # 設定頁的清單照舊，靠這一欄說讀不到
+
+
+def test_second_switch_off_does_not_claim_an_unsaved_off(rig):
+    rig.open_all()
+    rig.fail_writes = True
+    for _ in range(2):  # 第二次還是沒存好，不能說成功
+        assert rig.svc.handle("errand-switch", {"enabled": False})["code"] == "store_write_failed"
+    assert not rig.gate.enabled and json.loads(rig.store.path.read_text())["switch"]["enabled"] is True
+    rig.fail_writes = False
+    assert rig.svc.handle("errand-switch", {"enabled": False})["ok"]  # 這一次真的寫進去了
+    assert json.loads(rig.store.path.read_text())["switch"]["enabled"] is False
+
+
+def test_running_errand_counts_as_duplicate_and_towards_the_limit(rig):
+    e = _running(rig)
+    with pytest.raises(ErrandError) as x:
+        rig.book._check_new("room_a", e["due_at_ms"], e["due_at_ms"] - 1, PLACES)  # 時鐘調回去過
+    assert x.value.code == "errand_duplicate" and x.value.extra == {"errand_id": e["id"]}
+    for i in range(MAX_PENDING - 1):
+        rig.add(20 + i)
+    with pytest.raises(ErrandError) as x:
+        rig.add(500)
+    assert x.value.code == "errand_full"
+
+
 # ------------------------------------------------------------------ 前提與總開關
 def test_switch_refused_without_records(rig):
     r = rig.svc.handle("errand-switch", {"enabled": True})
