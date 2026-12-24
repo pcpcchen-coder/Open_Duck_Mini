@@ -280,19 +280,23 @@ def public_phase(nav) -> str | None:
     return p
 
 
-def voice_stop(st: dict | None, baseline, mission_id: str | None) -> dict | None:
+def voice_stop(st: dict | None, baseline, mission_id: str | None, id_unique: bool = False) -> dict | None:
     """這一趟是不是被本機語音停下（停止句、停止句沒在聽）。`baseline` 是任務開始時的 (`voice_stop`, `last_stop`)。
 
     先看 duckd 的 `voice_stop {mission_id, keyword_id, t_ms, at, stale, cause}`（A 線 2026-12-21），和開始時不同才算；
     沒有這個欄位（舊版）就看 `last_stop.cause`。`mission_id` 對不上（duckd 寧可多停）照樣算，另外標 `stale`。
+    `id_unique`：`mission_id` 是 duckd 給的（每趟不同）時，帶這個 id 的那筆就算和開始時一樣也算（duckd 開 `tapgo run`
+    之後、第一次讀到之前就停了）。控制台任務的 id 是導航自己的 `m_0001`，每趟重複，不能這樣認。
     回傳 {cause, mission_id, stale} 或 None。"""
     if not isinstance(st, dict):
         return None
     base_vs, base_ls = baseline if isinstance(baseline, tuple) else (None, baseline)
     for cur, base in ((st.get("voice_stop"), base_vs), (st.get("last_stop"), base_ls)):
-        if not isinstance(cur, dict) or cur == base or cur.get("cause") not in VOICE_STOP_CAUSES:
+        if not isinstance(cur, dict) or cur.get("cause") not in VOICE_STOP_CAUSES:
             continue
         mid = cur.get("mission_id")
+        if cur == base and not (id_unique and mission_id is not None and mid == mission_id):
+            continue
         stale = bool(cur.get("stale")) or (mid is not None and mission_id is not None and mid != mission_id)
         return {"cause": cur["cause"], "mission_id": mid, "stale": stale}
     return None
@@ -453,7 +457,7 @@ class NavRunner:
     """一個任務的執行器。`request(req) -> dict | None` 是 duckd 本機控制介面（測試時換成假 duckd）。"""
 
     def __init__(self, nav: Navigator, request, clock=time.monotonic, cfg: RunnerConfig | None = None, front=None,
-                 arrive_rise: bool = True):
+                 arrive_rise: bool = True, stop_baseline=None):
         """`front`：前方鏡頭的來源（`duck_nav.front.FrontReceiver` 或測試的假來源，要有 `poll(now)`）。
         只有 navigator 開了 `front_vision` 才有意義；None＝第一階段，沒有鏡頭。
         `arrive_rise`：到點放開看路時抬不抬頭（回到家由呼叫端照 `home_rise` 決定；其他地點抬頭進入對話姿勢）。"""
@@ -480,8 +484,9 @@ class NavRunner:
         self._phase_last: str | None = None
         self._phase_t = -math.inf
         #: 任務開始前 duckd 的 `last_stop`（之後不同才算這一趟的停車）；None＝還沒讀到
-        self._stop_baseline = None
-        self._baseline_read = False
+        #: 呼叫端可以給（`tapgo` 拿鎖後第一次讀到的 (`voice_stop`, `last_stop`)），出發前那段的停車才不會被當成基準吃掉
+        self._stop_baseline = stop_baseline
+        self._baseline_read = stop_baseline is not None
         self._last_st: dict | None = None
         self._t0 = clock()
 
@@ -731,7 +736,8 @@ class NavRunner:
         self._phase_event(p, self.nav.mission.phase, now)
 
     def _voice_stop(self, st: dict | None) -> str | None:
-        vs = voice_stop(st, self._stop_baseline, self.beat_id()) if self._baseline_read else None
+        vs = (voice_stop(st, self._stop_baseline, self.beat_id(), id_unique=self.cfg.mission_id is not None)
+              if self._baseline_read else None)
         if vs is None:
             return None
         self.result.voice_stop = vs

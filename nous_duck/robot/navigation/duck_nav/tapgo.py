@@ -445,9 +445,13 @@ class Checker:
 
 # ------------------------------------------------------------------ 目的地：點、地點、回充（ADR-0030、ADR-0032）
 
-#: 充電座：牆到觸點平面的距離（hardware/dock；同 homebase 的尺寸說明），倒退前的站位距離（同合成的家的 dock 段）
+#: 充電座：牆到觸點平面的距離（hardware/dock；同 homebase 的尺寸說明），倒退前的站位距離（同合成的家的 dock 段）。
+#: **未校準**：兩個都取自 ADR-0004 設計 v0（照雙足畫的）。使用者 2026-12-21 說實體是履帶版、已做好，但沒量過；
+#: 待 ADR-0032 §2.4.1 實機步驟第 1、2 步量過再改。不用改程式：`tapgo --dock-contact-m`、`--dock-staging-m`（由 duckd 帶）。
 DOCK_CONTACT_FROM_WALL_M = 0.07
 DOCK_STAGING_M = 0.5
+DOCK_CONTACT_RANGE = (0.02, 0.20)
+DOCK_STAGING_RANGE = (0.30, 1.00)
 #: 用控制台設的鴨子的家當充電座時的地點 id（事件的 `place`）；不是地圖本體 dock 段那個（真實地圖上那段是掃地機的舊座）
 DOCK_PLACE = "dock"
 #: 回充：倒退進座最多 3 次、每次最多約 40 s（導航核心），另加轉身、退出重試的時間
@@ -460,7 +464,8 @@ LISTEN_WAIT_S = 1.0
 LISTEN_POLL_S = 0.1
 
 
-def dock_from_home(home: dict | None) -> Dock | None:
+def dock_from_home(home: dict | None, contact_m: float = DOCK_CONTACT_FROM_WALL_M,
+                   staging_m: float = DOCK_STAGING_M) -> Dock | None:
     """控制台設的鴨子的家（覆蓋檔的 `dock_wall`：牆點 x, y 與鴨子面向）→ 導航核心的充電座位姿。
 
     充電座位姿是觸點平面：牆點往房間 0.07 m，面向房間（同導航核心的座標：x 往房間為正）。
@@ -468,8 +473,7 @@ def dock_from_home(home: dict | None) -> Dock | None:
     if not home or not home.get("dock_wall"):
         return None
     wx, wy, f = (float(v) for v in home["dock_wall"])
-    return Dock(DOCK_PLACE, Pose2D(wx + DOCK_CONTACT_FROM_WALL_M * math.cos(f), wy + DOCK_CONTACT_FROM_WALL_M * math.sin(f), wrap(f)),
-                -1, DOCK_STAGING_M)
+    return Dock(DOCK_PLACE, Pose2D(wx + contact_m * math.cos(f), wy + contact_m * math.sin(f), wrap(f)), -1, staging_m)
 
 
 def home_dock_goal(duck_map: DuckMap, speed: float = DEFAULT_SPEED, turn_rate: float = DEFAULT_TURN_RATE) -> tuple[float, float, float]:
@@ -484,14 +488,15 @@ def home_dock_goal(duck_map: DuckMap, speed: float = DEFAULT_SPEED, turn_rate: f
 
 def resolve_target(duck_map: DuckMap, *, at=None, place: str | None = None, return_home: bool = False,
                    dock_installed: bool = False, home: dict | None = None, speed: float = DEFAULT_SPEED,
-                   turn_rate: float = DEFAULT_TURN_RATE) -> tuple[DuckMap, dict]:
+                   turn_rate: float = DEFAULT_TURN_RATE, dock_contact_m: float = DOCK_CONTACT_FROM_WALL_M,
+                   dock_staging_m: float = DOCK_STAGING_M) -> tuple[DuckMap, dict]:
     """目的地 → (要用的地圖, {kind, place, x, y, yaw})；不能去時 dict 只有 {kind, place, code}。
     回充時回傳的地圖換上控制台設的充電座（不改原本的地圖物件）。"""
     if return_home:
         t = {"kind": "return_home", "place": DOCK_PLACE}
         if not dock_installed:
             return duck_map, {**t, "code": "dock_not_installed"}
-        dock = dock_from_home(home)
+        dock = dock_from_home(home, dock_contact_m, dock_staging_m)
         if dock is None:
             return duck_map, {**t, "code": "no_dock"}
         m = replace(duck_map, dock=dock)
@@ -769,7 +774,22 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
         return result(False, "busy", _msg("busy"))
     except OSError:
         return result(False, "lock_unreadable", _msg("lock_unreadable"))
+    from .runner import voice_stop as _voice_stop
+
+    def status_baseline() -> tuple:
+        st0 = request({"cmd": "drive-status"})
+        st0 = st0 if isinstance(st0, dict) and st0.get("ok") else {}
+        return st0.get("voice_stop"), st0.get("last_stop")
+
+    def pre_voice_stop(status) -> dict | None:
+        """出發前（執行器還沒建立）被本機語音停下：duckd 已經停車、記了 voice_stop（ADR-0032 §4.1.2）。"""
+        return _voice_stop(status, baseline, mission_id, id_unique=mission_id is not None)
+
+    def stopped_before_start(vs: dict) -> int:
+        return pre_fail("cancelled", RESULT_ZH[vs["cause"]], reason="cancelled", cause=vs["cause"], voice_stop=vs)
+
     try:
+        baseline = status_baseline()
         pre_beat()
         x, y, yaw = target["x"], target["y"], target["yaw"]
         chk = Checker(duck_map, speed=speed, turn_rate=turn_rate, max_distance=max_distance)
@@ -782,12 +802,19 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
             pre_beat()
             t_end, lp = clock() + LISTEN_WAIT_S, "no_listen_report"
             while True:
-                lp = listen_problem(request({"cmd": "drive-status"}), mission_id)
+                ls = request({"cmd": "drive-status"})
+                vs = pre_voice_stop(ls)
+                if vs is not None:
+                    return stopped_before_start(vs)
+                lp = listen_problem(ls, mission_id)
                 if lp is None or clock() >= t_end:
                     break
                 sleep(LISTEN_POLL_S)
             if lp is not None:
                 return pre_fail("voice_not_listening", _msg("voice_not_listening", why=LISTEN_WHY.get(lp, lp)), listen_why=lp)
+        vs = pre_voice_stop(request({"cmd": "drive-status"}))
+        if vs is not None:
+            return stopped_before_start(vs)
         limit = time_limit(c["predicted_time_s"] + (DOCK_EXTRA_S / TIME_FACTOR if homing else 0.0))
         nav = stage1_navigator(duck_map, speed=speed, turn_rate=turn_rate, dr_max_distance_m=max_distance,
                                mission_timeout_s=limit, odom_scale=odom_scale, odom_scale_calibrated=odom_cal,
@@ -797,7 +824,7 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
         home_goal = homing or is_home_goal(duck_map, x, y)
         arrive_rise = home_rise(rise_at_home, hour, settings_dir=settings_dir) if home_goal else True
         # 失敗時的頭暈表情與音效（ADR-0029 §8.8）：控制台開的任務沒有 Nous，由執行器做；Nous 下的任務用 --no-fail-express
-        runner = NavRunner(nav, request, clock=clock, front=front, arrive_rise=arrive_rise,
+        runner = NavRunner(nav, request, clock=clock, front=front, arrive_rise=arrive_rise, stop_baseline=baseline,
                            cfg=RunnerConfig(fail_express=fail_express, origin=origin, mission_id=mission_id))
         if homing:
             r = runner.begin_home(st.pose, st.sigma_xy, st.sigma_yaw)
@@ -814,7 +841,9 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
         try:
             while not runner.result.done:
                 if stop_requested() or not out_ok[0]:
-                    _safe_abort(runner, "console_gone")
+                    # stdin 被關（duckd 在語音停車後 3.5 s 也會關）：先看是不是本機語音停車，是就用那個原因
+                    cause = runner._voice_stop(request({"cmd": "drive-status"})) if stop_requested() else None
+                    _safe_abort(runner, cause or "console_gone")
                     break
                 runner.tick()
                 for e in runner.result.events[n_ev:]:
@@ -900,6 +929,10 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
                     help="check／run：回充（走到座前、轉身、倒退進座、等充電訊號；ADR-0032 §2.4）。充電座位置取自控制台設的鴨子的家")
     ap.add_argument("--dock-installed", action="store_true",
                     help="check／run：充電座已設定成可以用（duckd 的 dock_installed）。沒給時 --return-home 一律拒絕（dock_not_installed）")
+    ap.add_argument("--dock-contact-m", type=float, default=DOCK_CONTACT_FROM_WALL_M,
+                    help="check／run --return-home：牆到充電座觸點的距離（m，未校準，預設 0.07；ADR-0032 §2.4.1）")
+    ap.add_argument("--dock-staging-m", type=float, default=DOCK_STAGING_M,
+                    help="check／run --return-home：倒退前的站位離觸點多遠（m，未校準，預設 0.5）")
     ap.add_argument("--origin", choices=["console", "voice"], default="console",
                     help="run：任務從哪來（ADR-0032 §4.1.2）。voice：出發前要讀到停止句正在聽，要給 --mission-id")
     ap.add_argument("--mission-id", help="run：任務 id（duckd 給的；任務心跳與事件的 request_id 都用它）")
@@ -940,6 +973,10 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
             raise ValueError("--origin、--mission-id 只給 run")
         if a.mission_id is not None and not MISSION_ID_RE.match(a.mission_id):
             raise ValueError("--mission-id 只能用英數字與 _ . : -，最長 64 字")
+        if not (DOCK_CONTACT_RANGE[0] <= a.dock_contact_m <= DOCK_CONTACT_RANGE[1]
+                and DOCK_STAGING_RANGE[0] <= a.dock_staging_m <= DOCK_STAGING_RANGE[1]):
+            raise ValueError(f"--dock-contact-m 要在 {DOCK_CONTACT_RANGE[0]}～{DOCK_CONTACT_RANGE[1]} m、"
+                             f"--dock-staging-m 要在 {DOCK_STAGING_RANGE[0]}～{DOCK_STAGING_RANGE[1]} m")
         if a.origin == "voice" and a.mission_id is None:
             raise ValueError("--origin voice 要給 --mission-id（duckd 給的任務 id）")
         if not (0 < a.sigma_xy <= 1.0 and 0 < a.sigma_yaw_deg <= 45):
@@ -959,7 +996,8 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
         if a.action in ("check", "run"):
             duck_map, target = resolve_target(duck_map, at=at, place=a.place, return_home=a.return_home,
                                               dock_installed=a.dock_installed, home=home_doc, speed=a.speed,
-                                              turn_rate=a.turn_rate)
+                                              turn_rate=a.turn_rate, dock_contact_m=a.dock_contact_m,
+                                              dock_staging_m=a.dock_staging_m)
         chk = Checker(duck_map, speed=a.speed, turn_rate=a.turn_rate, max_distance=a.max_distance)
     except ValueError as exc:
         _out({"ok": False, "error": {"code": "usage", "message": str(exc)}, "mock": duck_map.synthetic}, stdout)

@@ -65,7 +65,7 @@ class VoiceRig(Rig):
                                      "stale": False, "cause": cause}
 
 
-def _run(home_map, rig, state, target, max_s=600.0, after=None, **kw):
+def _run(home_map, rig, state, target, max_s=600.0, after=None, stop_at=None, **kw):
     out, n = [], {"n": 0}
 
     def sleep(dt):
@@ -77,7 +77,8 @@ def _run(home_map, rig, state, target, max_s=600.0, after=None, **kw):
             raise AssertionError("跑太久")
 
     code = T.run_mission(home_map, target.get("x"), target.get("y"), target.get("yaw"), state, rig.request, None,
-                         emit=out.append, clock=rig.clock, sleep=sleep, target=target, **kw)
+                         emit=out.append, clock=rig.clock, sleep=sleep, target=target,
+                         stop_requested=lambda: stop_at is not None and n["n"] >= stop_at, **kw)
     json.dumps(out)
     return code, out
 
@@ -407,3 +408,68 @@ def test_cli_run_voice_refused_without_listen(tmp_path):
 
 def test_map_loaded_once_is_unchanged(home):
     assert load_map(MAP_PATH).dock == home.dock
+
+
+# ---------------------------------------------------------------- 2026-12-21 後續：出發前的語音停車、stdin 關掉、充電座數值可調
+
+
+def test_voice_stop_same_id_counts_only_when_id_is_unique():
+    """duckd 開 tapgo 之後、第一次讀到之前就停了：基準裡已經是這一趟的 voice_stop。語音任務的 id 每趟不同才這樣認；
+    控制台任務的 id（m_0001）每趟重複，上一趟留下的不能算。"""
+    vs = {"mission_id": MID, "stale": False, "cause": "local_voice"}
+    assert voice_stop({"voice_stop": vs}, (vs, None), MID, id_unique=True)["cause"] == "local_voice"
+    assert voice_stop({"voice_stop": vs}, (vs, None), MID, id_unique=False) is None
+    old = {**vs, "mission_id": "vm_0001"}
+    assert voice_stop({"voice_stop": old}, (old, None), MID, id_unique=True) is None
+
+
+def test_voice_stop_before_runner_starts_is_cancelled_with_cause(home, tmp_path):
+    """tapgo 剛開、還在檢查時就聽到停止句（duckd 已經停車、記了 voice_stop）：不出發、以 cancelled＋local_voice 結束。"""
+    rig = VoiceRig(home, start=LIVING, with_voice_stop=True)
+    _place(rig, tmp_path)
+    rig.voice_stop_field = {"mission_id": MID, "keyword_id": "duck_stop", "t_ms": 1, "at": rig.clock.t, "stale": False,
+                            "cause": "local_voice"}
+    m, t = T.resolve_target(home, place="hallway")
+    code, out = _run(m, rig, tmp_path, t, origin="voice", mission_id=MID)
+    res = out[-1]
+    assert code == 1 and len(out) == 1 and res["reason"] == "cancelled" and res["cause"] == "local_voice"
+    assert res["code"] == "cancelled" and "聽到停止" in res["message"] and res["voice_stop"]["mission_id"] == MID
+    assert not [s for s in rig.sent if s["cmd"].startswith("drive-") and s["cmd"] != "drive-status"]
+    assert rig.beats[-1] == {"cmd": "mission", "id": MID, "release": True} and not T.mission_locked(tmp_path)
+
+
+def test_stdin_closed_after_voice_stop_reports_voice_cause(home, tmp_path):
+    """stdin 被關時（duckd 語音停車 3.5 s 後也會關）先看 voice_stop：有就用那個原因，不記成 console_gone。"""
+    rig = VoiceRig(home, start=LIVING, with_voice_stop=True)
+    _place(rig, tmp_path)
+    m, t = T.resolve_target(home, place="hallway")
+
+    def after(n, rig):
+        if n == 100:  # 只記 voice_stop、不讓 duckd 停車：只有 stdin 這條路會發現
+            rig.voice_stop_field = {"mission_id": MID, "keyword_id": "duck_stop", "t_ms": 2, "at": rig.clock.t,
+                                    "stale": False, "cause": "voice_not_listening"}
+
+    code, out = _run(m, rig, tmp_path, t, origin="voice", mission_id=MID, after=after, stop_at=101, fail_express=False)
+    assert out[-1]["cause"] == "voice_not_listening" and out[-1]["reason"] == "cancelled"
+
+
+def test_console_stdin_closed_is_still_console_gone(home, tmp_path):
+    rig = VoiceRig(home, start=LIVING)
+    _place(rig, tmp_path)
+    m, t = T.resolve_target(home, place="hallway")
+    code, out = _run(m, rig, tmp_path, t, stop_at=60)
+    assert out[-1]["cause"] == "console_gone"
+
+
+def test_dock_values_are_tunable_without_code_change(home):
+    d = T.dock_from_home({"dock_wall": [0.0, 1.5, 0.0]}, contact_m=0.09, staging_m=0.6)
+    assert d.pose.x == pytest.approx(0.09) and d.staging_distance_m == 0.6
+    m, t = T.resolve_target(home, return_home=True, dock_installed=True, home={"dock_wall": [0.0, 1.5, 0.0]},
+                            dock_contact_m=0.09, dock_staging_m=0.6)
+    assert m.dock.pose.x == pytest.approx(0.09) and m.dock.staging_distance_m == 0.6
+
+
+@pytest.mark.parametrize("flag, val", [("--dock-contact-m", "0.5"), ("--dock-staging-m", "0.1")])
+def test_cli_dock_values_out_of_range(flag, val, tmp_path):
+    code, out = _cli(["check", "--map", str(MAP_PATH), "--state-dir", str(tmp_path), "--return-home", flag, val])
+    assert code == 2 and out[0]["error"]["code"] == "usage"
