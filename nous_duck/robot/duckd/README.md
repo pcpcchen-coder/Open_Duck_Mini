@@ -425,7 +425,7 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
   - 背景執行緒每秒跑一次 `vcgencmd get_throttled` 放進快取，控制迴圈與出發前的檢查只看快取，不會等。超過 5 s 沒更新就是「不知道」。
   - 導航或用說的移動（來源 `mission`）行駛中，旗標的 0x1（現在欠壓）出現一次就照斜坡停車，走和低電壓停車同一套欄位（`cause: "low_voltage"`、`fault`），`low_voltage.last_trip.kind` 是 `pi_under_voltage`（驅動舵機的是 `drive_servo`）。10 s 內任務不能再出發。
   - **人自己開車（`operator`）不停、也不擋**。降頻、過熱旗標（0x2、0x4、0x8）行駛中不停，只有出發前會拒絕。
-  - 行駛中讀不到旗標不停車：那是讀取失敗，不是欠壓，驅動舵機的低電壓停車照常在看。出發前讀不到就不出發。**沒停不代表沒欠壓**：這時記一筆 log，`drive-status.low_voltage.pi` 是 `{throttled, monitored, unmonitored_s}`（累計秒數），`walk_done` 與語音任務的 `mission_done`／`mission_failed` 帶 `data.pi_unmonitored_s`（那一趟沒監看幾秒，沒有就不帶）。從控制台點地圖開的導航，結果是導航自己寫的，還沒帶這個欄位。快取過期前的 5 s 不算進去。
+  - 行駛中讀不到旗標不停車：那是讀取失敗，不是欠壓，驅動舵機的低電壓停車照常在看。出發前讀不到就不出發。**沒停不代表沒欠壓**：這時記一筆 log，`drive-status.low_voltage.pi` 是 `{throttled, monitored, unmonitored_s}`（`unmonitored_s` 是 duckd 啟動以來、履帶扭力開著卻讀不到旗標的累計秒數，只增不減，duckd 重啟歸零；要看某一趟就取前後的差），`walk_done` 與語音任務的 `mission_done`／`mission_failed` 帶 `data.pi_unmonitored_s`（那一趟沒監看幾秒，沒有就不帶）。從控制台點地圖開的導航，結果是導航自己寫的，**目前不帶**，之後由導航取上面的前後差。快取過期前的 5 s 不算進去。
   - 限制：每秒才讀一次，很短的欠壓看不到；突然斷電來不及停。**不取代共用電源期間實機測試的人工監控**（throttled 與舵機電壓照舊要記）。`duckd-ctl status` 的 `pi_power` 有 `label`（例如「Pi 供電：不知道」）、旗標與 `age_s`（多久前讀到的）。
   - 驗證層級：單元測試（假旗標、模擬匯流排，`tests/test_pi_power.py`）。**沒有實機**。
 - **還沒有**：翻倒（傾角）保護（duckd 有 BNO055 了，但只用 z 軸當航向）。
