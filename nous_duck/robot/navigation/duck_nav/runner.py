@@ -335,7 +335,7 @@ class RunResult:
     #: `heading.t`，和當下導航自己的偏航與時間。只印到 stdout，不進事件、不改 schema。
     yaw_check: dict = field(default_factory=dict)
     #: 看路請求的紀錄：送了幾次、失敗幾次（舊版 duckd 回 unknown cmd）、頭不能用的原因（`blocked`）、結束時放開的結果、
-    #: 回充確認窗開著時放開的結果與停車找標籤（`raised`，每次一筆）
+    #: 回充確認窗開著時放開的結果與停車找標籤（`raised`，每次一筆；`blocked` 是那一次被 duckd 擋下的原因）
     head_look: dict = field(default_factory=lambda: {"sent": 0, "failed": 0, "error": None, "blocked_first": None,
                                                       "last_blocked": None, "at_pose": None, "released": None, "raised": []})
     #: 失敗時的頭暈表情（§8.8）：沒送是 None；送了記 {expression, ok, error, sound}。`sound` 照抄 duckd 回覆
@@ -777,13 +777,23 @@ class NavRunner:
         if self._look_paused:
             if pose and now - self._look_t >= self.cfg.look_every_s:
                 self._look_t = now
-                self.request(req)
+                self._note_up_blocked(self.request(req))
             return
         self._look_paused, self._look_t = True, now
         hl["at_pose"] = None
         rep = self.request(req)
         last = (((rep or {}).get("look") or {}).get("last") or {}) if isinstance(rep, dict) else {}
-        hl["raised"].append({"rise": rise, "ok": bool(rep and rep.get("ok")), "rise_veto": last.get("rise_veto")})
+        hl["raised"].append({"rise": rise, "ok": bool(rep and rep.get("ok")), "rise_veto": last.get("rise_veto"), "blocked": []})
+        self._note_up_blocked(rep)
+
+    def _note_up_blocked(self, rep) -> None:
+        """這一次抬頭被 duckd 擋下的原因（`look.last.blocked`，不重複、照出現順序）：只供查原因，導航不靠它決定任何事。"""
+        look = rep.get("look") if isinstance(rep, dict) else None
+        last = look.get("last") if isinstance(look, dict) else None
+        why = last.get("blocked") if isinstance(last, dict) else None
+        seen = self.result.head_look["raised"][-1]["blocked"]
+        if isinstance(why, str) and why not in seen:
+            seen.append(why)
 
     def _release_look(self) -> None:
         """任務結束：放開看路。到點照 arrive_rise；失敗照原因（release_rise）。只在送過看路請求時送。"""

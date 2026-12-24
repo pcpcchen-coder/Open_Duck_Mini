@@ -392,9 +392,12 @@ def test_head_never_high_enough_goes_on_with_odometry(home, tl):
     assert r.runner.result.cause != "tag_mismatch" and {w for _, _, w in p.said} == {"head_pose"}
 
 
-@pytest.mark.parametrize("answers", [True, False, "head_pose"])
-def test_dock_align_looks_go_through_the_link(homed, tl, answers):
-    """座前對位（`dock_align`）的遠、近兩次也走這條收送；感知端沒有回覆就不倒退。"""
+def _back(r):
+    return [s for s in r.sent if s["cmd"] == "drive-cmd" and s["vx"] < 0]
+
+
+def _dock_run(homed, tl, silent=False, **kw):
+    """回充：從座前跑到開始倒退或任務結束。"""
     from duck_nav import tapgo as T
     from duck_nav.geometry import compose
     from duck_nav.mapfile import Tag
@@ -405,21 +408,88 @@ def test_dock_align_looks_go_through_the_link(homed, tl, answers):
     start = compose(m.dock.pose, Pose2D(1.6, 0.05, math.pi))
     r = BeatRig(m, start=start, dock_align=True, odom_turn_shift=True)
     p = FakePerception(tl, r, tagcam=HeadTagCamera(m, seed=3))
-    p.never_up = answers == "head_pose"
-    if not answers:
+    vars(p).update(kw)
+    if silent:
         p.wire.link.recv = lambda: []
     r.runner = NavRunner(r.nav, r.request, clock=r.clock, look=p.wire.link)
     assert r.runner.begin_home(start, 0.03, 0.03)["status"] == "accepted"
-    back = lambda: [s for s in r.sent if s["cmd"] == "drive-cmd" and s["vx"] < 0]  # noqa: E731
-    while not r.runner.result.done and not back() and r.clock.t < 10_000 + 400:
+    while not r.runner.result.done and not _back(r) and r.clock.t < 10_000 + 400:
         r._advance(0.05)
         r.runner.tick()
+    return r, p
+
+
+@pytest.mark.parametrize("answers", [True, False, "head_pose"])
+def test_dock_align_looks_go_through_the_link(homed, tl, answers):
+    """座前對位（`dock_align`）的遠、近兩次也走這條收送；感知端沒有回覆就不倒退。"""
+    r, p = _dock_run(homed, tl, silent=not answers, never_up=answers == "head_pose")
     looks = [e["data"] for e in r.runner.result.events if (e.get("data") or {}).get("detail") == "dock_align"]
     assert p.reqs.bad == p.reqs.ignored == p.reqs.limited == 0 and all(up and v < 1e-3 for _, up, v in p.active)
     if answers is True:
-        assert [(q["at"], q["result"], q["tags"]) for q in looks[-2:]] == [("far", "ok", [100, 101]), ("near", "ok", [100, 101])] and back()
+        assert [(q["at"], q["result"], q["tags"]) for q in looks[-2:]] == [("far", "ok", [100, 101]), ("near", "ok", [100, 101])] and _back(r)
     else:
-        assert r.runner.result.cause == "dock_align" and not back() and {q["result"] for q in looks} == {"not_seen"}
+        assert r.runner.result.cause == "dock_align" and not _back(r) and {q["result"] for q in looks} == {"not_seen"}
+
+
+def _streaks(looks):
+    """每一段連續的 `look_up`：從第一則到接著的低頭或結束（沒帶 pose 的那一則）幾秒。"""
+    out, t0 = [], None
+    for t, q in looks:
+        if q.get("pose") == "look_up":
+            t0 = t if t0 is None else t0
+        elif t0 is not None:
+            out.append(t - t0)
+            t0 = None
+    assert t0 is None, "最後一段抬頭之後沒有低頭也沒有結束"
+    return out
+
+
+@pytest.mark.parametrize("talk", [None, (0.5, 200.0)])
+@pytest.mark.parametrize("what", ["tags", "door", "dock"])
+def test_every_look_up_ends_well_before_the_duckd_limit(home, homed, tmp_path, tl, what, talk):
+    """每一段抬頭不超過 9 s，之後一定低頭或結束：正常流程碰不到 duckd 的抬頭上限（`LOOK_UP_MAX_S` 60 s），對話很久也一樣。"""
+    if what == "tags":
+        r, p = _tag_run(home, tl, talk=talk)
+        looks = r.looks
+    elif what == "dock":
+        r, p = _dock_run(homed, tl, talk=talk)
+        looks = r.looks
+    else:
+        go, _, p, _ = _door_run(homed, tmp_path, tl, {"reason": "ok", "open_above_m": 0.6}, talk=talk)
+        assert go["errand"]["code"] == ("door_closed" if talk else "room_unreachable")
+        looks = p.rig.looks
+    got = _streaks(looks)
+    assert p.active and got and max(got) <= 9.0, got
+    if talk:
+        assert max(got) > 7.5  # 真的用完一次的時間，不是根本沒看
+
+
+def test_blocked_reason_is_only_recorded(home, tl, monkeypatch):
+    """duckd 回的 `look.last.blocked` 記進那一次抬頭的紀錄；走法和沒有這個欄位時一樣。"""
+    plain, _ = _tag_run(home, tl)
+    assert all(x["blocked"] == [] for x in plain.runner.result.head_look["raised"])
+    handle, n = BeatRig._fake_handle, []
+
+    def blocked(self, req):
+        rep = handle(self, req)
+        if req.get("pose"):
+            n.append(1)
+            rep["look"]["last"]["blocked"] = {2: "conversation", 3: "conversation", 4: "time_limit"}.get(len(n))
+        return rep
+
+    monkeypatch.setattr(BeatRig, "_fake_handle", blocked)
+    r, _ = _tag_run(home, tl)
+    a, b = plain.runner.result, r.runner.result
+    assert [x["blocked"] for x in b.head_look["raised"]][:2] == [["conversation", "time_limit"], []]
+    assert (b.ok, r.true, r.clock.t, _details(r)) == (a.ok, plain.true, plain.clock.t, _details(plain))
+
+
+@pytest.mark.parametrize("rep", [None, {}, {"look": None}, {"look": {"last": None}}, {"look": {"last": {"blocked": 3}}}])
+def test_odd_replies_leave_the_record_empty(home, rep):
+    r = BeatRig(home, tag_localization=True)
+    r.runner.result.head_look["raised"].append({"blocked": []})
+    r.runner._note_up_blocked(rep)
+    assert r.runner.result.head_look["raised"] == [{"blocked": []}]
 
 
 def test_nothing_is_requested_when_off(home, tl):
@@ -447,10 +517,18 @@ def test_no_request_before_a_heartbeat_gets_through(home):
     assert w.out == []
 
 
-def _door_run(homed, tmp_path, tl, view, sigma=0.02, door_look=True):
+def _door_run(homed, tmp_path, tl, view, sigma=0.02, door_look=True, talk=None):
     from duck_perception.door_view import DoorView
     rig, m0, doc = _rig(homed, [DOOR, *WALLS], tmp=tmp_path, sigma=sigma)
     p = FakePerception(tl, rig, view=DoorView(**view), tags=False, door=door_look)
+    p.talk, rig.looks, ask = talk, [], rig.request
+
+    def request(q):
+        if q.get("cmd") == "head-look":
+            rig.looks.append((rig.clock.t, dict(q)))
+        return ask(q)
+
+    rig.request = request
     ys = []
     go, out = tapgo(rig, m0, doc, tmp_path, place="brother_room", look=p.wire.link, hook=lambda n, r: ys.append(r.true[1]))
     data = next(o["data"] for o in out if o["type"] == "event" and "door_view" in (o.get("data") or {}))
