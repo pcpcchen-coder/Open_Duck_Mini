@@ -188,7 +188,7 @@ def test_camera_busy_at_open_aborts_with_hint(tmp_path):
         raise CameraError("開不了 /dev/video0（被別的程式占用、沒有 video 群組權限，或鏡頭沒接好）")
 
     run.open_source = busy
-    with pytest.raises(CalibAbort, match="front_service"):
+    with pytest.raises(CalibAbort, match="別的程式"):
         run.run(tmp_path / "c.json")
     assert list(tmp_path.iterdir()) == []
     assert duckd.log[-1] == {"cmd": "head-look", "source": "mission", "release": True}
@@ -332,6 +332,7 @@ def test_calibration_through_uvc_needs_mirror_restored(tmp_path):
         for _ in pairs:
             f = src.read()
             s.add_stereo_view(f.left[:, :, 0], f.right[:, :, 0])
+        src.close()
         r = s.calibrate_stereo()
         # 沒還原（兩眼對調、各自左右相反）＝鏡中的世界，校正**照樣成功**、基線也對：光看校正數字分不出來，
         # 所以校正程式要先做遮左鏡頭檢查（下一個測試）
@@ -362,6 +363,7 @@ def test_cover_check_through_uvc_without_mirror_restore(tmp_path):
     for mirror, expect_left_dark in ((True, True), (False, False)):
         src = _uvc(tmp_path, [_raw_mirrored(dark_left, right)], mirror=mirror)
         f = src.read()
+        src.close()
         lm, rm = cv2.cvtColor(f.left, cv2.COLOR_BGR2GRAY).mean(), cv2.cvtColor(f.right, cv2.COLOR_BGR2GRAY).mean()
         assert bool(lm < rm) is expect_left_dark
 

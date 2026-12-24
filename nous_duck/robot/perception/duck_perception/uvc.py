@@ -11,7 +11,7 @@
 - 讀不到：連續 `max_failures` 次就丟 `CameraLost`（例如 USB 掉線），**不回傳舊畫面**。
 - 影像只在記憶體裡（`Frame.left`／`Frame.right`），這個模組沒有寫檔、編碼或傳送影像的功能。
 
-眼睛沒在顯示就不開（ADR-0013 §2.3）：開鏡頭前與串流中每秒問一次 duckd 眼睛的心跳（`eyes_gate`）；
+眼睛沒在顯示就不開（ADR-0013 §2.3）：開鏡頭前與串流中每 0.25 秒問一次 duckd 眼睛的心跳（`eyes_gate`）；
 不合格就不開、已開就關，丟 `CameraBlocked` 並照實說原因。**沒有旁路。**
 
 鏡頭狀態：開著時每秒送一次給 duckd（UDP `127.0.0.1:8793`，`{"v":1,"kind":"status","source":"face","ok":…,"mock":false,"detail":…}`），
@@ -20,7 +20,7 @@ duckd（F 線 PR #85）：`ok:true` 且 `mock:false` 才算開著，3 秒內沒�
 狀態不管呼叫端有沒有要送方位都會送。
 
 隱私：已知限制（面板沒有回讀、硬體指示燈沒裝，見 `eyes_gate`）解決之前，鏡頭只在使用者知情的測試時開
-（`duck_perception.live`、`duck_perception.camera_check`），不做常駐服務。
+（`duck_perception.live`、`duck_perception.camera_check`）；`camera_service` 寫好了但沒有部署。
 """
 
 from __future__ import annotations
@@ -33,7 +33,11 @@ from typing import Callable
 import numpy as np
 
 from .camera import AR0144_BASELINE_M, CameraModel, Frame, StereoRig
+from .camera_lock import BorrowLock
 from .eyes_gate import CHECK_EVERY_S
+
+#: 開著時多久送一次「開著」給 duckd（秒）。
+ANNOUNCE_EVERY_S = 1.0
 
 VENDOR_ID = "26e0"
 PRODUCT_ID = "ccb1"
@@ -57,6 +61,10 @@ class CameraError(RuntimeError):
 
 class CameraLost(CameraError):
     """開著之後讀不到畫面（例如 USB 掉線）。"""
+
+
+class CameraBusy(CameraError):
+    """別的程式正在用鏡頭（`camera_lock`）。"""
 
 
 class CameraBlocked(CameraError):
@@ -180,8 +188,10 @@ class UvcStereoSource:
         clock: Callable[[], float] = time.monotonic,
         eyes_gate=None,
         announce: Callable[[bool, str], None] | None = None,
+        lock=None,
     ) -> None:
-        """`eyes_gate`（有 `check() -> GateResult`）與 `announce(ok, detail)` 只給測試換成假的；預設是問 duckd、送 UDP。"""
+        """`eyes_gate`（有 `check() -> GateResult`）與 `announce(ok, detail)` 只給測試換成假的；預設是問 duckd、送 UDP。
+        `lock`：同時只有一個程式開鏡頭（`camera_lock`）。預設照手動工具的方式向常駐服務借；常駐服務自己傳 `ServiceLock`。"""
         from .eyes_gate import DuckdEyesGate
 
         self._gate = DuckdEyesGate() if eyes_gate is None else eyes_gate
@@ -203,12 +213,24 @@ class UvcStereoSource:
             self._say(False, f"blocked: {g.reason}")
             raise CameraBlocked(f"眼睛沒在顯示，不開鏡頭：{g.reason}")
         self.last_gate = g
-        self._cap = (open_capture or open_cv_capture)(self.node, mode)
-        self._seq = 0
-        self._failures = 0
-        self._closed = False
-        self.actual = self._check_mode()
+        self._lock = BorrowLock() if lock is None else lock
+        try:
+            got = self._lock.acquire()
+        except OSError as exc:
+            raise CameraError(f"鏡頭的鎖檔不能用：{exc}") from exc
+        if not got:
+            raise CameraBusy("別的程式正在用鏡頭")
+        try:
+            self._cap = (open_capture or open_cv_capture)(self.node, mode)
+            self._seq = 0
+            self._failures = 0
+            self._closed = False
+            self.actual = self._check_mode()
+        except BaseException:
+            self._lock.release()
+            raise
         self._next_check = self.clock() + CHECK_EVERY_S
+        self._next_announce = self.clock() + ANNOUNCE_EVERY_S
         self._say(True, "streaming")
 
     def _say(self, ok: bool, detail: str) -> None:
@@ -224,10 +246,11 @@ class UvcStereoSource:
                 self._cap.release()
             except Exception:  # noqa: BLE001 關的時候出錯也要算關了
                 pass
+            self._lock.release()
             self._say(False, detail)
 
     def _periodic(self) -> None:
-        """每秒：再查一次眼睛的心跳，並重送「開著」。"""
+        """每 `CHECK_EVERY_S` 再查一次眼睛的心跳；每 `ANNOUNCE_EVERY_S` 重送「開著」。"""
         now = self.clock()
         if now < self._next_check:
             return
@@ -237,7 +260,9 @@ class UvcStereoSource:
         if not g.ok:
             self._shutdown(f"blocked: {g.reason}")
             raise CameraBlocked(f"眼睛沒在顯示，關掉鏡頭：{g.reason}")
-        self._say(True, "streaming")
+        if now >= self._next_announce:
+            self._next_announce = now + ANNOUNCE_EVERY_S
+            self._say(True, "streaming")
 
     def _check_mode(self) -> dict:
         import cv2

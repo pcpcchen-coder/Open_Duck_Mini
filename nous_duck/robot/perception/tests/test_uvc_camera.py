@@ -505,3 +505,63 @@ def test_downscaled_detector_maps_back_to_full_pixels():
     assert d.landmarks[0] == (140.0, 80.0) and eyes_above_mouth(d) is True
     with pytest.raises(ValueError):
         det.detect(np.zeros((240, 320, 3), np.uint8))
+
+
+# ---- 檢查頻率與鏡頭的鎖（2026-12-24） ----
+
+
+def test_eyes_checked_every_quarter_second_but_announced_once_a_second(tmp_path):
+    t = [100.0]
+    gate, said = FakeGate(), Announcements()
+    cap = FakeCapture()
+    cap.grab = lambda: True
+    src = make_source(tmp_path, cap, eyes_gate=gate, announce=said, clock=lambda: t[0])
+    for _ in range(80):  # 4 秒、每 0.05 秒一張
+        t[0] += 0.05
+        src.grab()
+    assert 14 <= gate.calls <= 17  # 開之前 1 次，之後每 0.25 秒 1 次
+    assert 4 <= len(said) <= 5 and all(ok for ok, _ in said)
+    src.close()
+
+
+def test_eyes_stopping_closes_camera_within_quarter_second(tmp_path):
+    from duck_perception.eyes_gate import GateResult
+
+    t = [100.0]
+    cap = FakeCapture()
+    src = make_source(tmp_path, cap, eyes_gate=FakeGate(GateResult(True), GateResult(False, "stale（假）")), clock=lambda: t[0])
+    with pytest.raises(CameraBlocked):
+        while t[0] < 101.0:
+            t[0] += 0.05
+            src.grab()
+    assert t[0] <= 100.31 and cap.released
+
+
+def test_only_one_source_at_a_time_and_close_releases(tmp_path):
+    from duck_perception.camera_lock import ServiceLock
+    from duck_perception.uvc import CameraBusy
+
+    a = make_source(tmp_path, FakeCapture(), lock=ServiceLock())
+    opened = []
+    node = tmp_path / "video0"
+    with pytest.raises(CameraBusy):
+        UvcStereoSource(UvcDevice(node, "fake"), mode=SMALL_MODE, open_capture=lambda n, m: opened.append(1), eyes_gate=FakeGate(),
+                        announce=Announcements(), lock=ServiceLock())
+    assert opened == []  # 連裝置都沒有碰
+    a.close()
+    make_source(tmp_path, FakeCapture(), lock=ServiceLock()).close()
+
+
+def test_failed_open_releases_lock(tmp_path):
+    from duck_perception.camera_lock import ServiceLock
+
+    def fail(n, m):
+        raise CameraError("開不了（假）")
+
+    node = tmp_path / "video0"
+    node.write_text("")
+    with pytest.raises(CameraError):
+        UvcStereoSource(UvcDevice(node, "fake"), mode=SMALL_MODE, open_capture=fail, eyes_gate=FakeGate(), announce=Announcements())
+    lock = ServiceLock()
+    assert lock.acquire()
+    lock.release()
