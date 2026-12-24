@@ -224,6 +224,19 @@ CONSOLE_NAV_MAP=home.duckmap.json bash nous_duck/robot/deploy/pi4/deploy_console
 | `deploy_console.sh` | 和以前一樣，不加參數 | 加 `--tracks-via-duckd`（履帶分頁經 duckd 開車，不借匯流排，開車時照常對話） | `CONSOLE_TRACKS_VIA_DUCKD=0`／`=1` |
 | IMU 校正檔 | 不檢查 | 檢查 `~/duck/imu_calibration.json`：沒有就提醒（陀螺儀比例係數用 1.0），**不寫檔** | — |
 
+**duckd 讀導航地圖的兩個開關**（預設都不加，部署腳本不會自己打開；讓 duckd 讀真實地圖要使用者同意）：
+
+| 參數 | 打開什麼 | 車會不會動 |
+|---|---|---|
+| `--nav-places` | 回報地圖上的地點 ID（給 Nous 端填房間叫法） | 不會 |
+| `--voice-go-to` | 用說的出發：`go_to`、`return_home` | **會自己開車** |
+
+兩個都要和 `--nav-map`、`--nav-python` 一起給，並先跑過 `deploy_nav.sh`。`DUCKD_EXTRA_ARGS` 會**取代**預設參數，拆腿版要自己把 `--tracks` 寫回去。只開清單的寫法（沒在 Pi 上跑過）：
+
+```bash
+DUCKD_EXTRA_ARGS="--tracks --nav-places --nav-map ~/duck/nav/maps/home.duckmap.json --nav-python ~/duck/nav-venv/bin/python --nav-dir ~/duck/nav" bash nous_duck/robot/deploy/pi4/deploy_duckd.sh
+```
+
 > **還沒有航向回饋**：經 duckd 開車要等 J1（track_core 接 BNO055 航向回饋）與 duckd 持有 BNO055 那批合併後才有。
 > 使用者 12-19 的決定是「移動一律參考 BNO055」，所以在那之前**不建議用它開車**；這裡只是先把預設路徑切到經 duckd。
 

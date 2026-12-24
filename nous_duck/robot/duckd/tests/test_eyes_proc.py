@@ -171,3 +171,26 @@ def test_localctl_eyes_reinit_confirms_only_with_a_real_panel(proc):
     r = eyes_reinit(hw, hard=False)
     assert r["ok"] and r["status"] == "confirmed" and r["hard"] is False
     assert eyes_reinit(None, True)["ok"] is False
+
+
+def test_two_processes_writing_the_same_preview_do_not_steal_each_others_temp_file(tmp_path, monkeypatch):
+    """新舊兩個眼睛行程可能同時在寫同一張預覽：暫存檔要各用各的（以前同名，os.replace 會找不到檔案）。"""
+    import numpy as np
+
+    from duckd import eyes_out
+
+    a, b = eyes_out.EyesOutput(tmp_path / "eyes.png"), eyes_out.EyesOutput(tmp_path / "eyes.png")
+    img = np.zeros((240, 240, 3), dtype=np.uint8)
+    real, busy = eyes_out.os.replace, []
+
+    def replace(src, dst):  # a 寫好暫存檔、還沒換上去時，b 整個寫完一次
+        if not busy:
+            busy.append(1)
+            monkeypatch.setattr(eyes_out.os, "getpid", lambda: 2)
+            b.write_panel(img, img)
+        real(src, dst)
+
+    monkeypatch.setattr(eyes_out.os, "getpid", lambda: 1)
+    monkeypatch.setattr(eyes_out.os, "replace", replace)
+    a.write_panel(img, img)
+    assert [p.name for p in tmp_path.iterdir()] == ["eyes.png"]

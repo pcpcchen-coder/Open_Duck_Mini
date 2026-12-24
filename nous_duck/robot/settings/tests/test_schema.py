@@ -192,3 +192,12 @@ def test_panel_refresh_settings_match_duckd_defaults_and_range():
         s.validate(0)
         with pytest.raises(SettingError):
             s.validate(601)
+
+
+def test_page_text_has_no_markdown_bold():
+    """設定頁把說明當純文字顯示，不解析 markdown：寫 `**粗體**` 會原樣露出星號（2026-12-24 截圖時發現）。"""
+    import json
+    from dataclasses import asdict
+    bad = [s.key for s in SETTINGS if "**" in json.dumps(asdict(s), ensure_ascii=False, default=str)]
+    bad += [f"分區 {x}" for x in schema.SECTIONS if "**" in str(x)]
+    assert not bad, bad

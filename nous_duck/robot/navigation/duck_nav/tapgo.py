@@ -73,6 +73,8 @@ MESSAGES = {
     "lock_unreadable": "讀不到任務鎖（權限不對？），不知道有沒有任務在跑，先不動作",
     "operator_driving": "有人正在用控制台開車（或剛按停止，3 秒內）：等一下再啟動",
     "low_voltage": "電壓太低，身體程式剛停過車（{wait}）：請充電或換電池再出發",
+    "tilt": "車身是歪的{deg}：請把鴨子扶正放平，等十幾秒再出發",
+    "tilt_unknown": "讀不到車身傾角，不知道有沒有歪，不出發",
     "duckd_unreachable": "連不上鴨子的身體程式（duckd），不知道鴨子現在在哪",
     "pose_unknown": "不知道鴨子現在在哪：請先把鴨子擺回家按「鴨子在家」，或在地圖上指定",
     "outside_map": "點在地圖外",
@@ -135,6 +137,20 @@ def low_voltage_hold(status: dict | None) -> float | None:
         return float(rem) if rem is not None and float(rem) > 0 else None
     except (TypeError, ValueError):
         return None
+
+
+def tilt_problem(status: dict | None) -> dict | None:
+    """duckd 的傾角（A 線 #345）讓任務不能出發的原因：還沒解除或現在就歪著 → `tilt`；讀不到 → `tilt_unknown`。
+    沒有 `tilt` 這個欄位（舊版 duckd）回 None：舊版沒有傾角保護，這裡不擋，照原本的規則。"""
+    t = (status or {}).get("tilt") if status and status.get("ok") else None
+    if not isinstance(t, dict):
+        return None
+    deg, stop = t.get("deg"), t.get("stop_deg")
+    if t.get("latched") or (deg is not None and stop is not None and deg >= stop):
+        return {"tilt": "tilt", "tilt_deg": deg}
+    if not t.get("monitored") or deg is None:
+        return {"tilt": "tilt_unknown", "tilt_deg": None}
+    return None
 
 
 def operator_driving(status: dict | None) -> bool:
@@ -391,6 +407,9 @@ class Checker:
             return fail("lock_unreadable")
         if busy:
             return fail("busy")
+        if isinstance(operator, dict) and operator.get("tilt"):
+            deg = operator.get("tilt_deg")
+            return fail(operator["tilt"], deg="" if deg is None else f"（現在 {deg:.0f}°）")
         if isinstance(operator, dict) and operator.get("low_voltage_hold_s") is not None:
             return fail("low_voltage", wait=f"約 {operator['low_voltage_hold_s']:.0f} 秒內不能開")
         if operator:
@@ -596,6 +615,9 @@ def current_pose(duck_map: DuckMap, state_dir: Path, request, boot: str | None) 
     if marks is None:
         return None, "duckd_unreachable", None, False
     st, why = read_pose(state_dir, duck_map.map_version, marks, boot)
+    tilt = tilt_problem(status)
+    if tilt is not None:  # 最優先：歪著時誰都不能開，要人來扶
+        return st, why, marks, tilt
     hold = low_voltage_hold(status)
     if hold is not None:  # 低電壓保留期優先：這時擁有權已清掉，不能當成人在開車
         return st, why, marks, {"low_voltage_hold_s": hold}
@@ -797,6 +819,8 @@ RESULT_ZH = {
     "timeout": "超過預估時間，停下來了",
     "internal_error": "導航程式出錯，已停車",
     "low_voltage": "電壓太低，停下來了，請充電或換電池",
+    "tilt": "車身歪了，停下來了，請把鴨子扶正",
+    "tilt_unknown": "讀不到車身傾角，停下來了",
     "local_voice": "聽到停止，任務取消",
     "voice_not_listening": "停止句沒在聽了，先停下來",
     "dock_failed": "沒有接上充電座",

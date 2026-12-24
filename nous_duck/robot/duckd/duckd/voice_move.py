@@ -6,7 +6,7 @@
 接受；不複誦、受理後直接動；導航任務進行中拒絕；左右一律是鴨子自己的左右（`turn_deg` 正＝左＝逆時針）。
 
 流程：
-1. 立刻能判斷的先判斷：履帶有沒有、開關（設定 `features.voice_move`，**預設關**）、上限（**拒絕、不夾限**）、在場（和語音出發同一套）、身體（急停、跌倒、電壓、throttled）、
+1. 立刻能判斷的先判斷：履帶有沒有、開關（設定 `features.voice_move`，預設開）、上限（**拒絕、不夾限**）、在場（和語音出發同一套）、身體（急停、跌倒、電壓、throttled）、
    導航任務（`busy_mission`）、控制台正在開（`controller_active`）。
 2. 開始送任務心跳給 duck-voice，等它回「停止句在聽」。**沒在聽就不動**（`voice_not_listening`）。這段通常幾十毫秒，
    最多 `ARM_MAX_S`；ack 等這段結束才送，所以 accepted 就代表已經開始動。
@@ -15,7 +15,7 @@
 4. 到了、被停、或出錯：照減速斜坡停，停穩後送一次 `walk_done`，`actual` 是停穩後量到的。
 
 **沒有防撞**：這裡不看前方鏡頭，前面有東西會撞上；後退本來就看不到。靠短距離、慢速、有人在場、停止句。
-行駛中 throttled 只在出發前查一次；行駛中的電壓由 `TrackDrive` 的低電壓停車管。
+行駛中的電壓由 `TrackDrive` 管：驅動舵機低電壓、Pi 欠壓都停車（`failed`、`low_voltage`，`data.cause` 分得出是哪一種）。
 與 Nous 斷線時照走完（最多十幾秒；停止句是鴨子本機的，不受影響），`walk_done` 重連後補送。
 
 只對校正檔裡的兩顆驅動舵機下指令（經 `TrackDrive`）；鎖住的髖部舵機（10、11、20、21）不在這條路上。
@@ -53,6 +53,7 @@ SETTLE_MAX_S = 2.0
 #: TurnSession 的結果 → (result, reason)
 _TURN = {"reached": ("done", None), "preempted": ("stopped", "operator"), "low_voltage": ("failed", "low_voltage"),
          "imu_lost": ("failed", "imu_lost"), "timeout": ("failed", "timeout"), "heartbeat_lost": ("failed", "timeout"),
+         "tilt": ("failed", "tilt"), "tilt_unknown": ("failed", "tilt_unknown"),
          "safety": ("failed", "hardware_fault"), "cancelled": ("stopped", "operator")}
 
 
@@ -78,7 +79,7 @@ class VoiceMoves:
 
     @property
     def enabled(self) -> bool:
-        """設定頁的 `features.voice_move`（預設關）。"""
+        """設定頁的 `features.voice_move`（預設開，使用者 2026-12-24 決定）。"""
         return self.core.features["voice_move"]
 
     @property
@@ -186,7 +187,11 @@ class VoiceMoves:
     def _settle(self, m: dict, now: float, result: str, reason: str | None) -> None:
         """照減速斜坡停（來源 mission：控制台正在開時不會停到人的操作），停穩再結算。"""
         m.update(state="settling", result=result, reason=reason, t_settle=now)
-        m["stop_ok"] = bool(self.core.tracks.stop(now, f"move: {reason or result}", source="mission").get("ok"))
+        t = self.core.tracks
+        if t.state != "ready":  # 已經在停或停好了（低電壓、急停、人按停止）：不蓋掉 last_stop 的原因
+            m["stop_ok"] = True
+            return
+        m["stop_ok"] = bool(t.stop(now, f"move: {reason or result}", source="mission").get("ok"))
 
     # ------------------------------------------------------------ 每圈（在 tracks.step 之前）
     def step(self, now: float) -> None:
@@ -231,14 +236,15 @@ class VoiceMoves:
             return self._abort(m, now, code)
         res = t.start(now, source="mission")
         if res.get("ok"):
-            m.update(yaw0=self._yaw(), dist0=self._dist(), t_start=now)
+            m.update(yaw0=self._yaw(), dist0=self._dist(), t_start=now, pi_gap0=t.pi_unmonitored_s)
             res = (t.turn(m["target"], m["id"], TURN_HEARTBEAT_S, None, now, source="mission") if m["turn"]
                    else self._drive(m, now))
             if not res.get("ok"):
                 t.stop(now, "move: not started", source="mission")
         if not res.get("ok"):
             log.warning("move：履帶開不起來：%s", res.get("error"))
-            code = {"low_voltage": "low_voltage", "preempted": "operator_driving"}.get(res.get("reason"), "not_started")
+            code = {"low_voltage": "low_voltage", "tilt": "tilt", "tilt_unknown": "tilt_unknown",
+                    "preempted": "operator_driving"}.get(res.get("reason"), "not_started")
             return self._abort(m, now, code, res.get("reason") if code == "not_started" else None)
         m.update(state="running", stop0=t.last_stop,
                  deadline=None if m["turn"] else now + abs(m["target"]) / m["speed"] * 1.5 + 3.0)
@@ -300,8 +306,8 @@ class VoiceMoves:
             return "failed", "estop"
         s = t.last_stop if t.last_stop is not m["stop0"] else None
         if s is not None:
-            if s.get("cause") == "low_voltage":
-                return "failed", "low_voltage"
+            if s.get("cause") in ("low_voltage", "tilt", "tilt_unknown"):
+                return "failed", s["cause"]
             why = str(s.get("why") or "")
             if why.startswith("estop"):
                 return "failed", "estop"
@@ -319,6 +325,11 @@ class VoiceMoves:
         key = "turn_deg" if m["turn"] else "distance_m"
         data = {"kind": "move", "result": m["result"], "requested": {key: m["target"]}, "actual": actual,
                 "duration_s": round(now - m["t_start"], 2)}
+        if m["reason"] == "low_voltage" and self.core.tracks.low_v_trip is not None:
+            data["cause"] = self.core.tracks.low_v_trip["kind"]
+        gap = self.core.tracks.pi_unmonitored_s - m["pi_gap0"]
+        if gap > 0:  # 這一趟有一段時間讀不到 Pi 供電：沒停不代表沒欠壓
+            data["pi_unmonitored_s"] = round(gap, 1)
         if self.core.body.mock:
             data["mock"] = True
         self.core._event("walk_done", request_id=m["rid"], data=data, **({"reason": m["reason"]} if m["reason"] else {}))

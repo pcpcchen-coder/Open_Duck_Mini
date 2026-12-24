@@ -401,7 +401,7 @@ class EyesOutput:
                 return
             self._png_at = now
         img = self._np.concatenate([left, self._np.zeros((left.shape[0], 16, 3), dtype=left.dtype), right], axis=1)
-        tmp = self.panel_path.with_name(self.panel_path.name + ".tmp")
+        tmp = self.panel_path.with_name(f"{self.panel_path.name}.{os.getpid()}.tmp")  # 每個行程自己的：重開時新舊兩個可能同時在寫
         self.panel_path.parent.mkdir(parents=True, exist_ok=True)
         tmp.write_bytes(encode_png(self._np.ascontiguousarray(img)))
         os.replace(tmp, self.panel_path)

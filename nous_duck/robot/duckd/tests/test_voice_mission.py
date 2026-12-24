@@ -19,6 +19,7 @@ class FakeTracks:
     def __init__(self):
         self.stops = []
         self.last_stop = None
+        self.pi_unmonitored_s = 0.0
 
     def step(self, now):
         pass
@@ -319,6 +320,20 @@ def test_running_voice_mission_continues_when_nous_link_drops():
     r.feed(json.dumps({"v": 1, "kind": "stop_phrase", "keyword_id": "STOP_YAZI_TING", "t_ms": 77, "mission_id": "x"}).encode())
     r.run(0.1)
     assert r.tracks.stops
+
+
+def test_mission_result_says_how_long_pi_power_was_not_monitored():
+    r = Rig()
+    r.converse()
+    mid, pr = r.start_mission()
+    r.tracks.pi_unmonitored_s = 12.34
+    pr.say(type="event", event="mission_done", data={"kind": "go_to", "place": "kitchen"})
+    pr.say(type="result", ok=True)
+    pr.exit(0)
+    r.run(0.1)
+    assert r.h.events("mission_done")[-1]["data"]["pi_unmonitored_s"] == 12.3
+    assert r.core.missions.last["pi_unmonitored_s"] == 12.3
+
 
 def test_stop_phrase_during_announce_cancels_without_spawning():
     r = Rig()

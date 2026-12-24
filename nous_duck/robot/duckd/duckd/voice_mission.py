@@ -68,6 +68,7 @@ _REASON = {
     "pose_unknown": "not_localized", "pose_stale": "not_localized", "not_localized": "not_localized",
     "unknown_place": "unknown_name", "navigation_off": "unsupported", "low_voltage": "low_battery",
     "voltage_unknown": "hardware_fault", "throttled": "hardware_fault", "head_not_engaged": "hardware_fault",
+    "tilt": "fallen", "tilt_unknown": "hardware_fault",
     "estop": "estop_latched", "cancelled": "cancelled",
     # 用說的短距離移動（voice_move.py）：check_motion 的 reason 本來就是列舉值
     "expired": "expired", "estop_latched": "estop_latched", "fallen": "fallen", "controller_active": "controller_active",
@@ -78,13 +79,8 @@ _REASON = {
 
 
 def _throttled(core):
-    f = getattr(core, "read_throttled", None)
-    if f is None:
-        from .walk_session import read_throttled as f  # noqa: PLC0415
-    try:
-        return f()
-    except Exception:  # noqa: BLE001
-        return None
+    """快取的旗標（pi_power.py），不會等；None＝不知道，當成不能出發。"""
+    return core.read_throttled()
 
 
 def ack_reason(code: str) -> str:
@@ -236,7 +232,8 @@ class VoiceMissions:
         if code is not None:
             return code
         cmd = self.cfg.base("check") + self.cfg.target(kind, place)
-        self.m = {"state": "checking", "kind": kind, "place": place, "rid": rid, "id": None, "t_request": now}
+        self.m = {"state": "checking", "kind": kind, "place": place, "rid": rid, "id": None, "t_request": now,
+                  "pi_gap0": self._pi_gap()}
         env = self.cfg.env()
 
         def work():
@@ -276,7 +273,8 @@ class VoiceMissions:
         t = _throttled(c)
         if t is None or (t & 0xF):
             return "throttled"
-        return None
+        tilt = c.tracks.tilt_problem(now, "mission") if c.tracks is not None else None
+        return None if tilt is None else tilt[0]
 
     def cancel(self, now: float, cause: str) -> bool:
         """Nous 的 `cancel_mission`／`stop`、對話結束等。車用操作者身分停；子行程關 stdin。"""
@@ -523,8 +521,10 @@ class VoiceMissions:
                 data = {k: v for k, v in data.items() if k not in ("pose", "path", "at", "goal", "start")}  # 只轉代碼與數值
                 if o.get("mock"):
                     data["mock"] = True
-                if name in ("mission_done", "mission_failed") and m.get("announce_timeout"):
-                    data["announce_timeout"] = True
+                if name in ("mission_done", "mission_failed"):
+                    data.update(self._pi_gap_data(m))
+                    if m.get("announce_timeout"):
+                        data["announce_timeout"] = True
                 fields = {"mission_id": m["id"], "request_id": m["rid"], "data": data}
                 if isinstance(o.get("reason"), str):
                     fields["reason"] = o["reason"]
@@ -535,6 +535,15 @@ class VoiceMissions:
             self._finish(now, ok=bool(o.get("ok")), reason=o.get("code") or o.get("reason"),
                          data={k: o[k] for k in ("cause",) if o.get(k)}, from_result=True)
 
+    def _pi_gap(self) -> float:
+        t = getattr(self.core, "tracks", None)
+        return 0.0 if t is None else t.pi_unmonitored_s
+
+    def _pi_gap_data(self, m: dict) -> dict:
+        """這一趟有一段時間讀不到 Pi 供電就帶出來：沒停不代表沒欠壓。"""
+        gap = self._pi_gap() - m["pi_gap0"]
+        return {"pi_unmonitored_s": round(gap, 1)} if gap > 0 else {}
+
     def _finish(self, now: float, ok: bool, reason, data: dict, from_result: bool = False) -> None:
         m = self.m
         if m is None:
@@ -543,7 +552,7 @@ class VoiceMissions:
             data = {**data, "cause": data.get("cause") or m["cancel_cause"]}
         if not m.get("terminal"):
             name = "mission_done" if ok else "mission_failed"
-            fields = {"mission_id": m["id"], "request_id": m["rid"], "data": {"kind": m["kind"], "place": m["place"], **data}}
+            fields = {"mission_id": m["id"], "request_id": m["rid"], "data": {"kind": m["kind"], "place": m["place"], **data, **self._pi_gap_data(m)}}
             if m.get("announce_timeout"):
                 fields["data"]["announce_timeout"] = True
             if not ok:
@@ -554,7 +563,7 @@ class VoiceMissions:
         if p is not None and p.poll() is None and not m.get("killed"):
             self._kill(m, now)
         self.last = {"mission_id": m["id"], "kind": m["kind"], "place": m["place"], "ok": ok,
-                     "reason": None if ok else reason, "cause": data.get("cause"), "at": round(now, 2)}
+                     "reason": None if ok else reason, "cause": data.get("cause"), "at": round(now, 2), **self._pi_gap_data(m)}
         if self.hb is not None and self.hb["id"] == m["id"]:
             self._end_hb(now)
         self.m = None

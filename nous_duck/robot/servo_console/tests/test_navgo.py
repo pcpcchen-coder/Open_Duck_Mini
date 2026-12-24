@@ -66,6 +66,25 @@ def wait_done(rig, timeout=10.0):
     return rig.app.navgo.status()["mission"]
 
 
+def wait_for(cond, timeout=5.0):
+    end = time.monotonic() + timeout
+    while not cond():
+        assert time.monotonic() < end, "等不到"
+        time.sleep(0.02)
+
+
+def wait_event(rig, match) -> list[str]:
+    """等事件紀錄出現。navgo 先寫任務狀態、放開鎖之後才記事件，所以看到「結束」時事件可能還沒進來。"""
+    found = []
+
+    def look_up():
+        found[:] = [e["message"] for e in rig.app.state()["events"] if match(e)]
+        return bool(found)
+
+    wait_for(look_up)
+    return found
+
+
 def test_off_by_default_and_biped(joints_file, config_file, tmp_path):  # noqa: F811
     r = Rig(joints_file, config_file, tmp_path)  # 沒有給 navgo
     assert r.app.state()["navgo"] == {"enabled": False, "running": False, "phase": None}
@@ -147,8 +166,8 @@ def test_does_not_depart(rig, setup, why):
     m = wait_done(rig)
     assert m["error"].startswith("沒有出發") and why in m["error"] and m["accepted"] is None
     assert rig.app.navgo._proc is None
-    msgs = [e["message"] for e in rig.app.state()["events"] if e["message"].startswith("點地圖出發：沒有出發")]
-    assert msgs and not any("沒有出發（沒有出發" in t for t in msgs)  # 紀錄不重複前綴
+    msgs = wait_event(rig, lambda e: e["message"].startswith("點地圖出發：沒有出發"))
+    assert not any("沒有出發（沒有出發" in t for t in msgs)  # 紀錄不重複前綴
 
 
 def test_history_throttle_does_not_block_but_is_flagged(rig):
@@ -225,21 +244,34 @@ def test_no_result_done_and_error_written_together(rig, monkeypatch):
     assert m["error"] and "沒有回結果（結束碼 3）" in m["error"] and "已補送停止" in m["error"]
 
 
+class DoneProbe:
+    """包住 NavGo 的任務鎖：每次放開鎖**之前**看一眼，記下別的執行緒第一次能看到「結束」時的 head_end。
+    不能等 `_read` 返回後才看：鎖一放開 wait_done 就可能先回來（CI 上偶發 seen 是空的），那也看不到
+    「結束」和 head_end 分兩次寫的空窗。"""
+
+    def __init__(self, nav):
+        self.nav, self.lock, self.depth, self.seen = nav, nav._lock, 0, []
+
+    def __enter__(self):
+        self.lock.acquire()
+        self.depth += 1  # RLock：同一個執行緒會巢狀拿，最外層放開時別人才看得到
+
+    def __exit__(self, *exc):
+        self.depth -= 1
+        m = self.nav._m
+        if self.depth == 0 and not self.seen and m is not None and m["stage"] == "done":
+            self.seen.append(m["head_end"])
+        self.lock.release()
+
+
 def test_head_end_waiting_written_with_done(rig, monkeypatch):
     """結束的那一刻 head_end 就要是 waiting（頁面看到結束時要知道還在等頭的結果，才會繼續問）。"""
-    g = rig.app.navgo
-    orig, seen = g._read, []
-
-    def read_then_look(m, proc):
-        orig(m, proc)
-        with g._lock:
-            seen.append((m["stage"], m["head_end"]))
-
-    monkeypatch.setattr(g, "_read", read_then_look)
+    probe = DoneProbe(rig.app.navgo)
+    monkeypatch.setattr(rig.app.navgo, "_lock", probe)
     ng(rig, "pose_home")
     ng(rig, "start", at=[1.0, 1.2], confirm=OK)
     wait_done(rig)
-    assert seen == [("done", {"state": "waiting"})]
+    assert probe.seen == [{"state": "waiting"}]
 
 
 def test_prestart_failure_from_tapgo(rig):
@@ -280,13 +312,6 @@ def test_renew_superseded_keeps_mission(rig):
 
 
 # ------------------------------------------------------------ 頭：行進中低頭看路、到了抬頭（A 線 #295；使用者 2026-12-21）
-def wait_for(cond, timeout=5.0):
-    end = time.monotonic() + timeout
-    while not cond():
-        assert time.monotonic() < end, "等不到"
-        time.sleep(0.02)
-
-
 def look(rig, **kw):
     """模擬導航程式送看路請求（C 線之後的 runner；這裡由測試代送）。"""
     return rig.fake.handle({"cmd": "head-look", "source": "mission", **kw})
@@ -342,7 +367,7 @@ def test_head_end_after_mission(rig, setup, rise, veto):
     assert he["rise"] is rise and he["rise_veto"] == veto
     if veto:
         assert "低電壓" in he["veto_text"]
-        assert any("頭沒有抬回" in e["message"] for e in rig.app.state()["events"])
+        wait_event(rig, lambda e: "頭沒有抬回" in e["message"])
     else:
         rig.run(5.0)
         assert abs(rig.fake.head_actual["head_pitch"]) < 1  # 抬回對話姿勢（mock 的角度）
@@ -502,7 +527,7 @@ def test_crash_before_departure_ends_mission(rig, monkeypatch):
     m = wait_done(rig)
     assert m["error"] == "控制台內部錯誤（ValueError）；還沒開車" and m["accepted"] is None
     assert rig.app.navgo._proc is None and not rig.app.navgo.running()
-    assert any(e["level"] == "error" and "ValueError" in e["message"] for e in rig.app.state()["events"])
+    wait_event(rig, lambda e: e["level"] == "error" and "ValueError" in e["message"])
     monkeypatch.setattr(rig.t, "rise", real)
     assert ng(rig, "pose_home")["written"]  # 不再被「任務進行中」擋
     ng(rig, "start", at=[1.0, 1.0], confirm=OK)
