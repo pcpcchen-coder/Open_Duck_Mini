@@ -158,7 +158,7 @@ class ErrandLoop:
                 "fixes": sum((q.get("data") or {}).get("detail") == "tag_fix" for q in events), "hits": b.collisions - hits0,
                 "door_view": data.get("door_view"),
                 **({"backs": self.backs} if self.watch else {}),
-                **({"look_s": round(nav._look_s, 1), "realigns": m.align_retries,
+                **({"detail": data.get("detail"), "look_s": round(nav._look_s, 1), "realigns": m.align_retries,
                     "looks": [q["data"] for q in events if (q.get("data") or {}).get("detail") == "dock_align"]} if self.align else {})}
 
     def _watch_back(self, nav, was: str | None, now: str | None, before: Pose2D, gyro_k: float) -> float:
@@ -262,6 +262,7 @@ def summary(rows: list[dict]) -> dict:
             "first_entry_lat_mm_p50_p95": [round(1000 * float(np.percentile([abs(a["lateral_m"]) for a in first], q)), 1) for q in (50, 95)] if first else None,
             "first_entry_yaw_deg_p50_p95": [round(math.degrees(float(np.percentile([abs(a["yaw_rad"]) for a in first], q))), 1) for q in (50, 95)] if first else None,
             "back_errors_mm": back_errors(backs), "realigns": sum(b.get("realigns", 0) for b in backs),
+            "gave_up_no_time": sum(b.get("detail") == "look_budget" for b in backs),
             "look_s_max": max((b.get("look_s", 0) for b in backs), default=0), "back_time_p50": round(float(np.median([b["time_s"] for b in backs]))) if backs else None,
             "touched": sum(leg["hits"] > 0 for leg in gos + backs), "time_s_p50": round(float(np.median(t))) if t else None,
             "time_s_max": round(max(t)) if t else None,
@@ -277,7 +278,7 @@ def align_groups() -> list[dict]:
     out = [{"name": "只修里程", "layout": "tags3", "goal": g, "door_closed": c, "err": BASE_ERR} for g, c in (scenes[0], scenes[2])]
     out += [{"name": n, "layout": lay, "goal": g, "door_closed": c, "err": BASE_ERR} for n, lay in (("一張", "dock1"), ("兩張", "dock2")) for g, c in scenes]
     one = {"轉身 1.5°": {"turn_err_deg": 1.5}, "倒退打滑 4%": {"back_slip": 0.04}, "標籤貼錯 10 mm": {"map_err_m": 0.01}, "標籤貼錯 20 mm": {"map_err_m": 0.02},
-           "距離誤差 10 mm": {"range_err_m": 0.01}, "距離誤差 20 mm": {"range_err_m": 0.02}, "旋轉中心 -0.016": {"icr_x": -0.016}, "旋轉中心 -0.046": {"icr_x": -0.046}}
+           "距離誤差 10 mm": {"range_err_m": 0.01}, "距離誤差 20 mm": {"range_err_m": 0.02}, "只對位": {"nav": {}}, "旋轉中心 -0.046": {"icr_x": -0.046}}
     return out + [{"name": n, "layout": "dock2", "goal": "room", "door_closed": False, "err": {**BASE_ERR, **e}} for n, e in one.items()]
 
 
