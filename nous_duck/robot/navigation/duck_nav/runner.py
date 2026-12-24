@@ -253,6 +253,7 @@ PUBLIC_PHASE = {
     "navigating": "moving",
     "final_turn": "arriving",
     "final_settle": "arriving",
+    "door_check": "arriving",  # 停在門前左右看（ADR-0035 §6），對外階段不加新的
     "undocking": "undocking",
     "dock_approach": "docking",
     "dock_turn": "docking",

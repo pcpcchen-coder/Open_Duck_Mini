@@ -277,3 +277,30 @@ def test_three_tags_make_the_room_round_trip_possible_and_low_tags_do_not():
     assert r["moved_head_up_s"] == 0 and r["tags_seen_moving"] == 0
     low = round_trip({"layout": "end2_door1", "goal": "room", "seed": 1000, "z": 0.35})
     assert low["out"]["stops"] == 0 and low["back"]["cause"] == "dead_reckoning_limit"
+
+
+def test_errand_trip_from_dock_and_back():
+    """叫人起床的來回（ADR-0035 批 5）：近的地點走得完，結果代碼與真實位置一致；關著的門停在門外、不碰。平面模擬＋mock。"""
+    from tracks_sim import errand_study as S
+
+    r = S.trip({"layout": "none", "goal": "near", "seed": 0})
+    assert r["go"]["code"] == "arrived" and r["go"]["real"] and r["back"]["code"] == "docked" and r["back"]["real"]
+    assert S.why_not_docked(r["back"]) is None and S.summary([r])["whole_ok"] == 1
+    lp = S.ErrandLoop("none", 0, door_closed=True)
+    g = lp.leg("go", S.GOALS["room"])
+    assert (g["code"], g["call"], g["hits"]) == ("door_closed", "at_door", 0) and g["true_xy"][1] < 3.7
+
+
+def test_errand_record_numbers_come_from_the_data_file():
+    """驗證紀錄 §3、§4 的數字都能從資料檔的逐趟資料重算。"""
+    from tracks_sim import errand_study as S
+    docs = Path(__file__).resolve().parents[2] / "docs" / "validation"
+    d = json.loads((docs / "data" / "errand-round-trip-sim-2026-12-24.json").read_text(encoding="utf-8"))
+    text, r = (docs / "errand-round-trip-sim-2026-12-24.md").read_text(encoding="utf-8"), S.report(d)
+    assert (r["n"], r["go_touched"], r["back_touched"], r["docked"], r["far_back_denied"], r["distance_limit"]) == (240, 0, 137, 20, 180, 86)
+    for want, got in zip(d["groups"], r["groups"]):
+        assert {k: got[k] for k in want} == want
+    for name, lay in (("不貼", "none"), ("3 張", "tags3"), ("4 張", "tags3_dock")):
+        e = r["entry_errors"][lay]
+        (a, b), (c, f) = e["lat_mm_p50_p95"], e["yaw_deg_p50_p95"]
+        assert f"| {name} | {e['n']} | {a}／{b} mm | {c}／{f}° |" in text

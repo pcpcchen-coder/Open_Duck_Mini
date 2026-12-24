@@ -1,0 +1,71 @@
+"""叫人起床的導航端（ADR-0035 批 5）：把一趟任務的結果分成 duckd 用得到的代碼。純函式。
+
+duckd 跑兩次 `tapgo run --errand`：去一次、回一次；中間在哪裡叫人看 `call`，叫幾次、聽回答、要不要回去都是 duckd 的事。
+沒給 `--errand` 時完全不用這個模組。驗證層級：單元測試＋假 duckd＋平面模擬，沒有上 Pi、沒有實機。
+"""
+
+from __future__ import annotations
+
+import math
+
+from .planner import topo_route
+
+#: 無人模式固定的速度（ADR-0035 §4.1）：不能調快，也不能調慢（走慢不確定度長得更快）
+SPEED = 0.06
+TURN_RATE = 0.29
+#: 停在目的地房間的門口這麼近（m，離門中心）才在門口叫。門前站位 0.5 m，前面有箱子時會再退一點
+AT_DOOR_M = 0.95
+#: 被人停下：不叫、不回去
+HUMAN_STOP = ("local_voice", "operator_preempted", "console_override", "console_gone")
+CODES = {
+    "go": ("arrived", "door_closed", "room_unreachable", "not_reached", "not_started", "stopped"),
+    "return": ("docked", "dock_unconfirmed", "return_failed", "not_started", "stopped"),
+}
+
+
+def room_door(duck_map, pose, goal_xy):
+    """站在目的地房間門外：回傳那扇門；已經在房間裡、還隔著別的門、離門太遠都是 None。"""
+    if pose is None:
+        return None
+    here, goal = duck_map.room_at(pose.x, pose.y), duck_map.room_at(*goal_xy)
+    if not here or not goal or here == goal:
+        return None
+    route = topo_route(duck_map, here, goal) or []
+    if len(route) != 1:
+        return None
+    d = route[0]
+    return d if math.hypot(pose.x - d.center[0], pose.y - d.center[1]) <= AT_DOOR_M else None
+
+
+def _cannot_enter(reason, cause, data) -> bool:
+    """因為「過不去」或「看不清楚」停下（不是安全、硬體、定位的原因）。"""
+    if reason == "door_closed":
+        return True
+    if reason == "blocked":  # 履帶卡住也是 blocked，那不是門的事
+        return cause in (None, "front_obstacle") and data.get("detail") != "gait_did_not_start"
+    # 頭停放、放鬆（data.blocked）是頭不能用，不是門口看不清楚
+    return reason == "lost" and cause == "vision_unavailable" and not data.get("blocked")
+
+
+def summarize(leg: str, *, started: bool, ok: bool, reason=None, cause=None, data: dict | None = None,
+              duck_map=None, pose=None, trusted: bool = False, goal_xy=None, near: str | None = None) -> dict:
+    """一趟的結果 → `{leg, code, call, door, near}`。`trusted`：停下時的位置還可信（不確定度在上限內）。"""
+    data = data or {}
+    out = {"leg": leg, "code": None, "call": "none", "door": None, "near": near if trusted else None}
+    if cause in HUMAN_STOP:
+        out["code"] = "stopped"
+    elif not started:
+        out["code"] = "not_started"
+    elif leg == "return":
+        unconfirmed = reason == "dock_failed" and data.get("reached_contact") is True
+        out["code"] = "docked" if ok else "dock_unconfirmed" if unconfirmed else "return_failed"
+    elif ok:
+        out.update(code="arrived", call="inside")
+    else:
+        door = room_door(duck_map, pose, goal_xy) if trusted and _cannot_enter(reason, cause, data) else None
+        if door is None:
+            out["code"] = "not_reached"
+        else:
+            closed = reason == "door_closed" and (data.get("door_view") or {}).get("face") == "flat"
+            out.update(code="door_closed" if closed else "room_unreachable", call="at_door", door=door.id)
+    return out
