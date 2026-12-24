@@ -14,7 +14,8 @@
     <p><span id="conn-chip" class="chip">連線中…</span> <span id="mode-chip" class="chip" hidden>模擬匯流排</span> <span id="auth-chip" class="chip" hidden title="伺服器沒有開 token 檢查：同一個網路裡的任何人都能操作">不需 token（區網內都能操作）</span></p>
   </div>
   <div class="top-actions">
-    <button type="button" id="btn-connect" class="btn">連線匯流排</button>
+    <button type="button" id="btn-connect" class="btn" aria-describedby="release-note">連線匯流排</button>
+    <span id="release-note" class="chip warn" hidden>⚠ 結束後頭可能會自己抬起來（約 4 秒），手請離開頭部</span>
     <button type="button" id="btn-torque-on" class="btn">全部出力</button>
     <button type="button" id="btn-torque-off" class="btn">全部放鬆</button>
     <button type="button" id="btn-hold" class="btn">停在這裡</button>

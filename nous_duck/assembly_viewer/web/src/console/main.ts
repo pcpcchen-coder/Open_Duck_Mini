@@ -642,6 +642,8 @@ function renderTop(s: ConsoleState): void {
       ? "只做維修（偏移、舵機設定、掃描、單顆測試）。進入時 duckd 先把頭放下、車停下、讓出匯流排，對話暫停；這段時間不能開車、不能從操控頁動頭。結束：控制台放開，還給 duckd"
       : "進入：duckd 先把頭放到休息姿勢並放鬆、放開匯流排，控制台才連線。結束：控制台放開（不改扭力），再還給 duckd")
     : "";
+  // 還給 duckd 後，借出前是自動接手而且現在是醒著時段，頭會自己抬回對話姿勢：按之前就要看得到
+  $("#release-note").hidden = !(s.connected && h?.enabled);
   if (operate && !s.connected && h?.enabled) chip.textContent = "操控模式：匯流排、IMU、眼睛都在 duckd 手上（控制台經 duckd 操控）";
   const hn = document.getElementById("handoff-note");
   if (hn) {
