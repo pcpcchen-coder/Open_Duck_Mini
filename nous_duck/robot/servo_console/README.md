@@ -35,7 +35,7 @@
 | 舵機異常旗標 | 舵機自己回報的電壓、溫度、電流、過載等旗標：警告（不自動停止） |
 | 瀏覽器斷線 | 超過 2 秒沒有任何請求：停止移動、**維持出力**（避免懸空時摔下來） |
 | 釋放／服務重啟 | 只釋放序列埠、I2C、GPIO，**不改扭力狀態** |
-| 硬體衝突 | 連線前檢查 `/dev/ttyACM0`、`/dev/i2c-1`、`/dev/gpiochip*` 有沒有被其他程式開著（例如上游走路程式），有就拒絕 |
+| 硬體衝突 | 連線前檢查 `/dev/ttyACM0`、`/dev/i2c-1`、`/dev/gpiochip*` 有沒有被其他程式開著（例如上游走路程式），有就拒絕。例外：BNO055 由 duckd 持有時控制台不開 I2C，這時不檢查 `/dev/i2c-1`（duckd 會一直開著它）。拒絕的原因會寫進服務紀錄 |
 | 存取 | **預設不需要 token**（使用者在家裡區網使用，2026-11-25 決定）：同一個網路裡任何人只要知道網址，都能讓舵機動、改偏移設定，頁面上方會標「不需 token」。要開：伺服器加 `--require-token`（部署時 `CONSOLE_REQUIRE_TOKEN=1`），API 就要標頭 `X-Duck-Token`；token 在 Pi 的 `~/.config/nous-duck/console_token`（600），網址用 `#t=<token>` 帶進頁面 |
 
 **拆腿版（`body_profile=legless`，2026-12-11）**：`~/duck/body_profile.json` 寫 `{"body": "legless"}`（或 `--body-profile legless`）時，關節表拿掉 ID 12～14、22～24（不 ping、不讀、不寫，也不算「沒有回應的舵機」）；ID 10、11、20、21 **鎖定關扭力**：「全部出力」會略過它們、只對它們按出力會被拒絕；連線時與每次讀狀態時發現它們開著扭力就關掉並讀回，關不掉發停止等級的警報「請直接關舵機電源」。沒有內建的站姿、零位（只有頭頸能動），自訂姿勢存在另一個檔案。偏移存檔只改表上關節的值，拆掉關節的偏移留在 `duck_config.json` 裡，換回雙足時還在。設定檔和 duckd 共用，見 [`servo_console/body_profile.py`](servo_console/body_profile.py)。頁面、3D 與操控見下面「拆腿版的頁面」。驗證層級：單元測試＋模擬匯流排（`tests/test_body_profile.py`），沒有實機。

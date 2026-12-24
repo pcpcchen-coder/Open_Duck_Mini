@@ -492,3 +492,60 @@ def test_rest_guard_passed_through(rig):
     g = rig.app.state()["tracks"]["awake"]["rest_guard"]
     assert g["active"] is False and g["local_conversation"] is True and g["local_conversation_started_at"] is not None
     assert rig.fake.handle({"cmd": "fake-awake", "block": "nod"})["reason"] == "invalid"
+
+
+# ---------------------------------------------------------------- 取得舵機控制：duckd 讓出匯流排後仍開著 I2C（2026-12-24 實機每次都失敗）
+DUCKD_PROC = (3572250, "python -m duckd --body head")
+
+
+def _with_users(rig, port=(), i2c=()):
+    rig.app.controller.port_users = lambda: list(port)
+    rig.app.controller.i2c_users = lambda: list(i2c)
+    return rig.app.controller
+
+
+def test_connect_ok_when_duckd_keeps_i2c_for_imu(rig):
+    c = _with_users(rig, i2c=[DUCKD_PROC])
+    rig.run(1.5)
+    rig.app.command("connect", {})
+    assert c.connected and not rig.sensors.is_open()  # 控制台自己沒有開 I2C
+    rig.app.release()
+
+
+def test_connect_asks_duckd_again_when_ownership_unknown(rig):
+    """上次問 duckd 逾時：連線前重問，不會因為不知道就誤擋。"""
+    c = _with_users(rig, i2c=[DUCKD_PROC])
+    real, rig.fake.handle = rig.fake.handle, lambda req: None  # duckd 忙著，這段時間都問不到
+    rig.run(1.5)
+    assert not rig.t.imu_owned()
+    rig.fake.handle = real
+    rig.app.command("connect", {})
+    assert c.connected and not rig.sensors.is_open()
+    rig.app.release()
+
+
+def test_connect_still_refused_when_serial_port_busy(rig, caplog):
+    c = _with_users(rig, port=[(4242, "python v2_rl_walk_mujoco.py")], i2c=[DUCKD_PROC])
+    rig.run(1.5)
+    with pytest.raises(CommandError, match="4242"):
+        rig.app.command("connect", {})
+    assert not c.connected
+    assert "取得舵機控制失敗" in caplog.text and "4242" in caplog.text  # 原因寫進服務紀錄
+    assert any(e["level"] == "error" and "4242" in e["message"] for e in rig.app.state()["events"])
+
+
+def test_connect_still_checks_i2c_when_console_reads_imu_itself(joints_file, config_file, tmp_path):  # noqa: F811
+    """舊版 duckd 不持有 BNO055：控制台會自己開 I2C，別人占著就照舊拒絕。"""
+    r = Rig(joints_file, config_file, tmp_path, cmds=PRE_A2_CMDS)
+    c = _with_users(r, i2c=[(4242, "python other_imu.py")])
+    r.run(1.5)
+    with pytest.raises(CommandError, match="4242"):
+        r.app.command("connect", {})
+    assert not c.connected and not r.sensors.is_open()
+
+
+def test_same_process_listed_once(rig):
+    c = _with_users(rig, port=[DUCKD_PROC], i2c=[DUCKD_PROC])
+    with pytest.raises(CommandError) as e:
+        c.connect()
+    assert str(e.value).count("3572250") == 1

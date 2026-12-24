@@ -170,12 +170,21 @@ class ConsoleApp:
             lent = self.handoff.lend()
         except HandoffError as exc:
             c.log("error", str(exc))
+            log.warning("取得舵機控制失敗：%s", exc)
             raise CommandError(str(exc)) from exc
         if lent:
             c.log("info", lent)
         try:
-            c.connect()
-        except Exception:
+            # 只判斷一次：「要不要檢查 I2C 有沒有人用」和「控制台要不要自己開 I2C」必須一致
+            imu_via_duckd = self._imu_via_duckd()
+            if not imu_via_duckd and self.tracks is not None:
+                with c.lock:
+                    self.tracks.tick(force=True)  # 上次問 duckd 可能剛好逾時（讓出匯流排要好幾秒），重問一次
+                imu_via_duckd = self._imu_via_duckd()
+            c.connect(check_i2c=not imu_via_duckd)
+        except Exception as exc:
+            c.log("error", str(exc))
+            log.warning("取得舵機控制失敗：%s", exc)
             back = self.handoff.reclaim()
             if back:
                 c.log("info", "連線失敗，" + back)
@@ -187,7 +196,7 @@ class ConsoleApp:
                 except Exception as exc:  # noqa: BLE001 履帶不能用不影響頭部
                     self.tracks.reason = f"驅動舵機連不上：{exc}"
                     c.log("warn", f"履帶：{self.tracks.reason}")
-        if not self._imu_via_duckd():
+        if not imu_via_duckd:
             self.sensors.open()
         return {"handoff": lent}
 
