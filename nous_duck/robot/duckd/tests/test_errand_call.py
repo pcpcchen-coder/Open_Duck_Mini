@@ -12,9 +12,11 @@ from types import SimpleNamespace
 
 import pytest
 from conftest import ROOT
+from test_errand_launch import Parser, Refused, _args
 from test_errand_launch import Rig as LaunchRig
 from test_voice_mission import FakeVoice
 
+from duckd import __main__ as main_mod
 from duckd import errand_call as ec
 from duckd import errand_launch as el
 from duckd.errand_call import LocalCaller
@@ -181,6 +183,50 @@ def test_answer_before_any_sound_is_cleared_not_counted(b):
     b.v.say = lambda n: ("started", None)
     b.run(100)
     assert b.result() == ("ended", "no_answer", 3)
+
+
+def answer(b, n=1):
+    b.v.emit(kind="call_ack", id="e_1", n=n, listening=True, reason=None, answer={**ANSWER, "n": n})
+
+
+def test_answer_without_any_finished_playback_does_not_count(b):
+    """喇叭卡住：先回 started，後來才 failed。這時的「回答」不是在回答鴨子（#409 審查）。"""
+    b.v.say = lambda n: None
+    b.start()
+    for n in (1, 2, 3):
+        while not b.v.says() or b.v.says()[-1][1] != n:
+            b.run(0.1)
+        b.v.emit(kind="call_say_result", id="e_1", n=n, status="started", reason=None)
+        b.run(0.5)
+        answer(b, n)  # 還沒播完
+        b.run(0.1)
+        assert b.result() == ("calling", None, 0) and any(m.get("active") is False for _, m in b.v.sent)
+        b.v.emit(kind="call_say_result", id="e_1", n=n, status="failed", reason="playback_timeout")
+        b.run(5)
+        answer(b, n)  # 失敗之後
+        b.run(0.1)
+        assert b.result() == ("calling", None, 0)
+    b.run(31)
+    assert b.result() == ("ended", "not_played", 0)
+
+
+def test_answer_counts_when_an_earlier_call_was_played(b):
+    b.start()
+    b.run(5)
+    b.v.say = lambda n: ("failed", "playback_error")
+    b.run(30)
+    assert b.v.says()[-1][1] == 2
+    answer(b, 2)
+    b.run(0.02)
+    assert b.result() == ("ended", "answered", 1)
+
+
+def test_only_one_of_three_played_is_no_answer_with_the_real_count(b):
+    b.start()
+    b.run(5)
+    b.v.say = lambda n: ("failed", "playback_error")
+    b.run(80)
+    assert b.result() == ("ended", "no_answer", 1)
 
 
 def test_answer_for_another_errand_is_ignored(b):
@@ -501,6 +547,84 @@ def test_caller_errors_do_not_reach_the_control_loop(tmp_path, monkeypatch, stag
     assert len(steps) >= 48
     if eid:
         assert r.end(eid)[:2] == ("failed", "call_not_played")
+
+
+def test_ready_answer_expiring_just_before_departure_does_not_drive(tmp_path):
+    r = launch_rig(tmp_path)
+    go(r, 1)
+    eid = r.book_now()
+    r.svc.step()
+    r.ms += 10
+    r.svc.step()
+    r.voice.ready = None  # duck-voice 在準備時不見了
+    for _ in range(1000):
+        r.run(0.02)
+        if r.launcher.r["ready"]:
+            break
+    assert r.launcher.r["ready"] and r.caller.ready() is None
+    r.caller._ready = (r.h.t - ec.READY_MAX_AGE_S - 0.1, None)
+    r.launcher.depart({"id": eid})
+    assert not r.procs and r.launcher.r is None
+    go(r, 1)
+    assert r.end(eid)[:2] == ("failed", "call_voice_silent") and r.voice.says() == []
+
+
+@pytest.mark.parametrize("setup,reason", [
+    (lambda r: setattr(r.tracks, "tilt_problem", lambda now, s: ("tilt", "x")), "tilt"),
+    (lambda r: setattr(r.core, "read_throttled", lambda: 0x1), "low_voltage"),
+    (lambda r: setattr(r.tracks, "owner_view", lambda now: {"source": "operator"}), "operator_took_over"),
+    (lambda r: r.svc.stop(), "duckd_stopping"),
+])
+def test_everything_that_ends_the_run_also_silences_the_voice(tmp_path, setup, reason):
+    r = launch_rig(tmp_path, return_home=True)
+    eid = arrive(r)
+    assert r.caller.c is not None
+    setup(r)
+    r.run(3)
+    assert r.launcher.r is None and r.caller.c is None and len(r.procs) == 1  # 不回程
+    assert r.launcher.poll(eid)["reason"] == reason
+    calls = [m for _, m in r.voice.sent if m["kind"] != "call_ready"]
+    assert calls[-1] == {"kind": "call", "id": eid, "active": False}
+
+
+def test_caller_errors_while_idle_are_logged_but_not_every_tick(tmp_path, monkeypatch, caplog):
+    r = launch_rig(tmp_path)
+    monkeypatch.setattr(r.caller, "step", lambda now: 1 / 0)
+    r.run(el.CALLER_LOG_EVERY_S - 1)
+    logged = lambda: [x for x in caplog.records if "叫人的程式出錯" in x.getMessage() and x.exc_info]  # noqa: E731
+    assert len(logged()) == 1
+    r.run(2)
+    assert len(logged()) == 2
+
+
+@pytest.mark.parametrize("paused,limit", [(1e9, 480), (float("inf"), 480), (-1e9, 180), (60.0, 240)])
+def test_reported_pause_cannot_stretch_the_time_limit_forever(tmp_path, paused, limit):
+    assert el.CALL_PAUSE_MAX_S == ec.PAUSE_MAX_S
+    r = LaunchRig(tmp_path)
+    eid = r.arrive()
+    r.caller.st = {"phase": "calling", "calls": 1, "paused_s": paused}
+    r.go(limit - 5)
+    assert r.launcher.r is not None
+    r.go(10)
+    assert r.end(eid)[:2] == ("failed", "call_timeout")
+
+
+CALL_FLAGS = ("errands", "nav_places", "nav_front_camera", "errand_launch", "errand_call")
+
+
+@pytest.mark.parametrize("args", [
+    _args("errand_call"), _args("errands", "nav_places", "errand_call"),
+    SimpleNamespace(**{**vars(_args(*CALL_FLAGS)), "voice_port": 0}), _args(*CALL_FLAGS, "no_percept"),
+])
+def test_errand_call_flag_needs_its_prerequisites(args):
+    with pytest.raises(Refused, match="--errand-call"):
+        main_mod.check_errand_args(Parser(), args)
+
+
+def test_errand_call_flag_builds_the_caller_only_when_given():
+    main_mod.check_errand_args(Parser(), _args(*CALL_FLAGS))
+    assert isinstance(main_mod.errand_caller(None, _args(*CALL_FLAGS)), LocalCaller)
+    assert main_mod.errand_caller(None, _args(*CALL_FLAGS[:-1])) is None
 
 
 def test_budget_covers_the_slowest_calling():
