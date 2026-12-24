@@ -233,6 +233,116 @@
       "rate_hz": 16000,
       "duration_s": 1.266,
       "sha256": "aa2d86a97420fd656311bece1361fd00f70c8fded566c6b0ace237b29e2c4d8c"
+    },
+    {
+      "file": "call_qichuangle_synthetic_fixture.wav",
+      "role": "call_clip",
+      "key": "call_qichuangle",
+      "text": "起床了。",
+      "speed": 1.0,
+      "rate_hz": 24000,
+      "duration_s": 0.543,
+      "sha256": "607dab6fc1670680ce1ac8465457818d8cc3f87ad6fe4f7c3fb4cfa0ad717e77"
+    },
+    {
+      "file": "kws/answer_qilaile_x0.90_synthetic.wav",
+      "role": "call_answer",
+      "key": "answer_qilaile",
+      "text": "起來了。",
+      "speed": 0.9,
+      "rate_hz": 16000,
+      "duration_s": 0.503,
+      "sha256": "d45eb2c859076e60778addebbd3224c7c719188cb8ecdc22e3b9ae2f27a08151"
+    },
+    {
+      "file": "kws/answer_qilaile_x1.00_synthetic.wav",
+      "role": "call_answer",
+      "key": "answer_qilaile",
+      "text": "起來了。",
+      "speed": 1.0,
+      "rate_hz": 16000,
+      "duration_s": 0.648,
+      "sha256": "cf0c9104f742cbccf89b869097cb3d35474ea8d29dc84b4ed5b713ce4c844a56"
+    },
+    {
+      "file": "kws/answer_qilaile_x1.15_synthetic.wav",
+      "role": "call_answer",
+      "key": "answer_qilaile",
+      "text": "起來了。",
+      "speed": 1.15,
+      "rate_hz": 16000,
+      "duration_s": 0.555,
+      "sha256": "069fc88b0dcbfb6b42ab89bfcc25ece23eb8551e8c9d3e7373ce4e7ea0f1fe4f"
+    },
+    {
+      "file": "kws/answer_zhidaole_x0.90_synthetic.wav",
+      "role": "call_answer",
+      "key": "answer_zhidaole",
+      "text": "知道了。",
+      "speed": 0.9,
+      "rate_hz": 16000,
+      "duration_s": 0.627,
+      "sha256": "3fbca52313a3f7cc40e36c61c79d813638dd06f212c382d9b8dc20c5f99082a0"
+    },
+    {
+      "file": "kws/answer_zhidaole_x1.00_synthetic.wav",
+      "role": "call_answer",
+      "key": "answer_zhidaole",
+      "text": "知道了。",
+      "speed": 1.0,
+      "rate_hz": 16000,
+      "duration_s": 0.631,
+      "sha256": "cab98fd65e24c3e8d8f6c5144e334365a6cb41313a100cf9305e4f358e4e0da2"
+    },
+    {
+      "file": "kws/answer_zhidaole_x1.15_synthetic.wav",
+      "role": "call_answer",
+      "key": "answer_zhidaole",
+      "text": "知道了。",
+      "speed": 1.15,
+      "rate_hz": 16000,
+      "duration_s": 0.6,
+      "sha256": "398f03e31c6428abbdd05b035b4ecb5a487659cdcd68b5df9e96c532f6d15b4b"
+    },
+    {
+      "file": "kws/neganswer_qichuangle_synthetic.wav",
+      "role": "call_negative",
+      "key": "neganswer_qichuangle",
+      "text": "起床了。",
+      "speed": 1.0,
+      "rate_hz": 16000,
+      "duration_s": 0.558,
+      "sha256": "f3c432023d8e61fafb8410862ed5fb4b2ef1d35f626acff896b8b4b2117a6b60"
+    },
+    {
+      "file": "kws/neganswer_buzhidao_synthetic.wav",
+      "role": "call_negative",
+      "key": "neganswer_buzhidao",
+      "text": "我不知道。",
+      "speed": 1.0,
+      "rate_hz": 16000,
+      "duration_s": 0.794,
+      "sha256": "aae2765497bd15f4215c10600e43b95b19fde7b99127e431fd5ea71a4f8fb7b6"
+    },
+    {
+      "file": "kws/neganswer_zaiwufenzhong_synthetic.wav",
+      "role": "call_negative",
+      "key": "neganswer_zaiwufenzhong",
+      "text": "再五分鐘。",
+      "speed": 1.0,
+      "rate_hz": 16000,
+      "duration_s": 0.842,
+      "sha256": "b0345e1669286b7a7fdd60bec6aff523248fbb84a9d774e9482325f06760b797"
+    },
+    {
+      "file": "kws/neganswer_chifanle_synthetic.wav",
+      "role": "call_negative",
+      "key": "neganswer_chifanle",
+      "text": "吃飯了。",
+      "speed": 1.0,
+      "rate_hz": 16000,
+      "duration_s": 0.61,
+      "sha256": "541f20741f4681468848b8371978435022f3f6481b09b5e136d1844d9005364a"
     }
   ]
 }

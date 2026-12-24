@@ -9,6 +9,7 @@
     python tools/fetch_models.py tts-melo
     python tools/make_speech_fixture.py
     python tools/make_speech_fixture.py --only stop   # 只產生停止句的（ADR-0032 §4.1），其他檔案與 manifest 項目不動
+    python tools/make_speech_fixture.py --only call   # 只產生叫人起床的（ADR-0035）：佔位的「起床了」、回答與對照句
 """
 
 from __future__ import annotations
@@ -56,6 +57,21 @@ STOP_NEGATIVES = {
     "negstop_yazi_tinghua": "鴨子很聽話。",
     "negstop_tingche": "停車場在前面。",
 }
+#: 本機「起床了」的**佔位檔**（ADR-0035 §7）：合成聲音，不是 Nous 的聲音，不是正式音檔
+CALL_CLIP = {"call_qichuangle": "起床了。"}
+#: 叫人起床的回答（`config/call_answers.json`）
+CALL_ANSWERS = {
+    "answer_qilaile": "起來了。",
+    "answer_zhidaole": "知道了。",
+}
+#: 回答的對照：鴨子自己說的那句、發音或意思接近但不算回答的（樣本太少，不能算誤觸率）
+CALL_NEGATIVES = {
+    "neganswer_qichuangle": "起床了。",
+    "neganswer_buzhidao": "我不知道。",
+    "neganswer_zaiwufenzhong": "再五分鐘。",
+    "neganswer_chifanle": "吃飯了。",
+}
+ONLY = {"stop": ("stop_phrase", "stop_negative"), "call": ("call_clip", "call_answer", "call_negative")}
 
 
 def trim(x: np.ndarray, rate: int, pad_s: float = 0.05) -> np.ndarray:
@@ -69,7 +85,10 @@ def trim(x: np.ndarray, rate: int, pad_s: float = 0.05) -> np.ndarray:
 def main() -> int:
     import sherpa_onnx
 
-    only_stop = sys.argv[1:] == ["--only", "stop"]
+    only = sys.argv[2] if len(sys.argv) == 3 and sys.argv[1] == "--only" and sys.argv[2] in ONLY else None
+    if sys.argv[1:] and only is None:
+        print(f"用法：make_speech_fixture.py [--only {'|'.join(ONLY)}]", file=sys.stderr)
+        return 2
 
     if not (MELO / "model.onnx").exists():
         print("找不到 MeloTTS；先執行 tools/fetch_models.py tts-melo", file=sys.stderr)
@@ -105,9 +124,9 @@ def main() -> int:
             }
         )
 
-    if only_stop:  # 保留舊的項目，只換停止句那幾項
+    if only:  # 保留舊的項目，只換這一類
         old = json.loads((OUT / "manifest.json").read_text(encoding="utf-8"))["files"]
-        entries.extend(e for e in old if e["role"] not in ("stop_phrase", "stop_negative"))
+        entries.extend(e for e in old if e["role"] not in ONLY[only])
     else:
         for key, text in VOICE.items():
             synth(text, 1.0, 24000, OUT / f"{key}_synthetic_fixture.wav", "voice", key)
@@ -116,11 +135,20 @@ def main() -> int:
                 synth(text, sp, 16000, OUT / "kws" / f"{key}_x{sp:.2f}_synthetic.wav", "keyword", key)
         for key, text in NEGATIVES.items():
             synth(text, 1.0, 16000, OUT / "kws" / f"{key}_synthetic.wav", "negative", key)
-    for key, text in STOP_PHRASES.items():
-        for sp in SPEEDS:
-            synth(text, sp, 16000, OUT / "kws" / f"{key}_x{sp:.2f}_synthetic.wav", "stop_phrase", key)
-    for key, text in STOP_NEGATIVES.items():
-        synth(text, 1.0, 16000, OUT / "kws" / f"{key}_synthetic.wav", "stop_negative", key)
+    if only in (None, "stop"):
+        for key, text in STOP_PHRASES.items():
+            for sp in SPEEDS:
+                synth(text, sp, 16000, OUT / "kws" / f"{key}_x{sp:.2f}_synthetic.wav", "stop_phrase", key)
+        for key, text in STOP_NEGATIVES.items():
+            synth(text, 1.0, 16000, OUT / "kws" / f"{key}_synthetic.wav", "stop_negative", key)
+    if only in (None, "call"):
+        for key, text in CALL_CLIP.items():
+            synth(text, 1.0, 24000, OUT / f"{key}_synthetic_fixture.wav", "call_clip", key)
+        for key, text in CALL_ANSWERS.items():
+            for sp in SPEEDS:
+                synth(text, sp, 16000, OUT / "kws" / f"{key}_x{sp:.2f}_synthetic.wav", "call_answer", key)
+        for key, text in CALL_NEGATIVES.items():
+            synth(text, 1.0, 16000, OUT / "kws" / f"{key}_synthetic.wav", "call_negative", key)
     manifest = {
         "comment": "合成語音 fixture（MeloTTS zh_en，MIT；經 sherpa-onnx 合成）。不是真人錄音，不含任何人名或家裡的資訊。只有一個合成聲音：不能用來宣稱喚醒率。",
         "synthetic": True,

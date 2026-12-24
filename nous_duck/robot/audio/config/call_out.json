@@ -1,0 +1,7 @@
+{
+  "comment": "叫人起床的本機句（ADR-0035 §5、§6、§7）。clip 是正式音檔的位置（相對 robot/audio）：要用 Nous 的聲音產生，**現在還沒有**，所以會回 clip_missing、鴨子不出發。合成的佔位檔在 fixtures/，只能用 --call-clip 明確指定。音量是線性增益，另外夾在本機上限（audio.volume_cap_day）以內；門口比房間內大約 3 dB。都沒有對著喇叭量過。",
+  "status": "uncalibrated",
+  "clip": "sounds/call_qichuangle.wav",
+  "volume_inside": 0.35,
+  "volume_at_door": 0.5
+}

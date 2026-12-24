@@ -1,0 +1,12 @@
+{
+  "comment": "叫人起床時的回答（ADR-0035 §5.3）：只在叫人心跳（duckd 送的 kind: call、active: true）有效、而且鴨子自己沒在出聲時偵測，平常不聽。用和喚醒詞同一個 KWS 模型（kws-zh-en），帶聲調拼音。只認這兩句。聽到只代表有人回答，不代表叫醒了；電視說出來也會算。門檻沿用喚醒詞的預設值，沒有用真人聲音在鴨子的麥克風上校準。",
+  "status": "uncalibrated",
+  "model": "kws-zh-en",
+  "keywords_score": 1.5,
+  "keywords_threshold": 0.15,
+  "num_threads": 1,
+  "entries": [
+    { "id": "ANSWER_QILAILE", "text": "起來了", "tokens": "q ǐ l ái l e", "boost": null, "threshold": null },
+    { "id": "ANSWER_ZHIDAOLE", "text": "知道了", "tokens": "zh ī d ào l e", "boost": null, "threshold": null }
+  ]
+}
