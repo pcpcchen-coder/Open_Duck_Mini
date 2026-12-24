@@ -432,7 +432,16 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
   - 行駛中讀不到旗標不停車：那是讀取失敗，不是欠壓，驅動舵機的低電壓停車照常在看。出發前讀不到就不出發。**沒停不代表沒欠壓**：這時記一筆 log，`drive-status.low_voltage.pi` 是 `{throttled, monitored, unmonitored_s}`（`unmonitored_s` 是 duckd 啟動以來、履帶扭力開著卻讀不到旗標的累計秒數，只增不減，duckd 重啟歸零；要看某一趟就取前後的差），`walk_done` 與語音任務的 `mission_done`／`mission_failed` 帶 `data.pi_unmonitored_s`（那一趟沒監看幾秒，沒有就不帶）。從控制台點地圖開的導航，結果是導航自己寫的，**目前不帶**，之後由導航取上面的前後差。快取過期前的 5 s 不算進去。
   - 限制：每秒才讀一次，很短的欠壓看不到；突然斷電來不及停。**不取代共用電源期間實機測試的人工監控**（throttled 與舵機電壓照舊要記）。`duckd-ctl status` 的 `pi_power` 有 `label`（例如「Pi 供電：不知道」）、旗標與 `age_s`（多久前讀到的）。
   - 驗證層級：單元測試（假旗標、模擬匯流排，`tests/test_pi_power.py`）。**沒有實機**。
-- **還沒有**：翻倒（傾角）保護（duckd 有 BNO055 了，但只用 z 軸當航向）。
+- **傾角停車**（2026-12-24；使用者 2026-12-12 同意要做，ADR-0026 §2.5 第 5 點）：
+  - 量：BNO055 融合後的重力向量（`gravity`，已扣掉加減速），算機身 z 軸和鉛直線的夾角，不分前後左右。向量長度不在 8～11.5 m/s² 就當讀不到（晶片重置後輸出全是 0，這裡擋得下來）。和航向同一條執行緒讀，照 gyro 46 Hz 算約 11 Hz；畫面用的值因此從每項約 6 Hz 降到約 3 Hz（算的，沒在實機量）。
+  - 停：扭力開著時傾角 ≥ 門檻、每一筆新讀值都是、前後滿 0.2 s，就照減速斜坡停車、關履帶扭力。頭不動。**不看來源**：導航、用說的移動、搖桿都停，因為翻倒和誰在開無關。
+  - 門檻預設 **15°，沒有在實機校準**（靜態翻倒角估計最壞約 27.6°）。啟動參數 `--tracks-tilt-stop-deg` 可改，夾在 8～20°；不放設定頁（安全門檻）。
+  - 解除：自動。停車滿 10 s，而且傾角連續 2 s 低於門檻減 5°（預設 10°）。解除前所有來源的 `drive-start`／`drive-cmd`／新的 `drive-turn` 都回 `reason: "tilt"`，搖桿也一樣：要先把車扶正，不能在歪著時硬開。沒停過車、但出發當下就超過門檻也拒絕。
+  - 解除後不會自己繼續走：原本的任務已經結束，要重新下指令。
+  - 讀不到傾角：任務（`mission`）不出發，回 `tilt_unknown`；行駛中連續讀不到約 1 s 就停車（來源等 0.5 s＋再等 0.5 s）。人自己開（`operator`）不停也不擋，累計在 `drive-status.tilt.unmonitored_s`。陀螺儀整個讀不到時，照舊由航向保護停車（`imu_lost`），不分來源。
+  - 欄位：`last_stop.cause`、`drive-turn` 的結果是 `tilt` 或 `tilt_unknown`；`fault` 有一條同名開頭的；`drive-status.tilt` 是 `{deg, monitored, stop_deg, clear_deg, latched, last_trip{t, kind, tilt_deg, threshold_deg, why}, unmonitored_s}`；`imu-status.tilt_deg`。用說的移動：`walk_done` 是 `failed`、`reason` 是 `tilt` 或 `tilt_unknown`；出發前拒絕的 ack 是 `fallen`（傾斜）或 `hardware_fault`（讀不到），精確代碼在 `cause`（`move`）或 `detail`（`go_to`）。
+  - 限制：只能停車，**擋不住已經在翻的車**；關扭力後輪子可以滑，停在斜面上可能會溜。平放時實際讀到幾度、過門檻會不會誤停、來不來得及，都沒量過。
+  - 驗證層級：單元測試（假重力、模擬匯流排，`tests/test_tracks_tilt.py`）。**沒有實機。**
 - **控制端消失時輪子不會停**：輪模式（模式 1）的舵機照最後寫進去的速度一直轉，直到收到新指令或斷電。三種情況：
   1. **Pi 斷電或當機、舵機電源還在**（12-11 的斷電就是這樣，腿還硬著）：duckd、systemd 都不在了，軟體完全救不到。**最需要處理。**
   2. duckd 行程異常結束：systemd 還在，理論上能補救（見下面 (a)），目前沒做。

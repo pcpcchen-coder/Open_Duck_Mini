@@ -53,6 +53,7 @@ SETTLE_MAX_S = 2.0
 #: TurnSession 的結果 → (result, reason)
 _TURN = {"reached": ("done", None), "preempted": ("stopped", "operator"), "low_voltage": ("failed", "low_voltage"),
          "imu_lost": ("failed", "imu_lost"), "timeout": ("failed", "timeout"), "heartbeat_lost": ("failed", "timeout"),
+         "tilt": ("failed", "tilt"), "tilt_unknown": ("failed", "tilt_unknown"),
          "safety": ("failed", "hardware_fault"), "cancelled": ("stopped", "operator")}
 
 
@@ -242,7 +243,8 @@ class VoiceMoves:
                 t.stop(now, "move: not started", source="mission")
         if not res.get("ok"):
             log.warning("move：履帶開不起來：%s", res.get("error"))
-            code = {"low_voltage": "low_voltage", "preempted": "operator_driving"}.get(res.get("reason"), "not_started")
+            code = {"low_voltage": "low_voltage", "tilt": "tilt", "tilt_unknown": "tilt_unknown",
+                    "preempted": "operator_driving"}.get(res.get("reason"), "not_started")
             return self._abort(m, now, code, res.get("reason") if code == "not_started" else None)
         m.update(state="running", stop0=t.last_stop,
                  deadline=None if m["turn"] else now + abs(m["target"]) / m["speed"] * 1.5 + 3.0)
@@ -304,8 +306,8 @@ class VoiceMoves:
             return "failed", "estop"
         s = t.last_stop if t.last_stop is not m["stop0"] else None
         if s is not None:
-            if s.get("cause") == "low_voltage":
-                return "failed", "low_voltage"
+            if s.get("cause") in ("low_voltage", "tilt", "tilt_unknown"):
+                return "failed", s["cause"]
             why = str(s.get("why") or "")
             if why.startswith("estop"):
                 return "failed", "estop"
