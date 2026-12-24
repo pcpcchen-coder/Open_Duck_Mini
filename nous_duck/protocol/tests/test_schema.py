@@ -210,7 +210,7 @@ def test_dock_power_states_and_unknown_needs_why():
 def test_dock_power_carries_no_device_identity():
     # 隱私：插座的設備 ID、名稱、中控位址只留在 Nous 本機設定，協定裡沒有位置放它們
     props = set(SCHEMA["$defs"]["dock_power_params"]["properties"])
-    assert props == {"state", "watts", "plug_on", "reading_age_s", "source", "valid_s", "why"}
+    assert props == {"state", "watts", "plug_on", "reading_age_s", "source", "valid_s", "evidence_age_s", "why"}
     assert SCHEMA["$defs"]["dock_power_params"]["additionalProperties"] is False
     assert list(VALIDATOR.iter_errors(_dock_power(state="idle", reading_age_s=1, valid_s=90, name="plug")))
 
@@ -277,3 +277,14 @@ def test_move_has_no_velocity_or_duration_stream():
 def test_move_result_uses_existing_walk_done_event():
     assert "walk_done" in SCHEMA["$defs"]["event"]["properties"]["event"]["enum"]
     assert any(m.get("event") == "walk_done" and m.get("data", {}).get("kind") == "move" for m in _lines("valid.jsonl"))
+
+
+def test_dock_power_evidence_age_is_optional_and_numeric():
+    """ADR-0033 §6 修訂：分類所依據的最舊讀值有多舊。沒帶仍合法（舊的送出端），unknown 不能帶。"""
+    ok = dict(state="drawing", reading_age_s=2, valid_s=90)
+    assert not list(VALIDATOR.iter_errors(_dock_power(**ok)))
+    for v in (0, 17.5, 400):
+        assert not list(VALIDATOR.iter_errors(_dock_power(**ok, evidence_age_s=v))), v
+    for v in (-1, None, "17"):
+        assert list(VALIDATOR.iter_errors(_dock_power(**ok, evidence_age_s=v))), v
+    assert list(VALIDATOR.iter_errors(_dock_power(state="unknown", why="stale", evidence_age_s=17)))

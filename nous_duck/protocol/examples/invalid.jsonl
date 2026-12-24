@@ -53,3 +53,5 @@
 {"protocol_version":"0.1","type":"hello","sent_at_ms":1,"role":"duck","software":"duckd","move_limits":{"forward_m":0.5}}
 {"protocol_version":"0.1","type":"hello","sent_at_ms":1,"role":"duck","software":"duckd","look_relative":false}
 {"protocol_version":"0.1","type":"ack","sent_at_ms":1,"request_id":"req_1","status":"rejected","reason":"unsupported","cause":"Head Not Engaged"}
+{"protocol_version":"0.1","type":"command","sent_at_ms":1796600132000,"request_id":"req_00000332","action":"dock_power","ttl_ms":5000,"params":{"state":"unknown","why":"stale","evidence_age_s":120}}
+{"protocol_version":"0.1","type":"command","sent_at_ms":1796600133000,"request_id":"req_00000333","action":"dock_power","ttl_ms":5000,"params":{"state":"drawing","watts":13.0,"reading_age_s":2,"evidence_age_s":null,"source":"lan","valid_s":90}}
