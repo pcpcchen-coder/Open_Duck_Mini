@@ -242,7 +242,7 @@ v0 的重點：
 
 ## 叫人起床的委託單（2026-12-24，不升版號）
 
-「幾點去哪個房間叫人起床」是一張存在鴨子上的委託單，由 duckd 自己看時間、自己決定能不能出發（[ADR-0035](../docs/adr/ADR-0035-wake-errand-unattended.md) §3、§9、§10）。協定只讓 Nous 看單子、取消、代替使用者建立，以及回報通知。**沒有「執行」指令，也沒有打開總開關的指令。** 兩端都還沒實作，只有 schema 與單元測試。
+「幾點去哪個房間叫人起床」是一張存在鴨子上的委託單，由 duckd 自己看時間、自己決定能不能出發（[ADR-0035](../docs/adr/ADR-0035-wake-errand-unattended.md) §3、§9、§10）。協定只讓 Nous 看單子、取消、代替使用者建立，以及回報通知。**沒有「執行」指令，也沒有打開總開關的指令。** duckd 已有存檔與到點判斷（只有單元測試），但這些指令和事件兩端都還沒接上。
 
 **先看對方支不支援**：`hello.errands`（兩端都能帶、可省略）。
 
@@ -261,9 +261,11 @@ v0 的重點：
 | `errand_unattended_off` | 無 | `{unattended: {enabled: false, changed_at_ms}}` |
 
 - **`errand_create`** 只給在鴨子旁邊用說的預約。在場檢查由 duckd 做（`not_present`）。Nous 要先念出地點和時間、聽到明確說「對」才送；duckd 查不到使用者有沒有說。`accepted` 代表**存好了**，不代表到時一定會出發。
-- **`errand_cancel`** 任何終端都能用，重複取消也算成功。已經出發的，會停在原地。
+- **`errand_cancel`** 任何終端都能用，重複取消也算成功。
+  - **`accepted` 不等於已取消，要看 `data.errand.state`。** 只有 `cancelled` 才能說「取消了」。已經出發的單子，鴨子收到後才開始停車，這時回的還是 `running`：Nous 只能說「我叫它停了」，等 `errand_changed` 帶結束的 `state` 才說結果。結果不一定是 `cancelled`，例如剛好已經叫完，或停車時偵測到傾斜。
+  - 等不到事件就說不知道，用 `errand_list` 再查，不推定已經停下。
 - **`errand_notice`** 的意思是「macOS 收下了這張單子的通知，沒有回錯誤」，**不代表跳出來了，也不代表有人看到**。duckd 先寫進檔案才回 `accepted`，重複收到也回 `accepted`。只給設定頁顯示，**不影響單子能不能出發**。Nous 沒收到回覆就再送。
-- **`errand_unattended_off`** 只能關。已經關著也算成功。如果鴨子正在去叫人的路上，會停在原地，Nous 回覆時要說清楚。
+- **`errand_unattended_off`** 只能關。已經關著也算成功。如果鴨子正在去叫人的路上，會停在原地，Nous 回覆時要說清楚；那張單子的結果一樣等 `errand_changed`。
 
 **單子的欄位**（`errand_changed` 的 `data` 和 `errand_list` 的每一筆完全相同）：
 
@@ -299,10 +301,49 @@ v0 的重點：
 | `forbidden` | `room_not_allowed` | 那個房間設定成不讓鴨子進去。沒帶 `cause` 的 `forbidden` 照舊是地圖禁區。**這個房間設定還是規劃中（ADR-0006），鴨子上沒有，暫時不會送** | 那個房間設定成不讓我進去 |
 | `unknown_name` | `errand_unknown` | 沒有這張單子 | 找不到那個預約 |
 | `unknown_name` | `errand_closed` | 這張已經結束（取消過的再取消一次不算） | 那個預約已經結束了 |
+| `internal` | `store_write_failed` | 鴨子寫不進檔案。實際情況看是哪個指令，見下表 | 見下表，不能一律說「失敗」 |
+| `internal` | `store_unreadable` | 鴨子讀不到預約檔案。**什麼都沒做**，也不會出發 | 我現在讀不到預約。取消或關開關時不能說「叫它停了」；`errand_list` 被這樣拒絕時不能說「沒有預約」 |
+| `internal` | `map_unreadable` | 鴨子讀不到地圖，不知道有哪些地點 | 我現在讀不到地圖 |
+| `internal` | `places_loading` | 鴨子正在讀地點清單。單子沒有存，Nous 等一兩秒換新的 `request_id` 再送 | 等一下再試 |
+| `unsupported` | `places_off`、`errands_off` | 鴨子沒有打開地點清單，或沒有打開預約功能（後者正常不會發生，因為 `hello` 不會帶 `errands`） | 我現在不能預約 |
 
-- 地點 ID 不存在也是 `unknown_name`，沒有 `cause`。
+**`store_write_failed` 在各指令的意思不同**：
+
+| 指令 | 鴨子上的實際情況 | Nous 怎麼說 |
+|---|---|---|
+| `errand_create` | 沒有存，單子不存在 | 沒有設成 |
+| `errand_cancel`（還沒出發的） | 還沒存成取消。鴨子會自己再試，期間不會出發；重開後那張可能還在 | 還沒取消好，等一下再確認一次 |
+| `errand_unattended_off` | **現在已經關了**，進行中的也會停；但沒存好，重開後可能沿用舊的「開」 | 現在關掉了，可是沒有存好 |
+| `errand_notice` | 沒有記到 | 不用告訴使用者，之後再送 |
+
+取消執行中的單子不寫檔，不會收到這個代碼。
+
+- 地點 ID 不存在也是 `unknown_name`，沒有 `cause`。時間格式不對是 `invalid`，沒有 `cause`。
+- 不認得的 `cause` 照 `reason` 說，不猜。
 - 同一個 `request_id` 重送，鴨子回原本那一則 `ack`。換了 `request_id`，或 duckd 重啟過，才會看到 `errand_duplicate`。
 - Nous 對 `errand_notice` 收到 `errand_unknown` 或 `errand_closed` 時，不用再送。
+
+**duckd 存檔怎麼轉成協定**（A 線接線時照這張表；duckd 端的檔案格式以 `robot/duckd/duckd/errands.py` 為準）：
+
+| duckd 存檔 | 協定 |
+|---|---|
+| `id` | `errand_id` |
+| `state`：`active`、`preparing`、`running` | `state`，同名 |
+| `state: "ended"` 加 `result` | 把 `result` 的值直接放進 `state`。**協定沒有 `ended`，也沒有 `result`** |
+| `reason: null` | **省略這個欄位**，送 `null` 會驗不過 |
+| `state` 是 `completed` 時的 `reason` | 省略 |
+| `kind`、`place`、`due_at_ms`、`source`、`notice_accepted` | 同名照送；存檔裡沒有 `notice_accepted` 就省略 |
+| `created_at_ms`、`used`、`ended_at_ms`，以及本機介面的 `waiting_for`、`stopping`、`switch.checking` | 不送 |
+| `switch`：`enabled`、`changed_at_ms`、`reason` | `unattended`，同名；`reason` 只放在 `errand_unattended_changed`，清單和 `ack` 不送，`null` 省略 |
+| 拒絕代碼 `unknown_place` | `reason: "unknown_name"`，不帶 `cause` |
+| 重複時附帶的 `errand_id` | `data.errand_id`，同名 |
+
+- `state` 是開放的名稱，所以送了 `ended` **schema 不會擋**，但 Nous 不認得，會當成「不知道」。
+- 單子現在會用到的 `reason`，都是 duckd 的代碼原樣送出（舉例，不是列舉）：只提醒是 `unattended_off`、`room_not_ready`、`prerequisites_not_met`；錯過是 `window_passed`，或當時在等的原因 `nous_disconnected`、`busy`、`switch_checking`、`clock_unsynced`；失敗是 `duckd_restarted`、`store_write_failed`、`prepare_failed`、`departure_not_available`（還沒接出發流程）；作廢是 `tilt`、`tilt_unknown`、`replaced`；取消是 `cancelled`、`unattended_off`。
+- 總開關的 `reason`：設定頁關的是 `settings_page`，Nous 用 `errand_unattended_off` 關的是 `nous`，自動關的是 `stopped_…`（途中停車，例如 `stopped_tilt`）或 `prerequisite_…`（重查時前提不成立，例如 `prerequisite_tilt_stop`）。
+- 總開關從沒動過時，`changed_at_ms` 是 0。
+
+**內容不合 schema 時**：Nous 丟掉那一則、記進 log，連線不斷（AIOS `server/duck/link.ts`；協定版本不合才會關閉連線）。所以送錯一個欄位的 `errand_changed`，Nous 完全看不到。`ack` 不一樣：schema 不知道它回的是哪個指令，**不檢查 `ack.data`**，所以 Nous 讀之前要另外照 `$defs/errand_list_data`、`errand`、`errand_unattended` 驗，不合就當成「不知道」。
 
 **舊的一端會怎樣**：舊的 Nous 和 duckd 都忽略 `hello.errands`，所以對方不會送新的指令和事件。就算舊的 duckd 收到，也會回 `rejected invalid`，不會動；舊的 Nous 收到新事件會驗不過而丟掉。`ack.reason` 沒有新值，`cause` 本來就是開放的名稱。
 
@@ -329,6 +370,7 @@ v0 之後的變更（都沒有升版號；規則見[版本規則](#版本規則�
 | 2026-12-24（修訂二） | `state.battery.charging_why` 多一個已知值 `await_reading`（ADR-0033 §4.2） | schema 不變：它是開放的 name 字串，不認得的 Nous 當成「不知道原因」 |
 | 2026-12-24 | `state.privacy_mode`（鴨子端沒有實作；不做訪客模式，欄位保留） | 舊的 Nous 忽略這個欄位，記憶照舊；舊的鴨子不送，新的 Nous 照常用記憶 |
 | 2026-12-24 | `hello.errands`，指令 `errand_list`、`errand_create`、`errand_cancel`、`errand_notice`、`errand_unattended_off`，事件 `errand_changed`、`errand_unattended_changed`（ADR-0035；兩端都還沒實作） | 忽略 `hello.errands`；新的指令與事件只送給帶了它的一端 |
+| 2026-12-24（修訂） | 委託單的說明：duckd 存檔與協定的對照表、存檔與地點清單的拒絕代碼、取消執行中的單子不能說「已取消」、範例的原因換成 duckd 實際的代碼 | schema 不變；兩端都還沒實作 |
 
 ## 職責
 
