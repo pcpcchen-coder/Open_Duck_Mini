@@ -198,9 +198,9 @@ class Duckd:
                          "awake_head_up": True,
                          # 快沒電時眼睛警示（2026-12-05）：預設開；音效照表情音效的規則（ADR-0024），那邊預設關
                          "low_battery_alert": True,
-                         # 用說的短距離移動（ADR-0034）：預設關。沒有防撞、行駛噪音下停止句的漏聽率沒量過，
-                         # 而且鴨子常放在桌上；使用者自己在設定頁打開
-                         "voice_move": False}
+                         # 用說的短距離移動（ADR-0034）：使用者 2026-12-24 決定預設開。沒有防撞、行駛噪音下停止句的
+                         # 漏聽率沒量過；鴨子放在桌上時要先在設定頁關掉
+                         "voice_move": True}
         self.battery = BatteryWatch()
         self.awake = AwakeSchedule()
         self.glance = Glance()

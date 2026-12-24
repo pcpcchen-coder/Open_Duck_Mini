@@ -181,8 +181,8 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 
 驗證層級：**單元測試**（模擬匯流排的履帶、假陀螺儀、假 duck-voice、MockBody，都是 mock）。**沒上 Pi、沒有實機、沒接過 Nous。** 程式在 `duckd/voice_move.py`；協定見 [`protocol/README.md`](../../protocol/README.md) 的「用說的短距離移動與相對轉頭」。上限與規則是使用者 2026-12-24 的決定（整合線轉述）。
 
-- **什麼時候支援**：duckd 用 `--tracks` 啟動，而且有和 duck-voice 的通道。支援時 `hello.move_limits` 是 `{forward_m: 0.5, backward_m: 0.2, turn_deg: 180, speed_mps: 0.06}`；不支援就不帶，指令回 `unsupported`（`cause`：關著是 `move_disabled`，沒有履帶或通道是 `move_not_available`）。而且設定 `features.voice_move` 要打開。
-- **開關 `features.voice_move` 預設關**：沒有防撞、行駛噪音下停止句的漏聽率沒量過，而且鴨子常放在桌上，聽錯一句就可能開下桌。改了立刻生效並重送 hello；行駛中關掉就停車（`walk_done` 是 `stopped`、`operator`）。開關在設定頁的「功能開關」；不能用說的打開。
+- **什麼時候支援**：duckd 用 `--tracks` 啟動，而且有和 duck-voice 的通道。支援時 `hello.move_limits` 是 `{forward_m: 0.5, backward_m: 0.2, turn_deg: 180, speed_mps: 0.06}`；不支援就不帶，指令回 `unsupported`（`cause`：關著是 `move_disabled`，沒有履帶或通道是 `move_not_available`）。而且設定 `features.voice_move` 開著（預設開）。
+- **開關 `features.voice_move` 預設開**（使用者 2026-12-24 決定）。**鴨子放在桌上時請先關掉**：沒有防撞、不會避開桌邊，行駛噪音下停止句的漏聽率也沒量過，聽錯一句就可能開下桌。在地上、旁邊有人時才用。改了立刻生效並重送 hello；行駛中關掉就停車（`walk_done` 是 `stopped`、`operator`）。開關在設定頁的「功能開關」；關掉之後不能用說的打開。
 - **上限**：超過一律拒絕（`out_of_range`），不夾限。只有 `speed_mps` 會夾到 0.03～0.06（ack `clamped: true`）。
 - **開始前的檢查**：在場（和用說的出發同一套）、急停、跌倒、`filtered_v` ≥ 7.8 V、throttled 是 0、沒有導航任務（`busy_mission`，語音或控制台開的都算）、控制台沒有在開車（`controller_active`）。不複誦。
 - **先確定停止句在聽才動**：送任務心跳給 duck-voice，收到 `listening: true` 才開履帶；1 s 內沒收到就拒絕（`voice_not_listening`）。ack 等這一步與開履帶都成功才送，所以 `accepted` 就是已經開始動；履帶開不起來是拒絕（`hardware_fault`、`cause: not_started`，`detail` 是細原因，例如 `imu_unavailable`）。

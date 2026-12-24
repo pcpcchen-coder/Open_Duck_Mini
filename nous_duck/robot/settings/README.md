@@ -47,7 +47,7 @@
 | 聽聲轉頭：平滑視窗（0.8 s／2 筆／25°） | `duckd/track.py` | duckd | 改程式 | 已實作 | 沒接（留在程式裡） |
 | 人臉追蹤增益、觀測新鮮度 | `duckd/core.py`（`TRACK_GAIN` 等） | duckd | 改程式 | 鏡頭未到 | 沒接 |
 | 聽聲轉頭開關 | 沒有（Nous 下 `track sound` 才開始） | — | — | — | `features.track_sound`（關掉後拒絕並停止） |
-| 用說的短距離移動（`move`，ADR-0034） | 沒有（2026-12-24 新增） | duckd | 即時；行駛中關掉會停車 | 已實作（單元測試、mock；沒有實機） | `features.voice_move`（**預設關**：沒有防撞、停止句漏聽率沒量過；不能用說的打開） |
+| 用說的短距離移動（`move`，ADR-0034） | 沒有（2026-12-24 新增） | duckd | 即時；行駛中關掉會停車 | 已實作（單元測試、mock；沒有實機） | `features.voice_move`（預設開，使用者 2026-12-24 決定；**鴨子放在桌上時請先關掉**：沒有防撞、停止句漏聽率沒量過；關掉後不能用說的打開） |
 | 具名動作開關 | 沒有 | — | — | — | `features.gestures` |
 | 還沒實機驗證的動作要不要列出 | `--allow-unverified-gestures` | duckd | 要重啟 | 已實作 | 沒接（開發用，留在命令列） |
 | presence → 表情 | `duckd/presence.py` 的 `EXPRESSION` | duckd | 原本改程式；現在即時 | 已實作 | `eyes.presence.<狀態>` 8 項 |

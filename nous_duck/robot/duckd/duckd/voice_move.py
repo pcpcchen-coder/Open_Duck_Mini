@@ -6,7 +6,7 @@
 接受；不複誦、受理後直接動；導航任務進行中拒絕；左右一律是鴨子自己的左右（`turn_deg` 正＝左＝逆時針）。
 
 流程：
-1. 立刻能判斷的先判斷：履帶有沒有、開關（設定 `features.voice_move`，**預設關**）、上限（**拒絕、不夾限**）、在場（和語音出發同一套）、身體（急停、跌倒、電壓、throttled）、
+1. 立刻能判斷的先判斷：履帶有沒有、開關（設定 `features.voice_move`，預設開）、上限（**拒絕、不夾限**）、在場（和語音出發同一套）、身體（急停、跌倒、電壓、throttled）、
    導航任務（`busy_mission`）、控制台正在開（`controller_active`）。
 2. 開始送任務心跳給 duck-voice，等它回「停止句在聽」。**沒在聽就不動**（`voice_not_listening`）。這段通常幾十毫秒，
    最多 `ARM_MAX_S`；ack 等這段結束才送，所以 accepted 就代表已經開始動。
@@ -78,7 +78,7 @@ class VoiceMoves:
 
     @property
     def enabled(self) -> bool:
-        """設定頁的 `features.voice_move`（預設關）。"""
+        """設定頁的 `features.voice_move`（預設開，使用者 2026-12-24 決定）。"""
         return self.core.features["voice_move"]
 
     @property
