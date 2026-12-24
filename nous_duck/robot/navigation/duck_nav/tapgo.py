@@ -965,7 +965,7 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
         nav = stage1_navigator(duck_map, speed=speed, turn_rate=turn_rate, dr_max_distance_m=max_distance,
                                mission_timeout_s=limit, odom_scale=odom_scale, odom_scale_calibrated=odom_cal,
                                front_vision=front is not None, undock_m=dcfg.undock_m,
-                               undock_timeout_s=dcfg.undock_timeout_s)
+                               undock_timeout_s=dcfg.undock_timeout_s, dock_confirm_origin=origin)
         # 到點放開看路：回到家照 --rise-at-home（auto：休息時段不抬），其他地點抬頭進入對話姿勢
         # 醒著時段讀設定 head.awake_start／awake_end（ADR-0031）；Pi 沒對時當成休息
         home_goal = homing or is_home_goal(duck_map, x, y)
@@ -1017,7 +1017,7 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
         # 出座沒開完就結束（被停、被擋、失敗）、回充倒退段走完卻等不到訊號（最後一次不退出來）、回充成功。
         # 倒退段沒走完（被停、被擋、逾時）不記。寧可多出座一次，也不要在扶手之間原地轉
         undocked = any(e.get("event") == "undocked" for e in res.events)
-        maybe_on_dock = ((dock is not None and not undocked) or (res.ok and homing)
+        maybe_on_dock = ((dock is not None and not undocked) or (homing and (res.ok or nav.maybe_on_dock))
                          or (homing and res.reason == "dock_failed" and data.get("reached_contact") is True))
         # 位姿檔：完成、失敗、取消都寫終點的估計與當時的不確定度（下一趟接著算，ADR-0030 §5.1）
         end = (PoseState(nav.loc.pose, nav.loc.pos_sigma, nav.loc.yaw_sigma, "mission_end", maybe_on_dock=maybe_on_dock)
@@ -1039,9 +1039,10 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
             key = res.reason if res.reason in RESULT_ZH and res.reason is not None else "__other__"
         msg = RESULT_ZH.get(key) or f"沒有完成（{res.reason}，{res.cause}）"
         if res.ok and homing:
-            msg = "接上充電座了"
+            msg = "接上充電座了" + ("（充電座的插座量到在供電）" if data.get("charging_signal") == "dock_plug" else "")
         elif key == "dock_failed" and data.get("detail") == "no_charging_signal":
-            msg += "（等不到充電訊號：鴨子側還沒有充電量測，倒退到底也確認不了）"
+            msg += "（等不到充電訊號：" + ("等過充電座插座的讀值，還是沒有確認到）" if any(
+                r.get("opened") for r in data.get("dock_confirm") or []) else "鴨子側還沒有充電量測，插座的讀值也用不了，倒退到底也確認不了）")
         travel = round(nav._dr_distance, 2)
         if not res.ok and key in ("dead_reckoning_limit", "timeout", "drive_mismatch"):
             msg += f"（走了 {travel:.1f} m）"
@@ -1052,7 +1053,8 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
                       fail_express=res.fail_express, mission_beat=res.mission_beat, voice_stop=res.voice_stop,
                       phases=res.phases, undock_first=dock is not None, undocked=undocked, maybe_on_dock=maybe_on_dock,
                       **({"dock": {k: data.get(k) for k in ("detail", "attempts", "charging", "charging_signal_mock",
-                                                            "reached_contact")}} if homing else {}))
+                                                            "reached_contact", "docked", "charging_signal",
+                                                            "dock_confirm")}} if homing else {}), **res.power)
         return code if out_ok[0] else (code or 1)
     finally:
         lock.__exit__(None, None, None)
