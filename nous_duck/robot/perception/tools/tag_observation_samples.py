@@ -42,6 +42,9 @@ def build() -> list[dict]:
     take("no_tag", "看了、沒認出標籤：valid 是 true，tags 是空的", r)
     take("head_moving", "頭還在抬", TagRig(), 2.0)
     r = TagRig()
+    r.fixed_head = True
+    take("head_not_up", "頭停在低頭姿勢沒抬起來：head_pose，不是「看了、沒有標籤」", r, 3.0)
+    r = TagRig()
     r.roll = 4.0
     take("head_pose", "頭側傾", r)
     r = TagRig()
