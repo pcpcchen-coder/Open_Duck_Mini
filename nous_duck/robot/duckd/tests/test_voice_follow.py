@@ -130,3 +130,24 @@ def test_head_mounted_mic_converges_without_overshoot():
     assert r.yaw == pytest.approx(person, abs=0.03)
     yaws = [s["head_yaw"] for s in r.h.body.setpoints[-100:]]
     assert max(yaws) - min(yaws) < 1e-6  # 轉到之後不再抖
+
+
+def test_turn_basis_is_logged_without_changing_the_decision(caplog):
+    """查「聽聲轉頭左右來回」（2026-12-24 實機）用的紀錄：每次轉頭憑什麼。"""
+    caplog.set_level("INFO", logger="duckd.core")
+    r = Rig()
+    assert r.h.core.voice_follow["last_basis"] is None
+    assert r.h.cmd("presence", {"state": "speaking", "speech_level": 0.5})["status"] == "accepted"
+    r.run(1.0)
+    r.presence("listening")
+    r.run(4.0, voice_deg=20, frame="head")
+    vf = r.h.core.voice_follow
+    assert vf["turns"] >= 1
+    line = [m for m in caplog.messages if m.startswith("轉頭依據：")][0]
+    b = json.loads(line.split("：", 1)[1])
+    assert b["heard_deg"] == pytest.approx(20, abs=0.1) and b["frame"] == "head"
+    assert b["head_yaw_deg"] is not None and b["n"] >= 2 and b["confidence"] == 0.8
+    assert 0 <= b["listening_s"] < 4.0
+    assert b["speech_level_ago_s"] == pytest.approx(b["listening_s"] + 1.0, abs=0.1)
+    assert b["head_still_s"] is None or b["head_still_s"] >= r.h.core.sound.cfg.settle_s - 1e-6
+    assert sum(m.startswith("轉頭依據：") for m in caplog.messages) == vf["turns"]

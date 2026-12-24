@@ -188,6 +188,21 @@ def test_pose_invalidated(tmp_path, dist, yaw, boot, mv, why):
     assert st is None and w == why
 
 
+@pytest.mark.parametrize("saved,now,why", [(0, 1, "heading_reset"), (None, 1, "heading_reset"), (1, 0, "heading_reset"),
+                                           (1, 1, None), (None, 0, None), (0, None, None), (None, None, None)])
+def test_pose_does_not_survive_a_gyro_reset(tmp_path, saved, now, why):
+    """陀螺儀重新初始化（A 線 #363 的 `heading.epoch`）：`yaw_deg` 數字沒變也不能當成沒被轉過。舊版 duckd、舊位姿檔沒有這個欄位。"""
+    def marks(epoch):
+        s = _status(5.0, 30.0)
+        if epoch is not None:
+            s["heading"]["epoch"] = epoch
+        return T.duckd_marks(s)
+
+    T.write_pose(tmp_path, "v1", T.PoseState(LIVING, 0.02, 0.05, "mission_end", maybe_on_dock=True), marks(saved), "boot-a")
+    st, w = T.read_pose(tmp_path, "v1", marks(now), "boot-a")
+    assert w == why and (st is None) == (why is not None)
+
+
 def test_small_drift_keeps_pose_and_inflates_sigma(tmp_path):
     """停車滑行、放鬆頭的晃動：位姿不動，不確定度加上變化量。"""
     T.write_pose(tmp_path, "v1", T.PoseState(LIVING, 0.10, 0.05, "mission_end"), T.duckd_marks(_status(5.0, 30.0)), None)

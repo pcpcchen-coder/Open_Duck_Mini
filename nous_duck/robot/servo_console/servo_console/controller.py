@@ -121,6 +121,7 @@ class Controller:
         poses_path: Path,
         clock: Callable[[], float] = time.monotonic,
         port_users: Callable[[], list[tuple[int, str]]] = lambda: [],
+        i2c_users: Callable[[], list[tuple[int, str]]] = lambda: [],
         mock: bool = False,
         torque_locked: frozenset[str] = frozenset(),
         builtin_poses: dict[str, tuple[str, dict[str, float]]] | None = None,
@@ -138,6 +139,8 @@ class Controller:
         self.poses_path = Path(poses_path)
         self.clock = clock
         self.port_users = port_users
+        #: I2C 分開查：BNO055 由 duckd 持有時控制台不開 I2C，duckd 開著它不算衝突（connect(check_i2c=False)）
+        self.i2c_users = i2c_users
         self.mock = mock
         self.lock = threading.RLock()
         self.speed = math.radians(DEFAULT_SPEED_DEG)
@@ -259,11 +262,14 @@ class Controller:
                     self._write({j.info.servo_id: self._servo_deg(name, j.cmd)})
 
     # ------------------------------------------------------------------ 連線
-    def connect(self) -> None:
+    def connect(self, check_i2c: bool = True) -> None:
+        """`check_i2c=False`：這次連線控制台不會開 I2C（BNO055 由 duckd 持有），所以不管誰開著它。舵機序列埠與 GPIO 照樣檢查。"""
         with self.lock:
             if self.connected:
                 return
             users = self.port_users()
+            if check_i2c:
+                users = list(dict.fromkeys([*users, *self.i2c_users()]))
             if users:
                 who = "；".join(f"PID {pid} {cmd}" for pid, cmd in users)
                 raise CommandError(f"序列埠／I2C／GPIO 正被其他程式使用：{who}。先停掉它（例如上游的走路程式）再連線")
