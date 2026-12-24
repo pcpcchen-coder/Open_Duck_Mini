@@ -269,7 +269,7 @@ class Duckd:
         #: 對話中自己轉向說話的人（ADR-0014 補充 §E）：Nous 不必送 track；只在「在聽」時更新方向
         self._follow_active = False
         self.voice_follow = {"active": False, "turns": 0, "last_bearing_deg": None, "face_yaw_deg": 0.0,
-                             "at_limit": False, "ignored_self_noise": 0}
+                             "at_limit": False, "ignored_self_noise": 0, "last_basis": None}
         self.reading = BodyReading()
         self._home: dict[str, float] | None = None
         self._release_target: dict[str, float] | None = None
@@ -320,6 +320,9 @@ class Duckd:
         self.commands_by_action: dict[str, int] = {}
         self.presence_log: deque = deque(maxlen=20)
         self.speech_level_seen = 0
+        # 只給「轉向說話的人」的紀錄用：什麼時候進入現在的 presence、最後一次收到大於 0 的說話音量
+        self._presence_since: float | None = None
+        self._spoke_at: float | None = None
         self.speech_emotions_received = 0  # 收過幾次「這段話的情緒」（express until=speech_end，ADR-0023）
         #: 「對話時讓頭出力」的狀態（本機 status 與設定頁用）
         self._auto_engaged = False  # 這次接手是不是自動的（本機 engage 的不自動放開）
@@ -892,7 +895,10 @@ class Duckd:
     def _set_presence(self, state: str, speech_level: float | None, now: float) -> None:
         changed = state != self.presence.state
         self.presence.set(state, speech_level, now)
+        if speech_level:
+            self._spoke_at = now
         if changed:
+            self._presence_since = now
             if self.head_hold is None:  # 停留中不打開；停留結束時 _clear_hold 會交還
                 self.presence_motion = True
             self._state_dirty = True
@@ -2379,6 +2385,7 @@ class Duckd:
         if st != "listening":
             return
         obs = self.percept.get("sound", TRACK_FRESH_S)
+        got = obs  # 換算前的，寫紀錄用
         if obs is not None and obs.frame == "head":
             head = self.reading.head or self.arbiter.head_cmd
             obs = replace(obs, yaw=(obs.yaw + head["head_yaw"] + math.pi) % (2 * math.pi) - math.pi)
@@ -2392,7 +2399,27 @@ class Duckd:
             fs["at_limit"] = self.sound.at_limit
             log.info("轉向說話的人：方位 %.0f°，頭 %.0f°%s", fs["last_bearing_deg"], fs["face_yaw_deg"],
                      "（到極限）" if fs["at_limit"] else "")
+            fs["last_basis"] = self._follow_basis(got, now)
+            log.info("轉頭依據：%s", json.dumps(fs["last_basis"], ensure_ascii=False))
         # what == "recenter"：對話中不回正，忽略
+
+    def _follow_basis(self, got, now: float) -> dict:
+        """這次轉頭憑什麼（只做紀錄，不影響判斷）：查「聽聲轉頭左右來回」用（2026-12-24）。
+
+        `speech_level_ago_s` 是 Nous 送來的說話音量，不是喇叭的實際狀態：duckd 不知道喇叭是不是真的停了。
+        語音能量、麥克風原始角度 duck-doa 沒有送，這裡沒有。
+        """
+        def ago(t):
+            return None if t is None else round(now - t, 2)
+        b = self.sound.basis or {}
+        still = b.get("head_still_s")
+        head = self.reading.head
+        return {"heard_deg": None if got is None else round(math.degrees(got.yaw), 1),
+                "frame": None if got is None else got.frame,
+                "head_yaw_deg": None if not head else round(math.degrees(head["head_yaw"]), 1),
+                "n": b.get("n"), "confidence": b.get("conf"),
+                "head_still_s": None if still is None else round(still, 2),
+                "listening_s": ago(self._presence_since), "speech_level_ago_s": ago(self._spoke_at)}
 
     def _sound_bearing(self, max_age_s: float) -> tuple[float, str, bool] | None:
         """最新的聲音方位：（rad、座標 "body"｜"head"、是不是合成的）。沒有夠新的就 None。
