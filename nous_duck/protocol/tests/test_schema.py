@@ -201,17 +201,18 @@ def test_dock_power_states_and_unknown_needs_why():
     assert not list(VALIDATOR.iter_errors(_dock_power(state="unknown", why="hub_unreachable")))
     assert list(VALIDATOR.iter_errors(_dock_power(state="unknown")))
     for s in ("drawing", "idle", "plug_off", "foreign_load"):
-        assert not list(VALIDATOR.iter_errors(_dock_power(state=s, reading_age_s=3))), s
+        assert not list(VALIDATOR.iter_errors(_dock_power(state=s, reading_age_s=3, valid_s=90))), s
         assert list(VALIDATOR.iter_errors(_dock_power(state=s))), s
-        assert list(VALIDATOR.iter_errors(_dock_power(state=s, reading_age_s=3, why="stale"))), s
+        assert list(VALIDATOR.iter_errors(_dock_power(state=s, reading_age_s=3))), s  # 缺 valid_s
+        assert list(VALIDATOR.iter_errors(_dock_power(state=s, reading_age_s=3, valid_s=90, why="stale"))), s
 
 
 def test_dock_power_carries_no_device_identity():
     # 隱私：插座的設備 ID、名稱、中控位址只留在 Nous 本機設定，協定裡沒有位置放它們
     props = set(SCHEMA["$defs"]["dock_power_params"]["properties"])
-    assert props == {"state", "watts", "plug_on", "reading_age_s", "source", "why"}
+    assert props == {"state", "watts", "plug_on", "reading_age_s", "source", "valid_s", "why"}
     assert SCHEMA["$defs"]["dock_power_params"]["additionalProperties"] is False
-    assert list(VALIDATOR.iter_errors(_dock_power(state="idle", reading_age_s=1, name="plug")))
+    assert list(VALIDATOR.iter_errors(_dock_power(state="idle", reading_age_s=1, valid_s=90, name="plug")))
 
 
 def test_pi_power_has_no_voltage_field():
@@ -240,6 +241,14 @@ def test_battery_fields_are_additive_and_charging_stays_tri_state():
 def test_dock_power_classified_reading_needs_numeric_age():
     # 有分類的讀值，鴨子要用 reading_age_s 算 charging_age_s：不能是 null；unknown 時可以是 null
     for s in ("drawing", "idle", "plug_off", "foreign_load"):
-        assert list(VALIDATOR.iter_errors(_dock_power(state=s, reading_age_s=None))), s
-        assert list(VALIDATOR.iter_errors(_dock_power(state=s, reading_age_s=-1))), s
+        assert list(VALIDATOR.iter_errors(_dock_power(state=s, reading_age_s=None, valid_s=90))), s
+        assert list(VALIDATOR.iter_errors(_dock_power(state=s, reading_age_s=-1, valid_s=90))), s
     assert not list(VALIDATOR.iter_errors(_dock_power(state="unknown", why="stale", reading_age_s=None)))
+
+
+def test_dock_power_validity_window_by_path():
+    # 雲端讀值稀疏（中控背景至少 300 s 一次），固定 90 s 過期會讓 charging 一直跳成 null：有效時間由 Nous 依路徑給，10～900 s
+    for v in (90, 360, 900, 10):
+        assert not list(VALIDATOR.iter_errors(_dock_power(state="drawing", reading_age_s=3, valid_s=v))), v
+    for v in (9, 901, None, "90"):
+        assert list(VALIDATOR.iter_errors(_dock_power(state="drawing", reading_age_s=3, valid_s=v))), v

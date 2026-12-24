@@ -143,13 +143,14 @@ v0 的重點：
   - params 是封閉物件：
   - `state`：`drawing`（插座開、功率到充電門檻）、`idle`（插座開、功率低於空載門檻）、`plug_off`（插座開關是關的，充電座沒電）、`foreign_load`（超過 5 V 3 A 變壓器吸得到的上限，插座上接了別的東西）、`unknown`（沒有可用的讀值）。
   - `watts`、`plug_on`、`source`（`lan`／`cloud`）。
+  - `valid_s`（10～900）：從中控收到讀值算起，Nous 認為它還算「現在」的秒數。`state` 不是 `unknown` 時必填。Nous 依路徑給：區網輪詢短（暫定 90），雲端讀值稀疏時長（暫定 360，中控背景讀雲端至少 300 s 一次）。
   - `reading_age_s`：中控收到這筆讀值到 Nous 送出的秒數（中控的時鐘）。鴨子用自己的接收時間減掉它，**不跨機器比牆上時間**。`state` 不是 `unknown` 時必填，而且必須是數字（不能是 null）；`unknown` 時可以是 null。
   - `why`：`state` 是 `unknown` 時必填，其他時候不能帶。值有 `not_configured`、`hub_unreachable`、`hub_error`、`plug_offline`、`stale`、`no_metering`、`no_reading`、`between_thresholds`。
   - **沒有**設備 ID、插座名稱、中控位址的欄位：那些只放 Nous 本機設定。
   - 分類的門檻全部是 Nous 端的設定值，**暫定、未量測**。
 - **`state.battery` 新增欄位**（都可省略）：`reading_age_s`、`alert_level`（`ok`／`warn`／`critical`／null，鴨子本機的快沒電預警；故意不叫 `level`，ADR-0012 §8 的 `level` 是還沒做的 L0～L4）、`warn_v`、`refuse_v`、`charging_source`（`dock_plug`；`contacts` 留給將來鴨子身上的量測）、`charging_age_s`、`charging_why`（`charging` 是 null 的原因）、`dock_power`（最後收到的報告：`state`、`watts`、`plug_on`、`source`、`why`，加上鴨子收到後經過的 `received_age_s`；報告裡的 `reading_age_s` 不照抄，讀值的總年齡看 `charging_age_s`）。
   - `charging` 的意思不變，仍是 true／false／null，**null＝不知道，不是沒在充**。鴨子 30 s 沒收到 `dock_power` 或與 Nous 斷線就是 null（`charging_why: expired`）。
-  - **讀值過期**：Nous 讀到中控的讀值超過 90 s 就送 `unknown`／`stale`。鴨子這端也自己檢查：就算收到的是 `drawing`，只要 `charging_age_s`（接收後經過的時間＋`reading_age_s`）超過 90 s，就當 null（`plug_unknown`）。
+  - **讀值過期**：Nous 讀到的讀值超過它自己給的 `valid_s` 就送 `unknown`／`stale`。鴨子這端也自己檢查：就算收到的是 `drawing`，只要 `charging_age_s`（接收後經過的時間＋`reading_age_s`）超過 `valid_s`，就當 null（`plug_unknown`）。
 - **`state.pi_power`**（新、可省略、封閉物件）：Pi 4 自己的供電旗標 `undervoltage_now`、`undervoltage_since_boot`、`throttled_now`、`throttled_since_boot`、`raw`、`source`、`age_s`，以及由人設定的 `supply`（`shared_servo_battery`／`separate_unmetered`／`unknown`）。**刻意沒有電壓欄位**：Pi 4 讀不到 5 V 輸入電壓，只有韌體的欠壓旗標。
 - **事件** `charging_started`／`charging_stopped`：`data.signal` 多一個值 `dock_plug`（`data` 本來就是開放的；導航的模擬用 `mock`、將來鴨子身上的量測用 `electrical`）。`charging` 變成 null 時**不送** `charging_stopped`。
 - **方向與用途**：`dock_power` 是 Nous 把「插座讀到的事實」告訴鴨子。鴨子只能拿它當「充電中」的佐證，顯示在 `battery.charging`，**不能拿來放寬任何檢查**（ADR-0001：安全與狀態判斷在鴨子本機）。

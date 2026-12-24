@@ -135,10 +135,11 @@
         "plug_on": { "type": ["boolean", "null"], "description": "The plug's switch as last reported; null when unknown." },
         "reading_age_s": { "type": ["number", "null"], "minimum": 0, "description": "Seconds between the hub receiving this reading and Nous sending the command, measured on the hub's clock. The duck subtracts it from its own receive time; no wall-clock comparison across machines." },
         "source": { "enum": ["lan", "cloud", null], "description": "How the hub got the reading (LAN polling or a cloud snapshot)." },
+        "valid_s": { "type": "number", "minimum": 10, "maximum": 900, "description": "How long, counted from when the hub received the reading, Nous considers it current. Nous sets it from the path: short for LAN polling, longer for sparse cloud readings. The duck treats charging as unknown once the reading is older than this (charging_age_s > valid_s)." },
         "why": { "enum": ["not_configured", "hub_unreachable", "hub_error", "plug_offline", "stale", "no_metering", "no_reading", "between_thresholds"], "description": "Required with state unknown: why there is no usable reading." }
       },
       "allOf": [
-        { "if": { "properties": { "state": { "const": "unknown" } } }, "then": { "required": ["why"] }, "else": { "required": ["reading_age_s"], "properties": { "why": false, "reading_age_s": { "type": "number", "minimum": 0 } } } }
+        { "if": { "properties": { "state": { "const": "unknown" } } }, "then": { "required": ["why"] }, "else": { "required": ["reading_age_s", "valid_s"], "properties": { "why": false, "reading_age_s": { "type": "number", "minimum": 0 } } } }
       ],
       "additionalProperties": false
     },
@@ -231,7 +232,7 @@
             "charging_source": { "enum": ["dock_plug", "contacts", null], "description": "Where charging came from. dock_plug: the dock's smart plug via Nous (dock_power), wall-side and delayed. contacts is reserved for a future on-duck measurement." },
             "charging_age_s": { "type": ["number", "null"], "minimum": 0, "description": "Age of the reading behind charging, in seconds, on the duck's clock (time since receipt plus reading_age_s)." },
             "charging_why": { "enum": ["not_supported", "no_report", "expired", "plug_unknown", "foreign_load", "away_from_dock", null], "description": "Why charging is null." },
-            "dock_power": { "type": ["object", "null"], "description": "The last dock_power report the duck accepted (state, watts, plug_on, source, why) plus received_age_s, the seconds since the duck received it. The report's reading_age_s is not echoed: the total age of the reading is charging_age_s.", "properties": { "state": { "$ref": "#/$defs/dock_power_params/properties/state" }, "watts": { "type": ["number", "null"] }, "plug_on": { "type": ["boolean", "null"] }, "source": { "$ref": "#/$defs/dock_power_params/properties/source" }, "why": { "$ref": "#/$defs/dock_power_params/properties/why" }, "received_age_s": { "type": "number", "minimum": 0 } } }
+            "dock_power": { "type": ["object", "null"], "description": "The last dock_power report the duck accepted (state, watts, plug_on, source, valid_s, why) plus received_age_s, the seconds since the duck received it. The report's reading_age_s is not echoed: the total age of the reading is charging_age_s.", "properties": { "state": { "$ref": "#/$defs/dock_power_params/properties/state" }, "watts": { "type": ["number", "null"] }, "plug_on": { "type": ["boolean", "null"] }, "source": { "$ref": "#/$defs/dock_power_params/properties/source" }, "valid_s": { "type": "number" }, "why": { "$ref": "#/$defs/dock_power_params/properties/why" }, "received_age_s": { "type": "number", "minimum": 0 } } }
           }
         },
         "temperature_c": { "type": "object", "properties": { "servo_max": { "type": "number" }, "cpu": { "type": "number" } } },
