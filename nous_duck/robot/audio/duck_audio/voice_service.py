@@ -42,15 +42,16 @@ from urllib.parse import urlparse
 import numpy as np
 
 from . import xvf3800
+from .call_out import CallConfig, CallInputs, CallListen, ClipError, say_result
 from .capture import MIC_DEVICE, ArecordSource, CaptureError, CaptureStalled
 from .mic_health import MicHealth
 from .expression_sound import KWS_TAIL_S, ExpressionSoundGate, SoundSettings
 from .kws import AUDIO_ROOT, KWS_RATE, WakeConfig, WakeEngine, WakeRuntimeMissing
-from .playback import AplaySink, DuckAudioOut, GateConfig, PlaybackGate, RefSink, StreamPlayer, TeeSink
+from .playback import AplaySink, DuckAudioOut, GateConfig, PlaybackError, PlaybackGate, RefSink, StreamPlayer, TeeSink
 from .mixer import TOLERANCE_PCT, MixerError, SpeakerMixer, card_of
 from .speaker import SpeakerNotFound, find_speaker
 from .session import Action, SessionConfig, State, VoiceSession
-from .stop_phrase import ListenInputs, MissionListen
+from .stop_phrase import MIC_BAD_STATES, ListenInputs, MissionListen
 from .voice import make_voice_changer
 
 log = logging.getLogger("duck-voice")
@@ -62,6 +63,9 @@ SETTINGS_SERVICE = "duck-voice"
 WAKE_CONFIG = AUDIO_ROOT / "config" / "wake_keywords.json"
 #: 導航任務中的停止句（ADR-0032 §4.1）：同一個模型、另一組關鍵詞、另一個開關
 STOP_CONFIG = AUDIO_ROOT / "config" / "stop_phrases.json"
+#: 叫人起床（ADR-0035，`--call-out` 才用）：回答的關鍵詞、本機句與音量
+ANSWER_CONFIG = AUDIO_ROOT / "config" / "call_answers.json"
+CALL_CONFIG = AUDIO_ROOT / "config" / "call_out.json"
 
 #: 設定鍵 → 這個服務用到的值（登記在 robot/settings/duck_settings/schema.py）。
 KEYS = (
@@ -122,7 +126,8 @@ def loopback_url(url: str) -> str:
 class VoiceService:
     def __init__(self, url: str, settings_dir: Path | None, mic_device: str | None = None, speaker: str | None = SPEAKER,
                  notify_duckd: tuple[str, int] | None = None, models_dir: Path | None = None, mode: str = "wake",
-                 wake_udp: tuple[str, int] | None = WAKE_UDP, control_udp: tuple[str, int] | None = CONTROL_UDP) -> None:
+                 wake_udp: tuple[str, int] | None = WAKE_UDP, control_udp: tuple[str, int] | None = CONTROL_UDP,
+                 call_out: bool = False, call_clip: Path | None = None) -> None:
         if mode not in ("wake", "native"):
             raise ValueError("mode 必須是 wake 或 native")
         self.mode = mode
@@ -168,6 +173,17 @@ class VoiceService:
         self.stop_on = threading.Event()
         self._stop_fed_at: float | None = None
         self.stop_engine_error: str | None = None
+        #: 叫人起床（ADR-0035）：沒開就不載入回答引擎，收到的訊息一律回 `disabled`
+        self.call_cfg = CallConfig.load(CALL_CONFIG, AUDIO_ROOT, call_clip) if call_out else None
+        self.call = CallListen()
+        self.answer_on = threading.Event()
+        self._answer_fed_at: float | None = None
+        self.answer_engine_error: str | None = None if call_out else "disabled"
+        self._call_out = DuckAudioOut(self._call_sink, self.gate)
+        self._call_live = None  # 正在播的 sink（要能馬上停）
+        self._call_playing = False
+        self._call_for: str | None = None  # 正在播的是哪一張委託單
+        self._call_abort: str | None = None  # 停掉這一次播放的原因
         self._presence_state = "idle"
         self._health_reported = ""
         self.wakes = 0
@@ -312,26 +328,24 @@ class VoiceService:
 
     # ---- 麥克風執行緒：喚醒詞在這裡算；音訊不離開這個函式，除非主迴圈說可以上行 ----
 
-    def _load_stop_engine(self, build_spotter) -> WakeEngine | None:
-        """停止句引擎：同一個 KWS 模型、另一組關鍵詞（`config/stop_phrases.json`）。載入失敗不影響喚醒詞，照實回報。"""
+    def _load_engine(self, build_spotter, path: Path, what: str) -> tuple[WakeEngine | None, str | None]:
+        """同一個 KWS 模型、另一組關鍵詞。載入失敗不影響喚醒詞，回傳原因。"""
         try:
-            cfg = WakeConfig.load(STOP_CONFIG)
+            cfg = WakeConfig.load(path)
             eng = WakeEngine(cfg, build_spotter(cfg, self.models_dir))
         except (WakeRuntimeMissing, ValueError, KeyError, TypeError, OSError) as e:  # 沒模型、清單壞了或讀不到
-            self.stop_engine_error = "model_not_loaded"
-            log.error("停止句引擎起不來：%s（任務中會回 listening:false）", e)
-            return None
+            log.error("%s引擎起不來：%s（會回 listening:false）", what, e)
+            return None, "model_not_loaded"
         except Exception as e:  # noqa: BLE001
-            self.stop_engine_error = "error"
-            log.error("停止句引擎起不來：%s", e)
-            return None
-        self.stop_engine_error = None
-        log.info("停止句：%d 句（只在任務心跳有效時偵測）", len(cfg.entries))
-        return eng
+            log.error("%s引擎起不來：%s", what, e)
+            return None, "error"
+        log.info("%s：%d 句（只在心跳有效時偵測）", what, len(cfg.entries))
+        return eng, None
 
     def mic_thread(self) -> None:
         engine: WakeEngine | None = None
         stop_engine: WakeEngine | None = None
+        answer_engine: WakeEngine | None = None
         vad = EnergyVad()
         while not self.stop.is_set():
             if not self.mic_wanted.is_set():
@@ -350,7 +364,9 @@ class VoiceService:
 
                     engine = WakeEngine(cfg, build_spotter(cfg, self.models_dir))
                     log.info("喚醒詞：%s（門檻倍數 %.2f）", self.values["audio.wake_keyword"], self.values["audio.wake_sensitivity"])
-                    stop_engine = self._load_stop_engine(build_spotter)
+                    stop_engine, self.stop_engine_error = self._load_engine(build_spotter, STOP_CONFIG, "停止句")
+                    if self.call_cfg is not None:
+                        answer_engine, self.answer_engine_error = self._load_engine(build_spotter, ANSWER_CONFIG, "叫人的回答")
                 todo = self.health.before_open(self._now(), *self._probe_mic())
                 self._health_changed()
                 if todo == "wait":
@@ -364,12 +380,14 @@ class VoiceService:
                 self.mic_status = f"error: {e}"
                 if engine is None and not isinstance(e, CaptureError):
                     self.stop_engine_error = "model_not_loaded"  # 喚醒引擎都起不來，停止句也沒有
+                    if self.call_cfg is not None:
+                        self.answer_engine_error = "model_not_loaded"
                 log.error("麥克風或喚醒引擎起不來：%s（5 秒後再試）", e)
                 time.sleep(5)
                 continue
             self.mic_status = "on"
             block: list[np.ndarray] = []
-            was_on = was_stop = False
+            was_on = was_stop = was_answer = False
             try:
                 while not self.stop.is_set() and self.mic_wanted.is_set() and not self.kws_reload.is_set():
                     frame = src.read()[:, 0]  # ch0：處理後（回音消除、波束、降噪）
@@ -379,14 +397,18 @@ class VoiceService:
                     self._post(self._on_frame, frame, speech)
                     on = self.kws_on.is_set()
                     stop_on = stop_engine is not None and self.stop_on.is_set()  # 和喚醒詞分開：對話中、播音時也聽
-                    if not (was_on or was_stop):
+                    answer_on = answer_engine is not None and self.answer_on.is_set()
+                    if not (was_on or was_stop or was_answer):
                         block.clear()
                     if on and not was_on:
                         engine.reset()
                     if stop_on and not was_stop:
                         stop_engine.reset()
-                    was_on, was_stop = on, stop_on
-                    if not (on or stop_on):
+                    if answer_on and not was_answer:
+                        answer_engine.reset()
+                        block.clear()  # 開始聽之前的聲音（可能是鴨子自己的）不算
+                    was_on, was_stop, was_answer = on, stop_on, answer_on
+                    if not (on or stop_on or answer_on):
                         continue
                     block.append(frame)
                     if len(block) == 5:  # 100 ms
@@ -399,6 +421,10 @@ class VoiceService:
                             for ev in stop_engine.accept(chunk, quiet=not speech):
                                 self._post(self._on_stop_phrase, ev.keyword_id)
                             self._stop_fed_at = self._now()
+                        if answer_on:
+                            for ev in answer_engine.accept(chunk, quiet=not speech):
+                                self._post(self._on_answer, ev.keyword_id)
+                            self._answer_fed_at = self._now()
             except CaptureStalled as e:
                 self.mic_status = f"error: {e}"
                 todo = self.health.on_stall(self._now(), str(e))
@@ -481,12 +507,145 @@ class VoiceService:
         if m.get("kind") == "mission":
             self.on_mission(m)
             return
+        if m.get("kind") in ("call", "call_say", "call_ready"):
+            self.on_call(m)
+            return
         if m.get("kind") != "presence":
             return
         self._presence_state = str(m.get("state", ""))[:20]
         self._busy_until = self._now() + 30.0 if m.get("state") in BUSY_STATES else 0.0
         if self._busy_until == 0.0:
             self._holdoff_until = min(self._holdoff_until, self._now() + 1.0)  # 對話結束：1 秒後就可以再叫
+
+    # ---- 叫人起床（ADR-0035，規則在 call_out.py）----
+
+    def on_call(self, m: dict) -> None:
+        now, kind = self._now(), m["kind"]
+        if kind == "call":
+            if self.call.on_heartbeat(m, now):
+                self._sync_call()
+                self._send_up(self.call.ack(self._call_inputs(now), now))
+            else:
+                self._sync_call()
+        elif kind == "call_ready":
+            if isinstance(m.get("req"), str) and len(m["req"]) <= 64:
+                why = self._call_not_ready()
+                self._send_up({"v": 1, "kind": "call_ready_result", "req": m["req"], "ready": why is None, "reason": why,
+                               "clip_mock": bool(self.call_cfg and self.call_cfg.clip_mock)})
+        elif self.call.valid_say(m):
+            self._call_say(m["id"], m["n"], m["where"])
+
+    def _call_inputs(self, now: float) -> CallInputs:
+        return CallInputs(enabled=self.call_cfg is not None and self.mic_wanted.is_set(), engine_error=self.answer_engine_error,
+                          mic_state=self.health.state, fed_at=self._answer_fed_at, self_playback=self._self_playback(now),
+                          conversation=now < self._busy_until)
+
+    def _call_not_ready(self) -> str | None:
+        """能不能叫：聽得到、播得出來都要有。不會出聲。"""
+        if self.call_cfg is None or not self.mic_wanted.is_set():
+            return "disabled"
+        if self.answer_engine_error is not None:
+            return self.answer_engine_error
+        if self.mic_status != "on" or self.health.state in MIC_BAD_STATES:
+            return "no_mic"
+        try:
+            self.call_cfg.read_clip()
+            self._speaker()
+        except ClipError as e:
+            return e.reason
+        except SpeakerNotFound:
+            return "speaker_not_found"
+        return self.gate.decide("voice", self.call_cfg.volume("inside")).reason
+
+    def _sync_call(self) -> None:
+        """現在要不要聽回答；心跳停了或對話開始，馬上停掉正在播的本機句。"""
+        now = self._now()
+        talking = now < self._busy_until
+        if self._call_playing and (talking or not self.call.active(now) or self.call.id != self._call_for):
+            self._abort_call("conversation" if talking else "stopped")
+        on = self.call.gate(talking or self._self_playback(now), now) and self.call_cfg is not None
+        (self.answer_on.set if on else self.answer_on.clear)()
+
+    def _on_answer(self, keyword_id: str) -> None:
+        self._sync_call()
+        now = self._now()
+        if self.call.heard(keyword_id, now):
+            log.info("聽到回答 %s（第 %d 次）", keyword_id, self.call.n)
+            self._send_up(self.call.ack(self._call_inputs(now), now))  # 不等下一次心跳
+
+    def _call_say(self, cid: str, n: int, where: str) -> None:
+        now = self._now()
+        why = None
+        if self.call_cfg is None:
+            why = "disabled"
+        elif not self.call.active(now) or self.call.id != cid:
+            why = "not_active"
+        elif (got := self.call.said(cid, n)) is not None:  # 重送：不重播；還沒真的開始播就先不回（開始時會回）
+            if got[0] != "pending":
+                self._send_up(say_result(cid, n, *got))
+            return
+        elif now < self._busy_until:
+            why = "conversation"
+        elif self.sfx.is_playing or self.player.is_playing or not self._expr_lock.acquire(blocking=False):
+            why = "busy"
+        if why is not None:
+            self._send_up(say_result(cid, n, "failed", why))
+            return
+        # 從這裡開始佔著喇叭（`_expr_lock`），由 `_play_call` 放開
+        self._call_playing, self._call_for, self._call_abort = True, cid, None
+        self.call.set_said(cid, n, "pending", None)
+        self._sync_call()  # 出聲前就先停止聽回答
+        assert self.loop is not None
+        self.loop.run_in_executor(None, self._play_call, cid, n, where)
+
+    def _call_sink(self):
+        if self._call_abort is not None:
+            raise PlaybackError("還沒開始播就被停掉")
+        sink = self._call_live = self._sink()
+        if self._call_abort is not None:  # 開裝置的時候被停掉
+            sink.abort()
+        return sink
+
+    def _abort_call(self, why: str) -> None:
+        if self._call_abort is not None:
+            return
+        self._call_abort = why
+        sink = self._call_live
+        if sink is not None:
+            try:
+                sink.abort()
+            except Exception as e:  # noqa: BLE001
+                log.error("停不了叫人的聲音：%s", e)
+
+    def _play_call(self, cid: str, n: int, where: str) -> None:
+        """在執行緒裡播一次本機句。"""
+        def tell(status: str, reason: str | None) -> None:
+            self._post(lambda: self._send_up(self.call.set_said(cid, n, status, reason)))
+
+        status, reason = "failed", "playback_error"
+        try:
+            assert self.call_cfg is not None
+            x, rate = self.call_cfg.read_clip()
+            r = self._call_out.play_raw(x, rate, kind="voice", volume=self.call_cfg.volume(where),
+                                        on_started=lambda: tell("started", None))
+            status, reason = ("done", None) if r.status == "played" else ("failed", r.reason)
+            log.info("叫人第 %d 次（%s）：%s，增益 %.2f", n, where, reason or "播完", r.gain)
+        except ClipError as e:
+            reason = e.reason
+            log.error("叫人第 %d 次沒播：%s", n, e)
+        except SpeakerNotFound as e:
+            reason = "speaker_not_found"
+            log.error("叫人第 %d 次沒播：找不到喇叭（%s）", n, e)
+        except Exception as e:  # noqa: BLE001  例如 Chromium 正佔著喇叭
+            if self._call_abort is None:
+                log.error("叫人第 %d 次播放失敗：%s", n, e)
+        finally:
+            if self._call_abort is not None:
+                status, reason = "failed", self._call_abort
+            self._quiet_until = self._now() + KWS_TAIL_S
+            self._call_live, self._call_playing = None, False
+            self._expr_lock.release()
+        tell(status, reason)
 
     # ---- 停止句（ADR-0032 §4.1.2）----
 
@@ -541,8 +700,10 @@ class VoiceService:
             was = self.mission.id
             if self.mission.tick(now):
                 self._sync_stop(was)
+        if self.call_cfg is not None:
+            self._sync_call()
         want = (self.session.state is State.IDLE and now >= self._holdoff_until and now >= self._busy_until and not self.sfx.is_playing
-                and now >= self._quiet_until)
+                and not self._call_playing and now >= self._quiet_until)
         if want != self.kws_on.is_set():
             (self.kws_on.set if want else self.kws_on.clear)()
 
@@ -789,7 +950,14 @@ def main() -> int:
     ap.add_argument("--speaker", default=None, help="喇叭的 ALSA 裝置（預設自動找，見 duck_audio/speaker.py）")
     ap.add_argument("--models-dir", type=Path, default=None)
     ap.add_argument("--notify-duckd", default=None, metavar="HOST:PORT", help="把語音狀態用 UDP 丟給 duckd（duckd 端尚未實作；預設關）")
+    ap.add_argument("--call-out", action="store_true",
+                    help="叫人起床：播本機句、聽回答（ADR-0035，預設關）。多載入一組關鍵詞；只在 duckd 的叫人心跳有效時聽")
+    ap.add_argument("--call-clip", type=Path, default=None, help="（測試用）改用這個本機句音檔，例如 fixtures/ 的合成佔位檔")
     a = ap.parse_args()
+    if a.call_clip and not a.call_out:
+        ap.error("--call-clip 要和 --call-out 一起用")
+    if a.call_out and a.mode != "wake":
+        ap.error("--call-out 只能用在 --mode wake")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s duck-voice %(message)s")
     notify = None
     if a.notify_duckd:
@@ -799,7 +967,8 @@ def main() -> int:
         notify = (host, int(port))
     svc = VoiceService(a.url, a.settings_dir, a.mic_device, a.speaker, notify, a.models_dir, a.mode,
                        ("127.0.0.1", a.wake_udp_port) if a.wake_udp_port else None,
-                       ("127.0.0.1", a.control_udp_port) if a.control_udp_port else None)
+                       ("127.0.0.1", a.control_udp_port) if a.control_udp_port else None,
+                       call_out=a.call_out, call_clip=a.call_clip)
     try:
         asyncio.run(svc.run())
     except KeyboardInterrupt:

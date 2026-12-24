@@ -28,8 +28,9 @@ Pi 上的現況與怎麼照 repo 重建：[`pi4-audio-state-2026-11-29.md`](../.
 | `duck_audio/kws.py` | 喚醒詞：`WakeConfig`（關鍵詞由設定檔決定）、`WakeEngine`（sherpa-onnx KWS、自我觸發防護、安靜重置） | D7 |
 | `duck_audio/stop_phrase.py` | 導航任務中的停止句（[ADR-0032 §4.1.2](../../docs/adr/ADR-0032-voice-go-to-attended.md)）：任務心跳、`mission_ack`（`listening`／`reason`／`degraded`）、`stop_phrase` 的規則 | 2026-12-21 |
 | `config/stop_phrases.json` | 停止句清單（一律「鴨子」開頭；同一個 KWS 模型，**未校準**） | 2026-12-21 |
+| `duck_audio/call_out.py`、`config/call_answers.json`、`config/call_out.json` | 叫人起床（[ADR-0035 §5～§7](../../docs/adr/ADR-0035-wake-errand-unattended.md)）：播本機句、聽回答的規則；回答的關鍵詞；音檔位置與兩級音量。**預設關、正式音檔還沒有** | 2026-12-25 |
 | `config/wake_keywords.candidates.json` | 喚醒詞**候選**（量測用；使用者還沒決定） | D7 |
-| `fixtures/` | **合成語音 fixture**（MeloTTS，MIT；不是真人錄音）：變聲用的一句、喚醒詞用的 14 句、停止句 6 句與對照 2 句 | D6、D7、2026-12-21 |
+| `fixtures/` | **合成語音 fixture**（MeloTTS，MIT；不是真人錄音）：變聲用的一句、喚醒詞用的 14 句、停止句 6 句與對照 2 句、叫人起床的佔位句 1 句、回答 6 句與對照 4 句 | D6、D7、2026-12-21 |
 | `tools/fetch_models.py` | 下載 KWS／TTS 模型並核對 SHA-256（不進版控） | D6、D7 |
 | `tools/make_speech_fixture.py` | 用 MeloTTS 產生 `fixtures/` | D6、D7 |
 | `tools/make_say_fixture.sh` | 用 macOS `say -o` 產生更多合成語音到 `build/say_kws/`（**不進版控**） | D7 |
@@ -41,7 +42,7 @@ Pi 上的現況與怎麼照 repo 重建：[`pi4-audio-state-2026-11-29.md`](../.
 cd nous_duck/robot/audio
 uv venv --python 3.13 .venv
 uv pip install --python .venv/bin/python -r requirements-dev.txt     # numpy、pytest
-.venv/bin/python -m pytest tests -q                                   # Mac：214 passed, 2 skipped（2026-12-21；沒有 aplay；有 sherpa-onnx 與模型）
+.venv/bin/python -m pytest tests -q                                   # Mac：260 passed, 2 skipped（2026-12-25；沒有 aplay；有 sherpa-onnx 與模型）
 .venv/bin/python -m duck_audio.sfx_synth --out sounds                 # 重新產生音效
 .venv/bin/python -m duck_audio.sfx_synth --audition /tmp/duck_sfx.wav  # 本機試聽：21 個串成一檔（照鴨子上的大小等級），印出每個的開始秒數
 afplay /tmp/duck_sfx.wav                                               # Mac
@@ -156,6 +157,30 @@ duck-voice ─ UDP 127.0.0.1:8793 ─► {"v":1,"kind":"mission_ack","id":"…",
 - **待實機量測**：
   - 多一份 KWS 的 CPU：Pi 4 上喚醒詞引擎約佔一顆核心 15%（[2026-11-25](../../docs/validation/audio-2026-11-25.md)），停止句是同一個模型，估計任務期間再多約 15%，**沒量**。
   - 行駛中的漏聽率（門檻：人在 1 m 內平常音量說 20 次，漏聽 ≤ 1 次）、說完到 `drive-stop` ≤ 1.0 s、複誦期間的漏聽率（另外記）、誤觸次數、低頭看路時的收音。都要使用者在場、A 線執行。
+
+### 叫人起床：播本機句、聽回答（ADR-0035，2026-12-25，預設關）
+
+服務加 `--call-out` 才有；部署腳本沒有帶。duckd 決定叫幾次、隔多久、什麼時候暫停、結果怎麼記；這裡只管「播一次」和「有沒有在聽、聽到回答」。**duckd 那一半還沒寫，現在整條路不會動。**
+
+```text
+duckd ─ UDP 8794 ─► {"v":1,"kind":"call","id":"…","active":true,"n":1,"where":"inside"|"at_door","ttl_s":1.0}（每 0.5 s）
+                    {"v":1,"kind":"call_say","id":"…","n":1,"where":"inside"}
+                    {"v":1,"kind":"call_ready","req":"…"}
+duck-voice ─ UDP 8793 ─► {"v":1,"kind":"call_ack","id":"…","n":1,"listening":true,"reason":null,"answer":null}
+                         {"v":1,"kind":"call_say_result","id":"…","n":1,"status":"started"|"done"|"failed","reason":null}
+                         {"v":1,"kind":"call_ready_result","req":"…","ready":false,"reason":"clip_missing","clip_mock":false}
+```
+
+- **只在叫人心跳有效時聽**「起來了」「知道了」，其他時間回答引擎不吃任何聲音。鴨子自己出聲、剛播完 0.5 秒內、對話中也不聽。這幾秒說的回答會漏掉。
+- `answer` 是 `{"keyword_id","n","t_ms"}`：聽到就馬上多送一則 `call_ack`，之後每一則都帶著，直到這張單結束。
+- **`listening:false` 不能當成沒有人回答**。`reason`：`disabled`、`model_not_loaded`、`no_mic`、`starting`、`error`、`self_playback`、`conversation`。
+- `call_say` 的失敗原因：`disabled`、`not_active`、`conversation`、`busy`、`stopped`、`clip_missing`、`clip_bad`、`speaker_not_found`、`playback_error`，或音量閘門的原因（例如 `hard_mute`）。`started`、`done` 只代表聲音交給播放裝置，不代表有人聽到。
+- 心跳停了、`active:false`、換一張單或對話開始，正在播的馬上停。
+- **對話中**的判斷和喚醒詞一樣，包含 Nous 的 `working`；duckd 自己的「對話中」不含 `working`，接的時候要注意。
+- **音檔**：正式的要用 Nous 的聲音產生，放 `sounds/call_qichuangle.wav`，**現在還沒有**，所以 `call_ready` 會回 `clip_missing`。合成佔位檔只給測試：`--call-clip fixtures/call_qichuangle_synthetic_fixture.wav`（回覆帶 `clip_mock:true`）。
+- **音量**：房間內 0.35、門口 0.5（`config/call_out.json`），夾在 `audio.volume_cap_day` 以內。夜間上限沒有套用（ADR-0035 §6 的預設就是叫人時用白天上限）。上限預設是 0.5，門口已經沒有再大聲的空間。
+- 隱私：音訊只在記憶體裡比對，不寫檔、不進 log、不外傳；送出去的只有代號、時間與狀態。
+- 驗證層級：單元測試＋合成語音，**不是辨識率**（[紀錄](../../docs/validation/call-out-synthetic-2026-12-25.md)，含會誤認的句子）。
 
 ### 實驗：原生上下行通道（未採用）
 
