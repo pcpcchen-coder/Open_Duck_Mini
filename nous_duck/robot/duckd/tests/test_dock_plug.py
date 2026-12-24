@@ -66,6 +66,28 @@ def test_drawing_then_idle_sends_one_event_each(h):
     assert h.events("charging_stopped")[0]["data"]["watts"] == 0.0
 
 
+def test_unknown_in_between_neither_repeats_started_nor_loses_stopped(h):
+    unknown = {"state": "unknown", "why": "stale"}
+    charging(h)
+    for p in (unknown, DRAW, unknown, IDLE, unknown, IDLE):
+        report(h, p)
+        h.run(0.1)
+    assert names(h) == ["charging_started", "charging_stopped"]
+    report(h)
+    h.run(0.1)
+    assert names(h) == ["charging_started", "charging_stopped", "charging_started"]
+
+
+def test_after_a_restart_nothing_counts_as_sent(h):
+    h.run(8)
+    report(h, IDLE)
+    h.run(0.1)
+    assert battery(h)["charging"] is False and names(h) == []  # 沒送過開始，就不送停止
+    report(h)
+    h.run(0.1)
+    assert names(h) == ["charging_started"]
+
+
 def test_plug_switched_off_is_not_charging(h):
     charging(h)
     report(h, IDLE, state="plug_off", plug_on=False)
@@ -295,6 +317,7 @@ def test_voice_move_off_the_dock_does_not_restart_charging(tmp_path):
     report(r.h, IDLE)
     r.run(0.1)
     assert battery(r.h)["charging"] is False
+    assert names(r.h) == ["charging_started", "charging_stopped"]  # true → null → false 也要收得到結束
 
 
 def test_joystick_off_the_dock_then_still_with_torque_on(tmp_path):
@@ -320,7 +343,7 @@ def test_joystick_off_the_dock_then_still_with_torque_on(tmp_path):
     report(r.h)  # 兩筆都在停下之後
     r.run(0.1)
     assert r.tracks.state == "ready" and any(r.bus.torque[i] for i in DRIVE_IDS)
-    assert battery(r.h)["charging"] is True and names(r.h) == ["charging_started"] * 2
+    assert battery(r.h)["charging"] is True and names(r.h) == ["charging_started"]  # 沒看到停過，不重送
 
 
 def test_bus_lent_for_calibration_counts_as_moving(h):
