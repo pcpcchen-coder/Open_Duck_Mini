@@ -72,18 +72,23 @@ def door_view(door, from_xy, points, ground) -> dict:
             "ground_beyond": beyond >= BEYOND_CELLS}
 
 
-def above_door(looks, min_obs: int, open_m: float) -> tuple[str, str]:
-    """抬頭看到的（`look_link.DoorObs` 清單）→ (`open`｜`unknown`, 原因)。`open`＝門口上方看得到後面，**不是**關著的門。
+#: 頭還沒抬到位時一定會先收到的原因：只有在第一張看得清楚的之前才不算數
+HEAD_RISING = ("head_moving", "head_pose")
 
-    只有夠多張、而且每一張都說通的才算。任何一張量到別的東西、或說門的位置對不上，都是不知道，維持 2D 的判斷。
+
+def above_door(looks, min_obs: int, open_m: float) -> tuple[str, str]:
+    """抬頭看到的（`look_link.DoorObs` 清單，依時間）→ (`open`｜`unknown`, 原因)。`open`＝門口上方看得到後面，**不是**關著的門。
+
+    頭抬到位之後的**每一張**都要說是通的，而且至少 `min_obs` 張。只要有一張是「不知道」（不論原因）或量到別的東西，
+    就是不知道，維持 2D 的判斷。開頭頭還在抬的那幾張（`HEAD_RISING`）不算；看清楚過之後又出現就算。
     """
-    if any(o.reason == "distance_mismatch" for o in looks):
-        return "unknown", "distance_mismatch"
-    valid = [o for o in looks if o.valid]
-    if not valid:
+    k = next((i for i, o in enumerate(looks) if o.valid or o.reason not in HEAD_RISING), None)
+    if k is None:
         return "unknown", looks[-1].reason if looks else "no_reply"
-    if any(o.open_above_m is None or o.open_above_m >= open_m or (o.top_m is not None and o.top_m >= open_m) for o in valid):
+    seen = looks[k:]
+    bad = next((o.reason for o in seen if not o.valid), None)
+    if bad is not None:
+        return "unknown", bad
+    if any(o.open_above_m is None or o.open_above_m >= open_m or (o.top_m is not None and o.top_m >= open_m) for o in seen):
         return "unknown", "not_open"
-    if len(valid) < min_obs:
-        return "unknown", "too_few"
-    return "open", "ok"
+    return ("open", "ok") if len(seen) >= min_obs else ("unknown", "too_few")

@@ -198,12 +198,44 @@ def _d(open_above=0.6, top=None, reason="ok"):
     ([_d()] * 5 + [_d(None, 0.98)], ("unknown", "not_open")),  # 有一張看到門板
     ([_d(0.8)] * 3, ("unknown", "not_open")),
     ([_d()] * 5 + [_d(reason="distance_mismatch")], ("unknown", "distance_mismatch")),
+    ([_d(reason="head_pose")] * 2 + [_d(reason="head_moving")] * 4 + [_d()] * 3, ("open", "ok")),  # 頭還在抬的不算
+    ([_d()] * 5 + [_d(reason="head_moving")], ("unknown", "head_moving")),  # 看清楚之後頭又動了
+    ([_d(reason="head_moving")] * 4, ("unknown", "head_moving")),
     ([_d(reason="low_texture")] * 9, ("unknown", "low_texture")),
     ([_d(reason="too_far")], ("unknown", "too_far")),
     ([], ("unknown", "no_reply")),
 ])
 def test_only_a_clear_opening_overrules_the_door(looks, want):
     assert above_door(looks, 3, 0.8) == want
+
+
+@pytest.mark.parametrize("reason", sorted(L.REASONS - {"ok"}) + ["other"])
+@pytest.mark.parametrize("at", [1, 5])
+def test_any_unknown_among_open_ones_keeps_the_door_closed(reason, at):
+    looks = [_d()] * 5
+    looks.insert(at, _d(reason=reason))
+    assert above_door(looks, 3, 0.8) == ("unknown", reason)
+
+
+@pytest.mark.parametrize("key,value", [("x", 1e200), ("y", -21.0), ("yaw", 1e9), ("sigma_xy", 1e200), ("sigma_yaw", 50.0),
+                                       ("x", float("inf")), ("x", 10**400)])
+def test_out_of_range_numbers_are_no_observation(key, value):
+    w = Wire()
+    w.link.request(TAGS, "m", 100.0)
+    tag = _msg(w, 100.5)["tags"][0]
+    assert w.reply(_msg(w, 100.5, tags=[{**tag, key: value}]), 101.0) == ([], []) and w.link.stats["dropped"] == {"bad": 1}
+    w.link.request(DOOR_WANT, "m", 102.0)
+    door = {**_msg(w, 102.5), "type": "door_view", "top_m": None, "open_above_m": abs(value) if key == "x" else -1.0}
+    assert w.reply(door, 103.0) == ([], []) and w.link.stats["dropped"] == {"bad": 2}
+
+
+def test_reasons_are_a_fixed_list(tl):
+    from duck_perception.door_view import REASONS as DOOR_REASONS
+    assert L.REASONS == set(tl.REASONS) | set(DOOR_REASONS)
+    w = Wire()
+    w.link.request(TAGS, "m", 100.0)
+    w.reply(_msg(w, 100.5, valid=False, reason="任意文字", tags=[]), 101.0)
+    assert w.link.stats["invalid"] == {"other": 1}
 
 
 # ------------------------------------------------------------------ 整趟：假 duckd＋假的感知端
@@ -377,3 +409,27 @@ def test_cli_needs_the_camera_and_the_errand(homed, tmp_path, capsys, extra):
     p, _, _ = homed
     assert T.main(["run", "--map", str(p), "--state-dir", str(tmp_path), "--place", "hallway", *extra], request=lambda r: None, boot=None) == 2
     assert "error" in json.loads(capsys.readouterr().out)
+
+
+@pytest.mark.parametrize("camera", [False, True])
+def test_cli_with_the_reply_port_taken(homed, tmp_path, capsys, monkeypatch, camera):
+    """收觀測的埠被佔用：不出發。沒給 --front-camera 時照原本的原因擋下，不會因為沒有鏡頭可關而出錯。"""
+    import io
+
+    from duck_nav import front as F
+    from duck_nav import tapgo as T
+    busy = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    busy.bind(("127.0.0.1", 0))
+    monkeypatch.setattr(L.open_link, "__kwdefaults__", {**L.open_link.__kwdefaults__, "obs_port": busy.getsockname()[1]})
+    monkeypatch.setattr(F, "PORT", 0)
+    p, _, _ = homed
+    argv = ["run", "--map", str(p), "--state-dir", str(tmp_path), "--place", "hallway", "--errand", "--door-look",
+            "--origin", "voice", "--mission-id", "m-1"] + ["--front-camera"] * camera
+    sent = []
+    try:
+        code = T.main(argv, request=lambda r: sent.append(r), boot=None, stdin=io.StringIO(""))
+    finally:
+        busy.close()
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert code == 1 and out["code"] == ("look_link_unavailable" if camera else "errand_needs_front_camera")
+    assert out["errand"]["code"] == "not_started" and not any(r["cmd"] == "drive-cmd" for r in sent)

@@ -267,6 +267,8 @@ python maps/make_firstrun_line.py --check      # 直線空地跟產生器一致
 - 步態反應表與回充校正量都是模擬值，**實機能走之後要重量**；量法寫在 `sim/walk_sim/measure.py` 的 `gait_table()` 與 `dock_trim.sim.json` 的說明。
 - 短程里程是「指令 → 步態反應表」＋陀螺儀的替身，還不是視覺慣性里程。
 - 標籤觀測與障礙點在這個目錄裡只有 mock；真的偵測器屬於 `robot/perception/`。
+- 抬頭看（`look_link`）的「新的一次停車」兩端算法不同：導航用累計走過的路程，感知端用離上次停車處的直線距離，都以 20 cm 為界。繞了一圈回到附近時，導航以為可以再看，感知端卻不回覆，會白等最多 8 秒，然後照「沒有觀測」處理。等下次和感知端一起改時對齊。
+- 「真實地圖不收 mock 觀測」只看地圖檔的 `synthetic` 欄位。**真的家的地圖一定要是 `synthetic: false`**，寫錯就擋不住合成的觀測。
 - 沒有做：太暗就不走、落差偵測、跨樓層、建圖工具、`find_person`、`follow_me`、`wait_here`。
 - 前方鏡頭模式（ADR-0029，2026-12-21 第一批）還沒做的：
   - **失敗時的頭暈表情與音效**（ADR-0029 §8.8，2026-12-21 接上）：看不清楚 10 s（`lost`＋`vision_unavailable`）或繞兩次都失敗（`blocked`＋`front_obstacle`）時，執行器在放開看路之後送 duckd 本機 `express`（`dizzy`、4 s、`sound: true`；duckd 配 `dizzy_wobble`）。其他失敗不送（範圍暫定）。duck-voice 的靜音、夜間、對話中、冷卻照舊，**不保證有聲音**：回覆的 `sound`（`played` true／false／null）照實記進 `RunResult.fail_express`、`tapgo run` 的 result 與執行器的 `{"diag":"fail_express"}`。`--no-fail-express` 關掉（之後 Nous 下的任務用，由 Nous 決定怎麼表現）。驗證層級：單元測試＋假 duckd＋假表情（mock）；沒有在 Pi 上看過眼睛、沒聽過聲音。

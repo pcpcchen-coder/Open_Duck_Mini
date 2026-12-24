@@ -7,7 +7,8 @@
 - `req`：每看一次加一，兩種請求共用一串。起點取現在的時間（秒）：同一個任務編號重跑一次行程時，編號仍比上次大，不會被當成舊的。
 - 回覆（UDP `127.0.0.1:8798`）：`tag_observations`／`door_view`。格式不對、不是這次的 `req`、拍攝時間不在這次看的期間、
   比上一包舊的都丟掉。`valid: false` 當成沒有觀測。
-- **真實地圖不收 mock**：`mock: true`（合成畫面或假的校正檔）只有合成地圖收。
+- **真實地圖不收 mock**：`mock: true`（合成畫面或假的校正檔）只有合成地圖收。是不是真實地圖**只看地圖檔的 `synthetic` 欄位**；
+  真的家的地圖若誤寫成 `synthetic: true`，這道檢查就擋不住。
 - 時間上限和感知端一樣（同一次停車 30 s、同一個任務 120 s，兩種合計）：不夠再看一次就不開始（`allowed`）。
   單次 10 s 的上限由導航的 `tag_look_timeout_s`、`door_look_timeout_s`（8 s）守住。
 
@@ -38,6 +39,11 @@ LOOK_S = 8.0
 MAX_TAGS, MAX_TAG_ID, TAG_SIZE_M = 64, 586, (0.03, 0.5)
 DOOR_DIST_M, DOOR_WIDTH_M = (0.2, 1.0), (0.4, 1.5)
 TAG_FAMILY = "tag36h11"
+#: 觀測的合理範圍：標籤距離與它的誤差（m）、角度與它的誤差（rad）、門口的高度（m）。超過的整包不要（當成沒有觀測）
+MAX_TAG_M, MAX_ANGLE, MAX_HEIGHT_M = 20.0, 2 * math.pi, 5.0
+#: 感知端會回的原因；不認得的一律記成 `other`，不把收到的字串原樣放進結果
+REASONS = frozenset(("ok", "low_texture", "distance_mismatch", "too_far", "out_of_view", "head_moving", "head_pose", "too_dark",
+                     "no_calibration", "privacy", "eyes_down", "ring_not_shown", "camera_off"))
 
 
 def _num(v) -> bool:
@@ -80,6 +86,10 @@ def _envelope(m) -> bool:
             and isinstance(m.get("reason"), str) and m["valid"] is (m["reason"] == "ok") and isinstance(m.get("mock"), bool))
 
 
+def _reason(m: dict) -> str:
+    return m["reason"] if m["reason"] in REASONS else "other"
+
+
 def parse_tags(m: dict) -> list[TagObservation] | None:
     """`tag_observations` 的標籤；`valid: false` 是空的；一張不合格就整包不要（None）。"""
     tags = m.get("tags")
@@ -89,7 +99,8 @@ def parse_tags(m: dict) -> list[TagObservation] | None:
     for t in tags:
         if (not isinstance(t, dict) or not _int(t.get("id")) or t["id"] in seen or t.get("family") != TAG_FAMILY
                 or not all(_num(t.get(k)) for k in ("x", "y", "yaw", "sigma_xy", "sigma_yaw"))
-                or t["sigma_xy"] <= 0 or t["sigma_yaw"] <= 0):
+                or max(abs(t["x"]), abs(t["y"])) > MAX_TAG_M or abs(t["yaw"]) > MAX_ANGLE
+                or not 0 < t["sigma_xy"] <= MAX_TAG_M or not 0 < t["sigma_yaw"] <= MAX_ANGLE):
             return None
         seen.add(t["id"])
         out.append(TagObservation(t["id"], float(t["x"]), float(t["y"]), float(t["yaw"]), float(t["sigma_xy"]), float(t["sigma_yaw"]),
@@ -99,11 +110,11 @@ def parse_tags(m: dict) -> list[TagObservation] | None:
 
 def parse_door(m: dict) -> DoorObs | None:
     nums = {k: m.get(k) for k in ("open_above_m", "top_m")}
-    if any(v is not None and not _num(v) for v in nums.values()):
+    if any(v is not None and not (_num(v) and 0 <= v <= MAX_HEIGHT_M) for v in nums.values()):
         return None
     if m["valid"] is all(v is None for v in nums.values()):  # 有效的至少要有一個數字；無效的不能有數字
         return None
-    return DoorObs(m["valid"], m["reason"], *(None if v is None else float(v) for v in nums.values()), m["mock"])
+    return DoorObs(m["valid"], _reason(m), *(None if v is None else float(v) for v in nums.values()), m["mock"])
 
 
 class LookLink:
@@ -205,7 +216,8 @@ class LookLink:
                 return "mock"
         self._last = (t, m["seq"])
         if not m["valid"]:
-            self.stats["invalid"][m["reason"]] = self.stats["invalid"].get(m["reason"], 0) + 1
+            why = _reason(m)
+            self.stats["invalid"][why] = self.stats["invalid"].get(why, 0) + 1
         if cur["kind"] == "tags":
             tags += [o for o in got if o.tag_id in cur["ids"]]  # 沒問的編號不用
         else:

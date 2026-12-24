@@ -1292,7 +1292,7 @@ def _run_cli(a, duck_map: DuckMap, target: dict, request, boot, stdin, stdout, d
                  stdout)
             return 1
     look = None
-    if a.find_tags or a.door_look:
+    if front is not None and (a.find_tags or a.door_look):  # 沒開前方鏡頭的由 `errand_problem` 擋下，不用先佔埠
         from .look_link import OBS_PORT, open_link
 
         try:
