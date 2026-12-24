@@ -249,7 +249,7 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 
 ### 出發流程（`--errand-launch`，預設關）
 
-整段串接測試 `tests/test_errand_e2e.py`（約 30 秒）：預約到點 → 真的 `tapgo` 子行程 → 真的 `VoiceService` 叫人 → 回程，用測試的時鐘快轉。匯流排、車身、標籤辨識、麥克風、喇叭都是假的，音檔是合成檔，總開關的紀錄也是測試補的；哪些是真的、哪些是假的列在 `tests/errand_world.py` 開頭。
+整段串接測試 `tests/test_errand_e2e.py`（8 條，2026-12-25 實測本機約 45 秒、CI 約 1 分 51 秒）：預約到點 → 真的 `tapgo` 子行程 → 真的 `VoiceService` 叫人 → 回程，用測試的時鐘快轉。匯流排、車身、標籤辨識、麥克風、喇叭都是假的，音檔是合成檔，總開關的紀錄也是測試補的；哪些是真的、哪些是假的列在 `tests/errand_world.py` 開頭。
 
 只有單元測試（假 tapgo、假的叫人程式、假履帶），沒有上 Pi、沒有實機。旗標都預設關：
 
