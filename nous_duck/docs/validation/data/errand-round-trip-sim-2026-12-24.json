@@ -1,0 +1,437 @@
+{
+ "mock": true,
+ "first_seed": 2000,
+ "seeds": 20,
+ "run": {
+  "wall_s": 1072,
+  "worker_rss_mb_max": 50
+ },
+ "groups": [
+  {
+   "layout": "none",
+   "goal": "near",
+   "door_closed": false,
+   "n": 20,
+   "whole_ok": 4,
+   "whole_ok_allowed": 4,
+   "go_allowed": 20,
+   "back_allowed": 20,
+   "back_n": 20,
+   "go": {
+    "arrived": 20
+   },
+   "back": {
+    "docked": 4,
+    "return_failed:dead_reckoning_limit": 16
+   },
+   "go_wrong_ok": 0,
+   "dock_wrong_ok": 0,
+   "why_not_docked": {
+    "arms": 16
+   },
+   "first_entry_lat_mm_p50_p95": [
+    43.0,
+    103.3
+   ],
+   "first_entry_yaw_deg_p50_p95": [
+    3.7,
+    8.4
+   ],
+   "touched": 16,
+   "time_s_p50": 131,
+   "time_s_max": 131,
+   "go_time_p50": 28,
+   "fixes": 0.0
+  },
+  {
+   "layout": "tags3",
+   "goal": "near",
+   "door_closed": false,
+   "n": 20,
+   "whole_ok": 3,
+   "whole_ok_allowed": 3,
+   "go_allowed": 20,
+   "back_allowed": 20,
+   "back_n": 20,
+   "go": {
+    "arrived": 20
+   },
+   "back": {
+    "dock_unconfirmed:no_charging_signal": 17,
+    "docked": 3
+   },
+   "go_wrong_ok": 0,
+   "dock_wrong_ok": 0,
+   "why_not_docked": {
+    "arms": 17
+   },
+   "first_entry_lat_mm_p50_p95": [
+    48.4,
+    97.6
+   ],
+   "first_entry_yaw_deg_p50_p95": [
+    4.1,
+    8.1
+   ],
+   "touched": 18,
+   "time_s_p50": 171,
+   "time_s_max": 482,
+   "go_time_p50": 28,
+   "fixes": 2.8
+  },
+  {
+   "layout": "tags3_dock",
+   "goal": "near",
+   "door_closed": false,
+   "n": 20,
+   "whole_ok": 2,
+   "whole_ok_allowed": 2,
+   "go_allowed": 20,
+   "back_allowed": 20,
+   "back_n": 20,
+   "go": {
+    "arrived": 20
+   },
+   "back": {
+    "dock_unconfirmed:no_charging_signal": 17,
+    "docked": 2,
+    "return_failed:dead_reckoning_limit": 1
+   },
+   "go_wrong_ok": 0,
+   "dock_wrong_ok": 0,
+   "why_not_docked": {
+    "arms": 17,
+    "short": 1
+   },
+   "first_entry_lat_mm_p50_p95": [
+    56.3,
+    102.9
+   ],
+   "first_entry_yaw_deg_p50_p95": [
+    4.5,
+    12.3
+   ],
+   "touched": 18,
+   "time_s_p50": 256,
+   "time_s_max": 331,
+   "go_time_p50": 28,
+   "fixes": 3.0
+  },
+  {
+   "layout": "none",
+   "goal": "hall",
+   "door_closed": false,
+   "n": 20,
+   "whole_ok": 0,
+   "whole_ok_allowed": 0,
+   "go_allowed": 20,
+   "back_allowed": 0,
+   "back_n": 20,
+   "go": {
+    "arrived": 20
+   },
+   "back": {
+    "return_failed:dead_reckoning_limit": 20
+   },
+   "go_wrong_ok": 1,
+   "dock_wrong_ok": 0,
+   "why_not_docked": {
+    "position": 20
+   },
+   "first_entry_lat_mm_p50_p95": null,
+   "first_entry_yaw_deg_p50_p95": null,
+   "touched": 0,
+   "time_s_p50": null,
+   "time_s_max": null,
+   "go_time_p50": 59,
+   "fixes": 0.0
+  },
+  {
+   "layout": "tags3",
+   "goal": "hall",
+   "door_closed": false,
+   "n": 20,
+   "whole_ok": 2,
+   "whole_ok_allowed": 0,
+   "go_allowed": 20,
+   "back_allowed": 0,
+   "back_n": 20,
+   "go": {
+    "arrived": 20
+   },
+   "back": {
+    "dock_unconfirmed:no_charging_signal": 2,
+    "docked": 2,
+    "return_failed:dead_reckoning_limit": 16
+   },
+   "go_wrong_ok": 0,
+   "dock_wrong_ok": 0,
+   "why_not_docked": {
+    "arms": 15,
+    "short": 3
+   },
+   "first_entry_lat_mm_p50_p95": [
+    28.5,
+    69.1
+   ],
+   "first_entry_yaw_deg_p50_p95": [
+    4.0,
+    9.0
+   ],
+   "touched": 15,
+   "time_s_p50": 407,
+   "time_s_max": 562,
+   "go_time_p50": 95,
+   "fixes": 4.9
+  },
+  {
+   "layout": "tags3_dock",
+   "goal": "hall",
+   "door_closed": false,
+   "n": 20,
+   "whole_ok": 2,
+   "whole_ok_allowed": 0,
+   "go_allowed": 20,
+   "back_allowed": 0,
+   "back_n": 20,
+   "go": {
+    "arrived": 20
+   },
+   "back": {
+    "dock_unconfirmed:no_charging_signal": 3,
+    "docked": 2,
+    "return_failed:dead_reckoning_limit": 15
+   },
+   "go_wrong_ok": 0,
+   "dock_wrong_ok": 0,
+   "why_not_docked": {
+    "arms": 14,
+    "short": 4
+   },
+   "first_entry_lat_mm_p50_p95": [
+    28.6,
+    78.5
+   ],
+   "first_entry_yaw_deg_p50_p95": [
+    3.1,
+    7.5
+   ],
+   "touched": 15,
+   "time_s_p50": 356,
+   "time_s_max": 452,
+   "go_time_p50": 95,
+   "fixes": 4.7
+  },
+  {
+   "layout": "none",
+   "goal": "room",
+   "door_closed": false,
+   "n": 20,
+   "whole_ok": 0,
+   "whole_ok_allowed": 0,
+   "go_allowed": 20,
+   "back_allowed": 0,
+   "back_n": 20,
+   "go": {
+    "arrived": 19,
+    "room_unreachable": 1
+   },
+   "back": {
+    "return_failed:dead_reckoning_limit": 20
+   },
+   "go_wrong_ok": 2,
+   "dock_wrong_ok": 0,
+   "why_not_docked": {
+    "position": 20
+   },
+   "first_entry_lat_mm_p50_p95": null,
+   "first_entry_yaw_deg_p50_p95": null,
+   "touched": 0,
+   "time_s_p50": null,
+   "time_s_max": null,
+   "go_time_p50": 74,
+   "fixes": 0.0
+  },
+  {
+   "layout": "tags3",
+   "goal": "room",
+   "door_closed": false,
+   "n": 20,
+   "whole_ok": 2,
+   "whole_ok_allowed": 0,
+   "go_allowed": 20,
+   "back_allowed": 0,
+   "back_n": 20,
+   "go": {
+    "arrived": 20
+   },
+   "back": {
+    "dock_unconfirmed:no_charging_signal": 1,
+    "docked": 2,
+    "return_failed:dead_reckoning_limit": 17
+   },
+   "go_wrong_ok": 0,
+   "dock_wrong_ok": 0,
+   "why_not_docked": {
+    "arms": 13,
+    "short": 5
+   },
+   "first_entry_lat_mm_p50_p95": [
+    27.6,
+    95.1
+   ],
+   "first_entry_yaw_deg_p50_p95": [
+    3.2,
+    8.3
+   ],
+   "touched": 14,
+   "time_s_p50": 402,
+   "time_s_max": 412,
+   "go_time_p50": 128,
+   "fixes": 7.4
+  },
+  {
+   "layout": "tags3_dock",
+   "goal": "room",
+   "door_closed": false,
+   "n": 20,
+   "whole_ok": 1,
+   "whole_ok_allowed": 0,
+   "go_allowed": 20,
+   "back_allowed": 0,
+   "back_n": 20,
+   "go": {
+    "arrived": 20
+   },
+   "back": {
+    "dock_unconfirmed:no_charging_signal": 2,
+    "docked": 1,
+    "return_failed:dead_reckoning_limit": 17
+   },
+   "go_wrong_ok": 0,
+   "dock_wrong_ok": 0,
+   "why_not_docked": {
+    "arms": 13,
+    "short": 6
+   },
+   "first_entry_lat_mm_p50_p95": [
+    23.6,
+    112.3
+   ],
+   "first_entry_yaw_deg_p50_p95": [
+    2.8,
+    10.1
+   ],
+   "touched": 13,
+   "time_s_p50": 402,
+   "time_s_max": 402,
+   "go_time_p50": 128,
+   "fixes": 7.5
+  },
+  {
+   "layout": "none",
+   "goal": "room",
+   "door_closed": true,
+   "n": 20,
+   "whole_ok": 0,
+   "whole_ok_allowed": 0,
+   "go_allowed": 20,
+   "back_allowed": 0,
+   "back_n": 20,
+   "go": {
+    "door_closed": 20
+   },
+   "back": {
+    "return_failed:dead_reckoning_limit": 20
+   },
+   "go_wrong_ok": 0,
+   "dock_wrong_ok": 0,
+   "why_not_docked": {
+    "position": 20
+   },
+   "first_entry_lat_mm_p50_p95": null,
+   "first_entry_yaw_deg_p50_p95": null,
+   "touched": 0,
+   "time_s_p50": null,
+   "time_s_max": null,
+   "go_time_p50": 101,
+   "fixes": 0.0
+  },
+  {
+   "layout": "tags3",
+   "goal": "room",
+   "door_closed": true,
+   "n": 20,
+   "whole_ok": 3,
+   "whole_ok_allowed": 0,
+   "go_allowed": 20,
+   "back_allowed": 0,
+   "back_n": 20,
+   "go": {
+    "door_closed": 20
+   },
+   "back": {
+    "dock_unconfirmed:no_charging_signal": 9,
+    "docked": 3,
+    "return_failed:dead_reckoning_limit": 8
+   },
+   "go_wrong_ok": 0,
+   "dock_wrong_ok": 0,
+   "why_not_docked": {
+    "arms": 14,
+    "short": 3
+   },
+   "first_entry_lat_mm_p50_p95": [
+    27.1,
+    103.1
+   ],
+   "first_entry_yaw_deg_p50_p95": [
+    2.8,
+    8.4
+   ],
+   "touched": 15,
+   "time_s_p50": 351,
+   "time_s_max": 532,
+   "go_time_p50": 137,
+   "fixes": 5.7
+  },
+  {
+   "layout": "tags3_dock",
+   "goal": "room",
+   "door_closed": true,
+   "n": 20,
+   "whole_ok": 1,
+   "whole_ok_allowed": 0,
+   "go_allowed": 20,
+   "back_allowed": 0,
+   "back_n": 20,
+   "go": {
+    "door_closed": 20
+   },
+   "back": {
+    "dock_unconfirmed:no_charging_signal": 7,
+    "docked": 1,
+    "return_failed:dead_reckoning_limit": 12
+   },
+   "go_wrong_ok": 0,
+   "dock_wrong_ok": 0,
+   "why_not_docked": {
+    "arms": 13,
+    "short": 6
+   },
+   "first_entry_lat_mm_p50_p95": [
+    27.7,
+    89.8
+   ],
+   "first_entry_yaw_deg_p50_p95": [
+    3.5,
+    9.8
+   ],
+   "touched": 13,
+   "time_s_p50": 381,
+   "time_s_max": 381,
+   "go_time_p50": 137,
+   "fixes": 5.8
+  }
+ ]
+}

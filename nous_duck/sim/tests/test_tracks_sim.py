@@ -277,3 +277,15 @@ def test_three_tags_make_the_room_round_trip_possible_and_low_tags_do_not():
     assert r["moved_head_up_s"] == 0 and r["tags_seen_moving"] == 0
     low = round_trip({"layout": "end2_door1", "goal": "room", "seed": 1000, "z": 0.35})
     assert low["out"]["stops"] == 0 and low["back"]["cause"] == "dead_reckoning_limit"
+
+
+def test_errand_trip_from_dock_and_back():
+    """叫人起床的來回（ADR-0035 批 5）：近的地點走得完，結果代碼與真實位置一致；關著的門停在門外、不碰。平面模擬＋mock。"""
+    from tracks_sim import errand_study as S
+
+    r = S.trip({"layout": "none", "goal": "near", "seed": 0})
+    assert r["go"]["code"] == "arrived" and r["go"]["real"] and r["back"]["code"] == "docked" and r["back"]["real"]
+    assert S.why_not_docked(r["back"]) is None and S.summary([r])["whole_ok"] == 1
+    lp = S.ErrandLoop("none", 0, door_closed=True)
+    g = lp.leg("go", S.GOALS["room"])
+    assert (g["code"], g["call"], g["hits"]) == ("door_closed", "at_door", 0) and g["true_xy"][1] < 3.7
