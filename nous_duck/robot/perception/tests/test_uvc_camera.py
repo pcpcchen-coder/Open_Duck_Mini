@@ -79,7 +79,7 @@ class FakeGate:
     def __init__(self, *results):
         from duck_perception.eyes_gate import GateResult
 
-        self.results = list(results) or [GateResult(True, "", 0.1)]
+        self.results = list(results) or [GateResult(True, "", 0.1, ring="camera_on")]
         self.calls = 0
 
     def check(self):
@@ -378,7 +378,7 @@ from duck_perception.uvc import CameraBlocked  # noqa: E402
 
 
 def _eyes(**kw):
-    eyes = {"panel": "gc9a01", "last_sent_age_s": 0.05, "process": {"alive": True, "stats_age_s": 0.4}}
+    eyes = {"panel": "gc9a01", "last_sent_age_s": 0.05, "process": {"alive": True, "stats_age_s": 0.4}, "ring": "standby"}
     eyes.update(kw)
     return {"ok": True, "eyes": eyes}
 
@@ -471,7 +471,7 @@ def test_live_reports_blocked(tmp_path):
 def test_no_gate_bypass_in_source():
     """不留除錯用的旁路：原始碼裡沒有關掉檢查的開關。"""
     root = Path(__file__).resolve().parents[1] / "duck_perception"
-    for name in ("uvc.py", "live.py", "camera_check.py", "eyes_gate.py"):
+    for name in ("uvc.py", "live.py", "camera_check.py", "eyes_gate.py", "camera_service.py", "face_measure.py"):
         text = (root / name).read_text(encoding="utf-8").lower()
         for banned in ("no-eyes", "skip_gate", "skip-gate", "no_gate", "bypass=", "--force", "allow_without_eyes"):
             assert banned not in text, f"{name} 有 {banned}"
@@ -565,3 +565,119 @@ def test_failed_open_releases_lock(tmp_path):
     lock = ServiceLock()
     assert lock.acquire()
     lock.release()
+
+
+# ---- 青色環沒在畫就關（2026-12-24） ----
+
+
+def _ring_source(tmp_path, t, rings, **kw):
+    """`rings(t)`：那個時間眼睛畫的環。"""
+    class Gate:
+        def check(self):
+            return GateResult(True, "", 0.1, ring=rings(t[0] - 100.0))
+
+    cap = FakeCapture()
+    cap.grab = lambda: True
+    said = kw.setdefault("announce", Announcements())
+    return make_source(tmp_path, cap, eyes_gate=Gate(), clock=lambda: t[0], **kw), cap, said
+
+
+def _grab_until_closed(src, t, limit):
+    try:
+        while t[0] - 100.0 < limit:
+            t[0] += 0.05
+            src.grab()
+    except CameraBlocked as exc:
+        return exc.kind, round(t[0] - 100.0, 2)
+    return None, None
+
+
+def test_duckd_without_ring_field_never_opens(tmp_path):
+    old = _eyes()
+    del old["eyes"]["ring"]
+    g = judge(old)
+    assert not g.ok and g.kind == "ring_not_shown"
+    opened = []
+    node = tmp_path / "video0"
+    with pytest.raises(CameraBlocked) as e:
+        UvcStereoSource(UvcDevice(node, "fake"), open_capture=lambda n, m: opened.append(1), eyes_gate=FakeGate(g), announce=Announcements())
+    assert opened == [] and e.value.kind == "ring_not_shown"
+    assert judge(None).kind == "eyes_down" and judge(_eyes()).ring == "standby"
+
+
+def test_ring_never_cyan_closes_after_grace(tmp_path):
+    t = [100.0]
+    src, cap, said = _ring_source(tmp_path, t, lambda s: "standby")
+    kind, at = _grab_until_closed(src, t, 10)
+    assert kind == "ring_not_shown" and 2.95 <= at <= 3.3 and cap.released and not src.ring_confirmed
+    assert said[-1] == (False, "blocked: ring is standby")
+
+
+@pytest.mark.parametrize("cyan", ["camera_on", "camera_on+help"])
+def test_ring_late_but_within_grace_stays_open(tmp_path, cyan):
+    t = [100.0]
+    src, _, _ = _ring_source(tmp_path, t, lambda s: cyan if s > 2.0 else "standby")
+    assert _grab_until_closed(src, t, 1.5) == (None, None) and not src.ring_confirmed
+    assert _grab_until_closed(src, t, 12) == (None, None) and src.ring_confirmed
+    src.close()
+
+
+def test_ring_lost_later_closes_within_a_second_or_so(tmp_path):
+    t = [100.0]
+    src, cap, _ = _ring_source(tmp_path, t, lambda s: "camera_on" if s < 5.0 or 5.6 < s < 8.0 else "conversation")
+    kind, at = _grab_until_closed(src, t, 20)
+    assert kind == "ring_not_shown" and 8.7 <= at <= 9.3 and cap.released  # 中間那次 0.6 秒的空檔不關
+
+
+def test_kept_alive_keeps_announcing_and_closes_when_ring_is_gone(tmp_path):
+    """等人按 Enter 時不取畫面：照樣查眼睛、回報「開著」。"""
+    import time as real
+
+    from duck_perception.uvc import kept_alive
+
+    t = [100.0]
+    ring = ["camera_on"]
+    src, cap, said = _ring_source(tmp_path, t, lambda s: ring[0])
+
+    def wait(seconds):
+        for _ in range(round(seconds / 0.5)):
+            t[0] += 0.5
+            real.sleep(0.02)
+
+    with kept_alive(src, every_s=0.002):
+        wait(5)
+    assert not cap.released and sum(1 for ok, _ in said if ok) >= 4
+    with pytest.raises(CameraBlocked):
+        with kept_alive(src, every_s=0.002):
+            ring[0] = "standby"
+            wait(3)
+            assert cap.released  # 人還沒按 Enter，鏡頭就已經關了
+    with kept_alive(object()):  # 合成來源沒有這個方法
+        pass
+
+
+def test_ring_test_tool(tmp_path):
+    from duck_perception.camera_check import ring_test
+
+    def run_with(rings):
+        t = [100.0]
+        told = []
+
+        def open_source(announce):
+            told.append(announce)
+            src, _, _ = _ring_source(tmp_path, t, rings, announce=announce)
+            grab = src.grab
+
+            def step():
+                t[0] += 0.05
+                return grab()
+
+            src.grab = step
+            return src
+
+        return ring_test(open_source, clock=lambda: t[0])
+
+    good = run_with(lambda s: "standby")
+    assert good["ok"] and 2.9 <= good["closed_after_s"] <= 3.4
+    bad = run_with(lambda s: "camera_on")
+    assert not bad["ok"] and bad["closed_after_s"] is None

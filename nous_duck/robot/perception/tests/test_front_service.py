@@ -6,6 +6,7 @@ import json
 
 import pytest
 
+from duck_perception.eyes_gate import RING_NOT_SHOWN
 from duck_perception.camera import Frame
 from duck_perception.front_calib import pose_at_head
 from duck_perception.front_obstacles import check_message
@@ -170,11 +171,24 @@ def test_eyes_not_showing_blocks_camera_and_retries():
     for _ in range(5):
         hz.step()
     assert hz.sources == [] and hz.svc.counters.open_failures == 1  # 1 s 內只試一次
-    assert {m["reason"] for m in hz.sent} == {"camera_off"}
+    assert {m["reason"] for m in hz.sent} == {"eyes_down"} and all(check_message(m) is None for m in hz.sent)
     hz.open_error = None
     for _ in range(10):
         hz.step()
     assert hz.svc.camera_open and hz.sent[-1]["reason"] == "ok"
+
+
+def test_ring_not_shown_waits_long_before_retrying():
+    """每試一次鏡頭會開著約 3 秒而沒有提示，所以不能每秒重試。"""
+    hz = Harness()
+    hz.open_error = CameraBlocked("環沒畫出來（假）", RING_NOT_SHOWN)
+    for _ in range(290):  # 29 s
+        hz.step()
+    assert hz.svc.counters.open_failures == 1 and {m["reason"] for m in hz.sent} == {"ring_not_shown"}
+    hz.open_error = None
+    for _ in range(20):
+        hz.step()
+    assert hz.sent[-1]["reason"] == "ok"
 
 
 def test_camera_lost_mid_stream_reports_camera_off_then_reopens():
@@ -315,7 +329,8 @@ def test_shared_samples_are_valid_messages():
         assert len(encode(m)) < 2560
     assert {by[n]["reason"] for n in ("head_borrowed", "head_parked")} == {"head_pose"}
     assert by["head_parked"]["head"]["blocked"] == "parked"
-    assert by["camera_off"]["reason"] == "camera_off" and by["no_calibration"]["reason"] == "no_calibration"
+    assert by["camera_off"]["reason"] == "camera_off" and by["eyes_down"]["reason"] == "eyes_down" and by["ring_not_shown"]["reason"] == "ring_not_shown"
+    assert by["no_calibration"]["reason"] == "no_calibration"
     assert by["overloaded"]["reason"] == "overloaded"
     assert by["clear_floor"]["points"] == [] and by["clear_floor"]["seen"]
     assert by["plain_box_0.7"]["point_src"][0] == "hole"

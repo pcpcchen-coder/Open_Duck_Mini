@@ -19,7 +19,8 @@
    避免 runner 重啟等短暫空檔一直開關）就關。沒有校正檔時**不開鏡頭**，直接回 `no_calibration`。
    開鏡頭照舊經過 `uvc.UvcStereoSource`：眼睛沒在顯示就不准開（`eyes_gate`，沒有旁路），開著時眼睛外環亮。
 3. 鏡頭開著：抓一張新的（先丟掉緩衝裡的一張），用讀回的頭角度跑 `FrontObstacleDetector`，送一包。
-   鏡頭沒開、開不起來、掉了：送 `camera_off`（任務期間 5 Hz，沒有任務時 1 Hz）。
+   鏡頭沒開、開不起來、掉了：送 `camera_off`（任務期間 5 Hz，沒有任務時 1 Hz）。隱私設定不准是 `privacy`、
+   眼睛沒在顯示是 `eyes_down`、青色環沒畫出來是 `ring_not_shown`（這種隔 `retry_ring_s` 才再試）。
 4. 送到 UDP `127.0.0.1:8796`，緊湊 JSON（ADR-0029 §8.1）。只准送 loopback。
 
 頭角度怎麼換成鏡頭俯角：看路姿勢是 `neck_pitch` 0°、`head_pitch` −38°（duckd 設定），兩個關節的轉軸平行、同方向
@@ -63,6 +64,7 @@ class ServiceConfig:
     waiting_rate_hz: float = 5.0  # 任務中但鏡頭沒開（開不起來、掉了）時送 camera_off 的頻率
     grace_s: float = 5.0  # 看路請求過期後再等多久才關鏡頭（暫定）
     retry_open_s: float = 2.0  # 開不起來時多久再試
+    retry_ring_s: float = 30.0  # 環沒畫出來時隔多久再試：每試一次，鏡頭會開著約 3 秒而沒有提示
     head_max_age_s: float = 0.3  # 頭的讀回時間和拍攝時間最多差多少（未校準）
     yaw_roll_tol_deg: float = 2.0  # head_yaw、head_roll 偏離多少就當不在位（未校準；不受重力影響）
 
@@ -186,6 +188,17 @@ class FrontObstacleService:
     def close(self) -> None:
         self._close()
 
+    def _failed(self, now: float, exc: Exception) -> None:
+        self.open_failure = exc
+        self.counters.last_open_error = str(exc)[:120]
+        self._next_open = now + (self.cfg.retry_ring_s if self._off_reason() == "ring_not_shown" else self.cfg.retry_open_s)
+
+    def _off_reason(self) -> str:
+        """任務中鏡頭沒開的原因代碼。"""
+        from .uvc import CameraBlocked
+
+        return self.open_failure.kind if isinstance(self.open_failure, CameraBlocked) else "camera_off"
+
     def _try_open(self, now: float) -> None:
         from .uvc import CameraError
 
@@ -198,10 +211,8 @@ class FrontObstacleService:
             self.open_failure = None
         except CameraError as exc:  # 包含 CameraBlocked（眼睛沒在顯示）
             self.source = None
-            self.open_failure = exc
             self.counters.open_failures += 1
-            self.counters.last_open_error = str(exc)[:120]
-            self._next_open = now + self.cfg.retry_open_s
+            self._failed(now, exc)
 
     # ---- 一個週期 ----
 
@@ -242,7 +253,8 @@ class FrontObstacleService:
     def step(self, blocked: str | None = None) -> dict | None:
         """跑一個週期；回傳這個週期送出的訊息（沒送就 None）。
 
-        `blocked`：現在不准開鏡頭的原因（`camera_service` 給的，例如隱私設定）；有給就關鏡頭、送 `camera_off`。
+        `blocked`：現在不准開鏡頭的原因（`camera_service` 給的，例如隱私設定）；有給就關鏡頭，
+        `"privacy"` 照送，其他送 `camera_off`。
         """
         from .uvc import CameraError
 
@@ -253,7 +265,7 @@ class FrontObstacleService:
 
         if blocked is not None:
             self._close()
-            return self._emit_idle(now, invalid("camera_off", head.reading, error=blocked),
+            return self._emit_idle(now, invalid("privacy" if blocked == "privacy" else "camera_off", head.reading, error=blocked),
                                    self.cfg.waiting_rate_hz if mission else self.cfg.idle_rate_hz)
         if self.detector is None:  # 沒有校正檔：不開鏡頭
             self._close()
@@ -265,7 +277,7 @@ class FrontObstacleService:
         if self.source is None:
             self._try_open(now)
         if self.source is None:
-            return self._emit_idle(now, invalid("camera_off", head.reading, error=self.counters.last_open_error or "camera not open"),
+            return self._emit_idle(now, invalid(self._off_reason(), head.reading, error=self.counters.last_open_error or "camera not open"),
                                    self.cfg.waiting_rate_hz)
 
         try:
@@ -273,11 +285,9 @@ class FrontObstacleService:
             frame = self.source.read()
         except CameraError as exc:  # 掉線（CameraLost）、眼睛停了（CameraBlocked）
             self._close()
-            self.open_failure = exc
-            self.counters.last_open_error = str(exc)[:120]
-            self._next_open = now + self.cfg.retry_open_s
+            self._failed(now, exc)
             self._next_idle_send = 0.0
-            return self._emit_idle(now, invalid("camera_off", head.reading, error=self.counters.last_open_error), self.cfg.waiting_rate_hz)
+            return self._emit_idle(now, invalid(self._off_reason(), head.reading, error=self.counters.last_open_error), self.cfg.waiting_rate_hz)
         if frame is None or frame.right is None:
             return None  # 暫時沒有新畫面：這一拍不送，導航靠過期判斷
 

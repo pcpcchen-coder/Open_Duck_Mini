@@ -215,6 +215,13 @@ class CalibRun:
                 raise CalibAbort(f"等了 {self.cfg.head_wait_s:.0f} 秒頭還沒到看路姿勢：{h.why}")
             self.sleep(0.05)
 
+    def _pause(self, src, prompt: str) -> None:
+        """等人按 Enter。鏡頭還開著，所以照樣要查眼睛、讓青色環一直亮著。"""
+        from .uvc import kept_alive
+
+        with kept_alive(src):
+            self.wait_enter(prompt)
+
     def _frames(self, src):
         """一直取畫面；逾時就中止。"""
         t0 = self.clock()
@@ -311,9 +318,9 @@ class CalibRun:
                 if len(ls) >= n:
                     return float(np.mean(ls)), float(np.mean(rs))
 
-        self.wait_enter("第 0 段：鏡頭前不要擋東西，按 Enter。")
+        self._pause(src, "第 0 段：鏡頭前不要擋東西，按 Enter。")
         l0, r0 = means(frames)
-        self.wait_enter("用手（或紙）整個遮住鴨子**左邊**的鏡頭，也就是面對鴨子時你的右手邊那顆。遮好按 Enter。")
+        self._pause(src, "用手（或紙）整個遮住鴨子**左邊**的鏡頭，也就是面對鴨子時你的右手邊那顆。遮好按 Enter。")
         l1, r1 = means(frames)
         lr, rr = l1 / max(l0, 1e-6), r1 / max(r0, 1e-6)
         rep = {"left_ratio": round(lr, 3), "right_ratio": round(rr, 3)}
@@ -328,7 +335,7 @@ class CalibRun:
     def collect_self_mask(self, src, calib) -> list[list[int]]:
         from .front_obstacles import FrontObstacleDetector, HeadReading
 
-        self.wait_enter(f"第 3 段：把板子拿走、車前清空，人離開鏡頭前面。好了按 Enter，會看 {self.cfg.mask_seconds:.0f} 秒。")
+        self._pause(src, f"第 3 段：把板子拿走、車前清空，人離開鏡頭前面。好了按 Enter，會看 {self.cfg.mask_seconds:.0f} 秒。")
         det = self.make_detector(calib) if self.make_detector else FrontObstacleDetector(calib)
         det.keep_bump_mask = True
         masks = []
@@ -360,6 +367,8 @@ class CalibRun:
 
     def run(self, out: Path) -> Path:
         """成功回傳寫好的檔；失敗丟 `CalibAbort`，不寫檔。"""
+        from .uvc import kept_alive
+
         look = HeadLook(self.duckd)
         src = None
         try:
@@ -378,9 +387,10 @@ class CalibRun:
             session = CalibSession((w, h_))
 
             self.check_left_eye(src)
-            self.wait_enter("手拿開、準備好板子後按 Enter。")
+            self._pause(src, "手拿開、準備好板子後按 Enter。")
             self.collect_stereo(src, session)
-            stereo = session.calibrate_stereo()
+            with kept_alive(src):
+                stereo = session.calibrate_stereo()
             T = np.array(stereo.raw.T, dtype=float)
             baseline = float(np.linalg.norm(T))
             self.report.update({"stereo_views": len(session.left), "stereo_used": stereo.used, "stereo_rejected": stereo.rejected,
@@ -391,7 +401,7 @@ class CalibRun:
             if abs(baseline - NOMINAL_BASELINE_M) > self.cfg.max_baseline_err_m:
                 raise CalibAbort(f"基線 {baseline * 1000:.1f} mm 和名目 52 mm 差太多：板子一格不是 25 mm，或取幀設定不對")
 
-            self.wait_enter("準備把板子平放到地上，好了按 Enter。")
+            self._pause(src, "準備把板子平放到地上，好了按 Enter。")
             pitches = self.collect_ground(src, session)
             spread = max(pitches) - min(pitches)
             ref = float(np.mean(pitches))
