@@ -31,6 +31,8 @@ class DockPlug:
         self.connected = False
         self.charging: bool | None = None
         self.why: str | None = "not_supported"
+        #: 上一次產生的充電事件是不是「開始」。中間變成不知道時不清掉；重啟後當成沒送過
+        self._started = False
 
     def receive(self, params: dict, now: float) -> None:
         self.report, self._received_at = dict(params), now
@@ -68,13 +70,11 @@ class DockPlug:
             self._still_since = now
         if last_motion_t is not None:
             self._still_since = max(self._still_since, last_motion_t)
-        was = self.charging
         self.charging, self.why = self._judge(now, in_mission, dock_distance_m)
-        if self.charging is True and was is not True:
-            return "charging_started"
-        if self.charging is False and was is True:
-            return "charging_stopped"
-        return None  # 變成不知道不送：不知道不等於停了
+        if self.charging is None or self.charging is self._started:
+            return None  # 不知道不等於停了；同一種事件不重送
+        self._started = self.charging
+        return "charging_started" if self.charging else "charging_stopped"
 
     def _judge(self, now: float, in_mission: bool, dock_distance_m: float | None) -> tuple[bool | None, str | None]:
         if self.report is None:

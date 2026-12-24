@@ -207,7 +207,7 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 - `state.battery.charging` 是 true／false／null，null 是不知道，原因在 `charging_why`。`duckd-ctl status` 的 `awake.docked_charging` 跟著它。
 - 動過之後只認停下之後才讀到的「有在供電」：看 duckd 最後一次送出的非零履帶速度，不分搖桿、語音或導航；匯流排借給控制台調校時整段當成在動。任務中一律不說在充電。
 - 用手把鴨子拿走時履帶沒動，duckd 不會知道，要等插座的新讀值。
-- 事件 `charging_started`／`charging_stopped` 只由 duckd 送；變成不知道時不送。導航送的這兩個事件不再轉給 Nous。
+- 事件 `charging_started`／`charging_stopped` 只由 duckd 送；變成不知道時不送。duckd 記得上一次送的是哪個：中間經過「不知道」再變成沒在充，照樣送停止；再變回充電中，不重送開始。重啟後當成沒送過。導航送的這兩個事件不再轉給 Nous。
 - `drive-status.dock_power`：給導航回充確認用的原始報告，加上算好的年齡與 `usable`／`usable_why`。
 - `state.pi_power`：Pi 的欠壓、降頻旗標（沿用 `pi_power.py` 的快取），**沒有電壓數值**。`--pi-supply` 由人設定電源從哪來（`shared_servo_battery`／`separate_unmetered`，預設 `unknown`），不是量到的。
 - 還沒有：離座 1 m 以外判成矛盾的規則寫好了，但 duckd 沒有離座距離的來源，現在不會生效；充電中的眼睛表情。

@@ -156,6 +156,10 @@ v0 的重點：
   - **讀值過期**：Nous 讀到的讀值超過它自己給的 `valid_s` 就送 `unknown`／`stale`。鴨子這端也自己檢查：就算收到的是 `drawing`，只要 `charging_age_s`（接收後經過的時間＋`reading_age_s`）超過 `valid_s`，就當 null（`plug_unknown`）。
 - **`state.pi_power`**（新、可省略、封閉物件）：Pi 4 自己的供電旗標 `undervoltage_now`、`undervoltage_since_boot`、`throttled_now`、`throttled_since_boot`、`raw`、`source`、`age_s`，以及由人設定的 `supply`（`shared_servo_battery`／`separate_unmetered`／`unknown`）。**刻意沒有電壓欄位**：Pi 4 讀不到 5 V 輸入電壓，只有韌體的欠壓旗標。
 - **事件** `charging_started`／`charging_stopped`：`data.signal` 多一個值 `dock_plug`（`data` 本來就是開放的；導航的模擬用 `mock`、將來鴨子身上的量測用 `electrical`）。`charging` 變成 null 時**不送** `charging_stopped`。
+  - duckd 記住上一次產生的是哪個事件：判成 false 而上一次是 `charging_started` 才送 `charging_stopped`（中間經過 null 也一樣）；判成 true 而上一次已經是 `charging_started` 就不重送。
+  - **每個事件最多送一次**：斷線時可能遺失，不補送。現在有沒有在充，一律看 `state.battery.charging`，不要靠事件推。
+  - duckd 重啟後當成沒送過：可能連續收到兩個 `charging_started`，也可能有開始沒有停止。
+  - `charging_stopped` 的意思是「現在知道停了」，不是停下的時間；可能在離座幾十秒後、鴨子行駛中才到，不要說成充電異常中斷。
 - **方向與用途**：`dock_power` 是 Nous 把「插座讀到的事實」告訴鴨子。鴨子只能拿它當「充電中」的佐證，顯示在 `battery.charging`，**不能拿來放寬任何檢查**（ADR-0001：安全與狀態判斷在鴨子本機）。
 - **安全判斷不讀這些欄位**（版本規則第 3 條；ADR-0033 §5）：低電壓、過熱、通訊中斷等保護一律只看鴨子本機量到的值。`warn_v`、`refuse_v`、`alert_level` 只是回報給 Nous 看的，鴨子本機的低電壓判斷不能改成依賴插座讀值或 Nous 送來的 `dock_power`。
 
