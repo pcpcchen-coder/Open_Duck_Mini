@@ -261,6 +261,9 @@ PUBLIC_PHASE = {
     "dock_settle": "docking",
     "dock_settle2": "docking",
     "dock_retreat": "docking",
+    "dock_look_far": "docking",  # 座前對位（`dockalign`）
+    "dock_look_near": "docking",
+    "dock_turn_out": "docking",
     "dock_confirm": "docking",  # 開窗另發一次 `mission_progress`（ADR-0033 §6.4），對外階段不加新的
 }
 #: 出發前（`tapgo run` 已開、還沒送出第一筆前進或轉動）的任務心跳階段。只在心跳裡，不發事件。
@@ -509,7 +512,7 @@ class NavRunner:
         只有 navigator 開了 `front_vision` 才有意義；None＝第一階段，沒有鏡頭。
         `arrive_rise`：到點放開看路時抬不抬頭（回到家由呼叫端照 `home_rise` 決定；其他地點抬頭進入對話姿勢）。"""
         self.nav, self.request, self.clock = nav, request, clock
-        #: 標籤觀測的來源（`poll(now) -> list[TagObservation]`）；只有 `NavConfig.tag_localization` 打開才讀（ADR-0037）
+        #: 標籤觀測的來源（`poll(now) -> list[TagObservation]`）；只有 `NavConfig.tag_localization` 或 `dock_align` 打開才讀（ADR-0037）
         self.tags = tags
         #: 向感知端要標籤或門口觀測的收送（`look_link.LookLink`）；None＝沒有打開
         self.look = look
@@ -625,12 +628,13 @@ class NavRunner:
         frame = self.frames.build(st, now)
         if self.front is not None:
             frame.front = self.front.poll(now)  # 沒過期的最新一包；過期或沒收到是 None（navigator 當成看不清楚）
-        if self.tags is not None and self.nav.cfg.tag_localization:
+        use_tags = self.nav.cfg.tag_localization or self.nav.cfg.dock_align  # 路上找標籤，或座前對位
+        if self.tags is not None and use_tags:
             frame.tags = list(self.tags.poll(now))
             frame.head_down = None if self._look_paused else self.result.head_look["at_pose"]
         if self.look is not None:
             tags, frame.door_looks = self.look.poll(now)
-            if self.nav.cfg.tag_localization:
+            if use_tags:
                 frame.tags = tags
                 frame.head_down = None if self._look_paused else self.result.head_look["at_pose"]
             frame.look_ok = self.look.allowed(self.nav._dr_distance)

@@ -131,6 +131,7 @@ A 線要把走路指令來源做成可換的（操作頁「按住才走」、duc
 | [`duck_nav/runner.py`](duck_nav/runner.py) | **導航執行器**（ADR-0028，家中導航第一階段）：在 Pi 上當 duckd 本機控制介面的客戶端，`drive-status` → `SensorFrame`、`NavOutput` → `drive-cmd`（duration 0.3 s 每拍重送）；純里程模式（固定起點、不掃標籤）；看門狗、別人開車就讓。**只用假 duckd（mock）測過，沒上 Pi、沒上實機** |
 | [`duck_nav/tagscan.py`](duck_nav/tagscan.py)、[`duck_nav/tagview.py`](duck_nav/tagview.py) | 停車、抬頭、找標籤、修正位置的流程，與鏡頭看不看得到標籤的幾何（ADR-0037；**預設關**，單元測試＋模擬，沒有實機） |
 | [`duck_nav/look_link.py`](duck_nav/look_link.py) | 停車抬頭看的收送（**預設關**）：向感知端要標籤觀測（`--find-tags`）或門口上方通不通（`--door-look`），UDP 8797／8798，只走本機。先有任務心跳才送請求；格式不對、不是這次請求、拍攝時間不對的丟掉；`valid: false` 當成沒有觀測；真實地圖不收 `mock`。結果行的 `look` 有收了幾包、丟掉的原因。單元測試＋假 duckd，請求用感知端真的解析程式核對；沒上 Pi、沒實機 |
+| [`duck_nav/dockalign.py`](duck_nav/dockalign.py) | 倒退進充電座前的精準對位：遠、近各停一次看充電座上的標籤，對不準就不倒退，`dock_failed`＋`cause: dock_align`（`NavConfig.dock_align`，**預設關**；要和 `odom_turn_shift` 一起開，見[驗證紀錄](../../docs/validation/dock-align-sim-2026-12-24.md)；單元測試＋模擬，沒有實機） |
 | [`duck_nav/mock_sensors.py`](duck_nav/mock_sensors.py) | **mock**：幾何合成的標籤觀測與障礙點、幾何判定的充電訊號、假前方鏡頭（`MockFrontCamera`，測試與模擬共用） |
 | [`duck_nav/testing.py`](duck_nav/testing.py) | **mock**：運動學假鴨與共用的閉迴路（測試用，不是物理模擬） |
 | [`duck_nav/vacuum_import.py`](duck_nav/vacuum_import.py) | 掃地機的房間向量圖（`duck_space.json`：`bbox_mm`、`rooms[].outline_mm／floor_mm`、`doors[].center_mm／width_mm`、`unknown_rects[].mm`，公釐；也接受合成 fixture 的 `outline／floor` 等寫法）→ `duck-map`。公釐→公尺、Y 翻轉、旋轉、平移；房間 ID 用代號（來源的名稱不寫進輸出）；沒掃到的區域預設當禁區；地點與起點由另一份本機設定檔補。2026-12-19 在本機唯讀核對過真實檔案的欄位名與形狀，內容沒進 repo（驗證層級：單元測試＋合成 fixture） |

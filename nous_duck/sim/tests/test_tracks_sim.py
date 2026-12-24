@@ -291,6 +291,122 @@ def test_errand_trip_from_dock_and_back():
     assert (g["code"], g["call"], g["hits"]) == ("door_closed", "at_door", 0) and g["true_xy"][1] < 3.7
 
 
+# ---- 倒退前的座前對位（`dockalign`，預設關）：從座前 1.3 m 開始回充，平面模擬＋mock 標籤
+def _watch_phases() -> list[str]:
+    """記下導航走過的階段（由呼叫的測試先用 `phase_log` 裝好）。"""
+    PHASES.clear()
+    return PHASES
+
+
+PHASES: list[str] = []
+
+
+@pytest.fixture
+def phase_log(monkeypatch):
+    from duck_nav.navigator import Navigator
+    orig = Navigator._set_phase
+    monkeypatch.setattr(Navigator, "_set_phase", lambda self, p: (PHASES.append(p), orig(self, p))[1])
+    return PHASES
+
+
+def _return_from_front(seed=325, blind=False, stuck=False, **nav):
+    from duck_nav import tapgo as T
+    from duck_nav.dockalign import AlignConfig
+    from tracks_sim.errand_study import ErrandLoop
+    lp = ErrandLoop("dock2", seed, nav={"odom_turn_shift": True, "align": AlignConfig(**nav)})
+    lp.body.pose, at = Pose2D(1.6, 1.55, 3.1), Pose2D(1.6, 1.5, math.pi)
+    lp.start = T.PoseState(at, 0.05, 0.05, "mission_end")
+    if blind:
+        lp.tagcam.observe = lambda *a: []
+    sent, apply = [], lp.body.apply
+
+    def send(out):
+        sent.append(out.vx)
+        if stuck and phases[-1:] == ["dock_turn_out"]:
+            out.yaw_rate *= 0.3  # 轉得太慢，30 秒轉不完（mock）；完全不動由既有的 gait_did_not_start 停車
+        apply(out)
+    lp.body.apply = send
+    phases = _watch_phases()
+    return lp.leg("return", None), sent
+
+
+def test_dock_align_then_back_in():
+    r, sent = _return_from_front()
+    assert r["code"] == "docked" and r["real"] and r["attempts"] == 1
+    assert [q["at"] for q in r["looks"]][:2] == ["far", "near"] and r["looks"][-1]["result"] == "ok"
+    assert min(sent) < 0 and r["look_s"] < 120
+
+
+def test_dock_align_never_backs_up_without_seeing_the_tags():
+    """看不到標籤：不退回只靠里程倒退，也不倒車離開；停在座前回報。"""
+    r, sent = _return_from_front(blind=True)
+    assert r["code"] == "return_failed" and r["cause"] == "dock_align" and r["attempts"] == 0
+    assert min(sent) >= 0.0
+
+
+def test_dock_align_gives_up_when_the_look_time_runs_out():
+    r, sent = _return_from_front(look_budget_s=10.0)
+    assert r["code"] == "return_failed" and r["cause"] == "dock_align" and r["attempts"] == 0
+    assert r["look_s"] <= 10.0 and min(sent) >= 0.0
+
+
+def test_dock_align_retries_at_most_twice_then_stops(phase_log):
+    """近點永遠嫌偏：轉身開出去重來 2 次，第 3 次還是不行就停，從頭到尾沒有倒退。"""
+    r, sent = _return_from_front(max_lateral_m=0.0)
+    near = [q["result"] for q in r["looks"] if q["at"] == "near"]
+    assert near == ["lateral"] * 3 and phase_log.count("dock_turn_out") == 2
+    assert r["code"] == "return_failed" and r["cause"] == "dock_align" and r["attempts"] == 0 and min(sent) >= 0.0
+
+
+def test_dock_align_turn_out_timeout_fails_without_backing_up(phase_log):
+    """轉身轉不出來：直接失敗、停在原地，不換到會倒車離開的階段。"""
+    r, sent = _return_from_front(stuck=True, max_lateral_m=0.0)
+    assert phase_log[-1] == "dock_turn_out" and "dock_retreat" not in phase_log
+    assert r["code"] == "return_failed" and (r["cause"], r["detail"]) == ("dock_align", "turn_out_timeout") and min(sent) >= 0.0
+
+
+@pytest.mark.parametrize("layout,seed,want", [  # 數值是 v2（817fa533，加座前對位之前）跑出來的：時間、真實位置、前進指令與轉向指令的總和
+    ("tags3", 325, (393.56, 0.25493, 1.49091, 143.58, 868.6457, 41)),
+    ("tags3_dock", 326, (420.68, 0.26997, 1.47502, 142.08, 963.1388, 41)),
+])
+def test_docking_with_both_switches_off_is_the_same_as_before(phase_log, layout, seed, want):
+    """兩個開關都關：充電座上有沒有標籤，回充的階段與指令都和 v2 相同。"""
+    from duck_nav import tapgo as T
+    from tracks_sim.errand_study import ErrandLoop
+    phase_log.clear()
+    lp = ErrandLoop(layout, seed)
+    lp.body.pose, at = Pose2D(1.6, 1.55, 3.1), Pose2D(1.6, 1.5, math.pi)
+    lp.start = T.PoseState(at, 0.05, 0.05, "mission_end")
+    sent, apply = [], lp.body.apply
+    lp.body.apply = lambda out: (sent.append((out.vx, out.yaw_rate)), apply(out))
+    r, p = lp.leg("return", None), lp.body.true_pose
+    got = (r["time_s"], p.x, p.y, sum(v for v, _ in sent), sum(abs(w) for _, w in sent), len(phase_log))
+    assert r["attempts"] == 3 and got == pytest.approx(want, abs=1e-3)
+    assert not {"dock_look_far", "dock_look_near", "dock_turn_out"} & set(phase_log)
+
+
+def test_touching_the_arm_counts_before_giving_up():
+    """倒退時碰到、之後才放棄：算碰到（頂到扶手前端時 `arms` 是空的）；接上但途中碰到的另外算。"""
+    from tracks_sim import errand_study as S
+    leg = {"code": "return_failed", "cause": "dock_align", "real": False, "attempts": 1, "hits": 200, "arms": []}
+    assert S.why_not_docked(leg) == "arms" and S.why_not_docked({**leg, "attempts": 0, "hits": 0}) == "gave_up"
+    assert S.touched_dock({**leg, "code": "docked", "real": True}) and S.why_not_docked({**leg, "code": "docked", "real": True}) is None
+
+
+def test_odometry_counts_the_sideways_shift_of_turning():
+    """讀鏈輪里程時，轉 180° 造成的位移（旋轉中心不在機身原點）要算進去；預設關時差約 6 cm。"""
+    from duck_nav.runner import stage1_navigator
+    from duck_nav.types import SensorFrame
+    out = {}
+    for on in (False, True):
+        nav = stage1_navigator(synthetic_home(), odom_turn_shift=on)
+        nav.loc.set_pose(Pose2D(1.0, 1.5, 0.0))
+        for i in range(100):
+            nav.step(SensorFrame(t=i * 0.02, dt=0.02, gyro_z=math.pi / 2, applied_cmd=(0.0, 0.0, math.pi / 2), track_speed=0.0))
+        out[on] = nav.loc.pose.x - 1.0
+    assert abs(out[False]) < 0.001 and out[True] == pytest.approx(-0.0624, abs=0.004)
+
+
 def test_errand_record_numbers_come_from_the_data_file():
     """驗證紀錄 §3、§4 的數字都能從資料檔的逐趟資料重算。"""
     from tracks_sim import errand_study as S
@@ -304,3 +420,30 @@ def test_errand_record_numbers_come_from_the_data_file():
         e = r["entry_errors"][lay]
         (a, b), (c, f) = e["lat_mm_p50_p95"], e["yaw_deg_p50_p95"]
         assert f"| {name} | {e['n']} | {a}／{b} mm | {c}／{f}° |" in text
+
+
+def test_dock_align_record_table_comes_from_the_data_file():
+    from tracks_sim import errand_study as S
+    docs = Path(__file__).resolve().parents[2] / "docs" / "validation"
+    d = json.loads((docs / "data" / "dock-align-sim-2026-12-24.json").read_text(encoding="utf-8"))
+    text = (docs / "dock-align-sim-2026-12-24.md").read_text(encoding="utf-8")
+    table = S.report(d)["table"]
+    assert len(table) == 18 and all(line in text for line in table)
+    for i, g in enumerate(d["groups"]):
+        assert g["why_not_docked"] == S.summary([r for r in d["rows"] if r["g"] == i])["why_not_docked"], g["name"]
+
+
+def test_head_angle_error_is_fixed_within_one_stop():
+    """每次抬頭的誤差（mock）：同一次停車每張影像一樣，換位置停車才重抽；不設時和原本的模擬相同。"""
+    from duck_nav.mock_sensors import HeadTagCamera, HeadTagCameraConfig
+    from duck_nav.tagview import HEAD_UP_DEG
+    from tracks_sim.errand_study import ErrandLoop
+    m = ErrandLoop("dock1", 0).map
+    quiet = dict(px_sigma=0.0, dropout=0.0, focal_sigma=0.0, cam_yaw_sigma=0.0, pitch_sigma_deg=0.0)
+
+    def seen(cam, x):
+        return next(o for o in cam.observe(Pose2D(x, 1.5, math.pi), HEAD_UP_DEG) if o.tag_id == 100)
+    off, on = HeadTagCamera(m, 1, HeadTagCameraConfig(**quiet)), HeadTagCamera(m, 1, HeadTagCameraConfig(**quiet, stop_yaw_sigma=0.017, stop_range_sigma=0.009))
+    a, b, c = seen(on, 0.8), seen(on, 0.8), seen(on, 1.2)
+    assert (a.x, a.y) == (b.x, b.y) and abs(seen(off, 0.8).y) < 1e-9 < abs(a.y)
+    assert math.atan2(c.y, c.x - 0.11) != pytest.approx(math.atan2(a.y, a.x - 0.11), abs=1e-6)

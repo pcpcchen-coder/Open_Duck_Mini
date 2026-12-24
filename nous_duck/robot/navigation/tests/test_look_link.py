@@ -324,6 +324,35 @@ def test_tags_over_the_link_fix_the_position(home, tl):
     assert s["mock"] and s["received"] > 5 and set(s["dropped"]) <= {"old_req"} and s["looks"] >= 1  # 看完才到的會丟掉
 
 
+@pytest.mark.parametrize("answers", [True, False])
+def test_dock_align_looks_go_through_the_link(homed, tl, answers):
+    """座前對位（`dock_align`）的遠、近兩次也走這條收送；感知端沒有回覆就不倒退。"""
+    from duck_nav import tapgo as T
+    from duck_nav.geometry import compose
+    from duck_nav.mapfile import Tag
+    _, m0, doc = homed
+    m, _ = T.resolve_target(m0, return_home=True, dock_installed=True, home=doc)
+    at = [compose(m.dock.pose, Pose2D(0.06, y, 0.0)) for y in (-0.15, 0.15)]
+    m = replace(m, tags={i: Tag(i, 0.15, p.x, p.y, 0.7, p.yaw) for i, p in enumerate(at, 100)})
+    start = compose(m.dock.pose, Pose2D(1.6, 0.05, math.pi))
+    r = BeatRig(m, start=start, dock_align=True, odom_turn_shift=True)
+    p = FakePerception(tl, r, tagcam=HeadTagCamera(m, seed=3))
+    if not answers:
+        p.wire.link.recv = lambda: []
+    r.runner = NavRunner(r.nav, r.request, clock=r.clock, look=p.wire.link)
+    assert r.runner.begin_home(start, 0.03, 0.03)["status"] == "accepted"
+    back = lambda: [s for s in r.sent if s["cmd"] == "drive-cmd" and s["vx"] < 0]  # noqa: E731
+    while not r.runner.result.done and not back() and r.clock.t < 10_000 + 400:
+        r._advance(0.05)
+        r.runner.tick()
+    looks = [e["data"] for e in r.runner.result.events if (e.get("data") or {}).get("detail") == "dock_align"]
+    assert p.reqs.bad == p.reqs.ignored == p.reqs.limited == 0 and all(up and v < 1e-3 for _, up, v in p.active)
+    if answers:
+        assert [(q["at"], q["result"], q["tags"]) for q in looks[-2:]] == [("far", "ok", [100, 101]), ("near", "ok", [100, 101])] and back()
+    else:
+        assert r.runner.result.cause == "dock_align" and not back() and {q["result"] for q in looks} == {"not_seen"}
+
+
 def test_nothing_is_requested_when_off(home, tl):
     r, p = _tag_run(home, tl, on=False)
     assert r.runner.result.ok and p.active == [] and p.wire.link.stats["sent"] == 0
