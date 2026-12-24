@@ -13,6 +13,7 @@ import pytest
 from duck_perception import tag_detect, tag_look
 from duck_perception.camera import Frame
 from duck_perception.camera_service import Privacy
+from duck_perception.door_view import DoorViewer
 from duck_perception.synthetic_tag import TagScene, WallTag, render
 from duck_perception.tag_detect import HeadAngles, TagDetector
 from duck_perception.tag_look import (
@@ -31,6 +32,7 @@ from test_front_service import CALIB, REF
 
 TAG = WallTag(3, 1.4, 0.05, z=0.9, yaw=math.pi)
 DET = TagDetector(CALIB)
+DOOR = DoorViewer(CALIB)
 
 
 def request(active=True, req=1, mission="m-1", ttl=1.0, tags=None):
@@ -74,7 +76,7 @@ class TagRig(Rig):
         self.scene = TagScene([TAG])
         self.asking: dict | None = None
         self._next_ask = 0.0
-        finder = TagFinder(TagLookRequests(self._recv), DET, self.obs.append) if tags else None
+        finder = TagFinder(TagLookRequests(self._recv), DET, self.obs.append, door_viewer=DOOR) if tags else None
         super().__init__(face=False, tags=finder, **kw)
         self.finder = finder
         if finder is not None:

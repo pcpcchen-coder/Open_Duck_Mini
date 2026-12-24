@@ -1,11 +1,12 @@
 """鏡頭服務：**唯一會開鏡頭的常駐程式**，把畫面分給前方障礙偵測（ADR-0029）、找標籤（ADR-0037）與人臉偵測（ADR-0036 階段 1b）。
 
-    python -m duck_perception.camera_service --calib ~/duck/d-line/front_stereo_calib.json [--tags] [--face]
+    python -m duck_perception.camera_service --calib ~/duck/d-line/front_stereo_calib.json [--tags] [--door-view] [--face]
 
 **`--face` 預設關**。關著時和原本的 `front_service` 一樣，只在導航任務期間開鏡頭，另外多了隱私設定與借用的檢查。
 
 **`--tags` 預設關**：導航停車抬頭找牆上標籤時，看路請求已經放開，鏡頭原本 5 秒後就關。加了這個選項，導航的「找標籤」請求有效時
 （`tag_look`；要對得上 duckd 的任務心跳，一次最多 20 秒）算在「導航任務中」，用已經開著的那個鏡頭，不關掉重開。
+**`--door-view` 也預設關**：停在門口抬頭看是不是箱子（`door_view`），請求、期限與檢查和找標籤完全相同。
 
 同一時間只跑一種。由上往下，第一個成立的算數（`decide`）：
 
@@ -361,7 +362,7 @@ class CameraService:
 
 
 def build_service(calib, calib_error: str | None, *, send_front: Callable[[dict], None], send_face: Callable[[dict], None],
-                  settings_dir: Path | None = None, face: bool = False, tags: bool = False, face_while_resting: bool = False, rate_hz: float = ServiceConfig.rate_hz,
+                  settings_dir: Path | None = None, face: bool = False, tags: bool = False, door: bool = False, face_while_resting: bool = False, rate_hz: float = ServiceConfig.rate_hz,
                   lock: Callable[[], object] | None = None, borrowed_fn: Callable[[], bool] | None = None,
                   wrap_detector: Callable[[object], object] | None = None) -> CameraService:
     """接上真的鏡頭與 duckd（這裡還不會開鏡頭）。後三個參數給限時量測工具用（`face_measure`）。"""
@@ -390,11 +391,15 @@ def build_service(calib, calib_error: str | None, *, send_front: Callable[[dict]
 
     front = FrontObstacleService(calib, query_duckd, open_front, send_front, calib_error=calib_error, config=ServiceConfig(rate_hz=rate_hz))
     finder = None
-    if tags:
+    if tags or door:
+        from .door_view import DoorViewer
         from .tag_detect import TagDetector
 
-        detector = TagDetector(calib, maps=front.detector.maps) if front.detector is not None and front.calib_error is None else None
-        finder = TagFinder(TagLookRequests(udp_receiver()), detector, udp_sender(DEFAULT_HOST, OBS_PORT), bool(calib is not None and calib.mock))
+        usable = front.detector is not None and front.calib_error is None
+        finder = TagFinder(TagLookRequests(udp_receiver(), tags=tags, door=door),
+                           TagDetector(calib, maps=front.detector.maps) if usable and tags else None,
+                           udp_sender(DEFAULT_HOST, OBS_PORT), bool(calib is not None and calib.mock),
+                           door_viewer=DoorViewer(calib, maps=front.detector.maps) if usable and door else None)
     return CameraService(front, query_duckd, lambda: read_privacy(settings_dir), borrowed_fn or borrow_requested, send_face,
                          open_face if face else None, make_detector, lambda: find_camera() is not None, finder,
                          cfg=CameraServiceConfig(face_while_resting=face_while_resting))
@@ -408,22 +413,23 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - 要真的�
     p.add_argument("--settings-dir", type=Path, default=None, help="鴨子設定的資料夾（預設 ~/duck/settings）")
     p.add_argument("--face", action="store_true", help="待機時看有沒有臉（預設關；使用者同意之前不要開）")
     p.add_argument("--tags", action="store_true", help="導航停車抬頭時找牆上的標籤（ADR-0037；預設關，實機量測之前不要開）")
+    p.add_argument("--door-view", action="store_true", help="停在門口抬頭看是不是箱子（ADR-0035 §6.1；預設關，實機量測之前不要開）")
     p.add_argument("--face-while-resting", action="store_true", help="休息時段也看（預設關）")
     args = p.parse_args(argv)
 
     calib, err = load_calib(args.calib)
     svc = build_service(calib, err, send_front=udp_sender(DEFAULT_HOST, args.port), send_face=udp_sender(DEFAULT_HOST, DUCKD_PORT),
-                        settings_dir=args.settings_dir, face=args.face, tags=args.tags, face_while_resting=args.face_while_resting, rate_hz=args.rate)
+                        settings_dir=args.settings_dir, face=args.face, tags=args.tags, door=args.door_view, face_while_resting=args.face_while_resting, rate_hz=args.rate)
     stop: list[int] = []
     signal.signal(signal.SIGTERM, lambda *_: stop.append(1))  # 正常收尾：關鏡頭、告訴 duckd 關了
-    print(json.dumps({"service": "camera", "front_port": args.port, "calib": str(args.calib), "calib_error": err, "face": args.face, "tags": args.tags},
+    print(json.dumps({"service": "camera", "front_port": args.port, "calib": str(args.calib), "calib_error": err, "face": args.face, "tags": args.tags, "door_view": args.door_view},
                      ensure_ascii=False), file=sys.stderr)
     try:
         svc.run(lambda: bool(stop))
     except KeyboardInterrupt:
         pass
     print(json.dumps({"front": svc.front.counters.__dict__, "face": svc.counters.__dict__,
-                      "tags": svc.tags.counters.__dict__ if svc.tags is not None else None}, ensure_ascii=False), file=sys.stderr)
+                      "looks": svc.tags.counters.__dict__ if svc.tags is not None else None}, ensure_ascii=False), file=sys.stderr)
     return 0
 
 

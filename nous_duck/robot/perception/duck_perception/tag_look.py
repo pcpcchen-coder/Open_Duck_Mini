@@ -1,8 +1,11 @@
-"""停車抬頭找標籤：導航的請求與期限、送出的觀測（ADR-0037）。
+"""停車抬頭看：導航的請求與期限、送出的觀測。找標籤（ADR-0037）與看門口（`door_view`，ADR-0035 §6.1）共用。
 
 導航 → 這裡（`tag_look`，UDP `127.0.0.1:8797`）：放開看路的同一拍開始，每 0.5 s 一包，看完送 `active: false`。
 
     {"type":"tag_look","v":1,"mission_id":"m-12","req":3,"active":true,"ttl_s":1.0,"tags":[{"id":3,"size_m":0.15}]}
+    {"type":"door_look","v":1,"mission_id":"m-12","req":4,"active":true,"ttl_s":1.0,"door":{"x":0.6,"y":0.0,"yaw":3.14,"width_m":0.8}}
+
+兩種請求共用同一串 `req`，同一時間只做一種。沒打開的那一種（`--tags`、`--door-view`）收到請求也不算數，不開鏡頭。
 
 什麼時候算數（`TagLookRequests.active`，全部成立）：
 
@@ -30,6 +33,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable
 
+from .door_view import DoorSpec, DoorView, DoorViewer, door_view_message, parse_door
 from .tag_detect import FAMILY, MAX_ID, HeadAngles, TagDetector, TagPose
 
 VERSION = 1
@@ -59,18 +63,25 @@ class TagLook:
     active: bool
     ttl_s: float
     sizes: dict[int, float]
+    #: 看門口的請求才有；None＝找標籤
+    door: DoorSpec | None = None
 
 
 def parse_request(m) -> TagLook | None:
     """不合格就是 None（不猜、不補預設值）。"""
-    if not isinstance(m, dict) or m.get("type") != "tag_look" or m.get("v") != VERSION:
+    if not isinstance(m, dict) or m.get("type") not in ("tag_look", "door_look") or m.get("v") != VERSION:
         return None
     mid, req, active, ttl, tags = (m.get(k) for k in ("mission_id", "req", "active", "ttl_s", "tags"))
     if not (isinstance(mid, str) and 0 < len(mid) <= 64 and _int(req) and req >= 0 and isinstance(active, bool)):
         return None
     if not active:
         return TagLook(mid, req, False, 0.0, {})
-    if not _num(ttl) or ttl <= 0 or not isinstance(tags, list) or not 1 <= len(tags) <= MAX_TAGS:
+    if not _num(ttl) or ttl <= 0:
+        return None
+    if m["type"] == "door_look":
+        door = parse_door(m.get("door"))
+        return None if door is None else TagLook(mid, req, True, min(float(ttl), MAX_TTL_S), {}, door)
+    if not isinstance(tags, list) or not 1 <= len(tags) <= MAX_TAGS:
         return None
     sizes: dict[int, float] = {}
     for t in tags:
@@ -94,8 +105,8 @@ def heartbeat_mission(status: dict | None) -> str | None:
 class TagLookRequests:
     """收請求、管期限。`recv()` 回傳這個週期收到的所有封包（bytes）。"""
 
-    def __init__(self, recv: Callable[[], list[bytes]]) -> None:
-        self.recv = recv
+    def __init__(self, recv: Callable[[], list[bytes]], tags: bool = True, door: bool = True) -> None:
+        self.recv, self.allow_tags, self.allow_door = recv, tags, door
         self.bad = 0
         self._look: TagLook | None = None
         self._until = -math.inf
@@ -111,6 +122,8 @@ class TagLookRequests:
                 r = None
             if r is None:
                 self.bad += 1
+                continue
+            if r.active and not (self.allow_tags if r.door is None else self.allow_door):
                 continue
             key = (r.mission_id, r.req)
             if self._key is not None and self._key[0] == r.mission_id and r.req < self._key[1]:
@@ -231,12 +244,13 @@ class _Counters:
 
 
 class TagFinder:
-    """請求有效時，拿前方障礙鏡頭這個週期的畫面找標籤，送一包。不碰鏡頭的開關。"""
+    """請求有效時，拿前方障礙鏡頭這個週期的畫面找標籤或看門口，送一包。不碰鏡頭的開關。"""
 
     def __init__(self, requests: TagLookRequests, detector: TagDetector | None, send: Callable[[dict], None], mock_calib: bool = False,
-                 clock: Callable[[], float] = time.monotonic, cfg: TagLookConfig | None = None) -> None:
+                 clock: Callable[[], float] = time.monotonic, cfg: TagLookConfig | None = None, door_viewer: DoorViewer | None = None) -> None:
         self.requests, self.detector, self.send, self.mock_calib, self.clock = requests, detector, send, mock_calib, clock
         self.cfg = cfg or TagLookConfig()
+        self.door_viewer = door_viewer
         self.head = HeadWatch(self.cfg)
         self.look: TagLook | None = None
         self.seq = 0
@@ -260,7 +274,8 @@ class TagFinder:
         if self.look is None:
             return None
         now = self.clock()
-        if self.detector is None and closed_reason is None:  # 校正檔讀得到但內容不一致
+        worker = self.detector if self.look.door is None else self.door_viewer
+        if worker is None and closed_reason is None:  # 校正檔讀得到但內容不一致
             closed_reason = "no_calibration"
         if closed_reason is None and not ring_confirmed:  # 還沒有看得見的提示：不看
             closed_reason = "ring_not_shown"
@@ -273,6 +288,8 @@ class TagFinder:
             return None
         mock = bool(frame.mock or self.mock_calib)
         reason, tags = self.head.problem(frame.t_capture), []
+        if self.look.door is not None:
+            return self._door(frame, reason, mock)
         if reason is None:
             try:
                 gray = self.detector.prepare(frame.left)
@@ -285,9 +302,25 @@ class TagFinder:
                 return None
         return self._emit(frame.t_capture, reason, tags, mock)
 
-    def _emit(self, t_capture: float, reason: str, tags: list[TagPose], mock: bool) -> dict:
+    def _door(self, frame, reason: str | None, mock: bool) -> dict | None:
+        if reason is not None:
+            return self._emit(frame.t_capture, reason, [], mock)
+        if frame.right is None:
+            return None
+        try:
+            view = self.door_viewer.look(frame.left, frame.right, self.head.angles, self.look.door)
+        except Exception as exc:  # noqa: BLE001 出錯：不送
+            self.counters.detect_errors += 1
+            self.counters.last_error = f"{type(exc).__name__}: {exc}"[:120]
+            return None
+        return self._emit(frame.t_capture, view.reason, [], mock, view)
+
+    def _emit(self, t_capture: float, reason: str, tags: list[TagPose], mock: bool, view: DoorView | None = None) -> dict:
         self.seq += 1
-        m = observations_message(self.look, self.seq, t_capture, reason, self.head.angles, tags, mock)
+        if self.look.door is not None:
+            m = door_view_message(self.look.mission_id, self.look.req, self.seq, t_capture, view or DoorView(reason), self.head.angles, mock)
+        else:
+            m = observations_message(self.look, self.seq, t_capture, reason, self.head.angles, tags, mock)
         self.send(m)
         self.counters.sent += 1
         self.counters.by_reason[reason] = self.counters.by_reason.get(reason, 0) + 1
