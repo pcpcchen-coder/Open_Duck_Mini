@@ -217,6 +217,19 @@ def test_any_unknown_among_open_ones_keeps_the_door_closed(reason, at):
     assert above_door(looks, 3, 0.8) == ("unknown", reason)
 
 
+def test_head_pose_after_a_clear_view_overrules_the_opening():
+    """看清楚過之後又出現 head_pose：否決，就算後面又有夠多張說是通的。"""
+    assert above_door([_d(reason="head_pose")] + [_d()] * 3, 3, 0.8) == ("open", "ok")
+    assert above_door([_d()] * 3 + [_d(reason="head_pose")], 3, 0.8) == ("unknown", "head_pose")
+    assert above_door([_d(), _d(reason="head_pose")] + [_d()] * 9, 3, 0.8) == ("unknown", "head_pose")
+
+
+@pytest.mark.parametrize("reasons", [["head_moving"] * 20, ["head_pose"] * 20, ["head_moving", "head_pose"] * 10])
+def test_head_never_settled_keeps_the_door_closed(reasons):
+    """全程只有 head_moving／head_pose，沒有任何一張看清楚：不改判。"""
+    assert above_door([_d(reason=r) for r in reasons], 3, 0.8) == ("unknown", reasons[-1])
+
+
 @pytest.mark.parametrize("key,value", [("x", 1e200), ("y", -21.0), ("yaw", 1e9), ("sigma_xy", 1e200), ("sigma_yaw", 50.0),
                                        ("x", float("inf")), ("x", 10**400)])
 def test_out_of_range_numbers_are_no_observation(key, value):
