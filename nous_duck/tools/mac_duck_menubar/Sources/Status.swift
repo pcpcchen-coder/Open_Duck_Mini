@@ -231,3 +231,25 @@ func offlinePageHTML(host: String, port: Int, reason: String, lastSeen: Date?, n
   </body></html>
   """
 }
+
+// MARK: - 地點叫法頁（8791 的 /duck-places）
+
+/// Nous 每次啟動時寫的 duck-places-page.url：一行網址，# 後面是這次啟動的鑰匙。
+/// 只收 http://127.0.0.1:<port>/duck-places#<鑰匙>，其他一律 nil（不開檔案裡寫的別的網址）。呼叫端不能把內容顯示出來或寫進 log。
+func placesPageURL(fromFile text: String?, port: Int) -> URL? {
+  guard let text else { return nil }
+  let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
+  let prefix = "http://127.0.0.1:\(port)/duck-places#"
+  guard line.hasPrefix(prefix) else { return nil }
+  let key = line.dropFirst(prefix.count)
+  let allowed = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+  guard (32...128).contains(key.count), key.allSatisfy({ allowed.contains($0) }) else { return nil }
+  return URL(string: line)
+}
+
+/// 打不開地點叫法頁時的說明；fileExists＝檔案在、但內容不是預期的網址。
+func placesUnavailableText(fileExists: Bool, port: Int) -> String {
+  fileExists
+    ? "Nous 留下的網址不是這個 App 認得的樣子，所以沒有打開。可能是 Nous 或這個選單列 App 的版本太舊。"
+    : "鴨子用的 Nous（\(port)）沒有留下這一頁的網址。可能是它的版本還沒有地點叫法頁，或是鴨子功能沒有打開。"
+}
