@@ -177,6 +177,8 @@ class TrackDrive:
         #: 履帶扭力開著、卻不知道 Pi 有沒有欠壓的累計秒數（只增不減；要看某一趟就取前後的差）
         self.pi_unmonitored_s = 0.0
         self._pi_gap_t: float | None = None
+        #: 最後一次送出非零履帶速度的時間（含減速斜坡，不分來源）；沒動過是 None。不看輪速回讀：停住時可能有雜訊
+        self.last_motion_t: float | None = None
         #: 傾角來源（`DuckdImu.tilt`）：回 (度數, 讀到的時間)，None＝不知道。沒接來源就沒有傾角保護（只有舊的單元測試）；
         #: `__main__` 一律會接，IMU 打不開時來源回 None
         self.tilt_source = tilt
@@ -496,6 +498,8 @@ class TrackDrive:
                 self.core.stop_command(now)
         with lock:
             res = self.core.cycle(bus, now)
+        if res.out.left_mps or res.out.right_mps:
+            self.last_motion_t = now
         for ev in res.outlier_events:  # 單筆離群（不停車）：記下來，之後判斷是不是某顆的硬體問題
             log.warning("履帶離群讀值：%s", ev.describe())
         if res.tripped:

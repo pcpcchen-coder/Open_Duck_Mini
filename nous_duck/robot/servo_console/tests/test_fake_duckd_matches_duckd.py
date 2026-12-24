@@ -371,3 +371,12 @@ def test_battery_alert_fields_match_real_duckd():
     fake = FakeDuckd(clock=Clock()).handle({"cmd": "status"})["battery_alert"]
     assert set(fake) - set(real) == {"mock"} and set(real) <= set(fake)
     assert fake["warn_v"] == real["warn_v"] == 7.2 and fake["refuse_v"] == real["refuse_v"]
+
+
+def test_dock_power_report_is_settable_and_marked_mock():
+    """充電座插座的報告（ADR-0033 §10 第 10 項）：預設沒收過，測試設了就照樣給，標 mock。"""
+    fake, _, _ = fake_rig()
+    assert fake.handle({"cmd": "drive-status"})["dock_power"] is None
+    fake.dock_power = {"state": "drawing", "watts": 13.0, "usable": True, "usable_why": None, "oldest_age_s": 3.0}
+    got = fake.handle({"cmd": "drive-status"})["dock_power"]
+    assert got["mock"] is True and got["state"] == "drawing" and got["oldest_age_s"] == 3.0

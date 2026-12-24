@@ -186,7 +186,7 @@ def test_round_trip_tracks_dock_living_room():
     n0 = len(loop.result.events)
     loop.run_until_idle(400)
     names = [e["event"] for e in loop.result.events[n0:]]
-    assert "charging_started" in names
+    assert "docked" in names and "charging_started" not in names
     assert loop.body.collisions - loop.body.dock_hits == 0
     assert loop.body.max_body_decel <= load_params().decel + 1e-6
     # 整趟沒有送出 vy

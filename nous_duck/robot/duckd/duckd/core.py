@@ -36,6 +36,7 @@ from .presence import CONVERSATION_STATES, EXPRESSION, PresenceState, head_targe
 from .protocol import PROTOCOL_VERSION, Protocol
 from .track import SoundTrackConfig, SoundTracker
 from .voice_mission import VoiceMissions, ack_reason
+from .dock_plug import DockPlug
 from .places import Places
 from .voice_move import VoiceMoves, limits_view
 
@@ -104,6 +105,9 @@ PARK_IDLE_S = 600.0
 REST_SPEED = math.radians(15.0)  # 放到休息姿勢的速度（比一般的 30°/s 慢）
 TALK_NECK_DEFAULT_DEG = -16.0  # 坐下3 的脖子（2026-12-04 使用者選的參考姿勢）
 RISE_SPEED = math.radians(15.0)  # 叫醒時從休息姿勢抬到對話姿勢的速度（和放下去一樣慢；ADR-0014 補充 §H）
+#: 匯流排讀取失敗時要寫進 log 的電壓歷史：每 0.5 s 一筆，留約 10 s
+BUS_VOLT_EVERY_S = 0.5
+BUS_VOLT_HISTORY = 20
 RISE_MIN = math.radians(3.0)  # 離對話姿勢不到這麼多就不另外抬
 RISE_TOL = math.radians(6.0)  # 回讀和目標差這麼多以內算抬到了
 RISE_EXTRA_S = 3.0  # 最多等「距離／速度＋這麼多秒」；到時沒抬到就放棄：放回休息姿勢、關扭力
@@ -205,8 +209,9 @@ class Duckd:
         self.battery = BatteryWatch()
         self.awake = AwakeSchedule()
         self.glance = Glance()
-        #: 在充電座上而且確認在充電（ADR-0018、ADR-0004 §3：INA219 量到充電電流）。**目前沒有來源**（INA219 沒裝），
-        #: 一律 None＝不知道。只回報，不影響整天抬頭（2026-12-21 起醒著時段不論在不在座上都抬到電池預警）
+        #: 充電座插座的報告（ADR-0033）；鴨子身上沒有充電量測（INA219 沒裝）
+        self.dock = DockPlug()
+        #: 跟著 `self.dock.charging`，沒有報告就是 None＝不知道。只回報，不影響整天抬頭（2026-12-21 起醒著時段不論在不在座上都抬到電池預警）
         self.docked_charging: bool | None = None
         self._awake_temp_hot = False
         self._awake_hot_since: float | None = None
@@ -223,7 +228,11 @@ class Duckd:
         self.missions = VoiceMissions(self, None)
         #: Pi 供電旗標的快取（pi_power.py，__main__ 接上背景讀取）；沒接就是「不知道」。**不能在這裡開子行程**
         self.read_throttled = lambda: None
+        self._bus_volts: deque[tuple[float, float]] = deque(maxlen=BUS_VOLT_HISTORY)  # 匯流排讀得到時的 (時間, 電壓)
+        self._bus_failing = False
         self.pi_power = None
+        #: Pi 的電源從哪來：人在啟動參數 `--pi-supply` 設定，不是量到的（state.pi_power.supply）
+        self.pi_supply = "unknown"
         #: 用說的短距離移動（duck-link `move`，ADR-0034）：有 --tracks 與 duck-voice 通道才支援
         self.drive_moves = VoiceMoves(self)
         self._battery_next = -math.inf  # 下一次可以插播的時間
@@ -434,6 +443,7 @@ class Duckd:
             sounds=[],
             wake_silence_s=self.wake_silence_s,
             look_relative=True,
+            dock_power=True,
             **({"move_limits": limits_view()} if self.drive_moves.supported else {}),
             **self._voice_hello(),
         )
@@ -472,7 +482,8 @@ class Duckd:
             "presence": self.presence.state,
             "tracking": self.tracking,
             "velocity_cmd": {"vx": a.vel_cmd[0], "vy": a.vel_cmd[1], "yaw_rate": a.vel_cmd[2], "remaining_s": 0.0},
-            "battery": {"voltage_v": r.voltage_v, "source": "servo_bus", "charging": None} if r.voltage_v else {"source": "none", "charging": None},
+            "battery": self._battery_fields(),
+            "pi_power": self._pi_power_fields(),
             "tilt_deg": None,
             "mission": self._mission_state(),
             "location": None,
@@ -493,6 +504,68 @@ class Duckd:
         if temp:
             fields["temperature_c"] = temp
         return fields
+
+    def _bus_fail_step(self, now: float, r: BodyReading) -> None:
+        """舵機匯流排開始讀取失敗的那一刻，把失敗前的電壓與 Pi 供電旗標記進 log（2026-12-24 整條匯流排沒回應過一次，
+        當時沒留電壓，分不出是不是舵機電源中斷）。只記錄，不改任何保護；每次失敗只記一筆。"""
+        if not r.engaged:
+            self._bus_failing = False
+            self._bus_volts.clear()  # 放開後電壓不再更新，下次接手重新記
+            return
+        if "servo_comm" not in r.faults:
+            if self._bus_failing:
+                self._bus_failing = False
+                log.warning("舵機匯流排恢復讀取（電壓 %s V）", r.voltage_v)
+            if r.voltage_v and (not self._bus_volts or now - self._bus_volts[-1][0] >= BUS_VOLT_EVERY_S):
+                self._bus_volts.append((now, r.voltage_v))
+            return
+        if self._bus_failing:
+            return
+        self._bus_failing = True
+        if self._bus_volts:
+            t, v = self._bus_volts[-1]
+            volts = (f"最後電壓 {v:.2f} V（{now - t:.1f} s 前），"
+                     f"失敗前 {now - self._bus_volts[0][0]:.0f} s 內最低 {min(x for _, x in self._bus_volts):.2f} V")
+        else:
+            volts = "沒有失敗前的電壓"
+        thr = self.read_throttled()
+        log.warning("舵機匯流排讀取失敗：%s；Pi throttled=%s；履帶 %s；%s", volts, "讀不到" if thr is None else f"0x{thr:x}",
+                    "沒啟用" if self.tracks is None else self.tracks.state, getattr(self.body, "comm_error", None) or "沒有錯誤說明")
+
+    def _battery_fields(self) -> dict:
+        now = self._last_tick or 0.0
+        b = self.battery.status(now)
+        volt = {"voltage_v": self.reading.voltage_v, "source": "servo_bus"} if self.reading.voltage_v else {"source": "none"}
+        return {**volt, "reading_age_s": b["reading_age_s"], "alert_level": b["level"], "warn_v": b["warn_v"],
+                "refuse_v": b["refuse_v"], **self.dock.battery_fields(now)}
+
+    def _pi_power_fields(self) -> dict:
+        """Pi 4 只有韌體旗標，沒有電壓數值。旗標是背景讀的快取（pi_power.py），太舊或讀不到就全部是 null。"""
+        v = self.read_throttled()
+        age = self.pi_power.view()["age_s"] if self.pi_power is not None and v is not None else None
+
+        def bit(n: int) -> bool | None:
+            return None if v is None else bool(v >> n & 1)
+
+        return {"undervoltage_now": bit(0), "undervoltage_since_boot": bit(16), "throttled_now": bit(2),
+                "throttled_since_boot": bit(18), "raw": None if v is None else f"0x{v:x}",
+                "source": "none" if v is None else "vcgencmd", "age_s": age, "supply": self.pi_supply}
+
+    def _dock_step(self, now: float) -> None:
+        """充電狀態與事件（ADR-0033 §10）。在履帶這一圈送完速度之後呼叫。"""
+        t, m = self.tracks, self.missions.m
+        owner = None if t is None else t.owner_view(now)
+        before = (self.dock.charging, self.dock.why)
+        event = self.dock.step(now, connected=self.connected, last_motion_t=None if t is None else t.last_motion_t,
+                               bus_lent=self.bus_lent is not None,
+                               in_mission=(m is not None and m.get("id") is not None)
+                               or (owner is not None and owner["source"] == "mission"))
+        self.docked_charging = self.dock.charging
+        if (self.dock.charging, self.dock.why) != before:
+            self._state_dirty = True
+        if event is not None:
+            self._event(event, data={"signal": "dock_plug", "watts": self.dock.report.get("watts"),
+                                     **({"mock": True} if self.body.mock else {})})
 
     # ================================================================ 連線
     def _hello_signature(self):
@@ -897,6 +970,11 @@ class Duckd:
     def _mission_unsupported(self, params, ttl_ms, now, rid):
         return Decision(False, "unsupported", "not integrated into duckd yet")
 
+    def _do_dock_power(self, params, ttl_ms, now, rid):
+        """Nous 告訴鴨子充電座插座讀到什麼。不是動作：任何模式都收，不碰控制權與租約。"""
+        self.dock.receive(params, now)
+        return Decision(True)
+
     def _do_places(self, params, ttl_ms, now, rid):
         d = self.places.request(rid)
         return DEFER if d is None else d
@@ -919,6 +997,8 @@ class Duckd:
             was = bool(self.engaged or self.parked or getattr(self.body, "engaged", False))
             if self.bus_lent is None:
                 self.bus_lent = {"holder": str(holder)[:40], "pid": int(pid), "since": round(now, 2), "was_engaged": was,
+                                 # 借出前頭是 duckd 自動接手、而且沒停放：歸還時照自動接手處理（醒著時段抬回去）
+                                 "was_auto": bool(self._auto_engaged and self.engaged and not self.parked),
                                  # 借出期間 duckd 拿不到舵機回讀：這幾項判斷暫停，由借用者（控制台）自己的保護負責
                                  "paused_checks": list(LEND_PAUSED_CHECKS)}
                 self.last_relax = None
@@ -927,7 +1007,9 @@ class Duckd:
             return {"ok": True, "was_engaged": self.bus_lent["was_engaged"], "resting": started}
 
     def reclaim_bus(self, now: float, pid: int | None = None, how: str = "returned", message: str | None = None) -> dict:
-        """收回匯流排。借出前頭有出力（接手或停放）才重新接手；接手失敗照實回原因。"""
+        """收回匯流排。借出前頭有出力（接手或停放）才重新接手；接手失敗照實回原因。
+
+        借出前是自動接手（不是停放、不是手動）的，醒著時段會抬回對話姿勢（`_resume_auto_engage`）。"""
         with self.lock:
             info = self.bus_lent
             if info is None:
@@ -944,7 +1026,19 @@ class Duckd:
                 self.engage(now)
             except EngageError as exc:
                 return {"ok": False, "lent": True, "reengaged": False, "error": f"收回了，但重新接手頭部失敗：{exc}"}
+            if info.get("was_auto") and self.features["head_auto_engage"]:
+                self._resume_auto_engage(now)
             return {"ok": True, "lent": True, "reengaged": True}
+
+    def _resume_auto_engage(self, now: float) -> None:
+        """歸還匯流排後接回「自動接手」：閒置照常放開；醒著時段、沒有保護擋著就抬回對話姿勢（頭在借出時放到了休息姿勢）。
+
+        借出前是停放或手動接手的不走這裡，照舊只在原地出力；緊急停止時 `engage` 已經拒絕。"""
+        self._auto_engaged = True
+        self._auto_idle_since = None
+        self.auto_engage.update(state="engaged", reason="")
+        if self._awake_hold_wants(now) and self._awake_veto(now, self.reading) is None:
+            self._begin_rise(now)
 
     def _lend_step(self, now: float) -> None:
         """借走匯流排的行程不在了（當掉、被停掉）：自己收回，不重新接手（頭沒人看著時不出力）。"""
@@ -1291,7 +1385,7 @@ class Duckd:
         電池預警或危險：不再多出一次抬頭出力，交給 presence（之後照既有規則放開）。急停、跌倒另外在呼叫端擋。"""
         t = self.tracks
         if t is not None:
-            if hasattr(t, "_low_v_held") and t._low_v_held(now) is not None:
+            if t._low_v_held(now, "mission") is not None:  # 舵機低電壓與 Pi 欠壓都算
                 return "low_voltage"
             if t.fault:
                 return "drive_fault"
@@ -2373,6 +2467,7 @@ class Duckd:
             self._last_tick = now
             a = self.arbiter
             self.reading = r = self.body.read(now)
+            self._bus_fail_step(now, r)
             self._reading_t = now
             self._local_conv_step(now)
             self._mission_inputs(now)
@@ -2393,6 +2488,7 @@ class Duckd:
             if self.tracks is not None:
                 self.tracks.pi_throttled = self.read_throttled()
                 self.tracks.step(now)
+            self._dock_step(now)
             self._auto_engage_step(now, r)
             r = self.reading  # 接手或放開後重讀過
             if self._nav_look is not None and not self._nav_requested(now):

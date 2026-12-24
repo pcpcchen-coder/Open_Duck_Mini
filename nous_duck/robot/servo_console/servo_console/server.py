@@ -17,6 +17,9 @@ tracks_duckd.py；沒加 --tracks-via-duckd 時是 tracks.py，只在調校模�
 看得到格局、改得到位置）；之後若要加，擋這個端點即可。
 經 duckd 時 IMU 由 duckd 提供（`imu-status`），控制台不開 I2C（ADR-0027 §2.5）。
 
+電壓歷史（voltage_log.py，2026-12-24）：每分鐘一筆存在 Pi 本機，沒開網頁也在記。`POST /api/voltage_history`（body `{range: 24h|7d|30d|90d}`）
+只讀；用 POST 是因為設定頁的轉發不帶網址參數。
+
 預設**不需要 token**（使用者在家裡區網使用，2026-11-25 決定）：同一個網路裡任何人都能操作。
 啟動時加 --require-token 才會檢查 HTTP 標頭 X-Duck-Token；頁面網址用 #t=<token> 帶進去。
 """
@@ -38,6 +41,7 @@ from . import __version__
 from .controller import CommandError, Controller
 from .handoff import HandoffError, NoHandoff
 from .system import Sensors, SoundPlayer, pi_status
+from .voltage_log import RANGES, VoltageLog, charging_from_duckd, reading_from_duckd
 
 log = logging.getLogger("servo_console")
 MAX_BODY = 16 * 1024
@@ -49,7 +53,8 @@ class ConsoleApp:
     """把控制核心、感測器、音效、Pi 狀態包在一起，給 HTTP handler 用。"""
 
     def __init__(self, controller: Controller, sensors: Sensors, sound: SoundPlayer, token: str | None, html: bytes,
-                 handoff=None, redirect_port: int | None = None, profile=None, tracks=None, home=None, navgo=None):
+                 handoff=None, redirect_port: int | None = None, profile=None, tracks=None, home=None, navgo=None,
+                 voltage_log: VoltageLog | None = None):
         self.controller = controller
         #: 機體設定（body_profile.BodyProfile）；None＝雙足（原本的行為）
         self.profile = profile
@@ -63,6 +68,8 @@ class ConsoleApp:
         if navgo is not None:
             navgo.tracks = tracks
             navgo.log = controller.log
+        #: 電池電壓的長期歷史；None＝沒有開
+        self.voltage_log = voltage_log
         self.redirect_port = redirect_port
         self.sensors = sensors
         self.sound = sound
@@ -103,9 +110,23 @@ class ConsoleApp:
                 "throttled": self._pi.get("throttled_value"),
             }
         )
+        if self.voltage_log is not None:
+            self.voltage_log.add(self._voltage_reading(p), self._pi.get("throttled_value"))
+
+    def _voltage_reading(self, power: dict) -> dict | None:
+        """現在的電池電壓：調校模式用控制台自己讀的，其他時候用 duckd 的。都沒有就是 None（那段歷史留白）。"""
+        t = self.tracks
+        status = t.duckd_status() if getattr(t, "via", None) == "duckd" else None
+        if power.get("available"):
+            if self.controller.fail_count:  # 匯流排讀取正在失敗：彙總裡是舊值
+                return None
+            return {"v": power["battery_v"], "src": "bus", "chg": charging_from_duckd(status)}
+        return reading_from_duckd(status)
 
     def stop(self) -> None:
         self._stop.set()
+        if self.voltage_log is not None:
+            self.voltage_log.flush()
 
     def _loop(self) -> None:
         period = 1.0 / LOOP_HZ
@@ -210,6 +231,13 @@ class ConsoleApp:
             return self._drive(action, body)
         if action in ("drive_turn", "look", "express"):
             return self._operate(action, body)
+        if action == "voltage_history":
+            if self.voltage_log is None:
+                raise CommandError("這個控制台沒有開電壓歷史")
+            name = body.get("range", "24h")
+            if not isinstance(name, str) or name not in RANGES:
+                raise CommandError(f"沒有這個範圍：{name}（可以用 {'、'.join(RANGES)}）")
+            return self.voltage_log.view(name)
         if action == "homebase":
             return self.homebase(body)
         if action == "navgo":

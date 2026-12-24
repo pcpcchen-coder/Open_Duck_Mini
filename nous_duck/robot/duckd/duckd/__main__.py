@@ -295,6 +295,9 @@ def main() -> int:
     p.add_argument("--nav-front-camera", action="store_true", help="用說的出發：tapgo run 加 --front-camera")
     p.add_argument("--dock-installed", action="store_true",
                    help="充電座已裝好、實機回充驗過（ADR-0032 §2.4）。沒加：return_home 一律拒絕（dock_not_installed），車不動")
+    p.add_argument("--pi-supply", choices=("unknown", "shared_servo_battery", "separate_unmetered"), default="unknown",
+                   help="Pi 的電源從哪來，由人確認後設定，只拿來回報：shared_servo_battery＝和舵機同一顆電池；"
+                        "separate_unmetered＝另一顆、沒有量測；預設 unknown")
     p.add_argument("--engage", action="store_true", help="啟動後直接接手硬體（預設不碰硬體，等 `duckd.ctl engage`）")
     p.add_argument("--serial", default="/dev/ttyACM0")
     p.add_argument("--rest-pose", default=None,
@@ -340,6 +343,7 @@ def main() -> int:
     from .pi_power import PiPowerWatch  # noqa: PLC0415
 
     core.pi_power = PiPowerWatch()
+    core.pi_supply = args.pi_supply
     core.read_throttled = core.pi_power.value
     core.pi_power.start()
     ctl = LocalControl(core, link, args.ctl_socket)

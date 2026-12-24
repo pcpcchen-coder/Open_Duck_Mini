@@ -62,6 +62,11 @@ class SensorFrame:
     charging: bool | None = None
     #: 充電訊號是不是 mock（模擬裡一定是 True）。
     charging_mock: bool = False
+    #: 輪子**量到**的有沒有在動（duckd `measured.moving`）；None＝讀不到或太舊，不能當成停下。回充確認窗用。
+    moving: bool | None = None
+    #: duckd 的 `drive-status.dock_power`（充電座插座的報告，慢幾十秒）；None＝沒收過。只給回充確認窗用，
+    #: **不能**當即時的充電訊號（那是 `charging`）。
+    dock_power: dict | None = None
     #: 頭部偏航的回讀（rad），用來判斷轉頭掃描有沒有到位；None 表示不知道。
     head_yaw: float | None = None
     #: 前方鏡頭的最新一包（`duck_nav.front.FrontObs`，沒過期的）；None＝沒收到或過期。
@@ -77,7 +82,7 @@ class NavOutput:
     vy: float = 0.0
     yaw_rate: float = 0.0
     head: HeadTarget = field(default_factory=HeadTarget)
-    #: duck-link v0 形狀的事件（`mission_progress`、`mission_done`、`mission_failed`、`docked`、`charging_started`）。
+    #: duck-link v0 形狀的事件（`mission_progress`、`mission_done`、`mission_failed`、`undocked`、`docked`；`charging_started` 只由 duckd 送，ADR-0033 §6.2）。
     events: list[dict] = field(default_factory=list)
     active: bool = False
 

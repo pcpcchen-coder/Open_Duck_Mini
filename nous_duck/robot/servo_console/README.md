@@ -17,6 +17,7 @@
 | 姿勢 | 內建「零點」「站姿（上游 `init_pos`）」；儲存目前目標成自訂姿勢（存在 Pi 的 `~/duck/console_poses.json`）、套用、刪除 |
 | 偏移 | 14 顆的零點偏移 ±0.2／±1° 微調（關節角度不變，舵機轉同樣角度），存入上游 `~/duck_config.json`（先備份）、還原 |
 | 電力 | 電池電壓（由 14 顆舵機回報電壓的中位數推估）、每顆電芯電壓、電壓條（停止／警告門檻）；舵機總電流與估計功率；每顆舵機的電壓、電流、功率、溫度、負載、異常旗標；Pi 4 的 `get_throttled`、核心／SDRAM 電壓、ARM 時脈、CPU 溫度；最近 15 分鐘的電池電壓、總電流、溫度趨勢圖（每秒一筆，只在記憶體） |
+| 電壓歷史 | 「電力」分頁上半部：24 小時／7 天／30 天／90 天的電池電壓（平均、最低～最高）、充電中的時段、每日最低與最高。每分鐘一筆存在 Pi，沒開網頁也在記，見[電壓歷史記錄](#電壓歷史記錄2026-12-24) | |
 | 感測 | BNO055（尤拉角、加速度與合力、角速度、校準狀態）、足底開關（GPIO 22／27）、Pi 4（`get_throttled`、CPU 溫度、負載、記憶體、開機時間） |
 | 音效 | 播放上游 runtime 附的 9 個 wav（ALSA 預設輸出） |
 | 紀錄 | 連線、扭力、姿勢、偏移、警報、緊急停止的事件 |
@@ -68,6 +69,21 @@ ssh duck-pi4 'sudo systemctl stop duck-console'
 
 移除服務：`bash nous_duck/robot/deploy/pi4/deploy_console.sh --uninstall`。
 
+## 電壓歷史記錄（2026-12-24）
+
+驗證層級：單元測試、本機瀏覽器（模擬匯流排、假 duckd、**模擬**的 30 天歷史）。**還沒有部署到 Pi，也還沒有真的歷史資料。**
+
+- **什麼時候記**：`duck-console` 服務開著就記，不用開網頁、不用進調校模式。平常用 duckd 的電池電壓（`battery_alert.filtered_v`），調校模式用控制台自己讀的各顆中位數。
+- **沒有讀值就不記**：頭放鬆時 duckd 不讀電壓，超過 5 秒沒更新的值不算現在的值。那段時間圖上是空白，不補線。
+- **Pi 的電源**：Pi 4 量不到自己的 5 V 輸入，只記那一分鐘有幾秒欠壓旗標亮著。Pi 改用另一顆電池後，那顆沒有任何電壓紀錄。
+- **充電中**：照 duckd 的判斷（ADR-0033）。不知道就記成不知道，不寫成「沒有在充電」。舊版 duckd 沒有這個欄位，全部是不知道。
+- **雙足機體**：沒有經 duckd 操控，只在調校模式有紀錄。
+- **存在哪裡**：Pi 的 `~/duck/voltage_history/YYYY-MM-DD.jsonl`（`--voltage-log-dir` 可改），一行一分鐘，留 90 天，超過的自動刪。只存在 Pi，不傳給 Nous。重新部署控制台不會動這個資料夾。
+- **時間**：用 Pi 的系統時鐘。Pi 4 沒有電池時鐘，剛開機、對時前記下的時間可能不準。
+- 寫不進去（磁碟滿、沒有權限）時頁面會寫出原因。**安全判斷不讀這份紀錄**。
+
+每行的欄位：`t`（那一分鐘開始的 Unix 秒）、`v`／`lo`／`hi`（平均、最低、最高 V）、`n`（讀值筆數）、`src`（`duckd`、`bus`、`mixed`）、`chg`（`true`／`false`／`null`＝不知道）、`uv`（Pi 欠壓旗標亮著的秒數）。
+
 ## 互換兩顆舵機的 ID（`tools/servo_swap_id.py`，2026-12-10）
 
 兩顆舵機實體對調之後（例如右膝 ID 13 和頭 pitch ID 31 對調做比較），把 ID 換回對應的位置。**會寫 EEPROM**，每次都要使用者當場同意。
@@ -91,6 +107,7 @@ ssh duck-pi4 'sudo systemctl stop duck-console'
 | `servo_console/bus.py` | 真的匯流排（pypot `FeetechSTS3215IO`，讀不到就丟錯，不回傳假值）與模擬匯流排 `MockBus` |
 | `servo_console/controller.py` | 控制核心：連線、50 Hz 迴圈、限速、安全規則、偏移、姿勢 |
 | `servo_console/system.py` | Pi 狀態、BNO055、足底開關、音效（拆腿版經 duckd 時不開 I2C、沒有足底開關） |
+| `servo_console/voltage_log.py` | 電池電壓的長期歷史：每分鐘一筆、存檔、保留 90 天、給頁面的彙整 |
 | `servo_console/server.py` | HTTP 伺服器（只用標準函式庫）與 API |
 | `servo_console/body_profile.py` | 機體設定 `biped`／`legless`（A 線，和 duckd 共用 `~/duck/body_profile.json`） |
 | `servo_console/tracks.py`、`tracks_ids.py` | 拆腿版的驅動舵機 40／41 在調校（維修）模式裡的狀態：**只讀、不開車**，進來時扭力開著就照規則關掉 |
@@ -370,7 +387,7 @@ cd nous_duck/robot/servo_console && python3 -m servo_console --mock --fake-duckd
 見 [ADR-0019 §2.9](../../docs/adr/ADR-0019-duck-settings-page.md)。
 
 - 使用者開鴨子設定頁 `http://duck-pi4.local:8081/` 的「舵機控制台」分區（設定頁轉發到本機 8080）。從區網打開 8080 會導過去（`--redirect-port`），本機照舊拿到頁面。
-- 「連線」改叫**進入調校模式**：先經 `/run/duckd/duckd.sock` 送 `lend_bus`，duckd 把頭放到休息姿勢、放鬆並放開匯流排，回報後控制台才連線。「釋放」改叫**結束調校**：放開（不改扭力）後送 `reclaim_bus`。程式在 [`servo_console/handoff.py`](servo_console/handoff.py)。
+- 「連線」改叫**進入調校模式**：先經 `/run/duckd/duckd.sock` 送 `lend_bus`，duckd 把頭放到休息姿勢、放鬆並放開匯流排，回報後控制台才連線。「釋放」改叫**結束調校**：放開（不改扭力）後送 `reclaim_bus`。歸還後頭可能會自己抬回對話姿勢（借出前是自動接手、現在是醒著時段；約 4 秒，duckd 決定），所以調校中「結束調校」旁邊會一直顯示「手請離開頭部」的提醒（兩個頁面都有，沒有多一個確認步驟）。程式在 [`servo_console/handoff.py`](servo_console/handoff.py)。
 - 連不上 duckd、duckd 是舊版、或讓不出來：**不連線**，原因照實寫在頁面上方。要在 duckd 停掉時用控制台，在 Pi 上手動加 `--no-duckd-handoff` 啟動（不是服務的預設）。
 - `--mock` 沒給 `--duckd-socket` 時不交接（開發用）。
 - 驗證層級：單元測試（假的 duckd）、端到端與無頭瀏覽器（模擬匯流排＋模擬身體的 duckd）。**還沒有實機。**

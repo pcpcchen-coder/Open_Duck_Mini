@@ -1,9 +1,9 @@
 // 鴨子 Nous：Mac 選單列上的鴨子圖示，給「鴨子用的 Nous」（127.0.0.1:8791）和鴨子（Pi）的設定頁一個入口。
 //
 // 做的事：顯示狀態（Nous、AI 引擎、ChatGPT 登入、即時語音、鴨子連線、通道、Pi 設定頁）；
-//         在視窗裡打開 8791 現有的設定畫面、Pi 現有的設定頁（不重寫、不轉手）；打開 log；重新啟動 8791 的 Nous（先確認）。
-// 不做的事：不動 /Applications/Nous.app 與 8787；不讀金鑰、.env、憑證；不碰 Pi 上的服務與舵機；
-//          網頁要開的外部連結（登入頁等）一律交給系統瀏覽器；兩個視窗都不給麥克風與鏡頭。
+//         在視窗裡打開 8791 現有的設定畫面與地點叫法頁、Pi 現有的設定頁（不重寫、不轉手）；打開 log；重新啟動 8791 的 Nous（先確認）。
+// 不做的事：不動 /Applications/Nous.app 與 8787；不讀金鑰、.env、憑證（設定目錄裡只讀 duck-places-page.url，不顯示也不記錄它的內容）；不碰 Pi 上的服務與舵機；
+//          網頁要開的外部連結（登入頁等）一律交給系統瀏覽器；三個視窗都不給麥克風與鏡頭。
 
 import AppKit
 import WebKit
@@ -14,6 +14,10 @@ let defaultPiHost = "duck-pi4.local"
 let nousAgent = "com.nousduck.nous-dev"
 let tunnelAgent = "com.nousduck.duck-tunnel"
 let logDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/nous-duck-dev")
+/// 8791 的設定目錄（mac_launch_agents.sh 的 NOUS_CONFIG_DIR）；環境變數只給開發與驗證用。
+let nousConfigDir = ProcessInfo.processInfo.environment["NOUS_DUCK_CONFIG_DIR"].map { URL(fileURLWithPath: $0) }
+  ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/nous-duck-dev")
+let placesURLFile = nousConfigDir.appendingPathComponent("duck-places-page.url")
 
 var piHost: String {
   get { UserDefaults.standard.string(forKey: "piHost").flatMap(normalizedPiHost) ?? defaultPiHost }
@@ -118,7 +122,23 @@ final class PopupCatcher: NSObject, WKNavigationDelegate {
 }
 
 final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate {
-  enum Kind { case nous, duck }
+  enum Kind {
+    case nous, duck, places
+    var title: String {
+      switch self {
+      case .nous: return "鴨子用的 Nous：設定"
+      case .duck: return "鴨子設定"
+      case .places: return "鴨子的地點叫法"
+      }
+    }
+    var autosaveName: String {
+      switch self {
+      case .nous: return "NousDuckNousSettings"
+      case .duck: return "NousDuckPiSettings"
+      case .places: return "NousDuckPlaces"
+      }
+    }
+  }
 
   let kind: Kind
   let window: NSWindow
@@ -126,30 +146,58 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDel
   private var popups: [PopupCatcher] = []
   var settingsOpened = false
   var lastSeenPi: Date?
+  /// 地點叫法頁現在開著的網址（含鑰匙，不顯示、不記錄）；沒開好時是 nil。
+  private var placesURL: URL?
 
   init(kind: Kind) {
     self.kind = kind
     let config = WKWebViewConfiguration()
-    config.websiteDataStore = .default()
+    // 地點叫法頁的網址帶著鑰匙，不留在 App 的網頁資料裡。
+    config.websiteDataStore = kind == .places ? .nonPersistent() : .default()
     webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 760), configuration: config)
     window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 760), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
     super.init()
-    window.title = kind == .nous ? "鴨子用的 Nous：設定" : "鴨子設定"
+    window.title = kind.title
     window.contentView = webView
     window.isReleasedWhenClosed = false
     window.delegate = self
-    window.setFrameAutosaveName(kind == .nous ? "NousDuckNousSettings" : "NousDuckPiSettings")
+    window.setFrameAutosaveName(kind.autosaveName)
     if window.frame.origin == .zero { window.center() }
     webView.navigationDelegate = self
     webView.uiDelegate = self
   }
 
-  var targetURL: URL {
-    kind == .nous ? URL(string: "http://localhost:\(nousPort)/")! : URL(string: "http://\(piHost):\(piPort)/")!
+  func show() {
+    let url: URL
+    switch kind {
+    case .nous: url = URL(string: "http://localhost:\(nousPort)/")!
+    case .duck: url = URL(string: "http://\(piHost):\(piPort)/")!
+    case .places:
+      // 每次按都重讀：Nous 重新啟動後鑰匙會換。
+      let text = try? String(contentsOf: placesURLFile, encoding: .utf8)
+      guard let found = placesPageURL(fromFile: text, port: nousPort) else {
+        let alert = NSAlert()
+        alert.messageText = "打不開地點叫法頁"
+        alert.informativeText = placesUnavailableText(fileExists: FileManager.default.fileExists(atPath: placesURLFile.path), port: nousPort)
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+        return
+      }
+      if window.isVisible, let open = placesURL {
+        // 已經開著：不重新載入，免得還沒存的字不見。鑰匙換了就只換 # 後面，頁面自己會用新的。
+        if open != found { webView.callAsyncJavaScript("location.hash = key", arguments: ["key": found.fragment ?? ""], in: nil, in: .page) { _ in } }
+        placesURL = found
+        bringForward()
+        return
+      }
+      url = found
+      placesURL = found
+    }
+    webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8))
+    bringForward()
   }
 
-  func show() {
-    webView.load(URLRequest(url: targetURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8))
+  private func bringForward() {
     NSApp.activate(ignoringOtherApps: true)
     window.makeKeyAndOrderFront(nil)
   }
@@ -160,6 +208,7 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDel
     switch kind {
     case .nous: return (host == "localhost" || host == "127.0.0.1") && url.port == nousPort
     case .duck: return host == piHost && url.port == piPort
+    case .places: return host == "127.0.0.1" && url.port == nousPort && url.path == "/duck-places"
     }
   }
 
@@ -167,9 +216,44 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDel
     guard let url = action.request.url else { decisionHandler(.cancel); return }
     if url.scheme == "duckmenu" { decisionHandler(.cancel); show(); return }
     // 頁面自己的 iframe、子資源由頁面的 CSP 管；這裡只管主框架換頁。
-    if action.targetFrame?.isMainFrame == false || allowedInside(url) { decisionHandler(.allow); return }
+    if action.targetFrame?.isMainFrame == false { decisionHandler(.allow); return }
+    if allowedInside(url) {
+      if kind == .places, action.navigationType == .reload {
+        confirmDiscard("重新載入") { decisionHandler($0 ? .allow : .cancel) }
+      } else {
+        decisionHandler(.allow)
+      }
+      return
+    }
     if url.scheme == "http" || url.scheme == "https" { NSWorkspace.shared.open(url) }
     decisionHandler(.cancel)
+  }
+
+  func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+    guard kind == .places, response.isForMainFrame, let http = response.response as? HTTPURLResponse, http.statusCode != 200 else { decisionHandler(.allow); return }
+    decisionHandler(.cancel)
+    showPlacesError(http.statusCode == 404
+      ? "Nous 有回應，但沒有這一頁：它的版本還沒有地點叫法頁，或是鴨子功能沒有打開。"
+      : "Nous 回了錯誤（HTTP \(http.statusCode)）。")
+  }
+
+  /// 頁面有還沒存的修改時先問；沒有或問不到就直接繼續。用頁面自己的 beforeunload 判斷（WKWebView 不會自動問）。
+  private func confirmDiscard(_ verb: String, then: @escaping (Bool) -> Void) {
+    let js = "const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented;"
+    webView.callAsyncJavaScript(js, arguments: [:], in: nil, in: .page) { [weak self] result in
+      guard let self, (try? result.get()) as? Bool == true else { then(true); return }
+      let alert = NSAlert()
+      alert.messageText = "還沒存的修改會不見，要\(verb)嗎？"
+      alert.addButton(withTitle: "取消")
+      alert.addButton(withTitle: verb)
+      alert.beginSheetModal(for: self.window) { then($0 == .alertSecondButtonReturn) }
+    }
+  }
+
+  func windowShouldClose(_ sender: NSWindow) -> Bool {
+    guard kind == .places, placesURL != nil else { return true }
+    confirmDiscard("關閉") { [weak self] ok in if ok { self?.window.close() } }
+    return false
   }
 
   func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
@@ -208,6 +292,8 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDel
     snapshotIfRequested()
     guard webView.url?.absoluteString != "about:blank" else { return }
     switch kind {
+    case .places:
+      window.subtitle = ""
     case .duck:
       lastSeenPi = Date()
       window.subtitle = ""
@@ -243,6 +329,8 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDel
     if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled { return }
     if ns.domain == "WebKitErrorDomain" && ns.code == 102 { return } // 被我們取消的換頁（交給系統瀏覽器）
     switch kind {
+    case .places:
+      showPlacesError("連不到鴨子用的 Nous（\(nousPort)）：\(ns.localizedDescription)")
     case .duck:
       window.subtitle = "連不到"
       webView.loadHTMLString(offlinePageHTML(host: piHost, port: piPort, reason: ns.localizedDescription, lastSeen: lastSeenPi), baseURL: nil)
@@ -259,6 +347,16 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDel
     }
   }
 
+  private func showPlacesError(_ message: String) {
+    placesURL = nil
+    window.subtitle = "沒有打開"
+    webView.loadHTMLString("""
+    <!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+    <style>:root{color-scheme:light dark}body{font:15px -apple-system,"PingFang TC",sans-serif;margin:40px;line-height:1.6}</style>
+    <h1 style="font-size:20px">打不開地點叫法頁</h1><p>\(htmlEscape(message))</p><p><a href="duckmenu://retry">重試</a></p>
+    """, baseURL: nil)
+  }
+
   /// 驗證用：--snapshot <路徑.png> 時，頁面載完 3 秒後把視窗內容存成 PNG 就結束（不需要螢幕權限）。
   private var snapshotDone = false
   private func snapshotIfRequested() {
@@ -266,20 +364,25 @@ final class WebWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDel
     snapshotDone = true
     let path = CommandLine.arguments[i + 1]
     DispatchQueue.main.asyncAfter(deadline: .now() + (self.kind == .nous ? 9 : 3)) {
-      self.webView.takeSnapshot(with: nil) { image, error in
-        if let image, let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff), let png = rep.representation(using: .png, properties: [:]) {
-          try? png.write(to: URL(fileURLWithPath: path))
-          print("snapshot: \(path) subtitle=\(self.window.subtitle)")
-        } else {
-          print("snapshot failed: \(error?.localizedDescription ?? "?")")
+      // 視窗在背景時網頁動畫不會跑，會停在淡入前的透明畫面；存圖前先讓動畫直接結束。
+      let still = "for (const a of document.getAnimations()) { try { a.finish(); } catch {} } await new Promise((r) => setTimeout(r, 200));"
+      self.webView.callAsyncJavaScript(still, arguments: [:], in: nil, in: .page) { _ in
+        self.webView.takeSnapshot(with: nil) { image, error in
+          if let image, let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff), let png = rep.representation(using: .png, properties: [:]) {
+            try? png.write(to: URL(fileURLWithPath: path))
+            print("snapshot: \(path) subtitle=\(self.window.subtitle)")
+          } else {
+            print("snapshot failed: \(error?.localizedDescription ?? "?")")
+          }
+          exit(0)
         }
-        exit(0)
       }
     }
   }
 
   func windowWillClose(_ notification: Notification) {
     // 關掉視窗就停掉頁面（8791 的頁面有心跳與事件串流，不讓它在背景一直開著）。
+    placesURL = nil
     webView.loadHTMLString("", baseURL: nil)
   }
 }
@@ -295,6 +398,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   var timer: Timer?
   lazy var nousWindow = WebWindow(kind: .nous)
   lazy var duckWindow = WebWindow(kind: .duck)
+  lazy var placesWindow = WebWindow(kind: .places)
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     installEditMenu()
@@ -306,11 +410,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     rebuildMenu()
     refresh()
     timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in self?.refresh() }
-    // 開發與驗證用：--open nous／--open duck 啟動時直接開那個視窗。
+    // 開發與驗證用：--open nous／duck／places 啟動時直接開那個視窗。
     if let i = CommandLine.arguments.firstIndex(of: "--open"), i + 1 < CommandLine.arguments.count {
       switch CommandLine.arguments[i + 1] {
       case "nous": nousWindow.show()
       case "duck": duckWindow.show()
+      case "places": placesWindow.show()
       default: break
       }
     }
@@ -405,6 +510,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     menu.addItem(.separator())
     let nousUp = s.nous.settings != nil
     menu.addItem(action("Nous 設定…", #selector(openNousSettings), enabled: nousUp, note: nousUp ? "引擎、ChatGPT 與即時語音登入、語音秒數（8791 的設定畫面）" : "Nous（\(nousPort)）沒有回應"))
+    menu.addItem(action("地點叫法…", #selector(openPlaces), enabled: nousUp, note: nousUp ? "家裡每個地方平常怎麼叫；只存在這台 Mac" : "Nous（\(nousPort)）沒有回應"))
     let piUp = s.piReachable == true
     menu.addItem(action("鴨子設定…", #selector(openDuckSettings), enabled: piUp, note: piUp ? "喚醒詞與門檻、喇叭音量、聽聲轉頭、表情（Pi 上的設定頁）" : "連不到鴨子：Pi 可能關機或不在同一個 Wi-Fi"))
     menu.addItem(action("鴨子的位址：\(piHost)…", #selector(editPiHost)))
@@ -422,6 +528,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   @objc func openNousSettings() { nousWindow.show() }
   @objc func openDuckSettings() { duckWindow.show() }
+  @objc func openPlaces() { placesWindow.show() }
   @objc func refreshNow() { refresh() }
   @objc func openInBrowser() { NSWorkspace.shared.open(URL(string: "http://localhost:\(nousPort)/")!) }
   @objc func openLogs() { NSWorkspace.shared.open(logDir) }

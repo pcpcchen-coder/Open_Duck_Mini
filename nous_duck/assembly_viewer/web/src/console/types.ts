@@ -93,6 +93,34 @@ export interface HistorySample {
   throttled: number | null;
 }
 
+/** 電壓歷史的一格（voltage_log.py）；沒有讀值的時段沒有這一格 */
+export interface VoltageRow {
+  t: number;
+  v: number;
+  lo: number;
+  hi: number;
+  n: number;
+  src: string;
+  /** null＝不知道有沒有在充 */
+  chg: boolean | null;
+  /** Pi 欠壓旗標亮著的秒數 */
+  uv: number;
+}
+
+export interface VoltageHistory {
+  range: string;
+  from: number;
+  to: number;
+  bin_s: number;
+  keep_days: number;
+  error: string | null;
+  mock: boolean;
+  latest: VoltageRow | null;
+  /** 每天（鴨子本機日期）的最低、最高、有沒有充電紀錄 */
+  days: { day: string; lo: number; hi: number; charged: boolean }[];
+  rows: VoltageRow[];
+}
+
 export interface Alarm {
   key: string;
   level: "warn" | "stop";

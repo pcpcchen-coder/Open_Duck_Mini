@@ -347,6 +347,41 @@ def test_imu_uses_calibration_scale_and_reports_stale(tmp_path):
     assert not st["ok"] and "過期" in st["error"]
 
 
+def test_imu_responding_with_empty_values_is_not_ok(tmp_path):
+    """2026-12-24 實機：晶片像是斷電重置過，I2C 讀得到、值全是 None；`ok` 還是 true，控制台會顯示成正常。"""
+    class ResetBno(FakeBno055):
+        dead = False
+
+        def _r(self, name, val):
+            v = super()._r(name, val)
+            if not self.dead:
+                return v
+            return 0 if name == "temperature" else (0, 0, 0, 0) if name == "calibration_status" else (None, None, None)
+
+    imu, dev, clock = make_imu(tmp_path, ResetBno())
+
+    def run_for(seconds):
+        for _ in range(round(seconds / 0.02)):
+            clock.t += 0.02
+            imu.gyro.sample_once()
+
+    run_for(1.0)
+    assert imu.status(clock.t)["ok"]
+    dev.dead = True
+    run_for(2.0)  # 一直有回應，但沒有有效值
+    st = imu.status(clock.t)
+    assert st["ok"] is False and "沒有有效的值" in st["error"]
+    assert st["age_s"] > 1.0 and st["gyro"] == [None, None, None] and st["tilt_deg"] is None
+    dev.dead = False
+    run_for(0.1)
+    st = imu.status(clock.t)
+    assert st["ok"] and "error" not in st
+    dev.fail = {"gyro"}  # I2C 一直失敗：照舊是「過期」
+    run_for(2.0)
+    st = imu.status(clock.t)
+    assert not st["ok"] and "過期" in st["error"]
+
+
 def test_imu_bad_calibration_file_is_invalid(tmp_path):
     imu, _, _ = make_imu(tmp_path, cal="{not json")
     assert imu.scale_source == "invalid" and imu.calibration.error

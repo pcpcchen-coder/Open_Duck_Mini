@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 
 from .front import STALE, NearLayer, SeenLayer
 from .gait import GaitModel
+from .dock_confirm import ConfirmConfig, DockConfirm
 from .geometry import Pose2D, rect_distance, to_body, to_map, wrap
 from .localization import Localizer, LocalizerConfig
 from .mapfile import DuckMap
@@ -132,6 +133,9 @@ class NavConfig:
     dock_back_k_h: float = 1.5
     dock_max_attempts: int = 3
     dock_max_align_retries: int = 4
+    #: 回充確認窗（ADR-0033 §6）：任務從哪裡開始（`voice`／`console`）決定窗多長；其他規則見 `dock_confirm.py`
+    dock_confirm_origin: str = "console"
+    dock_confirm: ConfirmConfig = field(default_factory=ConfirmConfig)
     #: 出座（ADR-0032 §2.4.1 第 9 項）：前進到機身原點離觸點平面 `BASE_TO_CONTACT_M`＋這麼遠才算出座。
     #: **未校準**：0.55 m 是模擬（照 ADR-0004 設計 v0）的值，實體充電座沒量過；`tapgo --undock-m` 可調。
     undock_m: float = 0.55
@@ -233,6 +237,9 @@ class Navigator:
         self.last_mission: Mission | None = None
         self.closed_doors: set[str] = set()
         self.on_dock: bool | None = None
+        #: 倒退段走完了、還沒開出來：可能在座上（ADR-0033 §6.2 第 4 點）。不代表已接上
+        self.maybe_on_dock = False
+        self.confirm = DockConfirm()
         #: 目前時間（秒）＝最後一個 `SensorFrame.t`。時間基準由呼叫端決定（模擬從 0、Pi 上是 time.monotonic()，開機秒數）。
         #: 任務的時間起點（`started_t`、階段起點）一律在任務開始後的下一個 frame 補上（`_mission_t_pending`）：
         #: 開始任務時的 self.t 可能是初值 0，或很久以前最後一個 frame 的時間（常駐的呼叫端閒置很久）。
@@ -389,6 +396,8 @@ class Navigator:
         self._front_reset()
         self._dr_distance = 0.0
         self._undock_s = 0.0
+        self.maybe_on_dock = False
+        self.confirm = DockConfirm(self.cfg.dock_confirm_origin, self.cfg.dock_confirm)
         self._reset_drive_check(seen=False)
         self._src_time = {"odometry": 0.0, "applied": 0.0}
         self._final, self._final_yaw = {"fixes": 0, "sign": 0.0}, None
@@ -430,12 +439,16 @@ class Navigator:
             msg["data"] = d
         self._events.append(msg)
 
+    def _event_phase(self) -> str:
+        """例行進度事件的階段。`dock_confirm` 只給開窗那一次用（Nous 看到它就開始補讀，ADR-0033 §6.4），窗內的例行事件報 `docking`。"""
+        return "docking" if self.mission.phase == "dock_confirm" else self.mission.phase
+
     def note(self, detail: str, data: dict | None = None) -> None:
         """執行器記一筆進度事件（例如頭不能用），任務沒在跑就不記。事件下一次 `step` 一起送出。"""
         m = self.mission
         if m is None:
             return
-        self._emit("mission_progress", None, {"kind": m.kind, "phase": m.phase, "detail": detail,
+        self._emit("mission_progress", None, {"kind": m.kind, "phase": self._event_phase(), "detail": detail,
                                               "progress": round(m.progress, 3), **(data or {})})
 
     def _fail(self, reason: str, detail: dict | None = None) -> None:
@@ -534,6 +547,8 @@ class Navigator:
             if self.mission is not None:
                 self.mission.started_t = self.t
                 self._phase_t0 = self.t
+                if self.mission.phase == "undocking":
+                    self.confirm.left_dock(self.t)
         cfg = self.cfg
         # ---- 1. 定位：預測＋更新 ----
         cmd = frame.applied_cmd if frame.applied_cmd is not None else self._last_cmd
@@ -553,7 +568,7 @@ class Navigator:
             self._near.clear()
             self._seen.clear()
             self.closed_doors.clear()
-            self.on_dock = False
+            self.on_dock = self.maybe_on_dock = False
             self._v_est = [0.0, 0.0, 0.0]
             if self.mission is not None and self.mission.phase not in ("localizing",):
                 self._scan = None
@@ -593,12 +608,15 @@ class Navigator:
             self._last_cmd = (0.0, 0.0, 0.0)
             return self._finish(out)
         out.active = True
+        self.confirm.watch(self.t, frame.dock_power)
+        if m.phase == "dock_confirm":
+            self.confirm.spent_s += max(frame.dt, 0.0)
 
         # ---- 2. 不分階段的安全規則 ----
         if frame.fallen:
             self._fail("fell")
             return self._finish(out)
-        if self.t - m.started_t > cfg.mission_timeout_s:
+        if self.t - m.started_t - self.confirm.spent_s > cfg.mission_timeout_s:
             self._fail("timeout")
             return self._finish(out)
         if cfg.drive_check:
@@ -655,7 +673,7 @@ class Navigator:
         if self.t - m.last_progress_t >= cfg.progress_interval_s:
             m.last_progress_t = self.t
             w = self.where()
-            self._emit("mission_progress", None, {"kind": m.kind, "phase": m.phase, "progress": round(m.progress, 3), "near": w["place"], "uncertainty_m": w["uncertainty_m"]})
+            self._emit("mission_progress", None, {"kind": m.kind, "phase": self._event_phase(), "progress": round(m.progress, 3), "near": w["place"], "uncertainty_m": w["uncertainty_m"]})
         self._last_cmd = cmd_out
         return self._finish(out)
 
@@ -743,6 +761,8 @@ class Navigator:
             return stop, head0
         if ph == "dock_back":
             return self._dock_back_step(frame), head0
+        if ph == "dock_confirm":
+            return self._dock_confirm_step(frame), head0
         if ph == "dock_retreat":
             return self._dock_retreat_step(), head0
         return stop, head0
@@ -1424,15 +1444,24 @@ class Navigator:
         e = wrap(self.loc.pose.yaw - self.map.dock.pose.yaw)
         self.mission.progress = max(self.mission.progress, 0.9)
         if frame.charging is True:
-            self._emit("docked", None, {"place": self.map.dock.place})
-            self._emit("charging_started", None, {"signal": "mock" if frame.charging_mock else "electrical"})
-            self._done({"charging": True, "charging_signal_mock": bool(frame.charging_mock), "attempts": self.mission.dock_attempts})
+            self._docked("mock" if frame.charging_mock else "electrical",
+                         {"charging": True, "charging_signal_mock": bool(frame.charging_mock)})
             return (0.0, 0.0, 0.0)
         if xd < BASE_TO_CONTACT_M - cfg.dock_overrun_m or self.t - self._phase_t0 > 40.0:
             # 推算的位置已經超過觸點平面，卻沒有充電訊號：沒對準，或訊號沒來。
             # `reached_contact`：倒退段走完（推算到了觸點）才是真，逾時是假。最後一次失敗不退出來，人可能就在座裡
             #（呼叫端據此記「可能在座上」，下一趟先直線出座；ADR-0032 §2.4.1）。
-            self._retreat_or_fail("no_charging_signal", reached_contact=xd < BASE_TO_CONTACT_M - cfg.dock_overrun_m)
+            if xd < BASE_TO_CONTACT_M - cfg.dock_overrun_m:
+                self.maybe_on_dock = True
+                why = self.confirm.skip_reason(frame.dock_power)
+                if why is None:  # 先停車，停下後開確認窗（ADR-0033 §6.2）
+                    self.confirm.begin(self.t, self.mission.dock_attempts)
+                    self._set_phase("dock_confirm")
+                else:
+                    self.confirm.skip(self.mission.dock_attempts, why)
+                    self._retreat_or_fail("no_charging_signal", reached_contact=True)
+            else:
+                self._retreat_or_fail("no_charging_signal", reached_contact=False)
             return (0.0, 0.0, 0.0)
         gap = xd - BASE_TO_CONTACT_M
         # 倒退時，車頭往左偏（e > 0）會讓機身往 −Y 走；yd > 0 時要 e > 0。
@@ -1443,18 +1472,51 @@ class Navigator:
         w = max(-0.3, min(0.3, self._back_trim_w() + cfg.dock_back_k_h * (des - e)))
         return (self.gait.BACK_CMD, 0.0, w)
 
+    def _docked(self, signal: str, data: dict) -> None:
+        """接上了、任務完成。只送 `docked`：`charging_started` 由 duckd 在任務結束後送（ADR-0033 §6.2 第 2 點）。"""
+        self.maybe_on_dock = True
+        self._emit("docked", None, {"place": self.map.dock.place, "signal": signal})
+        self._done({"docked": True, "charging_signal": signal, "attempts": self.mission.dock_attempts, **data,
+                    **self._confirm_data()})
+
+    def _confirm_data(self) -> dict:
+        return {"dock_confirm": [dict(r) for r in self.confirm.log]} if self.confirm.log else {}
+
+    def _dock_confirm_step(self, frame: SensorFrame):
+        """停在觸點前等插座的讀值（ADR-0033 §6）。整段送 0 速度：扭力與開車權不斷，duckd 才知道任務還在；
+        停止句、跌倒、陀螺儀等安全規則照常。"""
+        stop, m = (0.0, 0.0, 0.0), self.mission
+        if frame.charging is True:  # 日後有鴨子側的量測時，它比插座快也比較直接
+            self._docked("mock" if frame.charging_mock else "electrical",
+                         {"charging": True, "charging_signal_mock": bool(frame.charging_mock)})
+            return stop
+        state, window = self.confirm.step(self.t, frame.moving, frame.dock_power)
+        if state == "opened":
+            self._emit("mission_progress", None, {"kind": m.kind, "phase": "dock_confirm", "attempt": m.dock_attempts,
+                                                  "window_s": window, "progress": round(m.progress, 3)})
+        elif state == "confirmed":
+            self._docked("dock_plug", {})
+            self.set_docked()
+        elif state == "ended":
+            self._retreat_or_fail("no_charging_signal", reached_contact=True)
+        return stop
+
     def _retreat_or_fail(self, why: str, reached_contact: bool = False) -> None:
         m = self.mission
         if m.dock_attempts >= self.cfg.dock_max_attempts:
-            self._fail("dock_failed", {"detail": why, "attempts": m.dock_attempts, "reached_contact": bool(reached_contact)})
+            self._fail("dock_failed", {"detail": why, "attempts": m.dock_attempts,
+                                       "reached_contact": bool(reached_contact), **self._confirm_data()})
             return
         self._emit("mission_progress", None, {"kind": m.kind, "phase": "dock_retry", "detail": why, "attempt": m.dock_attempts, "progress": round(m.progress, 3)})
         self._set_phase("dock_retreat")
+        self.confirm.left_dock(self.t)
 
     def _dock_retreat_step(self):
         """往前走出充電座、回到對位起點重來。"""
         xd, yd = self._dock_xy()
         facing_out = abs(wrap(self.loc.pose.yaw - self.map.dock.pose.yaw)) < math.pi / 2
+        if xd >= BASE_TO_CONTACT_M + self.cfg.undock_m:
+            self.maybe_on_dock = False  # 開出來了（和出座同一個距離）；退出逾時不算
         if xd >= self.cfg.dock_far_m - 0.1 or self.t - self._phase_t0 > 30.0:
             self._set_phase("planning")
             return (0.0, 0.0, 0.0)

@@ -91,5 +91,19 @@ check(page.contains("&quot;bad&quot;"), "離線頁：原因跳脫")
 check(page.contains("duckmenu://retry"), "離線頁：有重試")
 check(page.contains("default-src 'none'"), "離線頁：不載入任何外部資源")
 
+// 地點叫法頁的網址（鑰匙是假的）
+let fakeKey = String(repeating: "aB3-_", count: 8) + "xyz"
+let placesText = "http://127.0.0.1:8791/duck-places#\(fakeKey)\n"
+check(placesPageURL(fromFile: placesText, port: 8791)?.fragment == fakeKey, "地點頁：收 Nous 寫的網址")
+check(placesPageURL(fromFile: nil, port: 8791) == nil, "地點頁：沒有檔案")
+check(placesPageURL(fromFile: "", port: 8791) == nil, "地點頁：空檔案")
+check(placesPageURL(fromFile: placesText, port: 8787) == nil, "地點頁：別的埠不開")
+for bad in ["http://example.invalid/duck-places#\(fakeKey)", "https://127.0.0.1:8791/duck-places#\(fakeKey)", "http://127.0.0.1:8791/other#\(fakeKey)",
+            "http://127.0.0.1:8791/duck-places", "http://127.0.0.1:8791/duck-places#short", "http://127.0.0.1:8791/duck-places#\(fakeKey)\nhttp://example.invalid/",
+            "http://127.0.0.1:8791@example.invalid/duck-places#\(fakeKey)"] {
+  check(placesPageURL(fromFile: bad, port: 8791) == nil, "地點頁：不收別的網址")
+}
+check(placesUnavailableText(fileExists: false, port: 8791) != placesUnavailableText(fileExists: true, port: 8791), "地點頁：沒有檔案與看不懂分開說")
+
 print(failures == 0 ? "全部通過：\(count) 項" : "失敗 \(failures)／\(count) 項")
 exit(failures == 0 ? 0 : 1)

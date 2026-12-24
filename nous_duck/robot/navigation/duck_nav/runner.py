@@ -260,6 +260,7 @@ PUBLIC_PHASE = {
     "dock_settle": "docking",
     "dock_settle2": "docking",
     "dock_retreat": "docking",
+    "dock_confirm": "docking",  # 開窗另發一次 `mission_progress`（ADR-0033 §6.4），對外階段不加新的
 }
 #: 出發前（`tapgo run` 已開、還沒送出第一筆前進或轉動）的任務心跳階段。只在心跳裡，不發事件。
 PHASE_PREPARING = "preparing"
@@ -338,6 +339,8 @@ class RunResult:
                                                          "released": None})
     #: 被本機語音停下時：{cause, mission_id, stale}（`voice_stop`）
     voice_stop: dict | None = None
+    #: 供電欄位（`_power_data`）：`pi_unmonitored_s`、`low_voltage_kind`，有才有
+    power: dict = field(default_factory=dict)
     #: 發過的對外階段（依序）：{phase, detail, t（從執行器建立起算的秒數）}
     phases: list = field(default_factory=list)
 
@@ -353,6 +356,7 @@ class FrameBuilder:
         self._od_t: float | None = None
         self._od_src: str | None = None
         self._od_speed: float | None = None
+        self._dock_power: dict | None = None  # 上一次讀到的插座報告
         self._t: float | None = None
         self._yaw: float | None = None  # rad，累積
         self._read_t: float | None = None
@@ -406,7 +410,14 @@ class FrameBuilder:
             applied, stepping = None, None
             track = self._track_speed(None, now)
             self.used = {"time": None, "moving": None, "odom": None}
-        return SensorFrame(t=now, dt=dt, gyro_z=gyro, applied_cmd=applied, stepping=stepping, track_speed=track)
+        if st and st.get("ok"):
+            measured = (st.get("measured") or {}).get("moving")
+            dp = self._dock_power = st.get("dock_power") if isinstance(st.get("dock_power"), dict) else None
+        else:  # 這一拍沒讀到：不能當成「沒有插座」而提早關窗，也不能拿舊報告來確認
+            measured = None
+            dp = None if self._dock_power is None else {**self._dock_power, "usable": False, "usable_why": "status_missing"}
+        return SensorFrame(t=now, dt=dt, gyro_z=gyro, applied_cmd=applied, stepping=stepping, track_speed=track,
+                           moving=None if measured is None else bool(measured), dock_power=dp)
 
     def _track_speed(self, od: dict | None, now: float) -> float | None:
         """鏈輪里程增量 ÷ 讀值時間差。讀值時間：有 `odometry.t`（duckd 的單調時鐘，#273）就用；
@@ -473,6 +484,20 @@ def tilt_latched(st: dict | None) -> bool:
     return isinstance(t, dict) and bool(t.get("latched"))
 
 
+def low_voltage_trip(st: dict | None) -> dict | None:
+    lv = (st or {}).get("low_voltage")
+    trip = lv.get("last_trip") if isinstance(lv, dict) else None
+    return trip if isinstance(trip, dict) else None
+
+
+def pi_unmonitored(st: dict | None) -> float | None:
+    """duckd 累計「行駛中讀不到 Pi 供電」的秒數；舊版 duckd 沒有這個欄位是 None。"""
+    lv = (st or {}).get("low_voltage")
+    pi = lv.get("pi") if isinstance(lv, dict) else None
+    v = pi.get("unmonitored_s") if isinstance(pi, dict) else None
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
 class NavRunner:
     """一個任務的執行器。`request(req) -> dict | None` 是 duckd 本機控制介面（測試時換成假 duckd）。"""
 
@@ -509,6 +534,8 @@ class NavRunner:
         self._baseline_read = stop_baseline is not None
         self._last_st: dict | None = None
         self._t0 = clock()
+        #: 任務第一次讀到的狀態：`last_trip` 會留著上一趟的、`unmonitored_s` 是累計，都要和這個比
+        self._power_base: tuple[dict | None, float | None] | None = None
 
     def _drive(self, cmd: str, **fields) -> dict | None:
         return self.request({"cmd": cmd, **fields, "source": SOURCE})
@@ -580,6 +607,8 @@ class NavRunner:
         if st and st.get("ok"):
             self._status_ok_t = now
             self._last_st = st
+            if self._power_base is None:
+                self._power_base = (low_voltage_trip(st), pi_unmonitored(st))
             if not self._baseline_read:
                 self._stop_baseline, self._baseline_read = (st.get("voice_stop"), st.get("last_stop")), True
         elif self._status_ok_t is not None and now - self._status_ok_t > self.cfg.status_timeout_s:
@@ -617,7 +646,7 @@ class NavRunner:
             return self.result
 
         out = self.nav.step(frame)
-        self.result.events += out.events
+        self._take(out.events)
         if self.nav.mission is None:
             last = self.nav.last_mission
             self._send_stop()  # 先停車，再放開看路（_finish 裡）
@@ -767,10 +796,30 @@ class NavRunner:
         return vs["cause"]
 
     # ------------------------------------------------------------ 結束
+    def _power_data(self, cause: str | None) -> dict:
+        """任務結果的供電欄位：有幾秒沒監看到 Pi 供電（沒停不代表沒欠壓）；低電壓停車時是哪一種
+        （`drive_servo`／`pi_under_voltage`）。`last_trip` 和任務開始時一樣就是上一趟的，不拿來當原因。"""
+        trip0, gap0 = self._power_base or (None, None)
+        out, gap = {}, pi_unmonitored(self._last_st)
+        if gap is not None and gap0 is not None and round(gap - gap0, 1) > 0:
+            out["pi_unmonitored_s"] = round(gap - gap0, 1)
+        trip = low_voltage_trip(self._last_st)
+        if cause == "low_voltage" and self._power_base is not None and trip is not None and trip != trip0 and trip.get("kind"):
+            out["low_voltage_kind"] = str(trip["kind"])
+        return out
+
+    def _take(self, events: list[dict], cause: str | None = None) -> None:
+        for e in events:
+            if e.get("event") in ("mission_done", "mission_failed"):
+                self.result.power = self._power_data(cause)
+                if self.result.power:
+                    e["data"] = {**(e.get("data") or {}), **self.result.power}
+        self.result.events += events
+
     def _abort(self, cause: str, send_stop: bool = True) -> None:
         if self.nav.mission is not None:
             self.nav.cancel(detail={"cause": cause})
-            self.result.events += self.nav.take_events()  # cancel 在 step 外面，事件要自己拿
+            self._take(self.nav.take_events(), cause)  # cancel 在 step 外面，事件要自己拿
         if send_stop:
             self._send_stop()
         self._finish(False, "cancelled", cause)

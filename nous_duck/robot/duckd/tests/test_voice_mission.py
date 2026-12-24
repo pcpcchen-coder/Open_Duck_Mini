@@ -20,6 +20,7 @@ class FakeTracks:
         self.stops = []
         self.last_stop = None
         self.pi_unmonitored_s = 0.0
+        self.last_motion_t = None
 
     def step(self, now):
         pass

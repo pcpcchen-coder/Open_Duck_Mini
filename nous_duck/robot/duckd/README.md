@@ -106,9 +106,10 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 ```
 
 - 服務啟動時**不碰硬體**。`engage` 才會開匯流排、讀頭部 4 顆的位置、把沒出力的開扭力（先寫目前位置，不跳）。
+- 舵機匯流排開始連續讀取失敗時，log 記一筆 WARNING：失敗前最後的電壓與約 10 秒內最低電壓、Pi 供電旗標（throttled）、履帶狀態、錯誤原因；接手中恢復讀取時再記一筆。只記錄，不改保護（單元測試，沒有上實機）。
 - `engage` 前會檢查 `/dev/ttyACM0` 有沒有被別的程式開著（舵機控制台、上游腳本）。有就拒絕並說是誰；**不會搶**。要先在控制台頁面按「釋放硬體」。
 - `release`（或對話結束後的自動放開、試播結束）：頭以限速回到接手時的位置，然後**停放**：扭力保持、匯流排不放，duckd 繼續讀電壓與溫度；10 分鐘沒對話、低電壓、過熱就慢慢放到休息姿勢再關扭力。`duckd-ctl rest`、`systemctl stop duckd`、Pi 關機都會先放到休息姿勢再關扭力。緊急停止一律立刻放鬆。詳見 ADR-0014 補充 §G；休息姿勢（`--rest-pose`）還要在實機找。
-- `lend_bus {holder, pid}`／`reclaim_bus`（本機控制介面，給舵機控制台的「進入／結束調校模式」用，ADR-0019 §2.9，2026-12-03）：借出時頭放到休息姿勢、關扭力、放開匯流排；借出期間 engage、對話時自動接手、試播都不接手（`auto_engage` 顯示 blocked 與原因，不算失敗）。收回時借出前頭有出力才重新接手。借出要等頭在時限內到休息姿勢、扭力回讀確認關掉才算成功，否則不借出、照舊持有。借出期間舵機過熱、低電壓、讀不到三項判斷暫停（拿不到回讀），寫在 `bus_lent.paused_checks`。借走的行程不在了，duckd 自己收回但不重新出力，`bus_lend_last` 寫明。`status` 多 `bus_lent`、`bus_lend_last`。腿的扭力不改。驗證：`tests/test_bus_lend.py`（MockBody）。
+- `lend_bus {holder, pid}`／`reclaim_bus`（本機控制介面，給舵機控制台的「進入／結束調校模式」用，ADR-0019 §2.9，2026-12-03）：借出時頭放到休息姿勢、關扭力、放開匯流排；借出期間 engage、對話時自動接手、試播都不接手（`auto_engage` 顯示 blocked 與原因，不算失敗）。收回時借出前頭有出力才重新接手。借出前是自動接手（不是停放、不是手動 `engage`）的，醒著時段、沒有電池／過熱等保護擋著時，歸還後會抬回對話姿勢；停放或手動接手的只在原地出力（2026-12-24 實機上看到歸還後頭停在低處，用單元測試重現後修正；修正版還沒有上實機）。借出要等頭在時限內到休息姿勢、扭力回讀確認關掉才算成功，否則不借出、照舊持有。借出期間舵機過熱、低電壓、讀不到三項判斷暫停（拿不到回讀），寫在 `bus_lent.paused_checks`。借走的行程不在了，duckd 自己收回但不重新出力，`bus_lend_last` 寫明。`status` 多 `bus_lent`、`bus_lend_last`。腿的扭力不改。驗證：`tests/test_bus_lend.py`（MockBody）。
 - 頭部角速度與活動範圍從[鴨子設定](../settings/README.md)讀（服務帶 `--settings-dir ~/duck/settings`；預設 30°/s、±15°，是 2026-11-25 無人看顧時的規定）。在設定頁改（`http://duck-pi4.local:8081/`，可調 5～60°/s、±5～45°；Pi 上現在是 ±45°），改完要重啟 duckd。設定讀不到（還沒跑 `deploy_settings.sh`、檔案壞掉）時 duckd 自己退回 30°/s、±15°。命令列的 `--head-speed-deg`、`--head-window-deg` 有給時以命令列為準。
 - 其他可以在設定頁即時改的：聽聲轉頭、具名動作、對話時的頭部小動作、說話點頭的開關；停穩等待、回正時間、死區、信心下限；對話小動作幅度；各 presence 狀態的表情。功能被關掉時，對應的指令回 `unsupported`（`detail` 是 `… disabled in duck settings`）。
 - 本機控制多一個 `express`（設定頁的「在鴨子上預覽」用）：顯示指定表情最多 10 秒。只在眼睛渲染有開時可用。
@@ -155,6 +156,7 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 | `mission_status`、`cancel_mission` | 語音任務進行中或結束過才有內容；否則 `no_mission` |
 | `move` | 用說的短距離移動，有 `--tracks` 與 duck-voice 通道才支援（只有單元測試，見下面「用說的短距離移動」） |
 | `places` | 地圖上的地點 ID：`data.places` 是 `[{"id": …}]`，**只有 ID**，沒有座標、叫法或地圖路徑（合成地圖多帶 `mock: true`）。來源是背景跑的 `tapgo places`，結果快取到地圖檔變了為止。沒打開：`unsupported`、`cause: places_off`。讀不到：`internal`，`cause` 是 `map_unreadable`、`places_timeout` 或 `places_failed`，**不回空清單**。啟動時給 `--nav-places`（加上 `--nav-map`、`--nav-python`）才打開，**不會**打開 `go_to`。只有單元測試（合成地圖） |
+| `dock_power` | 支援：充電座插座的報告，任何模式都收，只拿來回報（只有單元測試，見下面「充電座插座」） |
 | `where`、`find_person`、`follow_me`、`wait_here` | `unsupported`（規劃中） |
 
 ## 用說的出發（`go_to`、`return_home`，ADR-0032）
@@ -197,6 +199,20 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 - `duckd-ctl status` 的 `voice_move` 看得到上限、進行中的與上一次結果。
 - **相對轉頭**：`look` 帶 `relative: true` 時，各軸是相對「目前頭部目標」的位移；ack 的 `applied` 一律是絕對目標，一樣受上下限與視窗限制。`hello.look_relative: true`。
 - **`ack.cause`**：`look`／`gesture`／`track` 被拒絕時多帶細原因：`head_not_engaged`、`head_engaging`（對話中正要自動接手，稍後再送）、`head_releasing`、`rest_period`。`move` 的 `cause` 是檢查沒過的那一項（例如 `throttled`、`voltage_unknown`）。
+
+## 充電座插座：有沒有在充電（`dock_power`，ADR-0033）
+
+`duckd/dock_plug.py`。Nous 讀充電座那顆智慧插座的功率，約每 10 s 用 `dock_power` 告訴鴨子；鴨子只拿來**回報**，任何安全判斷都不讀（有靜態檢查）。
+
+- 任何模式都收（緊急停止、頭停放、休息時段、任務中），不碰控制權與租約。
+- `state.battery.charging` 是 true／false／null，null 是不知道，原因在 `charging_why`。`duckd-ctl status` 的 `awake.docked_charging` 跟著它。
+- 動過之後只認停下之後才讀到的「有在供電」：看 duckd 最後一次送出的非零履帶速度，不分搖桿、語音或導航；匯流排借給控制台調校時整段當成在動。任務中一律不說在充電。
+- 用手把鴨子拿走時履帶沒動，duckd 不會知道，要等插座的新讀值。
+- 事件 `charging_started`／`charging_stopped` 只由 duckd 送；變成不知道時不送。duckd 記得上一次送的是哪個：中間經過「不知道」再變成沒在充，照樣送停止；再變回充電中，不重送開始。重啟後當成沒送過。導航送的這兩個事件不再轉給 Nous。
+- `drive-status.dock_power`：給導航回充確認用的原始報告，加上算好的年齡與 `usable`／`usable_why`。
+- `state.pi_power`：Pi 的欠壓、降頻旗標（沿用 `pi_power.py` 的快取），**沒有電壓數值**。`--pi-supply` 由人設定電源從哪來（`shared_servo_battery`／`separate_unmetered`，預設 `unknown`），不是量到的。
+- 還沒有：離座 1 m 以外判成矛盾的規則寫好了，但 duckd 沒有離座距離的來源，現在不會生效；充電中的眼睛表情。
+- 時間門檻（30 s 沒收到、停下後 5 s 餘裕）都是暫定、未量測。驗證層級：單元測試（假報告，mock，`tests/test_dock_plug.py`）。**沒有接過真的 Nous 或插座，沒有上 Pi。**
 
 ## 聽聲辨位轉頭（`track sound`）
 
