@@ -1121,7 +1121,7 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
             trusted = nav.loc.pose is not None and nav.loc.localized
             info = ER.summarize(leg, started=True, ok=res.ok, reason=res.reason, cause=res.cause, data=data, duck_map=duck_map,
                                 pose=nav.loc.pose, trusted=trusted, goal_xy=None if homing else (x, y),
-                                near=nav.where()["place"] if trusted else None)
+                                near=nav.where()["place"] if trusted else None, sigma=nav.loc.pos_sigma)
             extra["errand"] = info
             # 失敗表情與音效：停在門口還要叫人，不做；休息時段不出聲（ADR-0035 §4.4）
             if fail_express and info["call"] == "none" and home_rise("auto", hour, settings_dir=settings_dir):
