@@ -68,6 +68,7 @@ _REASON = {
     "pose_unknown": "not_localized", "pose_stale": "not_localized", "not_localized": "not_localized",
     "unknown_place": "unknown_name", "navigation_off": "unsupported", "low_voltage": "low_battery",
     "voltage_unknown": "hardware_fault", "throttled": "hardware_fault", "head_not_engaged": "hardware_fault",
+    "tilt": "fallen", "tilt_unknown": "hardware_fault",
     "estop": "estop_latched", "cancelled": "cancelled",
     # 用說的短距離移動（voice_move.py）：check_motion 的 reason 本來就是列舉值
     "expired": "expired", "estop_latched": "estop_latched", "fallen": "fallen", "controller_active": "controller_active",
@@ -272,7 +273,8 @@ class VoiceMissions:
         t = _throttled(c)
         if t is None or (t & 0xF):
             return "throttled"
-        return None
+        tilt = c.tracks.tilt_problem(now, "mission") if c.tracks is not None else None
+        return None if tilt is None else tilt[0]
 
     def cancel(self, now: float, cause: str) -> bool:
         """Nous 的 `cancel_mission`／`stop`、對話結束等。車用操作者身分停；子行程關 stdin。"""

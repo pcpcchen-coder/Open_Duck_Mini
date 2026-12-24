@@ -264,6 +264,10 @@ class FakeBno055:
         return self._r("gyro", (0.01, -0.02, 0.5))
 
     @property
+    def gravity(self):
+        return self._r("gravity", (0.0, 0.0, 9.81))
+
+    @property
     def euler(self):
         return self._r("euler", (12.34, 1.0, -2.0))
 
@@ -314,7 +318,7 @@ def test_imu_round_robin_on_one_thread(tmp_path):
     assert st["scale"] == 1.0 and st["scale_source"] == "default"
     # 每 2 次 gyro 讀一項畫面用的值：16 次 gyro、8 次額外
     assert dev.reads.count("gyro") == 16
-    assert sum(dev.reads.count(n) for n in EXTRA_FIELDS) == 8
+    assert sum(dev.reads.count(n) for n in set(EXTRA_FIELDS)) == 8
     # 航向：z 軸積分（沒有偏差、係數 1.0）
     assert abs(imu.gyro.read(clock.t).yaw - 0.5 * 0.02 * 15) < 1e-9
 
@@ -323,7 +327,7 @@ def test_imu_extra_failure_does_not_break_heading(tmp_path):
     dev = FakeBno055()
     dev.fail = {"euler"}
     imu, dev, clock = make_imu(tmp_path, dev)
-    for _ in range(16):
+    for _ in range(32):
         clock.t += 0.02
         imu.gyro.sample_once()
     st = imu.status(clock.t)

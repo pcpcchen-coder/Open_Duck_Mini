@@ -6,8 +6,9 @@
   `adafruit_bno055.BNO055_I2C(busio.I2C(board.SCL, board.SDA))`，開完等 0.5 s。
   不設模式（建構子設成 NDOF），只用晶片 z 軸當機身 z 軸（這台車晶片 z ≈ 機身 z，逆時針為正、rad/s）。
 - **一條讀取執行緒**：`duck_tracks.heading.BackgroundGyro` 每 0.02 s 呼叫一次 `_read_rate`。
-  每次先讀 gyro（三軸一起讀，z 給航向），**每 2 次**順便輪流讀一項畫面用的值
-  （euler、accel、calibration_status、temperature）：gyro 約 46 Hz 時每項約 5～6 Hz。
+  每次先讀 gyro（三軸一起讀，z 給航向），**每 2 次**順便讀一項別的：一半是重力向量（履帶傾角保護用），
+  另一半輪流是畫面用的值（euler、accel、calibration_status、temperature）。照 gyro 約 46 Hz 算，
+  重力約 11 Hz、畫面用的每項約 3 Hz（算的，沒在實機量）。
   多讀一項約 1.2 ms（A 線實測一次讀取 1.24 ms），週期 20 ms 裡放得下。
 - 比例係數讀 `~/duck/imu_calibration.json`（`duck_tracks.imu_calibration`），只在 `BackgroundGyro.scale` 套一次。
   檔案壞掉：係數用 1.0 開著讀（畫面看得到讀值），但 `track_core` 會因為 `imu_calibration_invalid` 拒絕開車（不猜）。
@@ -34,8 +35,12 @@ from duck_tracks.imu_calibration import ImuCalibrationStatus, load_imu_calibrati
 log = logging.getLogger("duckd.imu")
 
 #: 畫面用的值輪流讀：每 `EXTRA_EVERY` 次 gyro 讀一項
-EXTRA_FIELDS = ("euler", "acceleration", "calibration_status", "temperature")
+EXTRA_FIELDS = ("gravity", "euler", "gravity", "acceleration", "gravity", "calibration_status", "gravity", "temperature")
 EXTRA_EVERY = 2
+#: 傾角（重力向量）超過這麼久沒有新的有效讀值就是「不知道」
+TILT_STALE_S = 0.5
+#: 重力向量的長度要在這個範圍（m/s²）才算數。晶片重置後會停在設定模式、所有輸出是 0，這裡擋得下來
+GRAVITY_RANGE = (8.0, 11.5)
 #: imu-status 的讀值超過這麼久沒更新就標成過期
 STALE_S = 1.0
 #: A 線核對過單位（rad/s）的函式庫版本（和 duck_tracks.imu_bno055 一樣）
@@ -82,6 +87,17 @@ def _clean(v, nd: int):
     return round(float(v), nd) if math.isfinite(v) else None
 
 
+def tilt_from_gravity(g) -> float | None:
+    """機身 z 軸和鉛直線的夾角（度，0～180）。BNO055 的 `gravity` 是融合後的重力，已經扣掉加減速，
+    直立時 z 為正（2026-11-28 傾斜測試）。只用 z 分量，所以感測器繞 z 轉了 90° 的裝法不影響。"""
+    if g is None or len(g) != 3 or any(x is None or not math.isfinite(x) for x in g):
+        return None
+    n = math.sqrt(sum(x * x for x in g))
+    if not GRAVITY_RANGE[0] <= n <= GRAVITY_RANGE[1]:
+        return None
+    return math.degrees(math.acos(max(-1.0, min(1.0, g[2] / n))))
+
+
 class DuckdImu:
     """duckd 的 BNO055：航向來源（`gyro`，給 track_core）＋畫面用的讀值（`status`，給 imu-status）。"""
 
@@ -98,6 +114,7 @@ class DuckdImu:
         self._n = 0
         self._extra: dict[str, tuple[float, object]] = {}  # 欄位 → (時間, 值)
         self._gyro3: tuple[float, list] | None = None
+        self._tilt: tuple[float, float] | None = None  # (角度, 時間)：最近一筆有效的
         self.extra_errors = 0
         try:
             self._dev, self._close, self.note = opener()
@@ -135,9 +152,17 @@ class DuckdImu:
             else:
                 with self._lock:
                     self._extra[name] = (self.clock(), val)
+                    if name == "gravity" and (deg := tilt_from_gravity(val)) is not None:
+                        self._tilt = (deg, self.clock())
         if g is None or g[2] is None:
             return None
         return float(g[2])
+
+    def tilt(self) -> tuple[float, float] | None:
+        """(傾角度數, 讀到的時間)；沒有新的有效讀值回 None（不知道）。只看快取，不碰 I2C。"""
+        with self._lock:
+            got = self._tilt
+        return None if got is None or self.clock() - got[1] > TILT_STALE_S else got
 
     def status(self, now: float | None = None, heading: dict | None = None) -> dict:
         """imu-status：J 線計畫 §3 的欄位。`heading` 是 track_core 的 heading_snapshot（有的話補 bias_ready）。"""
@@ -172,6 +197,7 @@ class DuckdImu:
             "extra_age_s": round(max(ages), 3) if ages else None,
             "euler_deg": euler,
             "accel": accel,
+            "tilt_deg": None if (tilt := self.tilt()) is None else round(tilt[0], 1),
             "gyro": None if g3 is None else _clean(g3[1], 3),
             "calibration": None if cal is None else [int(x) for x in cal if x is not None],
             "temperature_c": None if temp is None else int(temp),
