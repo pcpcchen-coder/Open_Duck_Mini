@@ -258,11 +258,14 @@ class TrackCore:
             self._poll_heading(now, still=False)
         last = self._h_last
         if not self._h_ok_now or last is None or now - last.t > IMU_TIMEOUT_S + 1e-9:
-            age = "從沒讀到" if last is None else f"{now - last.t:.2f} s 沒有新讀值"
+            if last is not None:
+                age = f"{now - last.t:.2f} s 沒有新讀值"
+            else:  # epoch > 0：不是從沒讀到，是重新初始化把舊航向作廢了
+                age = "重新初始化後還沒有可用的讀值" if self._h_epoch else "從沒讀到"
             return IMU_UNAVAILABLE, f"IMU 讀不到航向（{age}），不能開車"
         if not self.bias.ready:
-            return IMU_BIAS_NOT_READY, (f"陀螺儀零點偏差還沒估過：鴨子要靜止 {self.bias.window_s:g} s 才能估"
-                                        "（開機後第一次出發要等這個）")
+            return IMU_BIAS_NOT_READY, (f"陀螺儀零點偏差還沒估好：鴨子要靜止 {self.bias.window_s:g} s 才能估"
+                                        "（開機後、IMU 重新初始化後都要等這個）")
         return None
 
     def _poll_heading(self, now: float, still: bool) -> HeadingReading | None:

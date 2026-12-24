@@ -169,6 +169,26 @@ def test_imu_unreadable_refuses():
     assert e.value.code == IMU_UNAVAILABLE
 
 
+def test_heading_problem_text_after_reinit():
+    """IMU 重新初始化（epoch +1）後，原因不能寫成「從沒讀到」或「開機後第一次」；錯誤碼不變。"""
+    core, _, gyro, clock = make()
+    gyro.dead = True
+    idle(core, clock, 0.2)
+    code, text = core.heading_problem(clock.t)
+    assert code == IMU_UNAVAILABLE and "從沒讀到" in text  # 開機後真的沒讀到過
+    gyro.dead = False
+    idle(core, clock, 1.2)
+    assert core.heading_problem(clock.t) is None
+    gyro.dead, gyro.epoch = True, 1
+    idle(core, clock, 0.2)
+    code, text = core.heading_problem(clock.t)
+    assert code == IMU_UNAVAILABLE and "重新初始化後還沒有可用的讀值" in text and "從沒讀到" not in text
+    gyro.dead = False
+    idle(core, clock, 0.2)
+    code, text = core.heading_problem(clock.t)
+    assert code == IMU_BIAS_NOT_READY and "IMU 重新初始化後都要等這個" in text and "第一次" not in text
+
+
 def test_invalid_imu_calibration_refuses_and_missing_is_default():
     bad = ImuCalibrationStatus("/x/imu_calibration.json", error="gyro_z_scale 5 不在 0.8～1.2")
     core, bus, _, clock = make(calibration=bad)
