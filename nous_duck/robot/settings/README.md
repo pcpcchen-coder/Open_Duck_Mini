@@ -31,6 +31,8 @@
 
 共 108 項，其中 98 項可以設定（有程式在讀：duckd 53、duck-doa 10、duck-voice 15、duck-console 20）、10 項顯示但停用（2026-12-24 數，`tests/test_schema.py` 會核對）。另外「語音動作」存在 `moves.json`，不算在這 108 項裡。
 
+**隱私模式怎麼讀**：各服務用 `duck_settings/privacy.py` 的 `effective_mode(view)` 與 `restrictions(mode)`，不要直接讀 `view["privacy.mode"]`。設定檔壞掉或隱私設定的值不合格時，`effective_mode` 回最嚴的 `full`；這時設定頁也不能存偏好設定，因為讀不出來的隱私設定會被預設值（最寬）蓋掉，要登入鴨子本機處理。離開訪客模式算放寬，只能在鴨子本機用指令（ADR-0019 §2.5）。
+
 每一項的生效狀態照各服務的回報顯示：「已生效」、「已讀到，但現在沒有效果」（例如頭沒有出力，所以頭部小動作不會動；Nous 還沒回報支援喚醒後等待時間；原因由服務回報）、「要重啟才生效」、「等服務套用」、「套用失敗：原因」、「沒在跑」、「還是舊版程式」。
 
 ## 盤點（2026-11-26）
@@ -76,7 +78,8 @@
 | 語音終端（Pi 上的 Chromium） | 沒有（B 線的腳本） | — | — | 規劃中（還沒真的連 Nous 出聲測過） | `features.voice_terminal`（停用） |
 | 對話提示音開關 | `sounds/manifest.json` | duck-voice | 即時 | 已實作（只有語音服務的提示音；表情音效另外由 `features.expression_sounds` 管） | `features.sound_effects` |
 | 常駐喚醒聆聽（麥克風） | 沒有（服務有跑就聽） | duck-voice | 即時 | 已實作 | `privacy.wake_listening`（關掉就不開麥克風） |
-| 鏡頭、臉部辨識、隱私模式 | ADR-0006（沒有程式） | — | — | 硬體未到／規劃中 | `privacy.camera`、`face_recognition`、`mode`（停用） |
+| 鏡頭、臉部辨識 | ADR-0006（沒有程式） | — | — | 硬體未到／規劃中 | `privacy.camera`、`face_recognition`（停用） |
+| 隱私模式 | ADR-0006 §2.3 | 等 duckd | — | 規劃中：設定頁與儲存層做好了，等 duckd 擋任務、回報模式後開放「訪客」；夜間、完全隱私還不能選 | `privacy.mode`（停用） |
 | 舵機零點偏移 | 上游 `~/duck_config.json` | duckd、舵機控制台 | — | 已實作 | **不上設定頁**（舵機控制台，要人在場） |
 | hub 位址、duck_id、感知輸入埠 | duckd 命令列 | duckd | 要重啟 | 已實作 | 沒接（部署參數，不是使用者設定） |
 

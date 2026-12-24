@@ -270,7 +270,7 @@ function control(s) {
   if (s.type === "enum") {
     const locked = lockedLoosen(s) || [];
     return h("select", { "aria-label": s.label, disabled, onchange: (ev) => setDirty(s, ev.target.value) },
-      s.choices.map((c) => h("option", { value: c.value, selected: c.value === v, disabled: locked.includes(c.value) }, c.label)));
+      s.choices.map((c) => h("option", { value: c.value, selected: c.value === v, disabled: locked.includes(c.value) || !!c.blocked_by }, c.label + (c.blocked_by ? "（還不能選）" : ""))));
   }
   if (s.type === "time") return h("input", { type: "time", "aria-label": s.label, value: v, disabled, onchange: (ev) => setDirty(s, ev.target.value) });
   const num = h("input", { type: "number", inputmode: "decimal", "aria-label": s.label, min: s.min, max: s.max, step: s.step || "any", value: v, disabled });
@@ -321,6 +321,8 @@ function card(s) {
   }
   el.append(meta);
   if (blocked) el.append(h("div", { class: "why" }, "還不能設定：" + s.blocked_by));
+  const later = (s.choices || []).filter((c) => c.blocked_by);
+  if (later.length && !blocked) el.append(h("div", { class: "why" }, "還不能選：" + later.map((c) => c.label + "（" + c.blocked_by + "）").join("、")));
   if (s.privacy && s.writable) el.append(h("div", { class: "why" }, lockedLoosen(s) !== null
     ? ["已收緊。這一頁不能放寬；要放寬請登入鴨子執行 ", h("code", {}, "~/duck/settings/duck-settings set " + s.key + " " + JSON.stringify(s.tighten[0]))]
     : "隱私設定：在這一頁只能收緊，收緊之後要登入鴨子本機才能放寬。"));

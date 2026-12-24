@@ -40,6 +40,8 @@ class View:
     revision: dict[str, int]  # {"preference": n, "measurement": n}
     problems: tuple[str, ...] = ()
     stored: dict[str, Any] = field(default_factory=dict)  # 檔案裡有寫（且合格）的 key
+    #: False＝偏好設定檔讀不到、壞掉，或裡面有不合格的隱私設定：`values` 的隱私項目只是預設值，不知道使用者原本收緊了什麼
+    privacy_known: bool = True
 
     def __getitem__(self, key: str) -> Any:
         return self.values[key]
@@ -70,9 +72,12 @@ def load(directory: Path | None = None) -> View:
     stored: dict[str, Any] = {}
     problems: list[str] = []
     revision: dict[str, int] = {}
+    privacy_known = True
     for kind, name in FILE_FOR_KIND.items():
         doc, probs = read_file(directory / name)
         problems += probs
+        if kind == "preference" and probs and not doc:
+            privacy_known = False
         rev = doc.get("revision", 0)
         revision[kind] = rev if isinstance(rev, int) and not isinstance(rev, bool) else 0
         for key, raw in (doc.get("values") or {}).items():
@@ -83,13 +88,14 @@ def load(directory: Path | None = None) -> View:
                 values[key] = stored[key] = s.validate(raw)
             except schema.SettingError as exc:
                 problems.append(f"{name}：{exc}；先用預設值 {s.default!r}")
+                privacy_known = privacy_known and not s.tighten
     for err in schema.check_cross_rules(values):
         # 檔案被手改成互相矛盾：兩項都退回預設
         problems.append(f"{err}；兩項都先用預設值")
         for key in ("hearing.settle_s", "hearing.window_s"):
             values[key] = schema.BY_KEY[key].default
             stored.pop(key, None)
-    return View(values, revision, tuple(problems), stored)
+    return View(values, revision, tuple(problems), stored, privacy_known)
 
 
 def _signature(directory: Path) -> tuple:

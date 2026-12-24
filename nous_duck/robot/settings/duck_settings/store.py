@@ -69,6 +69,11 @@ class Store:
             view = self.load()
             if base_revision is not None and any(base_revision.get(k) != v for k, v in view.revision.items()):
                 raise SaveError({"_": "設定在你打開頁面之後被別人改過了。重新載入再改一次"}, code="conflict")
+            if source not in LOOSEN_SOURCES and not view.privacy_known and any(
+                    k in schema.BY_KEY and schema.BY_KEY[k].kind == "preference" for k in changes):
+                # 照存的話，讀不出來的隱私設定會被預設值（最寬）蓋掉，等於放寬
+                raise SaveError({"_": "設定檔壞掉了，讀不出原本的隱私設定；在這裡儲存可能會放寬隱私，所以沒有存。"
+                                      "請登入鴨子本機，看過 ~/duck/settings/settings.json 之後用 ~/duck/settings/duck-settings set 重新設定"})
             errors: dict[str, str] = {}
             new_values = dict(view.values)
             touched: dict[str, Any] = {}
@@ -84,6 +89,9 @@ class Store:
                     value = s.validate(raw)
                 except schema.SettingError as exc:
                     errors[key] = str(exc)
+                    continue
+                if value in dict(s.blocked_choices):
+                    errors[key] = f"{s.label}：「{dict(s.choices)[value]}」還不能選（{dict(s.blocked_choices)[value]}）"
                     continue
                 if s.kind == "measurement" and source == "duck_link":
                     errors[key] = f"{s.label}：機體量測值不能經 duck-link 改"

@@ -90,6 +90,8 @@ class Setting:
     step: float | None = None
     unit: str = ""
     choices: tuple[tuple[str, str], ...] = ()  # (值, 顯示名稱)
+    #: 選項裡還不能選的值與原因（例如隱私模式的夜間）。頁面顯示但停用；儲存層不論來源都拒絕。
+    blocked_choices: tuple[tuple[str, str], ...] = ()
     #: 為什麼還不能用（`planned`／`hardware_missing` 必填）。
     blocked_by: str = ""
     #: 隱私設定：由寬到嚴的值。空的＝不是隱私設定。
@@ -158,7 +160,8 @@ class Setting:
         if self.type in ("number", "int"):
             d.update(min=self.min, max=self.max, step=self.step)
         if self.choices:
-            d["choices"] = [{"value": v, "label": lab} for v, lab in self.choices]
+            why = dict(self.blocked_choices)
+            d["choices"] = [{"value": v, "label": lab, **({"blocked_by": why[v]} if v in why else {})} for v, lab in self.choices]
         if self.tighten:
             d["tighten"] = list(self.tighten)
         if self.extra:
@@ -488,10 +491,13 @@ def _build() -> tuple[Setting, ...]:
                 "讓聲源方位服務向麥克風陣列讀「聲音從哪個方向來」。只讀方向，不讀也不存任何聲音。"
                 "關掉後服務不再碰麥克風，聽聲轉頭也就不能用。",
                 consumer=DOA, tighten=(True, False), basis="ADR-0006 §4：規則在資料產生處執行"))
-    add(Setting("privacy.mode", "privacy", "隱私模式", "enum", "normal", "一鍵切換的組合（ADR-0006 §2.3）。", status="planned",
-                blocked_by="隱私設定文件與兩端同步還沒做（protocol 的 privacy_policy 規劃中）",
+    add(Setting("privacy.mode", "privacy", "隱私模式", "enum", "normal",
+                "家裡有客人時切到「訪客」：不辨識是誰、不主動找人、不進臥室，在鴨子旁邊對話時不用也不記家人記憶。"
+                "不會自己切回來。", status="planned",
+                blocked_by="設定頁做好了，等 duckd 真的擋下任務並回報目前的模式後才開放",
                 choices=(("normal", "一般"), ("guest", "訪客"), ("night", "夜間"), ("full", "完全隱私")),
-                tighten=("normal", "guest", "night", "full")))
+                blocked_choices=(("night", "還沒有程式讓鴨子不主動走動、不出聲"), ("full", "還沒有程式同時關掉鏡頭與麥克風")),
+                tighten=("normal", "guest", "night", "full"), basis="ADR-0006 §2.3"))
     add(Setting("privacy.camera", "privacy", "鏡頭", "bool", True, "關掉後不能導航、找人、回充。", status="hardware_missing",
                 blocked_by="雙目鏡頭還沒裝", tighten=(True, False)))
     add(Setting("privacy.wake_listening", "privacy", "常駐喚醒聆聽（麥克風）", "bool", True,
