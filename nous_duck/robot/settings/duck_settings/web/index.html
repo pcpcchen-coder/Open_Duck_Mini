@@ -47,7 +47,7 @@ h2 { font-size: 18px; margin: 0; }
 .err { color: var(--bad); font-size: 14px; margin-top: 8px; font-weight: 600; }
 .control { margin-top: 12px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 input[type=range] { flex: 1 1 180px; min-width: 140px; accent-color: var(--accent); height: 32px; }
-input[type=number], input[type=time], select { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; min-height: 42px; }
+input[type=number], input[type=time], input[type=date], select { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; min-height: 42px; }
 input[type=number] { width: 124px; font-variant-numeric: tabular-nums; }
 select { max-width: 100%; }
 .unit { color: var(--muted); font-size: 14px; }
@@ -137,6 +137,9 @@ input[type=text] { font: inherit; color: var(--ink); background: var(--bg); bord
 .thumb.small { width: 44px; }
 .chip.voiced { color: var(--accent); border: 1px solid currentColor; background: transparent; }
 @media (max-width: 480px) { .exrow .vrow > label.f { flex: 1 1 100%; } .thumb.small { width: 36px; } }
+/* 叫人起床：地點代號整塊換行；手機上按鈕放到文字下面 */
+#sec-errand code { display: inline-block; max-width: 100%; }
+@media (max-width: 480px) { #sec-errand .step .row { flex-direction: column; } }
 /* 走路（ADR-0022 §2.4：操作頁按住才走、放開就停） */
 .top button.walkpause { min-height: 38px; padding: 6px 12px; font-weight: 800; background: #f0a53a; color: #1b1400; border-color: transparent; }
 .top button.walkpause:disabled { opacity: .45; }
@@ -455,6 +458,7 @@ function sysBody() {
 function eventText(c) {  // 試播與走路紀錄：誰（來源 IP）在什麼時候讓頭或腿動了
   const tg = c.target || {};
   if (c.event && c.event.startsWith("walk_")) return walkEventText(c, tg);
+  if (c.event && c.event.startsWith("errand_")) return errandEventText(c, tg);
   const what = c.event === "try_move_stop" ? "按了停止試播" : c.event === "rest_head" ? "按了放到休息姿勢" : "試播" + (tg.draft ? "還沒存的版本" + (tg.id ? "（" + tg.id + "）" : "") : "「" + (tg.id || "?") + "」");
   const res = { started: "頭開始動" + (c.engaged_temporarily ? "（duckd 暫時接手）" : "") + (c.clamped ? "，有被夾到" : ""), stopped: "已停止",
     relaxed: "頭放到休息姿勢、放鬆了", noop: "頭本來就沒有由 duckd 出力，沒有動作",
@@ -495,11 +499,12 @@ function render() {
   (state.alerts || []).forEach((a) => main.append(h("div", { class: "banner bad", role: "alert" }, h("div", { class: "label" }, a.label), a.text)));
   if (stale) main.append(h("div", { class: "banner warn" }, "設定被別的地方改過了（另一支手機，或本機指令）。你還沒儲存的修改是照舊的值做的。 ", h("button", { class: "small", onclick: () => { dirty = {}; errors = {}; stale = false; render(); refreshSavebar(); } }, "放棄我的修改並重新載入")));
   main.append(walkEl());
+  main.append(errandEl());
   state.sections.forEach((sec) => main.append(sectionEl(sec)));
   main.append(movesEl());
   main.append(systemEl());
   const nav = $("nav"); nav.textContent = "";
-  [{ id: "walk", label: "走路" }].concat(state.sections, [{ id: "moves", label: "語音動作" }, { id: "system", label: "系統狀態" }, { id: "console", label: "舵機控制台" }]).forEach((s) => nav.append(h("a", { href: "#sec-" + s.id, "data-sec": s.id, onclick: (ev) => { ev.preventDefault(); if (s.id === "console") { setConsoleMode(true); return; } setConsoleMode(false); document.getElementById("sec-" + s.id).scrollIntoView(); } }, s.label)));
+  [{ id: "walk", label: "走路" }, { id: "errand", label: "叫人起床" }].concat(state.sections, [{ id: "moves", label: "語音動作" }, { id: "system", label: "系統狀態" }, { id: "console", label: "舵機控制台" }]).forEach((s) => nav.append(h("a", { href: "#sec-" + s.id, "data-sec": s.id, onclick: (ev) => { ev.preventDefault(); if (s.id === "console") { setConsoleMode(true); return; } setConsoleMode(false); document.getElementById("sec-" + s.id).scrollIntoView(); } }, s.label)));
   window.scrollTo(0, y);
 }
 function mergeState(next) {
@@ -1273,6 +1278,195 @@ function walkEventText(c, tg) {
   const extra = c.event === "walk_release" && c.held_s != null ? "・按了 " + c.held_s + " 秒、送了 " + c.holds + " 筆" : "";
   return what + "：" + res + extra + (c.detail && c.result !== "started" && c.result !== "ok" ? "（" + c.detail + "）" : "");
 }
+// ---------------------------------------------------------------- 叫人起床（ADR-0035 §3.3、§10.4）：單子、時間、能不能出發都由 duckd 回答，這裡只顯示
+let errand = null, errandEl_ = null, errandBusy = false, errandErr = "", errandNote = "", errandEdit = null, errandAsk = null, unattErr = "", errandLast = null;
+const ER_STATE = { active: "有效", preparing: "準備中", running: "執行中", ended: "結束" };
+const ER_RESULT = { completed: "跑完了", failed: "失敗", missed: "錯過了", voided: "作廢", cancelled: "已取消", reminded: "只提醒，沒有出發" };
+const ER_DUE = { remind: "時間到了只提醒、不出發", depart: "時間到了會自己出發" };
+const ER_CHECK = { ok: "成立", failed: "沒成立", unknown: "讀不到" };
+const erAnswer = (smooth) => smooth ? "順利" : "不順利";
+const erDue = (v) => ER_DUE[v] || "時間到了會怎麼做：讀不到";
+function erWhen(local) {  // duckd 給的鴨子當地時間，只加上星期幾
+  const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}:\d{2})$/.exec(local || "");
+  if (!m) return local || "時間不明";
+  return Number(m[2]) + "/" + Number(m[3]) + "（" + "日一二三四五六"[new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getDay()] + "）" + m[4];
+}
+function erNextDay(local) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(local || "");
+  if (!m) return "";
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + 1);
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+}
+function errandEl() {  // 骨架只建一次：輪詢時不重建表單，免得正在選的時間被清掉
+  if (errandEl_) { updateErrand(); return errandEl_; }
+  errandEl_ = h("section", { id: "sec-errand" },
+    h("div", { class: "sec-head" }, h("h2", {}, "叫人起床")),
+    h("div", { class: "sec-desc" }, "預約時間，讓鴨子去房間叫人。設好就生效；看到不對，在這裡取消。"),
+    h("div", { id: "errand-why" }),
+    h("div", { id: "errand-body" },
+      h("div", { id: "errand-phase" }),
+      h("div", { class: "card" }, h("div", { class: "label" }, "待執行的預約"), h("div", { id: "errand-list" })),
+      h("div", { class: "card", id: "errand-form" },
+        h("div", { class: "label", id: "errand-form-title" }, "新增預約"),
+        h("div", { class: "edit-row" }, h("label", { class: "f", for: "errand-place" }, "地點"), h("select", { id: "errand-place", onchange: updateErrand })),
+        h("div", { class: "edit-row" }, h("label", { class: "f", for: "errand-date" }, "日期"), h("input", { type: "date", id: "errand-date" })),
+        h("div", { class: "edit-row" }, h("label", { class: "f", for: "errand-time" }, "時間"), h("input", { type: "time", id: "errand-time", value: "07:00" })),
+        h("div", { class: "why", id: "errand-place-note" }),
+        h("div", { class: "walkrow" }, h("button", { type: "button", class: "primary", id: "errand-save", onclick: errandSave }, "設定預約"),
+          h("button", { type: "button", id: "errand-edit-cancel", hidden: true, onclick: () => { errandEdit = null; errandErr = ""; updateErrand(); } }, "不改了")),
+        h("div", { class: "err", id: "errand-err", role: "alert" }),
+        h("div", { class: "why", id: "errand-note", role: "status" }),
+        h("ul", { class: "plain" },
+          h("li", { id: "errand-home" }),
+          h("li", {}, "路上要留一盞燈，太暗鴨子不會走。"),
+          h("li", {}, "鴨子看不到玻璃、鏡子、地上的電線和襪子，路上請先收好；充電座前面保持淨空。"),
+          h("li", {}, "地點只顯示代號。同一個 Wi-Fi 裡的人都能設定和取消，每一次都記在「系統狀態」的變更紀錄。"))),
+      h("div", { class: "card", id: "errand-trips-card" }, h("div", { class: "label" }, "有人看著走的紀錄"),
+        h("div", { class: "desc" }, "順利＝沒有扶、沒有搬、沒有喊停，也沒有碰到東西。鴨子自己不知道有沒有擦撞，要靠你回答。沒跑完或被叫停的，鴨子自己歸零。"), h("div", { id: "errand-trips" })),
+      h("div", { class: "card", id: "errand-unatt" }),
+      h("details", { id: "errand-ended-wrap" }, h("summary", {}, "已結束的預約"), h("div", { id: "errand-ended" }))));
+  updateErrand();
+  return errandEl_;
+}
+function erPart(id, sig, build) {  // 內容變了才重建：輪詢時重建會吃掉正在按的那一下
+  const el = errandEl_.querySelector("#" + id), s = JSON.stringify(sig);
+  if (el.dataset.sig === s) return;
+  el.dataset.sig = s; el.textContent = ""; el.append(...[build()].flat().filter(Boolean));
+}
+function updateErrand() {
+  if (!errandEl_) return;
+  const e = errand, sup = !!(e && e.supported), q = (id) => errandEl_.querySelector("#" + id);
+  q("errand-body").hidden = !sup;
+  erPart("errand-why", [sup, e && e.why], () => sup ? null : h("div", { class: "banner" + (e && e.reachable === false ? " warn" : "") }, e ? e.why : "正在問 duckd…"));
+  if (!sup) return;
+  const u = e.unattended, live = e.errands.filter((x) => x.state !== "ended"), ended = e.errands.filter((x) => x.state === "ended").reverse();
+  erPart("errand-phase", [u && [u.enabled, u.checking], e.clock_synced, e.mock, e.can_depart, e.store_reset], () => [
+    e.mock && h("div", { class: "banner warn" }, "這是模擬的 duckd（mock）：不會真的出發。"),
+    h("div", { class: "banner" + (u && !u.enabled ? "" : " warn"), id: "errand-phase-text" }, !u ? "讀不到「沒人在場」開關的狀態。" : u.checking ? "鴨子剛重新啟動，還在重查「沒人在場」的前提。查完之前不會出發。"
+      : u.enabled && !e.can_depart ? "「沒人在場」開著，但這一版的鴨子還不會自己出發：時間到了不會去叫人。"
+      : u.enabled ? "「沒人在場」已經打開：走順的房間，時間到了鴨子會自己出發；其他房間只提醒。" : "現在是「有人在場」階段：時間到了只提醒、不出發。要有人到鴨子旁邊看著它走。"),
+    e.store_reset && h("div", { class: "banner bad" }, "預約的檔案壞過，鴨子已經從空的重新開始：之前設的預約都不在了，請重新設。"),
+    !e.clock_synced && h("div", { class: "banner bad" }, "鴨子還沒對時，不知道現在幾點，這時不能預約，也不會出發。")]);
+  erPart("errand-list", [live, errandBusy, errandEdit], () => !live.length ? h("div", { class: "desc" }, "沒有待執行的預約。") : live.map((x) =>
+    h("div", { class: "step", "data-errand": x.id }, h("div", { class: "row" },
+      h("div", {}, h("div", { class: "label" }, erWhen(x.due_local) + "・", h("code", {}, x.place)),
+        h("div", { class: "desc" }, x.waiting_for ? "時間到了，先等：" + x.waiting_for : x.state === "active" ? erDue(x.on_due) : x.reason),
+        h("div", { class: "meta" }, h("span", { class: "chip status " + (x.state === "active" ? "ok" : "warn") }, ER_STATE[x.state] || x.state || "狀態不明"),
+          x.source === "voice" ? h("span", { class: "chip" }, "用說的設定") : null,
+          x.notice_accepted === false ? h("span", { class: "chip warn" }, "通知還沒送到 Mac") : x.notice_accepted ? h("span", { class: "chip" }, "Mac 已收下通知") : null)),
+      h("div", { class: "walkrow", style: "margin-top: 0" },
+        x.state === "active" ? h("button", { type: "button", class: "small", disabled: errandBusy, onclick: () => errandStartEdit(x) }, "修改") : null,
+        h("button", { type: "button", class: "small", disabled: errandBusy, onclick: () => errandDo("/api/errand_cancel", { id: x.id }, (r) => r.stopping ? "已請鴨子停在原地" : "已取消") }, x.state === "running" ? "取消（停在原地）" : "取消"))))));
+  const sel = q("errand-place"), sig = JSON.stringify(e.places.map((p) => p.id));
+  if (sel.dataset.sig !== sig) {
+    const keep = sel.value; sel.dataset.sig = sig; sel.textContent = "";
+    sel.append(h("option", { value: "" }, "請選地點"), ...e.places.map((p) => h("option", { value: p.id }, p.id)));
+    sel.value = e.places.some((p) => p.id === keep) ? keep : "";
+  }
+  if (!q("errand-date").value) q("errand-date").value = erNextDay(e.now_local);
+  const p = e.places.find((x) => x.id === sel.value);
+  q("errand-place-note").textContent = !e.places.length ? "沒有地點可以選：" + (e.places_error || "duckd 沒有回報地點") : !p ? ""
+    : erDue(p.on_due) + "。" + (p.streak !== null && p.needed !== null ? "這個房間有人看著連續順利 " + p.streak + "／" + p.needed + " 趟。" : "");
+  q("errand-form-title").textContent = errandEdit ? "修改預約（原本 " + erWhen(errandEdit.due_local) + "・" + errandEdit.place + "）" : "新增預約";
+  q("errand-save").textContent = errandEdit ? "儲存修改" : "設定預約";
+  q("errand-save").disabled = errandBusy || !e.clock_synced || !e.places.length;
+  q("errand-edit-cancel").hidden = !errandEdit;
+  q("errand-err").textContent = errandErr;
+  q("errand-note").textContent = errandNote;
+  q("errand-home").textContent = e.returns_to_dock ? "叫完會自己回充電座。" : "叫完會留在房間，要有人帶它回去。";
+  erPart("errand-trips", [e.unanswered, e.places, errandBusy, errandLast], () => [
+    h("div", { class: "meta" }, e.places.map((x) => h("span", { class: "chip" }, x.id + "：連續順利 " + (x.streak === null ? "?" : x.streak) + "／" + (x.needed === null ? "?" : x.needed) + " 趟"))),
+    ...e.unanswered.map(tripEl), errandLast && !e.unanswered.some((r) => r.id === errandLast.id) ? tripEl(errandLast) : null,
+    !e.unanswered.length && !errandLast ? h("div", { class: "desc" }, "沒有等你回答的。") : null]);
+  erPart("errand-unatt", [u, errandBusy, errandAsk, unattErr], () => unattEl(u));
+  q("errand-ended-wrap").hidden = !ended.length;
+  erPart("errand-ended", ended, () => h("table", {}, h("tbody", {}, ended.map((x) => h("tr", {}, h("th", {}, erWhen(x.due_local)),
+    h("td", {}, h("code", {}, x.place), "・" + (ER_RESULT[x.result] || x.result || "結果不明") + (x.reason && x.result !== "cancelled" ? "：" + x.reason : "")))))));
+}
+function tripEl(t) {  // t.smooth：undefined＝還沒回答；剛回答過的留著，按錯可以改
+  const done = t.smooth !== undefined;
+  const btn = (v) => h("button", { type: "button", class: "small" + (t.smooth === v ? " primary" : ""), "aria-pressed": String(t.smooth === v), disabled: errandBusy,
+    onclick: async () => { if (await errandDo("/api/errand_trip_answer", { run_id: t.id, smooth: v }, "已記下：" + erAnswer(v))) { errandLast = { ...t, smooth: v }; updateErrand(); } } }, erAnswer(v));
+  return h("div", { class: "step", "data-trip": t.id }, h("div", { class: "row" },
+    h("div", {}, h("div", { class: "label" }, erWhen(t.ended_local) + "・", h("code", {}, t.place)),
+      h("div", { class: "meta" }, h("span", { class: "chip " + (done ? "" : "warn") }, done ? "你的回答：" + erAnswer(t.smooth) + "（按錯可以改）" : "還沒回答"))),
+    h("div", { class: "walkrow", style: "margin-top: 0" }, btn(true), btn(false))));
+}
+function unattEl(u) {
+  const head = h("div", { class: "row" }, h("div", {}, h("div", { class: "label" }, "沒人在場時也自己出發"),
+    h("div", { class: "desc" }, "平常關著。打開後，走順的房間時間到了，鴨子會自己去叫人，不用有人跟著。能不能開由鴨子判斷。")),
+    h("span", { class: "chip status " + (!u ? "off" : u.enabled ? "warn" : "off"), id: "errand-unatt-chip" }, !u ? "讀不到" : u.enabled ? "開" : "關"));
+  if (!u) return [head, h("div", { class: "why" }, "讀不到開關的狀態，現在不能開也不能關。")];
+  const out = [head];
+  if (u.changed_local) out.push(h("div", { class: "why" }, "上次變動：" + (u.changed_local ? erWhen(u.changed_local) : "時間不明") + (u.reason ? "・" + u.reason : "")));
+  if (errandAsk) out.push(h("div", { class: "banner warn", id: "errand-ask", role: "alert" }, h("div", { class: "label" }, "還有項目沒成立，打開後會這樣："),
+    h("ul", { class: "plain" }, errandAsk.map((c) => h("li", {}, c.label + "（" + ER_CHECK[c.state] + "）：" + (c.effect || c.reason || "鴨子沒有說明後果")))),
+    h("div", { class: "walkrow" }, h("button", { type: "button", class: "primary", id: "errand-ask-yes", disabled: errandBusy, onclick: () => unattSend(true, errandAsk.map((c) => c.id)) }, "我看過了，打開"),
+      h("button", { type: "button", id: "errand-ask-no", onclick: () => { errandAsk = null; updateErrand(); } }, "先不要"))));
+  else out.push(h("div", { class: "walkrow" }, u.enabled
+    ? h("button", { type: "button", class: "primary", id: "errand-unatt-off", disabled: errandBusy, onclick: () => unattSend(false) }, "關掉")
+    : h("button", { type: "button", id: "errand-unatt-on", disabled: errandBusy, onclick: unattOn }, "打開")));
+  if (unattErr) out.push(h("div", { class: "err", id: "errand-unatt-err", role: "alert" }, unattErr));
+  out.push(u.checks.length ? h("table", { id: "errand-checks" }, h("tbody", {}, u.checks.map((c) => h("tr", { "data-check": c.id }, h("th", {}, c.label),
+    h("td", {}, h("span", { class: "chip " + (c.state === "ok" ? "ok" : c.blocks ? "bad" : "warn") }, ER_CHECK[c.state] + (c.state !== "ok" ? (c.blocks ? "・不能開" : "・可以開") : "")),
+      c.reason ? " " + c.reason : "", h("div", { class: "why" }, c.checked_local ? "最後確認 " + erWhen(c.checked_local) : "沒有確認過"))))))
+    : h("div", { class: "why" }, "鴨子沒有回報要檢查哪些項目。"));
+  return out;
+}
+function unattOn() {
+  const bad = errand.unattended.checks.filter((c) => c.state !== "ok");
+  // 有會擋的就直接問 duckd（由它拒絕並說原因）；只剩可以開的，先把後果列出來
+  if (bad.length && !bad.some((c) => c.blocks)) { errandAsk = bad; unattErr = ""; updateErrand(); return; }
+  unattSend(true, []);
+}
+async function unattSend(on, ack) {
+  errandBusy = true; unattErr = ""; updateErrand();
+  try { await api("/api/errand_unattended", on ? { enabled: true, acknowledged: ack } : { enabled: false }); errandAsk = null; toast(on ? "已打開" : "已關掉"); }
+  catch (e) {
+    unattErr = e.error || "原因不明"; errandAsk = null;
+    if (e.cause === "needs_ack" && e.unattended) errandAsk = e.unattended.checks.filter((c) => c.state !== "ok");
+  } finally { errandBusy = false; await errandPoll(); }
+}
+function errandStartEdit(x) {
+  errandEdit = x; errandErr = errandNote = ""; updateErrand();
+  $("errand-place").value = errand.places.some((p) => p.id === x.place) ? x.place : "";
+  const m = /^(\S+) (\S+)$/.exec(x.due_local);
+  if (m) { $("errand-date").value = m[1]; $("errand-time").value = m[2]; }
+  updateErrand(); $("errand-form").scrollIntoView({ block: "center" });
+}
+async function errandSave() {
+  const body = { place: $("errand-place").value, date: $("errand-date").value, time: $("errand-time").value };
+  if (!body.place || !body.date || !body.time) { errandErr = "請選地點、日期和時間"; updateErrand(); return; }
+  const r = await errandDo(errandEdit ? "/api/errand_replace" : "/api/errand_create", errandEdit ? { ...body, id: errandEdit.id } : body, "");
+  if (!r) return;
+  const now = r.errand && errand && errand.supported && errand.errands.find((x) => x.id === r.errand.id);  // 剛重新問過 duckd 的那一筆
+  errandNote = "已設好：" + (r.errand ? erWhen(r.errand.due_local) + "・" + r.errand.place + "。" + (now ? erDue(now.on_due) + "。" : "") : "請看上面的清單。") + (r.warnings || []).map((w) => "提醒：" + w + "。").join("");
+  errandEdit = null; updateErrand();
+}
+async function errandDo(path, body, okText) {
+  errandBusy = true; errandErr = errandNote = ""; updateErrand();
+  try { const r = await api(path, body); if (okText) toast(typeof okText === "function" ? okText(r) : okText); return r; }
+  catch (e) { errandErr = e.error || "原因不明"; toast(errandErr, true); return null; }
+  finally { errandBusy = false; await errandPoll(); }
+}
+async function errandPoll() {
+  clearTimeout(errandPoll.t);
+  const n = errandPoll.n = (errandPoll.n || 0) + 1;  // 只收最後一次問到的：慢回來的舊回覆不能蓋掉新的
+  let got;
+  try { got = await api("/api/errand_status"); } catch (e) { got = { supported: false, reachable: false, why: "讀不到預約：" + (e.error || "原因不明") }; }
+  if (n !== errandPoll.n) return;
+  errand = got;
+  if (errandEdit && !(got.supported && got.errands.some((x) => x.id === errandEdit.id && x.state === "active"))) errandEdit = null;
+  if (!got.supported || !got.unattended || got.unattended.enabled) errandAsk = null;
+  updateErrand();
+  errandPoll.t = setTimeout(errandPoll, document.hidden ? 10000 : 3000);
+}
+function errandEventText(c, tg) {
+  const when = [tg.date, tg.time].filter(Boolean).join(" ") + (tg.place ? "・" + tg.place : "");
+  const what = { errand_create: "新增叫人預約 " + when, errand_replace: "修改叫人預約 " + tg.id + " 成 " + when, errand_cancel: "取消叫人預約 " + tg.id,
+    errand_unattended: (tg.enabled ? "打開" : "關掉") + "「沒人在場」", errand_trip_answer: "回答 " + tg.run_id + "「" + erAnswer(tg.smooth) + "」" }[c.event] || c.event;
+  return what + "：" + ({ ok: "duckd 已照做", rejected: "duckd 沒有接受", unknown: "不知道有沒有成功" }[c.result] || c.result) + (c.detail ? "（" + c.detail + "）" : "");
+}
 // ---------------------------------------------------------------- 舵機控制台（同源 iframe，設定伺服器轉發到本機的 duck-console）
 function openConsole() {
   if ($("console-frame")) return;
@@ -1316,6 +1510,7 @@ $("discard").addEventListener("click", () => { dirty = {}; errors = {}; stale = 
 window.addEventListener("beforeunload", (ev) => { if (Object.keys(dirty).length || Object.keys(moveDrafts).length) { ev.preventDefault(); ev.returnValue = ""; } });
 load(true).then(loadExpressions);
 walkPoll();
+errandPoll();
 setInterval(() => { if (!saving && !document.hidden) load(false); }, 3000);
 </script>
 </body>
