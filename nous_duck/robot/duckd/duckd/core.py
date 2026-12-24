@@ -36,6 +36,7 @@ from .presence import CONVERSATION_STATES, EXPRESSION, PresenceState, head_targe
 from .protocol import PROTOCOL_VERSION, Protocol
 from .track import SoundTrackConfig, SoundTracker
 from .voice_mission import VoiceMissions, ack_reason
+from .dock_plug import DockPlug
 from .places import Places
 from .voice_move import VoiceMoves, limits_view
 
@@ -205,8 +206,9 @@ class Duckd:
         self.battery = BatteryWatch()
         self.awake = AwakeSchedule()
         self.glance = Glance()
-        #: 在充電座上而且確認在充電（ADR-0018、ADR-0004 §3：INA219 量到充電電流）。**目前沒有來源**（INA219 沒裝），
-        #: 一律 None＝不知道。只回報，不影響整天抬頭（2026-12-21 起醒著時段不論在不在座上都抬到電池預警）
+        #: 充電座插座的報告（ADR-0033）；鴨子身上沒有充電量測（INA219 沒裝）
+        self.dock = DockPlug()
+        #: 跟著 `self.dock.charging`，沒有報告就是 None＝不知道。只回報，不影響整天抬頭（2026-12-21 起醒著時段不論在不在座上都抬到電池預警）
         self.docked_charging: bool | None = None
         self._awake_temp_hot = False
         self._awake_hot_since: float | None = None
@@ -224,6 +226,8 @@ class Duckd:
         #: Pi 供電旗標的快取（pi_power.py，__main__ 接上背景讀取）；沒接就是「不知道」。**不能在這裡開子行程**
         self.read_throttled = lambda: None
         self.pi_power = None
+        #: Pi 的電源從哪來：人在啟動參數 `--pi-supply` 設定，不是量到的（state.pi_power.supply）
+        self.pi_supply = "unknown"
         #: 用說的短距離移動（duck-link `move`，ADR-0034）：有 --tracks 與 duck-voice 通道才支援
         self.drive_moves = VoiceMoves(self)
         self._battery_next = -math.inf  # 下一次可以插播的時間
@@ -434,6 +438,7 @@ class Duckd:
             sounds=[],
             wake_silence_s=self.wake_silence_s,
             look_relative=True,
+            dock_power=True,
             **({"move_limits": limits_view()} if self.drive_moves.supported else {}),
             **self._voice_hello(),
         )
@@ -472,7 +477,8 @@ class Duckd:
             "presence": self.presence.state,
             "tracking": self.tracking,
             "velocity_cmd": {"vx": a.vel_cmd[0], "vy": a.vel_cmd[1], "yaw_rate": a.vel_cmd[2], "remaining_s": 0.0},
-            "battery": {"voltage_v": r.voltage_v, "source": "servo_bus", "charging": None} if r.voltage_v else {"source": "none", "charging": None},
+            "battery": self._battery_fields(),
+            "pi_power": self._pi_power_fields(),
             "tilt_deg": None,
             "mission": self._mission_state(),
             "location": None,
@@ -493,6 +499,41 @@ class Duckd:
         if temp:
             fields["temperature_c"] = temp
         return fields
+
+    def _battery_fields(self) -> dict:
+        now = self._last_tick or 0.0
+        b = self.battery.status(now)
+        volt = {"voltage_v": self.reading.voltage_v, "source": "servo_bus"} if self.reading.voltage_v else {"source": "none"}
+        return {**volt, "reading_age_s": b["reading_age_s"], "alert_level": b["level"], "warn_v": b["warn_v"],
+                "refuse_v": b["refuse_v"], **self.dock.battery_fields(now)}
+
+    def _pi_power_fields(self) -> dict:
+        """Pi 4 只有韌體旗標，沒有電壓數值。旗標是背景讀的快取（pi_power.py），太舊或讀不到就全部是 null。"""
+        v = self.read_throttled()
+        age = self.pi_power.view()["age_s"] if self.pi_power is not None and v is not None else None
+
+        def bit(n: int) -> bool | None:
+            return None if v is None else bool(v >> n & 1)
+
+        return {"undervoltage_now": bit(0), "undervoltage_since_boot": bit(16), "throttled_now": bit(2),
+                "throttled_since_boot": bit(18), "raw": None if v is None else f"0x{v:x}",
+                "source": "none" if v is None else "vcgencmd", "age_s": age, "supply": self.pi_supply}
+
+    def _dock_step(self, now: float) -> None:
+        """充電狀態與事件（ADR-0033 §10）。在履帶這一圈送完速度之後呼叫。"""
+        t, m = self.tracks, self.missions.m
+        owner = None if t is None else t.owner_view(now)
+        before = (self.dock.charging, self.dock.why)
+        event = self.dock.step(now, connected=self.connected, last_motion_t=None if t is None else t.last_motion_t,
+                               bus_lent=self.bus_lent is not None,
+                               in_mission=(m is not None and m.get("id") is not None)
+                               or (owner is not None and owner["source"] == "mission"))
+        self.docked_charging = self.dock.charging
+        if (self.dock.charging, self.dock.why) != before:
+            self._state_dirty = True
+        if event is not None:
+            self._event(event, data={"signal": "dock_plug", "watts": self.dock.report.get("watts"),
+                                     **({"mock": True} if self.body.mock else {})})
 
     # ================================================================ 連線
     def _hello_signature(self):
@@ -896,6 +937,11 @@ class Duckd:
 
     def _mission_unsupported(self, params, ttl_ms, now, rid):
         return Decision(False, "unsupported", "not integrated into duckd yet")
+
+    def _do_dock_power(self, params, ttl_ms, now, rid):
+        """Nous 告訴鴨子充電座插座讀到什麼。不是動作：任何模式都收，不碰控制權與租約。"""
+        self.dock.receive(params, now)
+        return Decision(True)
 
     def _do_places(self, params, ttl_ms, now, rid):
         d = self.places.request(rid)
@@ -2393,6 +2439,7 @@ class Duckd:
             if self.tracks is not None:
                 self.tracks.pi_throttled = self.read_throttled()
                 self.tracks.step(now)
+            self._dock_step(now)
             self._auto_engage_step(now, r)
             r = self.reading  # 接手或放開後重讀過
             if self._nav_look is not None and not self._nav_requested(now):

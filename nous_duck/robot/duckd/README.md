@@ -155,6 +155,7 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 | `mission_status`、`cancel_mission` | 語音任務進行中或結束過才有內容；否則 `no_mission` |
 | `move` | 用說的短距離移動，有 `--tracks` 與 duck-voice 通道才支援（只有單元測試，見下面「用說的短距離移動」） |
 | `places` | 地圖上的地點 ID：`data.places` 是 `[{"id": …}]`，**只有 ID**，沒有座標、叫法或地圖路徑（合成地圖多帶 `mock: true`）。來源是背景跑的 `tapgo places`，結果快取到地圖檔變了為止。沒打開：`unsupported`、`cause: places_off`。讀不到：`internal`，`cause` 是 `map_unreadable`、`places_timeout` 或 `places_failed`，**不回空清單**。啟動時給 `--nav-places`（加上 `--nav-map`、`--nav-python`）才打開，**不會**打開 `go_to`。只有單元測試（合成地圖） |
+| `dock_power` | 支援：充電座插座的報告，任何模式都收，只拿來回報（只有單元測試，見下面「充電座插座」） |
 | `where`、`find_person`、`follow_me`、`wait_here` | `unsupported`（規劃中） |
 
 ## 用說的出發（`go_to`、`return_home`，ADR-0032）
@@ -197,6 +198,20 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 - `duckd-ctl status` 的 `voice_move` 看得到上限、進行中的與上一次結果。
 - **相對轉頭**：`look` 帶 `relative: true` 時，各軸是相對「目前頭部目標」的位移；ack 的 `applied` 一律是絕對目標，一樣受上下限與視窗限制。`hello.look_relative: true`。
 - **`ack.cause`**：`look`／`gesture`／`track` 被拒絕時多帶細原因：`head_not_engaged`、`head_engaging`（對話中正要自動接手，稍後再送）、`head_releasing`、`rest_period`。`move` 的 `cause` 是檢查沒過的那一項（例如 `throttled`、`voltage_unknown`）。
+
+## 充電座插座：有沒有在充電（`dock_power`，ADR-0033）
+
+`duckd/dock_plug.py`。Nous 讀充電座那顆智慧插座的功率，約每 10 s 用 `dock_power` 告訴鴨子；鴨子只拿來**回報**，任何安全判斷都不讀（有靜態檢查）。
+
+- 任何模式都收（緊急停止、頭停放、休息時段、任務中），不碰控制權與租約。
+- `state.battery.charging` 是 true／false／null，null 是不知道，原因在 `charging_why`。`duckd-ctl status` 的 `awake.docked_charging` 跟著它。
+- 動過之後只認停下之後才讀到的「有在供電」：看 duckd 最後一次送出的非零履帶速度，不分搖桿、語音或導航；匯流排借給控制台調校時整段當成在動。任務中一律不說在充電。
+- 用手把鴨子拿走時履帶沒動，duckd 不會知道，要等插座的新讀值。
+- 事件 `charging_started`／`charging_stopped` 只由 duckd 送；變成不知道時不送。導航送的這兩個事件不再轉給 Nous。
+- `drive-status.dock_power`：給導航回充確認用的原始報告，加上算好的年齡與 `usable`／`usable_why`。
+- `state.pi_power`：Pi 的欠壓、降頻旗標（沿用 `pi_power.py` 的快取），**沒有電壓數值**。`--pi-supply` 由人設定電源從哪來（`shared_servo_battery`／`separate_unmetered`，預設 `unknown`），不是量到的。
+- 還沒有：離座 1 m 以外判成矛盾的規則寫好了，但 duckd 沒有離座距離的來源，現在不會生效；充電中的眼睛表情。
+- 時間門檻（30 s 沒收到、停下後 5 s 餘裕）都是暫定、未量測。驗證層級：單元測試（假報告，mock，`tests/test_dock_plug.py`）。**沒有接過真的 Nous 或插座，沒有上 Pi。**
 
 ## 聽聲辨位轉頭（`track sound`）
 

@@ -213,6 +213,7 @@ class FakeDuckd:
         self.engaged = False
         self.parked = True
         self.bus_lent: dict | None = None
+        self.dock_power: dict | None = None  # drive-status.dock_power 的內容（mock，測試直接設）；None＝沒收過報告
         self.presence = "idle"
         self.head_actual = {"neck_pitch": 20.0, "head_pitch": -30.0, "head_yaw": 0.0, "head_roll": 0.0}  # 休息姿勢附近（mock）
         self.head_goal = dict(self.head_actual)
@@ -857,6 +858,8 @@ class FakeDuckd:
                "last_stop": self.own.last_stop,
                # 行駛中低電壓停車（A 線 #288 的欄位；電壓是 mock）
                "low_voltage": self._lowv_view(now),
+               # 充電座插座的報告（ADR-0033 §6.1）：預設沒有收到過；測試直接設 `dock_power`，要自己標 mock
+               "dock_power": None if self.dock_power is None else {**self.dock_power, "mock": True},
                # 模擬導航任務（mock，真 duckd 沒有這個欄位）
                "mock_mission": self._mission_view(now),
                "limits": {"ready_idle_s": READY_IDLE_S, "max_track_speed_mps": round(d.cfg.max_track_speed, 3),
