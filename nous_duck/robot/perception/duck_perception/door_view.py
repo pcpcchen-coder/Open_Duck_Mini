@@ -168,7 +168,12 @@ VERSION = 1
 
 
 def _num(x) -> bool:
-    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+    if not isinstance(x, (int, float)) or isinstance(x, bool):
+        return False
+    try:
+        return math.isfinite(x)
+    except OverflowError:  # 大到轉不成浮點數的整數
+        return False
 
 
 def parse_door(d) -> DoorSpec | None:

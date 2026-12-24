@@ -17,11 +17,11 @@ from duck_perception.door_view import DoorSpec, DoorViewer, check_message, parse
 from duck_perception.front_calib import CameraPose
 from duck_perception.synthetic_floor import FloorScene, SceneBox, render_pair
 from duck_perception.tag_detect import HeadAngles, camera_at_head
-from duck_perception.tag_look import parse_request
+from duck_perception.tag_look import MAX_STOP_S, parse_request
 
 from test_camera_service import BANNED, _strings
 from test_front_service import CALIB
-from test_tag_look import HeadSource, TagRig
+from test_tag_look import HeadSource, TagRig, held, request
 
 UP = HeadAngles(5.0, 17.2, 0.0)
 VIEW = DoorViewer(CALIB)
@@ -135,6 +135,13 @@ def test_door_then_tags_in_the_same_mission():
     assert {m["type"] for m in r.obs[:n]} == {"door_view"} and {m["type"] for m in r.obs[n:]} == {"tag_observations"}
 
 
+def test_doors_and_tags_share_the_limit_of_one_stop():
+    r = DoorRig([box(0.6)])
+    r.look_door(0.1)
+    ask = lambda i: r.ask(door_request(req=2 + i // 20) if i // 20 % 2 else request(req=2 + i // 20))  # noqa: E731
+    assert held(r, 60, ask) == pytest.approx(MAX_STOP_S, abs=0.5)
+
+
 def test_door_look_needs_mission_and_privacy():
     r = DoorRig()
     r.heartbeat = None
@@ -157,7 +164,7 @@ def test_request_for_a_switched_off_kind_never_opens_the_camera(kind):
 # ---- 格式 ----
 
 
-@pytest.mark.parametrize("change", [{"x": "0.6"}, {"x": 5.0}, {"x": 0.0}, {"yaw": None}, {"width_m": 0.1}, {"width_m": 3.0}])
+@pytest.mark.parametrize("change", [{"x": "0.6"}, {"x": 5.0}, {"x": 0.0}, {"yaw": None}, {"yaw": 10**400}, {"x": 10**400}, {"width_m": float("nan")}, {"y": True}, {"width_m": 0.1}, {"width_m": 3.0}])
 def test_bad_door_is_refused(change):
     assert parse_door(DOOR) is not None and parse_request(door_request()) is not None
     assert parse_door({**DOOR, **change}) is None and parse_request(door_request(door={**DOOR, **change})) is None
@@ -169,7 +176,7 @@ def test_samples_file_matches_what_the_service_sends():
 
     saved = json.loads(OUT.read_text(encoding="utf-8"))
     key = [(s["name"], s["message"]["reason"], s["message"]["open_above_m"] is None) for s in saved["samples"]]
-    assert all(check_message(s["message"]) is None for s in saved["samples"])
+    assert all(check_message(s["message"]) is None and s["message"]["mock"] is True for s in saved["samples"])
     assert [(s["name"], s["message"]["reason"], s["message"]["open_above_m"] is None) for s in build()] == key
     assert parse_request(saved["request"]) is not None
 

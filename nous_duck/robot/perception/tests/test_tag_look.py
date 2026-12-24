@@ -17,7 +17,9 @@ from duck_perception.door_view import DoorViewer
 from duck_perception.synthetic_tag import TagScene, WallTag, render
 from duck_perception.tag_detect import HeadAngles, TagDetector
 from duck_perception.tag_look import (
-    MAX_LOOK_S,
+    MAX_MISSION_S,
+    MAX_REQ_S,
+    MAX_STOP_S,
     TagFinder,
     TagLookRequests,
     check_message,
@@ -40,6 +42,11 @@ def request(active=True, req=1, mission="m-1", ttl=1.0, tags=None):
     if active:
         m.update(ttl_s=ttl, tags=tags or [{"id": 3, "size_m": 0.15}])
     return m
+
+
+def mission_status(mission="m-1", x=0.0):
+    return {"ok": True, "voice_mission": {"heartbeat": {"id": mission, "by": "nav", "expires_in_s": 0.5}},
+            "tracks": {"odometry": {"x_m": x, "y_m": 0.0}}}
 
 
 class HeadSource:
@@ -73,10 +80,12 @@ class TagRig(Rig):
         self.obs: list[dict] = []
         self.neck, self.pitch, self.roll = 0.0, REF, 0.0
         self.heartbeat = "m-1"
+        self.xy = [0.0, 0.0]
+        self.fixed_head = False
         self.scene = TagScene([TAG])
         self.asking: dict | None = None
         self._next_ask = 0.0
-        finder = TagFinder(TagLookRequests(self._recv), DET, self.obs.append, door_viewer=DOOR) if tags else None
+        finder = TagFinder(TagLookRequests(self._recv), DET, self.obs.append, mock_calib=True, door_viewer=DOOR) if tags else None
         super().__init__(face=False, tags=finder, **kw)
         self.finder = finder
         if finder is not None:
@@ -95,6 +104,7 @@ class TagRig(Rig):
         st["head"]["look"]["at_pose"] = self.requested and abs(self.pitch - REF) < 5
         st["voice_mission"] = {"heartbeat": None if self.heartbeat is None else
                                {"id": self.heartbeat, "origin": "console", "phase": "localizing", "by": "nav", "expires_in_s": 0.7}}
+        st["tracks"] = {"odometry": None if self.xy is None else {"x_m": self.xy[0], "y_m": self.xy[1]}}
         return st
 
     def ask(self, m):
@@ -103,7 +113,7 @@ class TagRig(Rig):
     def go(self, seconds, dt=0.1):
         for _ in range(round(seconds / dt)):
             up = not self.requested
-            for name, goal in (("neck", 5.0 if up else 0.0), ("pitch", 17.2 if up else REF)):
+            for name, goal in () if self.fixed_head else (("neck", 5.0 if up else 0.0), ("pitch", 17.2 if up else REF)):
                 v = getattr(self, name)
                 setattr(self, name, v + max(-15 * dt, min(15 * dt, goal - v)))
             if self.asking is not None and self.clock() >= self._next_ask:
@@ -202,14 +212,90 @@ def test_navigation_crash_closes_camera_in_about_a_second():
     assert not r.front_open
 
 
-def test_one_look_is_limited_and_a_new_number_starts_again():
+def held(r, seconds, extra=lambda i: None, dt=0.1):
+    """鏡頭（因為找標籤）開著幾秒。`extra(i)` 每個週期可以多送封包。"""
+    total = 0.0
+    for i in range(round(seconds / dt)):
+        extra(i)
+        r.go(dt, dt)
+        total += dt * r.front_open
+    return total
+
+
+def test_one_request_number_is_limited():
     r = TagRig()
-    r.look_up(MAX_LOOK_S + 0.5)
+    r.look_up(MAX_REQ_S + 0.5)
     assert not r.front_open
     r.go(3.0)
     assert not r.front_open and len(r.front_sources) == 1  # 同一個 req 一直送也不會再開
     r.look_up(1.0, req=2)
     assert r.front_open
+
+
+def test_other_mission_ids_do_not_reset_the_limit():
+    """審查實測：中間插一包別的 mission_id，60 秒裡曾經開了 58.5 秒。"""
+    r = TagRig()
+    r.look_up(0.1)
+
+    def noise(i):
+        if i % 10 == 0:
+            r.ask(request(mission=f"x-{i}", req=i))
+            r.ask(request())
+
+    assert held(r, 60, noise) <= MAX_REQ_S + 0.2
+    assert r.finder.requests.ignored > 0
+
+
+def test_counting_up_requests_cannot_pass_the_limit_of_one_stop():
+    r = TagRig()
+    r.look_up(0.1)
+    assert held(r, 120, lambda i: r.ask(request(req=2 + i // 20))) == pytest.approx(MAX_STOP_S, abs=0.5)
+
+
+def test_turning_in_place_is_the_same_stop_but_driving_away_is_a_new_one():
+    r = TagRig()
+    r.look_up(0.1)
+    held(r, 60, lambda i: r.ask(request(req=2 + i // 20)))
+    r.xy = [0.05, 0.05]  # 原地轉時的小位移
+    r.look_up(1.0, req=100)
+    assert not r.front_open
+    r.xy = [0.5, 0.0]
+    r.look_up(1.0, req=101)
+    assert r.front_open
+
+
+def test_missing_odometry_does_not_count_as_driving_away():
+    r = TagRig()
+    r.look_up(0.1)
+    held(r, 60, lambda i: r.ask(request(req=2 + i // 20)))
+    r.xy = None
+    r.look_up(1.0, req=100)
+    r.xy = [0.0, 0.0]
+    r.go(1.0)
+    assert not r.front_open
+
+
+def test_one_mission_is_limited_even_when_it_keeps_driving():
+    q, t, used = TagLookRequests(lambda: box), 0.0, 0.0
+    for i in range(8000):
+        box = [json.dumps(request(req=i // 50)).encode()]
+        st = mission_status(x=0.3 * (i // 100))
+        used += 0.1 * (q.update(st, t) is not None)
+        t += 0.1
+    assert used == pytest.approx(MAX_MISSION_S, abs=0.5)
+    # 換成別的任務再換回來，用掉的時間還在
+    box = [json.dumps(request(mission="m-2")).encode()]
+    assert q.update(mission_status("m-2", x=0.0), t) is not None
+    box = [json.dumps(request(req=9999)).encode()]
+    assert q.update(mission_status(x=0.0), t + 0.1) is None
+
+
+def test_camera_follows_the_road_rule_after_the_limit():
+    r = TagRig()
+    r.look_up(MAX_REQ_S + 1.0)
+    assert not r.front_open
+    r.drive(1.0)
+    assert r.front_open  # 看路照舊會開
 
 
 def test_one_missed_duckd_reply_does_not_reopen_camera():
@@ -286,6 +372,15 @@ def test_head_roll_or_missing_readback_is_head_pose():
     assert r.obs[-1]["reason"] == "head_pose"
 
 
+@pytest.mark.parametrize("why", ["never_rises", "stuck_half_way"])
+def test_head_not_raised_is_never_a_valid_empty_look(why):
+    """頭低著或卡在半路、停穩了：不能說「看了、沒有標籤」。"""
+    r = TagRig()
+    r.fixed_head, r.pitch = True, REF if why == "never_rises" else 5.0
+    r.look_up(4.0)
+    assert r.obs and not any(m["valid"] for m in r.obs) and r.obs[-1]["reason"] == "head_pose"
+
+
 def test_empty_wall_is_valid_and_empty():
     r = TagRig()
     r.scene = TagScene([])
@@ -315,6 +410,28 @@ def test_detector_error_sends_nothing():
 # ---- 格式 ----
 
 
+HUGE = 10**400
+
+
+@pytest.mark.parametrize("bad", [HUGE, -HUGE, math.nan, math.inf, -math.inf, -1, True, "1", None, [], {}])
+def test_bad_numbers_never_stop_the_camera_service(bad):
+    r = TagRig()
+    r.drive(1.0)
+    n = len(r.front_sent)
+    r.ask({**request(), "ttl_s": bad})
+    r.ask(request(tags=[{"id": 3, "size_m": bad}]))
+    r.ask(request(tags=[{"id": bad, "size_m": 0.15}]))
+    r.go(1.0)
+    assert len(r.front_sent) > n + 5 and r.finder.requests.bad == 3 and r.obs == []
+
+
+def test_huge_request_number_is_harmless():
+    r = TagRig()
+    r.drive(0.5)
+    r.look_up(6.0, req=HUGE)
+    assert "ok" in r.reasons()
+
+
 @pytest.mark.parametrize("change", [
     {"type": "x"}, {"v": 2}, {"mission_id": ""}, {"mission_id": 3}, {"req": -1}, {"req": True}, {"active": 1}, {"ttl_s": 0}, {"ttl_s": "1"},
     {"tags": []}, {"tags": [{"id": 587, "size_m": 0.15}]}, {"tags": [{"id": 3, "size_m": 0.0}]}, {"tags": [{"id": 3}]},
@@ -328,16 +445,13 @@ def test_bad_requests_are_refused(change):
 def test_ttl_is_capped_and_garbage_is_counted():
     assert parse_request(request(ttl=60)).ttl_s == 1.0
     q = TagLookRequests(lambda: [b"\xff", b"[]", b"{", json.dumps(request()).encode()])
-    q.poll(0.0)
-    assert q.bad == 3 and q.active(None, 0.5) is None
+    assert q.update(None, 0.0) is None and q.bad == 3 and q.ignored == 1
 
 
 def test_late_stop_or_older_number_does_not_cancel_the_new_look():
     box = [json.dumps(m).encode() for m in (request(req=2), request(active=False, req=1), request(req=1))]
     q = TagLookRequests(lambda: box)
-    q.poll(0.0)
-    st = {"ok": True, "voice_mission": {"heartbeat": {"id": "m-1", "by": "nav", "expires_in_s": 0.5}}}
-    assert q.active(st, 0.1).req == 2
+    assert q.update(mission_status(), 0.0).req == 2
 
 
 def test_udp_is_loopback_only():
@@ -365,7 +479,7 @@ def test_samples_file_matches_what_the_service_sends():
     from tag_observation_samples import OUT, build
 
     saved = json.loads(OUT.read_text(encoding="utf-8"))
-    assert all(check_message(s["message"]) is None for s in saved["samples"])
+    assert all(check_message(s["message"]) is None and s["message"]["mock"] is True for s in saved["samples"])
     fresh = build()
     assert [(s["name"], s["message"]["reason"], [t["id"] for t in s["message"]["tags"]]) for s in fresh] == \
            [(s["name"], s["message"]["reason"], [t["id"] for t in s["message"]["tags"]]) for s in saved["samples"]]
