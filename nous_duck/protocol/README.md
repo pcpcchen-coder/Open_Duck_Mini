@@ -269,7 +269,7 @@ v0 的重點：
 |---|---|
 | `errand_id` | 單號，由鴨子產生。修改＝作廢舊的、建立新的，所以會換單號 |
 | `kind`、`place`、`due_at_ms` | 種類、地點 ID、預定時間（epoch 毫秒） |
-| `state` | 還沒結束：`active`、`preparing`、`running`。已結束：`reminded`（總開關關著，時間到了只提醒）、`done`、`failed`、`missed`、`voided`（作廢）、`cancelled` |
+| `state` | 還沒結束：`active`、`preparing`、`running`。已結束：`completed`、`reminded`（時間到了只提醒、沒有出發：總開關關著，或那個房間還沒走順）、`failed`、`missed`、`voided`（作廢）、`cancelled` |
 | `source` | `settings_page`、`voice` |
 | `notice_accepted` | 選填。Mac 收下通知了沒；用說的建立的不帶 |
 | `reason` | 選填。沒有順利完成時的原因 |

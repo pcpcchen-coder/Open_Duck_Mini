@@ -269,7 +269,7 @@ The event name `battery_low` already existed; this section defines its `data`. I
 |---|---|
 | `errand_id` | Made by the duck. A change voids the old errand and creates a new one, so the ID changes |
 | `kind`, `place`, `due_at_ms` | Kind, place ID, planned time (epoch milliseconds) |
-| `state` | Not ended: `active`, `preparing`, `running`. Ended: `reminded` (the main switch was off, so the duck only reminded when the time came), `done`, `failed`, `missed`, `voided`, `cancelled` |
+| `state` | Not ended: `active`, `preparing`, `running`. Ended: `completed`, `reminded` (when the time came the duck only reminded and did not set off: the main switch was off, or trips to that room have not gone smoothly yet), `failed`, `missed`, `voided`, `cancelled` |
 | `source` | `settings_page`, `voice` |
 | `notice_accepted` | Optional. Whether the Mac took the notification; omitted for errands made by voice |
 | `reason` | Optional. Why it did not end well |

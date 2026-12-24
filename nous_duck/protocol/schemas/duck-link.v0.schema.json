@@ -166,10 +166,10 @@
         "kind": { "$ref": "#/$defs/name", "description": "Known value: wake." },
         "place": { "$ref": "#/$defs/name" },
         "due_at_ms": { "$ref": "#/$defs/epoch_ms" },
-        "state": { "$ref": "#/$defs/name", "description": "Deliberately not an enum. Known values: active, preparing, running (not ended); reminded, done, failed, missed, voided, cancelled (ended). A receiver shows a value it does not know as unknown, never as done." },
+        "state": { "$ref": "#/$defs/name", "description": "Deliberately not an enum. Known values: active, preparing, running (not ended); completed, reminded, failed, missed, voided, cancelled (ended). A receiver shows a value it does not know as unknown, never as completed." },
         "source": { "$ref": "#/$defs/name", "description": "Known values: settings_page, voice." },
         "notice_accepted": { "type": "boolean", "description": "Whether Nous reported that the Mac accepted the notification. Display only. Omitted for errands made by voice." },
-        "reason": { "$ref": "#/$defs/name", "description": "Why it ended, when it did not end as done." }
+        "reason": { "$ref": "#/$defs/name", "description": "Why it ended, when it did not end as completed." }
       }
     },
     "errand_unattended": {
