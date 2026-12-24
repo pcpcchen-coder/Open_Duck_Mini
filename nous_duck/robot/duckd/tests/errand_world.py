@@ -180,7 +180,7 @@ class World:
         from tracks_sim.body import SlipConfig, TrackedBody
 
         self.t, self.goal_t, self.realtime, self.runs, self.checks = 100.0, 100.0, False, [], []
-        self.tmp, self.seen_front, self.plug_reads = tmp_path, 0, []
+        self.tmp, self.looks, self.plug_reads = tmp_path, [], []
         self.dir = Path(tempfile.mkdtemp(prefix="duck-e2e-", dir="/tmp"))  # unix socket 的路徑長度有上限
         self.map_path, doc = self._make_map(T, compose, Pose2D)
         m, _ = T.resolve_target(load_map(self.map_path), return_home=True, dock_installed=True, home=doc)
@@ -214,8 +214,7 @@ class World:
         self.h = make_harness(body=body, engage=False, percept=self.percept, voice=self.relay)
         self.core = c = self.h.core
         c.body_profile, c.tracks, c.read_throttled = load_body_profile(override="legless"), tracks, lambda: 0
-        # 對話姿勢用鴨子現在的設定（ADR-0031：脖子 5°、頭 20°，頭會夾在 17.2°）。duckd 的預設（−16°、0°）合計低於感知端
-        # 「抬到位」的 15°（`TagLookConfig.min_up_pitch_deg`），標籤永遠看不到
+        # 對話姿勢用鴨子現在的設定（ADR-0031：脖子 5°、頭 20°，頭會夾在 17.2°）；duckd 的預設是 −16°、0°
         c.apply_settings({"head.talk_neck_pitch_deg": talk[0], "head.talk_pitch_deg": talk[1]})
         c.awake.period = lambda now: ("awake", "test")
         c.features.update(head_auto_engage=True, awake_head_up=False)
@@ -260,7 +259,7 @@ class World:
                 return [TagPose(o.tag_id, o.x, o.y, 0.9, o.yaw, o.sigma_xy, o.sigma_yaw, 1.0, False)
                         for o in tagcam.observe(self.car.pose, head.pitch) if o.tag_id in sizes]
 
-        self.finder = TL.TagFinder(TL.TagLookRequests(self._requests), Detector(), lambda q: self._send(8798, q), clock=lambda: self.t)
+        self.finder = TL.TagFinder(TL.TagLookRequests(self._requests), Detector(), lambda q: (self.looks.append(q), self._send(8798, q)), clock=lambda: self.t)
 
         # 給 tapgo 子行程用的時鐘
         self.clock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)

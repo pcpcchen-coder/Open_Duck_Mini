@@ -40,18 +40,35 @@ def test_near_trip_calls_and_docks_again(world):
     assert len(w.voice.speakers) == 1
 
 
-def test_default_talk_pose_is_too_low_to_dock(world):
-    """已知的接合問題（2026-12-25 發現，還沒修）：duckd 預設的對話姿勢（−16°、0°）低於感知端「抬到位」的 15°，看不到充電座的標籤。
-    固定現在的結果：停在座前、說得出原因，不硬倒退。之後改成固定抬頭角度或出發前擋下時，這一條要跟著改。"""
+def test_low_talk_pose_still_docks(world):
+    """對話姿勢用 duckd 的預設（−16°、0°，低於感知端「抬到位」的 15°）：抬頭看用的是固定姿勢，不受影響，照樣回座。"""
     w = world(talk=(-16, 0))
     eid = w.book("living_near")
     w.until_calling(eid)
     w.answer()
     result, reason, out = w.until_ended(eid)
-    assert (result, reason) == ("completed", None)
-    assert (out["returned"], out["return_reason"]) == ("return_failed", "dock_align") and not w.on_dock()
-    seen = w.finder.counters.by_reason
-    assert seen["head_pose"] > 0 and "ok" not in seen
+    assert (result, reason, out["returned"]) == ("completed", None, "docked") and w.on_dock()
+    assert "look_pose" not in out  # 出發前檢查沒有說不夠高
+
+
+def test_conversation_during_a_look_resumes_in_the_same_look(world):
+    """座前抬頭看到一半有人說話：頭回對話姿勢（這裡很低，看不到標籤），說完靠重送的 `look_up` 再抬起來，同一次就看到。"""
+    w = world(talk=(-16, 0))
+    eid = w.book("living_near")
+    w.until_calling(eid)
+    w.answer()
+    w.until(lambda: w.looks, 120)
+    req = w.looks[0]["req"]
+    w.go(1.5)
+    w.h.cmd("presence", {"state": "listening"})
+    w.go(0.6)
+    owner = w.core.head_view(w.t)["owner"]
+    w.h.cmd("presence", {"state": "idle"})
+    result, reason, out = w.until_ended(eid)
+    first = [q for q in w.looks if q["req"] == req]
+    assert owner == "conversation"
+    assert first[0]["reason"] != "ok" and [t["id"] for t in first[-1]["tags"]] == [100, 101]
+    assert (result, reason, out["returned"]) == ("completed", None, "docked") and w.on_dock()
 
 
 def test_far_return_refused_stays_in_the_room(world):
