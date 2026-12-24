@@ -36,7 +36,9 @@
         "wake_silence_s": { "type": "integer", "minimum": 10, "maximum": 60, "description": "Added 2026-12-04, optional, both roles. Duck: seconds Nous should wait, after the duck has said it is listening, for the user to start speaking before ending the call (settings page audio.wake_silence_s); the duck re-sends hello within about 1 s when the user changes it. Nous: the value it is using now (read-back); after a duck hello with a different value, Nous applies it from the next wake (a call in progress keeps its value) and re-sends its own hello. Absent from the duck: Nous uses its own default (10). Absent from Nous: Nous does not support the setting. Peers that predate this field ignore it." },
         "dock_power": { "type": "boolean", "description": "Duck only (added 2026-12-24, optional, ADR-0033): true when the duck accepts the dock_power command. Nous sends dock_power only to a duck whose hello carries dock_power: true. Peers that predate this field ignore it." },
         "voice_settings": { "$ref": "#/$defs/voice_settings", "description": "Duck only (added 2026-12-04, optional): duck settings the user may change by speaking, the directions voice may change them in, and the phrases the user configured for each direction (ADR-0021). Use settings_change / settings_get. When the list changes the duck re-sends hello. Peers that predate this field ignore it." },
-        "speech_emotions": { "type": "array", "maxItems": 32, "uniqueItems": true, "items": { "$ref": "#/$defs/name" }, "description": "Duck only (added 2026-12-04, optional): expressions the duck shows for the emotion of what Nous is saying (express with until: speech_end). Each name is also in expressions. Absent: the duck does not accept until. Peers that predate this field ignore it." }, "voice_expressions": { "$ref": "#/$defs/voice_expressions", "description": "Duck only (added 2026-12-04, optional): phrases the user configured for eye expressions, e.g. 眼睛給我愛心 -> love. Each name is also in expressions and is requested with the express command (pass duration_s; the duck suggests 5 s). Peers that predate this field ignore it." }
+        "speech_emotions": { "type": "array", "maxItems": 32, "uniqueItems": true, "items": { "$ref": "#/$defs/name" }, "description": "Duck only (added 2026-12-04, optional): expressions the duck shows for the emotion of what Nous is saying (express with until: speech_end). Each name is also in expressions. Absent: the duck does not accept until. Peers that predate this field ignore it." }, "voice_expressions": { "$ref": "#/$defs/voice_expressions", "description": "Duck only (added 2026-12-04, optional): phrases the user configured for eye expressions, e.g. 眼睛給我愛心 -> love. Each name is also in expressions and is requested with the express command (pass duration_s; the duck suggests 5 s). Peers that predate this field ignore it." },
+        "move_limits": { "type": "object", "description": "Duck only (added 2026-12-24, optional): the duck accepts the move command, with these per-command caps (ADR-0034). Nous sends move only to a duck that lists this, and refuses beyond the caps itself. The duck rejects a move beyond its caps with out_of_range; it never clamps a distance or an angle.", "required": ["forward_m", "backward_m", "turn_deg", "speed_mps"], "properties": { "forward_m": { "type": "number", "exclusiveMinimum": 0, "maximum": 2 }, "backward_m": { "type": "number", "exclusiveMinimum": 0, "maximum": 2 }, "turn_deg": { "type": "number", "exclusiveMinimum": 0, "maximum": 360 }, "speed_mps": { "type": "number", "exclusiveMinimum": 0, "maximum": 0.12, "description": "Default speed when move has no speed_mps." } }, "additionalProperties": false },
+        "look_relative": { "const": true, "description": "Duck only (added 2026-12-24, optional): the duck accepts look.relative. Nous sends relative only to a duck that lists this (older ducks reject the field)." }
       }
     },
     "heartbeat": {
@@ -61,6 +63,7 @@
       "allOf": [
         { "if": { "properties": { "action": { "const": "walk" } } }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/walk_params" } } } },
         { "if": { "properties": { "action": { "const": "look" } } }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/look_params" } } } },
+        { "if": { "properties": { "action": { "const": "move" } } }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/move_params" } } } },
         { "if": { "properties": { "action": { "const": "track" } } }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/track_params" } } } },
         { "if": { "properties": { "action": { "const": "gesture" } } }, "then": { "required": ["params"], "properties": { "params": { "type": "object", "required": ["name"], "properties": { "name": { "$ref": "#/$defs/name", "description": "A gesture library name or a named move from hello.moves." } }, "additionalProperties": false } } } },
         { "if": { "properties": { "action": { "const": "express" } } }, "then": { "required": ["params"], "properties": { "params": { "type": "object", "required": ["expression"], "properties": { "expression": { "$ref": "#/$defs/name" }, "duration_s": { "type": "number", "exclusiveMinimum": 0, "maximum": 60 }, "until": { "const": "speech_end", "description": "Added 2026-12-04, optional; send only to a duck whose hello lists speech_emotions (older ducks reject the field). The expression is the emotion of what Nous is saying: it survives the presence change into speaking and ends when the duck leaves speaking (or when the conversation leaves thinking/working/speaking before any speech), or after duration_s, whichever comes first. Without duration_s the duck caps it (30 s)." } }, "additionalProperties": false } } } },
@@ -86,7 +89,8 @@
         "where", "places", "mission_status",
         "settings_get", "settings_change",
         "go_to", "find_person", "return_home", "follow_me", "wait_here", "cancel_mission",
-        "dock_power"
+        "dock_power",
+        "move"
       ]
     },
     "walk_params": {
@@ -109,10 +113,25 @@
         "head_pitch": { "type": "number" },
         "head_yaw": { "type": "number" },
         "head_roll": { "type": "number" },
-        "duration_s": { "type": "number", "exclusiveMinimum": 0, "maximum": 10, "description": "Time to reach the target; the duck may take longer because of its own speed limits." }
+        "duration_s": { "type": "number", "exclusiveMinimum": 0, "maximum": 10, "description": "Time to reach the target; the duck may take longer because of its own speed limits." },
+        "relative": { "type": "boolean", "description": "Added 2026-12-24, optional; send only to a duck whose hello has look_relative (older ducks reject the field). true: each given joint value is an offset in radians from the duck's current head target, not an absolute angle. The ack's applied always carries absolute targets." }
       },
       "additionalProperties": false,
       "minProperties": 1
+    },
+    "move_params": {
+      "type": "object",
+      "description": "Added 2026-12-24 (ADR-0034): drive the tracks a short distance straight, or turn in place, at a slow speed chosen by the duck, then stop. Attended only: the duck applies the same presence check as voice go_to (not_present). Exactly one of distance_m and turn_deg. Beyond hello.move_limits the duck rejects with out_of_range (never clamps distance or angle). Accepted means started; the result is a walk_done event with the command's request_id.",
+      "properties": {
+        "distance_m": { "type": "number", "minimum": -2, "maximum": 2, "not": { "const": 0 }, "description": "Straight line, forward positive, backward negative. Heading held with the IMU; distance from track odometry." },
+        "turn_deg": { "type": "number", "minimum": -360, "maximum": 360, "not": { "const": 0 }, "description": "Turn in place, counter-clockwise (to the duck's own left) positive. Closed loop on the IMU heading." },
+        "speed_mps": { "type": "number", "exclusiveMinimum": 0, "maximum": 0.12, "description": "Optional straight-line speed; the duck may go slower (reported in applied, clamped true). Omitted: hello.move_limits.speed_mps." }
+      },
+      "oneOf": [
+        { "required": ["distance_m"], "not": { "required": ["turn_deg"] } },
+        { "required": ["turn_deg"], "not": { "required": ["distance_m"] } }
+      ],
+      "additionalProperties": false
     },
     "track_params": {
       "type": "object",
@@ -177,7 +196,8 @@
         "status": { "enum": ["accepted", "rejected"] },
         "reason": { "$ref": "#/$defs/reason" },
         "detail": { "type": "string", "maxLength": 200 },
-        "applied": { "type": "object", "description": "Values actually applied after clamping (same keys as params)." },
+        "applied": { "type": "object", "description": "Values actually applied after clamping (same keys as params). look (added 2026-12-24, optional): absolute joint targets even for relative looks, plus hold_s, the seconds the duck keeps the head there after arriving before its own head choreography takes over again." },
+        "cause": { "$ref": "#/$defs/name", "description": "Added 2026-12-24, optional, rejected acks only: why, finer than reason, so Nous can say the real cause (e.g. reason unsupported with cause head_not_engaged, head_engaging, head_releasing, rest_period). Illustrative codes; peers that predate this field ignore it." },
         "clamped": { "type": "boolean" },
         "mission_id": { "type": "string", "maxLength": 64 },
         "data": { "type": "object", "description": "Result of read actions (status, where, places, mission_status, settings_get) and of settings_change (from, to, effective at ack time)." }

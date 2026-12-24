@@ -189,7 +189,7 @@ def test_dock_power_only_adds_to_v0_1():
     # 只新增：原本的指令一個不少、順序不變，dock_power 接在最後；版本仍是 0.1；不放進 capabilities。
     # 舊的 duckd 收到 dock_power 驗不過 schema，回 ack rejected invalid（不是假成功）；Nous 只送給 hello 帶 dock_power 的鴨子。
     assert SCHEMA["properties"]["protocol_version"] == {"const": "0.1"}
-    assert tuple(SCHEMA["$defs"]["action"]["enum"]) == V0_1_ACTIONS + ("dock_power",)
+    assert tuple(SCHEMA["$defs"]["action"]["enum"]) == V0_1_ACTIONS + ("dock_power", "move")
     assert SCHEMA["$defs"]["hello"]["properties"]["dock_power"]["type"] == "boolean"
     assert "dock_power" not in SCHEMA["$defs"]["capabilities"]["propertyNames"]["enum"]
 
@@ -252,3 +252,28 @@ def test_dock_power_validity_window_by_path():
         assert not list(VALIDATOR.iter_errors(_dock_power(state="drawing", reading_age_s=3, valid_s=v))), v
     for v in (9, 901, None, "90"):
         assert list(VALIDATOR.iter_errors(_dock_power(state="drawing", reading_age_s=3, valid_s=v))), v
+
+
+def test_move_and_relative_look_are_additive_to_v0_1():
+    # ADR-0034（2026-12-24）：只新增 move、look.relative、hello.move_limits／look_relative、ack.cause；版本仍是 0.1。
+    assert SCHEMA["properties"]["protocol_version"] == {"const": "0.1"}
+    actions = SCHEMA["$defs"]["action"]["enum"]
+    assert "move" in actions and len(set(actions)) == len(actions)
+    hello = SCHEMA["$defs"]["hello"]
+    assert "move_limits" not in hello.get("required", []) and "look_relative" not in hello.get("required", [])
+    assert "relative" not in SCHEMA["$defs"]["look_params"].get("required", [])
+    # 一則沒有新欄位的舊 look 照樣合法
+    old_look = {"protocol_version": "0.1", "type": "command", "sent_at_ms": 1, "request_id": "req_00000001", "action": "look", "ttl_ms": 3000, "params": {"head_yaw": 0.3}}
+    assert not list(VALIDATOR.iter_errors(old_look))
+
+
+def test_move_has_no_velocity_or_duration_stream():
+    # move 只給距離或角度，不收速度向量、時間或關節（Nous 不串流控制量，ADR-0001 §4）。
+    props = set(SCHEMA["$defs"]["move_params"]["properties"])
+    assert props == {"distance_m", "turn_deg", "speed_mps"}
+    assert SCHEMA["$defs"]["move_params"]["additionalProperties"] is False
+
+
+def test_move_result_uses_existing_walk_done_event():
+    assert "walk_done" in SCHEMA["$defs"]["event"]["properties"]["event"]["enum"]
+    assert any(m.get("event") == "walk_done" and m.get("data", {}).get("kind") == "move" for m in _lines("valid.jsonl"))

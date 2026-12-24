@@ -164,6 +164,30 @@ v0 的重點：
 - 兩種都不是假成功，而且 Nous 本來就只送給 `hello` 帶了 `dock_power` 的鴨子。
 - 舊的 Nous 忽略 `hello.dock_power`、`state.battery` 的新欄位與 `state.pi_power`（這幾個位置都是開放的）。
 
+## 用說的短距離移動與相對轉頭（2026-12-24，不升版號）
+
+[ADR-0034](../docs/adr/ADR-0034-voice-control-head-and-tracks.md)：使用者對鴨子說「往前 10 公分」「右轉 90 度」「再往右看一點」。照[版本規則](#版本規則什麼時候可以不升版號2026-12-21-寫明)只新增，`protocol_version` 維持 `"0.1"`。介面 A、B 線 2026-12-24 對過（A 線提 `move`／`walk_done`，B 線定欄位）；上限是使用者 2026-12-24 的決定（整合線轉述）。
+
+- **指令 `move`**（新 action，params 封閉）：`distance_m`（直行，前正後負）和 `turn_deg`（原地轉，逆時針＝往鴨子自己的左為正）**二選一**，不能是 0；可選 `speed_mps`（0～0.12，鴨子可以更慢，實際值在 `applied`）。
+  - 速度由鴨子決定，預設是 `hello.move_limits.speed_mps`（使用者決定慢速；A 線提 0.06 m/s，和導航第一階段相同）。
+  - 轉向用 BNO055 航向閉迴路；直行用陀螺儀維持方向，距離用鏈輪里程（打滑、跳齒量不到）。
+  - **只在有人在場時**：在場檢查和語音出發同一套（`not_present`，見「用說的叫鴨子去家裡某處」）。
+  - **超過上限一律拒絕、不夾限**：回 `out_of_range`，`detail` 寫上限。schema 的 ±2 m、±360° 只是格式界限，實際上限看 `hello.move_limits`。
+  - 導航任務（點地圖或用說的出發）進行中：回 `busy_mission`（使用者 2026-12-24 決定：拒絕，Nous 問「要先停下來嗎」）。新的 `move` 會取消還在跑的舊 `move`。
+  - 其他拒絕沿用現有的值：`voice_not_listening`、`low_battery`、`hardware_fault`、`controller_active`、`estop_latched`、`fallen`。
+  - **停車**：本機停止句、Nous 的 `stop`、控制台、低電壓、緊急停止都要能立刻停。
+  - **結果**：ack `accepted` 只代表「開始動」，**沒有** `mission_id`（不是任務）。做完、被停或失敗時送現有的事件 `walk_done`，帶同一個 `request_id`：
+    - `data.kind: "move"`，`data.result` 是 `done`／`stopped`／`failed`；
+    - `data.requested`（原本要的距離或角度）、`data.actual {distance_m, turn_deg}`（里程與陀螺儀讀值）、`data.duration_s`；
+    - `event.reason` 放原因（name 格式，A 線 2026-12-24 確認）。`stopped`：`local_voice`（停止句）、`voice_not_listening`、`stop`（Nous 的 stop）、`operator`（控制台）、`superseded`（新的 `move`）。`failed`：`low_voltage`、`imu_lost`、`timeout`、`estop`、`fell`、`hardware_fault`、`not_started`（履帶開不起來，例如沒有校正檔或 IMU 零偏還沒好）。
+    - 開始前就被拒絕的走 ack 的 `reason`，不會有 `walk_done`。
+- **`hello.move_limits`**（鴨子才有、可省略）：`{forward_m, backward_m, turn_deg, speed_mps}`，使用者決定的是 0.5、0.2、180，慢速。**Nous 只對帶了它的鴨子送 `move`**，超過上限在 Nous 端就拒絕並說出上限。
+- **`look.relative`**（可省略）：`true` 時各軸的值是相對鴨子目前頭部目標的位移（弧度），不是絕對角度。只送給 `hello.look_relative: true` 的鴨子：舊的 duckd 會拒收（`look` 的 params 不收多的欄位）。
+- **look 的 `ack.applied`**：一律是絕對目標（`relative` 也一樣），另外可帶 `hold_s`（到位後停幾秒才交還給鴨子自己的頭部編排；使用者決定 10 s，停留中不跟說話的人轉，這部分是 duckd 設定，不在協定）。`clamped: true` 時 Nous 照實說「只能轉到這裡」。
+- **`ack.cause`**（可省略，只在 rejected）：比 `reason` 細的原因，name 格式，讓 Nous 說得出真正的原因，不要說成「沒有這項能力」。例如 `reason: unsupported` 加上 `cause`：`head_not_engaged`（頭沒出力）、`head_engaging`（正在自動接手，很短，Nous 稍等再送；接手失敗後的 30 s 內回 `head_not_engaged`）、`head_releasing`（正在放回）、`rest_period`（休息時段，不是本機喚醒開始的對話）。舉例；ack 是開放物件，舊的 Nous 忽略它。
+- **舊的一端**：舊的 duckd 收到 `move` 或 `look.relative` 回 `rejected invalid`，不會動；Nous 本來就只送給 hello 帶了支援欄位的鴨子。舊的 Nous 忽略 `hello` 的新欄位、`ack.cause`、`applied.hold_s`；`walk_done` 本來就在事件列舉裡。
+- **安全不靠新欄位**：在場、電壓、急停、停止句都在鴨子本機判斷；Nous 沒送 `move` 就不會動。
+
 ## 變更紀錄
 
 v0 之後的變更（都沒有升版號；規則見[版本規則](#版本規則什麼時候可以不升版號2026-12-21-寫明)）：
@@ -176,6 +200,7 @@ v0 之後的變更（都沒有升版號；規則見[版本規則](#版本規則�
 | 2026-12-04 | `hello.wake_silence_s` | 忽略 |
 | 2026-12-21 | ack reason 新增 `not_present`、`voice_not_listening`、`no_path`、`forbidden`、`too_far_distance`、`too_far_uncertain`、`dock_not_installed`、`no_dock`、`already_there`、`cancelled`（ADR-0032） | 舊的 Nous 丟掉那則 ack，工具結果 `unknown` |
 | 2026-12-24 | `hello.dock_power`、指令 `dock_power`、`state.battery` 新欄位、`state.pi_power`、`charging_*` 的 `data.signal: dock_plug`（ADR-0033 提議，兩端還沒實作） | 舊的 duckd 對 `dock_power` 回 `rejected invalid`（Nous 只送給 hello 帶了 `dock_power` 的鴨子）；舊的 Nous 忽略新欄位 |
+| 2026-12-24 | 指令 `move`、`look.relative`、`hello.move_limits`、`hello.look_relative`、`ack.cause`、look 的 `applied.hold_s`（ADR-0034） | 忽略新欄位；新指令與 `relative` 驗不過就回 `rejected invalid`；只送給 hello 帶了支援欄位的鴨子 |
 
 ## 職責
 
