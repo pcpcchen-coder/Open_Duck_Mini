@@ -66,6 +66,8 @@ def summarize(leg: str, *, started: bool, ok: bool, reason=None, cause=None, dat
         if door is None:
             out["code"] = "not_reached"
         else:
-            closed = reason == "door_closed" and (data.get("door_view") or {}).get("face") == "flat"
+            view = data.get("door_view") or {}
+            # `above`：抬頭看到門口上方是通的（預設不看）。只能用來否定「門關著」
+            closed = reason == "door_closed" and view.get("face") == "flat" and view.get("above") != "open"
             out.update(code="door_closed" if closed else "room_unreachable", call="at_door", door=door.id)
     return out

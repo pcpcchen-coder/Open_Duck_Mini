@@ -504,13 +504,15 @@ class NavRunner:
     """一個任務的執行器。`request(req) -> dict | None` 是 duckd 本機控制介面（測試時換成假 duckd）。"""
 
     def __init__(self, nav: Navigator, request, clock=time.monotonic, cfg: RunnerConfig | None = None, front=None,
-                 arrive_rise: bool = True, stop_baseline=None, tags=None):
+                 arrive_rise: bool = True, stop_baseline=None, tags=None, look=None):
         """`front`：前方鏡頭的來源（`duck_nav.front.FrontReceiver` 或測試的假來源，要有 `poll(now)`）。
         只有 navigator 開了 `front_vision` 才有意義；None＝第一階段，沒有鏡頭。
         `arrive_rise`：到點放開看路時抬不抬頭（回到家由呼叫端照 `home_rise` 決定；其他地點抬頭進入對話姿勢）。"""
         self.nav, self.request, self.clock = nav, request, clock
         #: 標籤觀測的來源（`poll(now) -> list[TagObservation]`）；只有 `NavConfig.tag_localization` 打開才讀（ADR-0037）
         self.tags = tags
+        #: 向感知端要標籤或門口觀測的收送（`look_link.LookLink`）；None＝沒有打開
+        self.look = look
         self.arrive_rise = arrive_rise
         self._look_t = -math.inf
         self._look_paused = False  # 回充確認窗開著：不送看路請求
@@ -608,6 +610,7 @@ class NavRunner:
         now = self.clock()
         self._look(now)
         self._beat(now)
+        self._look_request(now)
         st = self.request({"cmd": "drive-status"})
         if st and st.get("ok"):
             self._status_ok_t = now
@@ -625,6 +628,12 @@ class NavRunner:
         if self.tags is not None and self.nav.cfg.tag_localization:
             frame.tags = list(self.tags.poll(now))
             frame.head_down = None if self._look_paused else self.result.head_look["at_pose"]
+        if self.look is not None:
+            tags, frame.door_looks = self.look.poll(now)
+            if self.nav.cfg.tag_localization:
+                frame.tags = tags
+                frame.head_down = None if self._look_paused else self.result.head_look["at_pose"]
+            frame.look_ok = self.look.allowed(self.nav._dr_distance)
         h = (st or {}).get("heading") or {} if st and st.get("ok") else {}
         if h.get("yaw_deg") is not None:
             self._last_heading = {"duckd_yaw_deg": float(h["yaw_deg"]), "duckd_t": h.get("t"), "runner_t": now}
@@ -740,6 +749,13 @@ class NavRunner:
             self.nav.note("head_unavailable", {"head_blocked": blocked})
         hl["last_blocked"] = blocked
         hl["at_pose"] = look.get("at_pose")
+
+    def _look_request(self, now: float) -> None:
+        """抬頭看標籤或門口的請求。在心跳之後送：感知端只認 duckd 心跳裡的任務編號，心跳還沒成功過就先不送。"""
+        if self.look is None:
+            return
+        mb = self.result.mission_beat
+        self.look.request(self.nav.look_request() if mb["sent"] > mb["failed"] else None, self.beat_id(), now, self.nav._dr_distance)
 
     def _pause_look(self, rise: bool) -> None:
         """回充確認窗開著（車停穩、在座上等 1～2 分鐘）：放開看路，頭回對話姿勢（整合線 2026-12-24 定；移動＝低頭、到了＝抬頭）。
@@ -875,6 +891,8 @@ class NavRunner:
         r.cause = cause
         if self._last_heading is not None:
             r.yaw_check["end"] = self._yaw_sample()
+        if self.look is not None:
+            self.look.stop(self.clock())  # 先讓感知端結束，再放開心跳
         self._release_look()
         self._release_beat()
         self._fail_express()

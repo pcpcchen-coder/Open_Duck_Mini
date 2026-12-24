@@ -1,7 +1,7 @@
 """門口那一片是不是關著的門板（ADR-0035 §6）。純幾何，輸入是前方鏡頭記下的地面 2D 點（ADR-0029 §8.2）。
 
 只有「整個門寬都被擋住、排成一條平的線、位置在門口那條線附近、後面看不到地面」才說 `flat`；其他一律不說是門。
-**限制**：一片和門一樣寬、放在門口的平面箱子，2D 點分不出來（要感知端給高度，共用筆記與 ADR-0035 §6.1）。
+**限制**：一片和門一樣寬、放在門口的平面箱子，2D 點分不出來。`above_door` 用感知端抬頭看的結果否定它（預設關，ADR-0035 §6.1）。
 驗證層級：單元測試＋mock 點。沒有真的深度資料、沒有實機；數值都是暫定。
 """
 
@@ -70,3 +70,20 @@ def door_view(door, from_xy, points, ground) -> dict:
             and beyond < BEYOND_CELLS)
     return {"face": "flat" if flat else "partial", "cover": round(cover, 2), "offset_m": round(offset, 2),
             "ground_beyond": beyond >= BEYOND_CELLS}
+
+
+def above_door(looks, min_obs: int, open_m: float) -> tuple[str, str]:
+    """抬頭看到的（`look_link.DoorObs` 清單）→ (`open`｜`unknown`, 原因)。`open`＝門口上方看得到後面，**不是**關著的門。
+
+    只有夠多張、而且每一張都說通的才算。任何一張量到別的東西、或說門的位置對不上，都是不知道，維持 2D 的判斷。
+    """
+    if any(o.reason == "distance_mismatch" for o in looks):
+        return "unknown", "distance_mismatch"
+    valid = [o for o in looks if o.valid]
+    if not valid:
+        return "unknown", looks[-1].reason if looks else "no_reply"
+    if any(o.open_above_m is None or o.open_above_m >= open_m or (o.top_m is not None and o.top_m >= open_m) for o in valid):
+        return "unknown", "not_open"
+    if len(valid) < min_obs:
+        return "unknown", "too_few"
+    return "open", "ok"

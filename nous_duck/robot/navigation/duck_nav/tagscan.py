@@ -70,8 +70,10 @@ class TagScan:
     def _go(self, stage: str, t: float) -> None:
         self.stage, self.t0 = stage, t
 
-    def _next_view(self, loc, cfg, t: float) -> bool:
+    def _next_view(self, loc, cfg, t: float, look_ok: bool | None = None) -> bool:
         """挑下一個方向：跳過已經看過的方向附近（同一個抬頭畫面裡的標籤已經一起收了）。"""
+        if look_ok is False:  # 感知端的時間上限快到了：再看也不會有回覆
+            return False
         if self.looked >= cfg.tag_max_views or (self.used and loc.pos_sigma <= cfg.tag_target_sigma_m):
             return False
         while self.views:
@@ -89,7 +91,7 @@ class TagScan:
         still = frame.stepping is not True
         if self.stage == "settle":
             if (still and el > 0.5) or el > 2.0:
-                if not self._next_view(loc, cfg, t):
+                if not self._next_view(loc, cfg, t, frame.look_ok):
                     return 0.0, True
         elif self.stage == "turn":
             e = wrap(self.head - loc.pose.yaw)
@@ -113,7 +115,7 @@ class TagScan:
         elif self.stage == "lower":
             # 移動（含原地轉）前先低頭；頭不能用或讀不到時最多等 tag_lower_s，之後照現有規則走
             if frame.head_down is True or el > cfg.tag_lower_s:
-                if not self._next_view(loc, cfg, t):
+                if not self._next_view(loc, cfg, t, frame.look_ok):
                     return 0.0, True
         return 0.0, False
 
