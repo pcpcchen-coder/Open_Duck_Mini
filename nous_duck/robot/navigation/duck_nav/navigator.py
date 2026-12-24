@@ -24,10 +24,11 @@ from .front import STALE, NearLayer, SeenLayer
 from .gait import GaitModel
 from .dock_confirm import ConfirmConfig, DockConfirm
 from .doorview import door_view
-from .geometry import Pose2D, rect_distance, to_body, to_map, wrap
+from .geometry import Pose2D, compose, inverse, rect_distance, to_body, to_map, wrap
 from .localization import Localizer, LocalizerConfig
 from .mapfile import DuckMap
 from .planner import CostMap, Plan, PlanError, PlannerConfig, plan_path
+from .dockalign import AlignConfig, DockLook, Look, dock_tags, solve
 from .tagscan import TagScan, plan_views
 from .tagview import HeadCam
 from .types import HeadTarget, NavOutput, SensorFrame
@@ -220,6 +221,12 @@ class NavConfig:
     tag_map_sigma_m: float = 0.03
     tag_map_sigma_yaw: float = math.radians(3.0)
     tag_range_frac: float = 0.03
+    #: 讀鏈輪里程時，也把原地轉造成的側移算進去（旋轉中心不在機身原點，轉 180° 位移約 6 cm）。旋轉中心用步態表的值，
+    #: **沒有量過**，所以預設關：關著時這段位移完全沒算。
+    odom_turn_shift: bool = False
+    #: 倒退進座前，在遠、近兩點停車看充電座上的標籤，對不準就不倒退（`dockalign`）。預設關；只用在純里程模式。只有模擬。
+    dock_align: bool = False
+    align: AlignConfig = field(default_factory=AlignConfig)
     #: 路線追蹤（邊走邊修方向）的轉向指令上限。預設 1.0（原本寫死的值，雙足與模擬行為不變）；
     #: 第一階段慢速首跑（`stage1_navigator(turn_rate=...)`）設成原地轉的轉速，邊走邊轉不會比原地轉快。
     steer_yaw_max: float = 1.0
@@ -514,6 +521,7 @@ class Navigator:
         self.last_mission, self.mission = m, None
         self._scan = None
         self._tag_scan = None
+        self._dock_look = None
 
     def _reset_drive_check(self, seen: bool | None = None) -> None:
         self._dc_since: float | None = None  # 直行條件從何時開始成立
@@ -645,9 +653,11 @@ class Navigator:
                 self._src_time["applied"] += max(frame.dt, 0.0) if abs(vx) > 1e-3 else 0.0
             else:
                 self._src_time["applied"] += max(frame.dt, 0.0) if abs(vx) > 1e-3 else 0.0
-        self.loc.predict(frame.dt, vx, vy, wz, gyro, vel_sigma_scale=noise)
         if self.mission is not None:
             self._dr_distance += math.hypot(vx, vy) * max(frame.dt, 0.0)
+        if cfg.odom_turn_shift and cfg.odom_source and frame.track_speed is not None:
+            vy = -wz * self._turn_shift()[0] / 2
+        self.loc.predict(frame.dt, vx, vy, wz, gyro, vel_sigma_scale=noise)
         if not cfg.dead_reckoning:  # 純里程模式：標籤只在停車抬頭時由 `tagscan` 收齊再融合一次
             self.loc.update(frame.tags)
         if frame.charging is True and self.map.dock is not None:
@@ -664,6 +674,8 @@ class Navigator:
         self.confirm.watch(self.t, frame.dock_power)
         if m.phase == "dock_confirm":
             self.confirm.spent_s += max(frame.dt, 0.0)
+        if self.looking_up:
+            self._look_s += max(frame.dt, 0.0)
 
         # ---- 2. 不分階段的安全規則 ----
         if frame.fallen:
@@ -792,6 +804,14 @@ class Navigator:
             return self._door_check_step(frame), head0
         if ph == "dock_approach":
             return self._dock_approach_step(frame), head0
+        if ph in ("dock_look_far", "dock_look_near"):
+            self._dock_look_step(frame)
+            return stop, head0
+        if ph == "dock_turn_out":
+            return self._dock_turn_out_step(), head0
+        if ph == "dock_settle" and self.cfg.dock_align and self.cfg.dead_reckoning:
+            self._dock_look_start("dock_look_near")
+            return stop, head0
         if ph == "dock_settle":
             if self.t - self._phase_t0 > 1.5:
                 _, yd = self._dock_xy()
@@ -830,17 +850,23 @@ class Navigator:
     # ---------------------------------------------------------------- 停車抬頭找標籤（純里程模式；`tagscan`）
     def _tag_reset(self) -> None:
         self._tag_scan: TagScan | None = None
+        self._dock_look: DockLook | None = None
+        self._looks: list[Look] = []
+        self._look_prior = None
+        self._look_s = 0.0  # 這個任務抬頭找標籤的時間合計
         self._tag_skip = 0.0
         self._tag_next_t = -math.inf
 
     @property
     def looking_up(self) -> bool:
         """停車抬頭找標籤中：執行器據此放開看路，讓頭抬到對話姿勢。"""
-        return self.mission is not None and self._tag_scan is not None and self._tag_scan.head_up
+        return self.mission is not None and any(s is not None and s.head_up for s in (self._tag_scan, self._dock_look))
 
     def _tag_maybe_start(self) -> None:
         if self.loc.pos_sigma <= max(self.cfg.tag_soft_sigma_m, self._tag_skip):
             return
+        if self.cfg.dock_align and self._look_s + (self.cfg.tag_max_views + 2) * self.cfg.tag_look_timeout_s > self.cfg.align.look_budget_s:
+            return  # 留給座前對位的兩次
         self._tag_next_t = self.t + 0.5  # 看不到標籤的地方不必每拍重算
         p = self.loc.pose
         if self.cm.blocked_xy(p.x, p.y):  # 離東西太近，不在這裡原地轉
@@ -1512,6 +1538,8 @@ class Navigator:
         elif m.kind == "go_to":
             extra = {"final_yaw": self._final_yaw} if self._final_yaw is not None else {}
             self._done({"uncertainty_m": round(self.loc.pos_sigma, 3), **self._travel(), **extra})
+        elif self.cfg.dock_align and self.cfg.dead_reckoning:
+            self._dock_look_start("dock_look_far")
         else:
             self._set_phase("dock_approach")
 
@@ -1577,12 +1605,86 @@ class Navigator:
         # 前進時步態也有固定的側滑：用「蟹行角」前饋抵銷，否則橫向誤差收不到 0。
         vx_f, vy_f, _ = self.gait.response(self.gait.FWD_CMD, 0.0)
         crab = -math.atan2(vy_f, vx_f) if abs(vx_f) > 1e-6 else 0.0
-        if xd <= BASE_TO_CONTACT_M + dock.staging_distance_m + shift_fwd:
+        near = cfg.align.near_m if cfg.dock_align and cfg.dead_reckoning else BASE_TO_CONTACT_M + dock.staging_distance_m + shift_fwd
+        if xd <= near:
             self._set_phase("dock_settle")  # 先停下站穩，讓標籤觀測把位置收斂，再檢查對位
             return (0.0, 0.0, 0.0)
         des = crab + max(-cfg.dock_max_heading, min(cfg.dock_max_heading, cfg.dock_k_y * err))
         w = max(-1.0, min(1.0, cfg.dock_k_h * (des - e)))
         return (self.gait.FWD_CMD, 0.0, w)
+
+    # ---- 倒退前的精準對位（`dockalign`，預設關）
+    def _dock_look_start(self, phase: str) -> None:
+        ids = dock_tags(self.map, self.cfg.align)
+        if not ids:  # 充電座上沒有標籤：不退回只靠里程倒退
+            self._align_fail("no_dock_tag")
+        elif self._look_s + self.cfg.tag_look_timeout_s > self.cfg.align.look_budget_s:
+            self._align_fail("look_budget")
+        else:
+            self._set_phase(phase)
+            self._dock_look = DockLook(set(ids), self.t)
+
+    def _align_fail(self, why: str, data: dict | None = None) -> None:
+        self._fail("dock_failed", {"cause": "dock_align", "detail": why, "attempts": self.mission.dock_attempts,
+                                   "realigns": self.mission.align_retries, "look_s": round(self._look_s, 1), **(data or {})})
+
+    def _dock_rel(self) -> Pose2D:
+        """里程估計的位姿，充電座座標。"""
+        xd, yd = self._dock_xy()
+        return Pose2D(xd, yd, wrap(self.loc.pose.yaw - self.map.dock.pose.yaw))
+
+    def _dock_look_step(self, frame: SensorFrame) -> None:
+        look, cfg, m = self._dock_look, self.cfg, self.mission
+        if not look.step(self, frame):
+            return
+        self._dock_look = None
+        far = m.phase == "dock_look_far"
+        here = self._dock_rel()
+        if far:
+            self._looks, self._look_prior = [], (here, (self.loc.pos_sigma, self.loc.yaw_sigma))
+        self._looks.append(Look(here, look.tags))
+        fix = solve(self._looks, dock_tags(self.map, cfg.align), *self._look_prior, HeadCam().x_m, cfg.align) if look.tags else None
+        data: dict = {"at": "far" if far else "near", "tags": sorted(look.tags)}
+        why = "not_seen" if fix is None else None
+        if fix is not None:
+            back = fix.pose.x - self._turn_shift()[0] - BASE_TO_CONTACT_M  # 轉身之後要倒多遠
+            lateral, e95 = fix.pose.y - self._dock_pre_turn_offset(), fix.end_95_m(back, cfg.align.turn_sigma)
+            data.update(lateral_mm=round(1000 * lateral), end_95_mm=round(1000 * e95), resid=round(fix.resid, 1))
+            if fix.resid > cfg.align.max_resid:
+                why = "inconsistent"  # 標籤貼錯、認錯，或里程差太多：不採用
+            else:
+                self._use_fix(fix)
+                if not far and e95 > cfg.align.max_end_95_m:
+                    why = "uncertain"
+                elif not far and abs(lateral) > cfg.align.max_lateral_m:
+                    why = "lateral"
+        self.note("dock_align", {**data, "result": why or "ok"})
+        if why is None:
+            self._set_phase("dock_approach" if far else "dock_turn")
+            return
+        m.align_retries += 1
+        if m.align_retries > cfg.align.max_realigns:
+            self._align_fail(why, data)
+        elif far:
+            self._dock_look_start("dock_look_far")
+        else:
+            self._set_phase("dock_turn_out")
+
+    def _use_fix(self, fix) -> None:
+        """照對位結果改估計的位置。之後的里程從這裡接續，已經記下的那幾次也搬到同一個里程座標。"""
+        d = self.map.dock.pose
+        shift = compose(fix.pose, inverse(self._looks[-1].odom))
+        self._looks = [Look(compose(shift, lk.odom), lk.tags) for lk in self._looks]
+        self.loc.set_pose(compose(d, fix.pose), math.sqrt(max(fix.cov[0, 0], fix.cov[1, 1])), math.sqrt(fix.cov[2, 2]))
+        self.loc.since_tag_s = 0.0
+
+    def _dock_turn_out_step(self):
+        """沒對準：轉成背對充電座再往前開回遠點。不倒車退出去，後面看不到。"""
+        e = wrap(self.map.dock.pose.yaw - self.loc.pose.yaw)
+        if abs(e) <= self.cfg.tag_turn_tol or self.t - self._phase_t0 > 30.0:
+            self._set_phase("dock_retreat")
+            return (0.0, 0.0, 0.0)
+        return (0.0, 0.0, math.copysign(self.gait.TURN_CMD if abs(e) > 0.6 else self.gait.TURN_CMD_FINE, e))
 
     def _dock_turn_step(self):
         """原地轉 180°，背對充電座。角度靠陀螺儀（定位的偏航）；快到時提早放掉指令，讓它自己滑到位。"""
@@ -1630,10 +1732,12 @@ class Navigator:
             return (0.0, 0.0, 0.0)
         gap = xd - BASE_TO_CONTACT_M
         # 倒退時，車頭往左偏（e > 0）會讓機身往 −Y 走；yd > 0 時要 e > 0。
-        lim = cfg.dock_back_heading if gap > cfg.dock_back_hold_m else 0.0
+        aligned = cfg.dock_align and cfg.dead_reckoning
+        k_y, heading = (cfg.align.back_k_y, cfg.align.back_heading) if aligned else (cfg.dock_back_k_y, cfg.dock_back_heading)
+        lim = heading if gap > cfg.dock_back_hold_m else 0.0
         # 控制的是「照目前的側滑退到底時會停在哪裡」，不是現在的橫向位置。
         y_final = yd + self._back_drift_ratio() * max(gap, 0.0)
-        des = max(-lim, min(lim, cfg.dock_back_k_y * y_final))
+        des = max(-lim, min(lim, k_y * y_final))
         w = max(-0.3, min(0.3, self._back_trim_w() + cfg.dock_back_k_h * (des - e)))
         return (self.gait.BACK_CMD, 0.0, w)
 

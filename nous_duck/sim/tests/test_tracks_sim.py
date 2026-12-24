@@ -289,3 +289,52 @@ def test_errand_trip_from_dock_and_back():
     lp = S.ErrandLoop("none", 0, door_closed=True)
     g = lp.leg("go", S.GOALS["room"])
     assert (g["code"], g["call"], g["hits"]) == ("door_closed", "at_door", 0) and g["true_xy"][1] < 3.7
+
+
+# ---- 倒退前的座前對位（`dockalign`，預設關）：從座前 1.3 m 開始回充，平面模擬＋mock 標籤
+def _return_from_front(seed=325, blind=False, **nav):
+    from duck_nav import tapgo as T
+    from duck_nav.dockalign import AlignConfig
+    from tracks_sim.errand_study import ErrandLoop
+    lp = ErrandLoop("dock2", seed, nav={"odom_turn_shift": True, "align": AlignConfig(**nav)})
+    lp.body.pose, at = Pose2D(1.6, 1.55, 3.1), Pose2D(1.6, 1.5, math.pi)
+    lp.start = T.PoseState(at, 0.05, 0.05, "mission_end")
+    if blind:
+        lp.tagcam.observe = lambda *a: []
+    sent, apply = [], lp.body.apply
+    lp.body.apply = lambda out: (sent.append(out.vx), apply(out))
+    return lp.leg("return", None), sent
+
+
+def test_dock_align_then_back_in():
+    r, sent = _return_from_front()
+    assert r["code"] == "docked" and r["real"] and r["attempts"] == 1
+    assert [q["at"] for q in r["looks"]][:2] == ["far", "near"] and r["looks"][-1]["result"] == "ok"
+    assert min(sent) < 0 and r["look_s"] < 120
+
+
+def test_dock_align_never_backs_up_without_seeing_the_tags():
+    """看不到標籤：不退回只靠里程倒退，也不倒車離開；停在座前回報。"""
+    r, sent = _return_from_front(blind=True)
+    assert r["code"] == "return_failed" and r["cause"] == "dock_align" and r["attempts"] == 0
+    assert min(sent) >= 0.0
+
+
+def test_dock_align_gives_up_when_the_look_time_runs_out():
+    r, sent = _return_from_front(look_budget_s=10.0)
+    assert r["code"] == "return_failed" and r["cause"] == "dock_align" and r["attempts"] == 0
+    assert r["look_s"] <= 10.0 and min(sent) >= 0.0
+
+
+def test_odometry_counts_the_sideways_shift_of_turning():
+    """讀鏈輪里程時，轉 180° 造成的位移（旋轉中心不在機身原點）要算進去；預設關時差約 6 cm。"""
+    from duck_nav.runner import stage1_navigator
+    from duck_nav.types import SensorFrame
+    out = {}
+    for on in (False, True):
+        nav = stage1_navigator(synthetic_home(), odom_turn_shift=on)
+        nav.loc.set_pose(Pose2D(1.0, 1.5, 0.0))
+        for i in range(100):
+            nav.step(SensorFrame(t=i * 0.02, dt=0.02, gyro_z=math.pi / 2, applied_cmd=(0.0, 0.0, math.pi / 2), track_speed=0.0))
+        out[on] = nav.loc.pose.x - 1.0
+    assert abs(out[False]) < 0.001 and out[True] == pytest.approx(-0.0624, abs=0.004)

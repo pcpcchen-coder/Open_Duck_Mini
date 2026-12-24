@@ -143,6 +143,8 @@ class HeadTagCameraConfig:
     focal_sigma: float = 0.02
     cam_yaw_sigma: float = math.radians(1.0)
     pitch_sigma_deg: float = 3.0
+    #: 每次停車、每張標籤各抽一次的距離誤差（標準差，m）：同一次停車的影像錯得一樣，取中位數消不掉。0＝不加
+    range_bias_sigma: float = 0.0
 
 
 class HeadTagCamera:
@@ -157,9 +159,14 @@ class HeadTagCamera:
         self.extra_boxes: list[tuple[tuple[float, float, float, float], float]] = []
         #: 認錯編號：{真的 id: 回報的 id}
         self.misread: dict[int, int] = {}
+        self._bias_rng = np.random.default_rng(seed + 77)
+        self._bias: dict[int, float] = {}
+        self._bias_at: tuple[float, float] | None = None
 
     def observe(self, pose: Pose2D, pitch_deg: float) -> list[TagObservation]:
         c, cam = self.cfg, self.cam
+        if self._bias_at is None or math.hypot(pose.x - self._bias_at[0], pose.y - self._bias_at[1]) > 0.05:
+            self._bias, self._bias_at = {}, (pose.x, pose.y)
         boxes = map_boxes(self.map) + self.extra_boxes
         look = Pose2D(pose.x, pose.y, pose.yaw + self.cam_yaw)
         out = []
@@ -174,6 +181,8 @@ class HeadTagCamera:
             s_y = c.yaw_sigma_base * (1.0 + r**2) / max(math.cos(s.view_deg * DEG), 0.4)
             b = math.atan2(by, bx - cam.x_m) - self.cam_yaw + self.rng.normal(0, s_b)
             rn = r * self.focal + self.rng.normal(0, s_r)
+            if c.range_bias_sigma > 0:
+                rn += self._bias.setdefault(tag.id, float(self._bias_rng.normal(0, c.range_bias_sigma)))
             out.append(TagObservation(self.misread.get(tag.id, tag.id), cam.x_m + rn * math.cos(b), rn * math.sin(b),
                                       wrap(tag.yaw - pose.yaw + self.rng.normal(0, s_y)),
                                       sigma_xy=math.hypot(s_r, r * s_b) + 0.005, sigma_yaw=s_y, mock=True))

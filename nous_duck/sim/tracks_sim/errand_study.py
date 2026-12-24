@@ -25,8 +25,9 @@ import numpy as np
 from duck_nav import errand as ER
 from duck_nav import tapgo as T
 from duck_nav.gait import CONTROL_DT
-from duck_nav.geometry import Pose2D
-from duck_nav.mock_sensors import HeadTagCamera, MockDockContact, MockFrontCamera
+from duck_nav.geometry import Pose2D, to_body, wrap
+from duck_nav.mapfile import Tag
+from duck_nav.mock_sensors import HeadTagCamera, HeadTagCameraConfig, MockDockContact, MockFrontCamera
 from duck_nav.navigator import BASE_TO_CONTACT_M
 from duck_nav.runner import stage1_navigator
 from duck_nav.tagview import HEAD_UP_DEG, LOOK_DOWN_DEG
@@ -40,21 +41,42 @@ from .tag_study import ARRIVED_M, LAYOUTS, with_tags
 GOALS = {"near": (1.4, 2.2), "hall": (2.6, 3.5), "room": (1.6, 4.8)}
 #: 標籤的貼法：3 張（家旁邊、房間裡、門旁），以及再加一張在充電座正上方
 ERRAND_LAYOUTS = {"none": [], "tags3": LAYOUTS["end2_door1"], "tags3_dock": LAYOUTS["end2_door1"] + [(0.001, 1.5, 0.0)]}
+#: 座前對位用：充電座立板上的標籤，左右位置（m）；高度與間距挑在 0.7 m 與 1.25 m 抬頭都看得到
+DOCK_TAGS = {"dock1": (0.0,), "dock2": (-0.15, 0.15)}
+DOCK_TAG_X, DOCK_TAG_Z = 0.06, 0.70
 CLOSED_DOOR = (1.2, 3.97, 2.0, 4.03)
 PLUG_EVERY_S = 10.0
 
 
 class ErrandLoop:
-    def __init__(self, layout: str, seed: int, door_closed: bool = False):
+    """`dock1`／`dock2`：3 張路上的標籤，加充電座上 1 或 2 張，並打開座前對位。其餘參數是給對位用的誤差（標準差，假設值）：
+    `map_err_m` 充電座標籤貼的位置量錯、`range_err_m` 每次停車每張的距離誤差、`turn_err_deg` 轉 180° 的角度誤差、
+    `back_slip` 倒退時每公尺往旁邊滑多少公尺（每趟固定）。都是 0 時和原本的模擬完全一樣。"""
+
+    def __init__(self, layout: str, seed: int, door_closed: bool = False, map_err_m: float = 0.0, range_err_m: float = 0.0,
+                 turn_err_deg: float = 0.0, back_slip: float = 0.0, icr_x: float | None = None, nav: dict | None = None):
         base = synthetic_home()
-        self.map = replace(with_tags(base, ERRAND_LAYOUTS[layout], 0.15, 0.9), dock=base.dock)
+        self.align = layout in DOCK_TAGS
+        self.map = replace(with_tags(base, ERRAND_LAYOUTS["tags3" if self.align else layout], 0.15, 0.9), dock=base.dock)
+        err, true_map = np.random.default_rng(seed + 9000), self.map
+        if self.align:
+            on_dock = [Tag(100 + i, 0.15, DOCK_TAG_X, base.dock.pose.y + y, DOCK_TAG_Z, 0.0) for i, y in enumerate(DOCK_TAGS[layout])]
+            self.map = replace(self.map, tags={**self.map.tags, **{t.id: t for t in on_dock}})
+            moved = [replace(t, x=t.x + map_err_m * err.normal(), y=t.y + map_err_m * err.normal()) for t in on_dock]
+            true_map = replace(self.map, tags={**self.map.tags, **{t.id: t for t in moved}})
+        self.turn_err, self.slip_ratio, self.err = math.radians(turn_err_deg), back_slip * float(err.normal()), err
+        self.backs: list[dict] = []
+        self.watch = self.align or bool(turn_err_deg or back_slip)
         self.tags_on = layout != "none"
         rng = np.random.default_rng(seed + 5000)
         slip = SlipConfig(yaw_eff=0.61, gyro_bias=float(rng.normal(0, 0.001)))
         d = T.dock_base(self.map.dock)
         # 停在座上的真實位置也有一點誤差（假設值）
         self.body = TrackedBody(self.map, Pose2D(d.x, d.y + rng.normal(0, 0.005), d.yaw + rng.normal(0, 0.01)), seed=seed, slip=slip)
-        self.tagcam = HeadTagCamera(self.map, seed=seed + 1)
+        if icr_x is not None:  # 真實的旋轉中心和導航以為的不同（導航用質心推的值，沒量過）
+            self.body.p = replace(self.body.p, com_x=icr_x)
+        self.nav_over = nav or {}
+        self.tagcam = HeadTagCamera(true_map, seed=seed + 1, config=HeadTagCameraConfig(range_bias_sigma=range_err_m))
         self.walls = [s.rect for s in self.map.structures]
         if door_closed:
             self.body.extra_boxes = [CLOSED_DOOR]
@@ -93,25 +115,31 @@ class ErrandLoop:
         from_ = replace(st, pose=T.undock_end(self.map.dock, dcfg.undock_m), maybe_on_dock=False) if st.maybe_on_dock else st
         chk = T.Checker(self.map, speed=ER.SPEED, turn_rate=ER.TURN_RATE).check(from_, gx, gy, None, here_ok=home, suggest=False)
         nav = stage1_navigator(self.map, speed=ER.SPEED, turn_rate=ER.TURN_RATE, dr_max_distance_m=T.DEFAULT_MAX_DISTANCE, front_vision=True, door_check=True,
-                               tag_localization=self.tags_on, dock_confirm_origin="voice", mission_timeout_s=max_s)
+                               tag_localization=self.tags_on, dock_align=self.align, dock_confirm_origin="voice", mission_timeout_s=max_s, **self.nav_over)
         nav.mock = True
         nav.loc.set_pose(st.pose, st.sigma_xy, st.sigma_yaw)
         nav.on_dock = st.maybe_on_dock
         t0, hits0, n_arm, events = b.t, b.collisions, len(b.arm_entries), []
         r = nav.return_home() if home else nav.go_to_point(gx, gy)
         assert r["status"] == "accepted", r
-        settle = 50
+        settle, phase, gyro_k = 50, None, 0.0
+        self.backs = []
         while (nav.mission is not None or settle > 0) and b.t - t0 < max_s + 5:
             settle -= nav.mission is None
             up = HEAD_UP_DEG if nav.looking_up else LOOK_DOWN_DEG
             self.pitch += max(-15.0 * CONTROL_DT, min(15.0 * CONTROL_DT, up - self.pitch))
             seen = self.tagcam.observe(b.true_pose, self.pitch) if self.tags_on and self.pitch > LOOK_DOWN_DEG + 5 and self.n % 10 == 0 else []
-            f = SensorFrame(t=b.t, dt=CONTROL_DT, tags=seen, gyro_z=b.gyro_z, applied_cmd=tuple(b.cmd), stepping=bool(b.stepping),
+            f = SensorFrame(t=b.t, dt=CONTROL_DT, tags=seen, gyro_z=b.gyro_z * (1.0 + gyro_k), applied_cmd=tuple(b.cmd), stepping=bool(b.stepping),
                             moving=bool(b.stepping), track_speed=abs(b.vl + b.vr) / 2, head_down=abs(self.pitch - LOOK_DOWN_DEG) < 5.0,
                             front=self._front(b.t), dock_power=self._dock_power(b.t))
             out = nav.step(f)
             events += out.events
+            before = b.true_pose
             b.apply(out)
+            if self.watch:
+                new = nav.mission.phase if nav.mission is not None else None
+                gyro_k = self._watch_back(nav, phase, new, before, gyro_k)
+                phase = new
             self.n += 1
         m, pose = nav.last_mission, nav.loc.pose
         data = next((e.get("data") or {} for e in reversed(events) if e["event"] in ("mission_done", "mission_failed")), {})
@@ -128,7 +156,38 @@ class ErrandLoop:
                 "arms": [{k: round(v, 4) for k, v in a.items()} for a in b.arm_entries[n_arm:]], "time_s": b.t - t0, "sigma_m": nav.loc.pos_sigma,
                 "est_err_m": math.hypot(p.x - pose.x, p.y - pose.y), "true_xy": [round(p.x, 2), round(p.y, 2)],
                 "fixes": sum((q.get("data") or {}).get("detail") == "tag_fix" for q in events), "hits": b.collisions - hits0,
-                "door_view": data.get("door_view")}
+                "door_view": data.get("door_view"),
+                **({"backs": self.backs} if self.watch else {}),
+                **({"look_s": round(nav._look_s, 1), "realigns": m.align_retries,
+                    "looks": [q["data"] for q in events if (q.get("data") or {}).get("detail") == "dock_align"]} if self.align else {})}
+
+    def _watch_back(self, nav, was: str | None, now: str | None, before: Pose2D, gyro_k: float) -> float:
+        """加上轉身與倒退的誤差，並記下每次倒退的誤差從哪裡來（真實值減估計值，充電座座標）。回傳陀螺儀的比例誤差。"""
+        b, d = self.body, self.map.dock.pose
+
+        def off():
+            t, e = b.true_pose, nav.loc.pose
+            return to_body(d, t.x, t.y)[1] - to_body(d, e.x, e.y)[1], wrap(t.yaw - e.yaw), to_body(d, t.x, t.y)
+
+        if now == "dock_turn" and was in ("dock_look_near", "dock_settle"):
+            y, yaw, at = off()
+            self.backs.append({"x0": at[0], "y_true0": at[1], "align_y": y, "align_yaw": yaw, "slip": 0.0})
+            return self.turn_err * float(self.err.normal()) / math.pi
+        if now == "dock_back" and self.backs:
+            r = self.backs[-1]
+            if was != "dock_back":
+                y, yaw, _ = off()
+                r.update(turn_y=y - r["align_y"], turn_yaw=wrap(yaw - r["align_yaw"]), entry=len(b.arm_entries))
+            p = b.true_pose
+            ds = math.hypot(p.x - before.x, p.y - before.y) * self.slip_ratio
+            q = Pose2D(p.x - ds * math.sin(p.yaw), p.y + ds * math.cos(p.yaw), p.yaw)
+            if ds and not b._blocked(q)[0]:
+                b.pose = q
+                if len(b.arm_entries) == r["entry"]:
+                    r["slip"] += ds
+            if "lateral" not in r and len(b.arm_entries) > r["entry"]:
+                r.update(lateral=b.arm_entries[-1]["lateral_m"], x1=to_body(d, p.x, p.y)[0])
+        return gyro_k if now == "dock_turn" else 0.0
 
 
 def why_not_docked(leg: dict) -> str | None:
@@ -136,6 +195,8 @@ def why_not_docked(leg: dict) -> str | None:
     `short`＝倒到底，沒碰扶手也沒接上；`other`＝其他。"""
     if leg["code"] == "docked":
         return None if leg["real"] else "other"
+    if leg["cause"] == "dock_align" and not any(a["hits"] for a in leg["arms"]):
+        return "gave_up"  # 對不準就沒倒：比碰到扶手安全，但一樣不算成功
     if any(a["hits"] for a in leg["arms"]) or (leg["attempts"] and leg["hits"]):
         return "arms"
     if leg["attempts"]:
@@ -143,12 +204,29 @@ def why_not_docked(leg: dict) -> str | None:
     return "position" if leg["cause"] == "dead_reckoning_limit" else "other"
 
 
+def back_errors(legs: list[dict]) -> dict | None:
+    """倒退進到扶手前緣時，左右誤差各來自哪一項（mm，絕對值的中位數與 95%）。每次倒退算一筆。"""
+    q = [b for leg in legs for b in leg.get("backs") or [] if "lateral" in b]
+    if not q:
+        return None
+
+    def stat(f):
+        v = [abs(1000 * f(b)) for b in q]
+        return [round(float(np.percentile(v, p)), 1) for p in (50, 95)]
+
+    def run(b):  # 轉身後（往外移約 6 cm）倒退到扶手前緣的距離
+        return b["x0"] + 0.062 - b["x1"]
+    return {"n": len(q), "total": stat(lambda b: b["lateral"]),
+            "position": stat(lambda b: b["align_y"] - run(b) * b["align_yaw"]),  # 轉身前的位置與航向估不準（兩者會互相抵銷，要合起來看）
+            "turn": stat(lambda b: run(b) * b["turn_yaw"]), "slip": stat(lambda b: b["slip"])}
+
+
 def rss_mb() -> float:
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1e6 if sys.platform == "darwin" else 1e3)
 
 
 def trip(job: dict) -> dict:
-    lp = ErrandLoop(job["layout"], job["seed"], job.get("door_closed", False))
+    lp = ErrandLoop(job["layout"], job["seed"], job.get("door_closed", False), **job.get("err", {}))
     go = lp.leg("go", GOALS[job["goal"]])
     return {**job, "go": go, "back": lp.leg("return", None) if go["call"] != "none" else None, "rss_mb": rss_mb()}
 
@@ -183,14 +261,30 @@ def summary(rows: list[dict]) -> dict:
             "why_not_docked": dict(sorted(why.items())),
             "first_entry_lat_mm_p50_p95": [round(1000 * float(np.percentile([abs(a["lateral_m"]) for a in first], q)), 1) for q in (50, 95)] if first else None,
             "first_entry_yaw_deg_p50_p95": [round(math.degrees(float(np.percentile([abs(a["yaw_rad"]) for a in first], q))), 1) for q in (50, 95)] if first else None,
+            "back_errors_mm": back_errors(backs), "realigns": sum(b.get("realigns", 0) for b in backs),
+            "look_s_max": max((b.get("look_s", 0) for b in backs), default=0), "back_time_p50": round(float(np.median([b["time_s"] for b in backs]))) if backs else None,
             "touched": sum(leg["hits"] > 0 for leg in gos + backs), "time_s_p50": round(float(np.median(t))) if t else None,
             "time_s_max": round(max(t)) if t else None,
             "go_time_p50": round(float(np.median([g["time_s"] for g in gos]))), "fixes": round(sum(leg["fixes"] for leg in gos + backs) / len(rows), 1)}
 
 
+#: 座前對位的基準誤差（假設值，沒有量過）
+BASE_ERR = {"turn_err_deg": 0.5, "back_slip": 0.02, "range_err_m": 0.005, "map_err_m": 0.005, "nav": {"odom_turn_shift": True}}
+
+
+def align_groups() -> list[dict]:
+    scenes = (("near", False), ("hall", False), ("room", False), ("room", True))
+    out = [{"name": "只修里程", "layout": "tags3", "goal": g, "door_closed": c, "err": BASE_ERR} for g, c in (scenes[0], scenes[2])]
+    out += [{"name": n, "layout": lay, "goal": g, "door_closed": c, "err": BASE_ERR} for n, lay in (("一張", "dock1"), ("兩張", "dock2")) for g, c in scenes]
+    one = {"轉身 1.5°": {"turn_err_deg": 1.5}, "倒退打滑 4%": {"back_slip": 0.04}, "標籤貼錯 10 mm": {"map_err_m": 0.01}, "標籤貼錯 20 mm": {"map_err_m": 0.02},
+           "距離誤差 10 mm": {"range_err_m": 0.01}, "距離誤差 20 mm": {"range_err_m": 0.02}, "旋轉中心 -0.016": {"icr_x": -0.016}, "旋轉中心 -0.046": {"icr_x": -0.046}}
+    return out + [{"name": n, "layout": "dock2", "goal": "room", "door_closed": False, "err": {**BASE_ERR, **e}} for n, e in one.items()]
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--time", action="store_true")
+    ap.add_argument("--align", action="store_true", help="座前對位的各組（和不加時同樣的種子可以直接比）")
     ap.add_argument("--seeds", type=int, default=20)
     ap.add_argument("--first-seed", type=int, default=0)
     ap.add_argument("--workers", type=int, default=5)
@@ -204,6 +298,8 @@ def main(argv=None) -> int:
         return 0
     groups = [{"layout": lay, "goal": g, "door_closed": c} for g, c in (("near", False), ("hall", False), ("room", False), ("room", True))
               for lay in ERRAND_LAYOUTS]
+    if a.align:
+        groups = align_groups()
     jobs = [{**g, "seed": s, "g": i} for i, g in enumerate(groups) for s in range(a.first_seed, a.first_seed + a.seeds)]
     t0 = time.time()
     with ProcessPoolExecutor(a.workers) as ex:
