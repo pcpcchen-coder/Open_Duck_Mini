@@ -36,6 +36,7 @@ from .presence import CONVERSATION_STATES, EXPRESSION, PresenceState, head_targe
 from .protocol import PROTOCOL_VERSION, Protocol
 from .track import SoundTrackConfig, SoundTracker
 from .voice_mission import VoiceMissions, ack_reason
+from .voice_move import VoiceMoves, limits_view
 
 ensure_sibling_packages()
 try:
@@ -216,6 +217,8 @@ class Duckd:
         self._rest_guard_idle_noted = False
         #: 用說的出發（ADR-0032）：__main__ 給了 --nav-map／--nav-python 才打開（missions.cfg）
         self.missions = VoiceMissions(self, None)
+        #: 用說的短距離移動（duck-link `move`，ADR-0034）：有 --tracks 與 duck-voice 通道才支援
+        self.drive_moves = VoiceMoves(self)
         self._battery_next = -math.inf  # 下一次可以插播的時間
         self._battery_shown_level = "ok"  # 最近一次插播（並提示音效）時的等級：等級升高才再提示音效
         self.battery_alerts = 0  # 插播了幾次
@@ -329,7 +332,7 @@ class Duckd:
             caps[name] = {"status": status, **({"reason": reason[:120]} if reason else {})}
 
         if self.body_profile.legless and self.tracks is not None:
-            put("walk", "unsupported", "track drive: local control only (duckd-ctl drive-*), not verified on hardware")
+            put("walk", "unsupported", "no biped gait on the legless body; use the move command (short track moves), not verified on hardware")
         elif self.body_profile.legless:
             put("walk", "unsupported", "legless body profile: biped gait removed; track drive not enabled (--tracks)")
         else:
@@ -420,6 +423,8 @@ class Duckd:
             **({"speech_emotions": self.eyes.speech_emotions} if self.eyes else {}),
             sounds=[],
             wake_silence_s=self.wake_silence_s,
+            look_relative=True,
+            **({"move_limits": limits_view()} if self.drive_moves.supported else {}),
             **self._voice_hello(),
         )
 
@@ -481,7 +486,8 @@ class Duckd:
 
     # ================================================================ 連線
     def _hello_signature(self):
-        return (tuple(self.listed_gestures()), repr(self.public_moves()), repr(self._voice_hello()), self.wake_silence_s)
+        return (tuple(self.listed_gestures()), repr(self.public_moves()), repr(self._voice_hello()), self.wake_silence_s,
+                self.drive_moves.supported)
 
     def _maybe_resend_hello(self, now: float) -> None:
         """動作清單、語音辨識詞或喚醒後等待秒數變了（對應表改了、頭接手或放開、功能開關、設定頁）→ 重送 hello
@@ -557,6 +563,7 @@ class Duckd:
             applied=d.applied,
             clamped=True if d.clamped else None,
             data=data,
+            cause=None if d.accepted else d.cause,
         )
         self._acks[request_id] = ack
         while len(self._acks) > DEDUPE_SIZE:
@@ -576,7 +583,8 @@ class Duckd:
             return
         if action in REST_GUARDED_ACTIONS and self._rest_guard(now):
             self._note_rest_guard(action, now)
-            self._ack(rid, Decision(False, "unsupported", "head is not engaged (rest period: not a local wake)"))
+            self._ack(rid, Decision(False, "unsupported", "head is not engaged (rest period: not a local wake)",
+                                    cause="rest_period"))
             return
         try:
             handler = getattr(self, f"_do_{action}", None)
@@ -596,11 +604,14 @@ class Duckd:
             if action in ("look", "gesture"):
                 self._latency_from = now
 
-    def _voice_ack(self, rid: str, accepted: bool, mission_id: str | None = None, code: str | None = None) -> None:
-        """語音任務延後送的 ack。拒絕時 reason 用 duck-link 的列舉（ADR-0032 新增的值），精確代碼放 detail。"""
+    def _voice_ack(self, rid: str, accepted: bool, mission_id: str | None = None, code: str | None = None,
+                   detail: str | None = None, cause: str | None = None, applied: dict | None = None,
+                   clamped: bool = False) -> None:
+        """語音任務與 move 延後送的 ack。拒絕時 reason 用 duck-link 的列舉（ADR-0032 新增的值），精確代碼放 detail。"""
         ack = self.protocol.make("ack", request_id=rid, status="accepted" if accepted else "rejected",
-                                 reason=None if accepted else ack_reason(code or ""), detail=None if accepted else code,
-                                 mission_id=mission_id)
+                                 reason=None if accepted else ack_reason(code or ""), detail=None if accepted else (detail or code)[:200],
+                                 mission_id=mission_id, cause=None if accepted else cause, applied=applied,
+                                 clamped=True if clamped else None)
         self._acks[rid] = ack
         while len(self._acks) > DEDUPE_SIZE:
             self._acks.popitem(last=False)
@@ -622,6 +633,7 @@ class Duckd:
         return Decision(True), self.state_fields()
 
     def _do_stop(self, params, ttl_ms, now, rid):
+        self.drive_moves.stop(now, "stop")
         self.missions.cancel(now, "stop")  # 語音任務：操作者身分停車、取消（ADR-0032 §6）
         d = self.arbiter.stop(now)
         self._cancel_gesture("stop")
@@ -634,11 +646,24 @@ class Duckd:
         return self.arbiter.resume(now)
 
     def _do_walk(self, params, ttl_ms, now, rid):
+        if self.body_profile.legless:  # 拆腿版沒有步態：照實說，不要回雙足的理由
+            return Decision(False, "unsupported", self.capabilities()["walk"].get("reason"), cause="legless")
         return self.arbiter.request_walk(params, ttl_ms, now)
+
+    def _do_move(self, params, ttl_ms, now, rid):
+        d = self.drive_moves.request(params, ttl_ms, rid, now)
+        return DEFER if d is None else d
+
+    def _head_cause(self) -> str:
+        """頭沒出力時的細原因（ack.cause）：對話中正要自動接手（很短）是 head_engaging，Nous 等一下再送一次。"""
+        if (self.presence.state in CONVERSATION_STATES and self.features["head_auto_engage"]
+                and self.auto_engage["state"] != "blocked"):
+            return "head_engaging"
+        return "head_not_engaged"
 
     def _busy_head(self) -> Decision | None:
         if self._releasing_until is not None:
-            return Decision(False, "unsupported", "head is being released")
+            return Decision(False, "unsupported", "head is being released", cause="head_releasing")
         return None
 
     def _do_look(self, params, ttl_ms, now, rid):
@@ -648,6 +673,11 @@ class Duckd:
         # 對話中（使用者叫它轉頭）不受接手視窗（±head.window_deg）限制，只受各軸上下限（頭左右預設 ±45°）。
         # 使用者 2026-12-24「可以，最多到左右 45°」（整合線轉述）。對話外（Nous 主動、閒置）視窗照舊
         talking = self.presence.state in CONVERSATION_STATES
+        if not self.arbiter.head_enabled:
+            return Decision(False, "unsupported", "head is not engaged", cause=self._head_cause())
+        if params.get("relative"):  # 各軸是相對「目前頭部目標」的位移；ack 的 applied 一律是絕對目標
+            goal = self.arbiter.head_goal
+            params = {k: goal[k] + float(v) if k in HEAD_JOINTS else v for k, v in params.items() if k != "relative"}
         d = self.arbiter.request_look(params, ttl_ms, now, window=not talking)
         if d.accepted:
             self._cancel_gesture("interrupted")
@@ -676,7 +706,7 @@ class Duckd:
         if not self.features["gestures"]:
             return Decision(False, "unsupported", "gestures: disabled in duck settings")
         if not self.arbiter.head_enabled:
-            return Decision(False, "unsupported", "head is not engaged")
+            return Decision(False, "unsupported", "head is not engaged", cause=self._head_cause())
         if name not in self.listed_gestures():
             return Decision(False, "unsupported", f"gesture {name} is not verified on hardware profile {self.hardware_profile}")
         gate = self.arbiter.check_motion(now)
@@ -800,7 +830,7 @@ class Duckd:
         if busy:
             return busy
         if not self.arbiter.head_enabled:
-            return Decision(False, "unsupported", "head is not engaged")
+            return Decision(False, "unsupported", "head is not engaged", cause=self._head_cause())
         src = self.percept.source(target, 5.0) if self.percept else None
         if src is None or not src.ok:
             return Decision(False, "unsupported", f"tracking_{target}: no perception source is feeding duckd")
@@ -2315,6 +2345,7 @@ class Duckd:
             self._local_conv_step(now)
             self._mission_inputs(now)
             self.missions.step(now)
+            self.drive_moves.step(now)
             if r.estop and not a.estop_reason:
                 a.estop(r.estop, now)
                 self._cancel_gesture("estop")

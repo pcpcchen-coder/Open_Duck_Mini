@@ -1,0 +1,370 @@
+"""用說的短距離移動（duck-link `move`，ADR-0034）的 duckd 端，加上相對轉頭與 `ack.cause`。
+
+履帶是真的 TrackDrive 接模擬匯流排（MockBus 輪模式，mock）＋假陀螺儀（mock）；duck-voice 是假的（mock）；身體是 MockBody。
+**不代表真的走了多遠、轉了多少**，沒有 Pi、沒有實機。
+"""
+import json
+import math
+
+import pytest
+from conftest import make_harness
+from test_tracks import DRIVE_IDS, steps_written
+from test_tracks_heading import rig as track_rig
+from test_voice_mission import FakeVoice
+from test_wake import wake
+
+from duckd.limits import Limits
+from duckd.percept import PerceptInput
+from duckd.voice_mission import NavConfig
+from servo_console.body_profile import LEGLESS_TORQUE_LOCKED_IDS, load_body_profile
+
+RID = "req_move_00001"
+
+
+class Rig:
+    def __init__(self, tmp_path):
+        self.t = [100.0]
+        self.p = PerceptInput(lambda: self.t[0])
+        self.voice = FakeVoice()
+        self.voice.percept = self.p
+        self.h = make_harness(percept=self.p, voice=self.voice)
+        self.core = self.h.core
+        self.core.read_throttled = lambda: 0
+        self.tracks, self.bus, self.gyro = track_rig(tmp_path)
+        self.core.tracks = self.tracks
+        self.run(1.5)  # 電壓有讀值、陀螺儀零偏估好
+
+    def run(self, s):
+        for _ in range(round(s / 0.02)):
+            self.t[0] = self.h.t
+            self.h.run(0.02)
+
+    def converse(self):
+        self.t[0] = self.h.t
+        self.p.feed(wake())
+        self.run(0.1)
+        assert self.h.cmd("presence", {"state": "listening"})["status"] == "accepted"
+        self.run(0.1)
+        return self
+
+    def send(self, params, rid=RID, ttl_ms=3000):
+        self.h.raw({"type": "command", "request_id": rid, "action": "move", "ttl_ms": ttl_ms, "params": params})
+
+    def ack(self, rid=RID):
+        acks = [m for m in self.h.sent if m["type"] == "ack" and m["request_id"] == rid]
+        assert len(acks) <= 1, acks
+        return acks[0] if acks else None
+
+    def done(self, rid=RID):
+        ev = [e for e in self.h.events("walk_done") if e["request_id"] == rid]
+        assert len(ev) <= 1, ev
+        return ev[0] if ev else None
+
+    def go(self, params, rid=RID):
+        self.send(params, rid)
+        self.run(0.2)
+        assert self.ack(rid)["status"] == "accepted", self.ack(rid)
+
+    def stop_phrase(self):
+        self.t[0] = self.h.t
+        mid = self.core.missions.hb["id"] if self.core.missions.hb else None
+        self.p.feed(json.dumps({"v": 1, "kind": "stop_phrase", "keyword_id": "STOP", "t_ms": int(self.h.t * 1000),
+                                "mission_id": mid}).encode())
+
+
+@pytest.fixture
+def r(tmp_path):
+    return Rig(tmp_path)
+
+
+# ------------------------------------------------------------ 做得到的
+@pytest.mark.parametrize("dist", [0.10, 0.50, -0.20])
+def test_straight_move_reaches_the_distance_and_reports_what_was_measured(r, dist):
+    r.converse().go({"distance_m": dist})
+    assert r.ack()["applied"] == {"distance_m": dist, "speed_mps": 0.06} and "clamped" not in r.ack()
+    assert "mission_id" not in r.ack()
+    assert r.done() is None
+    r.run(abs(dist) / 0.06 + 4)  # 模擬匯流排的時間步比控制週期粗，比標稱速度慢一點
+    e = r.done()
+    d = e["data"]
+    assert d["kind"] == "move" and d["result"] == "done" and "reason" not in e
+    assert d["requested"] == {"distance_m": dist}
+    assert d["actual"]["distance_m"] == pytest.approx(dist, abs=0.01)
+    assert abs(d["actual"]["turn_deg"]) < 2
+    assert r.tracks.state == "off" and not any(r.bus.torque[i] for i in DRIVE_IDS)
+    assert r.core.drive_moves.m is None and r.core.missions.hb is None
+    assert r.voice.missions[-1][1] is False  # 告訴 duck-voice 不用再聽停止句
+
+
+@pytest.mark.parametrize("deg", [90, -90, 180, -15])
+def test_turn_left_is_positive_and_right_is_negative_from_the_ducks_own_side(r, deg):
+    """使用者 2026-12-24「鴨子自己的右邊」：左轉＝正＝逆時針＝右履帶往前。"""
+    r.converse().go({"turn_deg": deg})
+    r.run(0.4)
+    left, right = r.tracks.drive.left, r.tracks.drive.right
+    assert (right > 0 > left) if deg > 0 else (left > 0 > right)
+    r.run(abs(deg) / 15 + 3)
+    d = r.done()["data"]
+    assert d["result"] == "done" and d["requested"] == {"turn_deg": deg}
+    assert d["actual"]["turn_deg"] == pytest.approx(deg, abs=3)
+    assert abs(d["actual"]["distance_m"]) < 0.02
+
+
+def test_straight_move_steers_back_to_the_starting_heading(r):
+    r.converse().go({"distance_m": 0.5})
+    r.run(0.5)
+    r.gyro.yaw += math.radians(5)  # 被撞歪：左偏 5°
+    r.run(0.1)
+    assert r.tracks._cmd[1] < 0  # 往右修
+    r.run(10)
+    assert abs(r.done()["data"]["actual"]["turn_deg"]) < 2
+
+
+def test_speed_is_capped_at_the_slow_speed_and_says_so(r):
+    r.converse().go({"distance_m": 0.1, "speed_mps": 0.12})
+    assert r.ack()["applied"]["speed_mps"] == 0.06 and r.ack()["clamped"] is True
+
+
+def test_locked_hip_servos_never_get_a_goal_speed_or_torque(r):
+    r.bus.speed_writes.clear()
+    r.converse().go({"distance_m": 0.1})
+    r.run(3)
+    r.send({"turn_deg": -90}, "req_move_00002")
+    r.run(8)
+    assert r.done("req_move_00002")["data"]["result"] == "done"
+    assert r.bus.speed_writes and all(set(w) <= set(DRIVE_IDS) for w in r.bus.speed_writes)
+    assert not any(r.bus.torque[i] for i in LEGLESS_TORQUE_LOCKED_IDS)
+
+
+# ------------------------------------------------------------ 拒絕
+@pytest.mark.parametrize("params", [{"distance_m": 0.51}, {"distance_m": -0.21}, {"turn_deg": 181}, {"turn_deg": -200}])
+def test_beyond_the_limit_is_refused_not_clamped(r, params):
+    r.converse().send(params)
+    a = r.ack()
+    assert a["status"] == "rejected" and a["reason"] == "out_of_range" and "limit" in a["detail"]
+    r.run(0.5)
+    assert r.tracks.state == "off" and r.done() is None
+
+
+def test_needs_a_conversation_started_by_the_ducks_own_wake_word(r):
+    r.h.cmd("presence", {"state": "listening"})  # Nous 自己開口
+    r.send({"distance_m": 0.1})
+    assert r.ack()["reason"] == "not_present" and r.ack()["cause"] == "not_present"
+
+
+@pytest.mark.parametrize("setup,reason,cause", [
+    (lambda r: setattr(r.core, "read_throttled", lambda: 0x1), "hardware_fault", "throttled"),
+    (lambda r: setattr(r.core.battery, "filtered_v", 7.6), "low_battery", "low_voltage"),
+    (lambda r: r.core.arbiter.estop("test", r.h.t), "estop_latched", None),
+    (lambda r: setattr(r.core.arbiter, "fallen", True), "fallen", None),
+])
+def test_body_checks_refuse(r, setup, reason, cause):
+    r.converse()
+    setup(r)
+    r.send({"distance_m": 0.1})
+    assert r.ack()["reason"] == reason and r.ack().get("cause") == cause
+
+
+def test_refused_while_a_navigation_mission_is_running(r):
+    r.converse()
+    assert r.core.missions.nav_heartbeat(r.h.t, "nav_1", "console", "moving", 1.0, False)["ok"]
+    r.send({"distance_m": 0.1})
+    assert r.ack()["reason"] == "busy_mission"
+
+
+def test_refused_while_someone_drives_from_the_console(r):
+    r.converse()
+    assert r.tracks.start(r.h.t)["ok"] and r.tracks.command(0.05, 0, 0, 1.0, r.h.t)["ok"]
+    r.send({"distance_m": 0.1})
+    assert r.ack()["reason"] == "controller_active"
+    assert r.tracks._cmd is not None  # 沒有停到人的操作
+
+
+@pytest.mark.parametrize("reply", [None, {"listening": False, "reason": "mic_off", "degraded": None}])
+def test_does_not_move_unless_the_stop_phrase_is_being_listened_for(r, reply):
+    r.converse()
+    r.voice.reply = reply
+    r.send({"distance_m": 0.1})
+    r.run(0.5)
+    assert r.ack() is None and r.tracks.state == "off"
+    r.run(0.7)
+    assert r.ack()["reason"] == "voice_not_listening"
+    assert r.tracks.state == "off" and r.done() is None and r.core.missions.hb is None
+
+
+def test_track_drive_that_cannot_start_is_a_rejection_not_an_accept(r):
+    r.converse()
+    r.gyro.dead = True  # IMU 讀不到：移動一律參考 BNO055
+    r.run(0.5)
+    r.send({"distance_m": 0.1})
+    r.run(0.2)
+    a = r.ack()
+    assert a["reason"] == "hardware_fault" and a["cause"] == "not_started" and a["detail"] == "imu_unavailable"
+    assert r.done() is None
+
+
+def test_without_tracks_or_voice_relay_it_is_unsupported_and_not_announced():
+    h = make_harness()
+    assert "move_limits" not in h.core._hello()
+    a = h.cmd("move", {"distance_m": 0.1})
+    assert a["reason"] == "unsupported" and a["cause"] == "move_not_available"
+
+
+def test_hello_announces_the_limits(r):
+    r.run(1.2)
+    hello = [m for m in r.h.sent if m["type"] == "hello"][-1]
+    assert hello["move_limits"] == {"forward_m": 0.5, "backward_m": 0.2, "turn_deg": 180.0, "speed_mps": 0.06}
+    assert hello["look_relative"] is True
+
+
+# ------------------------------------------------------------ 停
+def test_stop_phrase_stops_the_move_and_allows_another_right_after(r):
+    r.converse().go({"distance_m": 0.5})
+    r.run(1.0)
+    r.stop_phrase()
+    r.run(0.5)
+    e = r.done()
+    assert e["reason"] == "local_voice" and e["data"]["result"] == "stopped"
+    assert 0.03 < e["data"]["actual"]["distance_m"] < 0.12
+    assert r.tracks.state == "off"
+    r.go({"distance_m": -0.05}, "req_move_00002")  # 「停」之後馬上「退後一點」
+
+
+def test_nous_stop_stops_the_move(r):
+    r.converse().go({"turn_deg": 180})
+    r.run(1.0)
+    assert r.h.cmd("stop")["status"] == "accepted"
+    r.run(0.5)
+    assert r.done()["reason"] == "stop" and r.tracks.state == "off"
+
+
+def test_stops_when_the_stop_phrase_is_no_longer_listened_for(r):
+    r.converse().go({"distance_m": 0.5})
+    r.voice.reply = None
+    r.run(1.6)
+    assert r.done()["reason"] == "voice_not_listening" and r.tracks.state == "off"
+
+
+@pytest.mark.parametrize("params", [{"distance_m": 0.5}, {"turn_deg": 180}])
+def test_console_joystick_takes_over_and_keeps_driving(r, params):
+    r.converse().go(params)
+    r.run(0.5)
+    for _ in range(10):
+        assert r.tracks.command(-0.05, 0, 0, 0.5, r.h.t, source="operator")["ok"]
+        r.run(0.1)
+    assert r.done()["reason"] == "operator" and r.done()["data"]["result"] == "stopped"
+    assert r.tracks.state == "ready" and r.tracks.drive.left < 0  # 人的指令還在開
+    r.stop_phrase()  # 這時說停：照樣停得下來
+    r.run(0.5)
+    assert r.tracks.state == "off"
+
+
+def test_console_stop_button(r):
+    r.converse().go({"distance_m": 0.5})
+    r.run(0.5)
+    r.tracks.stop(r.h.t, "local drive-stop（operator）")
+    r.run(0.5)
+    assert r.done()["reason"] == "operator"
+
+
+def test_newer_move_replaces_the_running_one(r):
+    r.converse().go({"distance_m": 0.5})
+    r.run(1.0)
+    r.send({"turn_deg": 45}, "req_move_00002")
+    r.run(6)
+    assert r.done()["reason"] == "superseded" and r.done()["data"]["result"] == "stopped"
+    assert r.done("req_move_00002")["data"]["result"] == "done"
+
+
+def test_a_refused_newer_move_leaves_the_running_one_alone(r):
+    r.converse().go({"distance_m": 0.1})
+    r.send({"distance_m": 2.0}, "req_move_00002")
+    r.run(3)
+    assert r.ack("req_move_00002")["reason"] == "out_of_range"
+    assert r.done()["data"]["result"] == "done"
+
+
+@pytest.mark.parametrize("setup,reason", [
+    (lambda r: r.core.local_estop("test", r.h.t), "estop"),
+    (lambda r: setattr(r.gyro, "dead", True), "imu_lost"),
+    (lambda r: setattr(r.core.arbiter, "fallen", True), "fell"),
+    (lambda r: setattr(r.tracks, "low_v_stop_v", 99.0), "low_voltage"),
+])
+@pytest.mark.parametrize("params", [{"distance_m": 0.5}, {"turn_deg": 180}])
+def test_failures_stop_and_report_the_real_reason(r, params, setup, reason):
+    r.converse().go(params)
+    r.run(0.4)
+    setup(r)
+    r.run(1.5)
+    e = r.done()
+    assert e["data"]["result"] == "failed" and e["reason"] == reason
+    assert r.tracks.state == "off" and not any(r.bus.torque[i] for i in DRIVE_IDS)
+
+
+def test_wheels_that_do_not_turn_time_out(r):
+    r.converse().go({"distance_m": 0.1})
+    r.core.drive_moves._dist = lambda: 0.0
+    r.run(0.1 / 0.06 * 1.5 + 4)
+    assert r.done()["reason"] == "timeout" and r.tracks.state == "off"
+
+
+def test_link_loss_does_not_stop_it_and_the_result_is_sent_later(r):
+    r.converse().go({"distance_m": 0.1})
+    r.h.heartbeats = False
+    r.run(3.5)
+    assert r.done()["data"]["result"] == "done"
+
+
+def test_voice_go_to_accepted_during_a_move_stops_the_move(r):
+    ms = r.core.missions
+    ms.cfg = NavConfig(python="/nav/python", map_path="/nav/home.duckmap.json")
+    ms.check, ms.starter = (lambda cmd, env=None: {"ok": True}), (lambda fn: fn())
+    r.converse().go({"distance_m": 0.5})
+    r.h.raw({"type": "command", "request_id": "req_goto_00001", "action": "go_to", "ttl_ms": 5000, "params": {"place": "kitchen"}})
+    r.run(0.6)
+    assert r.done()["reason"] == "superseded" and r.tracks.state == "off"
+
+
+def test_status_shows_the_move(r):
+    r.converse().go({"distance_m": 0.1})
+    assert r.core.drive_moves.view(r.h.t)["active"]["distance_m"] == 0.1
+
+
+# ------------------------------------------------------------ 相對轉頭、ack.cause
+def test_relative_look_adds_to_the_current_target_and_acks_absolute():
+    h = make_harness(limits=Limits())
+    h.cmd("presence", {"state": "thinking"})
+    a = h.cmd("look", {"head_yaw": -0.2, "duration_s": 0.5})
+    assert a["applied"]["head_yaw"] == pytest.approx(-0.2)
+    h.run(1.0)
+    b = h.cmd("look", {"head_yaw": -0.26, "duration_s": 0.5, "relative": True})  # 再往右一點
+    assert b["applied"]["head_yaw"] == pytest.approx(-0.46) and "relative" not in b["applied"]
+    h.run(1.0)
+    c = h.cmd("look", {"head_yaw": -1.0, "relative": True})
+    assert c["clamped"] is True and c["applied"]["head_yaw"] == pytest.approx(math.radians(-45), abs=1e-4)
+
+
+def test_look_rejections_say_the_real_cause():
+    h = make_harness(engage=False)
+    a = h.cmd("look", {"head_yaw": 0.1})
+    assert (a["reason"], a["cause"]) == ("unsupported", "head_not_engaged")
+    h.core.apply_settings({"features.head_auto_engage": True})
+    h.cmd("presence", {"state": "listening"})
+    assert h.cmd("look", {"head_yaw": 0.1})["cause"] == "head_engaging"
+    h.run(0.1)
+    assert h.cmd("look", {"head_yaw": 0.1})["status"] == "accepted"
+    h.core.begin_release(h.t, relax=True, why="test")
+    assert h.cmd("look", {"head_yaw": 0.1})["cause"] == "head_releasing"
+
+
+@pytest.mark.rest_guard
+def test_rest_period_cause():
+    h = make_harness()
+    a = h.cmd("look", {"head_yaw": 0.1})
+    assert (a["reason"], a["cause"]) == ("unsupported", "rest_period")
+
+
+def test_legless_walk_gives_the_legless_reason(r):
+    r.core.body_profile = load_body_profile(override="legless")
+    a = r.h.cmd("walk", {"vx": 0.05, "duration_s": 1.0})
+    assert a["reason"] == "unsupported" and "move" in a["detail"] and a["cause"] == "legless"
