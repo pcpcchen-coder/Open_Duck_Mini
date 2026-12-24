@@ -81,6 +81,8 @@ class DuckdTrackDrive:
         self._request = request
         self.clock = clock
         self.log = controller.log
+        #: 取鎖順序固定「controller.lock → self.lock」（控制迴圈就是這樣拿）。`local` 用的是 controller.lock，
+        #: 所以會呼叫 `local` 的方法要先拿 controller.lock，反過來會互相卡死（2026-12-24 實機發生過）。
         self.lock = threading.RLock()
         self.speed_mps = DEFAULT_SPEED_MPS
         self._cfg = DriveConfig()
@@ -258,7 +260,7 @@ class DuckdTrackDrive:
             self.log("info", f"履帶速度上限 {mps:.2f} m/s")
 
     def set_torque(self, on: bool) -> str:
-        with self.lock:
+        with self.controller.lock, self.lock:
             if self.service:
                 if on:
                     raise TrackError(NO_DRIVE_IN_SERVICE)
@@ -332,7 +334,7 @@ class DuckdTrackDrive:
         return None
 
     def estop(self, reason: str) -> None:
-        with self.lock:
+        with self.controller.lock, self.lock:
             if self.local is not None and self.service:
                 self.local.estop(reason)
             first = self._estop is None
@@ -346,7 +348,7 @@ class DuckdTrackDrive:
                 self.log("error", f"履帶緊急停止：{reason}（duckd 照減速斜坡停下並鎖住）")
 
     def reset_estop(self) -> None:
-        with self.lock:
+        with self.controller.lock, self.lock:
             if self.local is not None and self.service:
                 self.local.reset_estop()
             if self._estop is None and not self.drive.estop_reason:
@@ -361,7 +363,7 @@ class DuckdTrackDrive:
 
     # ------------------------------------------------------------ 每個週期：讀 duckd 狀態
     def tick(self, force: bool = False) -> None:
-        with self.lock:
+        with self.controller.lock, self.lock:
             now = self.clock()
             if self.service and self.local is not None:
                 self.local.tick(force)
@@ -484,7 +486,7 @@ class DuckdTrackDrive:
 
     # ------------------------------------------------------------ 狀態（欄位和 tracks.TrackDrive.snapshot 相同，多 via／duckd）
     def snapshot(self) -> dict:
-        with self.lock:
+        with self.controller.lock, self.lock:
             snap = self._snapshot_drive()
             ds = self._drive_status or {}
             st = self._status or {}
