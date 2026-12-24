@@ -13,6 +13,8 @@
     python -m duck_nav.tapgo check|run --map M --place ID       # 去地圖上的地點（ADR-0032 §2.3）
     python -m duck_nav.tapgo check|run --map M --return-home --dock-installed   # 回充（ADR-0032 §2.4）
     python -m duck_nav.tapgo run ... --origin voice --mission-id ID             # 用說的出發（ADR-0032 §4.1.2）
+    python -m duck_nav.tapgo places --map M                     # 地圖上的地點 id（給 duck-link `places`，只有 id）
+    python -m duck_nav.tapgo where --map M                      # 現在在哪個地點、附近是哪個（給 duck-link `where`，只有 id）
 
 - 回充沒給 `--dock-installed` 一律拒絕（`dock_not_installed`）。鴨子側沒有充電量測，回充一定以 `dock_failed` 結束。
 - 結束碼：0 通過、1 檢查沒過（照常有 JSON）、2 用法錯或地圖讀不了（`error`）。
@@ -576,6 +578,52 @@ def current_pose(duck_map: DuckMap, state_dir: Path, request, boot: str | None) 
     return st, why, marks, operator_driving(status)
 
 
+#: `where` 的「附近」：從現在位置走得到、可通行距離（規畫器的路徑長，含禁區、繞牆）在這以內的最近地點
+NEAR_M = 1.5
+#: `places`／`where` 輸出只有這些鍵，值只有 id 字串、代碼字串、布林、null（不給座標、σ、距離、路徑、名稱；ADR-0032 §2.3）
+PLACES_KEYS = frozenset({"ok", "places", "home", "mock"})
+WHERE_KEYS = frozenset({"ok", "localized", "at", "near", "why", "mock"})
+
+
+def places_out(duck_map: DuckMap, home: dict | None) -> dict:
+    """地圖上的地點 id（照地圖順序，就是 `--place` 收的那些）＋控制台有沒有設充電座的位置（回充要用）。"""
+    return {"ok": True, "places": list(duck_map.places), "home": dock_from_home(home) is not None,
+            "mock": bool(duck_map.synthetic)}
+
+
+def where_out(chk: Checker, st: PoseState | None, why: str | None) -> dict:
+    """現在在哪個地點（`at`：在到點容許距離內）、附近是哪個（`near`：可通行距離 ≤ NEAR_M 的最近地點，不穿牆）。
+    位姿不可用（沒有、讀不懂、地圖改版、重開機、被開過或搬過、σ 超過上限、問不到 duckd）一律 `localized:false`，不猜。"""
+    out = {"ok": True, "localized": False, "at": None, "near": None, "why": None, "mock": bool(chk.map.synthetic)}
+    if st is None:
+        out["why"] = why or "pose_unknown"
+        return out
+    if st.sigma_xy >= chk.limit:
+        out["why"] = "too_uncertain"
+        return out
+    out["localized"] = True
+    x0, y0 = st.pose.x, st.pose.y
+    best = None
+    for pid, p in chk.map.places.items():
+        d = math.hypot(p.x - x0, p.y - y0)
+        if d > NEAR_M:  # 直線都超過，可通行距離只會更長：不規畫
+            continue
+        if d < chk.cfg.arrive_tol_m:
+            length = d
+        else:
+            try:
+                length = plan_path(chk.cm, (x0, y0), (p.x, p.y)).length_m
+            except PlanError:
+                continue
+        if length <= NEAR_M and (best is None or length < best[0]):
+            best = (length, pid, d)
+    if best is not None:
+        out["near"] = best[1]
+        if best[2] < chk.cfg.arrive_tol_m:
+            out["at"] = best[1]
+    return out
+
+
 def _check_one(chk: Checker, state_dir: Path, request, boot, x, y, yaw, here_ok: bool = False) -> dict:
     busy = mission_locked(state_dir)
     st, why, _, op = (None, None, None, False) if busy is not False else current_pose(chk.map, state_dir, request, boot)
@@ -919,7 +967,7 @@ def _safe_abort(runner, cause: str) -> None:
 def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, stdout=None) -> int:
     """`request`、`boot`、`stdin`、`stdout` 給測試注入（假 duckd、假的開機 id）。"""
     ap = argparse.ArgumentParser(prog="python -m duck_nav.tapgo", description="點地圖出發：check／serve／pose，JSON 輸出（ADR-0030）")
-    ap.add_argument("action", choices=["check", "serve", "pose", "run"])
+    ap.add_argument("action", choices=["check", "serve", "pose", "run", "places", "where"])
     ap.add_argument("pose_op", nargs="?", choices=["show", "set-home", "set"], help="pose 的子命令")
     ap.add_argument("--map", required=True, type=Path, help="本機的 .duckmap.json（旁邊的鴨子的家覆蓋檔會套上）")
     ap.add_argument("--home", type=Path, help="鴨子的家覆蓋檔（預設地圖旁的 <名稱>.home.json）")
@@ -982,10 +1030,13 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
         if not (0 < a.sigma_xy <= 1.0 and 0 < a.sigma_yaw_deg <= 45):
             raise ValueError("--sigma-xy 要在 0～1 m、--sigma-yaw-deg 要在 0～45 度")
         duck_map, hp = load_map_with_home(a.map, a.home)
-        home_doc = read_home(hp) if (hp is not None and a.return_home) else None
+        home_doc = read_home(hp) if (hp is not None and (a.return_home or a.action == "places")) else None
     except (OSError, ValueError, MapError) as exc:
         _out({"ok": False, "error": {"code": "usage", "message": str(exc)}, "mock": None}, stdout)
         return 2
+    if a.action == "places":
+        _out(places_out(duck_map, home_doc), stdout)
+        return 0
     if a.action == "pose":
         code, out = _pose(a.pose_op, duck_map, a.state_dir, request, boot, at, a.sigma_xy, math.radians(a.sigma_yaw_deg))
         out.setdefault("mock", duck_map.synthetic)
@@ -1002,6 +1053,10 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
     except ValueError as exc:
         _out({"ok": False, "error": {"code": "usage", "message": str(exc)}, "mock": duck_map.synthetic}, stdout)
         return 2
+    if a.action == "where":
+        st, why, _, _ = current_pose(duck_map, a.state_dir, request, boot)
+        _out(where_out(chk, st, why), stdout)
+        return 0
     if a.action == "serve":
         return _serve(chk, a.state_dir, request, boot, stdin, stdout)
     if a.action == "run":
