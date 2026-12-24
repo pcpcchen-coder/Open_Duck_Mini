@@ -48,6 +48,8 @@ LISTEN_MAX_AGE_S = 1.0
 STOP_CANCEL_AFTER_S = 3.5
 #: 取消時關了 stdin 後多久沒結束送 SIGTERM
 TERM_AFTER_S = 2.0
+#: 委託單：送了 SIGTERM 後多久沒結束就強制結束
+KILL_AFTER_S = 3.0
 CHECK_TIMEOUT_S = 20.0
 #: duck-link 的事件列舉裡和任務有關、可以照原樣轉的
 #: 充電事件不轉：只由 duckd 自己送（dock_plug.py，ADR-0033 §10），不然會送兩次
@@ -150,6 +152,12 @@ class _Proc:
         except OSError:
             pass
 
+    def kill(self) -> None:
+        try:
+            self.p.kill()
+        except OSError:
+            pass
+
     def poll(self):
         return self.p.poll()
 
@@ -197,7 +205,8 @@ class VoiceMissions:
         self.cfg = cfg
         self.spawn = spawn
         self.check = check
-        self.m: dict | None = None  # 進行中的任務
+        self.m: dict | None = None  # 進行中的任務；委託單的那一趟（errand_launch.py）帶 `errand`
+        self.launcher = None  # 委託單的出發流程；None＝沒打開
         self.last: dict | None = None  # 上一個任務的結果（mission_status 用）
         self._n = 0
         self._check_q: queue.Queue = queue.Queue()
@@ -208,6 +217,7 @@ class VoiceMissions:
         #: 上一次停止句／沒在聽的停車：{"mission_id", "keyword_id", "t_ms", "at", "stale", "cause"}
         self.voice_stop: dict | None = None
         self._stop_seen: set = set()
+        self._guard_log_at = float("-inf")
         self.stats = {"go_to": 0, "return_home": 0, "rejected": 0, "accepted": 0, "stop_phrase": 0,
                       "voice_not_listening": 0, "mission_not_started": 0}
 
@@ -281,6 +291,8 @@ class VoiceMissions:
         m = self.m
         if m is None:
             return False
+        if m.get("errand"):
+            return bool(self.guard(now, self.launcher.cancel, now, cause))
         if m["state"] == "checking":
             m["cancel_cause"] = cause  # 檢查收回來時拒絕，不受理
             return False
@@ -297,7 +309,8 @@ class VoiceMissions:
         if m is None:
             return {"active": False, "last": self.last}
         return {"active": True, "mission_id": m["id"], "kind": m["kind"], "place": m["place"], "state": m["state"],
-                "phase": m.get("phase"), "announce_timeout": m.get("announce_timeout", False), "origin": "voice"}
+                "phase": m.get("phase"), "announce_timeout": m.get("announce_timeout", False),
+                "origin": "errand" if m.get("errand") else "voice"}
 
     # ------------------------------------------------------------ 本機：導航送的心跳、duck-voice 的回覆與停止句
     def nav_heartbeat(self, now: float, mid: str, origin: str, phase: str | None, ttl_s: float, release: bool) -> dict:
@@ -353,6 +366,8 @@ class VoiceMissions:
             self._finish(now, ok=False, reason="cancelled", data={"cause": "local_voice"})
         elif m is not None and m["state"] == "running":
             m.setdefault("stop_at", now)
+        elif m is not None and m.get("errand"):
+            self.guard(now, self.launcher.cancel, now, "local_voice")
 
     def listen_view(self, now: float) -> dict | None:
         L = self.listen
@@ -372,6 +387,8 @@ class VoiceMissions:
     # ------------------------------------------------------------ 每圈
     def step(self, now: float) -> None:
         self._take_checks(now)
+        if self.launcher is not None:
+            self.guard(now, self.launcher.step, now)
         m = self.m
         if m is not None:
             if m["state"] == "announcing":
@@ -382,9 +399,24 @@ class VoiceMissions:
                 if not self.core.local_conversation(now):
                     self.cancel(now, "conversation_ended")
             if self.m is not None and self.m["state"] == "running":
-                self._run_step(self.m, now)
+                if self.m.get("errand"):
+                    self.guard(now, self._run_step, self.m, now)
+                else:
+                    self._run_step(self.m, now)
         self._hb_step(now)
         self._listen_guard(now)
+
+    def guard(self, now: float, fn: Callable, *args):
+        """呼叫委託單的出發流程。它的例外不能傳進控制迴圈：不然同一圈後面的行駛控制與緊急停止會被跳過。
+        出例外就停車、收掉 tapgo、把這一趟記成失敗，然後照常回來。"""
+        try:
+            return fn(*args)
+        except Exception:  # noqa: BLE001
+            if now - self._guard_log_at >= 5.0:  # 每一圈都出錯時不要洗版
+                self._guard_log_at = now
+                log.exception("委託單的出發流程出錯，停車並結束這一趟")
+            self.launcher.crash(now)
+            return None
 
     def _take_checks(self, now: float) -> None:
         while True:
@@ -484,7 +516,7 @@ class VoiceMissions:
                 m["eof"] = True
                 break
             self._line(m, line, now)
-            if self.m is not m:
+            if self.m is not m or m["state"] != "running":
                 return
         if m.get("eof") and self.m is m:
             self._finish(now, ok=False, reason="nav_exited", data={}, from_result=True)
@@ -502,6 +534,8 @@ class VoiceMissions:
         if m.get("killed") and m.get("term_at") is None and now - m["killed"] > TERM_AFTER_S and p.poll() is None:
             m["term_at"] = now
             p.terminate()
+        if m.get("errand") and m.get("term_at") is not None and now - m["term_at"] > KILL_AFTER_S and p.poll() is None:
+            p.kill()  # 委託單旁邊不一定有人：不肯結束的強制收掉
 
     def _line(self, m: dict, line: str, now: float) -> None:
         try:
@@ -514,6 +548,11 @@ class VoiceMissions:
         if t == "progress":
             if isinstance(o.get("phase"), str):
                 m["phase"] = o["phase"]
+        elif m.get("errand"):  # 不轉事件：Nous 看的是 errand_changed，不是一個它沒下過的任務
+            if t == "result":
+                self.launcher.leg_ended(now, o)
+            elif t == "accepted":
+                self.launcher.accepted(now, o)
         elif t == "event":
             name = o.get("event")
             if name in FORWARD_EVENTS:
@@ -547,6 +586,9 @@ class VoiceMissions:
     def _finish(self, now: float, ok: bool, reason, data: dict, from_result: bool = False) -> None:
         m = self.m
         if m is None:
+            return
+        if m.get("errand"):  # 沒有結果行就結束
+            self.launcher.leg_ended(now, None, reason)
             return
         if m.get("cancel_cause") and not ok:
             data = {**data, "cause": data.get("cause") or m["cancel_cause"]}
@@ -590,7 +632,7 @@ class VoiceMissions:
     def _hb_step(self, now: float) -> None:
         hb, m = self.hb, self.m
         if hb is not None and hb["by"] == "duckd":
-            if m is not None and m.get("id") == hb["id"] and m["state"] in ("announcing", "gap", "running") \
+            if m is not None and m.get("id") == hb["id"] and m["state"] in ("announcing", "gap", "running", "errand") \
                     and not m.get("handed_over"):
                 hb["until"] = now + 1.0  # duckd 自己送的那段（交接前）
                 hb["phase"] = m.get("phase") or hb.get("phase")

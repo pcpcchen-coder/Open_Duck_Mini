@@ -93,6 +93,29 @@ def apply_nav(core, args) -> None:
                         "充電座已裝" if args.dock_installed else "沒加 --dock-installed：return_home 一律拒絕（dock_not_installed），車不動")
 
 
+def launch_config(core, args):
+    """委託單的出發流程（預設 None＝沒有）。"""
+    if not args.errand_launch:
+        return None
+    from .errand_launch import LaunchConfig  # noqa: PLC0415
+
+    return LaunchConfig(core.places.cfg, return_home=args.errand_return_home, find_tags=args.errand_find_tags,
+                        door_look=args.errand_door_look, dock_align=args.errand_dock_align)
+
+
+def check_errand_args(p, args) -> None:
+    if args.errands and not args.nav_places:
+        p.error("--errands 要和 --nav-places 一起給（單子只能選地圖上有的地點）")
+    if args.errand_launch and not (args.errands and args.nav_front_camera):
+        p.error("--errand-launch 要和 --errands、--nav-front-camera 一起給（沒有前方鏡頭不出發）")
+    if (args.errand_return_home or args.errand_find_tags or args.errand_door_look) and not args.errand_launch:
+        p.error("--errand-return-home、--errand-find-tags、--errand-door-look 要和 --errand-launch 一起給")
+    if args.errand_dock_align and not args.errand_return_home:
+        p.error("--errand-dock-align 要和 --errand-return-home 一起給（只有回程才對位）")
+    if args.errand_return_home and not args.dock_installed:
+        p.error("--errand-return-home 要和 --dock-installed 一起給")
+
+
 def build(args) -> tuple[Duckd, LinkRunner]:
     profile, profile_notes = load_profile(args)
     # 頭部限制：命令列有給就用命令列；否則用鴨子設定（ADR-0019）；都沒有就是 30°/s、不設視窗（原本的預設）
@@ -286,7 +309,15 @@ def main() -> int:
                    help="打開用說的出發（go_to、return_home，ADR-0032）：**鴨子會自己開車**。要 --nav-map、--nav-python；"
                         "沒加時兩個指令回 unsupported")
     p.add_argument("--errands", action="store_true",
-                   help="打開委託單（「去叫人起床」的預約，ADR-0035）：存單子、看時間、總開關。**還沒接出發，時間到了只會提醒**。要 --nav-places")
+                   help="打開委託單（「去叫人起床」的預約，ADR-0035）：存單子、看時間、總開關。**沒加 --errand-launch 不會出發**。要 --nav-places")
+    p.add_argument("--errand-launch", action="store_true",
+                   help="委託單可以出發：**鴨子會自己開車**（ADR-0035，預設關；還沒有叫人的程式，加了也不會出發）。要 --errands、--nav-front-camera")
+    p.add_argument("--errand-return-home", action="store_true",
+                   help="委託單：叫完試著自己回充電座（預設關＝留在原地）。要 --errand-launch、--dock-installed")
+    p.add_argument("--errand-find-tags", action="store_true", help="委託單：tapgo run 加 --find-tags（預設關）")
+    p.add_argument("--errand-door-look", action="store_true", help="委託單：去程的 tapgo run 加 --door-look（預設關）")
+    p.add_argument("--errand-dock-align", action="store_true",
+                   help="委託單：回程的 tapgo 加 --dock-align，座前看標籤對準（預設關；旋轉中心還沒量，先不要在實機打開）。要 --errand-return-home")
     p.add_argument("--errands-dir", type=Path, default=Path.home() / "duck" / "errands", help="委託單與實機驗證紀錄的資料夾")
     p.add_argument("--nav-map", type=Path, default=None,
                    help="導航地圖檔（例如 ~/duck/nav/maps/home.duckmap.json）。只給這個不會打開任何功能，"
@@ -338,8 +369,7 @@ def main() -> int:
     args = p.parse_args()
     if (args.nav_places or args.voice_go_to) and not (args.nav_map and args.nav_python):
         p.error("--nav-places、--voice-go-to 要和 --nav-map、--nav-python 一起給")
-    if args.errands and not args.nav_places:
-        p.error("--errands 要和 --nav-places 一起給（單子只能選地圖上有的地點）")
+    check_errand_args(p, args)
     logging.basicConfig(level=args.log_level, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
     core, link = build(args)
@@ -373,9 +403,10 @@ def main() -> int:
     if args.errands:
         from .errand_service import build as build_errands  # noqa: PLC0415
 
-        core.errands = build_errands(core, args.errands_dir.expanduser(), args.nav_map.expanduser())
+        core.errands = build_errands(core, args.errands_dir.expanduser(), args.nav_map.expanduser(), launch_config(core, args))
         core.errands.start()
-        logging.warning("委託單：打開（還沒接出發，時間到了只提醒；只有單元測試驗證過）")
+        logging.warning("委託單：打開（%s；只有單元測試驗證過）",
+                        "出發流程有接，但還沒有叫人的程式，不會出發" if args.errand_launch else "沒加 --errand-launch：時間到了不會出發")
     link.start_control()
     if args.engage:
         try:

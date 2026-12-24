@@ -237,6 +237,13 @@ class Book:
         self.store.commit(lambda d: d["errands"].append(e))
         return dict(e)
 
+    def start_now(self, place, now_ms: int, places) -> dict:
+        """「現在去叫」（有人在場）：直接是準備中，不排程。"""
+        self._check_new(place, now_ms, now_ms - 1, places)
+        e = {**self._new(place, now_ms, "voice", now_ms), "state": PREPARING, "attended": True}
+        self.store.commit(lambda d: d["errands"].append(e))
+        return dict(e)
+
     def replace(self, eid, place, due_at_ms, now_ms: int, places) -> dict:
         """修改＝作廢舊單、建立新單（新的單號），一次寫完：不會兩張都在，也不會兩張都不見。"""
         old = self.get(eid)
@@ -265,9 +272,16 @@ class Book:
         return self.get(eid)
 
     # ------------------------------------------------------------ 狀態
-    def end(self, eid: str, result: str, reason: str | None, now_ms: int) -> dict:
+    def end(self, eid: str, result: str, reason: str | None, now_ms: int, outcome: dict | None = None) -> dict:
+        """`outcome`：走到哪、叫了幾次、有沒有回座（errand_launch.py；只有代碼與 ID）。"""
+        def change(d):
+            e = _find(d, eid)
+            _end(e, result, reason, now_ms)
+            if outcome:
+                e["outcome"] = outcome
+
         if self.get(eid)["state"] != ENDED:
-            self.store.commit(lambda d: _end(_find(d, eid), result, reason, now_ms))
+            self.store.commit(change)
         return self.get(eid)
 
     def start_preparing(self, eid: str) -> dict:
