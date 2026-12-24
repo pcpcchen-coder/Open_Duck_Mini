@@ -654,7 +654,10 @@ class Duckd:
             self._end_tracking()
             # 明確的 look 蓋過 presence 的頭部編排（包括轉向說話的人），停留到 ttl 與「到位＋head.look_hold_s」較晚的那個；
             # 之後交還。新的 look／gesture 進來就蓋掉（最後指令優先）
-            hold = max(ttl_ms / 1000.0, float(d.applied.get("duration_s", 0.0)) + self.look_hold_s)
+            move_s = float(d.applied.get("duration_s", 0.0))
+            hold = max(ttl_ms / 1000.0, move_s + self.look_hold_s)
+            # ack 的 applied 多帶 hold_s：到位之後頭停在那裡幾秒才交還（Nous 照實說「停 10 秒後回到原本的姿勢」；整合線 12-24）
+            d.applied["hold_s"] = round(hold - move_s, 3)
             self._set_hold("look", now + hold, rid)
             log.info("look：%s，停留到 %.1f 秒後%s", _fmt_angles(d.applied), hold, "（有夾限）" if d.clamped else "")
         return d

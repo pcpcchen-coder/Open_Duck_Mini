@@ -67,6 +67,7 @@ def test_look_to_the_right_in_conversation_reaches_40_degrees_past_the_window():
     assert ack["status"] == "accepted", ack
     assert ack["applied"]["head_yaw"] == pytest.approx(D(-40), abs=1e-4)
     assert not ack.get("clamped")
+    assert ack["applied"]["hold_s"] == pytest.approx(LOOK_HOLD_DEFAULT_S)  # 到位後停幾秒
     r.run(2.0)
     assert r.yaw() == pytest.approx(D(-40), abs=0.01)
 
@@ -111,7 +112,9 @@ def test_hold_length_follows_the_setting():
     assert r.h.core.settings_applied()["head.look_hold_s"] == 4.0
     r.presence("listening")
     r.run(1.0)
-    assert r.look({"head_yaw": D(-30)}, duration=1.0)["status"] == "accepted"
+    ack = r.look({"head_yaw": D(-30)}, duration=1.0)
+    assert ack["status"] == "accepted"
+    assert ack["applied"]["hold_s"] == pytest.approx(4.0)
     r.run(1.0 + 4.0 + 0.3)
     assert r.h.core.head_hold is None
 
