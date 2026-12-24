@@ -6,11 +6,13 @@ import math
 
 import pytest
 from conftest import make_harness
+from test_tracks import T3_CAL
 
 from duckd import localctl
 from duckd.body import MockBody
 from duckd.core import NAV_LOOK_TTL_MAX_S
 from duckd.limits import Limits
+from duckd.tracks import TrackDrive
 
 NAV = -38.0
 
@@ -158,7 +160,7 @@ def _stub_tracks(h, held=False, fault=()):
         def owner_view(self, now):
             return None
 
-        def _low_v_held(self, now):
+        def _low_v_held(self, now, source):
             return {"reason": "low_voltage"} if held else None
 
         def step(self, now):
@@ -195,6 +197,27 @@ def test_release_rise_true_also_vetoed():
     _stub_tracks(h, held=True)
     h.core.local_head_look(h.t, release=True, rise=True)
     assert h.core.nav_look_last["rise"] is False and h.core.nav_look_last["rise_veto"] == "low_voltage"
+
+
+@pytest.mark.parametrize("how", ["expired", "release"])
+@pytest.mark.parametrize("hold", [None, "_low_v_hold_until", "_pi_v_hold_until"])
+def test_end_with_real_track_drive(how, hold):
+    """用真的 `TrackDrive`（不是替身）：2026-12-24 實機上看路過期時呼叫少一個參數，丟 TypeError，頭停在低的位置。"""
+    h, body = _harness()
+    h.core.tracks = TrackDrive(lambda: None, calibration=T3_CAL)
+    look_for(h, 8.0)
+    if hold is not None:
+        setattr(h.core.tracks, hold, h.t + 60)  # 舵機低電壓、Pi 欠壓的保留期都不抬頭
+    if how == "release":
+        h.core.local_head_look(h.t, release=True)
+    h.run(8.0)
+    last = h.core.nav_look_last
+    assert last["why"] == how
+    if hold is None:
+        assert last["rise"] is True and last["rise_veto"] is None
+        assert pitch(body) > 10
+    else:
+        assert last["rise"] is False and last["rise_veto"] == "low_voltage"
 
 
 def test_superseded_says_owner():
