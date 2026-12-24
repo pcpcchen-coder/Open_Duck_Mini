@@ -219,6 +219,7 @@ class TrackCore:
             self.bias.bias = getattr(source, "bias", 0.0) if source is not None else None
         self._h_last = self._h_prev = None
         self._h_ok_now = False
+        self._h_epoch = getattr(source, "epoch", 0)
         self.rate_avg = None
         self._reset_heading_session()
 
@@ -269,6 +270,15 @@ class TrackCore:
         src = self.heading
         if src is None:
             return None
+        epoch = getattr(src, "epoch", 0)
+        if epoch != self._h_epoch:
+            # 晶片重新初始化過：舊的零點偏差、舊航向、拿舊航向當起點的轉向全部作廢，偏差要靜止重估才能再開
+            self._h_epoch = epoch
+            if self._bias_adjustable:
+                self.bias = BiasTracker()
+            self._h_last = self._h_prev = None
+            if self.turn is not None and self.turn.active:
+                self.turn.finish("imu_lost", now, "IMU 重新初始化，航向起點作廢")
         reading = src.read(now)
         self._h_polled_at = now
         self._h_ok_now = reading is not None
@@ -291,7 +301,8 @@ class TrackCore:
         if self.heading is None or now < self._next_idle:
             return
         self._next_idle = now + FAST_EVERY_S
-        self._poll_heading(now, still=self.turn is None and self._body is None)
+        # 轉完的 self.turn 會留著結果，要看 active：只看 None 的話，IMU 重新初始化後偏差永遠估不了、也就不能再出力
+        self._poll_heading(now, still=(self.turn is None or not self.turn.active) and self._body is None)
 
     def _wheels_still(self) -> bool:
         ts = [self.telemetry.get(i) for i in self.ids]
@@ -462,6 +473,7 @@ class TrackCore:
             "calibration": None if cal is None else cal.describe(),
             "source": None if src is None else src.describe(),
             "errors": getattr(src, "errors", None),
+            "epoch": getattr(src, "epoch", None),
         }
 
     def status_extras(self, now: float) -> dict:

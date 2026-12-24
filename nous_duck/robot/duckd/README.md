@@ -396,6 +396,7 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
   - 一條讀取執行緒（`duck_tracks.heading.BackgroundGyro`，每 0.02 s）讀 gyro（z 軸給航向），每 2 次順便輪流讀 euler、accel、校正狀態、溫度（各約 5 Hz）。
   - 比例係數讀 `~/duck/imu_calibration.json`（`--imu-calibration` 可指到別的檔），只在讀取那一層套一次。沒有檔＝未校正（1.0）；壞檔＝履帶拒絕開車。
   - **移動一律參考 BNO055**：IMU 打不開、讀不到超過 0.3 s、開機後零點偏差還沒估過（要靜止 1 s）、校正檔壞了 → `drive-start` 拒絕，`reason` 是 `imu_unavailable`／`imu_bias_not_ready`／`imu_calibration_invalid`；開車中讀不到就照斜坡停並鎖住。
+  - **晶片重置後自動重新初始化**（2026-12-24；實機上接頭不穩，BNO055 停在有回應但沒有值的狀態）：連續 3 次、跨 0.5 s 以上讀到操作模式不是 NDOF 才算重置（I2C 沒回應只算斷線），由讀取執行緒重跑一次開機的初始化。之後連續 5 s 有效、零點偏差靜止重估好才能再開車；正在走的任務照舊失敗，**不會自動續走**，舊的轉向起點作廢（`drive-status` 的 `heading.epoch` 加 1，`yaw_deg` 的數字不歸零）。比例係數照用。10 分鐘內最多 3 次，再重置就停止重試，要重啟 duckd。每次都記 WARNING（含操作模式與系統狀態暫存器），`imu-status` 的 `reinit` 有次數、上一次多久前、`settling`、`gave_up`。它不會修好接頭。驗證層級：單元測試＋假 BNO055（mock）；**重置後暫存器的實際值未在實機確認**，判斷條件與秒數都是初始值。
   - `drive-cmd` 的 `yaw` 是**車身真的轉速**（內迴路用陀螺儀追，上限 `yaw_max_body`）。
   - `drive-turn --deg N`：轉到角度（相對開始時的航向，正值左轉，|deg| ≤ 720），本機指令 `{deg, turn_id, duration:0.5, max_yaw?}`；同一個 `turn_id` 重送是心跳，0.5 s 沒心跳照斜坡停；`drive-cmd`、`drive-stop` 會取消。`duckd-ctl drive-turn` 自己每 0.15 s 送心跳到轉完，Ctrl-C 送 `drive-stop`。
   - `drive-status` 多了 `heading`、`applied`（ADR-0027 §2.4 D）、`turn`、`yaw_max_body`、`rate_saturated`、`vx_yielded`、`vx_requested`；里程轉角改用陀螺儀（`yaw_source: gyro`）。

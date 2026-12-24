@@ -901,7 +901,9 @@ class FakeDuckd:
                "gyro": [0.0, 0.0, 0.0 if g.dead else round(g.body_rate(), 3)] if has else None,
                "calibration": [3, 3, 3, 0] if has else None, "temperature_c": 30 if has else None,
                "samples": g.samples, "read_errors": g.errors, "last_error": "mock：模擬 IMU 讀不到" if g.dead else None,
-               "extra_errors": 0, "source": g.describe(), **base}
+               "extra_errors": 0, "source": g.describe(),
+               "reinit": {"count": 0, "failed": 0, "last_state": None, "gave_up": False, "settling": False,
+                          "last_age_s": None}, **base}
         if not fresh:
             out["error"] = "IMU 讀值過期（讀取執行緒卡住或 I2C 一直失敗）" if has else "IMU 還沒有讀到值"
         return out
