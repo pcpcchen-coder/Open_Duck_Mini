@@ -67,6 +67,32 @@ def load_profile(args):
     return profile, notes
 
 
+def apply_nav(core, args) -> None:
+    """導航的兩個開關各自獨立：`--nav-places`（只列地點 ID）、`--voice-go-to`（用說的出發，會開車）。
+
+    只給地圖不會打開任何一個。少了地圖或 python 由 main() 在啟動時擋下。"""
+    places, go_to = getattr(args, "nav_places", False), getattr(args, "voice_go_to", False)
+    if not (places or go_to):
+        if getattr(args, "nav_map", None):
+            logging.warning("給了 --nav-map，但沒有 --nav-places 或 --voice-go-to：地點清單與用說的出發都沒打開")
+        return
+    from .voice_mission import NavConfig  # noqa: PLC0415
+
+    cfg = NavConfig(python=str(Path(args.nav_python).expanduser()), map_path=args.nav_map.expanduser(),
+                    nav_dir=args.nav_dir.expanduser() if args.nav_dir else None,
+                    state_dir=args.nav_state_dir.expanduser() if args.nav_state_dir else None,
+                    odom_cal=args.nav_odom_cal.expanduser() if args.nav_odom_cal else None,
+                    settings_dir=getattr(args, "settings_dir", None), front_camera=args.nav_front_camera,
+                    dock_installed=args.dock_installed)
+    if places:
+        core.places.cfg = cfg
+        logging.info("地點清單（只有 ID）：打開")
+    if go_to:
+        core.missions.cfg = cfg
+        logging.warning("用說的出發：打開（%s；只有單元測試驗證過，沒上實機）",
+                        "充電座已裝" if args.dock_installed else "沒加 --dock-installed：return_home 一律拒絕（dock_not_installed），車不動")
+
+
 def build(args) -> tuple[Duckd, LinkRunner]:
     profile, profile_notes = load_profile(args)
     # 頭部限制：命令列有給就用命令列；否則用鴨子設定（ADR-0019）；都沒有就是 30°/s、不設視窗（原本的預設）
@@ -201,17 +227,7 @@ def build(args) -> tuple[Duckd, LinkRunner]:
             logging.warning("履帶驅動啟用，但%s：drive-start 會拒絕", cal.reason)
         else:
             logging.warning("履帶驅動啟用（%s；duckd 的履帶驅動只有單元測試＋模擬匯流排驗證過）", cal.describe())
-    if getattr(args, "nav_map", None) and getattr(args, "nav_python", None):
-        from .voice_mission import NavConfig  # noqa: PLC0415
-
-        core.missions.cfg = NavConfig(python=str(Path(args.nav_python).expanduser()), map_path=args.nav_map.expanduser(),
-                                      nav_dir=args.nav_dir.expanduser() if args.nav_dir else None,
-                                      state_dir=args.nav_state_dir.expanduser() if args.nav_state_dir else None,
-                                      odom_cal=args.nav_odom_cal.expanduser() if args.nav_odom_cal else None,
-                                      settings_dir=getattr(args, "settings_dir", None), front_camera=args.nav_front_camera,
-                                      dock_installed=args.dock_installed)
-        logging.warning("用說的出發：打開（%s；只有單元測試驗證過，沒上實機）",
-                        "充電座已裝" if args.dock_installed else "沒加 --dock-installed：return_home 一律拒絕（dock_not_installed），車不動")
+    apply_nav(core, args)
     core.body_profile_notes = profile_notes
     if profile.legless:
         logging.warning("機體設定：拆腿版（%s）。不碰 ID 12～14、22～24；ID 10、11、20、21 鎖定關扭力；雙足步態停用", profile.source)
@@ -260,11 +276,16 @@ def main() -> int:
     p.add_argument("--tracks-calibration", default=None,
                    help="履帶校正檔（左右 ID、安裝正負號；台架 CLI、控制台共用）。預設 ~/duck/tracks_calibration.json；"
                    "沒有就是方向未校正，drive-start 拒絕")
+    p.add_argument("--nav-places", action="store_true",
+                   help="讓 duck-link places 回報地圖上的地點 ID（只有 ID）。不會打開用說的出發。要 --nav-map、--nav-python")
+    p.add_argument("--voice-go-to", action="store_true",
+                   help="打開用說的出發（go_to、return_home，ADR-0032）：**鴨子會自己開車**。要 --nav-map、--nav-python；"
+                        "沒加時兩個指令回 unsupported")
     p.add_argument("--nav-map", type=Path, default=None,
-                   help="用說的出發（ADR-0032）：導航地圖檔（例如 ~/duck/nav/maps/home.duckmap.json）。要和 --nav-python 一起給才打開；"
-                        "沒給時 go_to／return_home 回 unsupported")
-    p.add_argument("--nav-python", default=None, help="用說的出發：nav-venv 的 python（例如 ~/duck/nav-venv/bin/python）")
-    p.add_argument("--nav-dir", type=Path, default=None, help="用說的出發：duck_nav 所在的資料夾（子行程的 PYTHONPATH）")
+                   help="導航地圖檔（例如 ~/duck/nav/maps/home.duckmap.json）。只給這個不會打開任何功能，"
+                        "要另外加 --nav-places 或 --voice-go-to")
+    p.add_argument("--nav-python", default=None, help="導航：nav-venv 的 python（例如 ~/duck/nav-venv/bin/python）")
+    p.add_argument("--nav-dir", type=Path, default=None, help="導航：duck_nav 所在的資料夾（子行程的 PYTHONPATH）")
     p.add_argument("--nav-state-dir", type=Path, default=None, help="用說的出發：位姿檔與任務鎖的目錄（預設 duck_nav 的 ~/duck/nav/state）")
     p.add_argument("--nav-odom-cal", type=Path, default=None, help="用說的出發：鏈輪里程比例的校正檔（同控制台）")
     p.add_argument("--nav-front-camera", action="store_true", help="用說的出發：tapgo run 加 --front-camera")
@@ -305,6 +326,8 @@ def main() -> int:
     p.add_argument("--ctl-socket", type=Path, default=None)
     p.add_argument("--log-level", default="INFO")
     args = p.parse_args()
+    if (args.nav_places or args.voice_go_to) and not (args.nav_map and args.nav_python):
+        p.error("--nav-places、--voice-go-to 要和 --nav-map、--nav-python 一起給")
     logging.basicConfig(level=args.log_level, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
     core, link = build(args)

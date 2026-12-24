@@ -219,14 +219,14 @@ class Duckd:
         self.rest_guard_stats = {"auto_engage": 0, "look": 0, "gesture": 0, "track": 0, "presence_motion": 0}
         self.rest_guard_last: dict | None = None
         self._rest_guard_idle_noted = False
-        #: 用說的出發（ADR-0032）：__main__ 給了 --nav-map／--nav-python 才打開（missions.cfg）
+        #: 用說的出發（ADR-0032）：__main__ 給了 --voice-go-to 才打開（missions.cfg）
         self.missions = VoiceMissions(self, None)
         #: 用說的短距離移動（duck-link `move`，ADR-0034）：有 --tracks 與 duck-voice 通道才支援
         self.drive_moves = VoiceMoves(self)
         self._battery_next = -math.inf  # 下一次可以插播的時間
         self._battery_shown_level = "ok"  # 最近一次插播（並提示音效）時的等級：等級升高才再提示音效
         self.battery_alerts = 0  # 插播了幾次
-        self.places = Places(self)  # 地圖上的地點 ID（duck-link `places`）
+        self.places = Places(self)  # 地圖上的地點 ID（duck-link `places`）：給了 --nav-places 才打開
         self.presence_amplitude = 1.0
         #: 講話時抬頭的角度（rad；設定頁 head.talk_pitch_deg）：對話中頭部俯仰往上加這麼多
         self.talk_pitch = 0.0
@@ -383,8 +383,10 @@ class Duckd:
                 put(f"tracking_{kind}", "degraded", self.tracking_reason.get(kind, "not verified on hardware"))
         if self.missions.enabled:
             put("navigation", "degraded", "voice go_to/return_home via duck_nav tapgo; not verified on hardware")
+        elif self.places.enabled:  # Nous 端用這一項決定要不要送 places，所以不能報 unsupported
+            put("navigation", "degraded", "place list only; voice go_to/return_home are off")
         else:
-            put("navigation", "unsupported", "duckd started without a navigation map")
+            put("navigation", "unsupported", "voice go_to and the place list are both off")
         put("dock", "unsupported", "no dock")
         put("imu", "unsupported", "BNO055 not calibrated; not read by duckd")
         put("feet", "unsupported", "feet switches not wired")

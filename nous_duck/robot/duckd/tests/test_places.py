@@ -1,4 +1,5 @@
 """地點 ID 清單（duck-link `places`）。地圖與地點都是合成的（mock）；最後一組開真的 tapgo 子行程。沒有上 Pi。"""
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -6,6 +7,7 @@ from pathlib import Path
 import pytest
 from conftest import make_harness
 
+from duckd.__main__ import apply_nav, main
 from duckd.voice_mission import NavConfig, default_check
 
 NAV = Path(__file__).resolve().parents[2] / "navigation"
@@ -19,7 +21,7 @@ def rig(tmp_path):
     h = make_harness()
     h.jobs, h.cmds, h.out = [], [], dict(OK)
     ms = h.core.missions
-    ms.cfg = NavConfig(python="/nav/python", map_path=m)
+    h.core.places.cfg = NavConfig(python="/nav/python", map_path=m)
     ms.starter = h.jobs.append  # 背景工作先放著，測試決定什麼時候做完
 
     def check(cmd, env=None):
@@ -105,7 +107,7 @@ def test_missing_map_file_and_no_navigation(rig):
     ask(rig, "req_places_1")
     assert acks(rig, "req_places_1")[0]["cause"] == "map_unreadable"
     a = make_harness().cmd("places")
-    assert (a["reason"], a["cause"]) == ("unsupported", "navigation_off")
+    assert (a["reason"], a["cause"]) == ("unsupported", "places_off")
 
 
 def test_a_map_that_really_has_no_places_is_an_empty_list(rig):
@@ -122,7 +124,7 @@ def test_with_the_real_tapgo_on_the_synthetic_home(rig):
     if not src.exists():
         pytest.skip("導航目錄不在（Pi 部署目錄）")
     ms = rig.core.missions
-    ms.cfg = NavConfig(python=sys.executable, map_path=rig.map, nav_dir=NAV, state_dir=rig.map.parent / "state")
+    rig.core.places.cfg = NavConfig(python=sys.executable, map_path=rig.map, nav_dir=NAV, state_dir=rig.map.parent / "state")
     ms.check = default_check
     ask(rig, "req_places_1")  # 內容是 {}：不是合法地圖
     finish(rig)
@@ -134,3 +136,47 @@ def test_with_the_real_tapgo_on_the_synthetic_home(rig):
     (a,) = acks(rig, "req_places_2")
     assert a["data"]["mock"] is True and all(set(p) == {"id"} for p in a["data"]["places"])
     assert sorted(p["id"] for p in a["data"]["places"]) == sorted(p["id"] for p in doc["places"])
+
+
+# ---------------------------------------------------------------- 兩個開關各自獨立
+def nav_args(tmp_path, **kw):
+    m = tmp_path / "m.duckmap.json"
+    m.write_text("{}")
+    return argparse.Namespace(**{"nav_map": m, "nav_python": "/nav/python", "nav_dir": None, "nav_state_dir": None,
+                                 "nav_odom_cal": None, "nav_front_camera": False, "dock_installed": False,
+                                 "nav_places": False, "voice_go_to": False, **kw})
+
+
+def test_place_list_alone_keeps_go_to_unsupported(tmp_path):
+    h = make_harness()
+    apply_nav(h.core, nav_args(tmp_path, nav_places=True))
+    assert h.core.places.enabled and not h.core.missions.enabled
+    cap = h.core.capabilities()["navigation"]
+    assert cap["status"] == "degraded" and "place list only" in cap["reason"]
+    for action, params in (("go_to", {"place": "room_a"}), ("return_home", {})):
+        a = h.cmd(action, params)
+        assert (a["status"], a["reason"], a["detail"]) == ("rejected", "unsupported", "navigation_off")
+
+
+def test_go_to_alone_keeps_the_place_list_off(tmp_path):
+    h = make_harness()
+    apply_nav(h.core, nav_args(tmp_path, voice_go_to=True))
+    assert h.core.missions.enabled and not h.core.places.enabled
+    assert h.cmd("places")["cause"] == "places_off"
+
+
+def test_a_map_alone_opens_nothing_and_both_flags_open_both(tmp_path):
+    h = make_harness()
+    apply_nav(h.core, nav_args(tmp_path))
+    assert not h.core.missions.enabled and not h.core.places.enabled
+    assert h.core.capabilities()["navigation"]["status"] == "unsupported"
+    apply_nav(h.core, nav_args(tmp_path, nav_places=True, voice_go_to=True))
+    assert h.core.missions.enabled and h.core.places.enabled
+
+
+@pytest.mark.parametrize("flag", ["--nav-places", "--voice-go-to"])
+def test_flags_without_a_map_are_refused_at_startup(monkeypatch, capsys, flag):
+    monkeypatch.setattr(sys, "argv", ["duckd", flag])
+    with pytest.raises(SystemExit) as e:
+        main()
+    assert e.value.code == 2 and "--nav-map" in capsys.readouterr().err
