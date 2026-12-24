@@ -1,6 +1,6 @@
 # ADR-0034：用語音操作鴨子（轉頭、短距離移動、其他動作）——現況、原因與修法
 
-- 狀態：**草案（分析，未實作）**。2026-12-24 補上使用者的四個決定（§6.1）；協定在 #330。B 線 2026-12-24 起草，給整合線與使用者審。§6 的待決題要使用者決定；§4.2 的移動介面要和 A 線對過。**沒有改任何程式**；附帶的重現測試只對 mock 鴨子。
+- 狀態：**草案（分析，未實作）**。使用者 2026-12-24 的決定在 §6；協定在 #330，批 1 在 AIOS #173。B 線 2026-12-24 起草，給整合線與使用者審。§6 的待決題要使用者決定；§4.2 的移動介面要和 A 線對過。**沒有改任何程式**；附帶的重現測試只對 mock 鴨子。
 - 日期：2026-12-24
 - 編號：v2 最後是 ADR-0032，O 線 #326 用 0033，這份用 0034。
 - 起因（使用者 2026-12-24 原話）：
@@ -127,6 +127,8 @@
 
 ## 4. 修法提案
 
+> 這一節是決定之前的提案。和 §6 或 #330 不同的地方，以 §6 與 #330 為準：不加 `state.head.bounds`、不加新的 ack reason（改用 `ack.cause`）、不加 `look.hold_s`（改在 `applied.hold_s` 回報）；`move` 的欄位是 `distance_m`／`turn_deg`，沒有 `mission_id`，結果用 `walk_done`；移動前不複誦。
+
 ### 4.1 轉頭
 
 **判準**（修好了要符合）：
@@ -236,11 +238,11 @@
 
 | 批 | 內容 | 在哪 | 誰 | 依賴 |
 |---|---|---|---|---|
-| 1 | 轉頭的 Nous 端：§4.1 第 1、4（用字串分類的過渡版）、5、6、8 點，以及 §4.4 | AIOS（`NOUS_DUCK` 後面） | B | 無 |
-| 2 | 協定：`state.head.bounds`、ack reason `head_not_engaged`／`head_releasing`／`rest_period`、`look.hold_s`（看 §6 第 2 題） | 本 repo `nous_duck/protocol/` | B | 和 A 對 |
-| 3 | duckd：送新的 reason 與 `bounds`、`hold_s` | 本 repo `nous_duck/robot/duckd/` | A | 批 2 |
-| 4 | Nous 跟上批 2：拿掉字串分類、用 `bounds` | AIOS | B | 批 2、3 |
-| 5 | 移動協定：`move` | 本 repo `protocol/` | B＋A | §6 第 3～5 題 |
+| 1 | 轉頭的 Nous 端與 §4.4（`mission_id`） | AIOS #173（`NOUS_DUCK` 後面；已開 PR，未合併，只對 mock 鴨子測過） | B | 無 |
+| 2 | 協定：`look.relative`、`ack.cause`、look 的 `applied.hold_s`，和批 5 的 `move` 一起 | 本 repo `nous_duck/protocol/`，#330 | B | A 線 12-24 已同意 |
+| 3 | duckd：停 10 秒、對話中到 ±45°、`hold_s`（#331）；`ack.cause`、`look.relative` | 本 repo `nous_duck/robot/duckd/` | A | 後兩項要批 2 |
+| 4 | Nous 跟上批 2：改讀 `ack.cause`、相對轉頭 | AIOS | B | 批 2、3 |
+| 5 | 移動協定：`move`、`hello.move_limits` | 本 repo `protocol/`，#330 | B＋A | 已決定（§6） |
 | 6 | duckd `move`（BNO055、在場、停止句） | 本 repo `duckd/` | A | 批 5 |
 | 7 | Nous `app.duck.move`、播報固定句 | AIOS | B | 批 5、6 |
 
