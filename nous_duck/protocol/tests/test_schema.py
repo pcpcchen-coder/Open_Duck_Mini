@@ -192,7 +192,8 @@ def test_dock_power_only_adds_to_v0_1():
     # 舊的 duckd 收到 dock_power 驗不過 schema，回 ack rejected invalid（不是假成功）；Nous 只送給 hello 帶 dock_power 的鴨子。
     assert SCHEMA["properties"]["protocol_version"] == {"const": "0.1"}
     assert tuple(SCHEMA["$defs"]["action"]["enum"]) == V0_1_ACTIONS + (
-        "dock_power", "move", "errand_list", "errand_create", "errand_cancel", "errand_notice", "errand_unattended_off")
+        "dock_power", "move", "errand_list", "errand_create", "errand_cancel", "errand_notice", "errand_unattended_off",
+        "errand_call_voice")
     assert SCHEMA["$defs"]["hello"]["properties"]["dock_power"]["type"] == "boolean"
     assert "dock_power" not in SCHEMA["$defs"]["capabilities"]["propertyNames"]["enum"]
 
@@ -335,8 +336,8 @@ def test_errands_are_additive_to_v0_1():
 
 
 def test_nous_cannot_start_an_errand_or_open_the_switch():
-    # 只有這五個指令：沒有「執行」，總開關只能關（ADR-0035 §3.1、§10.1）
-    assert {a for a in SCHEMA["$defs"]["action"]["enum"] if "errand" in a} == ERRAND_ACTIONS
+    # 只有這六個指令：沒有「執行」，總開關只能關（ADR-0035 §3.1、§10.1）。errand_call_voice 只能回應鴨子發起的那一次叫人
+    assert {a for a in SCHEMA["$defs"]["action"]["enum"] if "errand" in a} == ERRAND_ACTIONS | {"errand_call_voice"}
 
 
 def test_errands_carry_no_person():
@@ -344,7 +345,7 @@ def test_errands_carry_no_person():
     assert set(SCHEMA["$defs"]["errand_create_params"]["properties"]) == {"kind", "place", "due_at_ms"}
     assert SCHEMA["$defs"]["errand_create_params"]["additionalProperties"] is False
     assert set(SCHEMA["$defs"]["errand"]["properties"]) == {
-        "errand_id", "kind", "place", "due_at_ms", "state", "source", "notice_accepted", "reason"}
+        "errand_id", "kind", "place", "due_at_ms", "state", "source", "notice_accepted", "reason", "call"}
 
 
 def test_errand_state_and_source_are_open_names():
@@ -390,8 +391,33 @@ def test_fifty_errands_fit_in_one_frame():
     # 兩端的 WebSocket 一框上限都是 64 KiB：50 張待執行＋最近 50 張已結束，每個欄位都取最長仍放得下
     n = 9_999_999_999_999
     errand = {"errand_id": "e" * 64, "kind": "k" * 48, "place": "p" * 48, "due_at_ms": n, "state": "s" * 48,
-              "source": "s" * 48, "notice_accepted": False, "reason": "r" * 48}
+              "source": "s" * 48, "notice_accepted": False, "reason": "r" * 48,
+              "call": {"result": "c" * 48, "calls": 20, "where": "w" * 48}}
     data = {"errands": [errand] * 100, "unattended": {"enabled": False, "changed_at_ms": n}}
     assert not list(_sub("errand_list_data").iter_errors(data))
     ack = {"protocol_version": "0.1", "type": "ack", "sent_at_ms": n, "request_id": "r" * 64, "status": "accepted", "data": data}
     assert len(json.dumps(ack).encode()) < 64 * 1024
+
+
+# ------------------------------------------------------------ 叫人時由 Nous 說名字（2026-12-25，提案，不升版號）
+def test_errand_call_voice_is_additive_and_carries_no_person_or_text():
+    assert SCHEMA["properties"]["protocol_version"] == {"const": "0.1"}
+    assert "required" not in SCHEMA["$defs"]["hello"]["properties"]["errands"]
+    assert "call" not in SCHEMA["$defs"]["errand"]["required"]
+    # 沒有姓名，也沒有要說的句子；指令的欄位是封閉的，多帶會被拒
+    params = SCHEMA["$defs"]["errand_call_voice_params"]
+    assert set(params["properties"]) == {"errand_id", "n", "phase"} and params["additionalProperties"] is False
+    assert set(SCHEMA["$defs"]["errand_call"]["properties"]) == {"errand_id", "n", "place", "where", "reply_within_ms"}
+    assert set(SCHEMA["$defs"]["errand_call_result"]["properties"]) == {"result", "calls", "where"}
+
+
+def test_errand_call_results_match_duckd():
+    # duckd 的 CALL_RESULTS 改了，這裡就會失敗。只讀那一行，不載入整個模組
+    source = (ROOT.parent / "robot" / "duckd" / "duckd" / "errand_launch.py").read_text(encoding="utf-8")
+    codes = set(re.findall(r'"([a-z_]+)"', re.search(r"^CALL_RESULTS = \((.*)\)$", source, re.M).group(1)))
+    spec = SCHEMA["$defs"]["errand_call_result"]["properties"]["result"]
+    assert "enum" not in spec
+    assert set(re.findall(r"[a-z_]+", spec["description"].split("Known values: ")[1])) == codes
+    for name in ("README.md", "README.en.md"):
+        line = next(l for l in (ROOT / name).read_text(encoding="utf-8").splitlines() if l.startswith("- `result` "))
+        assert all(f"`{c}`" in line for c in codes), name

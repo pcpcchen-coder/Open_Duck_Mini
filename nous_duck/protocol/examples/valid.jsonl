@@ -107,3 +107,13 @@
 {"protocol_version":"0.1","type":"ack","sent_at_ms":1796700000442,"request_id":"req_00000442","status":"rejected","reason":"internal","cause":"map_unreadable"}
 {"protocol_version":"0.1","type":"ack","sent_at_ms":1796700000443,"request_id":"req_00000443","status":"rejected","reason":"internal","cause":"places_loading"}
 {"protocol_version":"0.1","type":"ack","sent_at_ms":1796700000444,"request_id":"req_00000444","status":"rejected","reason":"unsupported","cause":"places_off"}
+{"protocol_version":"0.1","type":"hello","sent_at_ms":1796700000600,"role":"nous","software":"nous mock","mock":true,"errands":{"call_voice":true}}
+{"protocol_version":"0.1","type":"event","sent_at_ms":1796700000601,"event":"errand_call","event_id":"ev_errand_6","data":{"errand_id":"errand_0003","n":1,"place":"brother_room","where":"inside","reply_within_ms":5000}}
+{"protocol_version":"0.1","type":"command","sent_at_ms":1796700000602,"request_id":"req_00000601","action":"errand_call_voice","ttl_ms":5000,"params":{"errand_id":"errand_0003","n":1,"phase":"ready"}}
+{"protocol_version":"0.1","type":"ack","sent_at_ms":1796700000603,"request_id":"req_00000601","status":"accepted"}
+{"protocol_version":"0.1","type":"command","sent_at_ms":1796700000604,"request_id":"req_00000602","action":"errand_call_voice","ttl_ms":5000,"params":{"errand_id":"errand_0003","n":1,"phase":"done"}}
+{"protocol_version":"0.1","type":"command","sent_at_ms":1796700000605,"request_id":"req_00000603","action":"errand_call_voice","ttl_ms":5000,"params":{"errand_id":"errand_0003","n":2,"phase":"ready"}}
+{"protocol_version":"0.1","type":"ack","sent_at_ms":1796700000606,"request_id":"req_00000603","status":"rejected","reason":"not_allowed","cause":"errand_call_over"}
+{"protocol_version":"0.1","type":"command","sent_at_ms":1796700000607,"request_id":"req_00000604","action":"errand_call_voice","ttl_ms":5000,"params":{"errand_id":"errand_0003","n":3,"phase":"not_spoken"}}
+{"protocol_version":"0.1","type":"command","sent_at_ms":1796700000608,"request_id":"req_00000605","action":"errand_call_voice","ttl_ms":5000,"params":{"errand_id":"errand_0003","n":3,"phase":"unknown"}}
+{"protocol_version":"0.1","type":"event","sent_at_ms":1796700000609,"event":"errand_changed","event_id":"ev_errand_7","data":{"errand_id":"errand_0003","kind":"wake","place":"brother_room","due_at_ms":1796703600000,"state":"completed","source":"voice","call":{"result":"answered","calls":2,"where":"inside"}}}

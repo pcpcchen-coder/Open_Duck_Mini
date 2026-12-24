@@ -39,7 +39,7 @@
         "speech_emotions": { "type": "array", "maxItems": 32, "uniqueItems": true, "items": { "$ref": "#/$defs/name" }, "description": "Duck only (added 2026-12-04, optional): expressions the duck shows for the emotion of what Nous is saying (express with until: speech_end). Each name is also in expressions. Absent: the duck does not accept until. Peers that predate this field ignore it." }, "voice_expressions": { "$ref": "#/$defs/voice_expressions", "description": "Duck only (added 2026-12-04, optional): phrases the user configured for eye expressions, e.g. 眼睛給我愛心 -> love. Each name is also in expressions and is requested with the express command (pass duration_s; the duck suggests 5 s). Peers that predate this field ignore it." },
         "move_limits": { "type": "object", "description": "Duck only (added 2026-12-24, optional): the duck can carry out the move command now, with these per-command caps (ADR-0034). Nous refuses beyond the caps itself. A duck that lists look_relative but not this knows move but cannot do it now: Nous still sends move and the ack cause says why (move_disabled, move_not_available). A duck that lists neither gets no move. The duck rejects a move beyond its caps with out_of_range; it never clamps a distance or an angle.", "required": ["forward_m", "backward_m", "turn_deg", "speed_mps"], "properties": { "forward_m": { "type": "number", "exclusiveMinimum": 0, "maximum": 2 }, "backward_m": { "type": "number", "exclusiveMinimum": 0, "maximum": 2 }, "turn_deg": { "type": "number", "exclusiveMinimum": 0, "maximum": 360 }, "speed_mps": { "type": "number", "exclusiveMinimum": 0, "maximum": 0.12, "description": "Default speed when move has no speed_mps." } }, "additionalProperties": false },
         "look_relative": { "const": true, "description": "Duck only (added 2026-12-24, optional): the duck accepts look.relative and knows the move command (added in the same version). Nous sends relative only to a duck that lists this (older ducks reject the field)." },
-        "errands": { "type": "object", "description": "Added 2026-12-24, optional, both roles (ADR-0035). Duck: it keeps errands (planned wake-up trips) and accepts errand_list, errand_create, errand_cancel, errand_notice and errand_unattended_off; Nous sends those only to a duck that lists this. Nous: it understands errand_changed and errand_unattended_changed; the duck sends those events only to a Nous that lists this. Listing it does not mean an errand can set off now. Peers that predate this field ignore it.", "properties": { "max": { "type": "integer", "minimum": 1, "description": "Duck only, optional: how many errands that have not ended the duck keeps, e.g. 50. The duck's own limit, not a protocol constant." } } }
+        "errands": { "type": "object", "description": "Added 2026-12-24, optional, both roles (ADR-0035). Duck: it keeps errands (planned wake-up trips) and accepts errand_list, errand_create, errand_cancel, errand_notice and errand_unattended_off; Nous sends those only to a duck that lists this. Nous: it understands errand_changed and errand_unattended_changed; the duck sends those events only to a Nous that lists this. Listing it does not mean an errand can set off now. Peers that predate this field ignore it.", "properties": { "max": { "type": "integer", "minimum": 1, "description": "Duck only, optional: how many errands that have not ended the duck keeps, e.g. 50. The duck's own limit, not a protocol constant." }, "call_voice": { "const": true, "description": "Nous only, added 2026-12-25, optional (proposal, not implemented on either side): Nous can say the wake-up sentence with the person's name through the duck, without opening a microphone. The duck sends errand_call only to a Nous that lists this; otherwise it plays its own clip. Peers that predate this field ignore it." } } }
       }
     },
     "heartbeat": {
@@ -80,6 +80,7 @@
         { "if": { "properties": { "action": { "const": "dock_power" } } }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/dock_power_params" } } } },
         { "if": { "properties": { "action": { "const": "errand_create" } } }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/errand_create_params" } } } },
         { "if": { "properties": { "action": { "enum": ["errand_cancel", "errand_notice"] } } }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/errand_ref_params" } } } },
+        { "if": { "properties": { "action": { "const": "errand_call_voice" } } }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/errand_call_voice_params" } } } },
         { "if": { "properties": { "action": { "enum": ["cancel_mission", "mission_status"] } } }, "then": { "properties": { "params": { "type": "object", "properties": { "mission_id": { "type": "string", "maxLength": 64 } }, "additionalProperties": false } } } },
         { "if": { "properties": { "action": { "enum": ["status", "stop", "resume", "where", "places", "return_home", "errand_list", "errand_unattended_off"] } } }, "then": { "properties": { "params": { "type": "object", "maxProperties": 0 } } } }
       ]
@@ -94,7 +95,8 @@
         "go_to", "find_person", "return_home", "follow_me", "wait_here", "cancel_mission",
         "dock_power",
         "move",
-        "errand_list", "errand_create", "errand_cancel", "errand_notice", "errand_unattended_off"
+        "errand_list", "errand_create", "errand_cancel", "errand_notice", "errand_unattended_off",
+        "errand_call_voice"
       ]
     },
     "walk_params": {
@@ -169,7 +171,42 @@
         "state": { "$ref": "#/$defs/name", "description": "Deliberately not an enum. Known values: active, preparing, running (not ended); completed, reminded, failed, missed, voided, cancelled (ended). A receiver shows a value it does not know as unknown, never as completed." },
         "source": { "$ref": "#/$defs/name", "description": "Known values: settings_page, voice." },
         "notice_accepted": { "type": "boolean", "description": "Whether Nous reported that the Mac accepted the notification. Display only. Omitted for errands made by voice." },
-        "reason": { "$ref": "#/$defs/name", "description": "Why it ended, when it did not end as completed." }
+        "reason": { "$ref": "#/$defs/name", "description": "Why it ended, when it did not end as completed." },
+        "call": { "$ref": "#/$defs/errand_call_result", "description": "Added 2026-12-25, optional (proposal): how calling the person went. Omitted until calling has ended, and when the duck never got to call." }
+      }
+    },
+    "errand_call_n": { "type": "integer", "minimum": 1, "maximum": 20, "description": "Which call of this errand it is, from 1." },
+    "errand_call": {
+      "type": "object",
+      "description": "Added 2026-12-25 (ADR-0035 §5, ADR-0036 §3.4; proposal, not implemented on either side). data of an errand_call event: the duck is where it calls from and asks whether Nous will say this call with the name. The duck plays its own clip if Nous has not sent errand_call_voice ready within reply_within_ms. Never carries a person's name. Receivers ignore fields they do not know.",
+      "required": ["errand_id", "n", "place", "where", "reply_within_ms"],
+      "properties": {
+        "errand_id": { "$ref": "#/$defs/errand_id" },
+        "n": { "$ref": "#/$defs/errand_call_n" },
+        "place": { "$ref": "#/$defs/name" },
+        "where": { "$ref": "#/$defs/name", "description": "Known values: inside, at_door." },
+        "reply_within_ms": { "type": "integer", "minimum": 500, "maximum": 20000, "description": "Counted from when the event is received. Set by the duck." }
+      }
+    },
+    "errand_call_voice_params": {
+      "type": "object",
+      "description": "Added 2026-12-25 (proposal). Nous's side of one call. ready: Nous is connected and asks for the speaker; nothing has been heard yet, and Nous speaks only after an accepted ack. The rest report how an accepted call went. done: the duck's page played sound and it ended, which does not mean anyone heard it. not_spoken: the sentence was certainly never sent, so the duck may play its own clip for the same n. unknown: it may have been heard, so the duck does not play the same n again.",
+      "required": ["errand_id", "n", "phase"],
+      "properties": {
+        "errand_id": { "$ref": "#/$defs/errand_id" },
+        "n": { "$ref": "#/$defs/errand_call_n" },
+        "phase": { "enum": ["ready", "done", "not_spoken", "unknown"] }
+      },
+      "additionalProperties": false
+    },
+    "errand_call_result": {
+      "type": "object",
+      "description": "Added 2026-12-25 (proposal). How calling went. A receiver shows a result it does not know as unknown. answered means someone answered, not that anyone got up.",
+      "required": ["result", "calls", "where"],
+      "properties": {
+        "result": { "$ref": "#/$defs/name", "description": "Deliberately not an enum. Known values: answered, no_answer, not_listening, not_played, interrupted." },
+        "calls": { "type": "integer", "minimum": 0, "maximum": 20, "description": "How many calls finished playing." },
+        "where": { "$ref": "#/$defs/name", "description": "Known values: inside, at_door." }
       }
     },
     "errand_unattended": {
@@ -357,7 +394,8 @@
             "mission_progress", "mission_done", "mission_failed",
             "wake_word", "docked", "undocked", "charging_started", "charging_stopped",
             "privacy_switch", "capability_changed",
-            "errand_changed", "errand_unattended_changed"
+            "errand_changed", "errand_unattended_changed",
+            "errand_call"
           ]
         },
         "request_id": { "type": "string", "description": "Command this event belongs to, if any." },
@@ -367,7 +405,8 @@
       },
       "allOf": [
         { "if": { "properties": { "event": { "const": "errand_changed" } }, "required": ["event"] }, "then": { "required": ["data"], "properties": { "data": { "$ref": "#/$defs/errand" } } } },
-        { "if": { "properties": { "event": { "const": "errand_unattended_changed" } }, "required": ["event"] }, "then": { "required": ["data"], "properties": { "data": { "$ref": "#/$defs/errand_unattended" } } } }
+        { "if": { "properties": { "event": { "const": "errand_unattended_changed" } }, "required": ["event"] }, "then": { "required": ["data"], "properties": { "data": { "$ref": "#/$defs/errand_unattended" } } } },
+        { "if": { "properties": { "event": { "const": "errand_call" } }, "required": ["event"] }, "then": { "required": ["data"], "properties": { "data": { "$ref": "#/$defs/errand_call" } } } }
       ]
     },
     "capabilities": {

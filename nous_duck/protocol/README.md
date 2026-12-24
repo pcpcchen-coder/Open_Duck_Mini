@@ -349,7 +349,47 @@ v0 的重點：
 
 **安全不靠這些欄位**：出發前的檢查、在場檢查和停車都在鴨子本機。取消和關開關只會讓鴨子不動。
 
-**這一批沒有**：叫人時的階段與「請說第 n 次」事件、叫人的結果欄位、斷線期間的結果補送、每天重複的預約（ADR-0035 §3.6、§12）。這些要另外談。
+**這一批沒有**：叫人時的階段與「請說第 n 次」事件、叫人的結果欄位（2026-12-25 的提案見下一段）、斷線期間的結果補送、每天重複的預約（ADR-0035 §3.6、§12）。這些要另外談。
+
+### 叫人時由 Nous 說名字（2026-12-25，提案，不升版號）
+
+鴨子到了以後，由 Nous 說「〈人名〉，起床了」；Nous 沒接上時，鴨子播自己存的、沒有名字的那一句（ADR-0035 §5、ADR-0036 §3.4）。**這一段是提案，兩端都還沒實作。** 協定裡沒有姓名，也沒有要說的句子：Nous 用地點 ID 在本機對出名字。
+
+**先看對方支不支援**：Nous 在 `hello.errands` 帶 `call_voice: true`。鴨子只對帶了它的 Nous 送 `errand_call`。Nous 只在收到 `errand_call` 之後才送 `errand_call_voice`，所以不會送給不認得的鴨子。
+
+**一次叫人的順序**（每個 `n` 各走一次）：
+
+| 步驟 | 誰 | 內容 |
+|---|---|---|
+| 1 | 鴨子 → Nous | 事件 `errand_call`：`{errand_id, n, place, where, reply_within_ms}`。`where` 是 `inside`（房間裡）或 `at_door`（門口） |
+| 2 | Nous | 開一條只播不收的連線，不開麥克風。還不出聲 |
+| 3 | Nous → 鴨子 | 指令 `errand_call_voice`，`phase: "ready"`：連好了，可以說嗎 |
+| 4 | 鴨子 → Nous | `accepted`＝這一次讓 Nous 說，鴨子不播自己的句子。拒絕＝Nous 不出聲，直接掛斷 |
+| 5 | Nous → 鴨子 | 說完之後再送一次 `errand_call_voice`，`phase` 是下表其中一個 |
+
+| `phase` | 意思 | 鴨子接著做什麼 |
+|---|---|---|
+| `done` | 頁面播出聲音，也播完了。不代表有人聽到 | 算一次播完，開始聽回答 |
+| `not_spoken` | 句子確定沒送出去 | 可以用自己的句子補這一次 |
+| `unknown` | 可能已經出聲，但不確定播完 | 不重播這一次，也不算播完；照樣聽回答 |
+
+- **等不到就自己播**：`reply_within_ms` 內沒有收到 `ready`，鴨子播自己的句子。之後才到的 `ready` 要拒絕：`not_allowed`，`cause: "errand_call_over"`。同一次不會兩邊都說。
+- **答應之後沒有下文**（逾時或斷線）：當成 `unknown`。等多久由鴨子決定。
+- 單子已經結束或不存在：`unknown_name`，`cause` 沿用 `errand_closed`、`errand_unknown`。
+- 結果的三種 `phase` 重複送時，鴨子只認第一個，照樣回 `accepted`。
+- 使用者這時開始和鴨子說話：Nous 馬上停、送 `unknown` 或 `not_spoken`；鴨子照自己的對話暫停規則走。
+- 從答應到收到結果，鴨子要當成「自己在出聲」，不把這段聲音當成有人回答。
+- 頁面停播之後，Chromium 可能再占著音效卡約 5 秒（讀原始碼得知，沒有在 Pi 上量過）。鴨子要補播時，喇叭打不開要重試幾秒，不能一次失敗就當成沒播。
+
+**叫人的結果**：單子多一個選填欄位 `call`：`{result, calls, where}`，叫完才帶。
+
+- `result` 是開放的名稱：`answered`、`no_answer`、`not_listening`、`not_played`、`interrupted`（duckd `errand_launch.py` 的 `CALL_RESULTS`）。不認得的當成「不知道」。
+- `answered` 只能說「有人回答」，不能說「已經叫醒」。`not_listening` 不能說成「沒有人回答」。
+- `calls` 是播完幾次，兩邊說的都算。
+
+**舊的一端會怎樣**：舊的鴨子忽略 `call_voice`，照樣播自己的句子。舊的 Nous 不帶 `call_voice`，不會收到 `errand_call`，也會忽略單子的 `call`。新的 `cause` 是開放的名稱，`ack.reason` 沒有新值。
+
+**安全不靠這些欄位**：Nous 不能用它讓鴨子出發、移動，或多叫幾次；次數、間隔、什麼時候停都由鴨子決定。
 
 ## 變更紀錄
 
@@ -371,6 +411,7 @@ v0 之後的變更（都沒有升版號；規則見[版本規則](#版本規則�
 | 2026-12-24 | `state.privacy_mode`（鴨子端沒有實作；不做訪客模式，欄位保留） | 舊的 Nous 忽略這個欄位，記憶照舊；舊的鴨子不送，新的 Nous 照常用記憶 |
 | 2026-12-24 | `hello.errands`，指令 `errand_list`、`errand_create`、`errand_cancel`、`errand_notice`、`errand_unattended_off`，事件 `errand_changed`、`errand_unattended_changed`（ADR-0035；兩端都還沒實作） | 忽略 `hello.errands`；新的指令與事件只送給帶了它的一端 |
 | 2026-12-24（修訂） | 委託單的說明：duckd 存檔與協定的對照表、存檔與地點清單的拒絕代碼、取消執行中的單子不能說「已取消」、範例的原因換成 duckd 實際的代碼 | schema 不變；兩端都還沒實作 |
+| 2026-12-25（提案） | `hello.errands.call_voice`、事件 `errand_call`、指令 `errand_call_voice`、單子的 `call`、`cause` 的 `errand_call_over`（兩端都還沒實作） | 忽略 `call_voice` 與 `call`；事件只送給帶了 `call_voice` 的 Nous，指令只用來回應那個事件 |
 
 ## 職責
 
