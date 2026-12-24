@@ -158,6 +158,9 @@ class TrackDrive:
         self._low_v_hold_until: float | None = None
         self._pi_v_hold_until: float | None = None  # Pi 欠壓停車後的保留期：只擋任務，不擋人
         self.pi_throttled: int | None = None  # core 每圈放進來的快取（pi_power.py）；None＝不知道
+        #: 履帶扭力開著、卻不知道 Pi 有沒有欠壓的累計秒數（只增不減；要看某一趟就取前後的差）
+        self.pi_unmonitored_s = 0.0
+        self._pi_gap_t: float | None = None
         self.odom = Odometry(self.cfg)
         self._reset_session()
 
@@ -207,7 +210,9 @@ class TrackDrive:
         hold = None if until is None else until - now
         return {"stop_v": self.low_v_stop_v, "confirm": LOW_V_CONFIRM, "hold_s": LOW_V_HOLD_S,
                 "consecutive": self._low_n, "hold_remaining_s": None if not hold else round(hold, 1),
-                "last_trip": self.low_v_trip}
+                "last_trip": self.low_v_trip,
+                "pi": {"throttled": self.pi_throttled, "monitored": self.pi_throttled is not None,
+                       "unmonitored_s": round(self.pi_unmonitored_s, 1)}}
 
     def start(self, now: float, source: str = DEFAULT_SOURCE) -> dict:
         if (err := self._check_source(source)) is not None:
@@ -403,8 +408,10 @@ class TrackDrive:
     # ------------------------------------------------------------ 每圈
     def step(self, now: float) -> None:
         if self.state == "off":
+            self._pi_gap_t = None
             self.core.idle(now)  # 扭力關著也要讀航向、靜止時估零偏（開機後第一次出發要等這個）
             return
+        self._watch_pi_gap(now)
         if not self.core.due(now):
             return
         got = self.io()
@@ -492,8 +499,21 @@ class TrackDrive:
         self._low_n = 0
         self._low_v_stop(now, why)
 
+    def _watch_pi_gap(self, now: float) -> None:
+        """行駛中讀不到 Pi 供電旗標：不停車，但要記下來，免得「沒停」被讀成「沒欠壓」。"""
+        if self.pi_throttled is not None:
+            if self._pi_gap_t is not None:
+                log.warning("Pi 供電：又讀得到了（行駛中累計 %.1f s 沒有監看）", self.pi_unmonitored_s)
+                self._pi_gap_t = None
+            return
+        if self._pi_gap_t is None:
+            log.warning("Pi 供電：不知道（讀不到旗標），行駛中沒有欠壓監看；不停車")
+        else:
+            self.pi_unmonitored_s += max(0.0, now - self._pi_gap_t)
+        self._pi_gap_t = now
+
     def _check_pi_power(self, now: float) -> None:
-        """任務（導航、用說的移動）行駛中 Pi 欠壓就停車：和出發前有欠壓就拒絕同一個方向（整合線 2026-12-24 暫定，使用者可改）。
+        """任務（導航、用說的移動）行駛中 Pi 欠壓就停車：和出發前有欠壓就拒絕同一個方向（整合線 2026-12-24 的決定，使用者還沒表示意見）。
 
         一次就停、不等第二筆：旗標每秒才讀一次，Pi 若因欠壓重開機，履帶就沒有人管。人自己在開（operator）時不停，
         只看得到旗標。不知道（None）也不停：那是讀取失敗，不是欠壓；驅動舵機的低電壓停車照常在看。"""

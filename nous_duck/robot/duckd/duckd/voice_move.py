@@ -235,7 +235,7 @@ class VoiceMoves:
             return self._abort(m, now, code)
         res = t.start(now, source="mission")
         if res.get("ok"):
-            m.update(yaw0=self._yaw(), dist0=self._dist(), t_start=now)
+            m.update(yaw0=self._yaw(), dist0=self._dist(), t_start=now, pi_gap0=t.pi_unmonitored_s)
             res = (t.turn(m["target"], m["id"], TURN_HEARTBEAT_S, None, now, source="mission") if m["turn"]
                    else self._drive(m, now))
             if not res.get("ok"):
@@ -325,6 +325,9 @@ class VoiceMoves:
                 "duration_s": round(now - m["t_start"], 2)}
         if m["reason"] == "low_voltage" and self.core.tracks.low_v_trip is not None:
             data["cause"] = self.core.tracks.low_v_trip["kind"]
+        gap = self.core.tracks.pi_unmonitored_s - m["pi_gap0"]
+        if gap > 0:  # 這一趟有一段時間讀不到 Pi 供電：沒停不代表沒欠壓
+            data["pi_unmonitored_s"] = round(gap, 1)
         if self.core.body.mock:
             data["mock"] = True
         self.core._event("walk_done", request_id=m["rid"], data=data, **({"reason": m["reason"]} if m["reason"] else {}))

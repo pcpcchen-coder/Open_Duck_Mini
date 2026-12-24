@@ -30,7 +30,8 @@ class PiPowerWatch:
         self._last: tuple[int, float] | None = None  # (旗標, 讀到的時間)；整組換掉，讀的人不用鎖
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        self.failures = 0
+        self.failures = 0  # 開機以來讀失敗幾次
+        self._failing = False
 
     def poll(self) -> None:
         """讀一次（背景執行緒呼叫）。讀不到就不更新，讓快取自己變舊。"""
@@ -41,7 +42,11 @@ class PiPowerWatch:
             v = None
         if v is None:
             self.failures += 1
+            if not self._failing:
+                log.warning("讀不到 Pi 供電旗標（vcgencmd get_throttled）")
+            self._failing = True
             return
+        self._failing = False
         old = self._last
         self._last = (v, self._clock())
         if old is None or old[0] != v:
@@ -54,7 +59,8 @@ class PiPowerWatch:
 
     def view(self) -> dict:
         last, v = self._last, self.value()
-        return {"throttled": v, "under_voltage": None if v is None else bool(v & UNDER_VOLTAGE),
+        text = "不知道" if v is None else "欠壓" if v & UNDER_VOLTAGE else "正常" if not v & 0xF else "沒有欠壓，但在降頻或過熱"
+        return {"label": f"Pi 供電：{text}", "throttled": v, "under_voltage": None if v is None else bool(v & UNDER_VOLTAGE),
                 "age_s": None if last is None else round(self._clock() - last[1], 1), "failures": self.failures}
 
     def start(self) -> None:
