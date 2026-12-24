@@ -196,7 +196,7 @@ class Duckd:
         self.wake_stats = {"received": 0, "forwarded": 0, "dropped_no_link": 0, "dropped_stale": 0}
         #: 鴨子設定（ADR-0019）給的功能開關與幅度；沒有設定來源時就是這些內建預設
         self.features = {"track_sound": True,
-                         # 使用者 2026-12-24「當鴨子在家充電時，忽略背後聲音！」（充電座後面是電視）
+                         # 使用者 2026-12-24「當鴨子在家充電時，忽略背後聲音！」
                          "ignore_behind_docked": True,
                          "gestures": True, "presence_head_motion": True, "speaking_bob": True,
                          # 對話時讓頭出力（ADR-0014 補充 §A）：預設關；關著時 duckd 只有本機 engage 才會接手頭部
