@@ -2,7 +2,7 @@
 
 驗證層級：**單元測試（假 duckd 走真的 UDP、假麥克風、假 KWS 引擎、假喇叭）＋真的 KWS 引擎吃合成語音**。沒有開麥克風或喇叭、沒有上 Pi、沒有真人聲音。這裡的數字**都不是辨識率**。
 
-設計：[ADR-0035 §5～§7](../adr/ADR-0035-wake-errand-unattended.md)（批 7）。程式：[`duck_audio/call_out.py`](../../robot/audio/duck_audio/call_out.py)、`voice_service.py`；測試：[`tests/test_call_out.py`](../../robot/audio/tests/test_call_out.py)（46 項）。功能**預設關**（`--call-out`），部署腳本沒有帶。
+設計：[ADR-0035 §5～§7](../adr/ADR-0035-wake-errand-unattended.md)（批 7）。程式：[`duck_audio/call_out.py`](../../robot/audio/duck_audio/call_out.py)、`voice_service.py`；測試：[`tests/test_call_out.py`](../../robot/audio/tests/test_call_out.py)（49 項）。功能**預設關**（`--call-out`），部署腳本沒有帶。
 
 ## 1. 規則（單元測試）
 
@@ -17,6 +17,7 @@
 | 同一次 `call_say` 重送 | 不重播，回目前的狀態；失敗的可以再試 |
 | 心跳停、`active:false`、換一張單、對話開始 | 正在播的馬上停，回 `failed` |
 | 音檔不在、壞了、太長或沒聲音、喇叭被佔用 | 回 `failed` 帶原因，不當成播過 |
+| 喇叭卡住（假的 `aplay` 不結束） | 8 秒強制停掉，回 `playback_timeout`，不會很久以後才出聲。`started` 在這之前就回了，不能當成播出來 |
 | 門口／房間內 | 門口增益較大，兩者都不超過本機上限 |
 | 正在播本機句時喊停止句 | 照樣送出 `stop_phrase` |
 
@@ -47,7 +48,7 @@
 ## 3. 沒做、待量
 
 - **正式音檔還沒有**：要用 Nous 的聲音產生，放 `robot/audio/sounds/call_qichuangle.wav`。現在會回 `clip_missing`，鴨子不出發。合成佔位檔 `fixtures/call_qichuangle_synthetic_fixture.wav` 只能用 `--call-clip` 指定，回覆會帶 `clip_mock:true`。
-- **喇叭被 Chromium 佔著時播不播得出來**沒看過；喇叭沒有混音，同時只能一個程式用。播不出來會回 `playback_error`。
+- **喇叭被 Chromium 佔著時播不播得出來**沒看過；喇叭沒有混音，同時只能一個程式用。播不出來會回 `playback_error` 或 `playback_timeout`；真的 `aplay` 遇到喇叭被佔用是馬上報錯還是一直等，要上機看。
 - 真人在房間裡、隔著門、蒙著被子的漏聽率；電視與旁人的誤認次數。
 - 兩級音量在喇叭上的差別、門口叫房間裡聽不聽得到。增益是 0.35／0.5（約差 3 dB），門口已經用到白天上限的預設值。
 - 多一組關鍵詞在 Pi 上的記憶體與運算量。叫人時停止句與喚醒詞也在跑，最多三組同時算。

@@ -42,7 +42,7 @@ from urllib.parse import urlparse
 import numpy as np
 
 from . import xvf3800
-from .call_out import CallConfig, CallInputs, CallListen, ClipError, say_result
+from .call_out import PLAY_LIMIT_S, CallConfig, CallInputs, CallListen, ClipError, say_result
 from .capture import MIC_DEVICE, ArecordSource, CaptureError, CaptureStalled
 from .mic_health import MicHealth
 from .expression_sound import KWS_TAIL_S, ExpressionSoundGate, SoundSettings
@@ -182,6 +182,7 @@ class VoiceService:
         self._call_out = DuckAudioOut(self._call_sink, self.gate)
         self._call_live = None  # 正在播的 sink（要能馬上停）
         self._call_playing = False
+        self._call_seq = 0  # 第幾次播放（逾時只能停掉它自己那一次）
         self._call_for: str | None = None  # 正在播的是哪一張委託單
         self._call_abort: str | None = None  # 停掉這一次播放的原因
         self._presence_state = "idle"
@@ -596,7 +597,14 @@ class VoiceService:
         self.call.set_said(cid, n, "pending", None)
         self._sync_call()  # 出聲前就先停止聽回答
         assert self.loop is not None
+        self._call_seq += 1
+        self.loop.call_later(PLAY_LIMIT_S, self._call_timeout, self._call_seq)
         self.loop.run_in_executor(None, self._play_call, cid, n, where)
+
+    def _call_timeout(self, seq: int) -> None:
+        if self._call_playing and seq == self._call_seq:
+            log.error("叫人的聲音 %.0f 秒還沒播完，停掉", PLAY_LIMIT_S)
+            self._abort_call("playback_timeout")
 
     def _call_sink(self):
         if self._call_abort is not None:

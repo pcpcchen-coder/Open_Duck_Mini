@@ -42,7 +42,7 @@ Pi 上的現況與怎麼照 repo 重建：[`pi4-audio-state-2026-11-29.md`](../.
 cd nous_duck/robot/audio
 uv venv --python 3.13 .venv
 uv pip install --python .venv/bin/python -r requirements-dev.txt     # numpy、pytest
-.venv/bin/python -m pytest tests -q                                   # Mac：260 passed, 2 skipped（2026-12-25；沒有 aplay；有 sherpa-onnx 與模型）
+.venv/bin/python -m pytest tests -q                                   # Mac：263 passed, 2 skipped（2026-12-25；沒有 aplay；有 sherpa-onnx 與模型）
 .venv/bin/python -m duck_audio.sfx_synth --out sounds                 # 重新產生音效
 .venv/bin/python -m duck_audio.sfx_synth --audition /tmp/duck_sfx.wav  # 本機試聽：21 個串成一檔（照鴨子上的大小等級），印出每個的開始秒數
 afplay /tmp/duck_sfx.wav                                               # Mac
@@ -174,7 +174,8 @@ duck-voice ─ UDP 8793 ─► {"v":1,"kind":"call_ack","id":"…","n":1,"listen
 - **只在叫人心跳有效時聽**「起來了」「知道了」，其他時間回答引擎不吃任何聲音。鴨子自己出聲、剛播完 0.5 秒內、對話中也不聽。這幾秒說的回答會漏掉。
 - `answer` 是 `{"keyword_id","n","t_ms"}`：聽到就馬上多送一則 `call_ack`，之後每一則都帶著，直到這張單結束。
 - **`listening:false` 不能當成沒有人回答**。`reason`：`disabled`、`model_not_loaded`、`no_mic`、`starting`、`error`、`self_playback`、`conversation`。
-- `call_say` 的失敗原因：`disabled`、`not_active`、`conversation`、`busy`、`stopped`、`clip_missing`、`clip_bad`、`speaker_not_found`、`playback_error`，或音量閘門的原因（例如 `hard_mute`）。`started`、`done` 只代表聲音交給播放裝置，不代表有人聽到。
+- `call_say` 的失敗原因：`disabled`、`not_active`、`conversation`、`busy`、`stopped`、`clip_missing`、`clip_bad`、`speaker_not_found`、`playback_error`、`playback_timeout`，或音量閘門的原因（例如 `hard_mute`）。`started` 只代表第一段聲音交給了 `aplay`，**喇叭打不開時也會先回 `started`**，算不算播出來要看 `done`；`done` 也不代表有人聽到。
+- 8 秒還沒播完就強制停掉，回 `playback_timeout`：喇叭被佔用時 `aplay` 可能一直等，不能很久以後才突然出聲。
 - 心跳停了、`active:false`、換一張單或對話開始，正在播的馬上停。
 - **對話中**的判斷和喚醒詞一樣，包含 Nous 的 `working`；duckd 自己的「對話中」不含 `working`，接的時候要注意。
 - **音檔**：正式的要用 Nous 的聲音產生，放 `sounds/call_qichuangle.wav`，**現在還沒有**，所以 `call_ready` 會回 `clip_missing`。合成佔位檔只給測試：`--call-clip fixtures/call_qichuangle_synthetic_fixture.wav`（回覆帶 `clip_mock:true`）。

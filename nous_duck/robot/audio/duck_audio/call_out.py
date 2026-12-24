@@ -16,7 +16,8 @@
 
 - `listening` 只在回答引擎最近真的吃到麥克風的聲音時才是 true。**沒在聽的時候不能當成「沒有人回答」**。
 - 鴨子自己在出聲（`self_playback`）和對話中（`conversation`）都不聽回答：「起床了」和「起來了」很像。
-- `started` 只代表聲音寫進播放裝置，不代表有人聽到。
+- `started` 只代表第一段聲音交給了 `aplay`，**喇叭打不開時也會先回 `started`**；要看 `done`。`done` 也不代表有人聽到。
+- 播太久（`PLAY_LIMIT_S`）就強制停掉，回 `failed`／`playback_timeout`。
 
 驗證層級：單元測試（假 duckd、假麥克風、假喇叭）＋合成語音。**沒有量過真人的漏聽率、誤認次數、喇叭音量**。
 """
@@ -37,6 +38,9 @@ WHERE = ("inside", "at_door")
 MAX_CALLS = 3
 #: 本機句的長度範圍（秒）與最小峰值：太短、太長或沒有聲音的檔案不能用
 CLIP_MIN_S, CLIP_MAX_S, CLIP_MIN_PEAK = 0.2, 5.0, 0.05
+
+#: 從開始播到播完最多多久（秒）：最長的音檔再加 3 秒。喇叭被佔用時 `aplay` 可能一直等，不能等到很久以後才突然出聲
+PLAY_LIMIT_S = CLIP_MAX_S + 3.0
 
 
 class ClipError(ValueError):
