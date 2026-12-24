@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import threading
 import time
@@ -22,7 +23,7 @@ from duck_audio import kws
 from duck_audio import voice_service as vs
 from duck_audio.call_out import CallConfig, CallInputs, CallListen, ClipError
 from duck_audio.kws import AUDIO_ROOT, KWS_RATE, WakeConfig, WakeEngine, WakeEvent
-from duck_audio.playback import CaptureSink, PlaybackError
+from duck_audio.playback import AplaySink, CaptureSink, PlaybackError
 from duck_audio.wavio import read_wav, write_wav
 
 HB = {"v": 1, "kind": "call", "id": "e1", "active": True, "n": 1, "where": "inside", "ttl_s": 1.0}
@@ -441,6 +442,56 @@ def test_missing_clip_and_broken_speaker_are_failures_not_success(tmp_path, monk
         assert _results(duckd) == [(1, "failed", "clip_missing"), (2, "failed", "playback_error")] and not svc._expr_lock.locked()
 
     _run(tmp_path, monkeypatch, scenario)
+
+
+def _fake_aplay(tmp_path, monkeypatch):
+    """假的 `aplay`：開不了喇叭就一直等（不讀資料、不結束）。"""
+    d = tmp_path / "bin"
+    d.mkdir()
+    (d / "aplay").write_text("#!/bin/sh\nexec sleep 60\n", encoding="utf-8")
+    (d / "aplay").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{d}:{os.environ['PATH']}")
+
+
+def test_stuck_speaker_is_killed_so_it_cannot_speak_much_later(tmp_path, monkeypatch):
+    _fake_aplay(tmp_path, monkeypatch)
+    monkeypatch.setattr(vs, "PLAY_LIMIT_S", 0.8)
+    sinks = []
+
+    async def scenario(svc, duckd):
+        await _until(lambda: svc.mic_status == "on")
+        svc._sink = lambda: sinks.append(AplaySink("null")) or sinks[-1]
+        await _hold(duckd, lambda: svc.call.active(svc._now()))
+        duckd.send(SAY)
+        await _hold(duckd, lambda: _results(duckd) and _results(duckd)[-1][1] == "failed", timeout=3.0)
+        assert _results(duckd) == [(1, "started", None), (1, "failed", "playback_timeout")]  # started 不代表喇叭打開了
+        assert sinks[0]._proc.poll() is not None and not svc._expr_lock.locked()
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+def test_timeout_of_an_earlier_call_does_not_stop_the_next_one(tmp_path, monkeypatch):
+    monkeypatch.setattr(vs, "PLAY_LIMIT_S", 1.2)  # 假喇叭播一次約 0.6 s：第 1 次的期限會落在第 2 次播放中
+
+    async def scenario(svc, duckd):
+        await _until(lambda: svc.mic_status == "on")
+        await _hold(duckd, lambda: svc.call.active(svc._now()))
+        for n in (1, 2, 3):
+            duckd.send({**SAY, "n": n})
+            await _hold(duckd, lambda: _results(duckd, n) and _results(duckd, n)[-1][1] != "started")
+        assert [r for r in _results(duckd) if r[1] != "started"] == [(n, "done", None) for n in (1, 2, 3)]
+
+    _run(tmp_path, monkeypatch, scenario)
+
+
+def test_aplay_that_never_finishes_is_not_left_running(tmp_path, monkeypatch):
+    _fake_aplay(tmp_path, monkeypatch)
+    s = AplaySink("null")
+    real = s._proc.wait
+    monkeypatch.setattr(s._proc, "wait", lambda timeout=None: real(timeout=0.2 if timeout == 30 else timeout))
+    with pytest.raises(PlaybackError):
+        s.close()
+    assert s._proc.poll() is not None
 
 
 def test_listening_disabled_by_settings_never_opens_the_mic(tmp_path, monkeypatch):

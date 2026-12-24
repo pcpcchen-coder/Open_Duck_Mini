@@ -144,7 +144,11 @@ class AplaySink:
             self._proc.stdin.close()
         except BrokenPipeError:
             pass
-        rc = self._proc.wait(timeout=30)
+        try:
+            rc = self._proc.wait(timeout=30)
+        except subprocess.TimeoutExpired as e:  # 不能留著它，不然喇叭放開後會突然出聲
+            self.abort()
+            raise PlaybackError("aplay 一直沒有播完，已經停掉") from e
         err = self._stderr()
         if rc != 0:
             raise PlaybackError(f"aplay 結束碼 {rc}：{err}")
@@ -183,7 +187,7 @@ class RefSink:
     def close(self) -> None:
         try:
             self._proc.stdin.close()  # type: ignore[union-attr]
-            self._proc.wait(timeout=10)
+            self._proc.wait(timeout=1)  # 喇叭那一路已經播完；參考訊號卡住不該拖住「播完了」的回報
         except Exception:
             self._proc.kill()
 
