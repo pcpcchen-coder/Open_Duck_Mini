@@ -158,11 +158,13 @@ _CALL_KEYS = {
     "call_ack": ("id", "n", "listening", "reason", "answer"),
     "call_say_result": ("id", "n", "status", "reason"),
     "call_ready_result": ("req", "ready", "reason", "clip_mock"),
+    "mission_say_result": ("id", "n", "status", "reason"),
 }
 
 
 def parse_call_msg(data: bytes) -> dict | None:
-    """duck-voice 叫人起床的回覆（`call_ack`、`call_say_result`、`call_ready_result`，見 `errand_call.py`）。格式不對回 None。"""
+    """duck-voice 叫人起床的回覆（`call_ack`、`call_say_result`、`call_ready_result`，見 `errand_call.py`），
+    和任務途中說一句的結果（`mission_say_result`，見 `errand_launch.py`）。格式不對回 None。"""
     try:
         m = json.loads(data.decode("utf-8"))
         if not isinstance(m, dict) or m.get("v") != 1 or m.get("kind") not in _CALL_KEYS:
@@ -173,11 +175,13 @@ def parse_call_msg(data: bytes) -> dict | None:
         ok = isinstance(ident, str) and _MISSION_ID.match(ident) and (
             out["reason"] is None or (isinstance(out["reason"], str) and _KEYWORD_ID.match(out["reason"])))
         if kind != "call_ready_result":
-            ok = ok and type(out["n"]) is int and 0 <= out["n"] <= 3
+            ok = ok and type(out["n"]) is int and 0 <= out["n"] <= (99 if kind == "mission_say_result" else 3)
         if kind == "call_ack":
             a = out["answer"]
             ok = ok and isinstance(out["listening"], bool) and (a is None or (
                 isinstance(a, dict) and isinstance(a.get("keyword_id"), str) and _KEYWORD_ID.match(a["keyword_id"])))
+        elif kind == "mission_say_result":
+            ok = ok and out["status"] in ("done", "failed")
         elif kind == "call_say_result":
             ok = ok and out["status"] in ("started", "done", "failed")
         else:
@@ -199,6 +203,7 @@ class PerceptInput:
         self._mission_acks: deque[dict] = deque(maxlen=16)
         self._stop_phrases: deque[dict] = deque(maxlen=8)
         self._call_msgs: deque[dict] = deque(maxlen=32)
+        self._say_results: deque[dict] = deque(maxlen=8)
         self.mission_msgs_received = 0
         self._sock: socket.socket | None = None
         self._thread: threading.Thread | None = None
@@ -223,7 +228,7 @@ class PerceptInput:
                 self.mission_msgs_received += 1
                 (self._mission_acks if mm["kind"] == "mission_ack" else self._stop_phrases).append(mm)
             elif cm is not None:
-                self._call_msgs.append(cm)
+                (self._say_results if cm["kind"] == "mission_say_result" else self._call_msgs).append(cm)
             else:
                 self.dropped += 1
 
@@ -244,6 +249,12 @@ class PerceptInput:
         with self._lock:
             out = list(self._call_msgs)
             self._call_msgs.clear()
+        return out
+
+    def take_say_results(self) -> list[dict]:
+        with self._lock:
+            out = list(self._say_results)
+            self._say_results.clear()
         return out
 
     def take_stop_phrases(self) -> list[dict]:
