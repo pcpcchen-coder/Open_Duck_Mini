@@ -56,7 +56,7 @@ class FaceSource(SyntheticStereoSource):
 
 
 class Rig:
-    def __init__(self, face=True, cfg=None, people=(), calib=CALIB):
+    def __init__(self, face=True, cfg=None, people=(), calib=CALIB, tags=None):
         self.clock = Clock()
         self.start = self.clock.t
         self.people = list(people)
@@ -73,12 +73,13 @@ class Rig:
         self.present = True
         self.ring = True
         self.logs: list[str] = []
+        self.make_front_source = lambda: FakeSource(self.clock)
 
         def open_front():
             assert all(s.closed for s in self.face_sources), "看臉的鏡頭還沒關"
             if self.front_error is not None:
                 raise self.front_error
-            s = FakeSource(self.clock)
+            s = self.make_front_source()
             self.front_sources.append(s)
             return s
 
@@ -105,7 +106,7 @@ class Rig:
 
         front = FrontObstacleService(calib, lambda: None, open_front, self.front_sent.append, clock=self.clock)
         self.svc = CameraService(front, self.duckd, lambda: self.privacy, lambda: self.borrowed, self.face_sent.append,
-                                 open_face if face else None, make_detector, lambda: self.present, self.logs.append, clock=self.clock, cfg=cfg or CameraServiceConfig())
+                                 open_face if face else None, make_detector, lambda: self.present, tags, self.logs.append, clock=self.clock, cfg=cfg or CameraServiceConfig())
 
     def duckd(self):
         if not self.duckd_up:
