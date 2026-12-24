@@ -14,7 +14,7 @@ from duck_settings.store import Store
 # ------------------------------------------------------------ 方向規則（ADR-0021 §2）
 #: 會讓舵機動、或會用到麥克風／鏡頭的功能（規則 3：語音只能關）
 MOVES_OR_SENSES = {"features.head_auto_engage", "features.track_sound", "features.gestures", "features.presence_head_motion",
-                   "features.speaking_bob", "features.track_face", "features.wake_word", "features.voice_terminal"}
+                   "features.speaking_bob", "features.voice_move", "features.track_face", "features.wake_word", "features.voice_terminal"}
 #: 安全門檻與上限（規則 2：語音只能調小）
 CAPS = {"audio.volume_cap_day", "audio.volume_cap_night", "head.speed_deg_s", "head.window_deg", "head.presence_amplitude"}
 

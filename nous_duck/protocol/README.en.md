@@ -151,7 +151,7 @@ Existing values reused (same meaning):
   - There is **no** field for a device ID, a plug name or the hub address: those stay in Nous's local configuration.
   - Every threshold behind the classification is a Nous-side setting and is **provisional and unmeasured**.
 - **New `state.battery` fields** (all optional): `reading_age_s`, `alert_level` (`ok` / `warn` / `critical` / null, the duck's local low-battery alert; deliberately not called `level`, because ADR-0012 §8's `level` is the L0–L4 return-home level that does not exist yet), `warn_v`, `refuse_v`, `charging_source` (`dock_plug`; `contacts` is reserved for a future on-duck measurement), `charging_age_s`, `charging_why` (why `charging` is null; see the next item), `dock_power` (the last report: `state`, `watts`, `plug_on`, `source`, `why`, plus `received_age_s`, the seconds since the duck received it; the report's `reading_age_s` is not echoed, the total age of the reading is `charging_age_s`).
-  - `charging_why` is an open name string, not a closed enum (the same approach as `event.reason`): it is only explanatory, and one more reason must not make an old Nous drop the whole state. Values known today (examples; more may be added): `not_supported`, `no_report`, `expired`, `plug_unknown`, `foreign_load`, `away_from_dock` (more than 1 m from the dock), `in_mission` (a mission is running, not judged yet). A receiver must treat a value it does not recognise as "reason unknown" and **must not reject the message**.
+  - `charging_why` is an open name string, not a closed enum (the same approach as `event.reason`): it is only explanatory, and one more reason must not make an old Nous drop the whole state. Values known today (examples; more may be added): `not_supported`, `no_report`, `expired`, `plug_unknown`, `foreign_load`, `away_from_dock` (more than 1 m from the dock), `in_mission` (a mission is running, not judged yet), `await_reading` (the duck has moved and is waiting for a reading taken after it stopped). A receiver must treat a value it does not recognise as "reason unknown" and **must not reject the message**.
   - `charging` keeps its meaning, still true / false / null, and **null means unknown, not "not charging"**. When the duck has had no `dock_power` for 30 s or has lost its link to Nous, it is null (`charging_why: expired`).
   - **Stale readings**: when the reading is older than the `valid_s` Nous itself gives, Nous sends `unknown` / `stale`. The duck checks too: even for a `drawing` report, once `charging_age_s` (time since receipt plus `reading_age_s`) exceeds `valid_s`, it treats charging as null (`plug_unknown`).
 - **`state.pi_power`** (new, optional, closed object): the Pi 4's own supply flags `undervoltage_now`, `undervoltage_since_boot`, `throttled_now`, `throttled_since_boot`, `raw`, `source`, `age_s`, plus a person-set `supply` (`shared_servo_battery` / `separate_unmetered` / `unknown`). **There is deliberately no voltage field**: a Pi 4 cannot read its 5 V input voltage, only the firmware's under-voltage flags.
@@ -193,6 +193,24 @@ Existing values reused (same meaning):
 - **Older peers**: older duckd answers `move` or `look.relative` with `rejected invalid` and does not move; Nous only sends them to ducks whose hello lists support anyway (`move_limits` or `look_relative` for `move`, `look_relative` for `relative`). Older Nous ignores the new hello fields, `ack.cause` and `applied.hold_s`; `walk_done` was already in the event list.
 - **Safety never relies on the new fields**: presence, voltage, e-stop and the stop phrase are all decided on the duck; without a `move` from Nous nothing moves.
 
+## Privacy mode report (2026-12-24, no version bump)
+
+`state` gains an optional field `privacy_mode` so that Nous knows the duck's current privacy mode ([ADR-0006 §2.3](../docs/adr/ADR-0006-privacy-settings.md)). Its first use is whether a conversation next to the duck may use family memory ([ADR-0011 §3.2](../docs/adr/ADR-0011-duck-memory.md)). **The duck side is not implemented yet**: `privacy.mode` on the settings page is still planned. The Nous side is on an AIOS branch and has only passed unit tests.
+
+| Value (loose to strict) | Memory in conversations next to the duck |
+|---|---|
+| `normal` | As usual |
+| `guest`, `night`, `full` | Neither used nor written, and Nous says so |
+| Any other value | Treated as the strictest, `full` |
+
+- **`night` blocks memory just like `guest`.** Speech alone can switch from `guest` to `night` (it counts as tightening), so if `night` allowed memory, one sentence from a guest would open it. ADR-0011 §3.2 originally allowed writing at night; loosening this needs the user's decision and a change to the tightening order first.
+- **Not an enum.** The format is `name` (lowercase letters, digits and underscores). When a mode is added later, an old Nous does not drop the whole `state` because it fails validation.
+- **Field missing**: once a `state` has arrived, this means an old duck, and everything works as usual. **No `state` received yet, or disconnected**: unknown, so Nous does not use memory for now. A `state` left over from the previous connection does not count.
+- **A conversation takes the strictest value it has seen**: once any value other than `normal` appears, memory stays off until the next wake. On the switch, Nous ends a call that already carries memory and starts it again; content already sent to the voice model cannot be taken back.
+- **Duck to Nous only.** Nous cannot change the duck's mode with it. Loosening follows ADR-0006 §3.
+- **Do not send a mode the duck does not really enforce.** Guest mode in ADR-0006 also means no identity recognition, no looking for people on its own, and not entering bedrooms; until these work, the duck must not report `guest`.
+- When the mode changes the duck sends an extra `state` at once; on a normal connection Nous knows within about 1 second. If the duck cannot read its own setting it sends `full` (ADR-0006 §3).
+
 ## Change log
 
 Changes since v0 (none bumped the version; see the [version rule](#version-rule-when-a-change-may-skip-the-version-bump-written-down-2026-12-21)):
@@ -208,6 +226,8 @@ Changes since v0 (none bumped the version; see the [version rule](#version-rule-
 | 2026-12-24 (revision) | One more optional field, `evidence_age_s`, in the `dock_power` params and in `state.battery.dock_power`; one more known value, `in_mission`, for `state.battery.charging_why`, which also changes from a closed enum to an open name string (ADR-0033 §6, §10) | The params object is closed, so a duck that only knows the schema of the previous row answers `rejected invalid`. When the field was added no duck advertised `hello.dock_power`; the first duckd that does (batch 2) knows the field, so Nous never sends it to an end that does not. On the `state.battery` side a Nous from before #326 ignores these fields. **Loosening `charging_why` is an exception to the "additions only" version rule**, justified because #326 added the field that same day and no end has implemented or sent it, so loosening it makes no existing message invalid. The exception covers this one field only and is not a precedent for other closed enums; a Nous that only knows the schema of the previous row would drop the whole state carrying `in_mission`, so AIOS syncs this version directly and does not ship the previous row's version first |
 | 2026-12-24 | command `move`, `look.relative`, `hello.move_limits`, `hello.look_relative`, `ack.cause`, look `applied.hold_s` (ADR-0034) | ignores the new fields; the new command and `relative` fail validation and get `rejected invalid`; sent only to ducks whose hello lists support |
 | 2026-12-24 (revised) | when to send `move`: from "only to a duck that lists `move_limits`" to "a duck that lists `move_limits` or `look_relative`", and the causes `move_disabled` and `move_not_available` are written down. Wording only; schema validation is unchanged | a duck that lists neither still gets no `move`; a new duck without `move_limits` answers `rejected unsupported` and does not move |
+| 2026-12-24 (revision 2) | One more known value, `await_reading`, for `state.battery.charging_why` (ADR-0033 §4.2) | The schema does not change: the field is an open name string, and a Nous that does not recognise the value treats it as reason unknown |
+| 2026-12-24 | `state.privacy_mode` (not implemented on the duck yet) | an old Nous ignores the field and memory works as before; an old duck does not send it and a new Nous uses memory as usual |
 
 ## Responsibility
 

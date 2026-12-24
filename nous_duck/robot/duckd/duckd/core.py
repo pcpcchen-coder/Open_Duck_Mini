@@ -36,6 +36,8 @@ from .presence import CONVERSATION_STATES, EXPRESSION, PresenceState, head_targe
 from .protocol import PROTOCOL_VERSION, Protocol
 from .track import SoundTrackConfig, SoundTracker
 from .voice_mission import VoiceMissions, ack_reason
+from .places import Places
+from .voice_move import VoiceMoves, limits_view
 
 ensure_sibling_packages()
 try:
@@ -196,7 +198,10 @@ class Duckd:
                          # 在充電座上（確認在充電）整天抬頭。休息時段照舊。要「對話時讓頭出力」也開著才會自己出力
                          "awake_head_up": True,
                          # 快沒電時眼睛警示（2026-12-05）：預設開；音效照表情音效的規則（ADR-0024），那邊預設關
-                         "low_battery_alert": True}
+                         "low_battery_alert": True,
+                         # 用說的短距離移動（ADR-0034）：使用者 2026-12-24 決定預設開。沒有防撞、行駛噪音下停止句的
+                         # 漏聽率沒量過；鴨子放在桌上時要先在設定頁關掉
+                         "voice_move": True}
         self.battery = BatteryWatch()
         self.awake = AwakeSchedule()
         self.glance = Glance()
@@ -214,11 +219,17 @@ class Duckd:
         self.rest_guard_stats = {"auto_engage": 0, "look": 0, "gesture": 0, "track": 0, "presence_motion": 0}
         self.rest_guard_last: dict | None = None
         self._rest_guard_idle_noted = False
-        #: 用說的出發（ADR-0032）：__main__ 給了 --nav-map／--nav-python 才打開（missions.cfg）
+        #: 用說的出發（ADR-0032）：__main__ 給了 --voice-go-to 才打開（missions.cfg）
         self.missions = VoiceMissions(self, None)
+        #: Pi 供電旗標的快取（pi_power.py，__main__ 接上背景讀取）；沒接就是「不知道」。**不能在這裡開子行程**
+        self.read_throttled = lambda: None
+        self.pi_power = None
+        #: 用說的短距離移動（duck-link `move`，ADR-0034）：有 --tracks 與 duck-voice 通道才支援
+        self.drive_moves = VoiceMoves(self)
         self._battery_next = -math.inf  # 下一次可以插播的時間
         self._battery_shown_level = "ok"  # 最近一次插播（並提示音效）時的等級：等級升高才再提示音效
         self.battery_alerts = 0  # 插播了幾次
+        self.places = Places(self)  # 地圖上的地點 ID（duck-link `places`）：給了 --nav-places 才打開
         self.presence_amplitude = 1.0
         #: 講話時抬頭的角度（rad；設定頁 head.talk_pitch_deg）：對話中頭部俯仰往上加這麼多
         self.talk_pitch = 0.0
@@ -329,7 +340,7 @@ class Duckd:
             caps[name] = {"status": status, **({"reason": reason[:120]} if reason else {})}
 
         if self.body_profile.legless and self.tracks is not None:
-            put("walk", "unsupported", "track drive: local control only (duckd-ctl drive-*), not verified on hardware")
+            put("walk", "unsupported", "no biped gait on the legless body; use the move command (short track moves), not verified on hardware")
         elif self.body_profile.legless:
             put("walk", "unsupported", "legless body profile: biped gait removed; track drive not enabled (--tracks)")
         else:
@@ -375,8 +386,10 @@ class Duckd:
                 put(f"tracking_{kind}", "degraded", self.tracking_reason.get(kind, "not verified on hardware"))
         if self.missions.enabled:
             put("navigation", "degraded", "voice go_to/return_home via duck_nav tapgo; not verified on hardware")
+        elif self.places.enabled:  # Nous 端用這一項決定要不要送 places，所以不能報 unsupported
+            put("navigation", "degraded", "place list only; voice go_to/return_home are off")
         else:
-            put("navigation", "unsupported", "duckd started without a navigation map")
+            put("navigation", "unsupported", "voice go_to and the place list are both off")
         put("dock", "unsupported", "no dock")
         put("imu", "unsupported", "BNO055 not calibrated; not read by duckd")
         put("feet", "unsupported", "feet switches not wired")
@@ -420,6 +433,8 @@ class Duckd:
             **({"speech_emotions": self.eyes.speech_emotions} if self.eyes else {}),
             sounds=[],
             wake_silence_s=self.wake_silence_s,
+            look_relative=True,
+            **({"move_limits": limits_view()} if self.drive_moves.supported else {}),
             **self._voice_hello(),
         )
 
@@ -481,7 +496,8 @@ class Duckd:
 
     # ================================================================ 連線
     def _hello_signature(self):
-        return (tuple(self.listed_gestures()), repr(self.public_moves()), repr(self._voice_hello()), self.wake_silence_s)
+        return (tuple(self.listed_gestures()), repr(self.public_moves()), repr(self._voice_hello()), self.wake_silence_s,
+                self.drive_moves.supported)
 
     def _maybe_resend_hello(self, now: float) -> None:
         """動作清單、語音辨識詞或喚醒後等待秒數變了（對應表改了、頭接手或放開、功能開關、設定頁）→ 重送 hello
@@ -557,6 +573,7 @@ class Duckd:
             applied=d.applied,
             clamped=True if d.clamped else None,
             data=data,
+            cause=None if d.accepted else d.cause,
         )
         self._acks[request_id] = ack
         while len(self._acks) > DEDUPE_SIZE:
@@ -576,7 +593,8 @@ class Duckd:
             return
         if action in REST_GUARDED_ACTIONS and self._rest_guard(now):
             self._note_rest_guard(action, now)
-            self._ack(rid, Decision(False, "unsupported", "head is not engaged (rest period: not a local wake)"))
+            self._ack(rid, Decision(False, "unsupported", "head is not engaged (rest period: not a local wake)",
+                                    cause="rest_period"))
             return
         try:
             handler = getattr(self, f"_do_{action}", None)
@@ -596,11 +614,14 @@ class Duckd:
             if action in ("look", "gesture"):
                 self._latency_from = now
 
-    def _voice_ack(self, rid: str, accepted: bool, mission_id: str | None = None, code: str | None = None) -> None:
-        """語音任務延後送的 ack。拒絕時 reason 用 duck-link 的列舉（ADR-0032 新增的值），精確代碼放 detail。"""
+    def _voice_ack(self, rid: str, accepted: bool, mission_id: str | None = None, code: str | None = None,
+                   detail: str | None = None, cause: str | None = None, applied: dict | None = None,
+                   clamped: bool = False) -> None:
+        """語音任務與 move 延後送的 ack。拒絕時 reason 用 duck-link 的列舉（ADR-0032 新增的值），精確代碼放 detail。"""
         ack = self.protocol.make("ack", request_id=rid, status="accepted" if accepted else "rejected",
-                                 reason=None if accepted else ack_reason(code or ""), detail=None if accepted else code,
-                                 mission_id=mission_id)
+                                 reason=None if accepted else ack_reason(code or ""), detail=None if accepted else (detail or code)[:200],
+                                 mission_id=mission_id, cause=None if accepted else cause, applied=applied,
+                                 clamped=True if clamped else None)
         self._acks[rid] = ack
         while len(self._acks) > DEDUPE_SIZE:
             self._acks.popitem(last=False)
@@ -622,6 +643,7 @@ class Duckd:
         return Decision(True), self.state_fields()
 
     def _do_stop(self, params, ttl_ms, now, rid):
+        self.drive_moves.stop(now, "stop")
         self.missions.cancel(now, "stop")  # 語音任務：操作者身分停車、取消（ADR-0032 §6）
         d = self.arbiter.stop(now)
         self._cancel_gesture("stop")
@@ -634,11 +656,24 @@ class Duckd:
         return self.arbiter.resume(now)
 
     def _do_walk(self, params, ttl_ms, now, rid):
+        if self.body_profile.legless:  # 拆腿版沒有步態：照實說，不要回雙足的理由
+            return Decision(False, "unsupported", self.capabilities()["walk"].get("reason"), cause="legless")
         return self.arbiter.request_walk(params, ttl_ms, now)
+
+    def _do_move(self, params, ttl_ms, now, rid):
+        d = self.drive_moves.request(params, ttl_ms, rid, now)
+        return DEFER if d is None else d
+
+    def _head_cause(self) -> str:
+        """頭沒出力時的細原因（ack.cause）：對話中正要自動接手（很短）是 head_engaging，Nous 等一下再送一次。"""
+        if (self.presence.state in CONVERSATION_STATES and self.features["head_auto_engage"]
+                and self.auto_engage["state"] != "blocked"):
+            return "head_engaging"
+        return "head_not_engaged"
 
     def _busy_head(self) -> Decision | None:
         if self._releasing_until is not None:
-            return Decision(False, "unsupported", "head is being released")
+            return Decision(False, "unsupported", "head is being released", cause="head_releasing")
         return None
 
     def _do_look(self, params, ttl_ms, now, rid):
@@ -648,6 +683,11 @@ class Duckd:
         # 對話中（使用者叫它轉頭）不受接手視窗（±head.window_deg）限制，只受各軸上下限（頭左右預設 ±45°）。
         # 使用者 2026-12-24「可以，最多到左右 45°」（整合線轉述）。對話外（Nous 主動、閒置）視窗照舊
         talking = self.presence.state in CONVERSATION_STATES
+        if not self.arbiter.head_enabled:
+            return Decision(False, "unsupported", "head is not engaged", cause=self._head_cause())
+        if params.get("relative"):  # 各軸是相對「目前頭部目標」的位移；ack 的 applied 一律是絕對目標
+            goal = self.arbiter.head_goal
+            params = {k: goal[k] + float(v) if k in HEAD_JOINTS else v for k, v in params.items() if k != "relative"}
         d = self.arbiter.request_look(params, ttl_ms, now, window=not talking)
         if d.accepted:
             self._cancel_gesture("interrupted")
@@ -676,7 +716,7 @@ class Duckd:
         if not self.features["gestures"]:
             return Decision(False, "unsupported", "gestures: disabled in duck settings")
         if not self.arbiter.head_enabled:
-            return Decision(False, "unsupported", "head is not engaged")
+            return Decision(False, "unsupported", "head is not engaged", cause=self._head_cause())
         if name not in self.listed_gestures():
             return Decision(False, "unsupported", f"gesture {name} is not verified on hardware profile {self.hardware_profile}")
         gate = self.arbiter.check_motion(now)
@@ -800,7 +840,7 @@ class Duckd:
         if busy:
             return busy
         if not self.arbiter.head_enabled:
-            return Decision(False, "unsupported", "head is not engaged")
+            return Decision(False, "unsupported", "head is not engaged", cause=self._head_cause())
         src = self.percept.source(target, 5.0) if self.percept else None
         if src is None or not src.ok:
             return Decision(False, "unsupported", f"tracking_{target}: no perception source is feeding duckd")
@@ -857,7 +897,11 @@ class Duckd:
     def _mission_unsupported(self, params, ttl_ms, now, rid):
         return Decision(False, "unsupported", "not integrated into duckd yet")
 
-    _do_where = _do_places = _do_find_person = _mission_unsupported
+    def _do_places(self, params, ttl_ms, now, rid):
+        d = self.places.request(rid)
+        return DEFER if d is None else d
+
+    _do_where = _do_find_person = _mission_unsupported
     _do_follow_me = _do_wait_here = _mission_unsupported
 
     # ================================================================ 本機入口（不在 duck-link 上）
@@ -1646,6 +1690,8 @@ class Duckd:
             src = self.percept.source("sound", 5.0) if self.percept else None
             if src is None or not src.ok:
                 out["features.track_sound"] = "聽聲轉頭的來源（duck-doa）沒有在跑"
+        if self.features["voice_move"] and not self.drive_moves.available:
+            out["features.voice_move"] = "duckd 沒有開履帶（--tracks）或沒有和 duck-voice 的通道：不能用說的移動"
         if self.features["low_battery_alert"]:
             if self.eyes is None:
                 out["features.low_battery_alert"] = "duckd 沒有開眼睛渲染：不會顯示"
@@ -2331,6 +2377,8 @@ class Duckd:
             self._local_conv_step(now)
             self._mission_inputs(now)
             self.missions.step(now)
+            self.places.step(now)
+            self.drive_moves.step(now)
             if r.estop and not a.estop_reason:
                 a.estop(r.estop, now)
                 self._cancel_gesture("estop")
@@ -2343,6 +2391,7 @@ class Duckd:
             if self.walk is not None:
                 self.walk.step(now)
             if self.tracks is not None:
+                self.tracks.pi_throttled = self.read_throttled()
                 self.tracks.step(now)
             self._auto_engage_step(now, r)
             r = self.reading  # 接手或放開後重讀過

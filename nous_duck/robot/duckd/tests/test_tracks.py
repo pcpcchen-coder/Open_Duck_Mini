@@ -197,7 +197,7 @@ def test_core_and_local_control_integration(tmp_path):
     assert not res["ok"] and "vy" in res["error"]
     h.run(0.5)
     assert any(steps_written(bus, 40))
-    assert "local control only" in h.core.capabilities()["walk"]["reason"]
+    assert "move command" in h.core.capabilities()["walk"]["reason"]
     st = handle(h.core, None, {"cmd": "status"}, now=h.t)
     assert st["tracks"]["state"] == "ready"
     h.core.local_estop("test", h.t)
