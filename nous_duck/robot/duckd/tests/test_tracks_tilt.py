@@ -200,25 +200,32 @@ def test_the_limit_is_clamped(tmp_path, given, used):
 
 
 def test_duckd_always_wires_the_tilt_source_even_when_the_imu_cannot_open(tmp_path, monkeypatch):
-    import argparse
-    from pathlib import Path
+    """真的命令列參數 → build：IMU 打不開時來源照樣接上（不知道），不是「沒有保護」。"""
+    import sys
 
+    from duckd import __main__ as M
     from duckd import imu as imu_mod
-    from duckd.__main__ import build
 
     def broken():
         raise imu_mod.ImuOpenError("fixture")
 
-    monkeypatch.setattr(imu_mod.DuckdImu.__init__, "__kwdefaults__",
-                        {**imu_mod.DuckdImu.__init__.__kwdefaults__, "opener": broken})
-    core, _ = build(argparse.Namespace(
-        settings_dir=None, head_speed_deg=20.0, head_window_deg=15.0, body="head", no_eyes=True, no_percept=True,
-        eyes_panel=None, eyes_fps=1.0, percept_port=0, schema=None, duck_id="duck1", hardware_profile="stock_head_direct_hold",
-        allow_unverified_gestures=False, url="ws://127.0.0.1:1/duck-link", serial="/nonexistent", duck_config=Path("/nonexistent"),
-        body_profile="legless", tracks=True, tracks_calibration=tmp_path / "none.json", imu_calibration=tmp_path / "none.json",
-        drive_low_voltage_stop_v=7.3, tracks_tilt_stop_deg=12.0))
+    class Got(Exception):
+        pass
+
+    def grab(args):
+        raise Got(args)
+
+    monkeypatch.setitem(imu_mod.DuckdImu.__init__.__kwdefaults__, "opener", broken)
+    real_build = M.build
+    monkeypatch.setattr(M, "build", grab)
+    monkeypatch.setattr(sys, "argv", ["duckd", "--body", "head", "--body-profile", "legless", "--tracks", "--no-eyes", "--no-percept",
+                                      "--serial", "/nonexistent", "--tracks-calibration", str(tmp_path / "none.json"),
+                                      "--imu-calibration", str(tmp_path / "none.json"), "--duck-config", str(tmp_path / "none.json")])
+    with pytest.raises(Got) as e:
+        M.main()
+    core, _ = real_build(e.value.args[0])
     t = core.tracks
-    assert t.tilt_source is not None and t.tilt_stop_deg == 12.0
+    assert t.tilt_source is not None and t.tilt_stop_deg == 15.0
     assert t.tilt_problem(0.0, "mission")[0] == "tilt_unknown"
 
 
