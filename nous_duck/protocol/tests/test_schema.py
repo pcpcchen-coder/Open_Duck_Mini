@@ -189,7 +189,7 @@ def test_dock_power_only_adds_to_v0_1():
     # 只新增：原本的指令一個不少、順序不變，dock_power 接在最後；版本仍是 0.1；不放進 capabilities。
     # 舊的 duckd 收到 dock_power 驗不過 schema，回 ack rejected invalid（不是假成功）；Nous 只送給 hello 帶 dock_power 的鴨子。
     assert SCHEMA["properties"]["protocol_version"] == {"const": "0.1"}
-    assert tuple(SCHEMA["$defs"]["action"]["enum"]) == V0_1_ACTIONS + ("dock_power",)
+    assert tuple(SCHEMA["$defs"]["action"]["enum"]) == V0_1_ACTIONS + ("dock_power", "move")
     assert SCHEMA["$defs"]["hello"]["properties"]["dock_power"]["type"] == "boolean"
     assert "dock_power" not in SCHEMA["$defs"]["capabilities"]["propertyNames"]["enum"]
 

@@ -84,12 +84,13 @@
     "action": {
       "enum": [
         "status", "stop", "resume",
-        "walk", "look", "track", "gesture", "move",
+        "walk", "look", "track", "gesture",
         "express", "antennas", "sound", "presence",
         "where", "places", "mission_status",
         "settings_get", "settings_change",
         "go_to", "find_person", "return_home", "follow_me", "wait_here", "cancel_mission",
-        "dock_power"
+        "dock_power",
+        "move"
       ]
     },
     "walk_params": {
