@@ -95,7 +95,8 @@ WAKE_BEARING_FRESH_S = 2.0  # 補方位時，聲音方位最多可以多舊
 WAKE_LOCAL_HOLD_S = 8.0  # Nous 沒有接手 presence 時，本機設的 wake 最多維持這麼久（同喚醒服務的退路時間）
 #: look 到位後至少停留這麼久，期間對話小動作、轉向說話的人、說話點頭都不接手頭部（2026-11-29 診斷：
 #: Nous 送的 ttl 只有「到位時間＋1 秒」，Nous 一開口回話 presence 就變，頭被拉回正面）
-LOOK_HOLD_S = 3.0
+LOOK_HOLD_DEFAULT_S = 10.0  # 設定 head.look_hold_s（使用者 12-24：停 10 秒，期間不跟著說話的人轉）
+LOOK_HOLD_RANGE_S = (3.0, 60.0)
 #: 放開後保持扭力的「停放」（ADR-0014 §G）：duckd 繼續讀頭部 4 顆的電壓與溫度；沒有對話這麼久就放到休息姿勢、關扭力
 PARK_IDLE_S = 600.0
 REST_SPEED = math.radians(15.0)  # 放到休息姿勢的速度（比一般的 30°/s 慢）
@@ -221,6 +222,7 @@ class Duckd:
         self.presence_amplitude = 1.0
         #: 講話時抬頭的角度（rad；設定頁 head.talk_pitch_deg）：對話中頭部俯仰往上加這麼多
         self.talk_pitch = 0.0
+        self.look_hold_s = LOOK_HOLD_DEFAULT_S
         #: 對話時脖子的角度（rad；設定頁 head.talk_neck_pitch_deg，ADR-0014 補充 §H）
         self.talk_neck = math.radians(TALK_NECK_DEFAULT_DEG)
         #: 喚醒後等人開口幾秒（只是轉給 Nous；Nous 在自己的 hello 回報它在用的值才算生效）
@@ -643,12 +645,16 @@ class Duckd:
         busy = self._busy_head()
         if busy:
             return busy
-        d = self.arbiter.request_look(params, ttl_ms, now)
+        # 對話中（使用者叫它轉頭）不受接手視窗（±head.window_deg）限制，只受各軸上下限（頭左右預設 ±45°）。
+        # 使用者 2026-12-24「可以，最多到左右 45°」（整合線轉述）。對話外（Nous 主動、閒置）視窗照舊
+        talking = self.presence.state in CONVERSATION_STATES
+        d = self.arbiter.request_look(params, ttl_ms, now, window=not talking)
         if d.accepted:
             self._cancel_gesture("interrupted")
             self._end_tracking()
-            # 明確的 look 蓋過 presence 的頭部編排，停留到 ttl 與「到位＋LOOK_HOLD_S」較晚的那個；之後交還
-            hold = max(ttl_ms / 1000.0, float(d.applied.get("duration_s", 0.0)) + LOOK_HOLD_S)
+            # 明確的 look 蓋過 presence 的頭部編排（包括轉向說話的人），停留到 ttl 與「到位＋head.look_hold_s」較晚的那個；
+            # 之後交還。新的 look／gesture 進來就蓋掉（最後指令優先）
+            hold = max(ttl_ms / 1000.0, float(d.applied.get("duration_s", 0.0)) + self.look_hold_s)
             self._set_hold("look", now + hold, rid)
             log.info("look：%s，停留到 %.1f 秒後%s", _fmt_angles(d.applied), hold, "（有夾限）" if d.clamped else "")
         return d
@@ -1542,6 +1548,9 @@ class Duckd:
             tp = values.get("head.talk_pitch_deg")
             if isinstance(tp, (int, float)) and not isinstance(tp, bool) and math.isfinite(tp):
                 self.talk_pitch = math.radians(min(max(float(tp), 0.0), 30.0))
+            lh = values.get("head.look_hold_s")
+            if isinstance(lh, (int, float)) and not isinstance(lh, bool) and math.isfinite(lh):
+                self.look_hold_s = min(max(float(lh), LOOK_HOLD_RANGE_S[0]), LOOK_HOLD_RANGE_S[1])
             amp = values.get("head.presence_amplitude")
             if isinstance(amp, (int, float)) and not isinstance(amp, bool):
                 self.presence_amplitude = min(1.0, max(0.0, float(amp)))
@@ -1588,6 +1597,7 @@ class Duckd:
         out.update({
             "head.presence_amplitude": self.presence_amplitude,
             "head.talk_pitch_deg": round(math.degrees(self.talk_pitch), 1),
+            "head.look_hold_s": self.look_hold_s,
             "head.talk_neck_pitch_deg": round(math.degrees(self.talk_neck), 1),
             "head.rest_after_min": round((self.auto_release_idle_s + self.park_idle_s) / 60.0, 2),
             "audio.wake_silence_s": self.wake_silence_s,

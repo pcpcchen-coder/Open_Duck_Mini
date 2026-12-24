@@ -165,17 +165,18 @@ class SafetyArbiter:
                 lo = hi = c
         return lo, hi
 
-    def _clamp_head(self, targets: dict[str, float]) -> tuple[dict[str, float], bool]:
+    def _clamp_head(self, targets: dict[str, float], window: bool = True) -> tuple[dict[str, float], bool]:
         out, clamped = {}, False
         for name, value in targets.items():
             if name not in HEAD_JOINTS:
                 continue
-            v = _clip(float(value), *self.head_bounds(name))
+            v = _clip(float(value), *(self.head_bounds(name) if window else self.limits.head_range[name]))
             clamped |= abs(v - float(value)) > 1e-9
             out[name] = v
         return out, clamped
 
-    def request_look(self, params: dict, ttl_ms: int, now: float) -> Decision:
+    def request_look(self, params: dict, ttl_ms: int, now: float, window: bool = True) -> Decision:
+        """`window=False`：不受接手視窗限制，只受各軸上下限（對話中使用者叫它轉頭，core 決定）。"""
         if not self.head_enabled:
             return Decision(False, "unsupported", "head is not engaged")
         gate = self._gate(now)
@@ -184,7 +185,7 @@ class SafetyArbiter:
         targets = {k: v for k, v in params.items() if k in HEAD_JOINTS}
         if any(not math.isfinite(float(v)) for v in targets.values()):
             return Decision(False, "invalid", "non-finite angle")
-        goal, clamped = self._clamp_head(targets)
+        goal, clamped = self._clamp_head(targets, window=window)
         need = max((abs(goal[n] - self.head_cmd[n]) for n in goal), default=0.0) / self.limits.head_max_speed
         duration = params.get("duration_s")
         if duration is None:

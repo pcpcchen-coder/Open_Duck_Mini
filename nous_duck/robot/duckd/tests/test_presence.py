@@ -73,7 +73,7 @@ def test_speaking_bobs_only_while_speech_level_is_fresh(h):
 
 def test_explicit_look_overrides_presence_until_hold_ends(h):
     """2026-11-29 起：presence 狀態改變也不搶 look，停留（ttl 與到位＋LOOK_HOLD_S 較晚者）結束才交還（ADR-0014 補充 §F）。"""
-    from duckd.core import LOOK_HOLD_S
+    from duckd.core import LOOK_HOLD_DEFAULT_S as LOOK_HOLD_S
     h.cmd("presence", {"state": "thinking"})
     h.run(0.5)
     h.cmd("look", {"head_yaw": 0.3})

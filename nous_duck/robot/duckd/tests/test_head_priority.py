@@ -12,7 +12,7 @@ import math
 import pytest
 from conftest import make_harness
 
-from duckd.core import LOOK_HOLD_S
+from duckd.core import LOOK_HOLD_DEFAULT_S as LOOK_HOLD_S
 from duckd.percept import PerceptInput
 
 D = math.radians
