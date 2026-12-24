@@ -269,6 +269,10 @@ class FakePerception:
         self.wire = Wire(**kw)
         self.reqs = tl.TagLookRequests(self._take)
         self.seq, self.up_since, self.active, self.first_sent = 0, None, [], None
+        #: 第一次開始看之後幾秒有人開始對話、說多久（秒）；對話時頭被借走，結束後要再收到 `look_up` 才抬上來
+        self.talk: tuple[float, float] | None = None
+        self.never_up = False
+        self.said: list[tuple[int, float, str]] = []  # (請求編號, 時間, 原因)
         advance = rig._advance
 
         def step(dt):
@@ -293,7 +297,13 @@ class FakePerception:
         r, now, tl = self.rig, self.rig.clock.t, self.tl
         heads = [s for s in r.sent if s["cmd"] == "head-look"][-1:]
         up = bool(heads and heads[0].get("release"))
-        self.up_since = (self.up_since or now) if up else None
+        talking, raised = False, up
+        if self.talk is not None and self.active:
+            t0 = self.active[0][0] + self.talk[0]
+            talking = t0 <= now < t0 + self.talk[1]
+            if now >= t0:
+                raised = not talking and up and any(t >= t0 + self.talk[1] and q.get("pose") == "look_up" for t, q in r.looks)
+        self.up_since = (self.up_since or now) if raised else None
         look = self.reqs.update(self._status(), now)
         if look is None:
             return
@@ -302,24 +312,27 @@ class FakePerception:
             assert now == self.first_sent  # 第一包請求就對得上心跳
         self.seq += 1
         head = tl.HeadAngles(HEAD_UP_DEG, 0.0, 0.0)
-        ready = up and now - self.up_since > 1.0
+        ready = raised and now - self.up_since > 1.0 and not self.never_up
+        why = "ok" if ready else "head_pose" if talking or self.never_up else "head_moving"
+        self.said.append((look.req, now, why))
         if look.door is not None:
             from duck_perception.door_view import DoorView, door_view_message  # 已由 tl 載入
-            view = self.view if ready else DoorView("head_moving")
+            view = self.view if ready else DoorView(why)
             m = door_view_message(look.mission_id, look.req, self.seq, now, view, head, True)
         else:
             pose = Pose2D(r.true[0], r.true[1], r.yaw0 + r.fake.gyro.true_yaw)
             tags = [tl.TagPose(o.tag_id, o.x, o.y, 0.9, o.yaw, o.sigma_xy, o.sigma_yaw, 1.0, False)
                     for o in self.tagcam.observe(pose, HEAD_UP_DEG) if o.tag_id in look.sizes] if ready else []
-            m = tl.observations_message(look, self.seq, now, "ok" if ready else "head_moving", head, tags, True)
+            m = tl.observations_message(look, self.seq, now, why, head, tags, True)
             assert tl.check_message(m) is None
         self.wire.inbox.append(json.dumps(m).encode())
 
 
-def _tag_run(home, tl, on=True):
+def _tag_run(home, tl, on=True, **kw):
     m = tagged(home, (0.001, 2.3, 0.0, 0.9), (2.7, 2.949, S, 0.9), (2.2, 3.949, S, 0.9), (2.7, 0.001, N, 0.9))
     r = BeatRig(m, tag_localization=on)
     p = FakePerception(tl, r, tagcam=HeadTagCamera(m, seed=3))
+    vars(p).update(kw)
     r.runner = NavRunner(r.nav, r.request, clock=r.clock, look=p.wire.link)
     assert r.runner.begin("hallway", START, sigma_xy=0.14)["status"] == "accepted"
     r.run(300)
@@ -337,7 +350,49 @@ def test_tags_over_the_link_fix_the_position(home, tl):
     assert s["mock"] and s["received"] > 5 and set(s["dropped"]) <= {"old_req"} and s["looks"] >= 1  # 看完才到的會丟掉
 
 
-@pytest.mark.parametrize("answers", [True, False])
+def _details(r):
+    return [d for e in r.runner.result.events if (d := (e.get("data") or {}).get("detail")) in ("tag_fix", "tag_not_seen")]
+
+
+def test_look_up_pose_is_asked_for_only_while_looking(home, tl):
+    """抬頭看的期間每 0.5 s 帶 `pose: look_up` 重送；到點的抬頭、低頭看路都不帶。"""
+    r, p = _tag_run(home, tl)
+    ups = [t for t, q in r.looks if q.get("pose")]
+    assert ups and all(q == {"cmd": "head-look", "source": "mission", "release": True, "rise": True, "pose": "look_up"}
+                       for _, q in r.looks if q.get("pose"))
+    assert min(b - a for a, b in zip(ups, ups[1:])) >= 0.5 - 1e-9
+    assert len(ups) > len(r.runner.result.head_look["raised"])
+    assert [q for _, q in r.looks if q.get("release") and not q.get("pose")] == [
+        {"cmd": "head-look", "source": "mission", "release": True, "rise": True}] == [r.looks[-1][1]]
+
+
+def test_short_conversation_goes_on_in_the_same_look(home, tl):
+    """抬頭看到一半有人說話 2 s：時間照算，結束後在同一次裡接著看，不另開一次。"""
+    r, p = _tag_run(home, tl, talk=(0.5, 2.0))
+    assert r.runner.result.ok and _details(r)[0] == "tag_fix"
+    first = [(t, why) for req, t, why in p.said if req == p.said[0][0]]
+    assert {w for _, w in first} >= {"head_pose", "ok"} and first[-1][0] - first[0][0] <= r.nav.cfg.tag_look_timeout_s + 0.1
+
+
+def test_long_conversation_uses_up_the_look_and_the_trip_goes_on(home, tl):
+    """說得比這一次的時間久：不延長，當成沒看到，照里程走。"""
+    r, p = _tag_run(home, tl, talk=(0.5, 200.0))
+    assert r.runner.result.done and _details(r)[0] == "tag_not_seen"
+    by_req = {}
+    for req, t, _ in p.said:
+        by_req.setdefault(req, []).append(t)
+    assert all(ts[-1] - ts[0] <= r.nav.cfg.tag_look_timeout_s + 0.1 for ts in by_req.values())
+    assert p.reqs.limited == 0  # 沒有拖到感知端的上限
+
+
+def test_head_never_high_enough_goes_on_with_odometry(home, tl):
+    """duckd 給的姿勢不夠高（感知端一直回 `head_pose`）：找標籤照里程走，不當成標籤對不上。"""
+    r, p = _tag_run(home, tl, never_up=True)
+    assert r.runner.result.done and "tag_fix" not in _details(r) and _details(r)
+    assert r.runner.result.cause != "tag_mismatch" and {w for _, _, w in p.said} == {"head_pose"}
+
+
+@pytest.mark.parametrize("answers", [True, False, "head_pose"])
 def test_dock_align_looks_go_through_the_link(homed, tl, answers):
     """座前對位（`dock_align`）的遠、近兩次也走這條收送；感知端沒有回覆就不倒退。"""
     from duck_nav import tapgo as T
@@ -350,6 +405,7 @@ def test_dock_align_looks_go_through_the_link(homed, tl, answers):
     start = compose(m.dock.pose, Pose2D(1.6, 0.05, math.pi))
     r = BeatRig(m, start=start, dock_align=True, odom_turn_shift=True)
     p = FakePerception(tl, r, tagcam=HeadTagCamera(m, seed=3))
+    p.never_up = answers == "head_pose"
     if not answers:
         p.wire.link.recv = lambda: []
     r.runner = NavRunner(r.nav, r.request, clock=r.clock, look=p.wire.link)
@@ -360,7 +416,7 @@ def test_dock_align_looks_go_through_the_link(homed, tl, answers):
         r.runner.tick()
     looks = [e["data"] for e in r.runner.result.events if (e.get("data") or {}).get("detail") == "dock_align"]
     assert p.reqs.bad == p.reqs.ignored == p.reqs.limited == 0 and all(up and v < 1e-3 for _, up, v in p.active)
-    if answers:
+    if answers is True:
         assert [(q["at"], q["result"], q["tags"]) for q in looks[-2:]] == [("far", "ok", [100, 101]), ("near", "ok", [100, 101])] and back()
     else:
         assert r.runner.result.cause == "dock_align" and not back() and {q["result"] for q in looks} == {"not_seen"}
@@ -406,6 +462,7 @@ def _door_run(homed, tmp_path, tl, view, sigma=0.02, door_look=True):
     ({"reason": "ok", "top_m": 0.98, "dist_m": 0.6}, "door_closed", ("unknown", "not_open")),
     ({"reason": "low_texture"}, "door_closed", ("unknown", "low_texture")),
     ({"reason": "distance_mismatch"}, "door_closed", ("unknown", "distance_mismatch")),
+    ({"reason": "head_pose"}, "door_closed", ("unknown", "head_pose")),  # 姿勢一直不夠高
 ])
 def test_door_look_only_overrules_when_clearly_open(homed, tmp_path, tl, view, code, above):
     go, dv, p, ys = _door_run(homed, tmp_path, tl, view)
