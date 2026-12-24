@@ -65,6 +65,8 @@ from .types import SensorFrame
 DEG = math.pi / 180.0
 #: 導航送給 duckd 的指令來源（ADR-0028 §2.3；duckd 的優先序 operator > mission，沒帶 source 當 operator）
 SOURCE = "mission"
+#: 停車抬頭看標籤、門口、充電座時要的姿勢名稱（整合線 2026-12-25）：只有名稱，角度在 duckd
+LOOK_UP = "look_up"
 DEFAULT_SOCKET = "/run/duckd/duckd.sock"
 
 
@@ -727,10 +729,10 @@ class NavRunner:
         if not self.cfg.head_look:
             return
         if self.nav.confirming:
-            self._pause_look(self.arrive_rise)
+            self._pause_look(now, self.arrive_rise)
             return
         if self.nav.looking_up:  # 停車找標籤：任務中，照「停下才抬頭」，和到了哪裡、休息時段無關；安全原因由 duckd 擋
-            self._pause_look(True)
+            self._pause_look(now, True, LOOK_UP)
             return
         if self._look_paused:  # 窗結束、要開出去重試：馬上再低頭
             self._look_paused, self._look_t = False, -math.inf
@@ -761,15 +763,25 @@ class NavRunner:
         mb = self.result.mission_beat
         self.look.request(self.nav.look_request() if mb["sent"] > mb["failed"] else None, self.beat_id(), now, self.nav._dr_distance)
 
-    def _pause_look(self, rise: bool) -> None:
+    def _pause_look(self, now: float, rise: bool, pose: str | None = None) -> None:
         """回充確認窗開著（車停穩、在座上等 1～2 分鐘）：放開看路，頭回對話姿勢（整合線 2026-12-24 定；移動＝低頭、到了＝抬頭）。
-        抬不抬照 `arrive_rise`，和回到家一樣：休息時段不抬。只送頭的請求，開車的 0 速度指令照送，扭力與開車權不變。"""
+        抬不抬照 `arrive_rise`，和回到家一樣：休息時段不抬。只送頭的請求，開車的 0 速度指令照送，扭力與開車權不變。
+
+        `pose`：停車抬頭看標籤、門口或充電座時帶 `look_up`，請 duckd 抬到看得到的固定角度，不跟使用者設定的對話姿勢走；角度只在 duckd 定。
+        看的期間每 `look_every_s` 重送同一則：途中有人對話時頭會被借走，對話結束後 duckd 收到才會再抬上來。舊版 duckd 不認得這個欄位，
+        而且看路請求已經放開，重送不會有動作。"""
         hl = self.result.head_look
-        if self._look_paused or hl["sent"] == 0:
+        if hl["sent"] == 0:
             return
-        self._look_paused = True
+        req = {"cmd": "head-look", "source": SOURCE, "release": True, "rise": rise, **({"pose": pose} if pose else {})}
+        if self._look_paused:
+            if pose and now - self._look_t >= self.cfg.look_every_s:
+                self._look_t = now
+                self.request(req)
+            return
+        self._look_paused, self._look_t = True, now
         hl["at_pose"] = None
-        rep = self.request({"cmd": "head-look", "source": SOURCE, "release": True, "rise": rise})
+        rep = self.request(req)
         last = (((rep or {}).get("look") or {}).get("last") or {}) if isinstance(rep, dict) else {}
         hl["raised"].append({"rise": rise, "ok": bool(rep and rep.get("ok")), "rise_veto": last.get("rise_veto")})
 

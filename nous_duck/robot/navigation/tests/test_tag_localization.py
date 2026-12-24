@@ -178,7 +178,8 @@ def test_runner_raises_head_for_scan_and_lowers_before_driving(home):
     assert all(x["rise"] is True for x in res.head_look["raised"])
     assert not moving_up  # 頭抬著時車都沒動
     i = next(i for i, (_, q) in enumerate(r.looks) if q.get("release"))
-    assert not r.looks[i + 1][1].get("release")  # 看完就再低頭
+    after = next(q for _, q in r.looks[i:] if q.get("pose") != "look_up")  # 看的期間重送 look_up
+    assert not after.get("release")  # 看完就再低頭
 
 
 def test_runner_does_not_poll_tags_when_off(home):
