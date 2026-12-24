@@ -261,6 +261,9 @@ PUBLIC_PHASE = {
     "dock_settle": "docking",
     "dock_settle2": "docking",
     "dock_retreat": "docking",
+    "dock_look_far": "docking",  # 座前對位（`dockalign`）
+    "dock_look_near": "docking",
+    "dock_turn_out": "docking",
     "dock_confirm": "docking",  # 開窗另發一次 `mission_progress`（ADR-0033 §6.4），對外階段不加新的
 }
 #: 出發前（`tapgo run` 已開、還沒送出第一筆前進或轉動）的任務心跳階段。只在心跳裡，不發事件。
