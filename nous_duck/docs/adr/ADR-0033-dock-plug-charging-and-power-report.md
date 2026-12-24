@@ -334,6 +334,8 @@ AIOS 的 `app.duck.status` 現在給模型的只有 `battery: {voltage_v, source
 - 開機後的第一筆報告如果就是 drawing，照樣送 `charging_started`。
 - 同一個狀態不重送。
 - **回充任務中不會送 `charging_started`，這是預期行為**：§4.2 規定任務中 `charging` 不是 true，所以事件要等任務結束後才送。Nous 要說「接上充電座了」，看導航的任務結果（`mission_done` 的 `data.docked`、`data.charging_signal`），不要等這個事件。
+- **「任務進行中」（§4.2 的「行駛中的任務」）在 duckd 的算法**：有語音任務（`voice_mission` 從受理到結束），**或**履帶目前的擁有者是 `mission`，任一成立就算。控制台開的任務 duckd 只看得到後者，所以導航在確認窗內要持續送 0 速度（§6.2 第 1 點）；中間斷掉，duckd 會以為任務結束而提早送 `charging_started`。
+- `voice_mission.py` 的 `FORWARD_EVENTS` 現在會把導航送的 `charging_started`、`charging_stopped` 轉給 Nous。批 2 要把這兩個從清單拿掉，不然批 5 上線前會送兩次。`docked` 與 `mission_progress` 照舊轉送。
 
 **測試要求**
 1. 從 `idle` 到 `drawing` → `charging: true`，送一次 `charging_started`；回到 `idle` → `charging: false`，送一次 `charging_stopped`。
