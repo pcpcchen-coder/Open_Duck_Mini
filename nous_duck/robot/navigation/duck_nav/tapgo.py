@@ -493,6 +493,8 @@ DOCK_STAGING_RANGE = (0.30, 1.00)
 DOCK_PLACE = "dock"
 #: 回充：倒退進座最多 3 次、每次最多約 40 s（導航核心），另加轉身、退出重試的時間
 DOCK_EXTRA_S = 180.0
+#: 途中停車找標籤多給的時間（s；一輪約 15～30 s，ADR-0037）
+TAG_EXTRA_S = 120.0
 #: duck-link 的 id 形狀（任務 id 由 duckd 給）
 MISSION_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
 #: 出發前讀 mission_listen：最舊幾秒還算數（ADR-0032 §4.1.2）、最多等多久
@@ -816,6 +818,7 @@ RESULT_ZH = {
     "console_override": "有人在開車，任務結束",
     "stopped_externally": "被停止了（停止鈕、安全條件或電壓）",
     "dead_reckoning_limit": "位置估不準，停下來了",
+    "tag_mismatch": "看到的標籤和估計的位置對不上，停下來了",
     "drive_mismatch": "履帶好像卡住或沒出力，停下來了",
     "odometry_lost": "讀不到鏈輪里程，停下來了",
     "imu_unavailable": "讀不到陀螺儀，停下來了",
@@ -863,13 +866,15 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
                 odom_scale: float = 1.0, odom_cal: bool = False, front=None, rise_at_home: str = "auto",
                 hour: int | None = None, fail_express: bool = True, settings_dir: Path | None = None,
                 target: dict | None = None, origin: str = "console", mission_id: str | None = None,
-                dock_cfg: DockCfg | None = None) -> int:
+                dock_cfg: DockCfg | None = None, tags=None) -> int:
     """拿鎖 → 再檢查一次 → `accepted` → 跑任務（20 Hz）→ 寫位姿檔 → `result`。`emit(dict)` 印一行 JSON。
     `stop_requested()` 為真（stdin EOF、SIGTERM）就取消任務（`console_gone`）。回傳結束碼。
 
     `target`：`resolve_target` 的結果（點、地點或回充；沒給就是 x, y, yaw 這一點）。回充時 `duck_map` 要是換上充電座的那份。
     `origin`／`mission_id`：ADR-0032 §4.1.2。語音任務（`voice`）出發前要讀到 duck-voice 正在聽停止句，否則 `voice_not_listening`。
-    `dock_cfg`：控制台設的充電座與出座參數。位姿檔記著「可能在座上」時先直線出座（ADR-0032 §2.4.1），沒設充電座就不出發。"""
+    `dock_cfg`：控制台設的充電座與出座參數。位姿檔記著「可能在座上」時先直線出座（ADR-0032 §2.4.1），沒設充電座就不出發。
+    `tags`：標籤觀測的來源（ADR-0037）；沒給＝不用標籤，行為不變。命令列還沒有這個選項：感知端的格式沒定。
+    出發前的「太遠」檢查不因為有標籤而放寬。"""
     dcfg = dock_cfg or DockCfg()
     from .runner import (PHASE_PREPARING, NavRunner, RunnerConfig, home_rise,  # 延後 import：避免和 runner 互相 import
                          is_home_goal)
@@ -967,17 +972,18 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
         if vs is not None:
             return stopped_before_start(vs)
         limit = time_limit(c["predicted_time_s"] + (DOCK_EXTRA_S / TIME_FACTOR if homing else 0.0)
-                           + (dcfg.undock_timeout_s / TIME_FACTOR if dock is not None else 0.0))
+                           + (dcfg.undock_timeout_s / TIME_FACTOR if dock is not None else 0.0)
+                           + (TAG_EXTRA_S / TIME_FACTOR if tags is not None else 0.0))
         nav = stage1_navigator(duck_map, speed=speed, turn_rate=turn_rate, dr_max_distance_m=max_distance,
                                mission_timeout_s=limit, odom_scale=odom_scale, odom_scale_calibrated=odom_cal,
-                               front_vision=front is not None, undock_m=dcfg.undock_m,
+                               front_vision=front is not None, tag_localization=tags is not None, undock_m=dcfg.undock_m,
                                undock_timeout_s=dcfg.undock_timeout_s, dock_confirm_origin=origin)
         # 到點放開看路：回到家照 --rise-at-home（auto：休息時段不抬），其他地點抬頭進入對話姿勢
         # 醒著時段讀設定 head.awake_start／awake_end（ADR-0031）；Pi 沒對時當成休息
         home_goal = homing or is_home_goal(duck_map, x, y)
         arrive_rise = home_rise(rise_at_home, hour, settings_dir=settings_dir) if home_goal else True
         # 失敗時的頭暈表情與音效（ADR-0029 §8.8）：控制台開的任務沒有 Nous，由執行器做；Nous 下的任務用 --no-fail-express
-        runner = NavRunner(nav, request, clock=clock, front=front, arrive_rise=arrive_rise, stop_baseline=baseline,
+        runner = NavRunner(nav, request, clock=clock, front=front, tags=tags, arrive_rise=arrive_rise, stop_baseline=baseline,
                            cfg=RunnerConfig(fail_express=fail_express, origin=origin, mission_id=mission_id))
         if homing:
             r = runner.begin_home(st.pose, st.sigma_xy, st.sigma_yaw, on_dock=dock is not None)
