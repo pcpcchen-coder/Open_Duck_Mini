@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from duck_perception import camera_service, face_state
+from duck_perception import camera_service, face_measure, face_state
 from duck_perception.camera_lock import BorrowLock, ServiceLock, borrow_requested
 from duck_perception.camera_service import CameraService, CameraServiceConfig, Privacy, decide, read_privacy
 from duck_perception.face_detect import ModelMissing
@@ -33,6 +33,7 @@ class FaceSource(SyntheticStereoSource):
         self.closed = False
         self.error: Exception | None = None
         self.grabs = 0
+        self.ring_confirmed = rig.ring
 
     def _tick(self):
         assert not self.closed
@@ -57,6 +58,7 @@ class FaceSource(SyntheticStereoSource):
 class Rig:
     def __init__(self, face=True, cfg=None, people=(), calib=CALIB):
         self.clock = Clock()
+        self.start = self.clock.t
         self.people = list(people)
         self.requested, self.period, self.yaw = False, "awake", 0.0
         self.duckd_up = True
@@ -69,6 +71,8 @@ class Rig:
         self.model_missing = False
         self.front_error: Exception | None = None
         self.present = True
+        self.ring = True
+        self.logs: list[str] = []
 
         def open_front():
             assert all(s.closed for s in self.face_sources), "看臉的鏡頭還沒關"
@@ -101,7 +105,7 @@ class Rig:
 
         front = FrontObstacleService(calib, lambda: None, open_front, self.front_sent.append, clock=self.clock)
         self.svc = CameraService(front, self.duckd, lambda: self.privacy, lambda: self.borrowed, self.face_sent.append,
-                                 open_face if face else None, make_detector, lambda: self.present, clock=self.clock, cfg=cfg or CameraServiceConfig())
+                                 open_face if face else None, make_detector, lambda: self.present, self.logs.append, clock=self.clock, cfg=cfg or CameraServiceConfig())
 
     def duckd(self):
         if not self.duckd_up:
@@ -150,11 +154,10 @@ def _st(period="awake"):
     ({"mission": True}, ("front", None, "mission")),
     ({"mission": True, "privacy": Privacy(True, "guest")}, ("front", None, "mission")),
     ({"mission": True, "status": _st("rest")}, ("front", None, "mission")),
-    ({"privacy": Privacy(True, "guest")}, ("off", None, "privacy")),
-    ({"privacy": Privacy(True, "night")}, ("off", None, "privacy")),
+    ({"privacy": Privacy(True, "guest")}, ("face", None, None)),  # 2026-12-24 使用者決定不做訪客模式
+    ({"privacy": Privacy(True, "night")}, ("face", None, None)),
     ({"status": _st("rest")}, ("off", None, "resting")),
     ({"status": _st("rest"), "face_while_resting": True}, ("face", None, None)),
-    ({"status": _st("rest"), "face_while_resting": True, "privacy": Privacy(True, "night")}, ("off", None, "privacy")),
     ({"status": None}, ("off", None, "no_status")),
     ({"status": {"ok": True}}, ("off", None, "no_status")),
     ({"face_enabled": False}, ("off", None, None)),
@@ -269,7 +272,7 @@ def test_privacy_closes_camera_even_during_mission(p):
     r.privacy = p
     r.run(1.2, dt=0.1)
     assert not r.front_open and not r.face_open and r.last() == (None, None, "privacy")
-    assert r.front_sent[-1]["reason"] == "camera_off"
+    assert r.front_sent[-1]["reason"] == "privacy" and check_front(r.front_sent[-1]) is None
     n = len(r.front_sources) + len(r.face_sources)
     r.requested = False
     r.run(8.0)
@@ -284,7 +287,7 @@ def test_never_opens_before_reading_privacy():
 
 
 @pytest.mark.parametrize("change,why", [
-    (lambda r: setattr(r, "privacy", Privacy(True, "guest")), "privacy"),
+    (lambda r: setattr(r, "privacy", Privacy(False, "normal")), "privacy"),
     (lambda r: setattr(r, "period", "rest"), "resting"),
     (lambda r: setattr(r, "period", None), "no_status"),
     (lambda r: setattr(r, "duckd_up", False), "no_status"),
@@ -349,6 +352,41 @@ def test_run_closes_everything_on_stop():
 
     r.svc.run(lambda: len(n) >= 20, sleep)
     assert r.face_sources and r.face_sources[-1].closed
+
+
+def test_no_detection_until_ring_is_confirmed():
+    r = Rig(people=[LEFT])
+    r.ring = False
+    assert r.run(2.0) == (None, None, "starting")
+    assert r.svc.counters.detections == 0 and r.face_sources[0].grabs > 10
+    r.face_sources[0].ring_confirmed = True
+    assert r.run(1.0) == (True, "left", None)
+
+
+def test_ring_not_shown_backs_off_even_across_a_mission():
+    r = Rig(people=[LEFT])
+    r.face_error = CameraBlocked("環沒畫出來（假）", "ring_not_shown")
+    assert r.run(1.0) == (None, None, "ring_not_shown")
+    r.requested = True
+    r.run(1.0, dt=0.1)
+    r.requested = False
+    r.run(10.0, dt=0.1)
+    assert r.last()[2] == "ring_not_shown" and r.svc.counters.face_open_failures == 1
+    r.face_error = None
+    r.run(20.0, dt=0.1)
+    assert r.face_open and r.last()[0] is True
+
+
+def test_unreadable_privacy_is_logged_once_per_change():
+    r = Rig()
+    r.privacy = Privacy(False, "full", "settings.json 不存在")
+    r.run(5.0)
+    assert len(r.logs) == 1 and "settings.json 不存在" in r.logs[0]
+    r.privacy = Privacy(False, "full", "壞了")
+    r.run(3.0)
+    r.privacy = OPEN
+    r.run(3.0)
+    assert len(r.logs) == 3 and "壞了" in r.logs[1] and "讀得到了" in r.logs[2]
 
 
 # ---- 鏡頭狀態（給 duckd 照實回報） ----
@@ -495,7 +533,7 @@ def _strings(module) -> list[str]:
     return [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs]
 
 
-@pytest.mark.parametrize("module", [face_state, camera_service])
+@pytest.mark.parametrize("module", [face_state, camera_service, face_measure])
 def test_output_never_claims_whether_anyone_is_there(module):
     bad = [s for s in _strings(module) if BANNED.search(s)]
     assert bad == []

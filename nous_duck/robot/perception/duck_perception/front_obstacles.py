@@ -42,7 +42,8 @@ from .front_calib import CameraPose, FrontStereoCalib, cam_to_base_rotation, pos
 
 MESSAGE_TYPE = "front_obstacles"
 MESSAGE_VERSION = 1
-REASONS = ("ok", "camera_off", "no_calibration", "head_pose", "too_dark", "low_texture", "overloaded")
+REASONS = ("ok", "camera_off", "no_calibration", "head_pose", "too_dark", "low_texture", "overloaded",
+           "privacy", "eyes_down", "ring_not_shown")  # 最後三個 2026-12-24 從 camera_off 分出來；導航對原因不分種類，一律當看不清楚
 
 
 @dataclass(frozen=True)
