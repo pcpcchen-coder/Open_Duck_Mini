@@ -114,6 +114,7 @@ class DuckdImu:
         self._n = 0
         self._extra: dict[str, tuple[float, object]] = {}  # 欄位 → (時間, 值)
         self._gyro3: tuple[float, list] | None = None
+        self._gyro_valid_t: float | None = None  # 最近一次讀到有效陀螺儀值的時間（空值不算）
         self._tilt: tuple[float, float] | None = None  # (角度, 時間)：最近一筆有效的
         self.extra_errors = 0
         try:
@@ -140,6 +141,8 @@ class DuckdImu:
         now = self.clock()
         with self._lock:
             self._gyro3 = (now, list(g) if g is not None else None)
+            if g is not None and all(x is not None and math.isfinite(x) for x in g):
+                self._gyro_valid_t = now
             self._n += 1
             k = self._n
         if k % EXTRA_EVERY == 0:
@@ -176,6 +179,7 @@ class DuckdImu:
             return {"ok": False, "error": self.error or "IMU 沒有打開", **base}
         with self._lock:
             g3 = self._gyro3
+            valid_t = self._gyro_valid_t
             extra = dict(self._extra)
 
         def field(name, nd):
@@ -189,7 +193,8 @@ class DuckdImu:
         cal, a_c = field("calibration_status", 0)
         temp, a_t = field("temperature", 0)
         ages = [a for a in (a_e, a_a, a_c, a_t) if a is not None]
-        age_g = None if g3 is None else now - g3[0]
+        # 用「最近一次有效值」算：晶片斷電重置後停在設定模式時 I2C 讀得到、值全是 None，不能算正常（2026-12-24 實機）
+        age_g = None if valid_t is None else now - valid_t
         fresh = age_g is not None and age_g <= STALE_S
         out = {
             "ok": fresh,
@@ -209,7 +214,10 @@ class DuckdImu:
             **base,
         }
         if not fresh:
-            out["error"] = "IMU 讀值過期（讀取執行緒卡住或 I2C 一直失敗）" if g3 else "IMU 還沒有讀到值"
+            if g3 is not None and now - g3[0] <= STALE_S:
+                out["error"] = "IMU 有回應但沒有有效的值（可能斷電重置過；要重啟 duckd 才會恢復）"
+            else:
+                out["error"] = "IMU 讀值過期（讀取執行緒卡住或 I2C 一直失敗）" if g3 else "IMU 還沒有讀到值"
         return out
 
     def close(self) -> None:
