@@ -44,6 +44,7 @@ import numpy as np
 from . import xvf3800
 from .call_out import PLAY_LIMIT_S, CallConfig, CallInputs, CallListen, ClipError, say_result
 from .capture import MIC_DEVICE, ArecordSource, CaptureError, CaptureStalled
+from .chores import Chores
 from .mic_health import MicHealth
 from .expression_sound import KWS_TAIL_S, ExpressionSoundGate, SoundSettings
 from .kws import AUDIO_ROOT, KWS_RATE, WakeConfig, WakeEngine, WakeRuntimeMissing
@@ -193,6 +194,7 @@ class VoiceService:
         self._mixer: SpeakerMixer | None = None
         self.speaker_volume_actual: int | None = None
         self.speaker_volume_error = ""
+        self._chores = Chores()
 
     # ---- 設定 ----
 
@@ -223,11 +225,19 @@ class VoiceService:
             self.kws_reload.set()
         enabled = bool(v["features.wake_word"]) and bool(v["privacy.wake_listening"])
         (self.mic_wanted.set if enabled else self.mic_wanted.clear)()
-        self.apply_speaker_volume()
+        self._chore(self.apply_speaker_volume)
         return self.session.set_enabled(enabled, t)
 
+    def _chore(self, fn) -> None:
+        """會等磁碟或 `amixer` 的事：服務在跑時交給背景執行緒，不擋事件迴圈（心跳回覆、停止句都在迴圈上）。"""
+        if self.loop is None:
+            fn()
+        else:
+            self._chores.submit(fn)
+
     def apply_speaker_volume(self) -> None:
-        """把喇叭的硬體音量設成 `audio.speaker_volume`，回讀確認，然後回報。失敗照實回報原因、不重試到卡住。"""
+        """把喇叭的硬體音量設成 `audio.speaker_volume`，回讀確認，然後回報。失敗照實回報原因、不重試到卡住。
+        會等 `amixer` 和磁碟：不要直接在事件迴圈上呼叫，用 `_chore`。"""
         wanted = int(round(self.values["audio.speaker_volume"]))
         try:
             card = card_of(self._speaker())
@@ -286,14 +296,14 @@ class VoiceService:
         self._level = level
 
     def _health_changed(self) -> None:
-        """麥克風健康狀態變了（在麥克風執行緒呼叫）：寫 log，交給主迴圈回報到設定頁。"""
+        """麥克風健康狀態變了（在麥克風執行緒呼叫）：寫 log，交給背景執行緒回報到設定頁。"""
         label = self.health.label
         if label == self._health_reported:
             return
         self._health_reported = label
         (log.info if self.health.state in ("ok", "off", "starting") else log.warning)("麥克風：%s", label)
         if self.loop is not None and self.values:
-            self._post(self._report)
+            self._chore(self._report)
 
     # ---- 麥克風卡住時的恢復（mic_health.py 決定要不要做） ----
 
@@ -912,7 +922,7 @@ class VoiceService:
             if n % 10 == 0 and self.watcher.poll() is not None:
                 self.perform(self.apply_settings(self._now()))
             elif n % round(SPEAKER_VOLUME_CHECK_S * 10) == 0:
-                self.apply_speaker_volume()
+                self._chore(self.apply_speaker_volume)
 
     async def run(self) -> None:
         self.loop = asyncio.get_running_loop()

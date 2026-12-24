@@ -196,7 +196,9 @@ def test_settings_disable_listening_and_mute(tmp_path, monkeypatch):
         svc._on_wake("HEY_YAZI")
         await asyncio.sleep(0.1)
         assert nous.turns == [] and h.sinks == []
-        applied = json.loads((h.dir / "applied" / "duck-voice.json").read_text(encoding="utf-8"))
+        report = h.dir / "applied" / "duck-voice.json"
+        await until(report.is_file, 30.0)  # 回報檔在背景寫
+        applied = json.loads(report.read_text(encoding="utf-8"))
         assert applied["values"]["privacy.wake_listening"] is False
         svc.stop.set()
         task.cancel()

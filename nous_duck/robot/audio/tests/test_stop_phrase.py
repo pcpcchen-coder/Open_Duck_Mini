@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import socket
+import threading
 import time
 
 import numpy as np
@@ -21,6 +22,8 @@ from duck_audio.stop_phrase import ListenInputs, MissionListen
 from duck_audio.wavio import read_wav
 
 HB = {"v": 1, "kind": "mission", "id": "m1", "active": True, "origin": "voice", "ttl_s": 1.0}
+#: 等一個條件最多等多久（秒）。只是「壞掉時不要永遠等」的上限，條件成立就馬上往下走。CI 變慢時最久的一項實測 7.5 s，取 4 倍。
+WAIT_S = 30.0
 
 
 def inputs(**kw):
@@ -121,10 +124,10 @@ def test_messages_have_no_audio_fields():
 
 
 class FakeEngine:
-    """喚醒和停止句共用的假引擎。停止句引擎在第 `fire_at` 塊回報一次停止句。"""
+    """喚醒和停止句共用的假引擎。`fire` 設成 True：停止句引擎下一塊回報一次停止句。"""
 
     instances: list["FakeEngine"] = []
-    fire_at = 10**9
+    fire = False
 
     def __init__(self, cfg, spotter):
         self.stop = cfg.entries[0]["id"].startswith("STOP_")
@@ -138,7 +141,8 @@ class FakeEngine:
         from duck_audio.kws import WakeEvent
 
         self.fed += 1
-        if self.stop and self.fed == FakeEngine.fire_at:
+        if self.stop and FakeEngine.fire:
+            FakeEngine.fire = False
             return [WakeEvent("STOP_YAZI_TING", 0.0)]
         return []
 
@@ -168,12 +172,14 @@ class Duckd:
         self.tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.ctl = ("127.0.0.1", ctl_port)
         self.got: list[dict] = []
+        self.sent: list[dict] = []
 
     @property
     def addr(self):
         return self.rx.getsockname()
 
     def send(self, msg):
+        self.sent.append(msg)
         self.tx.sendto(json.dumps(msg).encode(), self.ctl)
 
     def drain(self):
@@ -195,7 +201,7 @@ def _service(tmp_path, monkeypatch, settings=None, stop_config=None):
     from duck_audio import kws
 
     FakeEngine.instances = []
-    FakeEngine.fire_at = 10**9
+    FakeEngine.fire = False
     monkeypatch.setattr(vs, "WakeEngine", FakeEngine)
     monkeypatch.setattr(kws, "build_spotter", lambda cfg, models_dir=None: None)
     if stop_config is not None:
@@ -225,19 +231,21 @@ def _service(tmp_path, monkeypatch, settings=None, stop_config=None):
     return svc, duckd
 
 
-async def _until(cond, timeout=5.0):
-    t0 = time.time()
+async def _until(cond, timeout=WAIT_S):
+    t0 = time.monotonic()
     while not cond():
-        if time.time() - t0 > timeout:
-            raise AssertionError("等太久")
+        assert time.monotonic() - t0 < timeout, "等太久"
         await asyncio.sleep(0.02)
 
 
-async def _beat(duckd, msg, seconds, period=0.25):
-    t0 = time.time()
-    while time.time() - t0 < seconds:
-        duckd.send(msg)
-        await asyncio.sleep(period)
+async def _hold(duckd, cond, *msgs, timeout=WAIT_S):
+    """一邊送心跳一邊等條件成立。不要用「送幾秒就看結果」：機器慢的時候結果還沒來。"""
+    t0 = time.monotonic()
+    while not cond():
+        assert time.monotonic() - t0 < timeout, "等太久"
+        for m in msgs:
+            duckd.send(m)
+        await asyncio.sleep(0.05)
 
 
 def test_service_listens_only_during_mission_acks_and_sends_stop(tmp_path, monkeypatch):
@@ -248,42 +256,38 @@ def test_service_listens_only_during_mission_acks_and_sends_stop(tmp_path, monke
         await _until(lambda: FakeEngine.stop_engine() is not None and svc.mic_status == "on")
         await asyncio.sleep(0.4)
         assert FakeEngine.stop_engine().fed == 0 and duckd.drain() == []  # 沒有任務：不聽停止句、不回 ack
-        await _beat(duckd, HB, 0.8)
+        await _hold(duckd, lambda: duckd.acks() and duckd.acks()[-1]["listening"], HB)
         acks = duckd.acks()
-        assert acks and all(a["id"] == "m1" for a in acks)
+        assert all(a["id"] == "m1" for a in acks)
         assert acks[-1]["listening"] is True and acks[-1]["reason"] is None and acks[-1]["degraded"] is None
         assert FakeEngine.stop_engine().fed > 0
 
         # 對話中（Nous 說話）：喚醒詞不聽，停止句照聽，回 degraded
         duckd.send({"v": 1, "kind": "presence", "state": "speaking"})
-        await _beat(duckd, HB, 0.6)
-        assert not svc.kws_on.is_set()
-        a = duckd.acks()[-1]
-        assert a["listening"] is True and a["degraded"] == "self_playback"
+        await _hold(duckd, lambda: not svc.kws_on.is_set() and duckd.acks()[-1]["degraded"] == "self_playback", HB)
+        assert duckd.acks()[-1]["listening"] is True
         fed = FakeEngine.stop_engine().fed
-        await _beat(duckd, HB, 0.3)
-        assert FakeEngine.stop_engine().fed > fed
+        await _hold(duckd, lambda: FakeEngine.stop_engine().fed > fed + 1, HB)
 
         # 偵測到停止句 → 送 stop_phrase，帶任務 id，只有代號和時間
-        FakeEngine.fire_at = FakeEngine.stop_engine().fed + 2
-        await _beat(duckd, HB, 0.5)
+        FakeEngine.fire = True
+        await _hold(duckd, lambda: any(m["kind"] == "stop_phrase" for m in duckd.drain()), HB)
         stops = [m for m in duckd.drain() if m["kind"] == "stop_phrase"]
         assert len(stops) == 1
         assert set(stops[0]) == {"v", "kind", "keyword_id", "t_ms", "mission_id"}
         assert stops[0]["keyword_id"] == "STOP_YAZI_TING" and stops[0]["mission_id"] == "m1"
 
         # 不再送心跳：ttl 過了就不聽
-        await asyncio.sleep(1.3)
-        assert not svc.stop_on.is_set()
+        await _until(lambda: not svc.stop_on.is_set())
         fed = FakeEngine.stop_engine().fed
         await asyncio.sleep(0.4)
-        assert FakeEngine.stop_engine().fed == fed
+        assert FakeEngine.stop_engine().fed <= fed + 1  # 停的那一刻可能正在吃最後一塊；還在聽的話會多 4 塊
 
-        # active:false 立刻結束
-        await _beat(duckd, {**HB, "id": "m2"}, 0.3)
+        # active:false 立刻結束：直接交給服務，不必猜「多久算立刻」
+        svc.on_control(json.dumps({**HB, "id": "m2"}).encode())
         assert svc.stop_on.is_set()
-        duckd.send({**HB, "id": "m2", "active": False})
-        await _until(lambda: not svc.stop_on.is_set(), 1.0)
+        svc.on_control(json.dumps({**HB, "id": "m2", "active": False}).encode())
+        assert not svc.stop_on.is_set()
         svc.stop.set()
         task.cancel()
 
@@ -298,9 +302,8 @@ def test_listening_disabled_by_settings_reports_disabled(tmp_path, monkeypatch):
 
     async def scenario():
         task = asyncio.ensure_future(svc.run())
-        await _beat(duckd, HB, 0.6)
-        acks = duckd.acks()
-        assert acks and all(a["listening"] is False and a["reason"] == "disabled" for a in acks)
+        await _hold(duckd, lambda: len(duckd.acks()) >= 3, HB)
+        assert all(a["listening"] is False and a["reason"] == "disabled" for a in duckd.acks())
         assert svc.mic_status == "off"  # 設定關掉就不開麥克風，任務也不會偷開
         svc.stop.set()
         task.cancel()
@@ -319,10 +322,9 @@ def test_stop_list_failing_to_load_reports_model_not_loaded_but_wake_still_runs(
     async def scenario():
         task = asyncio.ensure_future(svc.run())
         await _until(lambda: svc.mic_status == "on")
-        await _beat(duckd, HB, 0.6)
-        acks = duckd.acks()
-        assert acks and acks[-1] == {"v": 1, "kind": "mission_ack", "id": "m1", "listening": False, "reason": "model_not_loaded",
-                                     "degraded": None}
+        await _hold(duckd, lambda: len(duckd.acks()) >= 3, HB)
+        assert duckd.acks()[-1] == {"v": 1, "kind": "mission_ack", "id": "m1", "listening": False, "reason": "model_not_loaded",
+                                      "degraded": None}
         assert FakeEngine.stop_engine() is None and any(not e.stop for e in FakeEngine.instances)
         svc.stop.set()
         task.cancel()
@@ -354,10 +356,12 @@ def test_mic_dead_reports_no_mic(tmp_path, monkeypatch):
 
     async def scenario():
         task = asyncio.ensure_future(svc.run())
-        await _beat(duckd, HB, 2.6)
+        await _hold(duckd, lambda: duckd.acks() and duckd.acks()[-1]["reason"] == "no_mic", HB)
+        k = len(duckd.acks())
+        await _hold(duckd, lambda: len(duckd.acks()) >= k + 5, HB)
         acks = duckd.acks()
-        assert acks and all(a["listening"] is False for a in acks)
-        assert acks[-1]["reason"] == "no_mic"
+        assert all(a["listening"] is False for a in acks)
+        assert {a["reason"] for a in acks[k:]} == {"no_mic"}  # 麥克風還沒失敗前可以是 starting；之後不會退回去
         svc.stop.set()
         task.cancel()
 
@@ -365,6 +369,79 @@ def test_mic_dead_reports_no_mic(tmp_path, monkeypatch):
         asyncio.run(scenario())
     finally:
         duckd.close()
+
+
+@pytest.mark.parametrize("stuck", ["disk", "amixer"])
+def test_slow_disk_or_amixer_does_not_hold_up_acks_or_stop_phrase(tmp_path, monkeypatch, stuck):
+    """寫回報檔（fsync）或查喇叭音量卡住時，心跳照回、停止句照送。放開之前一直卡著，所以不看時間。"""
+    svc, duckd = _service(tmp_path, monkeypatch)
+    monkeypatch.setattr(sp, "MAX_TTL_S", 1000.0)  # 這裡不測過期：機器慢到心跳斷 1 秒時，假停止句不會剛好被丟掉
+    hb = {**HB, "ttl_s": 1000.0}
+    from duck_settings import reader  # 服務建好後才找得到（voice_service 會加路徑）
+
+    entered, release, gave_up = threading.Event(), threading.Event(), threading.Event()
+
+    def block(*a, **kw):
+        entered.set()
+        if not release.wait(WAIT_S * 2):  # 沒人放開＝事件迴圈被卡住，跑不到下面的 release
+            gave_up.set()
+
+    if stuck == "disk":
+        monkeypatch.setattr(reader.os, "fsync", block)
+    else:
+        svc.speaker = "plughw:CARD=FAKE,DEV=0"
+
+        class StuckMixer:
+            def __init__(self, card):
+                self.card, self.control = card, "PCM"
+
+            def get(self):
+                block()
+                raise vs.MixerError("測試")
+
+        svc.mixer_factory = StuckMixer
+
+    async def scenario():
+        task = asyncio.ensure_future(svc.run())
+        await _until(entered.is_set)
+        await _hold(duckd, lambda: duckd.acks() and duckd.acks()[-1]["listening"], hb)
+        FakeEngine.fire = True
+        await _hold(duckd, lambda: any(m["kind"] == "stop_phrase" for m in duckd.drain()), hb)
+        assert not gave_up.is_set()  # 到這裡都還卡著，不是等到自己放開
+        release.set()
+        report = tmp_path / "settings" / "applied" / "duck-voice.json"
+        await _until(report.is_file)  # 放開後回報檔照樣寫出來
+        svc.stop.set()
+        task.cancel()
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        release.set()
+        duckd.close()
+
+
+def test_chores_run_in_order_without_repeats_and_survive_errors():
+    from duck_audio.chores import Chores
+
+    c, done, go, started = Chores(), [], threading.Event(), threading.Event()
+
+    def first():
+        started.set()
+        go.wait(WAIT_S)
+        done.append("first")
+
+    def bad():
+        done.append("bad")
+        raise RuntimeError("測試")
+
+    end = threading.Event()
+    c.submit(first)
+    assert started.wait(WAIT_S)
+    for fn in (bad, bad, first, end.set):  # bad 還在排隊：不重複；first 正在做：做完再做一次
+        c.submit(fn)
+    go.set()
+    assert end.wait(WAIT_S) and done == ["first", "bad", "first"]
 
 
 def test_stop_phrase_module_never_writes_audio():
