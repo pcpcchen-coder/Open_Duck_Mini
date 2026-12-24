@@ -99,7 +99,8 @@ def launch_config(core, args):
         return None
     from .errand_launch import LaunchConfig  # noqa: PLC0415
 
-    return LaunchConfig(core.places.cfg, return_home=args.errand_return_home, find_tags=args.errand_find_tags, door_look=args.errand_door_look)
+    return LaunchConfig(core.places.cfg, return_home=args.errand_return_home, find_tags=args.errand_find_tags,
+                        door_look=args.errand_door_look, dock_align=args.errand_dock_align)
 
 
 def check_errand_args(p, args) -> None:
@@ -109,6 +110,8 @@ def check_errand_args(p, args) -> None:
         p.error("--errand-launch 要和 --errands、--nav-front-camera 一起給（沒有前方鏡頭不出發）")
     if (args.errand_return_home or args.errand_find_tags or args.errand_door_look) and not args.errand_launch:
         p.error("--errand-return-home、--errand-find-tags、--errand-door-look 要和 --errand-launch 一起給")
+    if args.errand_dock_align and not args.errand_return_home:
+        p.error("--errand-dock-align 要和 --errand-return-home 一起給（只有回程才對位）")
     if args.errand_return_home and not args.dock_installed:
         p.error("--errand-return-home 要和 --dock-installed 一起給")
 
@@ -313,6 +316,8 @@ def main() -> int:
                    help="委託單：叫完試著自己回充電座（預設關＝留在原地）。要 --errand-launch、--dock-installed")
     p.add_argument("--errand-find-tags", action="store_true", help="委託單：tapgo run 加 --find-tags（預設關）")
     p.add_argument("--errand-door-look", action="store_true", help="委託單：去程的 tapgo run 加 --door-look（預設關）")
+    p.add_argument("--errand-dock-align", action="store_true",
+                   help="委託單：回程的 tapgo 加 --dock-align，座前看標籤對準（預設關；旋轉中心還沒量，先不要在實機打開）。要 --errand-return-home")
     p.add_argument("--errands-dir", type=Path, default=Path.home() / "duck" / "errands", help="委託單與實機驗證紀錄的資料夾")
     p.add_argument("--nav-map", type=Path, default=None,
                    help="導航地圖檔（例如 ~/duck/nav/maps/home.duckmap.json）。只給這個不會打開任何功能，"

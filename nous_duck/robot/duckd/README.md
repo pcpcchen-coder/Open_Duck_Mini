@@ -255,6 +255,7 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 | `--errand-launch` | 建立出發流程 | `--errands`、`--nav-front-camera` |
 | `--errand-return-home` | 叫完試著自己回充電座；沒給就留在原地 | `--errand-launch`、`--dock-installed` |
 | `--errand-find-tags`、`--errand-door-look` | `tapgo run` 加 `--find-tags`、去程加 `--door-look` | `--errand-launch` |
+| `--errand-dock-align` | 回程的 `tapgo check`、`run` 加 `--dock-align`，座前看標籤對準。旋轉中心還沒量，**先不要在實機打開** | `--errand-return-home` |
 
 1. **準備**：抬頭，查身體、路線（`tapgo check --errand`）、停止句有沒有在聽。頭到位後等 3 秒，不出聲。60 秒內沒備妥就結束，不出發。有人在開車、有別的任務、有人在跟鴨子說話時，先在時間窗內等。
 2. **去程**：先把「用過了」寫進檔案，再開 `tapgo run --place … --errand`。結果行的 `errand.call` 是 `none` 就停在原地、記成失敗。結果行缺欄位或自相矛盾也算失敗。
@@ -263,13 +264,21 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 5. **收尾**：休息時段把頭放回休息姿勢，醒著時段照原本的規則。
 
 - **停下**：停止句、Nous 的 `stop`／`cancel_mission`、取消單子、關總開關、傾斜、欠壓、緊急停止、停止句沒在聽、導航沒回應，都會停車、收掉 tapgo（關 stdin → SIGTERM → SIGKILL），不重試、不回去。傾斜或讀不到傾角時，單子作廢、總開關關掉。
+- **喊停優先**：喊停之後才收到「走到了」或「接上了」，這一趟照樣算被叫停：不叫人、不回程。
+- **控制台優先**：車停著的時候（準備、叫人、回程前）控制台開車、借走匯流排或開自己的導航，就停止叫人、結束這一趟，記 `operator_took_over`。這時不送停車，因為車已經是控制台的。已經叫到人、正要回程時被接手，算完成、留在原地。
+- **時間上限**：tapgo 自己會在 `accepted` 行的 `time_limit_s` 停下；再過 30 秒還沒有結果，duckd 停車並記 `nav_timeout`。
+- **出發流程自己出錯**：停車、收掉 tapgo、停止叫人，記 `internal_error`。例外不會傳進控制迴圈，同一圈的行駛控制與緊急停止照常。
+- **紀錄**：先寫這一趟的紀錄、再結束單子。寫不進去就兩個一起留著，每一圈再試；存好之前不出發下一張，`returns_to_dock` 是 false。
 - **和 Nous 斷線不會停**：出發後照走（使用者 2026-12-24 的決定）。
 - **一次一趟**：從準備到結束都佔著任務，這段時間 `go_to`、`return_home`、`move` 回 busy。這幾個指令的在場檢查沒有改。
 - **`outcome`**：結束的單子多這一段，只有代碼與 ID。`go`（去程的 `errand.code`）、`door`、`near`、`call`（`inside`／`at_door`）、`calls`（叫了幾次）、`answer`、`returned`（`docked`／`stayed`／`dock_unconfirmed`／`return_failed`）、`return_reason`。沒做到的那一步就沒有欄位。
 - **完成與失敗**：有叫到人就是 `completed`，沒人回答、被擋下沒回座也算；沒走到、聲音播不出來、中途被叫停或安全停車是 `failed`（或 `cancelled`、`voided`）。
 - **`errand-list` 的 `returns_to_dock`**：`--errand-return-home` 開著，而且這條路線最近一次要回座的那一趟真的 `docked`，才是 true。
+- **`near`**：回程沒動就被擋下時，回程的 `near` 是空的，單子留著去程的，所以「我留在哪裡」看 `outcome.near`。
 - **`departure_available`**：有出發流程、也有叫人的程式才是 true，所以現在一定是 false。
 - **「現在去叫」**（`ErrandService.start_now`）：和 `go_to` 同一個在場檢查；複誦要在 10 秒內講完，再等 3 秒才走；這一趟記成有人在場。**還沒有對外的入口**，要先在協定加指令。
+
+**已知限制**：鴨子已經在那個房間時，出發前檢查回 `already_here`，單子記成失敗，**不會叫人**。意思是「已經在那個房間，沒有出發」，不是走不到。要不要改成直接叫，待使用者決定。
 
 ### 叫人的介面（`errand_launch.Caller`，還沒有人實作）
 

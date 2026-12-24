@@ -64,6 +64,9 @@ class FakeLauncher:
     def poll(self, eid):
         return self.phase
 
+    def close(self):
+        self.calls.append(("close",))
+
     def names(self):
         return [c[0] for c in self.calls]
 

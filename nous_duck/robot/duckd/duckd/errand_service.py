@@ -59,6 +59,9 @@ class Launcher(Protocol):
     def poll(self, errand_id: str) -> dict:
         """{"phase": "preparing"|"ready"|"running"|"ended", "ok": bool, "reason": str, "cause": str, "outcome": dict}"""
 
+    def close(self) -> None:
+        """duckd 要結束：確認子行程都收掉了。會等，不能拿著 core.lock 呼叫。"""
+
 
 class CoreProbes:
     """從 duckd 核心讀狀態。每次只短暫拿 core.lock。"""
@@ -125,7 +128,8 @@ class ErrandService:
         self.lock = threading.RLock()
         self._waiting: dict[str, str] = {}  # 單號 → 時間窗內在等什麼
         self._stopping: dict[str, tuple[str, str]] = {}  # 執行中要求停下的單子 → (結果, 原因)
-        self._abort: dict[str, tuple] = {}  # 要結束、但寫檔失敗的單子：每圈再試，期間不會出發
+        #: 要結束、但寫檔失敗的單子 → (結果, 原因, outcome, 這一趟的紀錄或 None)：每圈再試，期間不會出發
+        self._abort: dict[str, tuple] = {}
         self._routes: dict[str, str | None] = {}  # 出發當下的路線指紋
         self._synced: bool | None = None
         self._synced_at = self._purged_at = float("-inf")
@@ -171,6 +175,8 @@ class ErrandService:
                 self.launcher.stop(cur["id"], "duckd_stopping")
         if self._thread is not None:
             self._thread.join(timeout=2.0)
+        if self.launcher is not None:
+            self.launcher.close()
 
     # ------------------------------------------------------------ 每圈
     def _clock_ok(self, now: float) -> bool:
@@ -184,6 +190,8 @@ class ErrandService:
 
     def step(self) -> None:
         with self.lock:
+            if self._stop.is_set():
+                return  # duckd 要結束了，不再出發
             try:
                 self._step()
             finally:  # 這一圈做到一半出錯，已經改變的還是要告訴 Nous
@@ -193,8 +201,8 @@ class ErrandService:
         now, now_ms = self.clock(), self.wall_ms()
         self._recover_once(now_ms)
         try:  # 上次沒寫成功的先補；還是寫不進去也要往下走，執行中的單子不能沒人看
-            for eid, (result, reason, outcome) in list(self._abort.items()):
-                self.book.end(eid, result, reason, now_ms, outcome)
+            for eid, (result, reason, outcome, run) in list(self._abort.items()):
+                self._write_end(eid, result, reason, now_ms, outcome, run)
                 del self._abort[eid]
             self.gate.flush()
         except ErrandError as exc:
@@ -216,18 +224,26 @@ class ErrandService:
             self._started = True
 
     def _recover(self, now_ms: int) -> None:
+        for e in self.book.all():  # 先記再結束：寫到一半失敗，下一圈會整個重做
+            if e["state"] == RUNNING and e["used"]:  # 已經出發過：這一趟不算順利
+                self.gate.record_run(e["id"], e["place"], False, bool(e.get("attended")), now_ms, self.gate.route())
         for e in self.book.close_interrupted(now_ms):
             log.warning("委託單 %s：上次還沒跑完 duckd 就停了，結束，不重跑", e["id"])
-            if e["used"]:  # 已經出發過：這一趟不算順利
-                self.gate.record_run(e["id"], e["place"], False, bool(e.get("attended")), now_ms, self.gate.route())
 
-    def _finish(self, eid: str, result: str, reason: str | None, now_ms: int, outcome: dict | None = None) -> None:
+    def _write_end(self, eid: str, result: str, reason: str | None, now_ms: int, outcome: dict | None, run: tuple | None) -> None:
+        """先記這一趟、再結束單子：中間斷掉時單子還沒結束，重開後 `_recover` 會補記。兩個都可以重做。"""
+        if run is not None:
+            self.gate.record_run(*run)
+        self.book.end(eid, result, reason, now_ms, outcome)
+
+    def _finish(self, eid: str, result: str, reason: str | None, now_ms: int, outcome: dict | None = None,
+                run: tuple | None = None) -> None:
         self._waiting.pop(eid, None)
         self._stopping.pop(eid, None)
         try:
-            self.book.end(eid, result, reason, now_ms, outcome)
+            self._write_end(eid, result, reason, now_ms, outcome, run)
         except ErrandError:
-            self._abort[eid] = (result, reason, outcome)
+            self._abort[eid] = (result, reason, outcome, run)
             raise
         log.info("委託單 %s：結束（%s%s）", eid, result, f"，{reason}" if reason else "")
 
@@ -299,7 +315,7 @@ class ErrandService:
                 e = self.book.start_running(eid)  # 先寫「用過了」
             except ErrandError as exc:
                 self.launcher.stop(eid, exc.code)
-                self._abort[eid] = ("failed", exc.code, None)
+                self._abort[eid] = ("failed", exc.code, None, None)
                 raise
             self._routes[eid] = route
             log.warning("委託單 %s：出發", eid)
@@ -315,21 +331,19 @@ class ErrandService:
         stopped, outcome = self._stopping.get(eid), st.get("outcome")
         returned = (outcome or {}).get("returned")
         docked = returned == "docked" if self.launcher.returns_home and returned is not None else None
+        run = (eid, e["place"], ok and stopped is None, bool(e.get("attended")), now_ms, self._routes.pop(eid, None), docked)
         # 安全相關的先處理：寫檔失敗也不能漏掉關總開關
         auto_off = next((c for c in codes if c in AUTO_OFF_REASONS), None)
         try:
             if auto_off is not None:
                 self.gate.turn_off(f"stopped_{auto_off}", now_ms)
-            self.gate.record_run(eid, e["place"], ok and stopped is None, bool(e.get("attended")), now_ms,
-                                 self._routes.get(eid), docked)
-            self._routes.pop(eid, None)
         finally:
             if any(c in VOID_REASONS for c in codes):
-                self._finish(eid, "voided", next(c for c in codes if c in VOID_REASONS), now_ms, outcome)
+                self._finish(eid, "voided", next(c for c in codes if c in VOID_REASONS), now_ms, outcome, run)
             elif stopped is not None:
-                self._finish(eid, *stopped, now_ms, outcome)
+                self._finish(eid, *stopped, now_ms, outcome, run)
             else:
-                self._finish(eid, "completed" if ok else "failed", code, now_ms, outcome)
+                self._finish(eid, "completed" if ok else "failed", code, now_ms, outcome, run)
 
     # ------------------------------------------------------------ 本機介面（設定頁）
     def handle(self, cmd: str, req: dict) -> dict:
@@ -468,8 +482,8 @@ class ErrandService:
                 "switch": self.gate.switch_view(), "prerequisites": self.gate.prerequisites(), "rooms": self.gate.rooms(places),
                 "unanswered_runs": self.gate.unanswered(), "store_problem": self.book.store.problem,
                 "departure_available": self.launcher is not None and self.launcher.available,
-                # 回程有打開，而且這條路線上最近一次真的確認接上了，才說會自己回座
-                "returns_to_dock": self.launcher is not None and self.launcher.returns_home and self.gate.last_docked(),
+                # 回程有打開，而且這條路線上最近一次真的確認接上了，才說會自己回座。有一趟還沒存好時不知道，不說會
+                "returns_to_dock": self.launcher is not None and self.launcher.returns_home and not self._abort and self.gate.last_docked(),
                 "limits": {"max_pending": MAX_PENDING, "max_ahead_ms": MAX_AHEAD_MS, "window_ms": WINDOW_MS}}
 
 

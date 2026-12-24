@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import queue
 import re
 import time
@@ -36,10 +37,14 @@ CHECK_FRESH_S = 30.0
 HOLD_S, HOLD_RENEW_S = 60.0, 20.0
 #: 交接後多久沒有導航的任務心跳、也沒有結果，就當成導航沒回應
 NAV_SILENT_S = 5.0
+#: tapgo 自己會在 `accepted` 行的 `time_limit_s` 停下；再過這麼久還沒有結果才由這裡停。上限不寫死：開對位時比較長
+RUN_GRACE_S = 30.0
 #: 停車時讀不到或超過傾角持續多久才算數（同行駛中的 1 s）
 TILT_HOLD_S = 1.0
 #: 結束後子行程還在：多久送 SIGTERM、多久強制結束
 REAP_TERM_S, REAP_KILL_S = 2.0, 5.0
+#: duckd 要結束時：等 tapgo 自己退出多久送 SIGTERM、多久強制結束
+CLOSE_TERM_S, CLOSE_KILL_S = 2.0, 3.0
 #: 休息時段收尾：最多等履帶關扭力多久才放下頭
 REST_WAIT_S = 15.0
 
@@ -48,6 +53,8 @@ CALL_TIMES, CALL_INTERVAL_S, CALL_GRACE_S = 3, 30.0, 30.0
 CALL_RESULTS = ("answered", "no_answer", "not_played")
 
 #: 安全原因：回程遇到也算這張單子失敗
+#: 車停著的時候控制台接手開車、借走匯流排、或開了自己的導航（控制台優先）
+TAKEN_OVER = "operator_took_over"
 SAFETY = ("tilt", "tilt_unknown", "low_voltage", "drive_mismatch", "estop", "fallen")
 GO_CALL = {"arrived": "inside", "door_closed": "at_door", "room_unreachable": "at_door",
            "not_reached": "none", "not_started": "none", "stopped": "none"}
@@ -74,19 +81,20 @@ class Caller(Protocol):
 
 @dataclass
 class LaunchConfig:
-    """`return_home`：叫完要不要試著回充電座（`--errand-return-home`）。全部預設關。"""
+    """`return_home`：叫完要不要試著回充電座（`--errand-return-home`）。`dock_align`：回程座前看標籤對位（`--errand-dock-align`）。全部預設關。"""
     nav: NavConfig
     return_home: bool = False
     find_tags: bool = False
     door_look: bool = False
+    dock_align: bool = False
 
 
 def tapgo_args(cfg: LaunchConfig, action: str, leg: str, place: str, mission_id: str | None = None) -> list[str]:
-    """委託單的 tapgo 參數**只在這裡組**。`leg`：go／return。速度不給：`--errand` 自己固定。
-
-    TODO（等 C 線的 PR）：回程加上座前對位的參數，名稱照 navigation README。"""
+    """委託單的 tapgo 參數**只在這裡組**。`leg`：go／return。速度不給：`--errand` 自己固定。"""
     nav = cfg.nav
     cmd = nav.base(action) + nav.target("return_home" if leg == "return" else "go_to", place) + ["--errand", "--front-camera"]
+    if cfg.dock_align and leg == "return":
+        cmd.append("--dock-align")  # check 也要帶：地圖上沒有充電座的標籤時，出發前就知道
     if action != "run":
         return cmd
     cmd += ["--origin", "voice", "--mission-id", str(mission_id)]
@@ -142,6 +150,58 @@ class ErrandLauncher:
     def returns_home(self) -> bool:
         return self.cfg.return_home and self.cfg.nav.dock_installed
 
+    def crash(self, now: float) -> None:
+        """出發流程自己出例外（`VoiceMissions.guard` 呼叫）：停車、收掉 tapgo、停止叫人、放開任務，記成 `internal_error`。
+        每一步各自接住例外，前一步失敗不擋後一步。"""
+        r, self.r, ms = self.r, None, self.core.missions
+        m = (r or {}).get("m") or (ms.m if ms.m is not None and ms.m.get("errand") else None)
+        if r is None and m is None:
+            return  # 沒有進行中的單子：不碰別人的車
+        if r is not None:  # 先記結果：後面不管哪一步出錯，單子都有結局
+            self._ended = (r["id"], {"phase": "ended", "ok": False, "reason": "internal_error", "outcome": r.get("outcome") or {}})
+            if not r.get("engaged_before", True):
+                self._rest_at = now
+
+        def collect():
+            p = (m or {}).get("proc")
+            if p is not None and not any(x[0] is p for x in self._procs):
+                self._procs.append([p, now, 0])
+                p.close_stdin()
+
+        def release():
+            if ms.m is not None and ms.m.get("errand"):
+                ms.m = None
+            if m is not None and ms.hb is not None and ms.hb["id"] == m.get("id"):
+                ms._end_hb(now)
+
+        for step in (lambda: ms._operator_stop(now, "internal_error"), collect, lambda: self.caller and self.caller.stop("internal_error"), release):
+            try:
+                step()
+            except Exception:  # noqa: BLE001
+                log.exception("出發流程出錯後的收尾有一步失敗")
+
+    def close(self) -> None:
+        """duckd 要結束：等 tapgo 退出，不肯的收掉。不拿著 core.lock 等。"""
+        with self.core.lock:
+            procs = [x[0] for x in self._procs]
+            p = self.r["m"].get("proc") if self.r is not None else None
+            if p is not None and p not in procs:
+                procs.append(p)
+        t0, termed = time.monotonic(), False
+        for p in procs:
+            p.close_stdin()
+        while (left := [p for p in procs if p.poll() is None]):
+            waited = time.monotonic() - t0
+            if waited > CLOSE_KILL_S:
+                for p in left:
+                    p.kill()
+                return
+            if waited > CLOSE_TERM_S and not termed:
+                termed = True
+                for p in left:
+                    p.terminate()
+            time.sleep(0.05)
+
     # ------------------------------------------------------------ Launcher：委託單的執行緒
     def can_begin(self, e: dict) -> str | None:
         with self.core.lock:
@@ -174,28 +234,35 @@ class ErrandLauncher:
             now = self.clock()
             self._ended = self._rest_at = None
             self.r = {"id": e["id"], "place": e["place"], "attended": bool(e.get("attended")), "outcome": {}, "engaged_before": self.core.engaged,
-                      "began": now}
-            self._enter("prepare", "go", now)
-            r = self.core.local_rise(now, auto=True, hold_s=HOLD_S)
-            self.r["hold_at"] = now
-            if not r["ok"]:
-                self._end(now, False, _name(r.get("reason")) or "engage_failed")
+                      "began": now, "hold_at": now}
+            self.core.missions.guard(now, self._begin, now)
+
+    def _begin(self, now: float) -> None:
+        self._enter("prepare", "go", now)
+        out = self.core.local_rise(now, auto=True, hold_s=HOLD_S)
+        if not out["ok"]:
+            self._end(now, False, _name(out.get("reason")) or "engage_failed")
 
     def depart(self, e: dict) -> None:
         with self.core.lock:
             now, r = self.clock(), self.r
             if r is None or r["id"] != e["id"] or r["stage"] != "prepare" or r["m"]["state"] != "errand":
                 return
-            code = self._blocked(now) or self._safety(now) or self._caller_ready()  # 到了才發現不能叫就太晚了
-            if code is not None:
-                self._end(now, False, code)
-            else:
-                self._spawn(now)
+            self.core.missions.guard(now, self._depart, now)
+
+    def _depart(self, now: float) -> None:
+        # 到了才發現不能叫就太晚了，開車前一刻再問一次
+        code = self._taken_over(now) or self._blocked(now) or self._safety(now) or self._caller_ready()
+        if code is not None:
+            self._end(now, False, code)
+        else:
+            self._spawn(now)
 
     def stop(self, errand_id: str, cause: str) -> None:
         with self.core.lock:
             if self.r is not None and self.r["id"] == errand_id:
-                self.cancel(self.clock(), cause)
+                now = self.clock()
+                self.core.missions.guard(now, self.cancel, now, cause)
 
     def poll(self, errand_id: str) -> dict:
         with self.core.lock:
@@ -218,8 +285,12 @@ class ErrandLauncher:
         if r["m"]["state"] == "running":
             self._watch_run(r, now)
             return
+        bad = self._safety(now)
+        if bad not in ("estop", "fallen") and self._taken_over(now) is not None:
+            self._not_going(now, TAKEN_OVER)  # 不用操作者身分停車：車現在是控制台的
+            return
         self._own_heartbeat(now)
-        if (bad := self._safety(now)) is not None:
+        if bad is not None:
             self.cancel(now, bad)
             return
         if now - r["hold_at"] >= HOLD_RENEW_S and self.core.engaged:
@@ -249,6 +320,8 @@ class ErrandLauncher:
         r = self.r
         m, o = r["m"], out or {}
         m["state"] = "errand"
+        if m.get("stop_at") is not None:  # 喊停之後才收到的結果（包括剛好走到、剛好接上）：這一趟已經取消
+            m["cancel_cause"] = m.get("cancel_cause") or "local_voice"
         p = m.get("proc")
         if p is not None and p.poll() is None:
             self.core.missions._kill(m, now)
@@ -267,7 +340,13 @@ class ErrandLauncher:
             "stayed" if info["code"] == "not_started" else info["code"]
         if r["outcome"]["returned"] != "docked":
             r["outcome"]["return_reason"] = why or (reason or "nav_exited" if out is None else "nav_bad_output" if info is None else info["code"])
-        self._end(now, not stopped, r["outcome"].get("return_reason") if stopped else None)
+        self._end(now, not stopped, (why or r["outcome"].get("return_reason")) if stopped else None)
+
+    def accepted(self, now: float, out: dict) -> None:
+        """tapgo 的 `accepted` 行：外層的上限跟著它回的 `time_limit_s`。"""
+        limit = out.get("time_limit_s")
+        if isinstance(limit, (int, float)) and not isinstance(limit, bool) and math.isfinite(limit) and limit > 0:
+            self.r["m"]["deadline"] = now + limit + RUN_GRACE_S
 
     # ------------------------------------------------------------ 各階段
     def _enter(self, stage: str, leg: str, now: float) -> None:
@@ -314,8 +393,8 @@ class ErrandLauncher:
             self._not_going(now, r["waiting"])
 
     def _not_going(self, now: float, code: str) -> None:
-        """出發前檢查沒過。去程＝這張單子失敗；回程＝留在原地（人已經叫了）。"""
-        if self.r["leg"] == "return":
+        """不出發或不再往下做。回程＝留在原地、照樣算完成（人已經叫了）；其他＝這張單子失敗。"""
+        if self.r["stage"] == "return":
             self.r["outcome"].update(returned="stayed", return_reason=code)
             self._end(now, True, None)
         else:
@@ -423,6 +502,8 @@ class ErrandLauncher:
                 m["beat_at"] = now
             elif now - m["beat_at"] > NAV_SILENT_S:
                 bad = "nav_silent"
+        if bad is None and m.get("deadline") is not None and now > m["deadline"]:
+            bad = "nav_timeout"
         if bad is not None:
             self.cancel(now, bad)
 
@@ -489,6 +570,15 @@ class ErrandLauncher:
     # ------------------------------------------------------------ 共用
     def _talking(self) -> bool:
         return self.core.presence.state in CONVERSATION_STATES
+
+    def _taken_over(self, now: float) -> str | None:
+        """控制台優先（只在車停著的階段看；行駛中由導航自己讓開）。"""
+        c, hb = self.core, self.core.missions.hb
+        owner = c.tracks.owner_view(now) if c.tracks is not None else None
+        if (c.bus_lent is not None or (owner is not None and owner.get("source") == "operator")
+                or (hb is not None and hb["origin"] == "console" and hb["id"] != self.r["m"]["id"])):
+            return TAKEN_OVER
+        return None
 
     def _safety(self, now: float) -> str | None:
         """車停著的時候（準備、叫人、回程前）。準備中的電壓與傾角另外由 `_body_code` 等到好為止。"""

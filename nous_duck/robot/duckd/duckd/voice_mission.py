@@ -217,6 +217,7 @@ class VoiceMissions:
         #: 上一次停止句／沒在聽的停車：{"mission_id", "keyword_id", "t_ms", "at", "stale", "cause"}
         self.voice_stop: dict | None = None
         self._stop_seen: set = set()
+        self._guard_log_at = float("-inf")
         self.stats = {"go_to": 0, "return_home": 0, "rejected": 0, "accepted": 0, "stop_phrase": 0,
                       "voice_not_listening": 0, "mission_not_started": 0}
 
@@ -291,7 +292,7 @@ class VoiceMissions:
         if m is None:
             return False
         if m.get("errand"):
-            return self.launcher.cancel(now, cause)
+            return bool(self.guard(now, self.launcher.cancel, now, cause))
         if m["state"] == "checking":
             m["cancel_cause"] = cause  # 檢查收回來時拒絕，不受理
             return False
@@ -366,7 +367,7 @@ class VoiceMissions:
         elif m is not None and m["state"] == "running":
             m.setdefault("stop_at", now)
         elif m is not None and m.get("errand"):
-            self.launcher.cancel(now, "local_voice")
+            self.guard(now, self.launcher.cancel, now, "local_voice")
 
     def listen_view(self, now: float) -> dict | None:
         L = self.listen
@@ -387,7 +388,7 @@ class VoiceMissions:
     def step(self, now: float) -> None:
         self._take_checks(now)
         if self.launcher is not None:
-            self.launcher.step(now)
+            self.guard(now, self.launcher.step, now)
         m = self.m
         if m is not None:
             if m["state"] == "announcing":
@@ -398,9 +399,24 @@ class VoiceMissions:
                 if not self.core.local_conversation(now):
                     self.cancel(now, "conversation_ended")
             if self.m is not None and self.m["state"] == "running":
-                self._run_step(self.m, now)
+                if self.m.get("errand"):
+                    self.guard(now, self._run_step, self.m, now)
+                else:
+                    self._run_step(self.m, now)
         self._hb_step(now)
         self._listen_guard(now)
+
+    def guard(self, now: float, fn: Callable, *args):
+        """呼叫委託單的出發流程。它的例外不能傳進控制迴圈：不然同一圈後面的行駛控制與緊急停止會被跳過。
+        出例外就停車、收掉 tapgo、把這一趟記成失敗，然後照常回來。"""
+        try:
+            return fn(*args)
+        except Exception:  # noqa: BLE001
+            if now - self._guard_log_at >= 5.0:  # 每一圈都出錯時不要洗版
+                self._guard_log_at = now
+                log.exception("委託單的出發流程出錯，停車並結束這一趟")
+            self.launcher.crash(now)
+            return None
 
     def _take_checks(self, now: float) -> None:
         while True:
@@ -535,6 +551,8 @@ class VoiceMissions:
         elif m.get("errand"):  # 不轉事件：Nous 看的是 errand_changed，不是一個它沒下過的任務
             if t == "result":
                 self.launcher.leg_ended(now, o)
+            elif t == "accepted":
+                self.launcher.accepted(now, o)
         elif t == "event":
             name = o.get("event")
             if name in FORWARD_EVENTS:
