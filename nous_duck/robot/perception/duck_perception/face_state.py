@@ -25,6 +25,13 @@ from dataclasses import dataclass
 VERSION = 1
 KIND = "face_state"
 BEARINGS = ("left", "center", "right")
+#: 鏡頭現在的狀態（給 duckd 照實回報 `capabilities.camera`；`why` 是開放字串，不能拿來推）。
+CAMERA = (
+    "on",  # 正開著，包括給前方障礙偵測用
+    "off",  # 有鏡頭，但因為設定、休息時段、眼睛沒在顯示等原因關著
+    "missing",  # 沒接、開不起來或掉線
+    "busy",  # 手動工具借用中
+)
 #: `seen` 是 None 時的原因。協定上是開放字串：以後可以再加，接收端不認得就當「原因不明」。
 WHY = (
     "privacy",  # 隱私設定不准，或讀不到隱私設定
@@ -215,17 +222,20 @@ def unknown(why: str) -> FaceState:
     return FaceState(None, None, None, why, False)
 
 
-def face_state_message(s: FaceState, t_ms: int) -> dict:
+def face_state_message(s: FaceState, t_ms: int, camera: str) -> dict:
     """給 duckd 的訊息。`distance` 在雙目校正前固定 None。只有結果，沒有影像、特徵或身分。"""
     return {"v": VERSION, "kind": KIND, "seen": s.seen, "bearing": s.bearing, "distance": None,
-            "age_ms": s.age_ms, "why": s.why, "t_ms": int(t_ms), "mock": s.mock}
+            "age_ms": s.age_ms, "why": s.why, "camera": camera, "t_ms": int(t_ms), "mock": s.mock}
 
 
 def check_message(m: object) -> str | None:
-    """格式檢查（測試與接收端共用）；合格回 None，不合格回原因。"""
-    keys = {"v", "kind", "seen", "bearing", "distance", "age_ms", "why", "t_ms", "mock"}
-    if not isinstance(m, dict) or set(m) != keys:
-        return "欄位不符"
+    """格式檢查（測試與接收端共用）；合格回 None，不合格回原因。
+
+    不認得的多餘欄位不算錯（接收端忽略它），這樣以後加欄位時，先更新的一邊不會被另一邊整則拒收。
+    """
+    keys = {"v", "kind", "seen", "bearing", "distance", "age_ms", "why", "camera", "t_ms", "mock"}
+    if not isinstance(m, dict) or not keys <= set(m):
+        return "少了欄位"
     if m["v"] != VERSION or m["kind"] != KIND:
         return "版本或種類不符"
     if not (m["seen"] is None or isinstance(m["seen"], bool)):
@@ -240,6 +250,10 @@ def check_message(m: object) -> str | None:
         return "age_ms 要是 0 以上的整數或 null"
     if m["seen"] is not None and m["age_ms"] is None:
         return "有結果時一定要有 age_ms"
+    if m["camera"] not in CAMERA:
+        return "camera 只能是 on／off／missing／busy"
+    if m["seen"] is not None and m["camera"] != "on":
+        return "鏡頭沒開就不能有結果"
     if isinstance(m["t_ms"], bool) or not isinstance(m["t_ms"], int) or not isinstance(m["mock"], bool):
         return "t_ms 或 mock 型別不對"
     return None
