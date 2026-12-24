@@ -26,7 +26,7 @@ from typing import Callable, Protocol
 
 from . import awake
 from .errand_gate import AUTO_OFF_REASONS, FileDigest, Gate
-from .errand_launch import Caller, ErrandLauncher, LaunchConfig
+from .errand_launch import HERE, Caller, ErrandLauncher, LaunchConfig
 from .errand_link import ErrandLink, errand_wire, list_wire, unattended_wire
 from .errands import (ACTIVE, ENDED, MAX_AHEAD_MS, MAX_PENDING, PREPARING, RUNNING, VOID_REASONS, WINDOW_MS, Book,
                       ErrandError, Store, local_due_ms)
@@ -331,7 +331,8 @@ class ErrandService:
         stopped, outcome = self._stopping.get(eid), st.get("outcome")
         returned = (outcome or {}).get("returned")
         docked = returned == "docked" if self.launcher.returns_home and returned is not None else None
-        run = (eid, e["place"], ok and stopped is None, bool(e.get("attended")), now_ms, self._routes.pop(eid, None), docked)
+        run = (eid, e["place"], ok and stopped is None, bool(e.get("attended")), now_ms, self._routes.pop(eid, None), docked,
+               (outcome or {}).get("go") != HERE)
         # 安全相關的先處理：寫檔失敗也不能漏掉關總開關
         auto_off = next((c for c in codes if c in AUTO_OFF_REASONS), None)
         try:

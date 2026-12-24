@@ -154,13 +154,14 @@ class Gate:
         return self.streak(place) >= SMOOTH_RUNS_NEEDED
 
     def record_run(self, run_id: str, place: str, completed: bool, attended: bool, now_ms: int, route: str | None,
-                   docked: bool | None = None) -> None:
+                   docked: bool | None = None, went: bool = True) -> None:
         """一趟結束。`completed=False`（失敗、被叫停、傾角或欠壓停車）直接歸零，之後不能改成順利。
-        `route` 是**出發當下**的指紋；同一個 ID 只記一次。`docked`：開著回程時，這趟有沒有確認接上充電座；None＝沒有要回座。"""
+        `route` 是**出發當下**的指紋；同一個 ID 只記一次。`docked`：開著回程時，這趟有沒有確認接上充電座；None＝沒有要回座。
+        `went=False`：鴨子本來就在那裡，沒有走去程。這一趟不能按「順利」，不算進連續 5 趟（要從充電座走過去才算），也不歸零。"""
         if any(r["id"] == run_id for r in self.store.doc["runs"]):
             return
         run = {"id": run_id, "place": place, "completed": bool(completed), "attended": bool(attended), "verdict": None,
-               "route": route, "ended_at_ms": now_ms, **({} if docked is None else {"docked": docked})}
+               "route": route, "ended_at_ms": now_ms, **({} if docked is None else {"docked": docked}), **({} if went else {"went": False})}
 
         def change(d):
             runs = [*d["runs"], run]
@@ -184,6 +185,8 @@ class Gate:
             raise ErrandError("run_not_completed", "the run did not finish")
         if smooth and not run["attended"]:
             raise ErrandError("run_unattended", "nobody was watching this run")
+        if smooth and run.get("went") is False:
+            raise ErrandError("run_did_not_drive", "the duck was already there and did not drive")
         if run["verdict"] != verdict:
             last = [r for r in runs if r["place"] == run["place"]][-1]
             if run["verdict"] is not None and last["id"] != run_id:
@@ -195,7 +198,7 @@ class Gate:
         """那個房間最近一趟與它的回答（只有這一趟的回答還能改）。`can_smooth`＝`set_verdict` 收不收「順利」。"""
         r = next((r for r in reversed(self.store.doc["runs"]) if r["place"] == place), None)
         return r and {**{k: r[k] for k in ("id", "ended_at_ms", "completed", "attended", "verdict")},
-                      "can_smooth": r["completed"] and r["attended"]}
+                      "can_smooth": r["completed"] and r["attended"] and r.get("went") is not False}
 
     def last_docked(self) -> bool:
         """現在這條路線上，最近一次要回座的那一趟真的確認接上了。沒有紀錄、路線不知道都是 False。"""
@@ -205,7 +208,7 @@ class Gate:
 
     def unanswered(self) -> list[dict]:
         return [{"id": r["id"], "place": r["place"], "ended_at_ms": r["ended_at_ms"]} for r in self.store.doc["runs"]
-                if r["completed"] and r["attended"] and r["verdict"] is None]
+                if r["completed"] and r["attended"] and r["verdict"] is None and r.get("went") is not False]
 
     # ------------------------------------------------------------ 總開關
     @property

@@ -1361,19 +1361,145 @@ def test_operator_takeover_is_still_recorded_as_such(make):
     assert r.end(eid)[:2] == ("failed", "operator_preempted")
 
 
+def _here(r, sigma=0.05, **kw):
+    r.check_out.update({"ok": False, "code": "already_here", "start": {"sigma_xy": sigma}, "limit_sigma_m": 0.35, **kw})
+
+
 @pytest.mark.parametrize("by", ["check", "run"])
-def test_already_in_the_room_has_its_own_code(make, by):
+def test_already_in_the_room_calls_without_driving(make, by):
     r = make()
     if by == "check":
-        r.check_out.update(ok=False, code="already_here")
+        _here(r)
         eid = r.book_now()
-        r.go(3)
+        r.go(6)
         assert not r.procs
     else:
         eid = r.depart()
-        r.result("go", "not_started", code="already_here")
+        r.result("go", "not_started", code="already_here", cause="already_here")
         r.go(1)
-    assert r.end(eid)[:2] == ("failed", "already_here") and not r.caller.requests
+    assert r.errand(eid)["used"] is True
+    assert r.caller.requests == [{"errand_id": eid, "place": "room_a", "where": "inside", "times": 3, "interval_s": 30.0}]
+    r.caller.end("answered")
+    r.go(1)
+    result, reason, out = r.end(eid)
+    assert (result, reason) == ("completed", None)
+    assert (out["go"], out["call"], out["near"], out["returned"]) == ("already_here", "inside", "room_a", "stayed")
+    assert len(r.procs) == (by == "run")
+
+
+def test_calling_in_place_still_waits_for_the_head_and_the_checks(make):
+    r = make(engage=False)
+    _here(r)
+    r.book_now()
+    t = None
+    for _ in range(60):
+        r.go(0.5)
+        if t is None and r.launcher.r and r.launcher.r["head_at"] is not None:
+            t = r.launcher.r["head_at"]
+        if r.caller.requests:
+            break
+    assert r.caller.requests and r.h.t - t >= el.HEAD_WAIT_S
+
+
+@pytest.mark.parametrize("setup,reason", [
+    (lambda r: setattr(r.core, "read_throttled", lambda: 0x1), "low_voltage"),
+    (lambda r: setattr(r.caller, "why", "call_clip_missing"), "call_clip_missing"),
+    (lambda r: r.voice.__setattr__("reply", {"listening": False, "reason": "mic", "degraded": None}), "voice_not_listening"),
+])
+def test_calling_in_place_keeps_the_departure_checks(make, setup, reason):
+    r = make()
+    _here(r)
+    setup(r)
+    eid = r.book_now()
+    r.go(el.PREPARE_MAX_S + 5)
+    assert not r.caller.requests and r.end(eid)[:2] == ("failed", reason) and r.errand(eid)["used"] is False
+
+
+@pytest.mark.parametrize("kw", [
+    {"sigma": 0.35}, {"sigma": 2.0}, {"sigma": None}, {"sigma": True}, {"sigma": False}, {"sigma": float("nan")}, {"sigma": -0.1}, {"start": None},
+    {"limit_sigma_m": None}, {"limit_sigma_m": "0.35"},
+])
+def test_unsure_position_does_not_call_in_place(make, kw):
+    """判斷 already_here 時導航沒有比誤差：不確定就不能在這裡出聲。"""
+    r = make()
+    _here(r, **kw)
+    eid = r.book_now()
+    r.go(5)
+    assert not r.caller.requests and not r.procs and r.end(eid)[:2] == ("failed", "too_far_uncertain")
+
+
+def test_moved_away_between_two_checks_drives_after_all(make):
+    r = make()
+    _here(r)
+    r.voice.reply = {"listening": False, "reason": "mic", "degraded": None}
+    r.book_now()
+    r.go(2)
+    r.voice.reply = {"listening": True, "reason": None, "degraded": None}
+    r.go(1)
+    assert r.launcher.r["here"] is True
+    r.check_out = {"ok": True, "code": None}
+    r.launcher.r["check"] = r.h.t - el.CHECK_FRESH_S - 1
+    r.until_proc()
+    assert len(r.procs) == 1 and not r.caller.requests
+
+
+def test_already_here_on_the_way_back_is_not_a_call(make):
+    r = make(return_home=True)
+    eid = r.arrive()
+    _here(r)
+    r.caller.end("no_answer", 3)
+    r.go(5)
+    assert len(r.caller.requests) == 1
+    result, _, out = r.end(eid)
+    assert result == "completed" and (out["go"], out["returned"], out["return_reason"]) == ("arrived", "stayed", "already_here")
+
+
+def test_stopped_while_navigation_says_already_here_does_not_call(make):
+    r = make()
+    eid = r.depart()
+    r.launcher.cancel(r.h.t, "local_voice")
+    r.result("go", "not_started", code="already_here", cause="already_here")
+    r.go(1)
+    assert r.end(eid)[:2] == ("failed", "local_voice") and not r.caller.requests
+
+
+def test_run_without_driving_is_not_one_of_the_five(make):
+    r = make()
+    _here(r)
+    r.gate.record_run("walked", "room_a", True, True, T0, "route1")
+    n = r.gate.streak("room_a")
+    eid = r.book_now()
+    r.go(6)
+    r.launcher.r["attended"] = True
+    r.svc.book.get(eid)["attended"] = True
+    r.caller.end("answered")
+    r.go(1)
+    assert r.end(eid)[0] == "completed"
+    run = r.store.doc["runs"][-1]
+    assert run["id"] == eid and run["went"] is False and r.gate.streak("room_a") == n
+    assert [x["id"] for x in r.gate.unanswered()] == ["walked"]
+
+
+def test_blocked_inside_the_room_calls_where_it_stands(make):
+    r = make()
+    eid = r.depart()
+    r.result("go", "room_reached", call="inside", near="room_a", reason="blocked", cause="front_obstacle")
+    r.go(1)
+    assert r.caller.requests[0]["where"] == "inside"
+    r.caller.end("answered")
+    r.go(1)
+    result, reason, out = r.end(eid)
+    assert (result, reason, out["go"], out["call"]) == ("completed", None, "room_reached", "inside")
+    assert "went" not in r.store.doc["runs"][-1]
+
+
+@pytest.mark.parametrize("ok,call", [(True, "inside"), (False, "none"), (False, "at_door")])
+def test_contradicting_room_reached_results_do_not_call(make, ok, call):
+    r = make()
+    eid = r.depart()
+    r.result("go", "room_reached", ok=ok, call=call)
+    r.go(1)
+    assert r.end(eid)[0] == "failed" and not r.caller.requests
 
 
 def test_refused_return_keeps_where_the_duck_is(make):

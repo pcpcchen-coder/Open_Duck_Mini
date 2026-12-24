@@ -602,6 +602,16 @@ def test_unattended_run_can_only_be_marked_not_smooth(rig):
     assert rig.gate.set_verdict("u", False)["smooth_runs"] == 0
 
 
+def test_run_that_did_not_drive_neither_counts_nor_resets(rig):
+    rig.smooth()
+    rig.gate.record_run("h", "room_a", True, True, rig.ms, rig.route, went=False)
+    assert rig.gate.streak("room_a") == 5 and rig.gate.unanswered() == [] and rig.gate.last_run("room_a")["can_smooth"] is False
+    with pytest.raises(ErrandError) as x:
+        rig.gate.set_verdict("h", True)
+    assert x.value.code == "run_did_not_drive" and rig.gate.streak("room_a") == 5
+    assert rig.gate.set_verdict("h", False)["smooth_runs"] == 0
+
+
 def test_new_map_starts_over_and_many_unattended_runs_do_not_push_out_the_count(rig):
     rig.smooth()
     for i in range(40):
