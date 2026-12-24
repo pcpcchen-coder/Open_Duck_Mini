@@ -22,7 +22,7 @@
 7. **出發前「太遠」的檢查不放寬**。標籤在實機驗證過之前，仍然只放行光靠里程就走得到的目的地。
 8. 不新增沒有人看著時的行為：開車權、停止句、低電壓、傾角與急停的規則都不變。
 
-實作在 [`tagscan.py`](../../robot/navigation/duck_nav/tagscan.py)、[`tagview.py`](../../robot/navigation/duck_nav/tagview.py)；開關是 `NavConfig.tag_localization`。`tapgo.run_mission(tags=…)` 有給標籤來源才打開；命令列還沒有選項，因為感知端的資料格式沒定。
+實作在 [`tagscan.py`](../../robot/navigation/duck_nav/tagscan.py)、[`tagview.py`](../../robot/navigation/duck_nav/tagview.py)；開關是 `NavConfig.tag_localization`。命令列是 `tapgo run --front-camera --find-tags`（預設關），由 [`look_link.py`](../../robot/navigation/duck_nav/look_link.py) 向感知端要觀測。沒有回覆時，照舊用里程走。
 
 ## 3. 標籤怎麼貼（草稿；合成地圖的結果，沒有實機）
 
@@ -44,7 +44,7 @@
 - 標籤方向（面朝哪）的誤差是假設值。真的偵測器在遠處正對時方向可能突然跳另一個解，模擬沒有這種錯。
 - 原地轉沒有鏡頭保護，和現有過彎時一樣（ADR-0029）。
 - 抬頭時鏡頭會拍到人。感知只能送標籤的編號與位置，影像不寫檔、不外傳（ADR-0003 §6）。
-- 鏡頭服務原本只在看路請求有效時開、過期 5 s 就關，抬頭找標籤會來不及。感知端 2026-12-24 已加「找標籤」請求（`camera_service --tags`，預設關；[說明](../../robot/perception/README.md#停車抬頭找標籤adr-00372026-12-24預設關)），只用合成畫面測過。**導航端還沒送這個請求。**
+- 鏡頭服務原本只在看路請求有效時開、過期 5 s 就關，抬頭找標籤會來不及。感知端 2026-12-24 已加「找標籤」請求（`camera_service --tags`，預設關；[說明](../../robot/perception/README.md#停車抬頭找標籤adr-00372026-12-24預設關)），只用合成畫面測過。導航端 2026-12-25 已接上（`--find-tags`，預設關），只用假訊息與假 duckd 測過。真實地圖不收標示 `mock` 的觀測。
 
 ## 5. 上實機前要量的（每一步都要使用者當場同意）
 

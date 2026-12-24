@@ -74,6 +74,10 @@ class SensorFrame:
     #: 前方鏡頭的最新一包（`duck_nav.front.FrontObs`，沒過期的）；None＝沒收到或過期。
     #: 只有 `NavConfig.front_vision` 打開時 navigator 才看它（ADR-0029 §8）。
     front: object | None = None
+    #: 抬頭看門口的判斷（`duck_nav.look_link.DoorObs`）；只有 `NavConfig.door_look` 打開、正在看時才有
+    door_looks: list = field(default_factory=list)
+    #: 抬頭看的時間還夠不夠再看一次（感知端的上限）；None＝沒有上限的來源（mock）
+    look_ok: bool | None = None
 
 
 @dataclass

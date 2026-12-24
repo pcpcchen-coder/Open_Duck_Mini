@@ -201,7 +201,7 @@ msg = front_obstacles_message(r, seq, t_capture, mock)   # ADR-0029 §8.2 的 JS
 
 ### 停車抬頭找標籤（ADR-0037，2026-12-24，預設關）
 
-`camera_service --tags`。**只有單元測試與合成畫面**：沒有拍過真的標籤、沒有上 Pi。導航端還沒有送這個請求（C 線）。
+`camera_service --tags`。**只有單元測試與合成畫面**：沒有拍過真的標籤、沒有上 Pi。導航端用 `tapgo run --find-tags` 送（預設關，2026-12-25），只用假訊息測過。
 
 | 方向 | 內容 | 位置（只走 loopback） |
 |---|---|---|
@@ -224,7 +224,7 @@ msg = front_obstacles_message(r, seq, t_capture, mock)   # ADR-0029 §8.2 的 JS
 
 ### 停在門口抬頭看（給 ADR-0035 的導航用，2026-12-24，預設關）
 
-`camera_service --door-view`。**只有單元測試與合成畫面**：沒有看過真的門、沒有上 Pi。導航端還沒有送這個請求（C 線）；導航怎麼用它寫在 ADR-0035 §6.1（待 PR #396 合併）。
+`camera_service --door-view`。**只有單元測試與合成畫面**：沒有看過真的門、沒有上 Pi。導航端用 `tapgo run --errand --door-look` 送（預設關，2026-12-25），只用假訊息測過；導航怎麼用它寫在 ADR-0035 §6.1（待 PR #396 合併）。
 
 導航只有地面的 2D 點，「門關著」和「門口放了一樣寬的箱子」看起來一樣。這裡看門口那片東西的上方：
 

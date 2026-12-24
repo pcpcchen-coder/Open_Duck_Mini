@@ -23,8 +23,9 @@ from dataclasses import dataclass, field
 from .front import STALE, NearLayer, SeenLayer
 from .gait import GaitModel
 from .dock_confirm import ConfirmConfig, DockConfirm
-from .doorview import door_view
+from .doorview import above_door, door_view
 from .geometry import Pose2D, compose, inverse, rect_distance, to_body, to_map, wrap
+from .look_link import door_ok, tag_specs
 from .localization import Localizer, LocalizerConfig
 from .mapfile import DuckMap
 from .planner import CostMap, Plan, PlanError, PlannerConfig, plan_path
@@ -94,6 +95,16 @@ class NavConfig:
     door_check_standoff_m: float = 0.6
     #: 比這個站位近超過這麼多（m），先回站位再看
     door_check_close_m: float = 0.08
+    #: 2D 看起來是門板時，再抬頭看門口上方通不通（感知端的 `door_view`，ADR-0035 §6.1）。預設關。只會把「門關著」改成
+    #: 「進不去，不確定」，不會反過來，也不會因此往前走。數值都是假設值，沒有實機。
+    door_look: bool = False
+    #: 位置不確定度（1σ）超過這個就不看：門的位置差 0.8 m 以上時，關著的門可能被看成通的；3σ 要在 0.6 m 內
+    door_look_max_sigma_m: float = 0.20
+    door_look_min_obs: int = 3
+    #: 從這個高度以下就看得到後面，才算不是門（m）
+    door_look_open_m: float = 0.8
+    door_look_hold_s: float = 1.5
+    door_look_timeout_s: float = 8.0
     #: 估計位置離禁區的距離小於「這個值＋不確定度」就立刻停下、任務失敗。
     zone_guard_m: float = 0.20
     zone_guard_sigma_gain: float = 1.0
@@ -767,7 +778,7 @@ class Navigator:
                 return stop, head0
             if self.cfg.tag_localization:
                 if self._tag_scan is None and ph == "navigating" and self.t >= self._tag_next_t:
-                    self._tag_maybe_start()
+                    self._tag_maybe_start(frame.look_ok)
                 if self._tag_scan is not None:
                     return self._tag_step(frame), head0
         # 掃描（未定位或不確定度偏高）可以打斷大部分階段。
@@ -859,10 +870,24 @@ class Navigator:
 
     @property
     def looking_up(self) -> bool:
-        """停車抬頭找標籤中：執行器據此放開看路，讓頭抬到對話姿勢。"""
-        return self.mission is not None and any(s is not None and s.head_up for s in (self._tag_scan, self._dock_look))
+        """停車抬頭看標籤（路上或座前）或門口中：執行器據此放開看路，讓頭抬到對話姿勢。"""
+        return self.mission is not None and (any(s is not None and s.head_up for s in (self._tag_scan, self._dock_look))
+                                             or self._door_spec() is not None)
 
-    def _tag_maybe_start(self) -> None:
+    def _door_spec(self) -> dict | None:
+        m = self.mission
+        return self._door_scan.get("spec") if m is not None and m.phase == "door_check" else None
+
+    def look_request(self) -> dict | None:
+        """抬著頭時要感知端看什麼：`{"tags": [...]}` 或 `{"door": {...}}`；沒有在看是 None。"""
+        if not self.looking_up:
+            return None
+        spec = self._door_spec()
+        return {"door": spec} if spec is not None else {"tags": tag_specs(self.map, self.loc.pose)}
+
+    def _tag_maybe_start(self, look_ok: bool | None = None) -> None:
+        if look_ok is False:  # 抬頭看的時間用完了：照原樣用里程走
+            return
         if self.loc.pos_sigma <= max(self.cfg.tag_soft_sigma_m, self._tag_skip):
             return
         if self.cfg.dock_align and self._look_s + (self.cfg.tag_max_views + 2) * self.cfg.tag_look_timeout_s > self.cfg.align.look_budget_s:
@@ -1089,6 +1114,9 @@ class Navigator:
         cfg, m, d = self.cfg, self.mission, self._door_scan
         stop = (0.0, 0.0, 0.0)
         pose = self.loc.pose
+        if d.get("spec") is not None:
+            self._door_look_step(frame)
+            return stop
         e = wrap(d["yaws"][d["i"]] - pose.yaw)
         if not d.get("there"):
             if abs(e) > 0.09 and self.t - d["t0"] < 15.0:
@@ -1103,8 +1131,40 @@ class Navigator:
             return stop
         view = door_view(self.map.doors[m.door_fail], (pose.x, pose.y), [(p.x, p.y) for p in self._near.pts.values()],
                          [(x, y) for _, x, y in self._seen.free.values()])
+        if cfg.door_look and view["face"] == "flat":
+            why = self._door_look_start(frame, view)
+            if why is None:
+                return stop
+            view = {**view, "above": "unknown", "above_why": why}
         self._fail("door_closed", {"door": m.door_fail, "door_view": view})
         return stop
+
+    def _door_look_start(self, frame: SensorFrame, view: dict) -> str | None:
+        """開始抬頭看門口上方；不能看時回原因（維持 2D 的判斷）。"""
+        door, pose = self.map.doors[self.mission.door_fail], self.loc.pose
+        if self.loc.pos_sigma > self.cfg.door_look_max_sigma_m:
+            return "position"
+        if frame.look_ok is False:
+            return "look_limit"
+        x, y = to_body(pose, *door.center)
+        if not door_ok(x, y, door.width_m):
+            return "range"
+        yaw = wrap(self.mission.goal_yaw + math.pi - pose.yaw)  # 門面朝鴨子這邊
+        self._door_scan.update(spec={"x": round(x, 3), "y": round(y, 3), "yaw": round(yaw, 4), "width_m": round(door.width_m, 3)},
+                               view=view, t0=self.t, looks=[], first=None)
+        return None
+
+    def _door_look_step(self, frame: SensorFrame) -> None:
+        cfg, d = self.cfg, self._door_scan
+        d["looks"] += frame.door_looks
+        if d["first"] is None and any(o.valid for o in d["looks"]):
+            d["first"] = self.t
+        if self.t - d["t0"] <= cfg.door_look_timeout_s and (d["first"] is None or self.t - d["first"] < cfg.door_look_hold_s):
+            return
+        above, why = above_door(d["looks"], cfg.door_look_min_obs, cfg.door_look_open_m)
+        view = {**d["view"], "above": above, "above_why": why}
+        d["spec"] = None
+        self._fail("door_closed", {"door": self.mission.door_fail, "door_view": view})
 
     def _door_blocked_on_route(self) -> str | None:
         """目前路線（拓撲層）會經過的門裡，有沒有哪一扇的門口整個被擋住、穿不過去。"""

@@ -500,6 +500,8 @@ DOCK_PLACE = "dock"
 DOCK_EXTRA_S = 180.0
 #: 途中停車找標籤多給的時間（s；一輪約 15～30 s，ADR-0037）
 TAG_EXTRA_S = 120.0
+#: 在門口抬頭看一次多給的時間（s）
+DOOR_LOOK_EXTRA_S = 10.0
 #: duck-link 的 id 形狀（任務 id 由 duckd 給）
 MISSION_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
 #: 出發前讀 mission_listen：最舊幾秒還算數（ADR-0032 §4.1.2）、最多等多久
@@ -884,7 +886,7 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
                 odom_scale: float = 1.0, odom_cal: bool = False, front=None, rise_at_home: str = "auto",
                 hour: int | None = None, fail_express: bool = True, settings_dir: Path | None = None,
                 target: dict | None = None, origin: str = "console", mission_id: str | None = None,
-                dock_cfg: DockCfg | None = None, tags=None, errand: bool = False) -> int:
+                dock_cfg: DockCfg | None = None, tags=None, errand: bool = False, look=None) -> int:
     """拿鎖 → 再檢查一次 → `accepted` → 跑任務（20 Hz）→ 寫位姿檔 → `result`。`emit(dict)` 印一行 JSON。
     `stop_requested()` 為真（stdin EOF、SIGTERM）就取消任務（`console_gone`）。回傳結束碼。
 
@@ -893,6 +895,7 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
     `dock_cfg`：控制台設的充電座與出座參數。位姿檔記著「可能在座上」時先直線出座（ADR-0032 §2.4.1），沒設充電座就不出發。
     `tags`：標籤觀測的來源（ADR-0037）；沒給＝不用標籤，行為不變。命令列還沒有這個選項：感知端的格式沒定。
     出發前的「太遠」檢查不因為有標籤而放寬。
+    `look`：向感知端要標籤或門口觀測的收送（`look_link.LookLink`，預設不給）。
     `errand`：叫人起床的一趟（ADR-0035 批 5）：一定要有前方鏡頭、固定慢速、只收地點或回充；門口過不去時左右看清楚，
     結果多一段 `errand`（`errand.summarize`）。duckd 去一次、回一次，中間自己叫人。"""
     dcfg = dock_cfg or DockCfg()
@@ -1000,19 +1003,22 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
         vs = pre_voice_stop(request({"cmd": "drive-status"}))
         if vs is not None:
             return stopped_before_start(vs)
+        find_tags = tags is not None or (look is not None and look.want_tags)
+        door_look = errand and look is not None and look.want_door
         limit = time_limit(c["predicted_time_s"] + (DOCK_EXTRA_S / TIME_FACTOR if homing else 0.0)
                            + (dcfg.undock_timeout_s / TIME_FACTOR if dock is not None else 0.0)
-                           + (TAG_EXTRA_S / TIME_FACTOR if tags is not None else 0.0))
+                           + (TAG_EXTRA_S / TIME_FACTOR if find_tags else 0.0)
+                           + (DOOR_LOOK_EXTRA_S / TIME_FACTOR if door_look else 0.0))
         nav = stage1_navigator(duck_map, speed=speed, turn_rate=turn_rate, dr_max_distance_m=max_distance,
                                mission_timeout_s=limit, odom_scale=odom_scale, odom_scale_calibrated=odom_cal,
-                               front_vision=front is not None, door_check=errand, tag_localization=tags is not None, undock_m=dcfg.undock_m,
+                               front_vision=front is not None, door_check=errand, door_look=door_look, tag_localization=find_tags, undock_m=dcfg.undock_m,
                                undock_timeout_s=dcfg.undock_timeout_s, dock_confirm_origin=origin)
         # 到點放開看路：回到家照 --rise-at-home（auto：休息時段不抬），其他地點抬頭進入對話姿勢
         # 醒著時段讀設定 head.awake_start／awake_end（ADR-0031）；Pi 沒對時當成休息
         home_goal = homing or is_home_goal(duck_map, x, y)
         arrive_rise = home_rise(rise_at_home, hour, settings_dir=settings_dir) if home_goal else True
         # 失敗時的頭暈表情與音效（ADR-0029 §8.8）：控制台開的任務沒有 Nous，由執行器做；Nous 下的任務用 --no-fail-express
-        runner = NavRunner(nav, request, clock=clock, front=front, tags=tags, arrive_rise=arrive_rise, stop_baseline=baseline,
+        runner = NavRunner(nav, request, clock=clock, front=front, tags=tags, look=look, arrive_rise=arrive_rise, stop_baseline=baseline,
                            cfg=RunnerConfig(fail_express=fail_express and not errand, origin=origin, mission_id=mission_id))
         if homing:
             r = runner.begin_home(st.pose, st.sigma_xy, st.sigma_yaw, on_dock=dock is not None)
@@ -1084,7 +1090,7 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
         elif key == "dock_failed" and data.get("detail") == "no_charging_signal":
             msg += "（等不到充電訊號：" + ("等過充電座插座的讀值，還是沒有確認到）" if any(
                 r.get("opened") for r in data.get("dock_confirm") or []) else "鴨子側還沒有充電量測，插座的讀值也用不了，倒退到底也確認不了）")
-        extra = {}
+        extra = {} if look is None else {"look": look.stats}
         if errand:
             trusted = nav.loc.pose is not None and nav.loc.localized
             info = ER.summarize(leg, started=True, ok=res.ok, reason=res.reason, cause=res.cause, data=data, duck_map=duck_map,
@@ -1159,6 +1165,10 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
     ap.add_argument("--odom-cal", type=Path, help="run：鏈輪里程比例的本機校正檔（同 duck_nav.runner）")
     ap.add_argument("--front-camera", action="store_true",
                     help="run（check 只在 --errand 時看有沒有給）：用前方鏡頭的障礙資料（ADR-0029，收 UDP 127.0.0.1:8796）；倒退沒有鏡頭保護；沒給＝第一階段，沒有鏡頭保護")
+    ap.add_argument("--find-tags", action="store_true",
+                    help="run：停車抬頭找地圖上的標籤來修正位置（ADR-0037，預設關；向 camera_service --tags 要，沒有回覆就照舊用里程走）。要 --front-camera")
+    ap.add_argument("--door-look", action="store_true",
+                    help="run --errand：門看起來關著時再抬頭看上方通不通（ADR-0035 §6.1，預設關；向 camera_service --door-view 要）")
     ap.add_argument("--errand", action="store_true",
                     help="check／run：叫人起床的一趟（ADR-0035，預設關）。只收 --place 或 --return-home，一定要 --front-camera，速度固定；"
                          "run 另外要 --origin voice，結果行多一段 errand")
@@ -1199,6 +1209,10 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
                              f"--undock-timeout-s 要在 {UNDOCK_TIMEOUT_RANGE[0]:.0f}～{UNDOCK_TIMEOUT_RANGE[1]:.0f} s")
         if a.errand and a.action not in ("check", "run"):
             raise ValueError("--errand 只給 check、run")
+        if a.find_tags and not (a.action == "run" and a.front_camera):
+            raise ValueError("--find-tags 只給 run，而且要 --front-camera（用同一個鏡頭）")
+        if a.door_look and not (a.action == "run" and a.errand):
+            raise ValueError("--door-look 只給 run --errand")
         if a.origin == "voice" and a.mission_id is None:
             raise ValueError("--origin voice 要給 --mission-id（duckd 給的任務 id）")
         if not (0 < a.sigma_xy <= 1.0 and 0 < a.sigma_yaw_deg <= 45):
@@ -1277,6 +1291,19 @@ def _run_cli(a, duck_map: DuckMap, target: dict, request, boot, stdin, stdout, d
                   **({"errand": ER.summarize("return" if target["kind"] == "return_home" else "go", started=False, ok=False)} if a.errand else {})},
                  stdout)
             return 1
+    look = None
+    if front is not None and (a.find_tags or a.door_look):  # 沒開前方鏡頭的由 `errand_problem` 擋下，不用先佔埠
+        from .look_link import OBS_PORT, open_link
+
+        try:
+            look = open_link(tags=a.find_tags, door=a.door_look, accept_mock=duck_map.synthetic)
+        except OSError as exc:
+            front.close()
+            _out({"type": "result", "ok": False, "code": "look_link_unavailable",
+                  "message": f"收不了抬頭看的結果（UDP 127.0.0.1:{OBS_PORT}：{exc}），這次不出發", "mock": duck_map.synthetic,
+                  **({"errand": ER.summarize("return" if target["kind"] == "return_home" else "go", started=False, ok=False)} if a.errand else {})},
+                 stdout)
+            return 1
     stop = threading.Event()
     src = stdin or sys.stdin
 
@@ -1300,12 +1327,14 @@ def _run_cli(a, duck_map: DuckMap, target: dict, request, boot, stdin, stdout, d
                            emit=lambda o: _out(o, stdout), target=target, origin=a.origin, mission_id=a.mission_id,
                            stop_requested=stop.is_set, speed=a.speed, turn_rate=a.turn_rate, max_distance=a.max_distance,
                            odom_scale=k, odom_cal=k_cal, front=front, rise_at_home=a.rise_at_home,
-                           fail_express=not a.no_fail_express, settings_dir=a.settings_dir, dock_cfg=dcfg, errand=a.errand)
+                           fail_express=not a.no_fail_express, settings_dir=a.settings_dir, dock_cfg=dcfg, errand=a.errand, look=look)
     finally:
         for sig, h in old.items():
             signal.signal(sig, h)
         if front is not None:
             front.close()
+        if look is not None:
+            look.close()
 
 
 if __name__ == "__main__":

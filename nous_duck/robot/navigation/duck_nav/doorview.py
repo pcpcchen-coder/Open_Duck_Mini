@@ -1,7 +1,7 @@
 """門口那一片是不是關著的門板（ADR-0035 §6）。純幾何，輸入是前方鏡頭記下的地面 2D 點（ADR-0029 §8.2）。
 
 只有「整個門寬都被擋住、排成一條平的線、位置在門口那條線附近、後面看不到地面」才說 `flat`；其他一律不說是門。
-**限制**：一片和門一樣寬、放在門口的平面箱子，2D 點分不出來（要感知端給高度，共用筆記與 ADR-0035 §6.1）。
+**限制**：一片和門一樣寬、放在門口的平面箱子，2D 點分不出來。`above_door` 用感知端抬頭看的結果否定它（預設關，ADR-0035 §6.1）。
 驗證層級：單元測試＋mock 點。沒有真的深度資料、沒有實機；數值都是暫定。
 """
 
@@ -70,3 +70,25 @@ def door_view(door, from_xy, points, ground) -> dict:
             and beyond < BEYOND_CELLS)
     return {"face": "flat" if flat else "partial", "cover": round(cover, 2), "offset_m": round(offset, 2),
             "ground_beyond": beyond >= BEYOND_CELLS}
+
+
+#: 頭還沒抬到位時一定會先收到的原因：只有在第一張看得清楚的之前才不算數
+HEAD_RISING = ("head_moving", "head_pose")
+
+
+def above_door(looks, min_obs: int, open_m: float) -> tuple[str, str]:
+    """抬頭看到的（`look_link.DoorObs` 清單，依時間）→ (`open`｜`unknown`, 原因)。`open`＝門口上方看得到後面，**不是**關著的門。
+
+    頭抬到位之後的**每一張**都要說是通的，而且至少 `min_obs` 張。只要有一張是「不知道」（不論原因）或量到別的東西，
+    就是不知道，維持 2D 的判斷。開頭頭還在抬的那幾張（`HEAD_RISING`）不算；看清楚過之後又出現就算。
+    """
+    k = next((i for i, o in enumerate(looks) if o.valid or o.reason not in HEAD_RISING), None)
+    if k is None:
+        return "unknown", looks[-1].reason if looks else "no_reply"
+    seen = looks[k:]
+    bad = next((o.reason for o in seen if not o.valid), None)
+    if bad is not None:
+        return "unknown", bad
+    if any(o.open_above_m is None or o.open_above_m >= open_m or (o.top_m is not None and o.top_m >= open_m) for o in seen):
+        return "unknown", "not_open"
+    return ("open", "ok") if len(seen) >= min_obs else ("unknown", "too_few")
