@@ -281,3 +281,29 @@ def test_too_close_to_the_door_backs_off_before_looking(homed, tmp_path):
     go, _ = tapgo(rig, m0, doc, tmp_path, place="brother_room", hook=lambda n, r: ys.append(r.true[1]))
     assert max(ys) > 3.65 and rig.true[1] < max(ys) - 0.03  # 真的先太近、再退開（到站位的容許量 0.12 m 內就算到）
     assert go["errand"]["code"] == "door_closed", go
+
+
+def _cli_check(homed, tmp_path, capsys, *extra):
+    p, _, _ = homed
+    rig, _, _ = _rig(homed, start=Pose2D(1.6, 1.5, 0.0), tmp=tmp_path)
+    code = T.main(["check", "--map", str(p), "--state-dir", str(tmp_path), *extra], request=rig.request, boot=None)
+    return code, json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+
+
+def test_check_accepts_errand_with_the_same_limits(homed, tmp_path, capsys):
+    ok = ["--place", "hallway", "--errand", "--front-camera"]
+    code, r = _cli_check(homed, tmp_path, capsys, *ok)
+    assert code == 0 and r["ok"], r
+    for extra, want in ((["--place", "hallway", "--errand"], "errand_needs_front_camera"), ([*ok, "--speed", "0.05"], "errand_fixed_speed"),
+                        (["--at", "2.0,2.0", "--errand", "--front-camera"], "errand_place_only")):
+        code, r = _cli_check(homed, tmp_path, capsys, *extra)
+        assert code == 1 and r["code"] == want, r
+
+
+def test_tilt_before_start_is_in_cause(homed, tmp_path):
+    """duckd 看 cause 關總開關：沒出發時也要帶（mock 的 drive-status）。"""
+    rig, m0, doc = _rig(homed, tmp=tmp_path)
+    ask = rig.request
+    rig.request = lambda q: {**ask(q), "tilt": {"state": "tripped", "deg": 20.0, "tripped": True}} if q.get("cmd") == "drive-status" else ask(q)
+    r, _ = tapgo(rig, m0, doc, tmp_path, place="hallway")
+    assert r["errand"]["code"] == "not_started" and r["code"] == r["cause"] and r["cause"].startswith("tilt"), r

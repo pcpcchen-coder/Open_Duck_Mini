@@ -921,6 +921,8 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
         kw.setdefault("mission_id", mission_id)
         if errand:  # 還沒出發就結束的都走這裡；出發後的由下面算好帶進來
             kw.setdefault("errand", ER.summarize(leg, started=False, ok=False, cause=kw.get("cause")))
+            if not ok:  # duckd 只看 cause（tilt、tilt_unknown 會關掉總開關）：沒出發的原因也放進去
+                kw["cause"] = kw.get("cause") or code
         emit({"type": "result", "ok": ok, "code": code, "reason": kw.pop("reason", None), "cause": kw.pop("cause", None),
               "message": message, "pose": kw.pop("pose", None), "travel_m": kw.pop("travel_m", None),
               "final_yaw": kw.pop("final_yaw", None), "target": target_json(target), "origin": origin, "mock": mock, **kw})
@@ -1156,10 +1158,10 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
     ap.add_argument("--sigma-yaw-deg", type=float, default=math.degrees(SET_SIGMA_YAW), help="pose set 的航向不確定度（度）")
     ap.add_argument("--odom-cal", type=Path, help="run：鏈輪里程比例的本機校正檔（同 duck_nav.runner）")
     ap.add_argument("--front-camera", action="store_true",
-                    help="run：用前方鏡頭的障礙資料（ADR-0029，收 UDP 127.0.0.1:8796）；倒退沒有鏡頭保護；沒給＝第一階段，沒有鏡頭保護")
+                    help="run（check 只在 --errand 時看有沒有給）：用前方鏡頭的障礙資料（ADR-0029，收 UDP 127.0.0.1:8796）；倒退沒有鏡頭保護；沒給＝第一階段，沒有鏡頭保護")
     ap.add_argument("--errand", action="store_true",
-                    help="run：叫人起床的一趟（ADR-0035，預設關）。只收 --place 或 --return-home，一定要 --front-camera 與 --origin voice，"
-                         "速度固定；結果行多一段 errand")
+                    help="check／run：叫人起床的一趟（ADR-0035，預設關）。只收 --place 或 --return-home，一定要 --front-camera，速度固定；"
+                         "run 另外要 --origin voice，結果行多一段 errand")
     ap.add_argument("--rise-at-home", choices=["auto", "yes", "no"], default="auto",
                     help="run：目的地是鴨子的家時到了抬不抬頭（auto＝醒著時段抬、休息時段與 Pi 沒對時不抬，ADR-0031）；其他地點一律抬頭")
     ap.add_argument("--settings-dir", type=Path, default=None,
@@ -1195,8 +1197,8 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
                 and UNDOCK_TIMEOUT_RANGE[0] <= a.undock_timeout_s <= UNDOCK_TIMEOUT_RANGE[1]):
             raise ValueError(f"--undock-m 要在 {UNDOCK_RANGE[0]}～{UNDOCK_RANGE[1]} m、"
                              f"--undock-timeout-s 要在 {UNDOCK_TIMEOUT_RANGE[0]:.0f}～{UNDOCK_TIMEOUT_RANGE[1]:.0f} s")
-        if a.errand and a.action != "run":
-            raise ValueError("--errand 只給 run")
+        if a.errand and a.action not in ("check", "run"):
+            raise ValueError("--errand 只給 check、run")
         if a.origin == "voice" and a.mission_id is None:
             raise ValueError("--origin voice 要給 --mission-id（duckd 給的任務 id）")
         if not (0 < a.sigma_xy <= 1.0 and 0 < a.sigma_yaw_deg <= 45):
@@ -1235,6 +1237,11 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
         return _serve(chk, a.state_dir, request, boot, stdin, stdout)
     if a.action == "run":
         return _run_cli(a, duck_map, target, request, boot, stdin, stdout, dcfg)
+    # check 不聽停止句，也不開鏡頭的埠：這裡只查參數，和 run 同一套限制
+    bad = errand_problem(target, "voice", a.speed, a.turn_rate, a.front_camera) if a.errand else None
+    if bad is not None:
+        _out({"ok": False, "code": bad, "message": _msg(bad), "target": target_json(target), "mock": duck_map.synthetic}, stdout)
+        return 1
     if "code" in target:
         _out({"ok": False, "code": target["code"], "message": _msg(target["code"]), "target": target_json(target),
               "mock": duck_map.synthetic}, stdout)

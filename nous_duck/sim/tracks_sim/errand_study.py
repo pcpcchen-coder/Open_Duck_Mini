@@ -14,6 +14,8 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import resource
+import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import replace
@@ -95,7 +97,7 @@ class ErrandLoop:
         nav.mock = True
         nav.loc.set_pose(st.pose, st.sigma_xy, st.sigma_yaw)
         nav.on_dock = st.maybe_on_dock
-        t0, hits0, events = b.t, b.collisions, []
+        t0, hits0, n_arm, events = b.t, b.collisions, len(b.arm_entries), []
         r = nav.return_home() if home else nav.go_to_point(gx, gy)
         assert r["status"] == "accepted", r
         settle = 50
@@ -122,16 +124,33 @@ class ErrandLoop:
         real = self.contact.update(p) if home else math.hypot(p.x - gx, p.y - gy) <= ARRIVED_M
         return {"code": e["code"], "call": e["call"], "real": bool(real), "allowed": bool(chk["ok"]), "deny": chk.get("code"),
                 "predicted_sigma_m": chk.get("predicted_sigma_m"), "reason": m.reason, "cause": data.get("cause") or data.get("detail"),
-                "attempts": data.get("attempts"), "time_s": b.t - t0, "sigma_m": nav.loc.pos_sigma,
+                "limit": data.get("limit"), "phase": data.get("phase"), "attempts": m.dock_attempts,
+                "arms": [{k: round(v, 4) for k, v in a.items()} for a in b.arm_entries[n_arm:]], "time_s": b.t - t0, "sigma_m": nav.loc.pos_sigma,
                 "est_err_m": math.hypot(p.x - pose.x, p.y - pose.y), "true_xy": [round(p.x, 2), round(p.y, 2)],
                 "fixes": sum((q.get("data") or {}).get("detail") == "tag_fix" for q in events), "hits": b.collisions - hits0,
                 "door_view": data.get("door_view")}
 
 
+def why_not_docked(leg: dict) -> str | None:
+    """回程沒接上的原因：`position`＝還沒開始倒退就因為位置估不準停住；`arms`＝倒退時車尾碰到扶手；
+    `short`＝倒到底，沒碰扶手也沒接上；`other`＝其他。"""
+    if leg["code"] == "docked":
+        return None if leg["real"] else "other"
+    if any(a["hits"] for a in leg["arms"]) or (leg["attempts"] and leg["hits"]):
+        return "arms"
+    if leg["attempts"]:
+        return "short"
+    return "position" if leg["cause"] == "dead_reckoning_limit" else "other"
+
+
+def rss_mb() -> float:
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1e6 if sys.platform == "darwin" else 1e3)
+
+
 def trip(job: dict) -> dict:
     lp = ErrandLoop(job["layout"], job["seed"], job.get("door_closed", False))
     go = lp.leg("go", GOALS[job["goal"]])
-    return {**job, "go": go, "back": lp.leg("return", None) if go["call"] != "none" else None}
+    return {**job, "go": go, "back": lp.leg("return", None) if go["call"] != "none" else None, "rss_mb": rss_mb()}
 
 
 def summary(rows: list[dict]) -> dict:
@@ -150,11 +169,20 @@ def summary(rows: list[dict]) -> dict:
         return dict(sorted(c.items()))
 
     done = [r for r in rows if whole(r)]
+    why: dict = {}
+    for b in backs:
+        k = why_not_docked(b)
+        if k:
+            why[k] = why.get(k, 0) + 1
+    first = [b["arms"][0] for b in backs if b["arms"]]  # 每趟第一次進到扶手之間時的偏差（真實值）
     t = [r["go"]["time_s"] + r["back"]["time_s"] for r in done]
     return {"n": len(rows), "whole_ok": len(done), "whole_ok_allowed": sum(r["go"]["allowed"] and r["back"]["allowed"] for r in done),
             "go_allowed": sum(g["allowed"] for g in gos), "back_allowed": sum(b["allowed"] for b in backs), "back_n": len(backs),
             "go": count(gos), "back": count(backs), "go_wrong_ok": sum(g["code"] == "arrived" and not g["real"] for g in gos),
             "dock_wrong_ok": sum(b["code"] == "docked" and not b["real"] for b in backs),
+            "why_not_docked": dict(sorted(why.items())),
+            "first_entry_lat_mm_p50_p95": [round(1000 * float(np.percentile([abs(a["lateral_m"]) for a in first], q)), 1) for q in (50, 95)] if first else None,
+            "first_entry_yaw_deg_p50_p95": [round(math.degrees(float(np.percentile([abs(a["yaw_rad"]) for a in first], q))), 1) for q in (50, 95)] if first else None,
             "touched": sum(leg["hits"] > 0 for leg in gos + backs), "time_s_p50": round(float(np.median(t))) if t else None,
             "time_s_max": round(max(t)) if t else None,
             "go_time_p50": round(float(np.median([g["time_s"] for g in gos]))), "fixes": round(sum(leg["fixes"] for leg in gos + backs) / len(rows), 1)}
@@ -177,14 +205,17 @@ def main(argv=None) -> int:
     groups = [{"layout": lay, "goal": g, "door_closed": c} for g, c in (("near", False), ("hall", False), ("room", False), ("room", True))
               for lay in ERRAND_LAYOUTS]
     jobs = [{**g, "seed": s, "g": i} for i, g in enumerate(groups) for s in range(a.first_seed, a.first_seed + a.seeds)]
+    t0 = time.time()
     with ProcessPoolExecutor(a.workers) as ex:
         rows = list(ex.map(trip, jobs, chunksize=2))
     res = [{**g, **summary([r for r in rows if r["g"] == i])} for i, g in enumerate(groups)]
     for r in res:
         print(json.dumps(r, ensure_ascii=False))
+    run = {"wall_s": round(time.time() - t0), "worker_rss_mb_max": round(max(r["rss_mb"] for r in rows))}
+    print(json.dumps(run))
     if a.out:
         with open(a.out, "w", encoding="utf-8") as f:
-            json.dump({"mock": True, "first_seed": a.first_seed, "seeds": a.seeds, "groups": res, "rows": rows}, f, ensure_ascii=False, indent=1)
+            json.dump({"mock": True, "first_seed": a.first_seed, "seeds": a.seeds, "run": run, "groups": res, "rows": rows}, f, ensure_ascii=False, indent=1)
     return 0
 
 
