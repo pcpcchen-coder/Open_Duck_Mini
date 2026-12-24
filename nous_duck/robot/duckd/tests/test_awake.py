@@ -192,3 +192,82 @@ def test_manual_engage_alone_does_not_move_head():
     h, body = _harness(neck=-58, head=-33)  # 手動出力當下：presence 還沒接手，頭停在原地（和以前一樣）
     h.run(10.0)
     assert math.degrees(body.head["head_pitch"]) < -30
+
+
+# ---------------------------------------------------------------- 匯流排借給控制台再歸還（2026-12-24 實機看到頭停在低處）
+def pitch(body):
+    return math.degrees(body.head["head_pitch"])
+
+
+def _lend(h, lent_s=8.0):
+    h.core.rest_pose = {"neck_pitch": math.radians(-58), "head_pitch": math.radians(-33),
+                        "head_yaw": 0.0, "head_roll": 0.0}
+    assert h.core.lend_bus("舵機控制台", 4242, h.t)["ok"]
+    h.core._lend_check_at = math.inf  # 測試的 PID 是假的，不檢查行程還在不在
+    h.run(lent_s)
+    assert not h.core.body.engaged and pitch(h.core.body) < -20  # 借出時放到休息姿勢、放鬆
+
+
+def _lend_and_reclaim(h):
+    _lend(h)
+    return h.core.reclaim_bus(h.t, pid=4242)
+
+
+def test_reclaim_in_awake_hours_raises_head_again():
+    h, body = _harness(engage=False)
+    h.run(8.0)
+    assert h.core.auto_engage["state"] == "engaged" and pitch(body) > 5
+    assert _lend_and_reclaim(h) == {"ok": True, "lent": True, "reengaged": True}
+    h.run(8.0)
+    assert pitch(body) > 5 and h.core.auto_engage["state"] == "engaged"
+
+
+def test_reclaim_does_not_raise_when_parked_estop_or_battery():
+    # 借出前是停放：照舊只接手，不抬
+    h, body = _harness(engage=False)
+    h.run(8.0)
+    h.core.begin_release(h.t)
+    h.core.features["head_auto_engage"] = False  # 停放期間不要被醒著時段又接手，才測得到「停放中借出」
+    h.run(3.0)
+    assert h.core.parked
+    _lend_and_reclaim(h)
+    h.core.features["head_auto_engage"] = True
+    h.run(8.0)
+    assert pitch(body) < -20
+    # 借出期間按了緊急停止：不接手
+    h, body = _harness(engage=False)
+    h.run(8.0)
+    _lend(h)
+    h.core.local_estop("operator", h.t)
+    r = h.core.reclaim_bus(h.t, pid=4242)
+    h.run(8.0)
+    assert r["ok"] is False and r["reengaged"] is False and not body.engaged and pitch(body) < -20
+    # 電池預警：不抬
+    h, body = _harness(engage=False)
+    h.run(8.0)
+    _lend(h)
+    h.core.battery._warn.on = True
+    h.core.reclaim_bus(h.t, pid=4242)
+    assert h.core._rise is None
+
+
+def test_reclaim_of_manually_engaged_head_does_not_raise():
+    h, body = _harness()  # 本機 engage（手動）
+    h.run(2.0)
+    assert h.core.auto_engage["state"] == "manual"
+    _lend_and_reclaim(h)
+    assert h.core._rise is None and h.core._auto_engaged is False
+
+
+def test_reclaim_in_rest_period_does_not_raise_and_still_releases_after_idle():
+    """休息時段：不抬；原本是自動接手的，歸還後照樣閒置就放開（不會一直出力）。"""
+    h, body = _harness(engage=False)
+    h.core.auto_release_idle_s = 5.0
+    h.run(8.0)
+    _lend(h)
+    h.core.awake = AwakeSchedule(wall=wall_at(23, 30), synced=lambda: True)
+    h.core.reclaim_bus(h.t, pid=4242)
+    assert h.core._rise is None
+    h.run(20.0)
+    assert h.core.parked or not body.engaged
+    assert pitch(body) < -20

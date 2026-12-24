@@ -965,6 +965,8 @@ class Duckd:
             was = bool(self.engaged or self.parked or getattr(self.body, "engaged", False))
             if self.bus_lent is None:
                 self.bus_lent = {"holder": str(holder)[:40], "pid": int(pid), "since": round(now, 2), "was_engaged": was,
+                                 # 借出前頭是 duckd 自動接手、而且沒停放：歸還時照自動接手處理（醒著時段抬回去）
+                                 "was_auto": bool(self._auto_engaged and self.engaged and not self.parked),
                                  # 借出期間 duckd 拿不到舵機回讀：這幾項判斷暫停，由借用者（控制台）自己的保護負責
                                  "paused_checks": list(LEND_PAUSED_CHECKS)}
                 self.last_relax = None
@@ -973,7 +975,9 @@ class Duckd:
             return {"ok": True, "was_engaged": self.bus_lent["was_engaged"], "resting": started}
 
     def reclaim_bus(self, now: float, pid: int | None = None, how: str = "returned", message: str | None = None) -> dict:
-        """收回匯流排。借出前頭有出力（接手或停放）才重新接手；接手失敗照實回原因。"""
+        """收回匯流排。借出前頭有出力（接手或停放）才重新接手；接手失敗照實回原因。
+
+        借出前是自動接手（不是停放、不是手動）的，醒著時段會抬回對話姿勢（`_resume_auto_engage`）。"""
         with self.lock:
             info = self.bus_lent
             if info is None:
@@ -990,7 +994,19 @@ class Duckd:
                 self.engage(now)
             except EngageError as exc:
                 return {"ok": False, "lent": True, "reengaged": False, "error": f"收回了，但重新接手頭部失敗：{exc}"}
+            if info.get("was_auto") and self.features["head_auto_engage"]:
+                self._resume_auto_engage(now)
             return {"ok": True, "lent": True, "reengaged": True}
+
+    def _resume_auto_engage(self, now: float) -> None:
+        """歸還匯流排後接回「自動接手」：閒置照常放開；醒著時段、沒有保護擋著就抬回對話姿勢（頭在借出時放到了休息姿勢）。
+
+        借出前是停放或手動接手的不走這裡，照舊只在原地出力；緊急停止時 `engage` 已經拒絕。"""
+        self._auto_engaged = True
+        self._auto_idle_since = None
+        self.auto_engage.update(state="engaged", reason="")
+        if self._awake_hold_wants(now) and self._awake_veto(now, self.reading) is None:
+            self._begin_rise(now)
 
     def _lend_step(self, now: float) -> None:
         """借走匯流排的行程不在了（當掉、被停掉）：自己收回，不重新接手（頭沒人看著時不出力）。"""
