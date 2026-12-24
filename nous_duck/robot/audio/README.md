@@ -160,7 +160,15 @@ duck-voice ─ UDP 127.0.0.1:8793 ─► {"v":1,"kind":"mission_ack","id":"…",
 
 ### 叫人起床：播本機句、聽回答（ADR-0035，2026-12-25，預設關）
 
-服務加 `--call-out` 才有；部署腳本沒有帶。duckd 決定叫幾次、隔多久、什麼時候暫停、結果怎麼記；這裡只管「播一次」和「有沒有在聽、聽到回答」。**duckd 那一半還沒寫，現在整條路不會動。**
+duckd 決定叫幾次、隔多久、什麼時候暫停、結果怎麼記；這裡只管「播一次」和「有沒有在聽、聽到回答」。duckd 那一半在 [`duckd/README.md`](../duckd/README.md) 的「叫人與聽回答」。
+
+**現況（2026-12-25）：兩邊的程式都有了，但鴨子還不會去叫人。**
+
+- **兩個開關都預設關**，部署腳本都沒有帶：這裡的 `--call-out`、duckd 的 `--errand-call`（要一起給的旗標見 duckd README）。
+- **兩個都開也不會出發**：正式音檔還沒有，`call_ready` 一定回沒準備好（`clip_missing`）。合成佔位檔 duckd 也當成沒準備好。
+- **只播不含名字的「起床了」**。由 Nous 說名字還沒接。
+- **兩邊串接只在電腦上測過**：duckd 的契約測試跑真的 `duck-voice` 程式與 UDP，但麥克風、喇叭、關鍵詞引擎是假的。
+- **沒有實機量測**：真人回答的漏聽率與誤認次數、喇叭音量夠不夠（尤其在門口叫）、喇叭被 Chromium 佔用時會怎樣、Pi 的運算量。
 
 ```text
 duckd ─ UDP 8794 ─► {"v":1,"kind":"call","id":"…","active":true,"n":1,"where":"inside"|"at_door","ttl_s":1.0}（每 0.5 s）
@@ -177,7 +185,7 @@ duck-voice ─ UDP 8793 ─► {"v":1,"kind":"call_ack","id":"…","n":1,"listen
 - `call_say` 的失敗原因：`disabled`、`not_active`、`conversation`、`busy`、`stopped`、`clip_missing`、`clip_bad`、`speaker_not_found`、`playback_error`、`playback_timeout`，或音量閘門的原因（例如 `hard_mute`）。`started` 只代表第一段聲音交給了 `aplay`，**喇叭打不開時也會先回 `started`**，算不算播出來要看 `done`；`done` 也不代表有人聽到。
 - 8 秒還沒播完就強制停掉，回 `playback_timeout`：喇叭被佔用時 `aplay` 可能一直等，不能很久以後才突然出聲。
 - 心跳停了、`active:false`、換一張單或對話開始，正在播的馬上停。
-- **對話中**的判斷和喚醒詞一樣，包含 Nous 的 `working`；duckd 自己的「對話中」不含 `working`，接的時候要注意。
+- **對話中**的判斷和喚醒詞一樣，包含 Nous 的 `working`；duckd 叫人時以這裡回的 `conversation` 為準。
 - **音檔**：正式的要用 Nous 的聲音產生，放 `sounds/call_qichuangle.wav`，**現在還沒有**，所以 `call_ready` 會回 `clip_missing`。合成佔位檔只給測試：`--call-clip fixtures/call_qichuangle_synthetic_fixture.wav`（回覆帶 `clip_mock:true`）。
 - **音量**：房間內 0.35、門口 0.5（`config/call_out.json`），夾在 `audio.volume_cap_day` 以內。夜間上限沒有套用（ADR-0035 §6 的預設就是叫人時用白天上限）。上限預設是 0.5，門口已經沒有再大聲的空間。
 - 隱私：音訊只在記憶體裡比對，不寫檔、不進 log、不外傳；送出去的只有代號、時間與狀態。
