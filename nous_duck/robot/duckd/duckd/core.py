@@ -195,7 +195,10 @@ class Duckd:
         self._local_wake_until: float | None = None  # 本機因喚醒詞設的 wake，等 Nous 接手；到期回 idle
         self.wake_stats = {"received": 0, "forwarded": 0, "dropped_no_link": 0, "dropped_stale": 0}
         #: 鴨子設定（ADR-0019）給的功能開關與幅度；沒有設定來源時就是這些內建預設
-        self.features = {"track_sound": True, "gestures": True, "presence_head_motion": True, "speaking_bob": True,
+        self.features = {"track_sound": True,
+                         # 使用者 2026-12-24「當鴨子在家充電時，忽略背後聲音！」（充電座後面是電視）
+                         "ignore_behind_docked": True,
+                         "gestures": True, "presence_head_motion": True, "speaking_bob": True,
                          # 對話時讓頭出力（ADR-0014 補充 §A）：預設關；關著時 duckd 只有本機 engage 才會接手頭部
                          "head_auto_engage": False,
                          # 醒著時段（ADR-0031，使用者 2026-12-21「可以，直接做」）：醒著閒置時頭在對話姿勢＋東張西望；
@@ -269,7 +272,7 @@ class Duckd:
         #: 對話中自己轉向說話的人（ADR-0014 補充 §E）：Nous 不必送 track；只在「在聽」時更新方向
         self._follow_active = False
         self.voice_follow = {"active": False, "turns": 0, "last_bearing_deg": None, "face_yaw_deg": 0.0,
-                             "at_limit": False, "ignored_self_noise": 0, "last_basis": None}
+                             "at_limit": False, "ignored_self_noise": 0, "ignored_behind": 0, "last_basis": None}
         self.reading = BodyReading()
         self._home: dict[str, float] | None = None
         self._release_target: dict[str, float] | None = None
@@ -1790,6 +1793,10 @@ class Duckd:
             src = self.percept.source("sound", 5.0) if self.percept else None
             if src is None or not src.ok:
                 out["features.track_sound"] = "聽聲轉頭的來源（duck-doa）沒有在跑"
+        if self.features["ignore_behind_docked"] and self.docked_charging is None:
+            out["features.ignore_behind_docked"] = (
+                "現在不知道有沒有在充電" + ("（Nous 沒有送過充電座插座的狀態）" if self.dock.report is None else "")
+                + "：背後的聲音照舊會跟著轉")
         if self.features["voice_move"] and not self.drive_moves.available:
             out["features.voice_move"] = "duckd 沒有開履帶（--tracks）或沒有和 duck-voice 的通道：不能用說的移動"
         if self.features["low_battery_alert"]:
@@ -2382,6 +2389,7 @@ class Duckd:
             self.sound.cfg = replace(self.sound.cfg, yaw_limit=max(0.0, min(self._sound_yaw_limit, -lo, hi)))
             self.sound.reset(now, self.presence.face_yaw)
             self.sound.ignored_self_noise = 0
+            fs["ignored_behind"] = 0
         if st != "listening":
             return
         obs = self.percept.get("sound", TRACK_FRESH_S)
@@ -2389,6 +2397,11 @@ class Duckd:
         if obs is not None and obs.frame == "head":
             head = self.reading.head or self.arbiter.head_cmd
             obs = replace(obs, yaw=(obs.yaw + head["head_yaw"] + math.pi) % (2 * math.pi) - math.pi)
+        if obs is not None and self._ignore_behind(obs.yaw):
+            fs["ignored_behind"] += 1  # 每圈算一次，不是幾個聲音
+            if fs["ignored_behind"] == 1:
+                log.info("充電中：忽略頭轉不到的聲音（方位 %.0f°；這段對話只記第一次）", math.degrees(obs.yaw))
+            obs = None
         yaw, what = self.sound.update(obs, now, not self.arbiter.head_settled(tol=0.002))
         fs["ignored_self_noise"] = self.sound.ignored_self_noise
         if what == "turn":
@@ -2402,6 +2415,13 @@ class Duckd:
             fs["last_basis"] = self._follow_basis(got, now)
             log.info("轉頭依據：%s", json.dumps(fs["last_basis"], ensure_ascii=False))
         # what == "recenter"：對話中不回正，忽略
+
+    def _ignore_behind(self, yaw: float) -> bool:
+        """在充電座上充電時，頭轉不到的方向（身體座標，超出頭左右的上下限）傳來的聲音不跟。
+
+        只有確定在充電（`docked_charging is True`）才忽略；不知道、沒在充都照舊。只影響頭往哪邊看，不是安全判斷。"""
+        lo, hi = self.arbiter.limits.head_range["head_yaw"]
+        return self.features["ignore_behind_docked"] and self.docked_charging is True and not lo <= yaw <= hi
 
     def _follow_basis(self, got, now: float) -> dict:
         """這次轉頭憑什麼（只做紀錄，不影響判斷）：查「聽聲轉頭左右來回」用（2026-12-24）。
@@ -2480,7 +2500,7 @@ class Duckd:
                 self._set_presence("wake", None, now)
                 self._local_wake_until = now + WAKE_LOCAL_HOLD_S
                 self._local_conv = {"started_at": now, "last_active_at": now}
-                if face_yaw is not None and self.features["track_sound"]:
+                if face_yaw is not None and self.features["track_sound"] and not self._ignore_behind(face_yaw):
                     lim = self._sound_yaw_limit
                     self.presence.face_yaw = max(-lim, min(lim, face_yaw))
         if self._local_wake_until is not None and now >= self._local_wake_until:

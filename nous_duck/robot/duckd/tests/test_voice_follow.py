@@ -151,3 +151,42 @@ def test_turn_basis_is_logged_without_changing_the_decision(caplog):
     assert b["speech_level_ago_s"] == pytest.approx(b["listening_s"] + 1.0, abs=0.1)
     assert b["head_still_s"] is None or b["head_still_s"] >= r.h.core.sound.cfg.settle_s - 1e-6
     assert sum(m.startswith("轉頭依據：") for m in caplog.messages) == vf["turns"]
+
+
+# ---- 在家充電時忽略背後的聲音（使用者 2026-12-24）。充電狀態直接設（mock），插座報告的判斷在 test_dock_plug.py
+def docked(charging, **settings):
+    r = Rig(**settings)
+    r.h.core._dock_step = lambda now: None  # 不讓插座判斷蓋掉下面設的值
+    r.h.core.docked_charging = charging
+    r.presence("listening")
+    return r
+
+
+@pytest.mark.parametrize("frame", ["body", "head"])
+def test_charging_ignores_the_tv_behind(frame):
+    r = docked(True)
+    r.run(4.0, voice_deg=170, frame=frame)
+    r.run(4.0, voice_deg=-170, frame=frame)
+    vf = r.h.core.voice_follow
+    assert abs(r.yaw) < 0.02 and vf["turns"] == 0 and vf["ignored_behind"] > 0
+
+
+def test_charging_still_turns_to_someone_in_front():
+    r = docked(True)
+    r.run(3.0, voice_deg=170)
+    r.run(3.0, voice_deg=20)
+    assert r.yaw == pytest.approx(D(20), abs=0.02)
+
+
+@pytest.mark.parametrize("charging,settings", [(False, {}), (None, {}), (True, {"features.ignore_behind_docked": False})])
+def test_not_charging_unknown_or_switched_off_follows_as_before(charging, settings):
+    r = docked(charging, **settings)
+    r.run(4.0, voice_deg=170)
+    assert r.yaw > D(10) and r.h.core.voice_follow["turns"] == 1
+
+
+def test_setting_says_it_has_no_effect_while_charging_is_unknown():
+    core = docked(None).h.core
+    assert "不知道有沒有在充電" in core.settings_inactive()["features.ignore_behind_docked"]
+    core.docked_charging = False
+    assert "features.ignore_behind_docked" not in core.settings_inactive()
