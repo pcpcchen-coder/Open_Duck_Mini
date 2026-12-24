@@ -1,0 +1,344 @@
+"""用說的短距離移動的 duckd 端（duck-link `move`，ADR-0034；協定見 protocol/README「用說的短距離移動與相對轉頭」）。
+
+「往前 10 公分」「右轉 90 度」：Nous 送 `move {distance_m | turn_deg}`，duckd 自己開履帶，做完送 `walk_done`。
+
+使用者 2026-12-24 的決定（整合線轉述）：前進最多 0.5 m、後退 0.2 m、原地轉 180°、慢速；只在用鴨子喚醒詞開始的對話裡
+接受；不複誦、受理後直接動；導航任務進行中拒絕；左右一律是鴨子自己的左右（`turn_deg` 正＝左＝逆時針）。
+
+流程：
+1. 立刻能判斷的先判斷：履帶有沒有、開關（設定 `features.voice_move`，**預設關**）、上限（**拒絕、不夾限**）、在場（和語音出發同一套）、身體（急停、跌倒、電壓、throttled）、
+   導航任務（`busy_mission`）、控制台正在開（`controller_active`）。
+2. 開始送任務心跳給 duck-voice，等它回「停止句在聽」。**沒在聽就不動**（`voice_not_listening`）。這段通常幾十毫秒，
+   最多 `ARM_MAX_S`；ack 等這段結束才送，所以 accepted 就代表已經開始動。
+3. 開履帶（來源是 `mission`：控制台搖桿一定蓋得過）。直行：陀螺儀把航向維持在出發時的方向，距離用鏈輪里程
+   （打滑、跳齒量不到）。原地轉：`TrackDrive.turn`（BNO055 閉迴路）。
+4. 到了、被停、或出錯：照減速斜坡停，停穩後送一次 `walk_done`，`actual` 是停穩後量到的。
+
+**沒有防撞**：這裡不看前方鏡頭，前面有東西會撞上；後退本來就看不到。靠短距離、慢速、有人在場、停止句。
+行駛中 throttled 只在出發前查一次；行駛中的電壓由 `TrackDrive` 的低電壓停車管。
+與 Nous 斷線時照走完（最多十幾秒；停止句是鴨子本機的，不受影響），`walk_done` 重連後補送。
+
+只對校正檔裡的兩顆驅動舵機下指令（經 `TrackDrive`）；鎖住的髖部舵機（10、11、20、21）不在這條路上。
+
+驗證層級：單元測試（MockBus 履帶、假陀螺儀、假 duck-voice，都是 mock），沒上 Pi、沒有實機。
+"""
+from __future__ import annotations
+
+import logging
+import math
+
+from .arbiter import Decision
+from .voice_mission import LISTEN_MAX_AGE_S, ack_reason
+
+log = logging.getLogger("duckd.voice_move")
+
+#: 每次的上限（使用者 2026-12-24）。速度和導航第一階段同一個慢速；同時是預設值與上限（使用者選的是「慢速」）
+FORWARD_MAX_M = 0.5
+BACKWARD_MAX_M = 0.2
+TURN_MAX_DEG = 180.0
+SPEED_MPS = 0.06
+SPEED_MIN_MPS = 0.03  # 再慢履帶可能轉不動，也會拖很久（沒量過）
+#: 等「停止句在聽」與履帶可以開始，最多多久（Nous 的 ack 逾時是 1.5 s）
+ARM_MAX_S = 1.0
+#: 直行：航向誤差 → 車身轉速
+HEADING_KP = 1.5
+HEADING_MAX_RATE = 0.2
+#: 直行離目標這麼近就開始停（0.06 m/s、減速 1.0 m/s² 的煞車距離約 2 mm，加一圈控制的延遲）
+STOP_LEAD_M = 0.003
+COMMAND_S = 0.3
+TURN_HEARTBEAT_S = 0.5
+#: 停車斜坡最多等多久才結算
+SETTLE_MAX_S = 2.0
+
+#: TurnSession 的結果 → (result, reason)
+_TURN = {"reached": ("done", None), "preempted": ("stopped", "operator"), "low_voltage": ("failed", "low_voltage"),
+         "imu_lost": ("failed", "imu_lost"), "timeout": ("failed", "timeout"), "heartbeat_lost": ("failed", "timeout"),
+         "safety": ("failed", "hardware_fault"), "cancelled": ("stopped", "operator")}
+
+
+def limits_view() -> dict:
+    return {"forward_m": FORWARD_MAX_M, "backward_m": BACKWARD_MAX_M, "turn_deg": TURN_MAX_DEG, "speed_mps": SPEED_MPS}
+
+
+class VoiceMoves:
+    """一次最多一個 `move`。所有方法都在 core.lock 裡呼叫。"""
+
+    def __init__(self, core):
+        self.core = core
+        self.m: dict | None = None  # state：arming → running → settling
+        self.next: dict | None = None  # 新的 move 等舊的停穩
+        self.last: dict | None = None
+        self._n = 0
+        self.stats = {"requested": 0, "accepted": 0, "rejected": 0, "done": 0, "stopped": 0, "failed": 0}
+
+    @property
+    def available(self) -> bool:
+        """做得到：有履帶驅動，而且有和 duck-voice 的通道（停止句）。"""
+        return self.core.tracks is not None and self.core.voice is not None
+
+    @property
+    def enabled(self) -> bool:
+        """設定頁的 `features.voice_move`（預設關）。"""
+        return self.core.features["voice_move"]
+
+    @property
+    def supported(self) -> bool:
+        """做得到而且打開了，才在 hello 宣告 `move_limits`。"""
+        return self.available and self.enabled
+
+    def active(self) -> bool:
+        return self.m is not None
+
+    # ------------------------------------------------------------ 指令
+    def request(self, params: dict, ttl_ms: int, rid: str, now: float) -> Decision | None:
+        """None＝ack 之後送（恰好一個）。"""
+        if any(x is not None and x["rid"] == rid for x in (self.m, self.next)):
+            return None
+        self.stats["requested"] += 1
+        d = self._refuse(params, now)
+        if d is not None:
+            self.stats["rejected"] += 1
+            return d
+        want = float(params.get("speed_mps", SPEED_MPS))
+        speed = min(max(want, SPEED_MIN_MPS), SPEED_MPS)
+        turn = "turn_deg" in params
+        self._n += 1
+        new = {"state": "arming", "rid": rid, "id": f"mv_{self._n:04d}_{int(now * 1000) % 1000000:06d}", "turn": turn,
+               "target": float(params["turn_deg"] if turn else params["distance_m"]), "speed": speed,
+               "clamped": not turn and abs(speed - want) > 1e-9, "t_request": now, "ttl_s": ttl_ms / 1000.0}
+        if self.m is None:
+            self._arm(new, now)
+            return None
+        # 最後指令優先：舊的停下、結算之後才開始新的
+        if self.next is not None:
+            self._reject(self.next, "cancelled")
+        self.next = new
+        self.stop(now, "superseded")
+        return None
+
+    def _refuse(self, params: dict, now: float) -> Decision | None:
+        c = self.core
+        if not self.available:
+            return Decision(False, "unsupported", "move: track drive or duck-voice relay not enabled", cause="move_not_available")
+        if not self.enabled:
+            return Decision(False, "unsupported", "move: disabled in duck settings (features.voice_move)", cause="move_disabled")
+        value = params.get("turn_deg", params.get("distance_m"))
+        if value is None or not math.isfinite(float(value)) or not math.isfinite(float(params.get("speed_mps", SPEED_MPS))):
+            return Decision(False, "invalid", "non-finite value")
+        for key, cap, name in (("distance_m", FORWARD_MAX_M, "forward_m"), ("turn_deg", TURN_MAX_DEG, "turn_deg")):
+            if key not in params:
+                continue
+            v = float(params[key])
+            if key == "distance_m" and v < 0:
+                cap, name = BACKWARD_MAX_M, "backward_m"
+            if abs(v) > cap + 1e-9:
+                return Decision(False, "out_of_range", f"{key} {v:g}: {name} limit is {cap:g}")
+        gate = c.arbiter.check_motion(now)
+        if gate is not None and gate.reason != "link_degraded":
+            return gate
+        code = c.missions._presence_code(now) or self._busy_code(now)
+        if code is None and c._releasing_until is not None:
+            code = "head_not_engaged"  # 頭正在放下：等一下履帶會被一起停掉
+        code = code or c.missions._body_code(now)
+        if code is not None:
+            return Decision(False, ack_reason(code), code, cause=code)
+        return None
+
+    def _busy_code(self, now: float) -> str | None:
+        """導航任務（語音或控制台開的）→ busy；人正在用控制台開車 → operator_driving。自己正在跑的 move 不算。"""
+        c, ms = self.core, self.core.missions
+        mine = self.m["id"] if self.m is not None else None
+        if ms.active() or (ms.hb is not None and ms.hb["id"] != mine) or c._nav_requested(now):
+            return "busy"
+        o = c.tracks.owner_view(now)
+        if o is not None and o["source"] == "operator":
+            return "operator_driving"
+        if o is not None and mine is None:
+            return "busy"
+        return None
+
+    def _arm(self, m: dict, now: float) -> None:
+        m["t_arm"] = now
+        self.m = m
+        self.core.missions.hb = {"id": m["id"], "origin": "voice", "phase": "moving", "until": now + 1.0, "by": "move"}
+
+    def _reject(self, m: dict, code: str, detail: str | None = None) -> None:
+        self.stats["rejected"] += 1
+        self.core._voice_ack(m["rid"], False, code=code, detail=detail, cause=code)
+
+    # ------------------------------------------------------------ 停
+    def stop(self, now: float, cause: str) -> bool:
+        """停掉進行中的 move。回傳車有沒有照這個停止去停（False＝沒有 move，或控制台正在開車）。"""
+        if cause != "superseded" and self.next is not None:
+            self._reject(self.next, "cancelled")
+            self.next = None
+        m = self.m
+        if m is None:
+            return False
+        if m["state"] == "arming":
+            self._reject(m, "cancelled")
+            self._close(now)
+            return True
+        if m["state"] == "running":
+            self._settle(m, now, "stopped", cause)
+        return m.get("stop_ok", False)
+
+    def _settle(self, m: dict, now: float, result: str, reason: str | None) -> None:
+        """照減速斜坡停（來源 mission：控制台正在開時不會停到人的操作），停穩再結算。"""
+        m.update(state="settling", result=result, reason=reason, t_settle=now)
+        m["stop_ok"] = bool(self.core.tracks.stop(now, f"move: {reason or result}", source="mission").get("ok"))
+
+    # ------------------------------------------------------------ 每圈（在 tracks.step 之前）
+    def step(self, now: float) -> None:
+        m = self.m
+        if m is None:
+            return
+        hb = self.core.missions.hb
+        if hb is not None and hb["id"] == m["id"]:
+            hb["until"] = now + 1.0
+        if not self.enabled and m["state"] != "settling":  # 開關被關掉：還沒動就拒絕，在動就停
+            if self.next is not None:
+                self._reject(self.next, "move_disabled")
+                self.next = None
+            if m["state"] == "arming":
+                return self._abort(m, now, "move_disabled")
+            return self._settle(m, now, "stopped", "operator")
+        if m["state"] == "arming":
+            self._arm_step(m, now)
+        elif m["state"] == "running":
+            self._run_step(m, now)
+        elif self.core.tracks.state == "off" or not m["stop_ok"] or now - m["t_settle"] > SETTLE_MAX_S:
+            self._finish(m, now)
+
+    def _listening(self, m: dict, now: float) -> bool:
+        heard = self.core.missions.listen
+        return heard is not None and heard["id"] == m["id"] and heard["listening"] is True and now - heard["t"] <= LISTEN_MAX_AGE_S
+
+    def _arm_step(self, m: dict, now: float) -> None:
+        c, t = self.core, self.core.tracks
+        if now - m["t_request"] > m["ttl_s"]:
+            return self._abort(m, now, "expired")
+        waited = now - m["t_arm"] >= ARM_MAX_S
+        if not self._listening(m, now):
+            return self._abort(m, now, "voice_not_listening") if waited else None
+        if t.state == "stopping" and not waited:
+            return None  # 剛停完：等關扭力再開
+        gate = c.arbiter.check_motion(now)
+        if gate is not None and gate.reason != "link_degraded":
+            return self._abort(m, now, gate.reason, gate.detail)
+        code = c.missions._presence_code(now) or self._busy_code(now)
+        if code is not None:
+            return self._abort(m, now, code)
+        res = t.start(now, source="mission")
+        if res.get("ok"):
+            m.update(yaw0=self._yaw(), dist0=self._dist(), t_start=now)
+            res = (t.turn(m["target"], m["id"], TURN_HEARTBEAT_S, None, now, source="mission") if m["turn"]
+                   else self._drive(m, now))
+            if not res.get("ok"):
+                t.stop(now, "move: not started", source="mission")
+        if not res.get("ok"):
+            log.warning("move：履帶開不起來：%s", res.get("error"))
+            code = {"low_voltage": "low_voltage", "preempted": "operator_driving"}.get(res.get("reason"), "not_started")
+            return self._abort(m, now, code, res.get("reason") if code == "not_started" else None)
+        m.update(state="running", stop0=t.last_stop,
+                 deadline=None if m["turn"] else now + abs(m["target"]) / m["speed"] * 1.5 + 3.0)
+        self.stats["accepted"] += 1
+        applied = {"turn_deg": m["target"]} if m["turn"] else {"distance_m": m["target"], "speed_mps": round(m["speed"], 3)}
+        c._voice_ack(m["rid"], True, applied=applied, clamped=m["clamped"])
+        log.info("move %s：開始 %s", m["id"], applied)
+        return None
+
+    def _abort(self, m: dict, now: float, code: str, detail: str | None = None) -> None:
+        self._reject(m, code, detail)
+        self._close(now)
+
+    def _yaw(self) -> float | None:
+        h = self.core.tracks.core._h_last
+        return None if h is None else h.yaw
+
+    def _dist(self) -> float:
+        o = self.core.tracks.odom
+        return (o.left_m + o.right_m) / 2.0
+
+    def _drive(self, m: dict, now: float) -> dict:
+        yaw, y0 = self._yaw(), m["yaw0"]
+        w = 0.0 if yaw is None or y0 is None else max(-HEADING_MAX_RATE, min(HEADING_MAX_RATE, HEADING_KP * (y0 - yaw)))
+        return self.core.tracks.command(math.copysign(m["speed"], m["target"]), 0.0, w, COMMAND_S, now, source="mission")
+
+    def _run_step(self, m: dict, now: float) -> None:
+        c, t = self.core, self.core.tracks
+        if c.arbiter.fallen:
+            return self._settle(m, now, "failed", "fell")
+        if t.state != "ready" or t.last_stop is not m["stop0"]:
+            return self._settle(m, now, *self._why_stopped(m))
+        hb = c.missions.hb
+        if hb is None or hb["id"] != m["id"]:  # 別的任務接手了心跳（控制台點地圖，或用說的出發受理了）
+            return self._settle(m, now, "stopped", "superseded" if hb is not None and hb["origin"] == "voice" else "operator")
+        if not self._listening(m, now):
+            c.missions.stats["voice_not_listening"] += 1
+            log.warning("move %s：停止句沒在聽，停車", m["id"])
+            return self._settle(m, now, "stopped", "voice_not_listening")
+        if m["turn"]:
+            res = t.turn(m["target"], m["id"], TURN_HEARTBEAT_S, None, now, source="mission")
+            if res.get("ok") and not res["turn"]["active"]:
+                return self._settle(m, now, *_TURN.get(res["turn"]["result"], ("failed", "hardware_fault")))
+        else:
+            if (self._dist() - m["dist0"]) * math.copysign(1.0, m["target"]) >= abs(m["target"]) - STOP_LEAD_M:
+                return self._settle(m, now, "done", None)
+            if now >= m["deadline"]:
+                return self._settle(m, now, "failed", "timeout")
+            res = self._drive(m, now)
+        if not res.get("ok"):
+            preempted = res.get("reason") == "preempted"
+            return self._settle(m, now, "stopped" if preempted else "failed", "operator" if preempted else "hardware_fault")
+        return None
+
+    def _why_stopped(self, m: dict) -> tuple[str, str]:
+        """履帶不是我們停的：從 TrackDrive 的紀錄找原因。"""
+        t = self.core.tracks
+        if self.core.arbiter.estop_reason:
+            return "failed", "estop"
+        s = t.last_stop if t.last_stop is not m["stop0"] else None
+        if s is not None:
+            if s.get("cause") == "low_voltage":
+                return "failed", "low_voltage"
+            why = str(s.get("why") or "")
+            if why.startswith("estop"):
+                return "failed", "estop"
+            if why.startswith("release"):  # 頭要放下（低電壓、過熱、停止服務）：不是人停的
+                return "failed", "hardware_fault"
+            return "stopped", s["cause"] if s.get("cause") in ("local_voice", "voice_not_listening", "stop") else "operator"
+        fault = t.core.heading_fault
+        return "failed", "imu_lost" if fault is not None and fault[0] == "imu_lost" else "hardware_fault"
+
+    # ------------------------------------------------------------ 結束
+    def _finish(self, m: dict, now: float) -> None:
+        yaw = self._yaw()
+        actual = {"distance_m": round(self._dist() - m["dist0"], 3),
+                  "turn_deg": None if yaw is None or m["yaw0"] is None else round(math.degrees(yaw - m["yaw0"]), 1)}
+        key = "turn_deg" if m["turn"] else "distance_m"
+        data = {"kind": "move", "result": m["result"], "requested": {key: m["target"]}, "actual": actual,
+                "duration_s": round(now - m["t_start"], 2)}
+        if self.core.body.mock:
+            data["mock"] = True
+        self.core._event("walk_done", request_id=m["rid"], data=data, **({"reason": m["reason"]} if m["reason"] else {}))
+        self.stats[m["result"]] += 1
+        self.last = {"id": m["id"], "at": round(now, 2), "reason": m["reason"], **data}
+        log.info("move %s：%s（%s），實際 %s", m["id"], m["result"], m["reason"] or "—", actual)
+        self._close(now)
+
+    def _close(self, now: float) -> None:
+        ms = self.core.missions
+        if self.m is not None and ms.hb is not None and ms.hb["id"] == self.m["id"]:
+            ms._end_hb(now)
+        self.m = None
+        self.core._state_dirty = True
+        nxt, self.next = self.next, None
+        if nxt is not None:
+            self._arm(nxt, now)
+
+    def view(self, now: float) -> dict:
+        m = self.m
+        return {"supported": self.supported, "available": self.available, "enabled": self.enabled, "limits": limits_view(), "stats": dict(self.stats), "last": self.last,
+                "active": None if m is None else {"id": m["id"], "state": m["state"],
+                                                  "turn_deg" if m["turn"] else "distance_m": m["target"]}}

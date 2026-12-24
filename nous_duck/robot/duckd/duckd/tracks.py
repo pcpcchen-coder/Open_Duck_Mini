@@ -42,7 +42,7 @@
   Pi 斷電或當機但舵機電源還在（12-11 就發生過）時軟體完全救不到。Pi 5 V 供電問題解決前履帶不落地跑；
   要有能切舵機電源的實體開關。軟體緩解（systemd ExecStopPost／WatchdogSec、改用模式 3 步進短指令）
   的評估寫在 duckd/README.md「履帶驅動」，都還沒做。
-- 給 Nous 的 `walk` 還是 unsupported：只有本機 `duckd-ctl drive-*` 能開車，台架驗證過再開放。
+- 給 Nous 的 `walk` 是 unsupported（拆腿版沒有步態）；用說的短距離移動走 `move`（voice_move.py，ADR-0034），來源是 mission。
 - 左右 ID 與安裝正負號讀這台車的校正檔（`~/duck/tracks_calibration.json`，`duck_tracks.calibration`；台架 CLI、
   控制台同一份，`duckd --tracks-calibration` 可以指到別的檔）。**沒有校正檔或讀不懂：`drive-start` 拒絕**，
   原因寫「方向未校正」；`drive-status` 的 `calibration` 欄位寫目前用的值與來源。

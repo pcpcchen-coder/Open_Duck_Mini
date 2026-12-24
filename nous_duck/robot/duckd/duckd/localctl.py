@@ -55,6 +55,7 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
                 "settings": getattr(core, "settings_status", None),
                 "wake": dict(getattr(core, "wake_stats", {})),
                 "voice_relay": core.voice.stats() if getattr(core, "voice", None) else None,
+                "voice_move": core.drive_moves.view(now) if getattr(core, "drive_moves", None) is not None else None,
                 "voice_mission": core.missions.view(now) if getattr(core, "missions", None) is not None else None,
                 "posture": core.posture_status() if hasattr(core, "posture_status") else None,
                 "tracks": core.tracks.snapshot(now) if getattr(core, "tracks", None) is not None else None,

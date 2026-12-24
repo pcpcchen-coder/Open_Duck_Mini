@@ -210,6 +210,11 @@ def _build() -> tuple[Setting, ...]:
                 consumer=DUCKD))
     add(Setting("features.speaking_bob", "features", "說話時跟著音量點頭", "bool", True,
                 "鴨子說話時頭隨著實際播出的音量小幅點動。關掉後說話時頭不動。", consumer=DUCKD))
+    add(Setting("features.voice_move", "features", "用說的短距離移動", "bool", False,
+                "開著：用喚醒詞叫醒鴨子後，可以說「往前 10 公分」「右轉 90 度」，履帶會馬上動。每次前進最多 0.5 公尺、後退 0.2 公尺、"
+                "原地轉 180 度，慢速；說「停」會停。**沒有防撞，也不會避開桌邊：鴨子在地上、旁邊有人時才打開。**"
+                "行駛噪音下說「停」會漏聽多少還沒量過。行駛中關掉會停車。關著：一律拒絕，頭的動作不受影響。",
+                consumer=DUCKD, basis="ADR-0034；預設關是整合線的保守做法，使用者還沒回答；只有單元測試（mock），沒有實機"))
     add(Setting("features.track_face", "features", "看著說話的人", "bool", True,
                 "用鏡頭找到人臉，頭跟著轉。", status="hardware_missing", blocked_by="雙目鏡頭還沒裝；人臉追蹤只在合成資料上測過"))
     add(Setting("features.wake_word", "features", "喚醒詞", "bool", True,

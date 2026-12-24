@@ -69,6 +69,10 @@ _REASON = {
     "unknown_place": "unknown_name", "navigation_off": "unsupported", "low_voltage": "low_battery",
     "voltage_unknown": "hardware_fault", "throttled": "hardware_fault", "head_not_engaged": "hardware_fault",
     "estop": "estop_latched", "cancelled": "cancelled",
+    # 用說的短距離移動（voice_move.py）：check_motion 的 reason 本來就是列舉值
+    "expired": "expired", "estop_latched": "estop_latched", "fallen": "fallen", "controller_active": "controller_active",
+    "low_battery": "low_battery", "overheat": "overheat", "not_started": "hardware_fault",
+    "move_disabled": "unsupported",
     "check_failed": "internal", "check_timeout": "internal", "duckd_unreachable": "internal", "usage": "internal",
 }
 
@@ -341,8 +345,9 @@ class VoiceMissions:
         self.voice_stop = {"mission_id": sp.get("mission_id"), "keyword_id": sp.get("keyword_id"), "t_ms": sp.get("t_ms"),
                            "at": round(now, 2), "stale": stale, "cause": "local_voice"}
         log.warning("停止句（%s）：停車%s", sp.get("keyword_id"), "（不是目前的任務，照樣停）" if stale else "")
-        self._operator_stop(now, "local_voice")
         c = self.core
+        if not c.drive_moves.stop(now, "local_voice"):  # 用說的短距離移動：自己停、自己回報；其他情況用操作者身分停
+            self._operator_stop(now, "local_voice")
         if c._nav_requested(now):
             c.local_head_look(now, release=True, rise=True, source="mission")  # 人在旁邊：不算安全原因，抬回對話姿勢
         m = self.m
