@@ -35,6 +35,8 @@ FAIL_REASONS = ("door_closed", "lost", "blocked", "forbidden", "timeout", "fell"
 #: 機身原點到背後觸點凸台外表面的距離（m）：`robot.xml` 的 body_back 幾何在 base 的 x = −0.019，
 #: 凸台外表面在列印座標 x = −0.143（`hardware/dock/cad/dock_cad/params.py` 的 `BOSS_FACE_X`）。
 BASE_TO_CONTACT_M = 0.162
+#: 重試後才由插座確認接上時的位置（m）與航向（rad）不確定度，和人手動設位置同一級（`tapgo` 的 SET_SIGMA_*；暫定）
+PLUG_RETRY_SIGMA = (0.10, math.radians(5.0))
 
 
 @dataclass
@@ -358,7 +360,7 @@ class Navigator:
                 "mission_id": m.mission_id,
                 "kind": m.kind,
                 "place": m.place,
-                "phase": m.phase,
+                "phase": self.event_phase(m),
                 "progress": round(m.progress, 3),
                 "state": m.status,
                 "reason": m.reason,
@@ -371,7 +373,7 @@ class Navigator:
         m = self.mission
         if m is None:
             return None
-        return {"mission_id": m.mission_id, "kind": m.kind, "phase": m.phase, "progress": round(m.progress, 3)}
+        return {"mission_id": m.mission_id, "kind": m.kind, "phase": self.event_phase(m), "progress": round(m.progress, 3)}
 
     def set_docked(self, sigma_xy: float = 0.01, sigma_yaw: float = 0.04) -> None:
         """告訴導航「現在停在充電座上」（電氣訊號或人工確認）。位姿由充電座的機械位置決定。"""
@@ -439,16 +441,25 @@ class Navigator:
             msg["data"] = d
         self._events.append(msg)
 
-    def _event_phase(self) -> str:
-        """例行進度事件的階段。`dock_confirm` 只給開窗那一次用（Nous 看到它就開始補讀，ADR-0033 §6.4），窗內的例行事件報 `docking`。"""
-        return "docking" if self.mission.phase == "dock_confirm" else self.mission.phase
+    def event_phase(self, m: Mission | None = None) -> str | None:
+        """往外報的階段（事件、`mission_status`、`tapgo` 的進度行）。`dock_confirm` 只給開窗那一則 `mission_progress` 用
+        （Nous 看到它就開始補讀，ADR-0033 §6.4），其他地方一律報 `docking`。沒有任務是 None。"""
+        m = m or self.mission
+        if m is None:
+            return None
+        return "docking" if m.phase == "dock_confirm" else m.phase
+
+    @property
+    def confirming(self) -> bool:
+        """回充確認窗開著：車停穩了，在座上等插座的讀值。執行器據此讓頭抬起來。"""
+        return self.mission is not None and self.mission.phase == "dock_confirm" and self.confirm.is_open
 
     def note(self, detail: str, data: dict | None = None) -> None:
         """執行器記一筆進度事件（例如頭不能用），任務沒在跑就不記。事件下一次 `step` 一起送出。"""
         m = self.mission
         if m is None:
             return
-        self._emit("mission_progress", None, {"kind": m.kind, "phase": self._event_phase(), "detail": detail,
+        self._emit("mission_progress", None, {"kind": m.kind, "phase": self.event_phase(), "detail": detail,
                                               "progress": round(m.progress, 3), **(data or {})})
 
     def _fail(self, reason: str, detail: dict | None = None) -> None:
@@ -458,7 +469,7 @@ class Navigator:
             return
         m.status, m.reason = "failed", reason
         w = self.where()
-        self._emit("mission_failed", reason, {"kind": m.kind, "place": m.place, "phase": m.phase, "near": w["place"], **self._travel(),
+        self._emit("mission_failed", reason, {"kind": m.kind, "place": m.place, "phase": self.event_phase(), "near": w["place"], **self._travel(),
                                               **(detail or {})})
         self.last_mission, self.mission = m, None
         self._scan = None
@@ -673,7 +684,7 @@ class Navigator:
         if self.t - m.last_progress_t >= cfg.progress_interval_s:
             m.last_progress_t = self.t
             w = self.where()
-            self._emit("mission_progress", None, {"kind": m.kind, "phase": self._event_phase(), "progress": round(m.progress, 3), "near": w["place"], "uncertainty_m": w["uncertainty_m"]})
+            self._emit("mission_progress", None, {"kind": m.kind, "phase": self.event_phase(), "progress": round(m.progress, 3), "near": w["place"], "uncertainty_m": w["uncertainty_m"]})
         self._last_cmd = cmd_out
         return self._finish(out)
 
@@ -1495,8 +1506,10 @@ class Navigator:
             self._emit("mission_progress", None, {"kind": m.kind, "phase": "dock_confirm", "attempt": m.dock_attempts,
                                                   "window_s": window, "progress": round(m.progress, 3)})
         elif state == "confirmed":
+            retry = m.dock_attempts > 1
             self._docked("dock_plug", {})
-            self.set_docked()
+            # 重試時可能把上一次的瓦數當成這一次（ADR-0033 §6.3）：位置照樣用充電座的，但不說得那麼準
+            self.set_docked(*(PLUG_RETRY_SIGMA if retry else ()))
         elif state == "ended":
             self._retreat_or_fail("no_charging_signal", reached_contact=True)
         return stop

@@ -43,7 +43,9 @@
 ## 3. `phase` 的值
 
 `state.mission.phase` 與事件的 `data.phase` 目前是任意 `name`。導航會出現的值：
-`undocking`、`planning`、`localizing`、`navigating`、`final_turn`、`dock_approach`、`dock_settle`、`dock_turn`、`dock_settle2`、`dock_back`、`dock_retreat`、`dock_retry`。
+`undocking`、`planning`、`localizing`、`navigating`、`final_turn`、`dock_approach`、`dock_settle`、`dock_turn`、`dock_settle2`、`dock_back`、`dock_confirm`、`dock_retreat`、`dock_retry`。
+
+`dock_confirm`（2026-12-24 補）是例外：它只出現在開確認窗的那一則 `mission_progress`，Nous 靠它開始補讀插座（ADR-0033 §6.4）；其他地方在窗內報 `docking`。
 
 提案：不做成列舉（內部階段之後還會改），但在說明裡寫「`phase` 只供顯示與除錯，Nous 不要依它做判斷」。
 
