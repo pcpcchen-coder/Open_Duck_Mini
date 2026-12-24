@@ -165,11 +165,15 @@ def test_missed_status_neither_closes_the_window_nor_confirms():
 class PlugRig(VoiceRig):
     """假插座：每 10 s 讀一次，`contact(第幾次進座)` 為真時有 13 W。報告的形狀照 ADR-0033 §10。"""
 
-    def __init__(self, home, dock, source="lan", contact=lambda n: True, **kw):
+    def __init__(self, home, dock, source="lan", contact=lambda n: True, read_every=10.0, early_m=0.0, engaged=False, **kw):
+        # early_m：離觸點還有這麼遠就開始有功率（測「停下前就已經是 drawing」用）
+        self.read_every, self.early_m, self.overlay, self.heads = read_every, early_m, None, []
         self.dock_pose, self.source, self.contact = dock, source, contact
         self.reads, self.entries, self._in = [], 0, False
         self.report_on, self.states = True, []
         super().__init__(home, **kw)
+        if engaged:
+            self.fake.engaged, self.fake.parked = True, False  # 頭有出力（mock），才看得到抬頭、低頭
 
     def _advance(self, dt):
         super()._advance(dt)
@@ -178,8 +182,9 @@ class PlugRig(VoiceRig):
         if near and not self._in:
             self.entries += 1
         self._in = near
-        if not self.reads or self.clock.t - self.reads[-1][0] >= 10.0:
-            self.reads.append((self.clock.t, near and bool(self.contact(self.entries))))
+        if not self.reads or self.clock.t - self.reads[-1][0] >= self.read_every:
+            live = xd < BASE_TO_CONTACT_M + self.early_m
+            self.reads.append((self.clock.t, live and bool(self.contact(self.entries))))
 
     def _fake_handle(self, req):
         if self.report_on and len(self.reads) >= 2:
@@ -192,11 +197,14 @@ class PlugRig(VoiceRig):
             self.fake.dock_power = None
         rep = super()._fake_handle(req)
         if req.get("cmd") == "drive-status":
+            if self.overlay:
+                rep = {**rep, **self.overlay}
+            self.heads.append((self.clock.t, self.fake.head_actual["head_pitch"]))
             self.states.append((self.clock.t, rep["state"], (rep.get("owner") or {}).get("source")))
         return rep
 
 
-def _go_home(homed, tmp_path, origin="voice", hook=None, **rig_kw):
+def _go_home(homed, tmp_path, origin="voice", hook=None, hour=12, **rig_kw):
     _, m0, doc = homed
     m, t = T.resolve_target(m0, return_home=True, dock_installed=True, home=doc)
     rig = PlugRig(m, m.dock.pose, start=LIVING, **rig_kw)
@@ -207,7 +215,7 @@ def _go_home(homed, tmp_path, origin="voice", hook=None, **rig_kw):
         if hook:
             hook(n, r, marks)
 
-    code, out = _run(m, rig, tmp_path, t, max_s=1500.0, after=after, origin=origin, dock_cfg=T.DockCfg(doc),
+    code, out = _run(m, rig, tmp_path, t, max_s=1500.0, after=after, origin=origin, dock_cfg=T.DockCfg(doc), hour=hour,
                      mission_id=MID if origin == "voice" else None, fail_express=False)
     return code, out, rig
 
@@ -316,6 +324,143 @@ def test_stop_phrase_and_maybe_on_dock(homed, tmp_path, when):
     res = out[-1]
     assert res["reason"] == "cancelled" and res["cause"] == "local_voice"
     assert res["maybe_on_dock"] is (when != "out")
+
+
+def _when(rig, mk, when):
+    """倒退到底、停在座上 5 s 之後（窗已開）：`window` 還停著、`retreat` 正在往外開。"""
+    if mk.get("done") or rig.entries == 0:
+        return False
+    xd, _ = to_body(rig.dock_pose, *rig.true)
+    moving = rig.speeds() > 0
+    mk["still"] = mk.get("still", 0) + (0 if moving else 1)
+    if mk["still"] <= 100 or (when == "retreat" and not (moving and 0.3 < xd < 0.5)):
+        return False
+    mk["done"] = True
+    return True
+
+
+def _trip(rig, what):
+    if what in ("tilt", "tilt_unknown"):  # 假 duckd 不會真的觸發傾角停車：只疊上 duckd 停車後的回報
+        rig.overlay = {"state": "stopping", "owner": None, "fault": [f"{what}：mock"]}
+    elif what == "low_voltage":
+        rig.fake.drive_v = 6.5
+    else:
+        rig.fake.gyro.dead = True
+
+
+@pytest.mark.parametrize("when", ["window", "retreat"])
+@pytest.mark.parametrize("what", ["tilt", "tilt_unknown", "low_voltage", "imu"])
+def test_safety_stops_in_the_window_and_while_leaving(homed, tmp_path, what, when):
+    """傾角、低電壓、IMU 讀不到：窗內、退出途中都立刻結束任務，不再重試，照樣記「可能在座上」。"""
+    mk = {}
+
+    def hook(n, rig, _):
+        if _when(rig, mk, when):
+            mk["t"], mk["looks"] = rig.clock.t, len(rig.sent)
+            _trip(rig, what)
+
+    _, out, rig = _go_home(homed, tmp_path, hook=hook, contact=lambda n: False)
+    res = out[-1]
+    assert not res["ok"] and rig.entries == 1 and res["maybe_on_dock"] is True
+    # IMU 斷線由 duckd 的看門狗先停車，導航看到的是 `estop`（和 test_runner_fake_duckd 的 IMU 測試一樣）
+    assert res["cause"] in {"imu": ("estop", "imu_unavailable")}.get(what, (what,))
+    assert rig.clock.t - mk["t"] < 5.0
+    failed = _events(out, "mission_failed")[0]["data"]
+    assert failed["phase"] == ("docking" if when == "window" else "dock_retreat")
+    assert not _events(out, "docked")
+    # 結束時不為了這次停車再抬頭（NO_RISE_CAUSES）
+    assert not any(q.get("cmd") == "head-look" and q.get("rise") for q in rig.sent[mk["looks"]:])
+    rig.run_fake(1.0)
+    assert rig.speeds() == 0.0
+
+
+def test_already_drawing_before_stopping_waits_for_new_readings(homed, tmp_path):
+    """倒退最後幾公分就有功率：停下時已經是 drawing，仍然要等到兩筆都在停下 5 s 之後。"""
+    code, out, rig = _go_home(homed, tmp_path, read_every=1.0, early_m=0.2)
+    rec = _events(out, "mission_done")[0]["data"]["dock_confirm"][0]
+    assert code == 0 and rec["end"] == "confirmed"
+    stop_t = rig.states[-1][0] - rec["waited_s"]
+    before = [v for t, v in rig.reads if t <= stop_t]
+    assert before[-2:] == [True, True]  # 停下前就已經是 drawing
+    assert EVIDENCE_MARGIN_S <= rec["confirm_s"] < EVIDENCE_MARGIN_S + 3.0
+
+
+def test_cloud_source_confirms_on_the_first_try(homed, tmp_path):
+    code, out, _ = _go_home(homed, tmp_path, source="cloud")
+    done = _events(out, "mission_done")[0]["data"]
+    assert code == 0 and done["charging_signal"] == "dock_plug" and done["attempts"] == 1
+    assert _windows(out)[0]["data"]["window_s"] == 120.0
+
+
+# ---------------------------------------------------------------- 頭、對外階段、定位（2026-12-24 複查後補）
+
+
+def _look_reqs(rig):
+    return [q for q in rig.sent if q["cmd"] == "head-look"]
+
+
+def test_head_is_up_in_the_window_and_down_again_to_retry(homed, tmp_path):
+    """窗內停送看路、頭回對話姿勢；開出去重試時再低頭。開車的 0 速度指令與「停穩」的判斷不受影響。"""
+    code, out, rig = _go_home(homed, tmp_path, contact=lambda n: n >= 2, engaged=True)
+    assert code == 0
+    raised = out[-1]["head_look"]["raised"]
+    assert len(raised) == 2 and all(x["rise"] and x["ok"] and x["rise_veto"] is None for x in raised)
+    recs = out[-1]["dock"]["dock_confirm"]
+    assert [x["restarts"] for x in recs] == [0, 0]
+    look = _look_reqs(rig)
+    first = next(i for i, q in enumerate(look) if q.get("release"))
+    assert look[first]["rise"] is True and not look[first + 1].get("release")  # 放開一次，下一筆就是重試時的看路
+    end = rig.states[-1][0]
+    second_open = end - recs[1]["waited_s"]
+    pitch = lambda t0, t1: [p for t, p in rig.heads if t0 < t < t1]  # noqa: E731
+    assert min(pitch(second_open - 6, second_open)) < -35  # 倒退時低頭
+    assert max(pitch(second_open + 5, end)) > -5  # 窗內抬起來
+
+
+def test_head_stays_down_until_the_car_has_stopped(homed, tmp_path):
+    """停穩、開窗之後才放開：放開那一刻輪子已經停了。"""
+    seen = []
+
+    def hook(n, rig, mk):
+        if not seen and any(q.get("release") for q in _look_reqs(rig)):
+            seen.append(rig.speeds())
+
+    code, out, _ = _go_home(homed, tmp_path, hook=hook)
+    assert code == 0 and seen == [0.0]
+
+
+def test_rest_hours_do_not_raise_the_head_in_the_window(homed, tmp_path):
+    code, out, rig = _go_home(homed, tmp_path, hour=2)
+    assert code == 0 and [x["rise"] for x in out[-1]["head_look"]["raised"]] == [False]
+    assert not any(q.get("rise") for q in _look_reqs(rig))
+
+
+def test_dock_confirm_is_reported_only_once_per_window(homed, tmp_path):
+    """`dock_confirm` 只出現在開窗那一則事件；進度行、心跳、失敗事件都是 `docking`，Nous 才不會重複補讀。"""
+    mk = {}
+
+    def hook(n, rig, _):
+        if _when(rig, mk, "window"):
+            rig.voice_stop_now()
+
+    _, out, rig = _go_home(homed, tmp_path, hook=hook, contact=lambda n: False)
+    assert len(_windows(out)) == 1
+    others = [o for o in out if o not in _windows(out)]
+    assert not any(v == "dock_confirm" for o in others for v in (o.get("phase"), (o.get("data") or {}).get("phase"),
+                                                                 (o.get("data") or {}).get("detail")))
+    assert _events(out, "mission_failed")[0]["data"]["phase"] == "docking"
+    assert "docking" in [o["phase"] for o in out if o["type"] == "progress"]
+    assert not any(b.get("phase") == "dock_confirm" for b in rig.beats)
+
+
+@pytest.mark.parametrize("first_try", [True, False])
+def test_pose_after_a_retry_is_less_certain(homed, tmp_path, first_try):
+    """重試才確認時可能是誤認：位置用充電座的，但不確定度放寬到和人手動設位置同一級。"""
+    code, out, rig = _go_home(homed, tmp_path, contact=lambda n: first_try or n >= 2)
+    st, why, _, _ = T.current_pose(homed[1], tmp_path, rig.request, None)
+    assert code == 0 and st is not None, why
+    want = (0.01, 0.04) if first_try else (T.SET_SIGMA_XY, T.SET_SIGMA_YAW)
+    assert (st.sigma_xy, st.sigma_yaw) == pytest.approx(want, abs=2e-3) and st.maybe_on_dock
 
 
 # ---------------------------------------------------------------- 供電欄位

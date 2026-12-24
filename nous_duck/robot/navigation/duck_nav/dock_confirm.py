@@ -94,6 +94,11 @@ class DockConfirm:
             return "no_idle_seen"
         return why
 
+    @property
+    def is_open(self) -> bool:
+        """窗開著（已經停穩）。還在等停下、已經結束都不算。"""
+        return self._opened_t is not None and self.log[-1]["end"] is None
+
     def begin(self, t: float, attempt: int) -> None:
         """導航這一拍送出停止。"""
         self._stop_t = self._moving_t = t
