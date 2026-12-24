@@ -1597,11 +1597,13 @@ class Duckd:
                 min_confidence=num("hearing.min_confidence", cfg.min_confidence),
             )
             if self.eyes is not None:
-                b, fps = values.get("eyes.brightness"), values.get("eyes.fps")
+                b, fps, fps_rest = values.get("eyes.brightness"), values.get("eyes.fps"), values.get("eyes.fps_rest")
                 if isinstance(b, (int, float)) and not isinstance(b, bool):
                     self.eyes.set_brightness(float(b))
                 if isinstance(fps, (int, float)) and not isinstance(fps, bool):
                     self.eyes.set_fps(float(fps))
+                if isinstance(fps_rest, (int, float)) and not isinstance(fps_rest, bool):
+                    self.eyes.set_fps_rest(float(fps_rest))
                 ring = {f: values[k] for k, f in self.eyes.RING_KEYS.items() if k in values}
                 if ring:  # 鏡頭開著的提示不受這些影響（duck_eyes.status.ring_spec）
                     self.eyes.set_ring_style(**ring)
@@ -1648,6 +1650,7 @@ class Duckd:
         if self.eyes is not None:  # 沒有眼睛渲染時不回報：設定頁就不會說「已生效」
             out["eyes.brightness"] = self.eyes.brightness
             out["eyes.fps"] = int(round(self.eyes.fps))
+            out["eyes.fps_rest"] = int(round(self.eyes.fps_rest))
             out.update(self.eyes.ring_settings())
             out.update(self.eyes.refresh_settings())
         return out
@@ -2176,6 +2179,19 @@ class Duckd:
         )
         level = self.presence.level(now)
         self.eyes.set_inputs(level if self.presence.state == "speaking" else None, None)
+        self.eyes.set_resting(self._eyes_resting(now))
+
+    def _eyes_resting(self, now: float) -> bool:
+        """眼睛用休息幀率（eyes.fps_rest）的條件：休息時段（含 Pi 沒對時），而且沒有對話也沒有任務。
+
+        對話：presence 在對話狀態，或還在本機喚醒對話的尾巴（半夜被叫醒時用平時的幀率，結束後回到休息的）。
+        任務：用說的出發、履帶在開、走路中、看路請求。快沒電警示與指定表情在 EyesOutput 那層另外判斷。"""
+        if self.awake.period(now)[0] != "rest":
+            return False
+        if self.presence.state in ACTIVE_STATES or self.local_conversation(now):
+            return False
+        walking = self.walk is not None and getattr(self.walk, "state", "idle") != "idle"
+        return not (self.missions.active() or self.tracks_active() or walking or self._nav_requested(now))
 
     def _track_step(self, now: float) -> dict[str, float] | None:
         if now >= self._track_until:

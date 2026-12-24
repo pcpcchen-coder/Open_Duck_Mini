@@ -285,6 +285,19 @@ function control(s) {
   num.addEventListener("change", () => push(num.value));
   return [range, num, s.unit ? h("span", { class: "unit" }, s.unit.trim()) : null];
 }
+// 眼睛幀率卡片旁的即時狀態：duckd 回報的目標與實際幀率（最近 3 秒），現在用的是平時還是休息時的值
+const FPS_MODE = { "eyes.fps": "normal", "eyes.fps_rest": "rest" };
+function fpsLive(key) {
+  const ep = (state.duckd || {}).eyes_panel;
+  const el = h("div", { class: "why", id: "fps-live-" + key });
+  if (!ep || !ep.fps_mode) { el.textContent = "現在讀不到 duckd 的眼睛幀率（duckd 沒在跑、沒有開眼睛渲染，或是舊版 duckd）。"; return el; }
+  const using = ep.fps_mode === FPS_MODE[key];
+  const actual = ep.fps_actual != null ? "實際 " + ep.fps_actual + " fps（最近 3 秒）" : "實際幀率讀不到（最近 3 秒沒有送出畫面）";
+  el.textContent = using
+    ? "現在用的就是這一項" + (ep.fps_mode === "rest" ? "（休息中）" : "（不在休息）") + "：目標 " + ep.fps_target + " fps、" + actual + "。"
+    : "現在沒有用這一項" + (ep.fps_mode === "rest" ? "（休息中，用休息時的值）" : "（不在休息，用平時的值）") + "；眼睛" + actual + "。";
+  return el;
+}
 function card(s) {
   const blocked = !s.writable;
   const el = h("div", { class: "card" + (blocked ? " blocked" : "") + (s.key in dirty ? " dirty" : ""), id: "card-" + s.key });
@@ -312,6 +325,7 @@ function card(s) {
     ? ["已收緊。這一頁不能放寬；要放寬請登入鴨子執行 ", h("code", {}, "~/duck/settings/duck-settings set " + s.key + " " + JSON.stringify(s.tighten[0]))]
     : "隱私設定：在這一頁只能收緊，收緊之後要登入鴨子本機才能放寬。"));
   if (s.basis && !blocked) el.append(h("div", { class: "why" }, "依據：" + s.basis));
+  if (FPS_MODE[s.key]) el.append(fpsLive(s.key));
   if (errors[s.key]) el.append(h("div", { class: "err", role: "alert" }, errors[s.key]));
   if (!blocked) el.append(voiceBox(s));
   return el;
@@ -530,6 +544,7 @@ async function load(full) {
     if (full || !$("sysbody") || (needsRender && !active)) { needsRender = false; render(); }
     else {  // 沒有新版本：只更新生效狀態與系統狀態，不動正在編輯的欄位
       next.settings.forEach((s) => { const c = document.querySelector('[data-effect="' + s.key + '"]'); if (c) c.replaceWith(effectChip(s)); });
+      Object.keys(FPS_MODE).forEach((k) => { const c = document.getElementById("fps-live-" + k); if (c) c.replaceWith(fpsLive(k)); });
       const mh = $("moves-head"); if (mh) mh.replaceWith(movesHead());
       const rc = $("rest-card"); if (rc) rc.replaceWith(restCard());
       const body = $("sysbody"); body.textContent = ""; body.append(sysBody());

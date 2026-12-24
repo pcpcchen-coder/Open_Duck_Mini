@@ -120,12 +120,15 @@ def _num(x) -> float | None:
 
 
 def _eyes_panel(eyes) -> dict | None:
-    """設定頁「重新初始化眼睛螢幕」要的：在用哪種螢幕、duckd 有沒有這個功能、做過幾次。"""
+    """設定頁「重新初始化眼睛螢幕」要的：在用哪種螢幕、duckd 有沒有這個功能、做過幾次；以及現在的幀率。"""
     if not isinstance(eyes, dict):
         return None
     return {"panel": eyes.get("panel"), "can_reinit": eyes.get("panel") == "gc9a01" and "refresh_s" in eyes,
             "reinits": eyes.get("panel_reinits") if isinstance(eyes.get("panel_reinits"), dict) else None,
-            "last_reinit_age_s": eyes.get("last_reinit_age_s"), "hardware_error": eyes.get("hardware_error")}
+            "last_reinit_age_s": eyes.get("last_reinit_age_s"), "hardware_error": eyes.get("hardware_error"),
+            # 幀率（設定頁的「平時／休息時每秒畫幾幀」旁邊顯示）：duckd 回報的目標、實際（最近 3 秒，有送出才有）、用的是哪一個
+            "fps_target": _num(eyes.get("fps_target")), "fps_actual": _num(eyes.get("fps_actual")),
+            "fps_mode": eyes.get("fps_mode") if eyes.get("fps_mode") in ("normal", "rest") else None}
 
 
 #: duckd 的 hold_watch.state → 給人看的話（ADR-0014 §G；A 線 PR #110）

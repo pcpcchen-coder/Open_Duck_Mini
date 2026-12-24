@@ -132,6 +132,8 @@ class EyesProcess(EyesOutput):
                 "gaze": self._gaze,
                 "brightness": self.brightness,
                 "fps": self.fps,
+                "fps_rest": self.fps_rest,
+                "resting": self._rest_fps_active(),
                 "ring_style": dict(vars(self.ring_style)),
                 "refresh_s": self.refresh_s,
                 "hard_refresh_s": self.hard_refresh_s,

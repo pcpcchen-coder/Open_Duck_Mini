@@ -25,6 +25,7 @@ from pathlib import Path
 
 from ._paths import ensure_sibling_packages
 
+FPS_REST_DEFAULT = 5.0  # 休息時的幀率預設（暫定，2026-12-24；使用者觀察到幀率影響耗電，沒有量測數字）
 REFRESH_S = 30.0  # 定期軟重新初始化的間隔；0＝不做
 REFRESH_RANGE = (5.0, 600.0)
 HARD_REFRESH_S = 60.0  # 定期硬重新初始化（拉 RES）的間隔；0＝不做
@@ -56,7 +57,10 @@ class EyesOutput:
         self._np = np
         self._de = duck_eyes
         self.panel_path = Path(panel_path) if panel_path else None
-        self.fps = fps
+        self.fps = fps  # 平時的目標幀率（設定頁 eyes.fps）
+        #: 休息時的目標幀率（設定頁 eyes.fps_rest，2026-12-24 使用者要求）；`set_resting(True)` 而且沒有插播時才用
+        self.fps_rest = FPS_REST_DEFAULT
+        self._resting = False  # duckd 判斷的「休息中」（core._eyes_resting）
         self.brightness = 1.0  # 畫面亮度（軟體調暗；背光沒有 PWM）
         self.ring_style = duck_eyes.RingStyle()  # 設定頁挑的外環外觀（鏡頭開著時只用到寬度）
         self._shown_at: collections.deque = collections.deque(maxlen=64)  # 最近送出的時間，算實際幀率
@@ -196,7 +200,9 @@ class EyesOutput:
         with self._lock:
             self._audio_level, self._gaze = audio_level, gaze
 
-    #: 亮度與幀率的範圍（和 duck_settings 的 eyes.brightness／eyes.fps 一致；這裡再夾一次，不信任呼叫端）
+    #: 亮度與幀率的範圍（和 duck_settings 的 eyes.brightness／eyes.fps／eyes.fps_rest 一致；這裡再夾一次，不信任呼叫端）。
+    #: 平時與休息共用同一個範圍。下限 2 不再往下：感知服務要眼睛最後一次送出不超過 1 秒才讓鏡頭開
+    #: （perception eyes_gate.MAX_HEARTBEAT_AGE_S），1 fps 正好卡在線上，鏡頭會被時開時關。
     BRIGHTNESS_RANGE = (0.1, 1.0)
     FPS_RANGE = (2.0, 20.0)
 
@@ -209,6 +215,36 @@ class EyesOutput:
         lo, hi = self.FPS_RANGE
         with self._lock:
             self.fps = min(hi, max(lo, float(value)))
+
+    def set_fps_rest(self, value: float) -> None:
+        lo, hi = self.FPS_RANGE
+        with self._lock:
+            self.fps_rest = min(hi, max(lo, float(value)))
+
+    def set_resting(self, resting: bool) -> None:
+        """duckd 告訴眼睛現在是不是「休息中」（休息時段、沒有對話也沒有任務）。"""
+        with self._lock:
+            self._resting = bool(resting)
+
+    def _rest_fps_active(self) -> bool:  # 呼叫端持有 _lock
+        """休息中、而且沒有警示插播（快沒電）也沒有指定表情（失敗表情、預覽、這段話的情緒）在播，才用休息幀率。
+        插播的動畫照平時的幀率播，播完回到休息幀率。"""
+        if not self._resting:
+            return False
+        if self._alert and self._t() < self._alert[1]:
+            return False
+        if self._override and self._t() < self._override[1]:
+            return False
+        return True
+
+    def rest_fps_active(self) -> bool:
+        with self._lock:
+            return self._rest_fps_active()
+
+    def effective_fps(self) -> float:
+        """現在實際要用的目標幀率。"""
+        with self._lock:
+            return self.fps_rest if self._rest_fps_active() else self.fps
 
     def set_refresh_s(self, value: float) -> None:
         """0＝不定期重新初始化；其他值夾在 REFRESH_RANGE。"""
@@ -285,6 +321,10 @@ class EyesOutput:
             self.set_brightness(snap["brightness"])
         if "fps" in snap:
             self.set_fps(snap["fps"])
+        if "fps_rest" in snap:
+            self.set_fps_rest(snap["fps_rest"])
+        if "resting" in snap:  # 父行程已經算進警示與指定表情（rest_fps_active）；子行程這邊沒有插播，直接照用
+            self.set_resting(snap["resting"])
         if "ring_style" in snap:
             self.set_ring_style(**snap["ring_style"])
         if "refresh_s" in snap:
@@ -413,7 +453,7 @@ class EyesOutput:
         def render_loop() -> None:
             next_t = time.monotonic()
             while True:
-                next_t += 1.0 / self.fps  # 每圈重讀：設定頁改幀率即時生效
+                next_t += 1.0 / self.effective_fps()  # 每圈重讀：設定頁改幀率、進出休息即時生效
                 wait = next_t - time.monotonic()
                 if wait < 0:  # 落後就不追，從現在重新起算
                     next_t, wait = time.monotonic(), 0.0
@@ -463,7 +503,8 @@ class EyesOutput:
         with self._lock:
             camera = bool(self._device.camera_streaming)
         out: dict = {"panel": self.panel_kind, "frames": self.frames, **self.expression_state(),
-                     "brightness": self.brightness, "fps_target": self.fps, "camera_streaming": camera, "ring": self.ring,
+                     "brightness": self.brightness, "fps_target": self.effective_fps(), "fps_normal": self.fps,
+                     "fps_rest": self.fps_rest, "fps_mode": "rest" if self.rest_fps_active() else "normal", "camera_streaming": camera, "ring": self.ring,
                      "ring_style": self.ring_settings()}
         recent = [t for t in self._shown_at if time.monotonic() - t <= 3.0]
         if len(recent) >= 2:
