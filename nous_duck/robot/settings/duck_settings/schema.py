@@ -203,6 +203,11 @@ def _build() -> tuple[Setting, ...]:
                 "有人說話時把頭轉向聲音。只在對話中（被叫醒、在聽、在想、在說）才轉，對話外頭停在原地。"
                 "關掉後 Nous 要求聽聲轉頭會被拒絕，正在進行的也會停。",
                 consumer=DUCKD, basis=_HW_TEST))
+    add(Setting("features.ignore_behind_docked", "features", "充電時忽略背後的聲音", "bool", True,
+                "鴨子在家充電時，對話中不轉向頭轉不到的方向（背後與側後方）傳來的聲音，例如電視的聲音；被叫醒時也一樣。"
+                "代價：這時站在鴨子背後說話，頭不會轉過去。喚醒詞照樣聽得到。離開充電座、或不知道有沒有在充電時，照舊跟著聲音轉。"
+                "有沒有在充電看充電座的智慧插座（由 Nous 送來）。",
+                consumer=DUCKD, basis="使用者 2026-12-24「當鴨子在家充電時，忽略背後聲音！」；只有單元測試（mock），沒有實機"))
     add(Setting("features.gestures", "features", "具名動作（點頭、搖頭、歪頭、張望）", "bool", True,
                 "Nous 可以要求鴨子做動作庫裡的動作。關掉後一律拒絕。", consumer=DUCKD))
     add(Setting("features.presence_head_motion", "features", "對話時的頭部小動作", "bool", True,

@@ -311,3 +311,15 @@ def test_wake_path_end_to_end_over_real_sockets(monkeypatch):
     assert all(s["relay_ms"] is not None and s["relay_ms"] < 500 for s in out["nous_presence"])
     assert out["wake_events_total"] == 2 and out["wake_event_ids_unique"]
     assert out["local_wake_back_to_idle_s"] == pytest.approx(1.0, abs=0.5)
+
+
+def test_wake_while_charging_does_not_turn_to_a_sound_behind():
+    """使用者 2026-12-24：在家充電時忽略背後聲音。方位照樣回報給 Nous，只是頭不轉。"""
+    r = Rig()
+    r.h.core._dock_step = lambda now: None
+    r.h.core.docked_charging = True
+    r.feed(sound(3.0))
+    r.feed(wake())
+    r.run(0.1)
+    assert r.h.events("wake_word")[0]["data"]["doa_deg"] == pytest.approx(171.9, abs=0.1)
+    assert r.h.core.presence.state == "wake" and r.h.core.presence.face_yaw == 0.0
