@@ -203,6 +203,23 @@ Existing values reused (same meaning):
 - **Older peers**: older duckd answers `move` or `look.relative` with `rejected invalid` and does not move; Nous only sends them to ducks whose hello lists support anyway (`move_limits` or `look_relative` for `move`, `look_relative` for `relative`). Older Nous ignores the new hello fields, `ack.cause` and `applied.hold_s`; `walk_done` was already in the event list.
 - **Safety never relies on the new fields**: presence, voltage, e-stop and the stop phrase are all decided on the duck; without a `move` from Nous nothing moves.
 
+## Low battery event (2026-12-24, no version bump)
+
+The event name `battery_low` already existed; this section defines its `data`. It lets Nous decide whether to say something. **It is not a safety decision**: the duck still handles low-voltage protection locally. The schema does not change (`data` was already an open object).
+
+| Field | Content |
+|---|---|
+| `level` | `warn` (reached the warning line) or `critical` (a movement was already blocked for low voltage, or the voltage stayed below the safety line) |
+| `threshold_v` | The line crossed this time: `state.battery.warn_v` for `warn`, `refuse_v` for `critical` |
+| `voltage_v` | The voltage the decision was based on, left out when there is none. For `warn` it is the filtered value of the last 10 seconds. When the servo controller blocks a movement on the spot, `critical` carries the reading at that moment, which may already have risen above the line |
+| `reading_age_s` | Age of the latest reading when the event was sent, left out when there is none |
+| `source` | Always `servo_bus`: the servo battery only, not the Pi's supply, so it must not be described as the whole duck's charge |
+
+- **Sent once, only when it gets worse**: normal→`warn`, normal→`critical`, `warn`→`critical`. Recovery is not sent; the event can fire again only after the voltage has risen more than 0.15 V above the line and then dropped.
+- **Never sent late**: an event that happens while disconnected is not kept. If the voltage is already low when duckd restarts, nothing is sent either. On connecting, Nous reads `state.battery.alert_level`.
+- While the head is relaxed or the bus is lent out, the voltage cannot be read, so no new event fires.
+- The `L0`–`L4` levels, margin and time to get home planned in ADR-0012 §8 are not implemented and are not part of this.
+
 ## Privacy mode report (2026-12-24, no version bump)
 
 `state` gains an optional field `privacy_mode` so that Nous knows the duck's current privacy mode ([ADR-0006 §2.3](../docs/adr/ADR-0006-privacy-settings.md)). Its first use is whether a conversation next to the duck may use family memory ([ADR-0011 §3.2](../docs/adr/ADR-0011-duck-memory.md)). **The duck side is not implemented yet**: `privacy.mode` on the settings page is still planned. The Nous side is on an AIOS branch and has only passed unit tests.
@@ -236,6 +253,7 @@ Changes since v0 (none bumped the version; see the [version rule](#version-rule-
 | 2026-12-24 (revision) | One more optional field, `evidence_age_s`, in the `dock_power` params and in `state.battery.dock_power`; one more known value, `in_mission`, for `state.battery.charging_why`, which also changes from a closed enum to an open name string (ADR-0033 §6, §10) | The params object is closed, so a duck that only knows the schema of the previous row answers `rejected invalid`. When the field was added no duck advertised `hello.dock_power`; the first duckd that does (batch 2) knows the field, so Nous never sends it to an end that does not. On the `state.battery` side a Nous from before #326 ignores these fields. **Loosening `charging_why` is an exception to the "additions only" version rule**, justified because #326 added the field that same day and no end has implemented or sent it, so loosening it makes no existing message invalid. The exception covers this one field only and is not a precedent for other closed enums; a Nous that only knows the schema of the previous row would drop the whole state carrying `in_mission`, so AIOS syncs this version directly and does not ship the previous row's version first |
 | 2026-12-24 | command `move`, `look.relative`, `hello.move_limits`, `hello.look_relative`, `ack.cause`, look `applied.hold_s` (ADR-0034) | ignores the new fields; the new command and `relative` fail validation and get `rejected invalid`; sent only to ducks whose hello lists support |
 | 2026-12-24 (revised) | when to send `move`: from "only to a duck that lists `move_limits`" to "a duck that lists `move_limits` or `look_relative`", and the causes `move_disabled` and `move_not_available` are written down. Wording only; schema validation is unchanged | a duck that lists neither still gets no `move`; a new duck without `move_limits` answers `rejected unsupported` and does not move |
+| 2026-12-24 | `data` fields of the `battery_low` event (duck side: unit tests only) | schema unchanged; a Nous that does not know them ignores them |
 | 2026-12-24 (revision 2) | One more known value, `await_reading`, for `state.battery.charging_why` (ADR-0033 §4.2) | The schema does not change: the field is an open name string, and a Nous that does not recognise the value treats it as reason unknown |
 | 2026-12-24 | `state.privacy_mode` (not implemented on the duck yet) | an old Nous ignores the field and memory works as before; an old duck does not send it and a new Nous uses memory as usual |
 

@@ -26,7 +26,7 @@ from . import SOFTWARE
 from ._paths import ensure_sibling_packages
 from .awake import AwakeSchedule, Glance
 from .arbiter import Decision, SafetyArbiter
-from .battery_watch import BatteryWatch
+from .battery_watch import BatteryNotifier, BatteryWatch
 from .body import BodyReading, EngageError
 from .gestures import GestureLibrary, GesturePlayer
 from .moves import MoveCompileError, compile_move
@@ -207,6 +207,7 @@ class Duckd:
                          # 漏聽率沒量過；鴨子放在桌上時要先在設定頁關掉
                          "voice_move": True}
         self.battery = BatteryWatch()
+        self.battery_notifier = BatteryNotifier()
         self.awake = AwakeSchedule()
         self.glance = Glance()
         #: 充電座插座的報告（ADR-0033）；鴨子身上沒有充電量測（INA219 沒裝）
@@ -1825,7 +1826,11 @@ class Duckd:
 
         不永久蓋掉其他表情：每次 BATTERY_ALERT_SHOW_S 秒；不打斷喚醒、聆聽與說話。等級升高時（第一次預警、
         進入低電壓）提示表情音效，播不播照 ADR-0024 的規則（總開關、靜音、對話中、夜間、battery_low 自己的冷卻）。"""
-        level = self.battery.update(now, r.voltage_v, "low_voltage" in (r.faults or ()))
+        fault = "low_voltage" in (r.faults or ())
+        level = self.battery.update(now, r.voltage_v, fault)
+        worse = self.battery_notifier.step(now, self.battery, level)
+        if worse is not None and self.connected:  # 斷線時不留著補送：Nous 連上後看 state.battery.alert_level
+            self._event("battery_low", data=self._battery_low_data(now, worse, r.voltage_v if fault else self.battery.filtered_v))
         if level == "ok":
             self._battery_shown_level = "ok"
             if self.eyes is not None and self.eyes.alert == "low_battery":
@@ -1849,6 +1854,16 @@ class Duckd:
                         self.battery.filtered_v, self.battery.warn_v)
             self._cue_expression_sound("low_battery", "low_battery")
         self._battery_shown_level = level
+
+    def _battery_low_data(self, now: float, level: str, volts: float | None) -> dict:
+        """事件 `battery_low` 的 data（protocol/README「快沒電事件」）。只給 Nous 說話用，不是安全判斷。"""
+        st = self.battery.status(now)
+        data = {"level": level, "threshold_v": st["refuse_v"] if level == "critical" else st["warn_v"], "source": "servo_bus"}
+        if volts:
+            data["voltage_v"] = round(volts, 2)
+        if st["reading_age_s"] is not None:
+            data["reading_age_s"] = st["reading_age_s"]
+        return data
 
     def _talk_pose(self) -> dict[str, float]:
         return {"neck_pitch": self.talk_neck, "head_pitch": self.talk_pitch}

@@ -5,7 +5,8 @@
 import pytest
 from conftest import make_harness
 
-from duckd.battery_watch import HYSTERESIS_V, SUSTAIN_S, BatteryWatch
+from duckd.body import MockBody
+from duckd.battery_watch import HYSTERESIS_V, SUSTAIN_S, BatteryNotifier, BatteryWatch
 from duckd.eyes_out import EyesOutput
 
 
@@ -175,3 +176,71 @@ def test_eyes_alert_overrides_then_expires_back_to_what_was_shown():
     assert eyes.expression == "low_battery"  # 眼睛子行程的快照也用同一個 _current()
     time.sleep(0.1)
     assert eyes.expression == "happy" and eyes.alert is None  # 不永久蓋掉其他表情
+
+
+# ------------------------------------------------------------ 通知 Nous：duck-link 事件 battery_low
+def low_events(h):
+    return [m for m in h.sent if m.get("type") == "event" and m.get("event") == "battery_low"]
+
+
+def go(h, seconds, volts):
+    h.body.voltage_v = volts
+    for _ in range(round(seconds / 5)):
+        if h.core.connected:
+            h.heartbeat()
+        h.run(5.0)
+
+
+def test_event_once_per_escalation_with_honest_data():
+    h = make_harness()
+    go(h, 20, 7.9)
+    go(h, 120, 7.0)
+    (e,) = low_events(h)
+    d = e["data"]
+    assert (d["level"], d["voltage_v"], d["threshold_v"], d["source"]) == ("warn", 7.0, 7.2, "servo_bus")
+    assert d["reading_age_s"] <= 5.0
+    go(h, 120, 6.5)
+    assert [x["data"]["level"] for x in low_events(h)] == ["warn", "critical"]
+    assert low_events(h)[1]["data"]["threshold_v"] == 6.6
+
+
+def test_event_again_only_after_real_recovery():
+    h = make_harness()
+    go(h, 20, 7.9)
+    go(h, 60, 7.0)
+    go(h, 60, 7.25)  # 沒超過遲滯，不算回升
+    go(h, 60, 7.0)
+    assert len(low_events(h)) == 1
+    go(h, 90, 7.9)
+    assert len(low_events(h)) == 1  # 回升不送
+    go(h, 60, 7.0)
+    assert len(low_events(h)) == 2
+
+
+def test_no_event_when_already_low_at_startup_but_state_says_so():
+    body = MockBody()
+    body.voltage_v = 7.0
+    h = make_harness(body=body)
+    go(h, 120, 7.0)
+    assert not low_events(h) and h.core.state_fields()["battery"]["alert_level"] == "warn"
+    go(h, 60, 6.5)  # 之後更嚴重還是要說
+    assert [x["data"]["level"] for x in low_events(h)] == ["critical"]
+
+
+def test_event_while_disconnected_is_not_sent_late():
+    h = make_harness(connect=False)
+    go(h, 20, 7.9)
+    go(h, 90, 7.0)
+    assert h.core.battery.level == "warn"
+    h.open()
+    go(h, 30, 7.0)
+    assert not low_events(h) and not any(m.get("event") == "battery_low" for m in h.core._backlog)
+
+
+def test_notifier_low_voltage_fault_after_healthy_start_is_critical():
+    w, n = BatteryWatch(7.2), BatteryNotifier()
+    out, t = [], 0.0
+    for v, fault in [(7.9, False)] * 40 + [(6.4, True)] * 3 + [(None, False)] * 100:
+        out.append(n.step(t, w, w.update(t, v, fault)))
+        t += 0.5
+    assert [x for x in out if x] == ["critical"]

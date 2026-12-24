@@ -103,3 +103,39 @@ class BatteryWatch:
             "filtered_v": None if self.filtered_v is None else round(self.filtered_v, 2),
             "reading_age_s": None if self.last_reading_at is None else round(now - self.last_reading_at, 1),
         }
+
+
+class BatteryNotifier:
+    """什麼時候要告訴 Nous 變嚴重了（duck-link 事件 `battery_low`）：ok→warn、ok→critical、warn→critical 各一次。
+
+    - duckd 啟動後，開始有過濾值的頭 `WINDOW_S` 秒用來定基準；那時就已經低於門檻：當成已知，不送
+      （重啟不重複通知；現況在 `state.battery.alert_level`）。
+    - 降回來不送；要回到門檻＋遲滯以上，之後再變低才會再送。
+    """
+
+    def __init__(self) -> None:
+        self.known: str | None = None  # 已經知道的等級；None＝還沒定基準
+        self._first_at: float | None = None
+
+    @staticmethod
+    def _below(w: BatteryWatch, margin: float = 0.0) -> str:
+        if w.filtered_v < VOLT_REFUSE_V + margin:
+            return "critical"
+        return "warn" if w.filtered_v < w.warn_v + margin else "ok"
+
+    def step(self, now: float, w: BatteryWatch, level: str) -> str | None:
+        """每一拍在 `BatteryWatch.update` 之後呼叫。回傳要通知的等級，或 None。"""
+        if self.known is None:
+            if w.filtered_v is None:
+                return None
+            if self._first_at is None:
+                self._first_at = now
+            if now - self._first_at >= WINDOW_S:
+                self.known = max(level, self._below(w), key=LEVELS.index)
+            return None
+        if LEVELS.index(level) > LEVELS.index(self.known):
+            self.known = level
+            return level
+        if LEVELS.index(level) < LEVELS.index(self.known):
+            self.known = min(self.known, max(level, self._below(w, HYSTERESIS_V), key=LEVELS.index), key=LEVELS.index)
+        return None
