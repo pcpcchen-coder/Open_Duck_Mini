@@ -350,7 +350,51 @@ Cancelling an errand under way writes no file, so it never gets this code.
 
 **Safety does not depend on these fields**: the checks before setting off, the presence check and stopping are all on the duck. Cancelling and turning the switch off can only make the duck stay still.
 
-**Not in this batch**: stages and the "say it for the nth time" event while waking someone, result fields, catching up on results from a disconnection, and daily repeats (ADR-0035 §3.6, §12). These need a separate agreement.
+**Not in this batch**: stages and the "say it for the nth time" event while waking someone and result fields (see the 2026-12-25 proposal below), catching up on results from a disconnection, and daily repeats (ADR-0035 §3.6, §12). These need a separate agreement.
+
+### Nous says the name when waking someone (2026-12-25, proposal, no version bump)
+
+Once the duck has arrived, Nous says "〈name〉, time to get up". When Nous is not connected, the duck plays its own stored sentence, which has no name (ADR-0035 §5, ADR-0036 §3.4). **This section is a proposal; neither side has implemented it.** The protocol carries no name and no sentence: Nous looks the name up locally from the place ID.
+
+**Check support first**: Nous lists `call_voice: true` in `hello.errands`. The duck sends `errand_call` only to a Nous that lists it. Nous sends `errand_call_voice` only after receiving an `errand_call`, so it never reaches a duck that does not know it.
+
+**Order of one call** (once for each `n`):
+
+| Step | Who | What |
+|---|---|---|
+| 1 | Duck → Nous | Event `errand_call`: `{errand_id, call_id, n, place, where, reply_within_ms, finish_within_ms}`. The duck makes `call_id`, a new one each time it asks. `where` is `inside` (in the room) or `at_door` |
+| 2 | Nous | Opens a connection that only plays and never listens, with no microphone. No sound yet |
+| 3 | Nous → duck | Command `errand_call_voice` with `phase: "ready"`: connected, may I speak. `errand_id`, `call_id` and `n` are copied from the event, here and in step 5 |
+| 4 | Duck → Nous | `accepted` means Nous says this call and the duck does not play its own sentence. A refusal means Nous makes no sound and hangs up |
+| 5 | Nous → duck | Afterwards, `errand_call_voice` again with one of the phases below |
+
+| `phase` | Meaning | What the duck does next |
+|---|---|---|
+| `done` | The page played sound and it ended. It does not mean anyone heard it | Counts it as one finished call and starts listening for an answer |
+| `not_spoken` | The sentence was certainly never sent | May play its own sentence for this call |
+| `unknown` | It may have been heard, but it is not certain that it finished | Does not replay this call or count it as finished; still listens for an answer |
+
+- **No reply means the duck plays its own**: without a `ready` within `reply_within_ms`, the duck plays its own sentence. A `ready` that arrives later is refused with `not_allowed`, `cause: "errand_call_over"`. The two never both say the same call.
+- **A `call_id` that does not match is refused**, also with the cause `errand_call_over`. After a conversation interrupts it, the duck calls the same `n` again, so `errand_id` and `n` alone do not tell the attempts apart.
+- **Deadline for finishing**: the duck sets `finish_within_ms`, counted from when Nous receives `accepted`. By then Nous must have stopped all sound and sent the result.
+- **Accepted, then nothing** (timeout or disconnection): the duck waits 2 seconds beyond `finish_within_ms` before treating it as `unknown`. A result that arrives later is still answered with `accepted` but not counted.
+- **This connection sends no `presence`**: not `speaking`, `listening` or any other. The duck would take it for a conversation, pause calling, and then make the same call again.
+- The errand has ended or does not exist: `unknown_name`, with the existing causes `errand_closed` and `errand_unknown`.
+- If one of the three result phases is sent more than once, the duck keeps the first and still answers `accepted`.
+- If the user starts talking to the duck meanwhile, Nous stops at once and sends `unknown` or `not_spoken`; the duck follows its own rule for pausing during a conversation. The duck refuses a `ready` that arrives during a conversation, and asks again with a new `call_id` once it is over.
+- From accepting until it gets the result, the duck treats the sound as its own and does not take it for an answer.
+- After the page stops playing, Chromium may keep the sound card for about 5 more seconds (from reading its source, not measured on the Pi). When the duck plays its own sentence instead, it must retry opening the speaker for a few seconds rather than give up after one failure.
+
+**The result of calling**: an errand gains an optional field `call`: `{result, calls, where}`, present only once calling has ended normally. **Its absence does not mean that the duck never called**: it is also missing when calling was stopped or timed out part-way.
+
+- `result` is an open name: `answered`, `no_answer`, `not_listening`, `not_played`, `interrupted`, `unconfirmed` (the first five are the current `CALL_RESULTS` in duckd's `errand_launch.py`; `unconfirmed` has not been added there yet). A value that is not recognised is unknown.
+- `answered` may only be described as "someone answered", never "they are awake". `not_listening` must not be described as "nobody answered".
+- `unconfirmed`: the duck may have called, but it is not certain that any call finished playing, and nobody answered. The errand counts as failed.
+- `calls` is how many calls certainly finished playing, whichever side said them. `unknown` calls are not included, so it can be 0 even with `answered`; **never describe that as "called 0 times"**.
+
+**What the old end does**: an old duck ignores `call_voice` and plays its own sentence as before. An old Nous does not list `call_voice`, so it never receives `errand_call`, and it ignores an errand's `call`. The new `cause` is an open name, and `ack.reason` has no new values.
+
+**Safety does not depend on these fields**: Nous cannot use them to make the duck set off, move or call more times. The duck decides how many calls, how far apart, and when to stop.
 
 ## Change log
 
@@ -372,6 +416,7 @@ Changes since v0 (none bumped the version; see the [version rule](#version-rule-
 | 2026-12-24 | `state.privacy_mode` (not implemented on the duck; no guest mode, the field stays) | an old Nous ignores the field and memory works as before; an old duck does not send it and a new Nous uses memory as usual |
 | 2026-12-24 | `hello.errands`, commands `errand_list`, `errand_create`, `errand_cancel`, `errand_notice`, `errand_unattended_off`, events `errand_changed`, `errand_unattended_changed` (ADR-0035; neither side has implemented it yet) | Ignores `hello.errands`; the new commands and events are sent only to an end that lists it |
 | 2026-12-24 (revised) | Errand notes: how duckd's stored file maps to the protocol, refusal codes for the file and the place list, never saying "cancelled" for an errand still under way, and example reasons replaced with duckd's real codes | Schema unchanged; neither side has implemented it yet |
+| 2026-12-25 (proposal) | `hello.errands.call_voice`, event `errand_call`, command `errand_call_voice`, `call` on an errand, cause `errand_call_over` (neither side has implemented it yet) | Ignores `call_voice` and `call`; the event is sent only to a Nous that lists `call_voice`, and the command is only used to answer that event |
 
 ## Responsibility
 
