@@ -221,12 +221,12 @@ class Duckd:
         self._rest_guard_idle_noted = False
         #: 用說的出發（ADR-0032）：__main__ 給了 --nav-map／--nav-python 才打開（missions.cfg）
         self.missions = VoiceMissions(self, None)
-        self.places = Places(self)  # 地圖上的地點 ID（duck-link `places`）
         #: 用說的短距離移動（duck-link `move`，ADR-0034）：有 --tracks 與 duck-voice 通道才支援
         self.drive_moves = VoiceMoves(self)
         self._battery_next = -math.inf  # 下一次可以插播的時間
         self._battery_shown_level = "ok"  # 最近一次插播（並提示音效）時的等級：等級升高才再提示音效
         self.battery_alerts = 0  # 插播了幾次
+        self.places = Places(self)  # 地圖上的地點 ID（duck-link `places`）
         self.presence_amplitude = 1.0
         #: 講話時抬頭的角度（rad；設定頁 head.talk_pitch_deg）：對話中頭部俯仰往上加這麼多
         self.talk_pitch = 0.0
