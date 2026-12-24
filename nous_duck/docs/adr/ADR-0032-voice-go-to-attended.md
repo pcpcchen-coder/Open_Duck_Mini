@@ -30,7 +30,7 @@
 
 第二次回答的題號是整合線問題單上的題號，不是本文 §5 的題號。**對到本文題號是整合線做的（整合線轉述）**：
 - 「4. 回家就直接回充電座」→ 第 10 題：**不要**「充電座到位前只到座前」的過渡版，`return_home` 就是回充（§2.4）。
-- 「5.做好了」→ 整合線的解讀：充電座的實體做好了。是不是履帶版適用、開上去會不會充電，整合線正在問使用者（§2.4.1）。
+- 「5.做好了」→ 整合線的解讀：充電座的實體做好了。是不是履帶版適用、開上去會不會充電，整合線正在問使用者（§2.4.1）。後來使用者回答：是履帶版（12-21）、推進去會充電（12-24），都未量測（§2.4）。
 - 「6. 抬到電壓偏低才放下」→ 整合線問題單上的其他題，不在本文範圍。
 - 「其他依據你的建議」→ 第 7、8、9、11 題照 §5 列的建議（加 10 分鐘上限、加至少 3 s 空檔、停止句門檻照暫定值、第 11 題選 c）。
 
@@ -93,26 +93,9 @@
 - 初稿寫「這些代碼符合 duck-link 的 `name` 格式，不改 schema」，**這不成立**（B 線、A 線 2026-12-21 指出）：duck-link v0 的 `ack.reason` 是**固定列舉**（`$defs/reason`），只有 `event.reason` 是任意的 name。duckd 回 `not_present`、`no_path` 等，整則 ack 會不合 schema、被 Nous 丟掉，工具只能等逾時回 `unknown`。
 - **整合線決定（2026-12-21）**：改 schema、在 `$defs/reason` **加列舉值**（B 線開 protocol PR；`protocol_version` 升不升照 protocol README 的規則，由那個 PR 定）。不用「最接近的現有值＋另外帶代碼」的做法。
 - 原則（整合線）：語意相同才沿用現有值；使用者要聽到不同說法的，各給新值。`tapgo` 的精確代碼放 `detail`。
-- **對照表：A、B、C 三方定案中**，定案後以 B 線的 protocol PR 為準。下面是 C 線 2026-12-21 的版本（B 線提案＋A 線列的完整清單＋`tapgo` 的全部代碼）：
-
-| `tapgo` 或 duckd 的代碼 | ack `reason` | 新值？ |
-|---|---|---|
-| 在場檢查沒過（§3.2） | `not_present` | 新 |
-| `no_path`、`outside_map`、`unknown_area`、`not_standable` | `no_path` | 新 |
-| `forbidden` | `forbidden` | 新 |
-| `too_far_distance`、`too_far_uncertain`（兩個都說「太遠」；不併進 `not_localized`，不然會說成「不知道自己在哪」，B 線） | `too_far` | 新 |
-| `already_here`（C 線建議拒絕，不做「受理後馬上完成」：比較簡單、也照實） | `already_there` | 新 |
-| `dock_not_installed`（`dock_installed` 關著） | `dock_not_installed` | 新 |
-| `no_dock`（沒設定充電座的位置；B 線提案叫 `no_home`） | `no_home` | 新 |
-| `voice_not_listening`（ack 時 duckd 若已知道停止句沒在聽） | `voice_not_listening` | 新 |
-| `busy` | `busy_mission` | 沿用 |
-| `operator_driving` | `controller_active` | 沿用 |
-| `low_voltage` | `low_battery` | 沿用 |
-| `pose_unknown` | `not_localized` | 沿用 |
-| `unknown_place`（地點 id 不在地圖上） | `unknown_name` | 沿用 |
-| `lock_unreadable`、`duckd_unreachable`、`check` 本身失敗或逾時 | `internal` | 沿用 |
-| 身體檢查：throttled、量不到電壓（A 線） | `hardware_fault` | 沿用 |
-| 導航沒裝或沒開 | `unsupported` | 沿用 |
+- **對照表以 protocol README 為準**：[`protocol/README.md`「用說的叫鴨子去家裡某處：ack 原因」](../../protocol/README.md#用說的叫鴨子去家裡某處ack-原因2026-12-21不升版號)（#317，A、B、C 三線 2026-12-21 同意）。這裡不另外留一份，避免兩份走樣。`tapgo` 的代碼名稱不改，精確代碼放 ack 的 `detail`。
+- 定案時和 C 線初版的差別：「太遠」分成 `too_far_distance`、`too_far_uncertain` 兩個值；沒有充電座用 `no_dock`（不是 `no_home`）。
+- **`already_here` → `already_there`（拒絕）**。回充例外：鴨子已經在座前（離回充第一段的目標點不到到點容許距離）不算 `already_here`，照樣受理，接著轉身、倒退（`tapgo` 的 `here_ok`，#316）。
 
 - 出發後的失敗走 `mission_failed` 事件，`event.reason` 是 name 格式，不用改 schema。導航的失敗原因（例如 `cancelled`、`blocked`、`dock_failed`）放 `reason`，細的原因放 `data.cause`／`data.detail`（例如 `cancelled`＋`cause: local_voice`）。
 
@@ -123,7 +106,7 @@
 **使用者第二次決定（第 10 題，整合線轉述）**：「回家就直接回充電座」。**不做**初稿提的過渡版（充電座到位前只走到座前）。`return_home` 就是回充：走到座前 → 轉身 → 倒退進座 → 等充電訊號。
 
 **照實寫的現況**（2026-12-21）：
-- **充電座實體**：已做好，是**配現在履帶底盤的那一版**（使用者 2026-12-21：「做好了」、「是，履帶版」，整合線轉述）。C 線沒有看過實物，尺寸、觸點高度都沒量過，實機步驟第 1、2 步照舊要做。開上去會不會充電，整合線還在問，**未確認**。參考：ADR-0004 的設計 v0（`hardware/dock/`，CAD 見 [`dock-cad-2026-11-13.md`](../validation/dock-cad-2026-11-13.md)）當初是照雙足鴨子畫的；履帶車只在模擬裡和扶手內寬比過（每邊 30.3 mm 間隙）。
+- **充電座實體**：已做好，是**配現在履帶底盤的那一版**（使用者 2026-12-21：「做好了」、「是，履帶版」，整合線轉述）。C 線沒有看過實物，尺寸、觸點高度都沒量過，實機步驟第 1、2 步照舊要做。使用者 2026-12-24 說「履帶版充電座已完成，推進去會充電」（整合線轉述）：充電座這端的線路照使用者說已接好，**沒有量測**；鴨子這端怎麼知道自己在充電仍然沒有感測（§2.4.1 第 3 項）。參考：ADR-0004 的設計 v0（`hardware/dock/`，CAD 見 [`dock-cad-2026-11-13.md`](../validation/dock-cad-2026-11-13.md)）當初是照雙足鴨子畫的；履帶車只在模擬裡和扶手內寬比過（每邊 30.3 mm 間隙）。
 - **鴨子從來沒有實機靠座過**，第一次都還沒做。
 - **鴨子側沒有充電量測**：duckd 沒有任何「正在充電」的訊號來源（duckd 的 `docked_charging` 一律是「不知道」，`SensorFrame.charging` 一直是空的）。所以 `docked`／`charging_started` 都**沒辦法由量測確認**。導航的靠座流程倒退到底等不到訊號，會判定沒對準、退出重試，3 次後以 `dock_failed`（`detail: no_charging_signal`）結束。依 ADR-0001，「已在充電」以電氣訊號為準，不能用「倒退到底了」代替。
 - 導航程式的靠座流程只在**平面運動學模擬**與單元測試跑過，最近一次是 [`tracks-narrow-dock-sim-2026-12-13.md`](../validation/tracks-narrow-dock-sim-2026-12-13.md)（1440 趟）。那次的模擬**有假的標籤鏡頭在修正位置**（`MockTagCamera`），充電訊號也是 mock；第一階段的實機沒有標籤定位（ADR-0028）。
@@ -144,7 +127,7 @@
 | # | 缺口 | 誰 | 現況 |
 |---|---|---|---|
 | 1 | 充電座實體對不對得上履帶車：扶手內寬、V 形座高度、觸點高度要對得上履帶車背後的觸片 | 使用者、硬體 | 使用者說是履帶版、已做好（12-21，整合線轉述）；沒看過實物、沒量過 |
-| 2 | 開上去會不會充電：充電座的輸出與保護電路（ADR-0004 §2.3：平常不輸出、偵測到鴨子才開；鴨子外露觸片不能帶電）、鴨子背後觸片接到電池 | 使用者、硬體 | 整合線在問 |
+| 2 | 開上去會不會充電：充電座的輸出與保護電路（ADR-0004 §2.3：平常不輸出、偵測到鴨子才開；鴨子外露觸片不能帶電）、鴨子背後觸片接到電池 | 使用者、硬體 | 使用者 12-24 說推進去會充電（整合線轉述，未量測：沒量過輸出電壓、沒確認保護電路） |
 | 3 | **鴨子側的充電量測**：要有一個電氣訊號（例如觸片上有沒有充電座的輸出電壓）接進 duckd。使用者 2026-11-26 決定不加電流感測（ADR-0004 §6 第 3 題、ADR-0012 §3.5），所以不能靠量充電電流，`status` 回報，導航讀成 `SensorFrame.charging` | 硬體、A 線（duckd）、C 線（讀進來） | **沒有**。沒有這一項，靠座流程一定以 `dock_failed` 結束，也不能說「已在充電」。介面還沒定 |
 | 4 | 充電座的位姿：控制台設的「鴨子的家」覆蓋檔要能當靠座流程的充電座位置 | C 線 | 實作 PR 接上（單元測試層級）。以前靠座流程只讀地圖本體的 `dock` 段，真實地圖上那段是掃地機的舊座 |
 | 5 | 靠座流程接進 `tapgo` 的執行器（以前 `tapgo run` 只會走到一個點） | C 線 | 實作 PR 做（單元測試＋假 duckd） |
@@ -228,13 +211,17 @@
 3. Nous 收到 `announcing`，讓鴨子說複誦句：「我要去〈地點名稱〉」或「我要回充電座」。地點名稱只有 Nous 知道，所以複誦由 Nous 生成、鴨子播。
 4. duckd 等複誦播完再開 `tapgo run`：
    - 以 presence 從 `speaking` 回到其他狀態為準；
-   - 最多等 10 s。逾時就照樣出發，並在事件裡記 `announce_timeout`。
-   - **第 8 題（決定：加）**：從複誦播完起算，等滿 **3 s** 才開 `tapgo run`。逾時（`announce_timeout`）的情況也從逾時那一刻起算 3 s。
+   - **只認受理之後才開始的 `speaking`**：受理當下 Nous 正在講的那句（工具回來之前的閒話）不算複誦。
+   - **複誦逾時不出發**（整合線 2026-12-21 提出的收緊，**使用者 2026-12-24 確認維持**：「複誦沒播完就不出發：維持」，整合線轉述）：ack 之後 10 s 內沒有出現「受理之後才開始、而且已經結束」的 `speaking`，就**不開 `tapgo run`**，任務以 `mission_failed`、`reason: announce_timeout` 結束（名稱以 A 線實作為準），車不動。
+     - 理由（整合線對使用者原話的解讀）：使用者說「複誦後直接執行（有不對我會叫停）」，出發的前提是他聽到複誦；沒複誦就出發，他不知道鴨子要去哪，也沒機會叫停。
+     - 初稿是「逾時照樣出發、事件記 `announce_timeout`」，已改掉；所以已出發的任務不會再帶 `announce_timeout`。
+   - **第 8 題（決定：加）**：從複誦播完起算，等滿 **3 s** 才開 `tapgo run`。
    - `tapgo run --origin voice` 出發前檢查 duck-voice 這個任務的 `listening: true`（§4.1.2）；沒有就不出發（`voice_not_listening`）。
 5. `tapgo run` 再檢查一次（ADR-0030 §4.2），然後出發。
    - 出發後的第一筆前進或轉動之前，發 `mission_progress {phase: "departing"}`。
    - 之後照 ADR-0030 §6.2 轉事件。
 6. 第 2～5 步之間聽到停止句，或收到 `cancel_mission`／`stop`：任務以 `cancelled` 結束（`cause: local_voice` 等），車不會動。
+7. **出發後 Nous 斷線（duck-link 租約斷掉）：語音任務繼續走**（使用者 2026-12-24 確認：「Nous 斷線時走到一半的語音任務：繼續走」，整合線轉述）。停止句、禁區、電壓、緊急停止都在鴨子本機判斷，不需要 Nous；本機停止句沒在聽時照 §4.1.2 停車。結果事件等連線恢復後才送得到 Nous（duck-link 沒有補送）。
 
 **複誦說完到履帶開始動之間的空檔**（照現有流程，**都沒在 Pi 上量過**）：
 
@@ -256,7 +243,7 @@
 - 兩個做法：
   - a. Nous 收到 ack 時先回 `unconfirmed`，等 `departing` 事件才算 `confirmed`。
   - **b（採用）**：Nous 的工具收到 ack `accepted`，並讀回 `mission_progress {phase: announcing}` 就回傳 `confirmed`，語音模型這時才念複誦。工具說明寫清楚「`confirmed` 代表已受理、正在複誦，還沒出發」。
-- 不選 a 的理由（整合線）：a 要等 `departing`，而 duckd 要等複誦播完才開 `tapgo run`。工具在等 `departing`、duckd 在等複誦，兩邊互等，10 s 後 duckd 照 §3.3 第 4 步的逾時不經複誦就出發，等於拿掉使用者唯一的把關（複誦）。
+- 不選 a 的理由（整合線）：a 要等 `departing`，而 duckd 要等複誦播完才開 `tapgo run`。工具在等 `departing`、duckd 在等複誦，兩邊互等，初稿的 duckd 在 10 s 後會不經複誦就出發，等於拿掉使用者唯一的把關（複誦）；現在第 4 步改成逾時不出發，a 案則會讓每趟語音任務都逾時失敗。
 
 - **schema**：`announcing`、`departing` 是 `phase`，`docked`、`detail` 放 `data`，都是現有欄位；ack 的拒絕原因要加列舉值（§2.3.1）。
 
@@ -392,7 +379,7 @@ D 線提出三個缺口（經整合線轉給 A、C 線）。A 線提了合併格
 | 線 | 內容 | 驗證層級 |
 |---|---|---|
 | C 線（導航） | 1. `tapgo check`／`run` 加 `--place <id>`（地圖上的地點）與 `--return-home`（回充：靠座流程接進執行器、充電座位姿取自控制台設的鴨子的家；沒有 `--dock-installed` 時拒絕 `dock_not_installed`，§2.4）。<br>2. 階段改變事件與節流（§4.3），含 `departing`。<br>3. `head-look`：#298。<br>4. §4.1.2：`tapgo run --origin voice --mission-id`、任務中送 `mission` 心跳、出發前讀 `mission_listen`（`voice_not_listening`）、收到 `stop_phrase`／`voice_not_listening` 停車時以 `cancelled` 結束。 | 單元測試＋假 duckd（mock），合成地圖 |
-| A 線（duckd） | 1. `go_to`、`return_home` 從 `unsupported` 改成：在場檢查（§3.2，記本機 `wake_word` 時間與 presence）→ `tapgo check` → 身體檢查 → ack → `announcing` → 等複誦播完（最多 10 s）→ 開 `tapgo run`。<br>2. 子行程管理、JSON 行轉 duck-link 事件。<br>3. `cancel_mission`、`stop`、`mission_status`、`where`、`places`。<br>4. 收 duck-voice 的 `stop_phrase`，用操作者身分停車。<br>5. 任務心跳（§4.1.2）：本機指令 `mission`（導航送）；語音任務從 ack 起自己送；轉成 UDP 8794 `kind: mission`（每 0.5 s、ttl 1 s）。不沿用 presence，因為 presence 歸 Nous 管、會帶動頭和眼睛，任務狀態歸 duckd 管。`PresenceRelay` 加 `mission()`。<br>5b. 收 8793 的 `mission_ack`，在 `status`／`drive-status` 回報 `mission_listen`；語音任務中約 1 s 沒收到 `listening:true` 就停車（`voice_not_listening`）。收 `stop_phrase` 停車、release 看路、發事件。<br>6. `dock_installed`（預設 false；false 時 `return_home` 回 `rejected`、`dock_not_installed`，true 時把 `--dock-installed` 傳給 `tapgo`）。<br>6b. 鴨子側充電量測接進 `status`（§2.4.1 第 3 項，等硬體）。<br>7. `capabilities.navigation` 照實回報。<br>8. §3.2 的對話追蹤（`started_by_local_wake`、`started_at`、`last_active_at`、Nous 送過 presence）與 `lease_ok` 檢查；本機喚醒後 10 分鐘上限（第 7 題）。<br>9. 複誦播完後等 3 s 才開 `tapgo run`（第 8 題）。 | duckd 單元測試（mock，用假的 `tapgo`），之後實機 |
+| A 線（duckd） | 1. `go_to`、`return_home` 從 `unsupported` 改成：在場檢查（§3.2，記本機 `wake_word` 時間與 presence）→ `tapgo check` → 身體檢查 → ack → `announcing` → 等受理之後才開始的複誦播完（最多 10 s，逾時不出發、`announce_timeout`）→ 再等 3 s → 開 `tapgo run`。<br>2. 子行程管理、JSON 行轉 duck-link 事件。<br>3. `cancel_mission`、`stop`、`mission_status`、`where`、`places`。<br>4. 收 duck-voice 的 `stop_phrase`，用操作者身分停車。<br>5. 任務心跳（§4.1.2）：本機指令 `mission`（導航送）；語音任務從 ack 起自己送；轉成 UDP 8794 `kind: mission`（每 0.5 s、ttl 1 s）。不沿用 presence，因為 presence 歸 Nous 管、會帶動頭和眼睛，任務狀態歸 duckd 管。`PresenceRelay` 加 `mission()`。<br>5b. 收 8793 的 `mission_ack`，在 `status`／`drive-status` 回報 `mission_listen`；語音任務中約 1 s 沒收到 `listening:true` 就停車（`voice_not_listening`）。收 `stop_phrase` 停車、release 看路、發事件。<br>6. `dock_installed`（預設 false；false 時 `return_home` 回 `rejected`、`dock_not_installed`，true 時把 `--dock-installed` 傳給 `tapgo`）。<br>6b. 鴨子側充電量測接進 `status`（§2.4.1 第 3 項，等硬體）。<br>7. `capabilities.navigation` 照實回報。<br>8. §3.2 的對話追蹤（`started_by_local_wake`、`started_at`、`last_active_at`、Nous 送過 presence）與 `lease_ok` 檢查；本機喚醒後 10 分鐘上限（第 7 題）。<br>9. 複誦播完後等 3 s 才開 `tapgo run`（第 8 題）。 | duckd 單元測試（mock，用假的 `tapgo`），之後實機 |
 | duck-voice（整合線指派） | **停止句（前提）**：<br>• 停止句的偵測開關和喚醒詞分開（缺口 3）：有 `kind: mission`、`active:true` 的心跳（UDP 8794）就偵測，到任務結束為止；presence 不是 idle 時也要偵測。<br>• 每收到一次心跳回一次 `mission_ack`（`listening`、`reason`、`degraded`，§4.1.2）。<br>• 鴨子自己說話時不暫停（ADR-0010 §4）。但複誦那幾秒預期聽不清楚（§4.1.1，第 11 題）；履帶噪音也可能吃掉停止句，要實機量。<br>• 透過 UDP 8793 送給 duckd。<br>• 確認句**不做**（使用者第 1、2 題）。 | 單元測試（合成語音 fixture，**不是辨識率**）；實機量行駛中漏聽率（§4.1） |
 | B 線（AIOS，**C 線不動 AIOS**） | 在 `~/AIOS-duck-link` 的分支，`NOUS_DUCK` 旗標預設關：<br>1. 地點名稱 → id 的對照，只放 Nous 本機設定。<br>2. `go_to`、`return_home` 只在鴨子終端的對話提供。<br>3. 收到 `announcing` 讓鴨子說複誦句：只說要去哪；回家說「回充電座」。<br>4. ack 原因（§2.3.1 的對照表）與 `mission_failed` 原因的人話對照，以及 `dock_not_installed`、`no_dock`、`dock_failed` 的說法。<br>5. `confirmed` 的語意照 §3.3 的 b（整合線決定）。<br>6. 主動講任務結果（列為後續；在那之前語音任務不帶 `--no-fail-express`，§3.3）。<br>AIOS 的 PR 合不合，由使用者決定。 | AIOS 的 fixture 測試（mock 鴨子） |
 | J 線（控制台） | 顯示「語音任務進行中」與停止鈕；現在的停止鈕本來就有效。`navgo check` 撞鎖時回 `busy`，已經有。 | 單元測試＋假 duckd |
