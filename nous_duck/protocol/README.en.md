@@ -216,13 +216,15 @@ The event name `battery_low` already existed; this section defines its `data`. I
 | `source` | Always `servo_bus`: the servo battery only, not the Pi's supply, so it must not be described as the whole duck's charge |
 
 - **Sent once, only when it gets worse**: normal→`warn`, normal→`critical`, `warn`→`critical`. Recovery is not sent; the event can fire again only after the voltage has risen more than 0.15 V above the line and then dropped.
-- **Never sent late**: an event that happens while disconnected is not kept. If the voltage is already low when duckd restarts, nothing is sent either. On connecting, Nous reads `state.battery.alert_level`.
+- **Never sent late**: an event that happens while disconnected is not kept. If the voltage is already low when duckd restarts, nothing is sent either: **the first 10 seconds of voltage readings after startup count as the starting state**, so a movement blocked for low voltage in that time is not sent. On connecting, Nous reads `state.battery.alert_level`.
 - While the head is relaxed or the bus is lent out, the voltage cannot be read, so no new event fires.
 - The `L0`–`L4` levels, margin and time to get home planned in ADR-0012 §8 are not implemented and are not part of this.
 
 ## Privacy mode report (2026-12-24, no version bump)
 
-`state` gains an optional field `privacy_mode` so that Nous knows the duck's current privacy mode ([ADR-0006 §2.3](../docs/adr/ADR-0006-privacy-settings.md)). Its first use is whether a conversation next to the duck may use family memory ([ADR-0011 §3.2](../docs/adr/ADR-0011-duck-memory.md)). **The duck side is not implemented yet**: `privacy.mode` on the settings page is still planned. The Nous side is on an AIOS branch and has only passed unit tests.
+`state` gains an optional field `privacy_mode` so that Nous knows the duck's current privacy mode ([ADR-0006 §2.3](../docs/adr/ADR-0006-privacy-settings.md)). Its first use is whether a conversation next to the duck may use family memory ([ADR-0011 §3.2](../docs/adr/ADR-0011-duck-memory.md)). **The duck side is not implemented**, so the duck does not send this field today: `privacy.mode` on the settings page is still planned. The Nous side is merged into AIOS ([#178](https://github.com/pcpcchen-coder/AIOS/pull/178), [#183](https://github.com/pcpcchen-coder/AIOS/pull/183)) and has only passed unit tests.
+
+**There will be no guest mode** (user decision, 2026-12-24, [ADR-0011 §11.1](../docs/adr/ADR-0011-duck-memory.md#111-2026-12-24-的補充決定) item 14). The field and the value `guest` both stay, with nothing removed and no version bump; the duck will not send `guest`.
 
 | Value (loose to strict) | Memory in conversations next to the duck |
 |---|---|
@@ -230,12 +232,12 @@ The event name `battery_low` already existed; this section defines its `data`. I
 | `guest`, `night`, `full` | Neither used nor written, and Nous says so |
 | Any other value | Treated as the strictest, `full` |
 
-- **`night` blocks memory just like `guest`.** Speech alone can switch from `guest` to `night` (it counts as tightening), so if `night` allowed memory, one sentence from a guest would open it. ADR-0011 §3.2 originally allowed writing at night; loosening this needs the user's decision and a change to the tightening order first.
+- **`night` blocks memory.** The user agreed to this rule on 2026-12-24, and loosening it is the user's decision. The original reason was to keep a guest from opening memory by switching to `night` with one sentence; without guest mode it no longer applies.
 - **Not an enum.** The format is `name` (lowercase letters, digits and underscores). When a mode is added later, an old Nous does not drop the whole `state` because it fails validation.
-- **Field missing**: once a `state` has arrived, this means an old duck, and everything works as usual. **No `state` received yet, or disconnected**: unknown, so Nous does not use memory for now. A `state` left over from the previous connection does not count.
+- **Field missing, no `state` received yet, or disconnected**: memory works as usual (user decision, 2026-12-24; it used to stay off). If the last value the duck reported was anything other than `normal`, a disconnect does not loosen it and that value still applies.
 - **A conversation takes the strictest value it has seen**: once any value other than `normal` appears, memory stays off until the next wake. On the switch, Nous ends a call that already carries memory and starts it again; content already sent to the voice model cannot be taken back.
 - **Duck to Nous only.** Nous cannot change the duck's mode with it. Loosening follows ADR-0006 §3.
-- **Do not send a mode the duck does not really enforce.** Guest mode in ADR-0006 also means no identity recognition, no looking for people on its own, and not entering bedrooms; until these work, the duck must not report `guest`.
+- **Do not send a mode the duck does not really enforce.** For example, night mode in ADR-0006 also means not walking around on its own and making no sound; until these work, the duck must not report `night`.
 - When the mode changes the duck sends an extra `state` at once; on a normal connection Nous knows within about 1 second. If the duck cannot read its own setting it sends `full` (ADR-0006 §3).
 
 ## Wake-up errands (2026-12-24, no version bump)
@@ -325,7 +327,7 @@ Changes since v0 (none bumped the version; see the [version rule](#version-rule-
 | 2026-12-24 (revised) | when to send `move`: from "only to a duck that lists `move_limits`" to "a duck that lists `move_limits` or `look_relative`", and the causes `move_disabled` and `move_not_available` are written down. Wording only; schema validation is unchanged | a duck that lists neither still gets no `move`; a new duck without `move_limits` answers `rejected unsupported` and does not move |
 | 2026-12-24 | `data` fields of the `battery_low` event (duck side: unit tests only) | schema unchanged; a Nous that does not know them ignores them |
 | 2026-12-24 (revision 2) | One more known value, `await_reading`, for `state.battery.charging_why` (ADR-0033 §4.2) | The schema does not change: the field is an open name string, and a Nous that does not recognise the value treats it as reason unknown |
-| 2026-12-24 | `state.privacy_mode` (not implemented on the duck yet) | an old Nous ignores the field and memory works as before; an old duck does not send it and a new Nous uses memory as usual |
+| 2026-12-24 | `state.privacy_mode` (not implemented on the duck; no guest mode, the field stays) | an old Nous ignores the field and memory works as before; an old duck does not send it and a new Nous uses memory as usual |
 | 2026-12-24 | `hello.errands`, commands `errand_list`, `errand_create`, `errand_cancel`, `errand_notice`, `errand_unattended_off`, events `errand_changed`, `errand_unattended_changed` (ADR-0035; neither side has implemented it yet) | Ignores `hello.errands`; the new commands and events are sent only to an end that lists it |
 
 ## Responsibility

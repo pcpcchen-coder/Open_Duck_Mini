@@ -90,6 +90,12 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
                                    "nous": (getattr(core, "peer", None) or {}).get("wake_silence_s")},
                 "settings_inactive": core.settings_inactive() if hasattr(core, "settings_inactive") else None,
             }
+    if isinstance(cmd, str) and cmd.startswith("errand-"):
+        # 委託單（ADR-0035）：只有設定頁與本機用。service 自己有鎖，這裡不能拿著 core.lock 呼叫
+        errands = getattr(core, "errands", None)
+        if errands is None:
+            return {"ok": False, "code": "errands_off", "error": "duckd started without --errands"}
+        return errands.handle(cmd, request)
     if cmd == "express":
         # 本機預覽表情（設定頁的「在鴨子上預覽」）：最多 10 秒，之後回到 presence 決定的表情。
         # 這是站在鴨子旁邊的人在看樣子，不是 Nous 的要求，所以不套用「Nous 能叫哪些表情」的限制。

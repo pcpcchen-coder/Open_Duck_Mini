@@ -24,7 +24,9 @@ def build() -> list[dict]:
     from test_front_service import Harness, status  # noqa: E402  測試裡的假 duckd 與合成鏡頭
 
     from duck_perception.synthetic_floor import FloorScene, SceneBox  # noqa: E402
-    from duck_perception.uvc import CameraBlocked  # noqa: E402
+    from duck_perception.uvc import CameraBlocked, CameraError  # noqa: E402
+
+    from duck_perception.eyes_gate import RING_NOT_SHOWN  # noqa: E402
 
     out: list[dict] = []
 
@@ -64,8 +66,20 @@ def build() -> list[dict]:
     take("head_parked", "頭停放：head_pose，head.blocked = parked（導航直接失敗）", hz)
 
     hz = Harness()
+    hz.open_error = CameraError("找不到鏡頭")
+    take("camera_off", "任務中但鏡頭開不起來（沒接）：camera_off", hz)
+
+    hz = Harness()
     hz.open_error = CameraBlocked("眼睛沒在顯示，不開鏡頭：no eyes heartbeat")
-    take("camera_off", "任務中但鏡頭開不起來（眼睛沒在顯示）：camera_off", hz)
+    take("eyes_down", "任務中但眼睛沒在顯示，不准開鏡頭：eyes_down", hz)
+
+    hz = Harness()
+    hz.open_error = CameraBlocked("眼睛沒畫出青色環", RING_NOT_SHOWN)
+    take("ring_not_shown", "任務中但眼睛沒畫出青色環，鏡頭關掉：ring_not_shown", hz)
+
+    hz = Harness()
+    m = hz.svc.step("privacy")
+    out.append({"name": "privacy", "what": "隱私設定不准開鏡頭：privacy", "message": m})
 
     hz = Harness(calib=None, calib_error="file not found")
     take("no_calibration", "沒有校正檔：no_calibration，不開鏡頭", hz)

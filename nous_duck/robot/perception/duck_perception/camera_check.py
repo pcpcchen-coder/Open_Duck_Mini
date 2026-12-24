@@ -3,6 +3,9 @@
     python -m duck_perception.camera_check stats  [--seconds 3]   # 幀率、兩眼亮度與清晰度、左右相關、左右位移的正負號
     python -m duck_perception.camera_check cover  [--eye left]    # 請人遮住鴨子的一邊鏡頭，看哪一半變暗（決定 --swap-eyes）
     python -m duck_perception.camera_check aspect [--mode …]      # 每一眼是「整張縮小」「裁中間再縮小」還是「只取中間」（決定 --fit）
+    python -m duck_perception.camera_check ring                   # 故意不告訴 duckd 鏡頭開了，看鏡頭會不會自己關（約 3 秒）
+
+`ring` 期間鏡頭開著而眼睛**沒有**提示，跑之前要先跟使用者講清楚。它不是旁路：少了提示，鏡頭只會更早關。
 
 畫面正不正（上下顛倒）用 `duck_perception.live` 的 `upright`／`inverted` 計數：有人站在鏡頭前時，偵測到的兩眼應該在嘴角上面。
 """
@@ -16,7 +19,8 @@ import sys
 import time
 
 from . import camera_checks as cc
-from .uvc import DEFAULT_MODE_TEXT, CameraError, StereoMode, UvcStereoSource
+from .eyes_gate import RING_NOT_SHOWN
+from .uvc import DEFAULT_MODE_TEXT, CameraBlocked, CameraError, StereoMode, UvcStereoSource
 from .live import parse_mode
 
 
@@ -132,9 +136,28 @@ def cmd_aspect(a) -> dict:
     return out
 
 
+def ring_test(open_source, limit_s: float = 6.0, clock=time.monotonic) -> dict:
+    """不讓 duckd 知道鏡頭開了，環就不會變青色：鏡頭要自己關。`open_source(announce)` 開鏡頭。"""
+    src = open_source(lambda ok, detail: None)
+    t0 = clock()
+    try:
+        while clock() - t0 < limit_s:
+            src.grab()
+    except CameraBlocked as exc:
+        ok = exc.kind == RING_NOT_SHOWN
+        return {"ok": ok, "closed_after_s": round(clock() - t0, 2), "kind": exc.kind, "why": str(exc)}
+    finally:
+        src.close()
+    return {"ok": False, "closed_after_s": None, "kind": None, "why": f"{limit_s:g} 秒內沒有自己關，由程式關掉"}
+
+
+def cmd_ring(a) -> dict:  # pragma: no cover - 需要真的鏡頭
+    return ring_test(lambda announce: UvcStereoSource(mode=parse_mode(a.mode), announce=announce))
+
+
 def main(argv: list[str] | None = None) -> int:  # pragma: no cover - 需要真的鏡頭
     ap = argparse.ArgumentParser(description="真鏡頭的數字檢查（只印數字；使用者在場時跑）")
-    ap.add_argument("what", choices=("stats", "cover", "aspect"))
+    ap.add_argument("what", choices=("stats", "cover", "aspect", "ring"))
     ap.add_argument("--mode", default=DEFAULT_MODE_TEXT)
     ap.add_argument("--seconds", type=float, default=3.0)
     ap.add_argument("--eye", choices=("left", "right"), default="left", help="cover：請人遮鴨子的哪一邊")
@@ -147,12 +170,12 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - 需要真�
 
     cv2.setNumThreads(1)
     try:
-        out = {"stats": cmd_stats, "cover": cmd_cover, "aspect": cmd_aspect}[a.what](a)
+        out = {"stats": cmd_stats, "cover": cmd_cover, "aspect": cmd_aspect, "ring": cmd_ring}[a.what](a)
     except CameraError as e:
         print(f"鏡頭：{e}", file=sys.stderr)
         return 2
     print(json.dumps(out, ensure_ascii=False))
-    return 0
+    return 0 if out.get("ok", True) else 2
 
 
 if __name__ == "__main__":  # pragma: no cover

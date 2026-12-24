@@ -3,10 +3,10 @@
 狀態（2026-11-29 晚上）：**鏡頭換成 Waveshare AR0144 Stereo USB Camera (A)**（USB `26e0:ccb1`「CCB Camera」，[頭殼 §3.2](../../hardware/head_shell/README.md#32-鏡頭)），重新量過：YUYV 1280×360（每眼 640×360、完整視角）19.9 fps；整張鏡像、正立；人臉先縮到 320×180 再偵測，每秒 5 次、41 ms、一顆核心的 25%（[`camera-ar0144-2026-11-29.md`](../../docs/validation/camera-ar0144-2026-11-29.md)）。縮小後的偵測率**沒有量清楚**。
 之前那台「微控」（`1bcf:2d4f`）換給 Nous；它的量測（[`camera-uvc-2026-11-29.md`](../../docs/validation/camera-uvc-2026-11-29.md)）只適用於它，`find_camera` 也不再認它。
 **眼睛沒在顯示就不開鏡頭**（問 duckd 眼睛的心跳，串流中每 0.25 秒再查；不合格就不開或立刻關），鏡頭狀態每秒送給 duckd（[`camera-eyes-gate-2026-11-29.md`](../../docs/validation/camera-eyes-gate-2026-11-29.md)）。
-**還沒有**：眼睛外環的顯示（F 線）、雙目校正與估距。頭跟著臉轉使用者決定先不做（11-29），鏡頭之後主要用在定位導航。面板沒有回讀、硬體指示燈沒裝，所以鏡頭只在使用者知情的測試時開，不是常駐服務。
+**還沒有**：雙目校正與估距。頭跟著臉轉使用者決定先不做（11-29），鏡頭之後主要用在定位導航。鏡頭開著時眼睛外環變青色由 duckd 畫，2026-11-29 實機看過（[`eyes-ring-2026-11-29.md`](../../docs/validation/eyes-ring-2026-11-29.md)）。面板沒有回讀，所以鏡頭目前只在使用者知情的測試時開，還沒有部署常駐服務。
 **前方障礙偵測程式庫**（ADR-0029 PR 1，2026-12-20）：雙目視差→高出地面的點→機身座標障礙點與 `reason`，只在合成雙目 fixture（mock）上驗證（[`front-obstacles-synthetic-2026-12-20.md`](../../docs/validation/front-obstacles-synthetic-2026-12-20.md)）；校正流程（PR 2）只在合成棋盤格（mock）上驗證（[`front-calib-synthetic-2026-12-20.md`](../../docs/validation/front-calib-synthetic-2026-12-20.md)）；開鏡頭的互動校正程式（2026-12-21）只在合成棋盤格＋假 duckd 上測過（[`front-calib-run-synthetic-2026-12-21.md`](../../docs/validation/front-calib-run-synthetic-2026-12-21.md)）；送出服務（PR 3）只有單元測試；**還沒用真的鏡頭校正過、沒上 Pi**。
 **鏡頭服務**（ADR-0036 階段 1b，2026-12-24）：唯一會開鏡頭的常駐程式，分給前方障礙與「看到臉」的狀態；後者**預設關**。只在合成畫面（mock）與假 duckd 上測過，沒有部署（[`camera-service-synthetic-2026-12-24.md`](../../docs/validation/camera-service-synthetic-2026-12-24.md)）。
-驗證層級：單元測試（396 項）＋合成資料模擬＋**Pi 4 實機（使用者在場，只看數字；人臉與鏡頭部分）**。內參是名目值、**未校準**。
+驗證層級：單元測試（415 項）＋合成資料模擬＋**Pi 4 實機（使用者在場，只看數字；人臉與鏡頭部分）**。內參是名目值、**未校準**。
 紀錄：[`camera-ar0144-2026-11-29.md`](../../docs/validation/camera-ar0144-2026-11-29.md)（現在的鏡頭）、[`camera-uvc-2026-11-29.md`](../../docs/validation/camera-uvc-2026-11-29.md)（換掉的鏡頭）、[`perception-2026-11-25.md`](../../docs/validation/perception-2026-11-25.md)（合成資料）。
 
 ## 職責
@@ -34,6 +34,7 @@
 | `duck_perception/front_calib.py` | 前方障礙偵測的雙目校正參數：JSON 格式、檢查、讀寫、鏡頭姿勢（含低頭角度修正）、校正重映射 | ADR-0029 |
 | `duck_perception/front_obstacles.py` | 前方障礙偵測：StereoBM 視差→機身座標→高出地面 4 cm 的點→分格分團；走廊裡沒視差的成片「洞」也當成可能有東西→最多 64 點（標 `point_src`）、停車走廊的 `coverage`、給繞路用的 `seen`（偵測半寬 0.40 m）、`reason`；送給 duck-nav 的 JSON 與格式檢查 | ADR-0029 |
 | `duck_perception/front_service.py` | 前方障礙送出服務：導航的看路請求有效時才開鏡頭、讀 duckd 的頭角度、送 `front_obstacles` 到 UDP `127.0.0.1:8796`（單元測試，沒接真的鏡頭跑） | ADR-0029 |
+| `duck_perception/face_measure.py` | 看臉功能的限時量測（只印數字；使用者同意才跑） | ADR-0036 1b |
 | `duck_perception/camera_service.py` | 鏡頭服務：唯一會開鏡頭的常駐程式；隱私設定、借用、導航任務、休息時段的優先順序；前方障礙與看臉同一時間只跑一種 | ADR-0036 1b |
 | `duck_perception/face_state.py` | 「最近有沒有看到臉、在鴨子的哪一邊」：方位換算成身體座標、防抖、給 duckd 的 `face_state` 訊息與格式檢查（純邏輯） | ADR-0036 1b |
 | `duck_perception/camera_lock.py` | 一支鏡頭同時只給一個程式用；手動工具可以向常駐服務借，程式結束或當掉時自動歸還 | ADR-0036 1b |
@@ -56,7 +57,7 @@ cd nous_duck/robot/perception
 uv venv --python 3.13 .venv
 uv pip install --python .venv/bin/python -r requirements-dev.txt
 .venv/bin/python tools/fetch_models.py     # 沒有它會略過 2 項 YuNet 測試
-.venv/bin/python -m pytest tests -q         # 396 passed（沒有 YuNet 模型時 2 項略過）
+.venv/bin/python -m pytest tests -q         # 415 passed（沒有 YuNet 模型時 2 項略過）
 .venv/bin/python tools/stereo_error_table.py
 .venv/bin/python tools/front_obstacle_table.py
 ```
@@ -135,7 +136,8 @@ msg = front_obstacles_message(r, seq, t_capture, mock)   # ADR-0029 §8.2 的 JS
   導航（C 線 #298）從任務開始到結束每 0.5 s 都送看路請求（停下、原地轉、倒退也送，有沒有帶 `--front-camera` 都送），所以：
   任務中鏡頭不會因為倒退或原地轉而關；服務常駐、又有校正檔時，**沒帶 `--front-camera` 的任務也會開鏡頭**（導航不讀）。
   這符合「只在導航任務期間開」。
-  隱私設定不准鏡頭（或讀不到設定檔）時，任務中也不開，送 `camera_off`。
+  隱私設定不准鏡頭（或讀不到設定檔）時，任務中也不開，送 `privacy`；眼睛沒在顯示是 `eyes_down`、青色環沒畫出來是 `ring_not_shown`。
+  導航對原因不分種類，一律當看不清楚：停下，10 秒後任務失敗，原因寫在 `sensor_reason`。
 - 讀回裡沒有 `head_yaw` 或 `head_roll` 時當成頭不在位（`head_pose`），不當成 0。
 - 頭的角度用讀回的 `neck_pitch + head_pitch`；頭被借走、不在位、讀回太舊都回 `head_pose`。
 - 送緊湊 JSON 到 UDP `127.0.0.1:8796`（只准 loopback）。
@@ -144,7 +146,7 @@ msg = front_obstacles_message(r, seq, t_capture, mock)   # ADR-0029 §8.2 的 JS
 
 ### 鏡頭服務與「看到臉」（ADR-0036 階段 1b，2026-12-24）
 
-`camera_service` 是唯一會開鏡頭的常駐程式。`--face` **預設關**：指示燈裝好、使用者同意、實機量測之前不要開。
+`camera_service` 是唯一會開鏡頭的常駐程式。`--face` **預設關**：使用者同意、實機量測之前不要開。
 
 由上往下，第一個成立的算數：
 
@@ -153,13 +155,29 @@ msg = front_obstacles_message(r, seq, t_capture, mock)   # ADR-0029 §8.2 的 JS
 | `privacy.camera` 關、完全隱私、讀不到隱私設定 | 關（導航任務中也關） | null，`privacy` |
 | 手動工具（`live`、`camera_check`、`front_calib_run`）借用中 | 工具在用 | null，`busy` |
 | 導航任務中，結束後再等 5 秒 | 給前方障礙（有校正檔才開） | null，`mission` |
-| 訪客、夜間模式（整合線 2026-12-24 裁定，不是使用者的決定） | 關 | null，`privacy` |
 | 讀不到 duckd 的狀態 | 關 | null，`no_status` |
-| 休息時段（**使用者待決**） | 關 | null，`resting` |
+| 休息時段（使用者 2026-12-24 決定） | 關 | null，`resting` |
 | 其他 | 給人臉偵測 | 看到／沒看到／剛開始看 |
 
-- 休息時段先關，是因為現在那段時間開著沒有用途；**不是改掉 [ADR-0013](../../docs/adr/ADR-0013-camera-always-on-and-home-monitoring.md) 的鏡頭常開**，家庭監控做出來時照 ADR-0013 打開。
+- 使用者 2026-12-24 決定**不做訪客模式**（「訪客模式不做！」）。設定檔裡是訪客或夜間時和一般一樣；完全隱私照 ADR-0006 §2.3 的定義關鏡頭（設定頁現在選不到）。
+- 休息時段先關（使用者 2026-12-24：「建議：現在先關。」），因為現在那段時間開著沒有用途；**不是改掉 [ADR-0013](../../docs/adr/ADR-0013-camera-always-on-and-home-monitoring.md) 的鏡頭常開**，家庭監控做出來時照 ADR-0013 打開。
 - 眼睛沒在顯示時不准開、已開就關（`eyes_down`），恢復後自動重開。
+- **青色環沒在畫就關**（`ring_not_shown`）：開了 3 秒內 duckd 的 `eyes.ring` 要變成 `camera_on`（或 `camera_on+help`），之後不是青色超過 1 秒就關；duckd 沒有回報這個欄位（舊版）就不開。隔 30 秒才再試，因為每試一次鏡頭會開著約 3 秒而沒有提示。看臉在確認環是青色之後才開始偵測。套用到**所有**開鏡頭的程式（整合線 2026-12-24 裁定，不是使用者的決定）；代價是環畫不出來時導航會停下並失敗。3 秒與 1 秒是起點，還沒在實機上量。
+- **看臉功能不裝硬體指示燈**（使用者 2026-12-24：「建議：不裝指示燈，不等開關。 用眼睛螢幕呈現圖是，你設計．」；「圖是」整合線讀成「圖示」，沿用青色環是整合線的設計）。範圍只限看臉功能（1b）（「做看臉功能先」，整合線的讀法）。**限制**：螢幕斷電或排線鬆脫時，duckd 仍以為環畫好了，鏡頭可能開著而沒有任何看得見的提示，軟體查不出來。
+
+**部署前提**（少一項，導航任務中鏡頭也會一直關著、障礙偵測回報 `privacy`）
+
+1. 執行環境匯入得到 `duck_settings`：`robot/settings` 和 `robot/perception` 放在同一層，或另外裝好。
+2. `~/duck/settings/settings.json` 存在，而且跑服務的帳號讀得到；放在別的位置就加 `--settings-dir`。
+
+讀不到時，服務在原因改變時往 stderr 印一次「讀不到隱私設定，不開鏡頭：…」。
+
+**限時量測**（每次都要使用者同意開鏡頭；只印數字、不存影像）
+
+- `python -m duck_perception.camera_check ring`：故意不告訴 duckd 鏡頭開了，確認鏡頭約 3 秒會自己關。這幾秒**沒有**眼睛提示。
+- `python -m duck_perception.face_measure watch --seconds 1800`：跑和服務一樣的看臉，印偵測次數、變成看到臉的次數與左右、溫度、CPU。80 °C 或 `get_throttled` 不是 0 就自己停。
+- `python -m duck_perception.face_measure compare --seconds 60`：同一張畫面同時用 320 與 640 寬偵測。
+
 
 送到 duckd 的 UDP `127.0.0.1:8793`，每秒一次、有變就立刻送（格式 A 線 2026-12-24 同意；**duckd 還沒做接收端，現在會丟掉**）：
 
@@ -240,8 +258,7 @@ ssh -t duck-pi4 'cd ~/duck/d-line/perception && ~/duck/perception-venv/bin/pytho
 | 等什麼 | 到貨後要做 |
 |---|---|
 | 雙目鏡頭（11-29 接上；來源已寫） | 雙目校正（V1）取代名目內參（要使用者拿棋盤格，見驗證紀錄 §6）；用真人量偵測距離與角度誤差；幀率只有標示的一半的原因；估距誤差 |
-| 眼睛外環（F 線） | 照 `source: face` 的狀態顯示鏡頭開著；實機確認變色 |
-| 常駐之前 | 面板回讀或其他確認螢幕真的亮著的方法、硬體鏡頭指示燈 |
+| 家庭監控等 1b 以外的常駐用途之前 | 面板回讀或其他確認螢幕真的亮著的方法、硬體鏡頭指示燈（1b 不裝） |
 | 鏡頭裝上頭 | 光軸相對頭部關節的偏移；舵機回讀當 `gaze_at_capture`；頭轉動時的模糊 |
 | 麥克風陣列（XVF3800） | `sound` 訊息（DOA）；`SelectPolicy.SOUND` 實測 |
 | 實機走路（足底開關、IMU 校準、使用者在場） | D3 的增益、上限與正負號；走路時頭晃對偵測的影響 |
