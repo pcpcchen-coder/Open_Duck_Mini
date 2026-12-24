@@ -183,6 +183,7 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
                 if cmd == "drive-status":
                     vm = getattr(core, "missions", None)
                     extra = {} if vm is None else {"mission_listen": vm.listen_view(now), "voice_stop": vm.voice_stop}
+                    extra["dock_power"] = core.dock.report_view(now)  # 給導航的回充確認窗（ADR-0033 §6.1）
                     return {"ok": True, **t.snapshot(now), **extra}
                 if cmd == "drive-stop":
                     return t.stop(now, f"local drive-stop（{source}）", source=source)

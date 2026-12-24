@@ -134,7 +134,7 @@ v0 的重點：
 
 ## 充電座插座與電量回報（2026-12-24，不升版號，ADR-0033 提議）
 
-[ADR-0033](../docs/adr/ADR-0033-dock-plug-charging-and-power-report.md)（**提議、未採用**）：充電座的變壓器插在一顆智慧插座上，Nous 從家裡的智慧家庭中控讀那顆插座的功率，判斷「充電座有沒有在供電」，再告訴鴨子；另外把鴨子量得到的電量資訊放進 `state`，讓 Nous 能完整回報。插座有功率計量（使用者 2026-12-24 確認）；中控走區網還是雲端讀它還沒釐清，兩條路都支援。這一節的欄位先定介面，鴨子端還沒實作。照[版本規則](#版本規則什麼時候可以不升版號2026-12-21-寫明)只新增，`protocol_version` 維持 `"0.1"`：
+[ADR-0033](../docs/adr/ADR-0033-dock-plug-charging-and-power-report.md)（**提議、未採用**）：充電座的變壓器插在一顆智慧插座上，Nous 從家裡的智慧家庭中控讀那顆插座的功率，判斷「充電座有沒有在供電」，再告訴鴨子；另外把鴨子量得到的電量資訊放進 `state`，讓 Nous 能完整回報。插座有功率計量（使用者 2026-12-24 確認）；中控走區網還是雲端讀它還沒釐清，兩條路都支援。鴨子端 2026-12-24 實作（ADR-0033 批 2，只有單元測試，沒有接過真的 Nous 或插座）；Nous 端的插座監看另外做。照[版本規則](#版本規則什麼時候可以不升版號2026-12-21-寫明)只新增，`protocol_version` 維持 `"0.1"`：
 
 - **`hello.dock_power: true`**（鴨子才有、可省略）：鴨子收得下 `dock_power`。**Nous 只送給帶了它的鴨子。**
 - **新指令 `dock_power`**（Nous → 鴨子，約每 10 s 一次，狀態一變就立刻送）。
@@ -182,7 +182,11 @@ v0 的重點：
   - **結果**：ack `accepted` 只代表「開始動」，**沒有** `mission_id`（不是任務）。做完、被停或失敗時送現有的事件 `walk_done`，帶同一個 `request_id`：
     - `data.kind: "move"`，`data.result` 是 `done`／`stopped`／`failed`；
     - `data.requested`（原本要的距離或角度）、`data.actual {distance_m, turn_deg}`（里程與陀螺儀讀值）、`data.duration_s`；
-    - `event.reason` 放原因（name 格式，A 線 2026-12-24 確認）。`stopped`：`local_voice`（停止句）、`voice_not_listening`、`stop`（Nous 的 stop）、`operator`（控制台）、`superseded`（新的 `move`）。`failed`：`low_voltage`、`imu_lost`、`timeout`、`estop`、`fell`、`hardware_fault`、`not_started`（履帶開不起來，例如沒有校正檔或 IMU 零偏還沒好）。
+    - `event.reason` 放原因（name 格式，A 線 2026-12-24 確認）。`stopped`：`local_voice`（停止句）、`voice_not_listening`、`stop`（Nous 的 stop）、`operator`（控制台）、`superseded`（新的 `move`）。`failed`：`low_voltage`、`imu_lost`、`timeout`、`estop`、`fell`、`hardware_fault`、`tilt`（車身傾斜停車）、`tilt_unknown`（讀不到傾角）、`not_started`（履帶開不起來，例如沒有校正檔或 IMU 零偏還沒好）。
+    - `reason: low_voltage` 時帶 `data.cause`：`drive_servo`（驅動舵機量到低電壓）或 `pi_under_voltage`（Pi 回報欠壓）。其他原因不帶。
+    - `data.pi_unmonitored_s`（可省略）：這一趟有幾秒讀不到 Pi 供電旗標；沒有就不帶。語音任務的 `mission_done`、`mission_failed` 也可能帶。有這個欄位時，沒停下來不代表沒欠壓。
+    - 注意：任務事件的 `data.cause` 是導航失敗或取消的原因，和 `walk_done` 的這個欄位不是同一組值。
+    - 傾斜（`tilt`、`tilt_unknown`）從 duckd 的傾角停車（本 repo PR 345）開始才會出現。出發前就被擋下時，ack 是 `fallen`（傾斜中）或 `hardware_fault`（讀不到傾角），精確代碼在 `move` 的 `cause` 或 `go_to`、`return_home` 的 `detail`。Nous 看到精確代碼是 `tilt` 時不要說成「跌倒了」。
     - 開始前就被拒絕的走 ack 的 `reason`，不會有 `walk_done`。
 - **`hello.move_limits`**（鴨子才有、可省略）：`{forward_m, backward_m, turn_deg, speed_mps}`，使用者決定的是 0.5、0.2、180，慢速。**Nous 只對帶了它的鴨子送 `move`**，超過上限在 Nous 端就拒絕並說出上限。
 - **`look.relative`**（可省略）：`true` 時各軸的值是相對鴨子目前頭部目標的位移（弧度），不是絕對角度。只送給 `hello.look_relative: true` 的鴨子：舊的 duckd 會拒收（`look` 的 params 不收多的欄位）。
@@ -220,7 +224,7 @@ v0 之後的變更（都沒有升版號；規則見[版本規則](#版本規則�
 | 2026-12-04 | `hello.speech_emotions`、`express.until` | 忽略；`until` 只送給 hello 帶了 `speech_emotions` 的鴨子 |
 | 2026-12-04 | `hello.wake_silence_s` | 忽略 |
 | 2026-12-21 | ack reason 新增 `not_present`、`voice_not_listening`、`no_path`、`forbidden`、`too_far_distance`、`too_far_uncertain`、`dock_not_installed`、`no_dock`、`already_there`、`cancelled`（ADR-0032） | 舊的 Nous 丟掉那則 ack，工具結果 `unknown` |
-| 2026-12-24 | `hello.dock_power`、指令 `dock_power`、`state.battery` 新欄位、`state.pi_power`、`charging_*` 的 `data.signal: dock_plug`（ADR-0033 提議，兩端還沒實作） | 舊的 duckd 對 `dock_power` 回 `rejected invalid`（Nous 只送給 hello 帶了 `dock_power` 的鴨子）；舊的 Nous 忽略新欄位 |
+| 2026-12-24 | `hello.dock_power`、指令 `dock_power`、`state.battery` 新欄位、`state.pi_power`、`charging_*` 的 `data.signal: dock_plug`（ADR-0033 提議；鴨子端 2026-12-24 實作，只有單元測試） | 舊的 duckd 對 `dock_power` 回 `rejected invalid`（Nous 只送給 hello 帶了 `dock_power` 的鴨子）；舊的 Nous 忽略新欄位 |
 | 2026-12-24（修訂） | `dock_power` 的 params 與 `state.battery.dock_power` 多一個選填欄位 `evidence_age_s`；`state.battery.charging_why` 多一個已知值 `in_mission`，並從封閉列舉改成開放的 name 字串（ADR-0033 §6、§10） | params 是封閉物件，只認得前一列 schema 的鴨子會回 `rejected invalid`。加入時沒有任何鴨子宣告 `hello.dock_power`，第一個宣告的 duckd（批 2）就認得它，所以 Nous 不會送到不認得的一端。`state.battery` 端：#326 之前的 Nous 忽略這些欄位。**放寬 `charging_why` 是版本規則「只新增」之外的例外**，根據是這個欄位當天才由 #326 加入，還沒有任何一端實作或送出，放寬不會讓任何已存在的訊息變成不合法。這個例外只適用這一個欄位，其他封閉列舉不能照辦；只認得前一列 schema 的 Nous 會丟掉帶 `in_mission` 的整則 state，所以 AIOS 直接同步這一版，不先發布前一列那版 |
 | 2026-12-24 | 指令 `move`、`look.relative`、`hello.move_limits`、`hello.look_relative`、`ack.cause`、look 的 `applied.hold_s`（ADR-0034） | 忽略新欄位；新指令與 `relative` 驗不過就回 `rejected invalid`；只送給 hello 帶了支援欄位的鴨子 |
 | 2026-12-24（修訂二） | `state.battery.charging_why` 多一個已知值 `await_reading`（ADR-0033 §4.2） | schema 不變：它是開放的 name 字串，不認得的 Nous 當成「不知道原因」 |

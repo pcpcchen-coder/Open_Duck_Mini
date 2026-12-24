@@ -50,8 +50,8 @@ STOP_CANCEL_AFTER_S = 3.5
 TERM_AFTER_S = 2.0
 CHECK_TIMEOUT_S = 20.0
 #: duck-link 的事件列舉裡和任務有關、可以照原樣轉的
-FORWARD_EVENTS = ("mission_progress", "mission_done", "mission_failed", "docked", "undocked", "charging_started",
-                  "charging_stopped")
+#: 充電事件不轉：只由 duckd 自己送（dock_plug.py，ADR-0033 §10），不然會送兩次
+FORWARD_EVENTS = ("mission_progress", "mission_done", "mission_failed", "docked", "undocked")
 
 #: 精確代碼 → ack 的 reason（duck-link `$defs/reason`；ADR-0032 新增的 9 個值見 protocol PR #317，B／C／A 三方定案）。
 #: 精確代碼本身放 `detail`（給人看與除錯，Nous 不靠它選話）。表上沒有的代碼落到 internal。

@@ -153,6 +153,10 @@ def _stub_tracks(h, held=False, fault=()):
         def __init__(self):
             self.fault = list(fault)
             self.state = "off"
+            self.last_motion_t = None
+
+        def owner_view(self, now):
+            return None
 
         def _low_v_held(self, now):
             return {"reason": "low_voltage"} if held else None
