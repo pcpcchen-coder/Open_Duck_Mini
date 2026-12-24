@@ -92,7 +92,7 @@ def test_duplicate_tells_which_one_and_close_ones_only_warn(c):
 
 
 @pytest.mark.parametrize("bad", [{"place": "媽媽的房間"}, {"place": "Room A"}, {"place": ""}, {"place": None}, {"date": "明天"},
-                                 {"time": "7:00"}, {"time": 7}])
+                                 {"time": "7:00"}, {"time": 7}, {"date": "２０２７-０１-０１"}, {"time": "０７:００"}])
 def test_free_text_and_bad_times_never_reach_duckd_or_the_log(c, duck, store, bad):
     assert c.call("/api/errand_create", {**when(), **bad})[0] == 400
     assert not sent(duck, "errand-create") and not log_of(store)
@@ -181,14 +181,47 @@ def test_errands_flag_off_says_so():
 
 
 def test_view_leans_to_the_safe_side_when_fields_are_missing_or_odd():
-    v = er.status_view({"ok": True, "errands": [{"id": "x", "state": "new_state", "reason": "new_reason"}, "junk"], "places": None,
+    v = er.status_view({"ok": True, "errands": [{"id": "x", "state": "new_state", "reason": "new_reason"}], "places": None,
                         "switch": {"enabled": False}, "prerequisites": [{"id": "a", "status": "maybe"}]})
     assert v["errands"][0]["state"] == "new_state" and v["errands"][0]["notice_accepted"] is None and len(v["errands"]) == 1
     assert v["errands"][0]["reason"] == "new_reason"  # 不認得的代碼照原文
     assert v["unattended"]["checks"][0]["state"] == "unknown" and v["unattended"]["checks"][0]["blocks"] is True
     assert v["clock_synced"] is False and v["places"] == [] and v["returns_to_dock"] is False
-    assert er.status_view({"ok": True})["unattended"] is None  # 讀不到開關，不能當成關
-    assert er.status_view({"ok": True, "switch": {"enabled": "no"}})["unattended"] is None
+    assert er.status_view({"ok": True, "errands": []})["unattended"] is None  # 讀不到開關，不能當成關
+    assert er.status_view({"ok": True, "errands": [], "switch": {"enabled": "no"}})["unattended"] is None
+
+
+@pytest.mark.parametrize("reply", [
+    {"ok": True}, {"ok": True, "errands": None}, {"ok": True, "errands": {}}, {"ok": True, "errands": [{"id": "x"}, "junk"]},
+    {"ok": True, "errands": [{"place": "room_a"}]}, {"ok": True, "errands": [], "places": [], "rooms": 3, "limits": 3, "switch": 3, "prerequisites": 3},
+    {"ok": True, "errands": [], "switch": {"enabled": False}, "prerequisites": [{"id": [], "status": {}, "reason": []}]},
+    {"ok": True, "errands": [], "places_error": {}, "places": 5}, {"ok": True, "errands": [{"id": "x", "due_at_ms": float("inf")}]},
+    {"ok": False, "code": {"a": 1}, "error": None}, {"ok": False, "code": ["x"], "failed": [{"id": {}}]}, {"ok": False}])
+def test_malformed_replies_never_break_the_page(c, monkeypatch, reply):
+    monkeypatch.setattr(er.status, "duckd_request", lambda *_a, **_k: reply)
+    code, s = c.call("/api/errand_status")
+    assert code == 200 and s["reachable"] is True
+    if reply["ok"] and not (isinstance(reply.get("errands"), list) and all(isinstance(e, dict) and "id" in e for e in reply["errands"])):
+        assert s["supported"] is False and s["why"].startswith("讀不到")  # 不能看起來像「沒有預約」
+    assert c.call("/api/errand_cancel", {"id": "e_1"})[0] in (200, 409)
+
+
+@pytest.mark.parametrize("path,body", [("cancel", {"id": v}) for v in (None, "", 7, ["e_1"], "e 1", "媽媽", "x" * 65)]
+                         + [("replace", when(id=None)), ("trip_answer", {"run_id": "e 1", "smooth": True}), ("trip_answer", {"smooth": True})])
+def test_bad_ids_never_reach_duckd_or_the_log(c, duck, store, path, body):
+    assert c.call("/api/errand_" + path, body)[0] == 400
+    assert not duck.requests and not log_of(store)
+
+
+@pytest.mark.parametrize("reply", [None, {"ok": True, "errands": []}, {"ok": False, "code": "errands_off"}])
+def test_unreadable_switch_is_never_turned_on_but_can_be_turned_off(c, store, monkeypatch, reply):
+    asked = []
+    monkeypatch.setattr(er.status, "duckd_request", lambda req, *_a, **_k: asked.append(req["cmd"]) or reply)
+    code, r = c.call("/api/errand_unattended", {"enabled": True, "acknowledged": ["mac_notice", "route_and_undock"]})
+    assert code == 503 and "沒有打開" in r["error"] and asked == ["errand-list"]
+    assert log_of(store)[0]["result"] == "not_sent"
+    c.call("/api/errand_unattended", {"enabled": False})  # 關掉不看狀態，照樣送
+    assert asked[-1] == "errand-switch"
 
 
 def test_same_gate_as_other_actions(c, duck):

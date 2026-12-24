@@ -1087,18 +1087,18 @@ let walk = null, walkEl_ = null, hold = null, walkBusy = false, walkErr = "", pr
 const WALK_STATE = { idle: "沒有在走（duckd 握著匯流排）", preparing: "準備中：頭回正", launching: "啟動步態程式中（腿會軟約 1 秒）",
   walking: "步態程式握著匯流排", finishing: "結束中：停下、等兩腳著地", reclaiming: "收回中：duckd 重新接手", failed: "交接失敗", unknown: "不知道" };
 const HOLD_TIMEOUT_MS = 400;
-async function apiT(path, body, ms, keepalive) {  // 有逾時的 POST；逾時就當失敗
+async function apiT(path, body, ms, keepalive) {  // 有逾時的請求（body 是 undefined 就用 GET）；逾時就當失敗。lost＝沒有收到回覆，不知道對方做了沒
   const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ms);
-  const headers = { "Accept": "application/json", "Content-Type": "application/json", "X-Duck-Settings": "1" };
+  const get = body === undefined, headers = get ? { "Accept": "application/json" } : { "Accept": "application/json", "Content-Type": "application/json", "X-Duck-Settings": "1" };
   if (token) headers["X-Duck-Token"] = token;
   try {
-    const res = await fetch(path, { method: "POST", headers, body: JSON.stringify(body), cache: "no-store", signal: ctl.signal, keepalive: !!keepalive });
-    let data = null; try { data = await res.json(); } catch (e) { /* 不是 JSON */ }
+    const res = await fetch(path, { method: get ? "GET" : "POST", headers, body: get ? undefined : JSON.stringify(body), cache: "no-store", signal: ctl.signal, keepalive: !!keepalive });
+    let data = null; try { data = await res.json(); } catch (e) { if (ctl.signal.aborted) throw e; /* 不是 JSON */ }
     if (!res.ok || !data || !data.ok) throw (data || { error: "伺服器回應 " + res.status });
     return data;
   } catch (e) {
-    if (e && e.name === "AbortError") throw { error: "超過 " + ms + " ms 沒有回應" };
-    if (e instanceof Error) throw { error: "連不上鴨子（" + e.message + "）" };
+    if (e && e.name === "AbortError") throw { error: "超過 " + ms + " ms 沒有回應", lost: true };
+    if (e instanceof Error) throw { error: "連不上鴨子（" + e.message + "）", lost: true };
     throw e;
   } finally { clearTimeout(t); }
 }
@@ -1284,6 +1284,11 @@ const ER_STATE = { active: "有效", preparing: "準備中", running: "執行中
 const ER_RESULT = { completed: "跑完了", failed: "失敗", missed: "錯過了", voided: "作廢", cancelled: "已取消", reminded: "只提醒，沒有出發" };
 const ER_DUE = { remind: "時間到了只提醒、不出發", depart: "時間到了會自己出發" };
 const ER_CHECK = { ok: "成立", failed: "沒成立", unknown: "讀不到" };
+const ER_READ_MS = 5000, ER_SEND_MS = 8000;  // 伺服器問 duckd 一次最多等 3 秒，打開總開關會問兩次
+async function erSend(path, body) {
+  try { return await apiT(path, body, ER_SEND_MS); }
+  catch (e) { throw e.lost ? { error: "沒有收到鴨子的回覆，不知道有沒有成功。連上後請看頁面上的實際狀態。" } : e; }
+}
 const erAnswer = (smooth) => smooth ? "順利" : "不順利";
 const erDue = (v) => ER_DUE[v] || "時間到了會怎麼做：讀不到";
 function erWhen(local) {  // duckd 給的鴨子當地時間，只加上星期幾
@@ -1421,9 +1426,9 @@ function unattOn() {
 }
 async function unattSend(on, ack) {
   errandBusy = true; unattErr = ""; updateErrand();
-  try { await api("/api/errand_unattended", on ? { enabled: true, acknowledged: ack } : { enabled: false }); errandAsk = null; toast(on ? "已打開" : "已關掉"); }
+  try { await erSend("/api/errand_unattended", on ? { enabled: true, acknowledged: ack } : { enabled: false }); errandAsk = null; toast(on ? "已打開" : "已關掉"); }
   catch (e) {
-    unattErr = e.error || "原因不明"; errandAsk = null;
+    unattErr = e.error || "原因不明"; errandAsk = null; toast(unattErr, true);
     if (e.cause === "needs_ack" && e.unattended) errandAsk = e.unattended.checks.filter((c) => c.state !== "ok");
   } finally { errandBusy = false; await errandPoll(); }
 }
@@ -1445,7 +1450,7 @@ async function errandSave() {
 }
 async function errandDo(path, body, okText) {
   errandBusy = true; errandErr = errandNote = ""; updateErrand();
-  try { const r = await api(path, body); if (okText) toast(typeof okText === "function" ? okText(r) : okText); return r; }
+  try { const r = await erSend(path, body); if (okText) toast(typeof okText === "function" ? okText(r) : okText); return r; }
   catch (e) { errandErr = e.error || "原因不明"; toast(errandErr, true); return null; }
   finally { errandBusy = false; await errandPoll(); }
 }
@@ -1453,7 +1458,7 @@ async function errandPoll() {
   clearTimeout(errandPoll.t);
   const n = errandPoll.n = (errandPoll.n || 0) + 1;  // 只收最後一次問到的：慢回來的舊回覆不能蓋掉新的
   let got;
-  try { got = await api("/api/errand_status"); } catch (e) { got = { supported: false, reachable: false, why: "讀不到預約：" + (e.error || "原因不明") }; }
+  try { got = await apiT("/api/errand_status", undefined, ER_READ_MS); } catch (e) { got = { supported: false, reachable: false, why: "讀不到預約：" + (e.error || "原因不明") }; }
   if (n !== errandPoll.n) return;
   errand = got;
   if (errandEdit && !(got.supported && got.errands.some((x) => x.id === errandEdit.id && x.state === "active"))) errandEdit = null;
@@ -1465,7 +1470,7 @@ function errandEventText(c, tg) {
   const when = [tg.date, tg.time].filter(Boolean).join(" ") + (tg.place ? "・" + tg.place : "");
   const what = { errand_create: "新增叫人預約 " + when, errand_replace: "修改叫人預約 " + tg.id + " 成 " + when, errand_cancel: "取消叫人預約 " + tg.id,
     errand_unattended: (tg.enabled ? "打開" : "關掉") + "「沒人在場」", errand_trip_answer: "回答 " + tg.run_id + "「" + erAnswer(tg.smooth) + "」" }[c.event] || c.event;
-  return what + "：" + ({ ok: "duckd 已照做", rejected: "duckd 沒有接受", unknown: "不知道有沒有成功" }[c.result] || c.result) + (c.detail ? "（" + c.detail + "）" : "");
+  return what + "：" + ({ ok: "duckd 已照做", rejected: "duckd 沒有接受", not_sent: "沒有送出", unknown: "不知道有沒有成功" }[c.result] || c.result) + (c.detail ? "（" + c.detail + "）" : "");
 }
 // ---------------------------------------------------------------- 舵機控制台（同源 iframe，設定伺服器轉發到本機的 duck-console）
 function openConsole() {
