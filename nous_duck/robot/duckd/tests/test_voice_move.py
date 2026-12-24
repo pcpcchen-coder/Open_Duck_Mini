@@ -32,7 +32,6 @@ class Rig:
         self.core.read_throttled = lambda: 0
         self.tracks, self.bus, self.gyro = track_rig(tmp_path)
         self.core.tracks = self.tracks
-        self.core.apply_settings({"features.voice_move": True})  # 預設關；這裡測打開之後
         self.run(1.5)  # 電壓有讀值、陀螺儀零偏估好
 
     def run(self, s):
@@ -218,10 +217,16 @@ def test_hello_announces_the_limits(r):
     assert hello["look_relative"] is True
 
 
-# ------------------------------------------------------------ 開關（features.voice_move，預設關）
-def test_is_off_by_default_and_says_so(tmp_path):
-    assert make_harness().core.features["voice_move"] is False
-    r = Rig(tmp_path)
+# ------------------------------------------------------------ 開關（features.voice_move，預設開）
+def test_is_on_by_default_in_duckd_and_the_settings_page(r):
+    """使用者 2026-12-24 決定預設開。"""
+    from duck_settings import schema
+
+    assert r.core.features["voice_move"] is True and schema.BY_KEY["features.voice_move"].default is True
+    assert r.core._hello()["move_limits"]["forward_m"] == 0.5
+
+
+def test_switched_off_refuses_and_says_so(r):
     r.core.apply_settings({"features.voice_move": False})
     r.converse()
     assert "move_limits" not in r.core._hello()
