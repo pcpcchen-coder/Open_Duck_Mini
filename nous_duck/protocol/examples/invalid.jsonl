@@ -71,3 +71,5 @@
 {"protocol_version":"0.1","type":"event","sent_at_ms":1796700000520,"event":"errand_changed","event_id":"ev_errand_9"}
 {"protocol_version":"0.1","type":"event","sent_at_ms":1796700000521,"event":"errand_changed","event_id":"ev_errand_9","data":{"errand_id":"errand_0002","kind":"wake","place":"brother_room","due_at_ms":1796707200000,"source":"settings_page","notice_accepted":false}}
 {"protocol_version":"0.1","type":"event","sent_at_ms":1796700000522,"event":"errand_unattended_changed","event_id":"ev_errand_9","data":{"enabled":true}}
+{"protocol_version":"0.1","type":"event","sent_at_ms":1796700000523,"event":"errand_changed","event_id":"ev_errand_9","data":{"errand_id":"errand_0003","kind":"wake","place":"brother_room","due_at_ms":1796703600000,"state":"completed","source":"voice","reason":null}}
+{"protocol_version":"0.1","type":"event","sent_at_ms":1796700000524,"event":"errand_unattended_changed","event_id":"ev_errand_9","data":{"enabled":true,"changed_at_ms":1796700000422,"reason":null}}
