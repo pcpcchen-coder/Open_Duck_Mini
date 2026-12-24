@@ -7,6 +7,7 @@
   - **功率的概略值**：使用者 2026-12-24 從歷史曲線讀到充電那一段「13 瓦附近」、沒在充「0 瓦」。這是看曲線讀的，**不是正式量測**；當時鴨子開機或關機、電池剩多少電都不知道，充飽時掉到多少也不知道。
 - 這份文件定案時**沒有讀插座的程式**：這一批只有本文與 duck-link schema（`nous_duck/protocol/`）。duckd、AIOS、導航、控制台的實作另開 PR（§9）。§2.3～§2.6 的分析只讀了中控的程式碼與文件，**沒有連正在跑的中控或 Nous，也沒有看金鑰或設定**。
 - 日期：2026-12-24
+- 修訂：2026-12-24，§6 依 C 線核對現有回充流程的結果改寫（導航讀原始報告、只認停下之後的讀值、重試與時限），連帶改 §3、§4.1、§9、§10、§14.1；`dock_power` 多一個選填欄位 `evidence_age_s`。狀態仍是提議。
 - 相關：
   - [ADR-0004](ADR-0004-docking-and-charging.md)：充電座；「已充電」以電氣訊號為準。§4 不加電流感測（2026-11-26 使用者決定）。
   - [ADR-0012](ADR-0012-low-battery-return-interaction.md)：電量等級與電壓對照表（§3.5）、快沒電時眼睛警示（2026-12-05 補充）。
@@ -123,7 +124,8 @@ AIOS 的 `app.duck.status` 現在給模型的只有 `battery: {voltage_v, source
   - 旗標 `NOUS_DUCK_DOCK_PLUG`（預設關）。要讀哪一台由本機設定 `NOUS_DUCK_DOCK_PLUG_DEVICE` 指定。關著時不讀、不送，行為和現在一樣。
 - 協定：照 [`protocol/README.md`](../../protocol/README.md) 的版本規則「只新增」，`protocol_version` 維持 `"0.1"`（細節見 README 的「充電座插座與電量回報」一節）：
   - `hello.dock_power: true`（鴨子才有）：收得下 `dock_power`。**Nous 只送給帶了它的鴨子**。舊的 duckd 驗不過 schema 回 `ack rejected invalid`；用了新 schema、還沒實作的 duckd 回 `unsupported`。兩種都不是假成功。
-  - 指令 `dock_power` 的 params：`state`、`watts`、`plug_on`、`reading_age_s`、`source`、`valid_s`、`why`。**沒有**設備 ID 或名稱的欄位。
+  - 指令 `dock_power` 的 params：`state`、`watts`、`plug_on`、`reading_age_s`、`source`、`valid_s`、`evidence_age_s`、`why`。**沒有**設備 ID 或名稱的欄位。
+  - `evidence_age_s`（選填，2026-12-24 修訂加入）是這次分類所依據的讀值裡最舊一筆的年齡，給回充確認窗用（§6.3）。Nous 用中控時鐘上兩筆讀值的時間差算，不跨機器比時間。
   - `reading_age_s` 是中控時鐘上「中控收到讀值」到「Nous 送出」的秒數；鴨子用自己的接收時間減掉它，**不跨機器比牆上時間**。
   - `valid_s` 是這筆讀值從中控收到起算、還算「現在」的秒數，由 Nous 依路徑給：區網暫定 90、雲端暫定 360（設定值、未量測）。讀值比它舊時，鴨子把 `charging` 當 null。
   - `dock_power` **不是動作指令**：任何模式都收，不算控制權、不續租約。
@@ -145,6 +147,11 @@ AIOS 的 `app.duck.status` 現在給模型的只有 `battery: {voltage_v, source
 | `plug_off` | 讀值新、插座開關是關的 | 充電座沒電 |
 | `foreign_load` | `watts > 20 W` | 超過這顆變壓器吸得到的上限：插座上接了別的東西 |
 | `unknown` | 離線、過期、沒有功率讀值、中控連不到、介於 1.0～2.0 W（保留前一個分類最多 60 s 之後變 unknown） | 不知道（`why` 說原因） |
+
+補充（2026-12-24 修訂）：
+- 剛開始還沒有連續 2 筆讀值時，報 `unknown`，`why` 用 `no_reading`。
+- 報 `unknown` 時，**只要知道讀值來源就要帶 `source`**。沒帶會被當成來源不明，§6.2 第 5 點就不開確認窗；區網的 `no_reading` 帶了 `source: "lan"` 才會開窗，等補讀湊滿 2 筆。
+- 還在保留前一個分類時（方向剛變、或落在 1.0～2.0 W），`evidence_age_s` 仍從當初判成那個分類的舊讀值算起，所以會一直變大，不會被當成新的證據。
 
 ### 4.2 鴨子端：`battery.charging`
 
@@ -170,22 +177,68 @@ AIOS 的 `app.duck.status` 現在給模型的只有 `battery: {voltage_v, source
 ## 6. 決定四：和回充流程的關係
 
 - 倒退進座時，導航在迴圈裡等鴨子側的充電訊號才停（`navigator.py` 的 `_dock_back_step`）。插座延遲數十秒，**不能**當這個即時訊號：等它來，鴨子早就倒退超過觸點平面了。所以 `SensorFrame.charging` 仍然只接鴨子側的量測（目前沒有），倒退段的判斷不變。
-- 建議 C 線的接法（細節由 C 線定、使用者決定）：
-  1. 倒退段走完、到了觸點平面卻沒有即時訊號 → 照 [#324](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/324) 記「可能在座上」（`maybe_on_dock`）。
-  2. 開一個**確認窗**，長度依 Nous 看到的讀值來源決定（設定值、暫定、未量測）：
-     - 區網（中控背景約 30～35 s 一點，§2.6）：60 s，窗內補讀最多 4 次，見下面。
-     - 雲端：120 s，窗內每 15 s 補讀一次。
-     兩種都是 Nous 請中控讀插座（`refresh`，使用者第 4 題同意；中控自己限制至少隔 15 s），**都不用改中控的輪詢設定**。
-  3. 窗內確認 → 任務結束時 `data.docked: true`、`data.charging_signal: "dock_plug"`（不是 `"electrical"`），並送 `docked`、`charging_started`（`data.signal: "dock_plug"`）。
-  4. 窗內沒確認 → 照現在的 `dock_failed`（`no_charging_signal`），「可能在座上」保留。之後才來的 `drawing` 只送 `charging_started`，**不改寫已經結束的任務結果**。
-- **現況約 30 s 一點，窗內還要不要補讀**（整合線 12-24 要求評估）：要，但只要少量。
-  - 不補讀時，「連續 2 筆 ≥ 2.0 W」要等兩次背景讀。第一筆最壞約 35 s＋Nous 10 s＝45 s，第二筆再加 35 s，最壞約 80 s，超過 60 s 的窗。
-  - 補讀的做法：倒退結束時請中控讀一次；第一筆 `drawing` 出現後 15 s 再讀一次，湊第二筆。這樣最壞約 60 s。
-  - 每次進座最多 4 次 `refresh`。來源是 `tuya-lan` 時走區網，不用雲端額度。
-  - 補讀可以關（設定值）。關掉時區網的窗要放寬到 90 s。
-  - 要 Nous 知道「倒退結束了」：鴨子把導航的那個事件轉給 Nous（C 線、A 線定格式）。
-- 雲端路徑下，窗內最多 8 次 `refresh`＝16 個 Tuya 請求。插座上報雲端如果比窗還慢，窗內就確認不到，結果照第 4 點。
-- 以上延遲都是用使用者看到的 30 s 推估，**沒有實測**。批 5 實作後要量進座到確認的時間，寫進 `docs/validation/`。
+- **2026-12-24 修訂**：C 線核對現有回充流程後找出五處衝突，下面 §6.1～§6.5 是修訂後的做法，由批 2（A 線）、批 3（O 線）、批 5（C 線）實作。
+
+### 6.1 導航讀原始報告，不讀 `battery.charging`
+
+- §4.2 規定 `charging: true` 要「不在行駛中的任務裡」。確認窗就在回充任務裡，照字面讀 `charging` 永遠等不到 true。**§4.2 不改**。
+- duckd 把最後一次 `dock_power` 報告放進本機 `drive-status` 的 `dock_power`：全部 params（`state`、`watts`、`plug_on`、`source`、`reading_age_s`、`valid_s`、`evidence_age_s`、`why`），加上 duckd 算好的 `received_age_s`、`age_s`、`oldest_age_s`、`usable`、`usable_why`（定義在 §10）。從沒收過是 `null`。過期規則只寫在 duckd 一處，導航不重寫。
+- 導航每拍只讀這裡，**不接到 `SensorFrame.charging`**：那個欄位在倒退段代表「立刻停、任務完成」。
+
+### 6.2 流程
+
+1. 倒退段走完、到了觸點平面卻沒有即時訊號 → **先停車**，確定停下後再開確認窗。窗內送 0 速度，停止句與其他安全停止照常立刻生效。
+   - 停下的時間＝導航送出停止後，第一次讀到 `drive-status` 的 `measured.moving` 是 `false`。之後讀到 `true` 就重新起算。`null`（讀不到或太舊）不能當成停下；已經判定停下之後才變 `null`，不重新起算（扭力關掉後就不讀輪子了）。
+   - 送出停止後 5 s（暫定）還讀不到 `false`，就不開窗，照現有流程走。
+2. 窗內確認 → 任務結束：`data.docked: true`、`data.charging_signal: "dock_plug"`（不是 `"electrical"`）。導航只送 `docked`；**`charging_started` 只由 duckd 送**（任務結束後 `charging` 才會變 true，見 §10）。
+3. 窗到期沒確認 → 照現有流程開出來重試，**次數維持 3 次**。第 3 次也沒確認 → `dock_failed`（`no_charging_signal`）。之後才來的 `drawing` 只會讓 duckd 送 `charging_started`，**不改寫已經結束的任務結果**。
+4. 倒退段走完之後，不論怎麼結束（確認、沒確認、停止句、逾時）都記「可能在座上」（`maybe_on_dock`），直到開出來為止。
+5. **不開窗**、照現有流程走的情況（沒開插座監看的人不會白等）：
+   - `drive-status` 沒有 `dock_power` 或是 `null`，或 `received_age_s > 30`。
+   - `why` 是 `not_configured`／`no_metering`，或 `state` 是 `plug_off`。
+   - `source` 不是 `lan`，而且還沒看過 §6.3 第 4 條要的 `idle`：等滿也確認不了。
+   - `usable_why` 是 `disconnected`（和 Nous 斷線，沒有人能補讀）。
+   - 窗內變成上面任何一種情況時提早結束，不等滿；§6.3 第 4 條的 `idle` 只在開窗前檢查。
+   - **不能用 `usable` 是 false 來決定不開窗**：讀值超過 `valid_s` 時 `usable` 也是 false，但補讀一次就可能恢復，這時仍要開窗。
+
+### 6.3 只認停下之後的讀值
+
+倒退停下之前的讀值不能當成「這次接上了」。`drawing` 所依據的**連續 2 筆（讀值時間不同的兩筆）都要在停下之後**，寧可多等。Nous 每 10 s 讀一次中控，同一筆會讀到好幾次，不能算 2 筆。為此 `dock_power` 加一個選填欄位 `evidence_age_s`：這次分類所依據的讀值裡最舊一筆的年齡。
+
+- 不用「這個狀態從多久前開始」：倒退最後幾公分就可能碰到觸點，`drawing` 會在停下之前開始，照開始時間算就永遠不會確認。`evidence_age_s` 隨新讀值往前移，停下後再有 2 筆就能確認。
+- **全部成立才算確認**：
+  1. `state` 是 `drawing`。
+  2. `usable` 是 true（連線正常、報告沒過期、讀值沒過期）。
+  3. `oldest_age_s` 是數字，而且 `oldest_age_s ≤ 停下後經過的秒數 − 5`（5 s 是暫定、未量測的餘裕）。也就是最舊那筆也是停下之後才讀到的；光看最新一筆的 `age_s` 不夠。停下的時間見 §6.2 第 1 點。
+  4. `source` 不是 `lan` 時（`cloud` 或不知道），從任務開始或上一次退出充電座算起，要先看過 `usable` 為 true 的 `idle`，之後的 `drawing` 才算。導航在任務開始和每次退出時清掉這個記號。退出之後，`idle` 的依據也要在退出之後（`oldest_age_s ≤ 退出後經過的秒數`），不然退出前留下的舊 `idle` 會直接通過。任務開始時鴨子本來就不在座上的，看到可用的 `idle` 就算。
+- 沒帶 `evidence_age_s`（`oldest_age_s` 是 null）一律不確認，當作「不知道」，**不能退回去看 `age_s`**。舊的一端怎麼處理見 [`protocol/README.md`](../../protocol/README.md)：加入這個欄位時沒有任何鴨子宣告 `hello.dock_power`，第一個宣告的 duckd（批 2）就認得它。
+- **餘裕與還防不住的情況**：這些時間是「中控收到讀值」的時間，不是插座量測的時間。
+  - 區網：餘裕暫定 5 s，未量測。第一次進座前是 0 W，影響小；退出重試時，插座若較慢更新功率，仍可能把上一次的瓦數當成這一次。
+  - 雲端：插座多久上報一次無法從程式估，5 s 餘裕不保證夠；強制重讀拿到的 2 筆也可能是同一次上報。**雲端下，重試的確認不可靠**：退出到再次進座通常不到幾分鐘，多半等不到新的 `idle`，所以實際上只有第 1 次進座能確認。
+  - 誤認的後果：結果說「接上了」但其實沒有。之後的 `idle` 會讓 `charging` 變 false，「可能在座上」本來就記著，插座訊號也不進安全判斷（§5）。
+
+### 6.4 窗的長度與補讀
+
+| 任務從哪裡開始 | 讀值來源 | 窗（暫定、未量測） | 補讀 |
+|---|---|---|---|
+| 語音（經過 Nous） | 區網 | 60 s | 停下後第 5 s 起每 15 s 一次，最多 4 次 |
+| 語音（經過 Nous） | 雲端或不知道 | 120 s | 停下後第 5 s 起每 15 s 一次，最多 8 次（16 個 Tuya 請求） |
+| 控制台 | 區網 | 90 s | 沒有，只靠中控背景（約 30～35 s 一筆） |
+| 控制台 | 雲端或不知道 | 120 s | 沒有；背景至少 300 s 一筆，多半確認不到，照 §6.2 第 3 點 |
+
+- 上表是一個窗。3 次都開窗時，補讀最多是區網 12 次、雲端 24 次（48 個 Tuya 請求）。
+- **怎麼通知 Nous**：不加新事件。開窗時導航送**一次** `mission_progress`，`data` 帶 `phase: "dock_confirm"`、`attempt`、`window_s`，和 `dock_retry` 同類。持續顯示的對外階段（任務心跳）仍是 `docking`，不加新階段。duckd 現在只替語音任務把導航事件轉給 Nous（`voice_mission.py` 的 `FORWARD_EVENTS`），所以控制台開的任務 Nous 不會知道，沒有補讀。
+- **第一次補讀在收到事件至少 5 s 之後**：馬上讀的那筆會被 §6.3 的餘裕丟掉，下一次又要隔 15 s。
+- Nous 看到 `dock_retry`、`mission_done` 或 `mission_failed`，或收到事件後過了 `window_s`，就停止補讀。**不能一判成 `drawing` 就停**：那 2 筆可能還在停下之前。
+- 補讀是請中控讀插座（`refresh`，使用者第 4 題同意；中控限制至少隔 15 s），**不改中控的輪詢設定**。來源是 `tuya-lan` 時不用雲端額度。關掉補讀（設定值）時，區網的窗用 90 s。
+- 估計：區網有補讀時，兩筆大約在停下後 20～35 s 到齊。只靠背景時，最壞約 5＋35＋35＋Nous 輪詢 10＝85 s，90 s 的窗只剩約 5 s，要量過再調。
+- 以上都是用使用者看到的約 30 s 一點推估，**沒有實測**。批 5 實作後要量停下到確認的時間，寫進 `docs/validation/`。
+
+### 6.5 時間上限
+
+確認窗的時間**另外加到**回充任務的時限上，不從走路與對位的時間裡扣；整趟 600 s 的上限也要跟著放寬。數字由 C 線在批 5 定。
+
+最壞的代價：3 次都開窗、都沒確認時，語音任務區網多等約 180 s、雲端約 360 s；控制台任務區網約 270 s、雲端約 360 s。雲端的重試多半不開窗（§6.2 第 5 點），通常只多等約 120 s。這是使用者要知道的取捨，由整合線告訴使用者；要改次數再改。
 
 ## 7. 要使用者配合量的數字
 
@@ -226,7 +279,7 @@ AIOS 的 `app.duck.status` 現在給模型的只有 `battery: {voltage_v, source
 | 2 | 本 repo | duckd：§10 的規格 | A 線 | 單元測試＋假 Nous |
 | 3 | AIOS | Nous 端插座監看（旗標預設關）：讀單一設備、分類、送 `dock_power`；假中控 fixture 測試 | O 線 | 單元測試＋假中控＋假 duck-link |
 | 4 | AIOS | 唯讀工具 `app.duck.battery`（§11） | O 線 | 單元測試 |
-| 5 | 本 repo | 回充確認窗與 `docked` 事件（§6） | C 線 | 單元測試＋假 duckd |
+| 5 | 本 repo | 回充確認窗、只認停下後的讀值、「可能在座上」、時限、`docked` 事件（§6.1～§6.5） | C 線 | 單元測試＋假 duckd |
 | 6 | 本 repo | 控制台顯示（J 線）、眼睛休息時的 `charging` 表情（等 §8 第 2 題） | J 線、A 線 | 單元測試＋無頭瀏覽器 |
 | 7 | 本 repo | `docs/validation/` 紀錄與「要真的能用，使用者要做什麼」 | O 線 | — |
 
@@ -249,8 +302,24 @@ AIOS 的 `app.duck.status` 現在給模型的只有 `battery: {voltage_v, source
 | `charging` | §4.2 的表 |
 | `charging_source` | `"dock_plug"`；沒有報告時 null |
 | `charging_age_s` | 現在 −（接收時間 − `reading_age_s`） |
-| `charging_why` | `charging` 是 null 時：`not_supported`（沒收過任何報告）、`expired`（超過 30 s）、`plug_unknown`、`foreign_load`、`away_from_dock` |
-| `dock_power` | 最後一次報告原樣＋`received_age_s` |
+| `charging_why` | `charging` 是 null 時：`not_supported`（沒收過任何報告）、`expired`（超過 30 s）、`plug_unknown`、`foreign_load`、`away_from_dock`（只用在導航定位離座 1 m 以外）、`in_mission`（任務進行中收到 `drawing`，還沒判定；回充確認窗裡鴨子可能就在座上，不能說「不在充電座」）。開放的 name 字串，不是封閉列舉；Nous 不認得時當「不知道原因」 |
+| `dock_power` | 最後一次報告＋`received_age_s`；不含 `reading_age_s`（總年齡看 `charging_age_s`） |
+
+**本機 `drive-status`**（給導航，§6.1）
+- 新欄位 `dock_power`：最後一次報告的**全部** params，加上下面五個由 duckd 每次回覆時用單調時鐘重算的欄位。從沒收過報告時整個是 `null`。
+
+| 欄位 | 怎麼算 |
+|---|---|
+| `received_age_s` | 收到這份報告後過了幾秒 |
+| `age_s` | `reading_age_s` ＋ `received_age_s`：最新一筆讀值現在的年齡。`reading_age_s` 是送出當下的值，不會自己變大，不能單獨拿來判斷新舊。沒有 `reading_age_s` 時是 null |
+| `oldest_age_s` | `evidence_age_s` ＋ `received_age_s`：這次分類最舊一筆依據到這次回覆當下的年齡；`drawing`、`idle` 就是讀值時間不同的 2 筆裡較舊那筆。沒有 `evidence_age_s`，或它比 `reading_age_s` 小（送錯了）時是 null，不能當成 0 |
+| `usable` | 與 Nous 連線正常、`received_age_s ≤ 30`、`age_s ≤ valid_s` 都成立才是 true；`unknown` 一律 false |
+| `usable_why` | `usable` 是 false 的原因，依序取第一個成立的：`disconnected`（與 Nous 斷線）、`report_expired`（`received_age_s > 30`）、`plug_unknown`（`state` 是 `unknown`，細節看 `why`）、`reading_expired`（`age_s > valid_s`）。`usable` 是 true 時是 null |
+
+- 過期或斷線時報告照樣留著，`usable` 變 false。
+- 在 `localctl.py` 組 `drive-status` 回覆時合進去（和 `mission_listen`、`voice_stop` 同一處），**不進 `tracks.py`**，下面第 4 項的靜態檢查照樣成立。
+- 限制：沒用 `--tracks` 啟動的 duckd，`drive-status` 回的是錯誤，讀不到這份報告。回充本來就要履帶，可以接受。
+- 任務進行中也照實放，不受 §4.2「不在行駛中的任務裡」影響。這不是安全判斷的輸入（§5）。
 
 `awake.docked_charging` 跟著 `battery.charging`。
 
@@ -265,6 +334,9 @@ AIOS 的 `app.duck.status` 現在給模型的只有 `battery: {voltage_v, source
 - 變成 null **不送** `charging_stopped`（不知道不等於停了），只在 state 照實寫。
 - 開機後的第一筆報告如果就是 drawing，照樣送 `charging_started`。
 - 同一個狀態不重送。
+- **回充任務中不會送 `charging_started`，這是預期行為**：§4.2 規定任務中 `charging` 不是 true，所以事件要等任務結束後才送。Nous 要說「接上充電座了」，看導航的任務結果（`mission_done` 的 `data.docked`、`data.charging_signal`），不要等這個事件。
+- **「任務進行中」（§4.2 的「行駛中的任務」）在 duckd 的算法**：有語音任務（`voice_mission` 從受理到結束），**或**履帶目前的擁有者是 `mission`，任一成立就算。控制台開的任務 duckd 只看得到後者，所以導航在確認窗內要持續送 0 速度（§6.2 第 1 點）；中間斷掉，duckd 會以為任務結束而提早送 `charging_started`。
+- `voice_mission.py` 的 `FORWARD_EVENTS` 現在會把導航送的 `charging_started`、`charging_stopped` 轉給 Nous。批 2 要把這兩個從清單拿掉，不然批 5 上線前會送兩次。`docked` 與 `mission_progress` 照舊轉送。
 
 **測試要求**
 1. 從 `idle` 到 `drawing` → `charging: true`，送一次 `charging_started`；回到 `idle` → `charging: false`，送一次 `charging_stopped`。
@@ -274,6 +346,9 @@ AIOS 的 `app.duck.status` 現在給模型的只有 `battery: {voltage_v, source
 5. `pi_power` 在讀不到 `vcgencmd`（不是 Pi）時，全部是 null、`source: none`，不丟例外。
 6. 每一則送出的 state、ack、event 都通過 schema（duckd 既有的驗證）。
 7. `estop`、`paused`、操作員接手中、任務中收到 `dock_power` 都回 `accepted`，而且 `control_source` 與租約不變。
+8. 回充任務中收到 `drawing`：`battery.charging` 是 null、`charging_why` 是 `in_mission`、不送 `charging_started`，但 `drive-status.dock_power` 看得到完整報告；任務結束後還是 `drawing` 且讀值沒過期，才變 true、送一次 `charging_started`。
+9. `drive-status.dock_power`：沒收過是 `null`；`received_age_s`、`age_s`、`oldest_age_s` 隨時間增加；斷線、超過 30 s、超過 `valid_s`、`unknown` 時 `usable` 都是 false，`usable_why` 各是對應的代碼；沒帶 `evidence_age_s`、或它比 `reading_age_s` 小時，`oldest_age_s` 是 null，報告照樣接受。
+10. 假 duckd（`robot/servo_console` 的 `fake_duckd.py`）的 `drive-status` 也要有 `dock_power`，內容可由測試設定；批 5 的測試要用。
 
 ## 11. 電量回報（批 4，AIOS `app.duck.battery`）
 
@@ -319,7 +394,7 @@ Nous 自己平常每 10 s 讀中控**已經有的資料**（`GET`，不會讓中
 
 | 情況 | 頻率（設定值、暫定） | 為什麼 |
 |---|---|---|
-| 確認窗內（§6） | 區網：最多 4 次（倒退結束時、第一筆 `drawing` 後 15 s）；雲端：每 15 s（中控的下限） | 使用者第 5 題：等確認時讀得密 |
+| 確認窗內（§6） | 停下後第 5 s 起每 15 s（中控的下限）一次；區網最多 4 次、雲端最多 8 次（§6.4） | 使用者第 5 題：等確認時讀得密 |
 | 確認在充電後，直到充電結束 | 區網：**不另外讀**（背景已約 30～35 s 一點）；雲端：每 35 s | 使用者第 5 題「恢復 35sec」、第 4 題「持續讀」 |
 | 沒在充電 | 不另外讀，只靠中控背景（區網約 30～35 s／雲端 300 s） | 偵測「有人用手把鴨子推進座」：區網最慢約 1 分半（要連續 2 筆），雲端最慢約 10 分鐘 |
 
