@@ -595,7 +595,7 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   const wp = await browser.newPage({ viewport: { width: 1280, height: 900 }, locale: "zh-TW", hasTouch: true });
   wp.on("pageerror", (e) => consoleErrors.push(String(e)));
   const wreq = [];
-  wp.on("request", (r) => { const u = r.url(); if (/\/api\/walk_(hold|release)$/.test(u)) wreq.push({ kind: u.endsWith("hold") ? "hold" : "release", t: Date.now(), body: r.postData() }); });
+  wp.on("request", (r) => { const u = r.url(); if (/\/api\/walk_(hold|release)$/.test(u)) wreq.push({ kind: u.endsWith("hold") ? "hold" : "release", t: Date.now(), body: r.postData(), req: r }); });
   await wp.goto(base2 + "/");
   await wp.waitForSelector("#sec-walk [data-walk=forward]");
   const W = (id) => wp.locator(`[data-walk="${id}"]`);
@@ -622,19 +622,24 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   // 用「第幾筆」數，不用時間：按下到送出常常不到 1 毫秒，和起點落在同一毫秒的那一筆，用 `r.t > t0` 會漏算成 0
   // （2026-12-24 量到 120 次按壓漏算 35 次，每次其實都有送）。按之前記下 mark = wreq.length，之後的每一筆都算。
   const sentSince = (mark, kind) => wreq.slice(mark).filter((r) => r.kind === kind).length;
+  // 不數「固定時間內幾筆」：頁面等上一筆有回覆才送下一筆，機器慢時筆數就少（2026-12-25 CI 450 ms 只數到 2 筆）。
+  // 改成等到第 HOLDS 筆；間隔另外用瀏覽器自己的時間量，扣掉等回覆的時間（下面「續送的間隔」）。
+  const HOLDS = 4, holdLate = [];
   async function pressAndEnd(label, end) {
     const mark = wreq.length;
     await pe('[data-walk="forward"]', "pointerdown", 1);
-    await sleep(450);
-    const during = sentSince(mark, "hold");
+    const kept = await until(() => sentSince(mark, "hold") >= HOLDS, 5000, 20);
     const holding = await W("forward").evaluate((e) => e.classList.contains("holding"));
+    const early = sentSince(mark, "release");  // 還沒放開就停了（例如一筆逾時）
+    ok(`走路：按住時持續續送（${label}）`, kept && holding && early === 0, { holds: sentSince(mark, "hold"), holding, early });
     await end();
-    const tEnd = Date.now();
-    const released = await until(() => wreq.some((r) => r.kind === "release" && r.t >= tEnd - 50), 2000);
-    await sleep(500);
-    const after = wreq.filter((r) => r.kind === "hold" && r.t > tEnd + 150).length;  // 已經送出的那一筆可能剛好在路上
-    ok(`走路：按住時每 0.1 s 續送（${label}）`, during >= 3 && holding, { during, holding });
+    const released = await until(() => sentSince(mark, "release") >= 1, 5000, 20);
+    await wp.evaluate(() => new Promise((r) => setTimeout(r, 500)));  // 用頁面的計時器等：排在 100 ms 後的下一筆如果沒取消，這時一定送了
+    const sent = wreq.slice(mark), after = sent.slice(sent.findIndex((r) => r.kind === "release") + 1).filter((r) => r.kind === "hold").length;
     ok(`走路：${label} → 送 walk_release、之後不再送`, released && after === 0, { released, after });
+    // 該送的時間＝上一筆送出後 100 ms，或上一筆的回覆到了（取晚的）；記每一筆比該送的時間晚多少
+    const holds = sent.filter((r) => r.kind === "hold").map((r) => r.req.timing());
+    holdLate.push(...holds.slice(1).map((t, i) => t.startTime - holds[i].startTime - Math.max(100, holds[i].responseEnd)));
   }
   await pressAndEnd("放開（pointerup）", () => pe("doc", "pointerup", 1));
   await pressAndEnd("pointercancel", () => pe("doc", "pointercancel", 1));
@@ -643,6 +648,10 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   await pressAndEnd("頁面變 hidden", () => wp.evaluate(() => { Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true }); document.dispatchEvent(new Event("visibilitychange")); }));
   await wp.evaluate(() => { Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true }); });
   await pressAndEnd("另一根手指碰到別處", () => pe("body", "pointerdown", 2));
+  // 機器慢只會讓它更晚，所以看最準時的那一次：頁面如果改成 0.3 s 才送一筆（duckd 每筆只管 0.3 s），最準時的也會晚約 200 ms
+  // 太密則看中位數：單獨一筆的量測會抖（本機量到過 −24 ms）
+  const late = [...holdLate].sort((x, y) => x - y);
+  ok("走路：續送的間隔是 0.1 s（最準時的一次晚不到 100 ms、中位數沒有早超過 20 ms；不算等回覆的時間）", late.length > 0 && late[0] <= 100 && late[late.length >> 1] >= -20, holdLate.map(Math.round));
   ok("走路：多點觸控停下後寫出原因", /另一根手指碰到畫面/.test(await wp.locator("#walk-err").innerText()));
   // 送失敗或逾時：前端停止送，不自動重試
   setMode("walk_slow");
