@@ -36,6 +36,7 @@ from .presence import CONVERSATION_STATES, EXPRESSION, PresenceState, head_targe
 from .protocol import PROTOCOL_VERSION, Protocol
 from .track import SoundTrackConfig, SoundTracker
 from .voice_mission import VoiceMissions, ack_reason
+from .places import Places
 from .voice_move import VoiceMoves, limits_view
 
 ensure_sibling_packages()
@@ -218,7 +219,7 @@ class Duckd:
         self.rest_guard_stats = {"auto_engage": 0, "look": 0, "gesture": 0, "track": 0, "presence_motion": 0}
         self.rest_guard_last: dict | None = None
         self._rest_guard_idle_noted = False
-        #: 用說的出發（ADR-0032）：__main__ 給了 --nav-map／--nav-python 才打開（missions.cfg）
+        #: 用說的出發（ADR-0032）：__main__ 給了 --voice-go-to 才打開（missions.cfg）
         self.missions = VoiceMissions(self, None)
         #: Pi 供電旗標的快取（pi_power.py，__main__ 接上背景讀取）；沒接就是「不知道」。**不能在這裡開子行程**
         self.read_throttled = lambda: None
@@ -228,6 +229,7 @@ class Duckd:
         self._battery_next = -math.inf  # 下一次可以插播的時間
         self._battery_shown_level = "ok"  # 最近一次插播（並提示音效）時的等級：等級升高才再提示音效
         self.battery_alerts = 0  # 插播了幾次
+        self.places = Places(self)  # 地圖上的地點 ID（duck-link `places`）：給了 --nav-places 才打開
         self.presence_amplitude = 1.0
         #: 講話時抬頭的角度（rad；設定頁 head.talk_pitch_deg）：對話中頭部俯仰往上加這麼多
         self.talk_pitch = 0.0
@@ -384,8 +386,10 @@ class Duckd:
                 put(f"tracking_{kind}", "degraded", self.tracking_reason.get(kind, "not verified on hardware"))
         if self.missions.enabled:
             put("navigation", "degraded", "voice go_to/return_home via duck_nav tapgo; not verified on hardware")
+        elif self.places.enabled:  # Nous 端用這一項決定要不要送 places，所以不能報 unsupported
+            put("navigation", "degraded", "place list only; voice go_to/return_home are off")
         else:
-            put("navigation", "unsupported", "duckd started without a navigation map")
+            put("navigation", "unsupported", "voice go_to and the place list are both off")
         put("dock", "unsupported", "no dock")
         put("imu", "unsupported", "BNO055 not calibrated; not read by duckd")
         put("feet", "unsupported", "feet switches not wired")
@@ -893,7 +897,11 @@ class Duckd:
     def _mission_unsupported(self, params, ttl_ms, now, rid):
         return Decision(False, "unsupported", "not integrated into duckd yet")
 
-    _do_where = _do_places = _do_find_person = _mission_unsupported
+    def _do_places(self, params, ttl_ms, now, rid):
+        d = self.places.request(rid)
+        return DEFER if d is None else d
+
+    _do_where = _do_find_person = _mission_unsupported
     _do_follow_me = _do_wait_here = _mission_unsupported
 
     # ================================================================ 本機入口（不在 duck-link 上）
@@ -2369,6 +2377,7 @@ class Duckd:
             self._local_conv_step(now)
             self._mission_inputs(now)
             self.missions.step(now)
+            self.places.step(now)
             self.drive_moves.step(now)
             if r.estop and not a.estop_reason:
                 a.estop(r.estop, now)
