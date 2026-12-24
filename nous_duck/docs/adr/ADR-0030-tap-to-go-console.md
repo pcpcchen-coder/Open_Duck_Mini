@@ -250,7 +250,7 @@
 }
 ```
 
-- 沒過時 `ok: false`，`code`、`message` 照 §2.1；`pose_unknown` 另帶 `pose_why`（`no_file`／`unreadable`／`map_changed`／`rebooted`／`duckd_restarted`／`moved`／`no_heading`／`no_odometry`），`message` 已經把原因寫成中文。
+- 沒過時 `ok: false`，`code`、`message` 照 §2.1；`pose_unknown` 另帶 `pose_why`（`no_file`／`unreadable`／`map_changed`／`rebooted`／`duckd_restarted`／`moved`／`no_heading`／`heading_reset`／`no_odometry`），`message` 已經把原因寫成中文。
 - 輸入壞掉（`serve` 的某一行）：`{"ok": false, "error": {"code": "bad_input", "message": ...}, "mock": ...}`，`serve` 不結束。
 
 **`pose show`／`pose set`／`pose set-home`**：

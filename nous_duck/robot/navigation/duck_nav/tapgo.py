@@ -98,6 +98,7 @@ POSE_WHY = {
     "duckd_restarted": "身體程式重啟過",
     "moved": "記錄之後鴨子被開過或搬過",
     "no_heading": "讀不到陀螺儀航向",
+    "heading_reset": "陀螺儀重新啟動過，不知道這段時間有沒有被轉動",
     "no_odometry": "讀不到鏈輪里程",
 }
 
@@ -166,7 +167,8 @@ def duckd_marks(status: dict | None) -> dict | None:
     od = status.get("odometry") or {}
     h = status.get("heading") or {}
     out = {"distance_m": od.get("distance_m"), "left_m": od.get("left_m"), "right_m": od.get("right_m"),
-           "yaw_deg": h.get("yaw_deg") if h.get("ok") else None}
+           "yaw_deg": h.get("yaw_deg") if h.get("ok") else None,
+           "heading_epoch": h.get("epoch")}  # 陀螺儀第幾段航向（A 線 #363）；舊版 duckd 沒有，是 None
     return out
 
 
@@ -209,7 +211,8 @@ def write_pose(state_dir: Path, map_version: str, st: PoseState, marks: dict, bo
     now = time.time() if now is None else now
     st.updated_at = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(now))
     body = {"format": POSE_FORMAT, "format_version": POSE_FORMAT_VERSION, "map_version": map_version, **st.to_json(),
-            "duckd": {k: marks.get(k) for k in ("distance_m", "left_m", "right_m", "yaw_deg")}, "boot_id": boot}
+            "duckd": {k: marks.get(k) for k in ("distance_m", "left_m", "right_m", "yaw_deg", "heading_epoch")},
+            "boot_id": boot}
     p = pose_path(state_dir)
     _atomic_write(p, json.dumps(body, ensure_ascii=False, indent=1) + "\n")
     return p
@@ -248,6 +251,9 @@ def read_pose(state_dir: Path, map_version: str, marks: dict | None, boot: str |
     dd = float(marks["distance_m"]) - s_dist
     if dd < -1e-6:
         return None, "duckd_restarted"
+    if (marks.get("heading_epoch") or 0) != (saved.get("heading_epoch") or 0):
+        # 陀螺儀重新初始化過（A 線 #363）：`yaw_deg` 的數字不變，中間被轉了多少沒有人知道，相減看不出來
+        return None, "heading_reset"
     dyaw = abs(math.radians(float(marks["yaw_deg"]) - s_yaw))
     if dd > POSE_MAX_ODOM_M or dyaw > POSE_MAX_YAW:
         return None, "moved"
