@@ -1321,6 +1321,67 @@ def test_default_has_no_launcher():
     assert main_mod.launch_config(core, full).dock_align is True
 
 
+# ------------------------------------------------------------------ 停車抬頭看的姿勢夠不夠高
+def talk_pose(r, neck, head):
+    r.core.apply_settings({"head.talk_neck_pitch_deg": neck, "head.talk_pitch_deg": head})
+
+
+@pytest.mark.parametrize("pose,nav_pose,goes", [((-16, 0), None, False), ((-16, 0), "look_up", True), ((-16, 0), "talk", False),
+                                                ((5, 20), None, True), ((5, 14), None, False), ((5, 15), None, True)])
+def test_return_needs_a_high_enough_look_when_it_must_align(make, pose, nav_pose, goes):
+    r = make(return_home=True, dock_align=True)
+    talk_pose(r, *pose)
+    if nav_pose:
+        r.check_out["look_pose"] = nav_pose
+    eid = r.arrive()  # 去程不受影響
+    r.caller.end("answered")
+    r.go(8)
+    assert len(r.procs) == (2 if goes else 1)
+    if not goes:
+        result, _, out = r.end(eid)
+        assert (result, out["returned"], out["return_reason"], out["look_pose"]) == ("completed", "stayed", "look_pose_too_low", "too_low")
+    else:
+        assert "look_pose" not in r.launcher.r["outcome"]
+
+
+@pytest.mark.parametrize("cfg,noted", [({"find_tags": True}, True), ({"door_look": True}, True), ({}, False), ({"dock_align": True}, False)])
+def test_helpers_with_a_low_look_are_noted_but_do_not_stop_the_trip(make, caplog, cfg, noted):
+    r = make(return_home=True, **cfg)
+    talk_pose(r, -16, 0)
+    r.depart()
+    assert (r.launcher.r["outcome"].get("look_pose") == "too_low") is noted
+    assert len([x for x in caplog.records if "看不到標籤或門口" in x.getMessage()]) == int(noted)
+
+
+def test_low_look_with_everything_on_blocks_only_the_way_back(make):
+    r = make(return_home=True, find_tags=True, door_look=True, dock_align=True)
+    talk_pose(r, -16, 0)
+    eid = r.arrive()
+    r.caller.end("answered")
+    r.go(8)
+    assert len(r.procs) == 1 and r.end(eid)[2]["return_reason"] == "look_pose_too_low"
+
+
+def test_finding_tags_with_a_low_look_does_not_stop_the_way_back(make, caplog):
+    r = make(return_home=True, find_tags=True)
+    talk_pose(r, -16, 0)
+    r.arrive()
+    r.caller.end("answered")
+    r.go(8)
+    assert len(r.procs) == 2 and r.launcher.r["outcome"]["look_pose"] == "too_low"
+    assert len([x for x in caplog.records if "看不到標籤或門口" in x.getMessage()]) == 1  # 兩段只記一次
+
+
+def test_door_look_alone_does_not_matter_on_the_way_back(make):
+    r = make(return_home=True, door_look=True)
+    r.arrive()
+    talk_pose(r, -16, 0)
+    r.launcher.r["outcome"].pop("look_pose", None)
+    r.caller.end("answered")
+    r.go(8)
+    assert len(r.procs) == 2 and "look_pose" not in r.launcher.r["outcome"]
+
+
 # ------------------------------------------------------------------ 真的子行程（假的 tapgo）
 FAKE_TAPGO = """
 import json, sys

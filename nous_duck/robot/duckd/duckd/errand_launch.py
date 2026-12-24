@@ -29,6 +29,8 @@ log = logging.getLogger("duckd.errand_launch")
 
 #: 頭抬好之後等多久才走（使用者：「不出聲，抬頭等 3 秒就走。」）
 HEAD_WAIT_S = 3.0
+#: 停車抬頭看標籤、門口時，脖子＋頭（照範圍夾過）至少要抬這麼高才有用；感知端自己的門檻是 15°，這裡留餘裕
+LOOK_POSE_MIN_DEG = 20.0
 #: 去程、回程的出發前準備最多多久；過了就用當時卡住的原因結束
 PREPARE_MAX_S = 60.0
 #: 路線檢查的結果最多用多久，過了重查
@@ -492,7 +494,24 @@ class ErrandLauncher:
             code = check_code(out) if isinstance(out, dict) else "check_failed"
             if code is not None:
                 return _name(code) or "check_failed"
+            if not self._look_pose_ok(r, out) and r["leg"] == "return" and self.cfg.dock_align:
+                return "look_pose_too_low"  # 座前對位一定看不到標籤：不要開回去停在充電座前面
             r["check"] = r["check_at"]
+
+    def _look_pose_ok(self, r: dict, out: dict) -> bool:
+        """停車抬頭看的時候抬得夠不夠高。`tapgo check` 回 `look_pose: "look_up"`＝導航會要固定姿勢；沒回＝舊的導航，
+        會抬到使用者設定的對話姿勢。不夠時，找標籤和看門口只是輔助：記下來照走。"""
+        cfg = self.cfg
+        if not (cfg.find_tags or (cfg.door_look and r["leg"] == "go") or (cfg.dock_align and r["leg"] == "return")):
+            return True
+        pose = "look_up" if out.get("look_pose") == "look_up" else "talk"
+        deg = self.core.up_pitch_deg(pose)
+        if deg >= LOOK_POSE_MIN_DEG - 1e-6:
+            return True
+        if r["outcome"].get("look_pose") != "too_low":
+            r["outcome"]["look_pose"] = "too_low"
+            log.warning("委託單 %s：停車抬頭看的姿勢只有 %.0f°（%s），要 %.0f° 以上，看不到標籤或門口", r["id"], deg, pose, LOOK_POSE_MIN_DEG)
+        return False
 
     def _spawn(self, now: float) -> None:
         r, ms = self.r, self.core.missions
