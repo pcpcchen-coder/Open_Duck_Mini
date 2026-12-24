@@ -362,3 +362,19 @@ def test_dock_align_record_table_comes_from_the_data_file():
     text = (docs / "dock-align-sim-2026-12-24.md").read_text(encoding="utf-8")
     table = S.report(d)["table"]
     assert len(table) == 18 and all(line in text for line in table)
+
+
+def test_head_angle_error_is_fixed_within_one_stop():
+    """每次抬頭的誤差（mock）：同一次停車每張影像一樣，換位置停車才重抽；不設時和原本的模擬相同。"""
+    from duck_nav.mock_sensors import HeadTagCamera, HeadTagCameraConfig
+    from duck_nav.tagview import HEAD_UP_DEG
+    from tracks_sim.errand_study import ErrandLoop
+    m = ErrandLoop("dock1", 0).map
+    quiet = dict(px_sigma=0.0, dropout=0.0, focal_sigma=0.0, cam_yaw_sigma=0.0, pitch_sigma_deg=0.0)
+
+    def seen(cam, x):
+        return next(o for o in cam.observe(Pose2D(x, 1.5, math.pi), HEAD_UP_DEG) if o.tag_id == 100)
+    off, on = HeadTagCamera(m, 1, HeadTagCameraConfig(**quiet)), HeadTagCamera(m, 1, HeadTagCameraConfig(**quiet, stop_yaw_sigma=0.017, stop_range_sigma=0.009))
+    a, b, c = seen(on, 0.8), seen(on, 0.8), seen(on, 1.2)
+    assert (a.x, a.y) == (b.x, b.y) and abs(seen(off, 0.8).y) < 1e-9 < abs(a.y)
+    assert math.atan2(c.y, c.x - 0.11) != pytest.approx(math.atan2(a.y, a.x - 0.11), abs=1e-6)

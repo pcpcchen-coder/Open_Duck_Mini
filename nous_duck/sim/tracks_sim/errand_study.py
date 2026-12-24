@@ -51,10 +51,10 @@ PLUG_EVERY_S = 10.0
 class ErrandLoop:
     """`dock1`／`dock2`：3 張路上的標籤，加充電座上 1 或 2 張，並打開座前對位。其餘參數是給對位用的誤差（標準差，假設值）：
     `map_err_m` 充電座標籤貼的位置量錯、`range_err_m` 每次停車每張的距離誤差、`turn_err_deg` 轉 180° 的角度誤差、
-    `back_slip` 倒退時每公尺往旁邊滑多少公尺（每趟固定）。都是 0 時和原本的模擬完全一樣。"""
+    `head_yaw_deg`、`head_range_m` 每次抬頭的左右歪與（俯仰造成的）距離誤差、`back_slip` 倒退時每公尺往旁邊滑多少公尺（每趟固定）。都是 0 時和原本的模擬完全一樣。"""
 
     def __init__(self, layout: str, seed: int, door_closed: bool = False, map_err_m: float = 0.0, range_err_m: float = 0.0,
-                 turn_err_deg: float = 0.0, back_slip: float = 0.0, icr_x: float | None = None, nav: dict | None = None):
+                 turn_err_deg: float = 0.0, back_slip: float = 0.0, icr_x: float | None = None, head_yaw_deg: float = 0.0, head_range_m: float = 0.0, nav: dict | None = None):
         base = synthetic_home()
         self.align = layout in DOCK_TAGS
         self.map = replace(with_tags(base, ERRAND_LAYOUTS["tags3" if self.align else layout], 0.15, 0.9), dock=base.dock)
@@ -76,7 +76,7 @@ class ErrandLoop:
         if icr_x is not None:  # 真實的旋轉中心和導航以為的不同（導航用質心推的值，沒量過）
             self.body.p = replace(self.body.p, com_x=icr_x)
         self.nav_over = nav or {}
-        self.tagcam = HeadTagCamera(true_map, seed=seed + 1, config=HeadTagCameraConfig(range_bias_sigma=range_err_m))
+        self.tagcam = HeadTagCamera(true_map, seed=seed + 1, config=HeadTagCameraConfig(range_bias_sigma=range_err_m, stop_yaw_sigma=math.radians(head_yaw_deg), stop_range_sigma=head_range_m))
         self.walls = [s.rect for s in self.map.structures]
         if door_closed:
             self.body.extra_boxes = [CLOSED_DOOR]

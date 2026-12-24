@@ -145,6 +145,9 @@ class HeadTagCameraConfig:
     pitch_sigma_deg: float = 3.0
     #: 每次停車、每張標籤各抽一次的距離誤差（標準差，m）：同一次停車的影像錯得一樣，取中位數消不掉。0＝不加
     range_bias_sigma: float = 0.0
+    #: 每次停車抬頭的角度誤差（標準差）：左右歪（rad），以及俯仰造成的距離誤差（m，同一次停車每張標籤一樣）。0＝不加
+    stop_yaw_sigma: float = 0.0
+    stop_range_sigma: float = 0.0
 
 
 class HeadTagCamera:
@@ -167,8 +170,10 @@ class HeadTagCamera:
         c, cam = self.cfg, self.cam
         if self._bias_at is None or math.hypot(pose.x - self._bias_at[0], pose.y - self._bias_at[1]) > 0.05:
             self._bias, self._bias_at = {}, (pose.x, pose.y)
+            self._stop_yaw, self._stop_range = (float(s * self._bias_rng.normal()) if s > 0 else 0.0 for s in (c.stop_yaw_sigma, c.stop_range_sigma))
         boxes = map_boxes(self.map) + self.extra_boxes
-        look = Pose2D(pose.x, pose.y, pose.yaw + self.cam_yaw)
+        cam_yaw = self.cam_yaw + self._stop_yaw
+        look = Pose2D(pose.x, pose.y, pose.yaw + cam_yaw)
         out = []
         for tag in self.map.tags.values():
             s = tag_sight(tag, look, pitch_deg + self.pitch_err, cam, boxes)
@@ -179,8 +184,8 @@ class HeadTagCamera:
             s_r = r**2 * c.px_sigma / (cam.focal_px * tag.size_m)
             s_b = c.px_sigma / cam.focal_px
             s_y = c.yaw_sigma_base * (1.0 + r**2) / max(math.cos(s.view_deg * DEG), 0.4)
-            b = math.atan2(by, bx - cam.x_m) - self.cam_yaw + self.rng.normal(0, s_b)
-            rn = r * self.focal + self.rng.normal(0, s_r)
+            b = math.atan2(by, bx - cam.x_m) - cam_yaw + self.rng.normal(0, s_b)
+            rn = r * self.focal + self.rng.normal(0, s_r) + self._stop_range
             if c.range_bias_sigma > 0:
                 rn += self._bias.setdefault(tag.id, float(self._bias_rng.normal(0, c.range_bias_sigma)))
             out.append(TagObservation(self.misread.get(tag.id, tag.id), cam.x_m + rn * math.cos(b), rn * math.sin(b),
