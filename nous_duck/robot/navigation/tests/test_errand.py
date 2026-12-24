@@ -294,10 +294,12 @@ def test_check_accepts_errand_with_the_same_limits(homed, tmp_path, capsys):
     ok = ["--place", "hallway", "--errand", "--front-camera"]
     code, r = _cli_check(homed, tmp_path, capsys, *ok)
     assert code == 0 and r["ok"], r
+    assert r["look_pose"] == "look_up"  # duckd 用它算抬頭夠不夠高
+    assert "look_pose" not in _cli_check(homed, tmp_path, capsys, "--place", "hallway")[1]
     for extra, want in ((["--place", "hallway", "--errand"], "errand_needs_front_camera"), ([*ok, "--speed", "0.05"], "errand_fixed_speed"),
                         (["--at", "2.0,2.0", "--errand", "--front-camera"], "errand_place_only")):
         code, r = _cli_check(homed, tmp_path, capsys, *extra)
-        assert code == 1 and r["code"] == want, r
+        assert code == 1 and r["code"] == want and r["look_pose"] == "look_up", r
 
 
 def test_tilt_before_start_is_in_cause(homed, tmp_path):

@@ -46,7 +46,7 @@ from .homebase import _atomic_write, load_map_with_home, read_home
 from .localization import Localizer
 from .mapfile import Dock, DuckMap, MapError
 from .planner import CostMap, PlanError, plan_path
-from .runner import default_socket, stage1_navigator, unix_request
+from .runner import LOOK_UP, default_socket, stage1_navigator, unix_request
 
 POSE_FORMAT = "duck-pose"
 POSE_FORMAT_VERSION = 1
@@ -1282,21 +1282,23 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
     if a.action == "run":
         return _run_cli(a, duck_map, target, request, boot, stdin, stdout, dcfg)
     # check 不聽停止句，也不開鏡頭的埠：這裡只查參數，和 run 同一套限制
+    # duckd 出發前要算抬頭夠不夠高：告訴它這一版抬頭看時會要固定姿勢（舊版沒有這一欄，duckd 就用對話姿勢算）
+    extra = {"look_pose": LOOK_UP} if a.errand else {}
     bad = errand_problem(target, "voice", a.speed, a.turn_rate, a.front_camera) if a.errand else None
     if bad is not None:
-        _out({"ok": False, "code": bad, "message": _msg(bad), "target": target_json(target), "mock": duck_map.synthetic}, stdout)
+        _out({"ok": False, "code": bad, "message": _msg(bad), "target": target_json(target), "mock": duck_map.synthetic, **extra}, stdout)
         return 1
     if "code" in target:
         _out({"ok": False, "code": target["code"], "message": _msg(target["code"]), "target": target_json(target),
-              "mock": duck_map.synthetic}, stdout)
+              "mock": duck_map.synthetic, **extra}, stdout)
         return 1
     if a.dock_align and not dock_tag_ids(duck_map):
         _out({"ok": False, "code": "no_dock_tags", "message": _msg("no_dock_tags"), "target": target_json(target),
-              "mock": duck_map.synthetic}, stdout)
+              "mock": duck_map.synthetic, **extra}, stdout)
         return 1
     out = _check_one(chk, a.state_dir, request, boot, target["x"], target["y"], target["yaw"],
                      here_ok=target["kind"] == "return_home", dcfg=dcfg)
-    out["target"] = target_json(target)
+    out.update(target=target_json(target), **extra)
     _out(out, stdout)
     return 0 if out["ok"] else 1
 
