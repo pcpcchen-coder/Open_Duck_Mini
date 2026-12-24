@@ -16,10 +16,12 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from test_stop_phrase import Duckd, _beat, _free_port, _have_runtime, _until
+from test_stop_phrase import Duckd, _free_port, _have_runtime, _until
+from test_stop_phrase import _hold as _hold_msgs
 
 from duck_audio import call_out as co
 from duck_audio import kws
+from duck_audio import stop_phrase as sp
 from duck_audio import voice_service as vs
 from duck_audio.call_out import CallConfig, CallInputs, CallListen, ClipError
 from duck_audio.kws import AUDIO_ROOT, KWS_RATE, WakeConfig, WakeEngine, WakeEvent
@@ -27,6 +29,8 @@ from duck_audio.playback import AplaySink, CaptureSink, PlaybackError
 from duck_audio.wavio import read_wav, write_wav
 
 HB = {"v": 1, "kind": "call", "id": "e1", "active": True, "n": 1, "where": "inside", "ttl_s": 1.0}
+#: 和過期無關的測試用：機器慢到兩則心跳隔 1 秒以上時，叫人不會因為過期而被停掉（要配 `_run(..., long_ttl=True)`）
+LONG_HB = {**HB, "ttl_s": 1000.0}
 SAY = {"v": 1, "kind": "call_say", "id": "e1", "n": 1, "where": "inside"}
 MISSION = {"v": 1, "kind": "mission", "id": "e1_return", "active": True, "origin": "voice", "ttl_s": 1.0}
 CLIP = AUDIO_ROOT / "fixtures" / "call_qichuangle_synthetic_fixture.wav"
@@ -213,7 +217,10 @@ class Source:
         pass
 
 
-def _run(tmp_path, monkeypatch, scenario, *, settings=None, call_out=True, clip=CLIP, source=Source, answers=None):
+def _run(tmp_path, monkeypatch, scenario, *, settings=None, call_out=True, clip=CLIP, source=Source, answers=None, long_ttl=False):
+    if long_ttl:
+        monkeypatch.setattr(co, "MAX_TTL_S", 1000.0)
+        monkeypatch.setattr(sp, "MAX_TTL_S", 1000.0)
     Engine.made, Speaker.made = {}, []
     monkeypatch.setattr(vs, "WakeEngine", Engine)
     monkeypatch.setattr(kws, "build_spotter", lambda cfg, models_dir=None: None)
@@ -258,19 +265,15 @@ def _results(duckd, n=None):
     return [(m["n"], m["status"], m["reason"]) for m in _of(duckd, "call_say_result") if n is None or m["n"] == n]
 
 
-async def _hold(duckd, cond, msg=HB, timeout=5.0):
-    """一邊送心跳一邊等。"""
-    t0 = time.time()
-    while not cond():
-        assert time.time() - t0 < timeout, "等太久"
-        duckd.send(msg)
-        await asyncio.sleep(0.05)
+async def _hold(duckd, cond, *msgs):
+    """一邊送叫人心跳（或指定的訊息）一邊等。"""
+    await _hold_msgs(duckd, cond, *(msgs or (HB,)))
 
 
 def test_off_by_default_loads_no_engine_and_says_disabled(tmp_path, monkeypatch):
     async def scenario(svc, duckd):
         await _until(lambda: svc.mic_status == "on")
-        await _beat(duckd, HB, 0.3)
+        await _hold(duckd, lambda: len(_of(duckd, "call_ack")) >= 3)
         duckd.send(SAY)
         duckd.send({"v": 1, "kind": "call_ready", "req": "r"})
         await _until(lambda: _of(duckd, "call_ready_result"))
@@ -296,24 +299,24 @@ def test_say_then_listen_then_answer(tmp_path, monkeypatch):
         eng.fire = "ANSWER_QILAILE"  # 自己出聲時聽到的不算
         duckd.send(SAY)  # 重送：不重播
         await _hold(duckd, lambda: (1, "done", None) in _results(duckd))
-        assert eng.fed == fed and not _answers(duckd)
+        assert eng.fed <= fed + 1 and not _answers(duckd)  # 停的那一刻可能正在吃最後一塊
         assert "self_playback" in {a["reason"] for a in _of(duckd, "call_ack")}
         eng.fire = None
         await _hold(duckd, lambda: _of(duckd, "call_ack")[-1]["listening"])
         duckd.send(SAY)  # 播完後重送：只回 done
-        await asyncio.sleep(0.2)
-        assert len(Speaker.made) == 1 and _results(duckd)[-1] == (1, "done", None)
+        await _hold(duckd, lambda: _results(duckd).count((1, "done", None)) == 2)
+        assert len(Speaker.made) == 1
         eng.fire = "ANSWER_QILAILE"
-        await _until(lambda: _answers(duckd), 0.6)  # 沒有再送心跳：聽到就馬上送，不等下一次
+        await _hold(duckd, lambda: _answers(duckd))
+        await _until(lambda: len(_of(duckd, "call_ack")) == duckd.sent.count(HB) + 1)  # 每則心跳回一則，聽到時另外多送一則
         assert set(_answers(duckd)[0]) == {"keyword_id", "n", "t_ms"} and _answers(duckd)[0]["keyword_id"] == "ANSWER_QILAILE"
         assert set(_of(duckd, "call_ack")[-1]) == {"v", "kind", "id", "n", "listening", "reason", "answer"}
         k = len(_answers(duckd))
         await _hold(duckd, lambda: len(_answers(duckd)) >= k + 2)  # 之後每一則都帶著
-        await asyncio.sleep(1.4)  # 心跳停了：不再聽
-        assert not svc.answer_on.is_set()
+        await _until(lambda: not svc.answer_on.is_set())  # 心跳停了：不再聽
         fed = eng.fed
-        await asyncio.sleep(0.3)
-        assert eng.fed == fed
+        await asyncio.sleep(0.4)
+        assert eng.fed <= fed + 1  # 還在聽的話會多 4 塊
 
     _run(tmp_path, monkeypatch, scenario)
 
@@ -321,17 +324,17 @@ def test_say_then_listen_then_answer(tmp_path, monkeypatch):
 def test_door_is_louder_but_both_stay_under_the_local_cap(tmp_path, monkeypatch):
     async def scenario(svc, duckd):
         await _until(lambda: svc.mic_status == "on")
-        await _hold(duckd, lambda: svc.call.active(svc._now()))
+        await _hold(duckd, lambda: svc.call.active(svc._now()), LONG_HB)
         for n, where in ((1, "inside"), (2, "at_door")):
             duckd.send({**SAY, "n": n, "where": where})
-            await _hold(duckd, lambda: (n, "done", None) in _results(duckd))
+            await _hold(duckd, lambda: (n, "done", None) in _results(duckd), LONG_HB)
         svc.gate.cfg.volume_cap_day = 0.1
         duckd.send({**SAY, "n": 3, "where": "at_door"})
-        await _hold(duckd, lambda: (3, "done", None) in _results(duckd))
+        await _hold(duckd, lambda: (3, "done", None) in _results(duckd), LONG_HB)
         inside, door, capped = (float(np.max(np.abs(s.samples()))) for s in Speaker.made)
         assert 0 < inside < door <= 0.5 and capped <= 0.1
 
-    _run(tmp_path, monkeypatch, scenario)
+    _run(tmp_path, monkeypatch, scenario, long_ttl=True)
 
 
 @pytest.mark.parametrize("how, reason", [({**HB, "active": False}, "stopped"), (None, "stopped"), ({**HB, "id": "e2"}, "stopped"),
@@ -343,8 +346,10 @@ def test_playback_stops_at_once(tmp_path, monkeypatch, how, reason):
         duckd.send(SAY)
         await _hold(duckd, lambda: (1, "started", None) in _results(duckd))
         if how is not None:
-            duckd.send(how)
-        await _until(lambda: _results(duckd)[-1] == (1, "failed", reason), 2.0 if how is None else 0.5)  # 有明確訊息就馬上停；沒有就等心跳過期
+            svc.on_control(json.dumps(how).encode())  # 直接交給服務，不必猜「多久算馬上」
+            svc.wake_tick()  # 對話開始是下一個 0.1 s 週期停
+            assert Speaker.made[0].killed.is_set()
+        await _until(lambda: _results(duckd)[-1] == (1, "failed", reason))  # 沒有明確訊息就等心跳過期
         assert Speaker.made[0].killed.is_set() and not svc._expr_lock.locked() and not svc.answer_on.is_set()
 
     long_clip = tmp_path / "long_fixture.wav"
@@ -356,16 +361,16 @@ def test_conversation_pauses_calling_and_failed_say_can_be_retried(tmp_path, mon
     async def scenario(svc, duckd):
         await _until(lambda: svc.mic_status == "on")
         duckd.send({"v": 1, "kind": "presence", "state": "listening"})
-        await _beat(duckd, HB, 0.4, 0.05)
+        await _hold(duckd, lambda: len(_of(duckd, "call_ack")) >= 3, LONG_HB)
         assert {a["reason"] for a in _of(duckd, "call_ack")} == {"conversation"} and Engine.made["ANSWER"].fed == 0
         duckd.send(SAY)
-        await _hold(duckd, lambda: _results(duckd))
+        await _hold(duckd, lambda: _results(duckd), LONG_HB)
         assert _results(duckd) == [(1, "failed", "conversation")] and Speaker.made == []
         duckd.send({"v": 1, "kind": "presence", "state": "idle"})
         duckd.send(SAY)
-        await _hold(duckd, lambda: (1, "done", None) in _results(duckd))
+        await _hold(duckd, lambda: (1, "done", None) in _results(duckd), LONG_HB)
 
-    _run(tmp_path, monkeypatch, scenario)
+    _run(tmp_path, monkeypatch, scenario, long_ttl=True)
 
 
 def test_say_without_heartbeat_or_with_bad_fields_makes_no_sound(tmp_path, monkeypatch):
@@ -377,24 +382,36 @@ def test_say_without_heartbeat_or_with_bad_fields_makes_no_sound(tmp_path, monke
         await _hold(duckd, lambda: svc.call.active(svc._now()))
         for bad in ({"n": 0}, {"n": 4}, {"n": True}, {"where": "bed"}, {"id": None}):
             duckd.send({**SAY, **bad})
-        await _beat(duckd, HB, 0.3, 0.05)
+        k = len(_of(duckd, "call_ack"))
+        await _hold(duckd, lambda: len(_of(duckd, "call_ack")) >= k + 5)  # 心跳排在壞訊息後面：回到了＝壞訊息都處理過
         assert len(_results(duckd)) == 1 and Speaker.made == []
 
     _run(tmp_path, monkeypatch, scenario)
 
 
 def test_stop_phrase_still_works_while_calling_and_playing(tmp_path, monkeypatch):
+    class Endless(Speaker):
+        """一直播不完，直到被停掉。"""
+
+        def write(self, pcm):
+            super().write(pcm)
+            if len(self.chunks) > 1:
+                self.killed.wait()
+                raise PlaybackError("被停掉")
+
+    monkeypatch.setattr(vs, "PLAY_LIMIT_S", 1000.0)
+
     async def scenario(svc, duckd):
         await _until(lambda: svc.mic_status == "on")
-        duckd.send(MISSION)
-        await _hold(duckd, lambda: svc.call.active(svc._now()))
+        svc._sink = Endless
+        await _hold(duckd, lambda: svc.call.active(svc._now()), LONG_HB, {**MISSION, "ttl_s": 1000.0})
         duckd.send(SAY)
-        await _hold(duckd, lambda: (1, "started", None) in _results(duckd))
+        await _hold(duckd, lambda: (1, "started", None) in _results(duckd), LONG_HB, {**MISSION, "ttl_s": 1000.0})
         Engine.made["STOP"].fire = "STOP_YAZI_TING"
-        await _hold(duckd, lambda: _of(duckd, "stop_phrase"), timeout=0.6)
+        await _hold(duckd, lambda: _of(duckd, "stop_phrase"), LONG_HB, {**MISSION, "ttl_s": 1000.0})
         assert svc._call_playing  # 還在播的時候就聽到了
 
-    _run(tmp_path, monkeypatch, scenario)
+    _run(tmp_path, monkeypatch, scenario, long_ttl=True)
 
 
 def test_ready_reports_each_missing_piece(tmp_path, monkeypatch):
@@ -431,17 +448,17 @@ def test_ready_reports_each_missing_piece(tmp_path, monkeypatch):
 def test_missing_clip_and_broken_speaker_are_failures_not_success(tmp_path, monkeypatch):
     async def scenario(svc, duckd):
         await _until(lambda: svc.mic_status == "on")
-        await _hold(duckd, lambda: svc.call.active(svc._now()))
+        await _hold(duckd, lambda: svc.call.active(svc._now()), LONG_HB)
         good, svc.call_cfg = svc.call_cfg, CallConfig.load(vs.CALL_CONFIG, AUDIO_ROOT)
         duckd.send(SAY)
-        await _hold(duckd, lambda: _results(duckd))
+        await _hold(duckd, lambda: _results(duckd), LONG_HB)
         svc.call_cfg = good
         svc._sink = lambda: (_ for _ in ()).throw(PlaybackError("裝置被佔用"))
         duckd.send({**SAY, "n": 2})
-        await _hold(duckd, lambda: len(_results(duckd)) == 2)
+        await _hold(duckd, lambda: len(_results(duckd)) == 2, LONG_HB)
         assert _results(duckd) == [(1, "failed", "clip_missing"), (2, "failed", "playback_error")] and not svc._expr_lock.locked()
 
-    _run(tmp_path, monkeypatch, scenario)
+    _run(tmp_path, monkeypatch, scenario, long_ttl=True)
 
 
 def _fake_aplay(tmp_path, monkeypatch):
@@ -455,33 +472,40 @@ def _fake_aplay(tmp_path, monkeypatch):
 
 def test_stuck_speaker_is_killed_so_it_cannot_speak_much_later(tmp_path, monkeypatch):
     _fake_aplay(tmp_path, monkeypatch)
-    monkeypatch.setattr(vs, "PLAY_LIMIT_S", 0.8)
+    monkeypatch.setattr(vs, "PLAY_LIMIT_S", 1000.0)
     sinks = []
 
     async def scenario(svc, duckd):
         await _until(lambda: svc.mic_status == "on")
         svc._sink = lambda: sinks.append(AplaySink("null")) or sinks[-1]
-        await _hold(duckd, lambda: svc.call.active(svc._now()))
+        await _hold(duckd, lambda: svc.call.active(svc._now()), LONG_HB)
         duckd.send(SAY)
-        await _hold(duckd, lambda: _results(duckd) and _results(duckd)[-1][1] == "failed", timeout=3.0)
+        await _hold(duckd, lambda: _results(duckd), LONG_HB)
+        svc._call_timeout(svc._call_seq)  # 期限到了（真的會排這個期限，見下一項測試）
+        await _hold(duckd, lambda: _results(duckd) and _results(duckd)[-1][1] == "failed", LONG_HB)
         assert _results(duckd) == [(1, "started", None), (1, "failed", "playback_timeout")]  # started 不代表喇叭打開了
         assert sinks[0]._proc.poll() is not None and not svc._expr_lock.locked()
 
-    _run(tmp_path, monkeypatch, scenario)
+    _run(tmp_path, monkeypatch, scenario, long_ttl=True)
 
 
 def test_timeout_of_an_earlier_call_does_not_stop_the_next_one(tmp_path, monkeypatch):
-    monkeypatch.setattr(vs, "PLAY_LIMIT_S", 1.2)  # 假喇叭播一次約 0.6 s：第 1 次的期限會落在第 2 次播放中
+    monkeypatch.setattr(vs, "PLAY_LIMIT_S", 0.05)
 
     async def scenario(svc, duckd):
         await _until(lambda: svc.mic_status == "on")
-        await _hold(duckd, lambda: svc.call.active(svc._now()))
+        due, real = [], svc._call_timeout
+        svc._call_timeout = due.append  # 期限到了先記下是第幾次的，由測試決定什麼時候交給服務
+        await _hold(duckd, lambda: svc.call.active(svc._now()), LONG_HB)
         for n in (1, 2, 3):
             duckd.send({**SAY, "n": n})
-            await _hold(duckd, lambda: _results(duckd, n) and _results(duckd, n)[-1][1] != "started")
+            await _hold(duckd, lambda: (n, "started", None) in _results(duckd) and len(due) == n, LONG_HB)
+            for old in due[:-1]:
+                real(old)  # 前幾次的期限落在這一次播放中
+            await _hold(duckd, lambda: _results(duckd, n) and _results(duckd, n)[-1][1] != "started", LONG_HB)
         assert [r for r in _results(duckd) if r[1] != "started"] == [(n, "done", None) for n in (1, 2, 3)]
 
-    _run(tmp_path, monkeypatch, scenario)
+    _run(tmp_path, monkeypatch, scenario, long_ttl=True)
 
 
 def test_aplay_that_never_finishes_is_not_left_running(tmp_path, monkeypatch):
@@ -496,7 +520,7 @@ def test_aplay_that_never_finishes_is_not_left_running(tmp_path, monkeypatch):
 
 def test_listening_disabled_by_settings_never_opens_the_mic(tmp_path, monkeypatch):
     async def scenario(svc, duckd):
-        await _beat(duckd, HB, 0.5, 0.1)
+        await _hold(duckd, lambda: len(_of(duckd, "call_ack")) >= 3)
         assert {a["reason"] for a in _of(duckd, "call_ack")} == {"disabled"} and svc.mic_status == "off"
 
     _run(tmp_path, monkeypatch, scenario, settings={"privacy.wake_listening": False})
@@ -505,7 +529,7 @@ def test_listening_disabled_by_settings_never_opens_the_mic(tmp_path, monkeypatc
 def test_broken_answer_list_does_not_break_wake_or_stop(tmp_path, monkeypatch):
     async def scenario(svc, duckd):
         await _until(lambda: svc.mic_status == "on")
-        await _beat(duckd, HB, 0.3, 0.1)
+        await _hold(duckd, lambda: len(_of(duckd, "call_ack")) >= 3)
         assert _of(duckd, "call_ack")[-1]["reason"] == "model_not_loaded" and "STOP" in Engine.made and svc.kws_on.is_set()
 
     bad = tmp_path / "a.json"

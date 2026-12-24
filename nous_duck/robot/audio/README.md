@@ -88,6 +88,7 @@ Chromium 語音終端（B 線）同時讀 duck_mic、直接播到喇叭；對話
 | 檔案 | 內容 |
 |---|---|
 | `duck_audio/voice_service.py` | 常駐服務。`--mode wake`（預設）＝上面這條；`--mode native`＝實驗的原生上下行通道（未採用，見下） |
+| `duck_audio/chores.py` | 背景雜事：寫設定回報檔、查喇叭音量在另一條執行緒做，不擋心跳回覆與停止句 |
 | `duck_audio/capture.py` | `arecord` 收音（只經管線進記憶體）；3 秒湊不滿一框就丟 `CaptureStalled`，不會無限期卡住 |
 | `duck_audio/mic_health.py`、`duck_audio/xvf3800.py` | 麥克風卡住時的自動恢復：規則（純邏輯）與 XVF3800 的 USB 控制介面（`REBOOT`、版本；標準函式庫 usbfs，不需要 sudo） |
 | `alsa/duck-audio.conf` | ALSA dsnoop 的共用麥克風 `duck_mic`：喚醒服務與 Chromium 同時讀 |
@@ -151,6 +152,7 @@ duck-voice ─ UDP 127.0.0.1:8793 ─► {"v":1,"kind":"mission_ack","id":"…",
 - **開關和喚醒詞分開**：只在心跳有效期間偵測（`active:false` 或超過 ttl 就停），平常不聽（ADR-0007 §6.2 的情境限定）。任務期間對話中、播音效時**也照聽**。
 - **同一個模型、另一組關鍵詞**（`config/stop_phrases.json`：鴨子，停／停下來／在這等／你在這等我）。不用下載新東西。門檻沿用喚醒詞的預設值，**未校準**。
 - `listening`：停止句引擎最近 0.5 s 內真的吃到麥克風的聲音才算 `true`；否則照實帶原因（`disabled`、`model_not_loaded`、`no_mic`、`starting`、`error`）。設定關掉收音（`features.wake_word`、`privacy.wake_listening`）時麥克風不開，任務也不會偷開，回 `disabled`。
+- **磁碟或 `amixer` 變慢時心跳照回**（2026-12-25）：寫設定回報檔（`fsync`）與每 5 秒查喇叭音量，以前在事件迴圈上做，卡多久就多久不回心跳、停止句也送不出去；現在交給背景執行緒。只在電腦上用卡住的假磁碟與假 `amixer` 測過，Pi 的 SD 卡實際多慢**沒量**。
 - `degraded: "self_playback"`：鴨子正在出聲（Nous 說話中、提示音、表情音效、剛播完的餘音）時標出「可能聽不清楚」。**ADR-0032 §4.1.1 的硬卡點沒有解決**：複誦句經 Chromium 直接播到 USB 喇叭，XVF3800 拿不到回音消除的參考，這幾秒很可能聽不到人喊停。使用者決定先接受（做法 c）：等複誦說完再叫停，複誦後保證至少 3 s 安靜才出發。
 - 隱私：停止句引擎和喚醒引擎一樣，音訊只在記憶體裡經過；送出去的只有代號、時間、任務 id 與狀態，**沒有音訊、沒有辨識文字**，不寫檔、不進 trace。
 - 驗證層級：單元測試（假 duckd 走真的 UDP、假麥克風、假引擎；有模型時真的引擎吃合成語音）。合成語音的數字**不是辨識率**（[紀錄](../../docs/validation/stop-phrase-synthetic-2026-12-21.md)）。
