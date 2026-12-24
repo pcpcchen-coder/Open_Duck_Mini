@@ -44,7 +44,9 @@ class SoundTracker:
     at_limit: bool = False
     heard_at: float = -math.inf
     ignored_self_noise: int = 0
-    _recent: list[tuple[float, float]] = field(default_factory=list)  # (收到時間, 方位)
+    #: 最近一次採用新方位時的依據（只給紀錄用）：筆數、最低信心、距離頭最後在動幾秒（None＝還沒動過）
+    basis: dict | None = None
+    _recent: list[tuple[float, float, float]] = field(default_factory=list)  # (收到時間, 方位, 信心)
     _last_obs_time: float = -math.inf
     _moving_until: float = -math.inf
 
@@ -68,11 +70,11 @@ class SoundTracker:
                 self.ignored_self_noise += 1  # 頭在動或剛停：可能是舵機的聲音
                 self._recent.clear()
             elif obs.confidence >= cfg.min_confidence:
-                self._recent.append((obs.received, obs.yaw))
-        self._recent = [(t, a) for t, a in self._recent if now - t <= cfg.window_s]
+                self._recent.append((obs.received, obs.yaw, obs.confidence))
+        self._recent = [r for r in self._recent if now - r[0] <= cfg.window_s]
 
         if len(self._recent) >= cfg.min_count:
-            angles = [a for _, a in self._recent]
+            angles = [r[1] for r in self._recent]
             mean = circular_mean(angles)
             if max(angular_distance(a, mean) for a in angles) <= cfg.max_spread:
                 self.heard_at = now
@@ -80,6 +82,9 @@ class SoundTracker:
                 if abs(wanted - self.target) > cfg.deadzone:
                     self.target, self.bearing = wanted, mean
                     self.at_limit = abs(mean) > cfg.yaw_limit + 1e-9
+                    still = now - (self._moving_until - cfg.settle_s)
+                    self.basis = {"n": len(angles), "conf": min(r[2] for r in self._recent),
+                                  "head_still_s": still if math.isfinite(still) else None}
                     self._recent.clear()
                     return self.target, "turn"
         if now - self.heard_at > cfg.recenter_s and (self.target != 0.0 or self.bearing is not None):
