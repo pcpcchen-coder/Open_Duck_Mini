@@ -60,6 +60,9 @@ class FakeCaller:
     def stop(self, cause):
         self.stops.append(cause)
 
+    def step(self, now):
+        pass
+
     def end(self, result, calls=1):
         self.st = {"phase": "ended", "calls": calls, "result": result}
 
@@ -87,7 +90,7 @@ class Rig(VoiceRig):
         self.gate = gate
         probes = CoreProbes(self.core)
         probes.clock_synced, probes.places = (lambda: True), (lambda: list(PLACES))
-        self.caller = FakeCaller() if caller else None
+        self.caller = caller(self.core) if callable(caller) else FakeCaller() if caller else None
         nav = NavConfig(**NAV, dock_installed=return_home)
         self.launcher = ErrandLauncher(self.core, LaunchConfig(nav, return_home=return_home, **cfg), self.caller, clock=lambda: self.h.t)
         self.svc = ErrandService(Book(self.store), gate, probes, self.launcher, wall_ms=lambda: self.ms, clock=lambda: self.h.t)
@@ -400,7 +403,9 @@ def test_broken_caller_is_not_reported_as_called(make, bad):
 def test_caller_that_never_ends_is_stopped(make):
     r = make()
     eid = r.arrive()
-    r.go(125)
+    r.go(175)
+    assert r.launcher.r is not None  # 3 ×（30＋20）＋30
+    r.go(10)
     assert r.end(eid)[:2] == ("failed", "call_timeout") and r.caller.stops[0] == "call_timeout"
 
 
@@ -1282,7 +1287,7 @@ def test_tapgo_arguments():
 
 
 def _args(*extra):
-    base = dict(errands=False, nav_places=False, nav_front_camera=False, dock_installed=False, errand_launch=False,
+    base = dict(errands=False, nav_places=False, nav_front_camera=False, dock_installed=False, errand_launch=False, errand_call=False, voice_port=8794, no_percept=False,
                 errand_return_home=False, errand_find_tags=False, errand_door_look=False, errand_dock_align=False)
     return SimpleNamespace(**{**base, **dict.fromkeys(extra, True)})
 

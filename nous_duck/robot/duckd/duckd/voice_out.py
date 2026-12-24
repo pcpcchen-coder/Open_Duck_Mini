@@ -79,6 +79,15 @@ class PresenceRelay:
         self.mission_sent = getattr(self, "mission_sent", 0) + 1
         return True
 
+    def call(self, msg: dict) -> bool:
+        """叫人起床（`errand_call.py`）：`call`、`call_say`、`call_ready`。回覆走 8793。"""
+        try:
+            self._sock.sendto(json.dumps({"v": 1, **msg}, separators=(",", ":")).encode(), self.addr)
+        except OSError:
+            self.errors += 1
+            return False
+        return True
+
     def expression_sound(self, sound: str, expression: str, cause: str) -> bool:
         """表情音效的提示（ADR-0024 §2.2）。只有代號與原因，沒有音訊。回傳有沒有送出去（不代表有播）。"""
         msg = {"v": 1, "kind": "expression_sound", "sound": sound, "expression": expression, "cause": cause}

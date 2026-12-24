@@ -1,7 +1,7 @@
 """委託單的出發流程（ADR-0035 §3.4.1、§5、§8）：準備 → 去程 → 叫人 → 回程或留在原地。
 
-**預設不建立**：duckd 要加 `--errand-launch`。**現在就算加了也不會出發**：還沒有叫人的程式（`Caller`），`can_begin` 一律回
-`call_not_available`。
+**預設不建立**：duckd 要加 `--errand-launch`；叫人的程式（`errand_call.py`）另外要 `--errand-call`，沒有就回 `call_not_available`、
+不出發。**現在全部打開也不會出發**：正式的「起床了」音檔還沒有，`can_begin` 會回 `call_clip_missing`。
 
 - tapgo 子行程、任務心跳、停止句、「停止句沒在聽就停車」、取消與收掉子行程都用 `VoiceMissions` 那一套。從準備到結束都佔著
   `missions.m`，所以同時只有一趟，這段時間用說的出發與移動會回 busy。
@@ -50,7 +50,11 @@ REST_WAIT_S = 15.0
 
 #: 叫幾次、隔幾秒（使用者 2026-12-24）；叫人的程式超過預定時間這麼久沒說結束就停掉它
 CALL_TIMES, CALL_INTERVAL_S, CALL_GRACE_S = 3, 30.0, 30.0
-CALL_RESULTS = ("answered", "no_answer", "not_played")
+#: 一次叫人從送出到播完最多多久（errand_call.py 的兩段期限）
+CALL_SAY_MAX_S = 20.0
+CALL_RESULTS = ("answered", "no_answer", "not_listening", "not_played", "interrupted")
+#: 有叫到（至少播完一次），但這張單子算失敗的結果 → 單子的原因
+CALL_FAILED = {"not_played": "call_not_played", "not_listening": "call_not_listening", "interrupted": "call_interrupted"}
 
 #: 安全原因：回程遇到也算這張單子失敗
 #: 車停著的時候控制台接手開車、借走匯流排、或開了自己的導航（控制台優先）
@@ -64,7 +68,7 @@ _ID = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
 
 
 class Caller(Protocol):
-    """叫人與聽回答（**還沒有實作**）。介面說明在 `robot/duckd/README.md`。都在 core.lock 裡呼叫，不能等待。"""
+    """叫人與聽回答（實作：`errand_call.LocalCaller`）。介面說明在 `robot/duckd/README.md`。都在 core.lock 裡呼叫，不能等待。"""
 
     def ready(self) -> str | None:
         """None＝可以叫；否則是原因代碼（例如本機「起床了」的檔案不在）。沒有這個就不出發。"""
@@ -73,7 +77,10 @@ class Caller(Protocol):
         """{"errand_id", "place", "where": "inside"|"at_door", "times", "interval_s"}。沒有姓名。"""
 
     def poll(self, nous_connected: bool) -> dict:
-        """{"phase": "calling"|"ended", "calls": 已經叫了幾次, "result": "answered"|"no_answer"|"not_played"}"""
+        """{"phase": "calling"|"ended", "calls": 播完幾次, "result": CALL_RESULTS 之一, "paused_s": 對話暫停了多久}"""
+
+    def step(self, now: float) -> None:
+        """控制迴圈每一圈都叫，沒有單子時也叫。"""
 
     def stop(self, cause: str) -> None:
         """馬上停止出聲與聽回答。可以重複呼叫。"""
@@ -277,6 +284,14 @@ class ErrandLauncher:
 
     # ------------------------------------------------------------ 控制迴圈
     def step(self, now: float) -> None:
+        if self.caller is not None:
+            try:
+                self.caller.step(now)
+            except Exception:  # noqa: BLE001 叫人的程式出錯：當成沒播出來，不影響停車與收尾
+                if self.r is not None and self.r["stage"] == "calling":
+                    log.exception("委託單 %s：叫人的程式出錯", self.r["id"])
+                    self._stop_caller("call_failed")
+                    self._call_ended(self.r, now, "not_played")
         self._reap(now)
         self._rest_step(now)
         r = self.r
@@ -526,6 +541,7 @@ class ErrandLauncher:
         try:
             st = self.caller.poll(bool(self.core.connected and self.core.arbiter.lease_ok))
             calls, ended, result = st.get("calls"), st["phase"] == "ended", st.get("result")
+            limit = CALL_TIMES * (CALL_INTERVAL_S + CALL_SAY_MAX_S) + CALL_GRACE_S + float(st.get("paused_s") or 0.0)  # 暫停的時間不算
         except Exception:  # noqa: BLE001
             log.exception("委託單 %s：叫人的程式出錯", r["id"])
             self._stop_caller("call_failed")
@@ -535,13 +551,13 @@ class ErrandLauncher:
             r["outcome"]["calls"] = calls
         if ended:
             self._call_ended(r, now, result if result in CALL_RESULTS else "not_played")
-        elif now - r["t_stage"] > CALL_TIMES * CALL_INTERVAL_S + CALL_GRACE_S:
+        elif not now - r["t_stage"] <= limit:
             self._end(now, False, "call_timeout")
 
     def _call_ended(self, r: dict, now: float, result: str) -> None:
         r["outcome"]["answer"] = result
-        if result == "not_played":  # 沒有叫到人：不算完成，也不回去，等人處理
-            self._end(now, False, "call_not_played")
+        if result in CALL_FAILED:  # 沒叫到人、聽不到回答、被對話打斷太久：不算完成，也不回去，等人處理
+            self._end(now, False, CALL_FAILED[result])
         elif not self.returns_home:
             r["stage"] = "return"
             self._not_going(now, "return_off")
@@ -553,7 +569,7 @@ class ErrandLauncher:
         if r["stage"] == "calling":
             self._stop_caller(reason or "ended")
         out = r["outcome"]
-        if out.get("call") and out.get("answer") in ("answered", "no_answer"):
+        if out.get("call") and out.get("answer") in ("answered", "no_answer", "not_listening", "interrupted"):
             out.setdefault("returned", "stayed")
             if out["returned"] == "stayed":
                 out.setdefault("return_reason", reason or "return_off")

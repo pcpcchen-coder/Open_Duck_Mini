@@ -103,6 +103,15 @@ def launch_config(core, args):
                         door_look=args.errand_door_look, dock_align=args.errand_dock_align)
 
 
+def errand_caller(core, args):
+    """叫人的程式（預設 None＝沒有，不出發）。"""
+    if not args.errand_call:
+        return None
+    from .errand_call import LocalCaller  # noqa: PLC0415
+
+    return LocalCaller(core)
+
+
 def check_errand_args(p, args) -> None:
     if args.errands and not args.nav_places:
         p.error("--errands 要和 --nav-places 一起給（單子只能選地圖上有的地點）")
@@ -110,6 +119,8 @@ def check_errand_args(p, args) -> None:
         p.error("--errand-launch 要和 --errands、--nav-front-camera 一起給（沒有前方鏡頭不出發）")
     if (args.errand_return_home or args.errand_find_tags or args.errand_door_look) and not args.errand_launch:
         p.error("--errand-return-home、--errand-find-tags、--errand-door-look 要和 --errand-launch 一起給")
+    if args.errand_call and not (args.errand_launch and args.voice_port and not args.no_percept):
+        p.error("--errand-call 要和 --errand-launch 一起給，而且 --voice-port 不能是 0、不能有 --no-percept（要和 duck-voice 講話）")
     if args.errand_dock_align and not args.errand_return_home:
         p.error("--errand-dock-align 要和 --errand-return-home 一起給（只有回程才對位）")
     if args.errand_return_home and not args.dock_installed:
@@ -311,7 +322,9 @@ def main() -> int:
     p.add_argument("--errands", action="store_true",
                    help="打開委託單（「去叫人起床」的預約，ADR-0035）：存單子、看時間、總開關。**沒加 --errand-launch 不會出發**。要 --nav-places")
     p.add_argument("--errand-launch", action="store_true",
-                   help="委託單可以出發：**鴨子會自己開車**（ADR-0035，預設關；還沒有叫人的程式，加了也不會出發）。要 --errands、--nav-front-camera")
+                   help="委託單可以出發：**鴨子會自己開車**（ADR-0035，預設關；沒有 --errand-call 不會出發）。要 --errands、--nav-front-camera")
+    p.add_argument("--errand-call", action="store_true",
+                   help="委託單：接上叫人的程式（duck-voice 也要加 --call-out；預設關。正式音檔還沒有，現在加了也不會出發）。要 --errand-launch")
     p.add_argument("--errand-return-home", action="store_true",
                    help="委託單：叫完試著自己回充電座（預設關＝留在原地）。要 --errand-launch、--dock-installed")
     p.add_argument("--errand-find-tags", action="store_true", help="委託單：tapgo run 加 --find-tags（預設關）")
@@ -403,10 +416,12 @@ def main() -> int:
     if args.errands:
         from .errand_service import build as build_errands  # noqa: PLC0415
 
-        core.errands = build_errands(core, args.errands_dir.expanduser(), args.nav_map.expanduser(), launch_config(core, args))
+        core.errands = build_errands(core, args.errands_dir.expanduser(), args.nav_map.expanduser(), launch_config(core, args),
+                                   errand_caller(core, args))
         core.errands.start()
         logging.warning("委託單：打開（%s；只有單元測試驗證過）",
-                        "出發流程有接，但還沒有叫人的程式，不會出發" if args.errand_launch else "沒加 --errand-launch：時間到了不會出發")
+                        ("出發流程和叫人的程式都有接：**鴨子會自己開車**" if args.errand_call else "出發流程有接，但沒加 --errand-call，不會出發")
+                        if args.errand_launch else "沒加 --errand-launch：時間到了不會出發")
     link.start_control()
     if args.engage:
         try:
