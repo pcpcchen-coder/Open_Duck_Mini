@@ -34,7 +34,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from duck_settings import moves as mv  # noqa: E402
+from fake_errands import FakeErrands  # noqa: E402
 
 #: duckd 預設上限換成度（limits.default_head_range；test_moves.py 核對過）
 LIMITS = {"neck_pitch": [-18.0, 63.0], "head_pitch": [-43.0, 17.2], "head_yaw": [-45.0, 45.0], "head_roll": [-28.0, 28.0]}
@@ -81,6 +83,7 @@ class FakeDuckd:
         self.walk = {"state": "idle", "t": 0.0, "paused": True, "estop": None, "suspended": False, "owner": None, "owner_at": 0.0,
                      "vel": [0.0, 0.0, 0.0], "until": 0.0, "rejected": 0, "last_reject": None, "events": []}
         self.walk_hold_s: list[float] = []
+        self.errands = FakeErrands()  # 「叫人起床」的預約（mock，fake_errands.py）
         self.state_extra: dict = {}  # 頂端系統資訊的讀值（battery、temperature_c…）；也可以寫 <socket>.state 檔（JSON）
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.bind(self.path)
@@ -214,6 +217,11 @@ class FakeDuckd:
         cmd = req.get("cmd")
         if isinstance(cmd, str) and cmd.startswith("walk-") and mode != "no_moves":  # no_moves＝舊版 duckd：不認得
             return self._walk(cmd, req, mode)
+        if isinstance(cmd, str) and cmd.startswith("errand-") and mode != "no_moves":
+            if cmd == "errand-test":  # 只有測試用：擺出某種情況（真的 duckd 沒有）
+                getattr(self.errands, req["do"])(*req.get("args", []))
+                return {"ok": True}
+            return self.errands.handle(cmd, req)
         if cmd == "estop":
             w = self._walk_tick()
             if w["state"] == "walking":

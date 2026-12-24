@@ -57,3 +57,17 @@
 {"protocol_version":"0.1","type":"command","sent_at_ms":1796600133000,"request_id":"req_00000333","action":"dock_power","ttl_ms":5000,"params":{"state":"drawing","watts":13.0,"reading_age_s":2,"evidence_age_s":null,"source":"lan","valid_s":90}}
 {"protocol_version":"0.1","type":"state","sent_at_ms":1796600200000,"mock":true,"mode":"docked","control_source":"none","capabilities":{"head":{"status":"mock"}},"faults":[],"privacy_mode":"Guest Mode"}
 {"protocol_version":"0.1","type":"state","sent_at_ms":1796600200000,"mock":true,"mode":"docked","control_source":"none","capabilities":{"head":{"status":"mock"}},"faults":[],"privacy_mode":null}
+{"protocol_version":"0.1","type":"hello","sent_at_ms":1796700000000,"role":"duck","software":"duckd mock","mock":true,"errands":{"max":0}}
+{"protocol_version":"0.1","type":"hello","sent_at_ms":1796700000001,"role":"nous","software":"nous mock","mock":true,"errands":true}
+{"protocol_version":"0.1","type":"command","sent_at_ms":1796700000501,"request_id":"req_00000501","action":"errand_create","ttl_ms":5000,"params":{"kind":"wake","place":"brother_room"}}
+{"protocol_version":"0.1","type":"command","sent_at_ms":1796700000502,"request_id":"req_00000502","action":"errand_create","ttl_ms":5000,"params":{"kind":"patrol","place":"brother_room","due_at_ms":1796703600000}}
+{"protocol_version":"0.1","type":"command","sent_at_ms":1796700000503,"request_id":"req_00000503","action":"errand_create","ttl_ms":5000,"params":{"kind":"wake","place":"brother_room","due_at_ms":1796703600000,"person":"brother"}}
+{"protocol_version":"0.1","type":"command","sent_at_ms":1796700000504,"request_id":"req_00000504","action":"errand_create","ttl_ms":5000,"params":{"kind":"wake","place":"brother_room","due_at_ms":"07:00"}}
+{"protocol_version":"0.1","type":"command","sent_at_ms":1796700000505,"request_id":"req_00000505","action":"errand_cancel","ttl_ms":5000}
+{"protocol_version":"0.1","type":"command","sent_at_ms":1796700000506,"request_id":"req_00000506","action":"errand_notice","ttl_ms":5000,"params":{"errand_id":"errand_0002","seen":true}}
+{"protocol_version":"0.1","type":"command","sent_at_ms":1796700000507,"request_id":"req_00000507","action":"errand_unattended_off","ttl_ms":5000,"params":{"enabled":true}}
+{"protocol_version":"0.1","type":"command","sent_at_ms":1796700000508,"request_id":"req_00000508","action":"errand_unattended_on","ttl_ms":5000}
+{"protocol_version":"0.1","type":"command","sent_at_ms":1796700000509,"request_id":"req_00000509","action":"errand_start","ttl_ms":5000,"params":{"errand_id":"errand_0001"}}
+{"protocol_version":"0.1","type":"event","sent_at_ms":1796700000520,"event":"errand_changed","event_id":"ev_errand_9"}
+{"protocol_version":"0.1","type":"event","sent_at_ms":1796700000521,"event":"errand_changed","event_id":"ev_errand_9","data":{"errand_id":"errand_0002","kind":"wake","place":"brother_room","due_at_ms":1796707200000,"source":"settings_page","notice_accepted":false}}
+{"protocol_version":"0.1","type":"event","sent_at_ms":1796700000522,"event":"errand_unattended_changed","event_id":"ev_errand_9","data":{"enabled":true}}

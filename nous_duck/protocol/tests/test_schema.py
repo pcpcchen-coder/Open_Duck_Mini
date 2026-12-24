@@ -189,7 +189,8 @@ def test_dock_power_only_adds_to_v0_1():
     # 只新增：原本的指令一個不少、順序不變，dock_power 接在最後；版本仍是 0.1；不放進 capabilities。
     # 舊的 duckd 收到 dock_power 驗不過 schema，回 ack rejected invalid（不是假成功）；Nous 只送給 hello 帶 dock_power 的鴨子。
     assert SCHEMA["properties"]["protocol_version"] == {"const": "0.1"}
-    assert tuple(SCHEMA["$defs"]["action"]["enum"]) == V0_1_ACTIONS + ("dock_power", "move")
+    assert tuple(SCHEMA["$defs"]["action"]["enum"]) == V0_1_ACTIONS + (
+        "dock_power", "move", "errand_list", "errand_create", "errand_cancel", "errand_notice", "errand_unattended_off")
     assert SCHEMA["$defs"]["hello"]["properties"]["dock_power"]["type"] == "boolean"
     assert "dock_power" not in SCHEMA["$defs"]["capabilities"]["propertyNames"]["enum"]
 
@@ -313,3 +314,69 @@ def test_privacy_mode_is_optional_open_and_state_only():
     for mode in ("normal", "guest", "night", "full", "a_later_mode"):
         assert not list(VALIDATOR.iter_errors({**base, "privacy_mode": mode})), mode
     assert not list(VALIDATOR.iter_errors(base))
+
+
+# ------------------------------------------------------------ 委託單（2026-12-24，ADR-0035，不升版號）
+ERRAND_ACTIONS = {"errand_list", "errand_create", "errand_cancel", "errand_notice", "errand_unattended_off"}
+
+
+def _sub(name):
+    return jsonschema.Draft202012Validator({"$ref": f"#/$defs/{name}", "$defs": SCHEMA["$defs"]})
+
+
+def test_errands_are_additive_to_v0_1():
+    assert SCHEMA["properties"]["protocol_version"] == {"const": "0.1"}
+    assert "errands" not in SCHEMA["$defs"]["hello"]["required"]
+    assert "additionalProperties" not in SCHEMA["$defs"]["hello"]["properties"]["errands"]
+    # 沒有新的 ack reason：舊的 Nous 不會因此丟掉 ack；細的原因放 cause（開放的 name）
+    assert not [r for r in SCHEMA["$defs"]["reason"]["enum"] if r.startswith("errand")]
+
+
+def test_nous_cannot_start_an_errand_or_open_the_switch():
+    # 只有這五個指令：沒有「執行」，總開關只能關（ADR-0035 §3.1、§10.1）
+    assert {a for a in SCHEMA["$defs"]["action"]["enum"] if "errand" in a} == ERRAND_ACTIONS
+
+
+def test_errands_carry_no_person():
+    # 沒有姓名、稱呼、備註欄（ADR-0035 §3.2）
+    assert set(SCHEMA["$defs"]["errand_create_params"]["properties"]) == {"kind", "place", "due_at_ms"}
+    assert SCHEMA["$defs"]["errand_create_params"]["additionalProperties"] is False
+    assert set(SCHEMA["$defs"]["errand"]["properties"]) == {
+        "errand_id", "kind", "place", "due_at_ms", "state", "source", "notice_accepted", "reason"}
+
+
+def test_errand_state_and_source_are_open_names():
+    # 以後多一個狀態時，舊的 Nous 不會丟掉整則事件；不認得的狀態也不能當成完成（說明在 README）
+    for key in ("kind", "state", "source", "reason"):
+        spec = SCHEMA["$defs"]["errand"]["properties"][key]
+        assert spec["$ref"] == "#/$defs/name" and "enum" not in spec, key
+
+
+def test_errand_ack_data_examples_match_their_definitions():
+    # ack 沒有寫是哪個指令，整則驗證管不到 data，所以範例另外照子定義驗
+    asked = {m["request_id"]: m["action"] for m in _lines("valid.jsonl") if m["type"] == "command" and m["action"] in ERRAND_ACTIONS}
+    seen = set()
+    for msg in _lines("valid.jsonl"):
+        action = asked.get(msg.get("request_id")) if msg["type"] == "ack" else None
+        if action is None:
+            continue
+        seen.add(action)
+        data = msg.get("data")
+        if action == "errand_list":
+            assert not list(_sub("errand_list_data").iter_errors(data))
+        elif action in ("errand_create", "errand_cancel"):
+            assert not list(_sub("errand").iter_errors(data["errand"]))
+        elif action == "errand_unattended_off":
+            assert data["unattended"]["enabled"] is False and not list(_sub("errand_unattended").iter_errors(data["unattended"]))
+    assert seen == ERRAND_ACTIONS
+
+
+def test_fifty_errands_fit_in_one_frame():
+    # 兩端的 WebSocket 一框上限都是 64 KiB：50 張待執行＋最近 50 張已結束，每個欄位都取最長仍放得下
+    n = 9_999_999_999_999
+    errand = {"errand_id": "e" * 64, "kind": "k" * 48, "place": "p" * 48, "due_at_ms": n, "state": "s" * 48,
+              "source": "s" * 48, "notice_accepted": False, "reason": "r" * 48}
+    data = {"errands": [errand] * 100, "unattended": {"enabled": False, "changed_at_ms": n}}
+    assert not list(_sub("errand_list_data").iter_errors(data))
+    ack = {"protocol_version": "0.1", "type": "ack", "sent_at_ms": n, "request_id": "r" * 64, "status": "accepted", "data": data}
+    assert len(json.dumps(ack).encode()) < 64 * 1024
