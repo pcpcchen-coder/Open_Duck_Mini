@@ -20,7 +20,7 @@ v0 的重點：
 
 - **傳輸**：WebSocket 文字框，一框一則 JSON。鴨子是 client，連自己的 `127.0.0.1:<port>/duck-link`，由 SSH 通道接到 Mac 的 loopback（[ADR-0009](../docs/adr/ADR-0009-duck-link-transport-and-command-bridge.md) §2.1）。
 - **租約**：Nous 每 500 ms 送 `heartbeat`；鴨子 1.5 s 沒收到就停下動作、送 `link_lost`。
-- **指令**（`action`）：`settings_get`、`settings_change`（2026-12-04）、`status`、`stop`、`resume`、`walk`、`look`、`track`、`gesture`、`express`、`antennas`、`sound`、`presence`、`where`、`places`、`mission_status`、`go_to`、`find_person`、`return_home`、`follow_me`、`wait_here`、`cancel_mission`、`dock_power`（2026-12-24，ADR-0033 提議）。
+- **指令**（`action`）：`settings_get`、`settings_change`（2026-12-04）、`status`、`stop`、`resume`、`walk`、`look`、`track`、`gesture`、`express`、`antennas`、`sound`、`presence`、`where`、`places`、`mission_status`、`go_to`、`find_person`、`return_home`、`follow_me`、`wait_here`、`cancel_mission`、`dock_power`（2026-12-24，ADR-0033 提議）、`move`（ADR-0034）、`errand_*`（ADR-0035，見[委託單](#叫人起床的委託單2026-12-24不升版號)）。
 - **`presence`**：Nous 語音工作階段的真實狀態（`idle`／`wake`／`listening`／`thinking`／`speaking`／`working`／`error`／`sleeping`），鴨子依此做眼睛、頭、天線的動作。
 - **`track`**：視覺或聲音連動的頭部（可選身體）跟隨，在鴨子本機計算；Nous 只開關。
 - **`capabilities`**：每項能力回報 `available`／`degraded`／`unsupported`／`mock`。硬體沒裝或沒驗證過，不能回 `available`。
@@ -240,6 +240,76 @@ v0 的重點：
 - **鴨子還沒真的做到的模式不要送。** 例如 ADR-0006 的夜間模式還包括不主動走動、不出聲；這些沒生效前，不能回報 `night`。
 - 鴨子切換模式時要立刻補送一則 `state`，正常連線時 Nous 約 1 秒內就會知道。鴨子讀不到自己的設定時送 `full`（ADR-0006 §3）。
 
+## 叫人起床的委託單（2026-12-24，不升版號）
+
+「幾點去哪個房間叫人起床」是一張存在鴨子上的委託單，由 duckd 自己看時間、自己決定能不能出發（[ADR-0035](../docs/adr/ADR-0035-wake-errand-unattended.md) §3、§9、§10）。協定只讓 Nous 看單子、取消、代替使用者建立，以及回報通知。**沒有「執行」指令，也沒有打開總開關的指令。** 兩端都還沒實作，只有 schema 與單元測試。
+
+**先看對方支不支援**：`hello.errands`（兩端都能帶、可省略）。
+
+- 鴨子帶 `{"max": 50}`：收得下下面的指令。`max` 是還沒結束的單子最多幾張，由鴨子決定，50 只是現在的預設。Nous 只對帶了 `errands` 的鴨子送這些指令。
+- Nous 帶 `{}`：看得懂下面的事件。鴨子只對帶了 `errands` 的 Nous 送這些事件。
+- 帶了只代表看得懂，不代表現在能出發。
+
+**指令**（都不是動作指令，暫停或緊急停止時照收）：
+
+| 指令 | `params` | 成功時 `ack.data` |
+|---|---|---|
+| `errand_list` | 無 | `{errands: [單子…], unattended: {enabled, changed_at_ms}}` |
+| `errand_create` | `kind`（目前只有 `wake`）、`place`（地點 ID）、`due_at_ms` | `{errand: 單子}` |
+| `errand_cancel` | `errand_id` | `{errand: 單子}` |
+| `errand_notice` | `errand_id` | 無 |
+| `errand_unattended_off` | 無 | `{unattended: {enabled: false, changed_at_ms}}` |
+
+- **`errand_create`** 只給在鴨子旁邊用說的預約。在場檢查由 duckd 做（`not_present`）。Nous 要先念出地點和時間、聽到明確說「對」才送；duckd 查不到使用者有沒有說。`accepted` 代表**存好了**，不代表到時一定會出發。
+- **`errand_cancel`** 任何終端都能用，重複取消也算成功。已經出發的，會停在原地。
+- **`errand_notice`** 的意思是「macOS 收下了這張單子的通知，沒有回錯誤」，**不代表跳出來了，也不代表有人看到**。duckd 先寫進檔案才回 `accepted`，重複收到也回 `accepted`。只給設定頁顯示，**不影響單子能不能出發**。Nous 沒收到回覆就再送。
+- **`errand_unattended_off`** 只能關。已經關著也算成功。如果鴨子正在去叫人的路上，會停在原地，Nous 回覆時要說清楚。
+
+**單子的欄位**（`errand_changed` 的 `data` 和 `errand_list` 的每一筆完全相同）：
+
+| 欄位 | 內容 |
+|---|---|
+| `errand_id` | 單號，由鴨子產生。修改＝作廢舊的、建立新的，所以會換單號 |
+| `kind`、`place`、`due_at_ms` | 種類、地點 ID、預定時間（epoch 毫秒） |
+| `state` | 還沒結束：`active`、`preparing`、`running`。已結束：`completed`、`reminded`（時間到了只提醒、沒有出發：總開關關著，或那個房間還沒走順）、`failed`、`missed`、`voided`（作廢）、`cancelled` |
+| `source` | `settings_page`、`voice` |
+| `notice_accepted` | 選填。Mac 收下通知了沒；用說的建立的不帶 |
+| `reason` | 選填。沒有順利完成時的原因 |
+
+- `kind`、`state`、`source`、`reason` 是開放的名稱，不是列舉。**不認得的 `state` 要當成「不知道」，不能說成完成。**
+- **沒有姓名、稱呼、備註欄。** 要叫誰只存在 Nous 本機，用地點 ID 去對。
+- `errand_list` 一定列出全部還沒結束的單子，已結束的只附最近幾張（一框上限 64 KiB）。清單上找不到的單子是「不知道」，不是完成。
+
+**事件**：
+
+- **`errand_changed`**：單子新增、改變狀態或 `notice_accepted` 改變時送。
+- **`errand_unattended_changed`**：總開關變動時送，`data` 是 `{enabled, changed_at_ms, reason?}`。鴨子也可能自己關掉，這時帶 `reason`。
+- 斷線時的變動不排隊補送。Nous 每次連上都用 `errand_list` 補齊，再補跳該跳的通知。
+- 總開關打開時 Nous 要跳 Mac 通知：`enabled` 是 `true`，而且 `changed_at_ms` 和上次通知過的**不同**（只比不同、不比大小，鴨子調過時鐘也不會漏），就跳一次並記下來。沒有紀錄時也跳一次。
+
+**拒絕的原因**：`reason` 沿用現有的，細的原因放 `cause`。
+
+| `reason` | `cause` | 意思 | Nous 怎麼說 |
+|---|---|---|---|
+| `not_allowed` | `errand_duplicate` | 同一個地點、同一分鐘已經有一張還沒結束的；`data.errand_id` 是那一張 | 「那個時間已經設好了」，不說成失敗 |
+| `not_allowed` | `errand_full` | 還沒結束的太多張 | 預約滿了，要先取消幾張 |
+| `not_allowed` | `errand_clock_unsynced` | 鴨子還沒對時 | 鴨子還不知道現在幾點，等一下再設 |
+| `out_of_range` | `errand_too_far` | 太久以後（現在的上限是 30 天） | 太久以後的還不能設 |
+| `out_of_range` | `errand_past` | 時間已經過了 | 那個時間已經過了 |
+| `forbidden` | `room_not_allowed` | 那個房間設定成不讓鴨子進去。沒帶 `cause` 的 `forbidden` 照舊是地圖禁區。**這個房間設定還是規劃中（ADR-0006），鴨子上沒有，暫時不會送** | 那個房間設定成不讓我進去 |
+| `unknown_name` | `errand_unknown` | 沒有這張單子 | 找不到那個預約 |
+| `unknown_name` | `errand_closed` | 這張已經結束（取消過的再取消一次不算） | 那個預約已經結束了 |
+
+- 地點 ID 不存在也是 `unknown_name`，沒有 `cause`。
+- 同一個 `request_id` 重送，鴨子回原本那一則 `ack`。換了 `request_id`，或 duckd 重啟過，才會看到 `errand_duplicate`。
+- Nous 對 `errand_notice` 收到 `errand_unknown` 或 `errand_closed` 時，不用再送。
+
+**舊的一端會怎樣**：舊的 Nous 和 duckd 都忽略 `hello.errands`，所以對方不會送新的指令和事件。就算舊的 duckd 收到，也會回 `rejected invalid`，不會動；舊的 Nous 收到新事件會驗不過而丟掉。`ack.reason` 沒有新值，`cause` 本來就是開放的名稱。
+
+**安全不靠這些欄位**：出發前的檢查、在場檢查和停車都在鴨子本機。取消和關開關只會讓鴨子不動。
+
+**這一批沒有**：叫人時的階段與「請說第 n 次」事件、叫人的結果欄位、斷線期間的結果補送、每天重複的預約（ADR-0035 §3.6、§12）。這些要另外談。
+
 ## 變更紀錄
 
 v0 之後的變更（都沒有升版號；規則見[版本規則](#版本規則什麼時候可以不升版號2026-12-21-寫明)）：
@@ -258,6 +328,7 @@ v0 之後的變更（都沒有升版號；規則見[版本規則](#版本規則�
 | 2026-12-24 | 事件 `battery_low` 的 `data` 欄位（鴨子端只有單元測試） | schema 不變；不認得的 Nous 忽略 |
 | 2026-12-24（修訂二） | `state.battery.charging_why` 多一個已知值 `await_reading`（ADR-0033 §4.2） | schema 不變：它是開放的 name 字串，不認得的 Nous 當成「不知道原因」 |
 | 2026-12-24 | `state.privacy_mode`（鴨子端沒有實作；不做訪客模式，欄位保留） | 舊的 Nous 忽略這個欄位，記憶照舊；舊的鴨子不送，新的 Nous 照常用記憶 |
+| 2026-12-24 | `hello.errands`，指令 `errand_list`、`errand_create`、`errand_cancel`、`errand_notice`、`errand_unattended_off`，事件 `errand_changed`、`errand_unattended_changed`（ADR-0035；兩端都還沒實作） | 忽略 `hello.errands`；新的指令與事件只送給帶了它的一端 |
 
 ## 職責
 
