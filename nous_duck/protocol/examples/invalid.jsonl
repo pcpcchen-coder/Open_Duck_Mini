@@ -29,3 +29,17 @@
 {"protocol_version":"0.1","type":"hello","sent_at_ms":1,"role":"duck","software":"t","wake_silence_s":12.5}
 {"protocol_version":"0.1","type":"ack","sent_at_ms":1796500000300,"request_id":"req_00000211","status":"rejected","reason":"too_far"}
 {"protocol_version":"0.1","type":"ack","sent_at_ms":1796500000310,"request_id":"req_00000212","status":"rejected","reason":"pose_unknown"}
+{"protocol_version":"0.1","type":"command","sent_at_ms":1796600100000,"request_id":"req_00000311","action":"dock_power","ttl_ms":5000}
+{"protocol_version":"0.1","type":"command","sent_at_ms":1796600101000,"request_id":"req_00000312","action":"dock_power","ttl_ms":5000,"params":{"state":"charging","watts":6.4,"reading_age_s":3,"valid_s":90}}
+{"protocol_version":"0.1","type":"command","sent_at_ms":1796600102000,"request_id":"req_00000313","action":"dock_power","ttl_ms":5000,"params":{"state":"unknown"}}
+{"protocol_version":"0.1","type":"command","sent_at_ms":1796600103000,"request_id":"req_00000314","action":"dock_power","ttl_ms":5000,"params":{"state":"drawing","watts":6.4}}
+{"protocol_version":"0.1","type":"command","sent_at_ms":1796600104000,"request_id":"req_00000315","action":"dock_power","ttl_ms":5000,"params":{"state":"drawing","watts":6.4,"reading_age_s":3,"why":"stale"}}
+{"protocol_version":"0.1","type":"command","sent_at_ms":1796600105000,"request_id":"req_00000316","action":"dock_power","ttl_ms":5000,"params":{"state":"drawing","watts":6.4,"reading_age_s":3,"device_id":"bf0000000000","valid_s":90}}
+{"protocol_version":"0.1","type":"command","sent_at_ms":1796600106000,"request_id":"req_00000317","action":"dock_power","ttl_ms":5000,"params":{"state":"drawing","watts":-1,"reading_age_s":3,"valid_s":90}}
+{"protocol_version":"0.1","type":"state","sent_at_ms":1796600107000,"mode":"holding","control_source":"none","capabilities":{},"faults":[],"pi_power":{"voltage_v":5.1,"source":"vcgencmd"}}
+{"protocol_version":"0.1","type":"state","sent_at_ms":1796600108000,"mode":"holding","control_source":"none","capabilities":{},"faults":[],"battery":{"voltage_v":7.9,"source":"servo_bus","charging":true,"alert_level":"L2"}}
+{"protocol_version":"0.1","type":"hello","sent_at_ms":1796600109000,"role":"duck","software":"t","dock_power":"yes"}
+{"protocol_version":"0.1","type":"command","sent_at_ms":1796600110000,"request_id":"req_00000318","action":"dock_power","ttl_ms":5000,"params":{"state":"drawing","watts":6.4,"reading_age_s":3,"source":"bluetooth","valid_s":90}}
+{"protocol_version":"0.1","type":"command","sent_at_ms":1796600111000,"request_id":"req_00000319","action":"dock_power","ttl_ms":5000,"params":{"state":"drawing","watts":6.4,"reading_age_s":null,"source":"lan"}}
+{"protocol_version":"0.1","type":"command","sent_at_ms":1796600112000,"request_id":"req_00000320","action":"dock_power","ttl_ms":5000,"params":{"state":"drawing","watts":6.4,"reading_age_s":3,"source":"cloud"}}
+{"protocol_version":"0.1","type":"command","sent_at_ms":1796600113000,"request_id":"req_00000321","action":"dock_power","ttl_ms":5000,"params":{"state":"drawing","watts":6.4,"reading_age_s":3,"source":"cloud","valid_s":3600}}

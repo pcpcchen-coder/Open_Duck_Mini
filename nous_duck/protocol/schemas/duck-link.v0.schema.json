@@ -34,6 +34,7 @@
         "expressions": { "type": "array", "items": { "$ref": "#/$defs/name" }, "description": "Duck only: eye expressions Nous may request." },
         "sounds": { "type": "array", "items": { "$ref": "#/$defs/name" }, "description": "Duck only: local earcon names." },
         "wake_silence_s": { "type": "integer", "minimum": 10, "maximum": 60, "description": "Added 2026-12-04, optional, both roles. Duck: seconds Nous should wait, after the duck has said it is listening, for the user to start speaking before ending the call (settings page audio.wake_silence_s); the duck re-sends hello within about 1 s when the user changes it. Nous: the value it is using now (read-back); after a duck hello with a different value, Nous applies it from the next wake (a call in progress keeps its value) and re-sends its own hello. Absent from the duck: Nous uses its own default (10). Absent from Nous: Nous does not support the setting. Peers that predate this field ignore it." },
+        "dock_power": { "type": "boolean", "description": "Duck only (added 2026-12-24, optional, ADR-0033): true when the duck accepts the dock_power command. Nous sends dock_power only to a duck whose hello carries dock_power: true. Peers that predate this field ignore it." },
         "voice_settings": { "$ref": "#/$defs/voice_settings", "description": "Duck only (added 2026-12-04, optional): duck settings the user may change by speaking, the directions voice may change them in, and the phrases the user configured for each direction (ADR-0021). Use settings_change / settings_get. When the list changes the duck re-sends hello. Peers that predate this field ignore it." },
         "speech_emotions": { "type": "array", "maxItems": 32, "uniqueItems": true, "items": { "$ref": "#/$defs/name" }, "description": "Duck only (added 2026-12-04, optional): expressions the duck shows for the emotion of what Nous is saying (express with until: speech_end). Each name is also in expressions. Absent: the duck does not accept until. Peers that predate this field ignore it." }, "voice_expressions": { "$ref": "#/$defs/voice_expressions", "description": "Duck only (added 2026-12-04, optional): phrases the user configured for eye expressions, e.g. 眼睛給我愛心 -> love. Each name is also in expressions and is requested with the express command (pass duration_s; the duck suggests 5 s). Peers that predate this field ignore it." }
       }
@@ -72,6 +73,7 @@
         { "if": { "properties": { "action": { "const": "wait_here" } } }, "then": { "properties": { "params": { "type": "object", "properties": { "timeout_min": { "type": "number", "exclusiveMinimum": 0, "maximum": 240 } }, "additionalProperties": false } } } },
         { "if": { "properties": { "action": { "const": "settings_get" } } }, "then": { "properties": { "params": { "type": "object", "properties": { "keys": { "type": "array", "minItems": 1, "maxItems": 128, "items": { "$ref": "#/$defs/setting_key" }, "description": "Omitted: every setting listed in hello.voice_settings." } }, "additionalProperties": false } } } },
         { "if": { "properties": { "action": { "const": "settings_change" } } }, "then": { "required": ["params"], "properties": { "params": { "type": "object", "required": ["key", "direction"], "properties": { "key": { "$ref": "#/$defs/setting_key" }, "direction": { "$ref": "#/$defs/voice_direction" }, "value": { "type": "number", "description": "Optional target for number settings; must lie in the asked direction and inside min..max (never clamped). Omitted: one step (hello.voice_settings[].step)." } }, "additionalProperties": false } } } },
+        { "if": { "properties": { "action": { "const": "dock_power" } } }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/dock_power_params" } } } },
         { "if": { "properties": { "action": { "enum": ["cancel_mission", "mission_status"] } } }, "then": { "properties": { "params": { "type": "object", "properties": { "mission_id": { "type": "string", "maxLength": 64 } }, "additionalProperties": false } } } },
         { "if": { "properties": { "action": { "enum": ["status", "stop", "resume", "where", "places", "return_home"] } } }, "then": { "properties": { "params": { "type": "object", "maxProperties": 0 } } } }
       ]
@@ -83,7 +85,8 @@
         "express", "antennas", "sound", "presence",
         "where", "places", "mission_status",
         "settings_get", "settings_change",
-        "go_to", "find_person", "return_home", "follow_me", "wait_here", "cancel_mission"
+        "go_to", "find_person", "return_home", "follow_me", "wait_here", "cancel_mission",
+        "dock_power"
       ]
     },
     "walk_params": {
@@ -119,6 +122,39 @@
         "target": { "enum": ["none", "face", "sound"] },
         "body": { "type": "boolean", "description": "Allow turning the body in place when the head runs out of range. Default false." },
         "timeout_s": { "type": "number", "exclusiveMinimum": 0, "maximum": 600 }
+      },
+      "additionalProperties": false
+    },
+    "dock_power_params": {
+      "type": "object",
+      "description": "Added 2026-12-24 (ADR-0033, proposed). Not a motion command: the duck accepts it in every mode (paused, estop, controller_active, head parked, during a mission); it does not take control, renew the lease, change control_source or answer busy_mission. ttl_ms applies as for any command (expired if handled too late) and is separate from reading_age_s. Nous -> duck: what the smart plug that feeds the dock reads, as Nous classified it. It is a wall-side, delayed (tens of seconds) signal: it says the dock's power adapter is drawing power, not which battery charges or how full it is. The duck shows it (battery.charging) and never uses it for any safety decision. Sent only to a duck whose hello carries dock_power: true, about every 10 s and on every change. All thresholds behind the classification are provisional and unmeasured.",
+      "required": ["state"],
+      "properties": {
+        "state": { "enum": ["drawing", "idle", "plug_off", "foreign_load", "unknown"], "description": "drawing: the plug is on and reads at or above the charging threshold; idle: on and below the idle threshold (no duck, no contact, or nothing charging); plug_off: the plug's switch is off, so the dock has no power; foreign_load: above the upper bound a 5 V 3 A adapter can draw, so something else is on that plug; unknown: no usable reading (see why)." },
+        "watts": { "type": ["number", "null"], "minimum": 0, "description": "Latest power reading in W; null when the plug reports none." },
+        "plug_on": { "type": ["boolean", "null"], "description": "The plug's switch as last reported; null when unknown." },
+        "reading_age_s": { "type": ["number", "null"], "minimum": 0, "description": "Seconds between the hub receiving this reading and Nous sending the command, measured on the hub's clock. The duck subtracts it from its own receive time; no wall-clock comparison across machines." },
+        "source": { "enum": ["lan", "cloud", null], "description": "How the hub got the reading (LAN polling or a cloud snapshot)." },
+        "valid_s": { "type": "number", "minimum": 10, "maximum": 900, "description": "How long, counted from when the hub received the reading, Nous considers it current. Nous sets it from the path: short for LAN polling, longer for sparse cloud readings. The duck treats charging as unknown once the reading is older than this (charging_age_s > valid_s)." },
+        "why": { "enum": ["not_configured", "hub_unreachable", "hub_error", "plug_offline", "stale", "no_metering", "no_reading", "between_thresholds"], "description": "Required with state unknown: why there is no usable reading." }
+      },
+      "allOf": [
+        { "if": { "properties": { "state": { "const": "unknown" } } }, "then": { "required": ["why"] }, "else": { "required": ["reading_age_s", "valid_s"], "properties": { "why": false, "reading_age_s": { "type": "number", "minimum": 0 } } } }
+      ],
+      "additionalProperties": false
+    },
+    "pi_power": {
+      "type": "object",
+      "description": "Added 2026-12-24 (ADR-0033, proposed). The Pi's own power, as far as a Pi 4 can tell. A Pi 4 has no reading of its 5 V input voltage: only the firmware's under-voltage and throttling flags (get_throttled). There is deliberately no voltage field here.",
+      "properties": {
+        "undervoltage_now": { "type": ["boolean", "null"], "description": "get_throttled bit 0." },
+        "undervoltage_since_boot": { "type": ["boolean", "null"], "description": "get_throttled bit 16 (cleared at every boot)." },
+        "throttled_now": { "type": ["boolean", "null"], "description": "get_throttled bit 2." },
+        "throttled_since_boot": { "type": ["boolean", "null"], "description": "get_throttled bit 18." },
+        "raw": { "type": ["string", "null"], "pattern": "^0x[0-9a-f]{1,8}$" },
+        "source": { "enum": ["sysfs", "vcgencmd", "hwmon", "none"], "description": "hwmon only tells whether the supply is low right now; the since_boot flags are then null." },
+        "age_s": { "type": ["number", "null"], "minimum": 0, "description": "Seconds since the flags were read." },
+        "supply": { "enum": ["shared_servo_battery", "separate_unmetered", "unknown"], "description": "Set by a person in the duck's configuration, not detected: shared_servo_battery means the Pi runs from the same 2S pack as the servos (so battery.voltage_v also describes the Pi's battery); separate_unmetered means the Pi has its own pack with no measurement at all." }
       },
       "additionalProperties": false
     },
@@ -184,8 +220,23 @@
           }
         },
         "velocity_cmd": { "type": "object", "properties": { "vx": { "type": "number" }, "vy": { "type": "number" }, "yaw_rate": { "type": "number" }, "remaining_s": { "type": "number" } } },
-        "battery": { "type": "object", "properties": { "voltage_v": { "type": "number" }, "source": { "enum": ["servo_bus", "sensor", "none"] }, "charging": { "type": ["boolean", "null"] } } },
+        "battery": {
+          "type": "object",
+          "description": "The servo bus side of the battery. Fields after charging were added 2026-12-24 (ADR-0033, proposed, all optional); peers that predate them ignore them.",
+          "properties": {
+            "voltage_v": { "type": "number" }, "source": { "enum": ["servo_bus", "sensor", "none"] }, "charging": { "type": ["boolean", "null"] },
+            "reading_age_s": { "type": ["number", "null"], "minimum": 0, "description": "Seconds since the last servo voltage reading; null when there has been none (the duck reads it only while it holds the servo bus)." },
+            "alert_level": { "enum": ["ok", "warn", "critical", null], "description": "The duck's local low-battery alert (filtered voltage, sustain and hysteresis). Not the L0-L4 return-home levels of ADR-0012, which do not exist yet." },
+            "warn_v": { "type": "number", "description": "Alert threshold in V (settings page)." },
+            "refuse_v": { "type": "number", "description": "Safety threshold in V below which the duck refuses motion; not adjustable." },
+            "charging_source": { "enum": ["dock_plug", "contacts", null], "description": "Where charging came from. dock_plug: the dock's smart plug via Nous (dock_power), wall-side and delayed. contacts is reserved for a future on-duck measurement." },
+            "charging_age_s": { "type": ["number", "null"], "minimum": 0, "description": "Age of the reading behind charging, in seconds, on the duck's clock (time since receipt plus reading_age_s)." },
+            "charging_why": { "enum": ["not_supported", "no_report", "expired", "plug_unknown", "foreign_load", "away_from_dock", null], "description": "Why charging is null." },
+            "dock_power": { "type": ["object", "null"], "description": "The last dock_power report the duck accepted (state, watts, plug_on, source, valid_s, why) plus received_age_s, the seconds since the duck received it. The report's reading_age_s is not echoed: the total age of the reading is charging_age_s.", "properties": { "state": { "$ref": "#/$defs/dock_power_params/properties/state" }, "watts": { "type": ["number", "null"] }, "plug_on": { "type": ["boolean", "null"] }, "source": { "$ref": "#/$defs/dock_power_params/properties/source" }, "valid_s": { "type": "number" }, "why": { "$ref": "#/$defs/dock_power_params/properties/why" }, "received_age_s": { "type": "number", "minimum": 0 } } }
+          }
+        },
         "temperature_c": { "type": "object", "properties": { "servo_max": { "type": "number" }, "cpu": { "type": "number" } } },
+        "pi_power": { "$ref": "#/$defs/pi_power" },
         "tilt_deg": { "type": ["number", "null"] },
         "mission": {
           "type": ["object", "null"],
