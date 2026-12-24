@@ -148,11 +148,12 @@ def main() -> None:
             mock_bus._wheel_init()
             mock_bus.mode.update({i: 1 for i in wheel_ids})
         bus_factory = lambda: mock_bus  # noqa: E731
-        port_users = lambda: []  # noqa: E731
+        port_users = i2c_users = lambda: []  # noqa: E731
     else:
         bus_factory = lambda: FeetechBus(args.serial)  # noqa: E731
-        devices = [args.serial, "/dev/i2c-1", "/dev/gpiochip0", "/dev/gpiochip4"]
+        devices = [args.serial, "/dev/gpiochip0", "/dev/gpiochip4"]
         port_users = lambda: scan_port_users(devices)  # noqa: E731
+        i2c_users = lambda: scan_port_users(["/dev/i2c-1"])  # noqa: E731
 
     from .handoff import DEFAULT_SOCKET, DuckdHandoff, NoHandoff  # noqa: PLC0415
 
@@ -161,7 +162,7 @@ def main() -> None:
         handoff = NoHandoff()
     else:
         handoff = DuckdHandoff(args.duckd_socket or DEFAULT_SOCKET, required=not args.no_duckd_handoff)
-    controller = Controller(joints, bus_factory, args.config, args.poses, port_users=port_users, mock=args.mock,
+    controller = Controller(joints, bus_factory, args.config, args.poses, port_users=port_users, i2c_users=i2c_users, mock=args.mock,
                             torque_locked=profile.torque_locked,
                             builtin_poses={} if profile.legless else None)  # 拆腿版沒有站姿、零位（只有頭頸能動）
     tracks = None
