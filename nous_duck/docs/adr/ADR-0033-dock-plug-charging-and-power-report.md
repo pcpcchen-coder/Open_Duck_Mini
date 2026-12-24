@@ -181,7 +181,7 @@ AIOS 的 `app.duck.status` 現在給模型的只有 `battery: {voltage_v, source
 ### 6.1 導航讀原始報告，不讀 `battery.charging`
 
 - §4.2 規定 `charging: true` 要「不在行駛中的任務裡」。確認窗就在回充任務裡，照字面讀 `charging` 永遠等不到 true。**§4.2 不改**。
-- duckd 把最後一次 `dock_power` 報告放進本機 `drive-status` 的 `dock_power`：全部 params（`state`、`watts`、`plug_on`、`source`、`reading_age_s`、`valid_s`、`evidence_age_s`、`why`），加上 duckd 算好的 `received_age_s`、`age_s`、`oldest_age_s`、`usable`（定義在 §10）。從沒收過是 `null`。過期規則只寫在 duckd 一處，導航不重寫。
+- duckd 把最後一次 `dock_power` 報告放進本機 `drive-status` 的 `dock_power`：全部 params（`state`、`watts`、`plug_on`、`source`、`reading_age_s`、`valid_s`、`evidence_age_s`、`why`），加上 duckd 算好的 `received_age_s`、`age_s`、`oldest_age_s`、`usable`、`usable_why`（定義在 §10）。從沒收過是 `null`。過期規則只寫在 duckd 一處，導航不重寫。
 - 導航每拍只讀這裡，**不接到 `SensorFrame.charging`**：那個欄位在倒退段代表「立刻停、任務完成」。
 
 ### 6.2 流程
@@ -196,7 +196,9 @@ AIOS 的 `app.duck.status` 現在給模型的只有 `battery: {voltage_v, source
    - `drive-status` 沒有 `dock_power` 或是 `null`，或 `received_age_s > 30`。
    - `why` 是 `not_configured`／`no_metering`，或 `state` 是 `plug_off`。
    - `source` 不是 `lan`，而且還沒看過 §6.3 第 4 條要的 `idle`：等滿也確認不了。
-   - 窗內變成前兩種情況時提早結束，不等滿。
+   - `usable_why` 是 `disconnected`（和 Nous 斷線，沒有人能補讀）。
+   - 窗內變成上面任何一種情況時提早結束，不等滿；§6.3 第 4 條的 `idle` 只在開窗前檢查。
+   - **不能用 `usable` 是 false 來決定不開窗**：讀值超過 `valid_s` 時 `usable` 也是 false，但補讀一次就可能恢復，這時仍要開窗。
 
 ### 6.3 只認停下之後的讀值
 
@@ -207,8 +209,8 @@ AIOS 的 `app.duck.status` 現在給模型的只有 `battery: {voltage_v, source
   1. `state` 是 `drawing`。
   2. `usable` 是 true（連線正常、報告沒過期、讀值沒過期）。
   3. `oldest_age_s` 是數字，而且 `oldest_age_s ≤ 停下後經過的秒數 − 5`（5 s 是暫定、未量測的餘裕）。也就是最舊那筆也是停下之後才讀到的；光看最新一筆的 `age_s` 不夠。停下的時間見 §6.2 第 1 點。
-  4. `source` 不是 `lan` 時（`cloud` 或不知道），從任務開始或上一次退出充電座算起，要先看過 `idle`，之後的 `drawing` 才算。導航在任務開始和每次退出時清掉這個記號。退出之後，`idle` 的依據也要在退出之後（`oldest_age_s ≤ 退出後經過的秒數`），不然退出前留下的舊 `idle` 會直接通過。任務開始時鴨子本來就不在座上的，看到可用的 `idle` 就算。
-- 沒帶 `evidence_age_s`（`oldest_age_s` 是 null）一律不確認。舊的一端怎麼處理見 [`protocol/README.md`](../../protocol/README.md)：加入這個欄位時沒有任何鴨子宣告 `hello.dock_power`，第一個宣告的 duckd（批 2）就認得它。
+  4. `source` 不是 `lan` 時（`cloud` 或不知道），從任務開始或上一次退出充電座算起，要先看過 `usable` 為 true 的 `idle`，之後的 `drawing` 才算。導航在任務開始和每次退出時清掉這個記號。退出之後，`idle` 的依據也要在退出之後（`oldest_age_s ≤ 退出後經過的秒數`），不然退出前留下的舊 `idle` 會直接通過。任務開始時鴨子本來就不在座上的，看到可用的 `idle` 就算。
+- 沒帶 `evidence_age_s`（`oldest_age_s` 是 null）一律不確認，當作「不知道」，**不能退回去看 `age_s`**。舊的一端怎麼處理見 [`protocol/README.md`](../../protocol/README.md)：加入這個欄位時沒有任何鴨子宣告 `hello.dock_power`，第一個宣告的 duckd（批 2）就認得它。
 - **餘裕與還防不住的情況**：這些時間是「中控收到讀值」的時間，不是插座量測的時間。
   - 區網：餘裕暫定 5 s，未量測。第一次進座前是 0 W，影響小；退出重試時，插座若較慢更新功率，仍可能把上一次的瓦數當成這一次。
   - 雲端：插座多久上報一次無法從程式估，5 s 餘裕不保證夠；強制重讀拿到的 2 筆也可能是同一次上報。**雲端下，重試的確認不可靠**：退出到再次進座通常不到幾分鐘，多半等不到新的 `idle`，所以實際上只有第 1 次進座能確認。
@@ -299,18 +301,19 @@ AIOS 的 `app.duck.status` 現在給模型的只有 `battery: {voltage_v, source
 | `charging` | §4.2 的表 |
 | `charging_source` | `"dock_plug"`；沒有報告時 null |
 | `charging_age_s` | 現在 −（接收時間 − `reading_age_s`） |
-| `charging_why` | `charging` 是 null 時：`not_supported`（沒收過任何報告）、`expired`（超過 30 s）、`plug_unknown`、`foreign_load`、`away_from_dock`（離座 1 m 以外，或行駛中的任務裡收到 `drawing`） |
+| `charging_why` | `charging` 是 null 時：`not_supported`（沒收過任何報告）、`expired`（超過 30 s）、`plug_unknown`、`foreign_load`、`away_from_dock`（只用在導航定位離座 1 m 以外）、`in_mission`（任務進行中收到 `drawing`，還沒判定；回充確認窗裡鴨子可能就在座上，不能說「不在充電座」） |
 | `dock_power` | 最後一次報告＋`received_age_s`；不含 `reading_age_s`（總年齡看 `charging_age_s`） |
 
 **本機 `drive-status`**（給導航，§6.1）
-- 新欄位 `dock_power`：最後一次報告的**全部** params，加上下面四個由 duckd 每次回覆時用單調時鐘重算的欄位。從沒收過報告時整個是 `null`。
+- 新欄位 `dock_power`：最後一次報告的**全部** params，加上下面五個由 duckd 每次回覆時用單調時鐘重算的欄位。從沒收過報告時整個是 `null`。
 
 | 欄位 | 怎麼算 |
 |---|---|
 | `received_age_s` | 收到這份報告後過了幾秒 |
 | `age_s` | `reading_age_s` ＋ `received_age_s`：最新一筆讀值現在的年齡。`reading_age_s` 是送出當下的值，不會自己變大，不能單獨拿來判斷新舊。沒有 `reading_age_s` 時是 null |
-| `oldest_age_s` | `evidence_age_s` ＋ `received_age_s`：這次分類最舊一筆依據現在的年齡。沒有 `evidence_age_s` 時是 null |
+| `oldest_age_s` | `evidence_age_s` ＋ `received_age_s`：這次分類最舊一筆依據到這次回覆當下的年齡；`drawing`、`idle` 就是讀值時間不同的 2 筆裡較舊那筆。沒有 `evidence_age_s`，或它比 `reading_age_s` 小（送錯了）時是 null，不能當成 0 |
 | `usable` | 與 Nous 連線正常、`received_age_s ≤ 30`、`age_s ≤ valid_s` 都成立才是 true；`unknown` 一律 false |
+| `usable_why` | `usable` 是 false 的原因，依序取第一個成立的：`disconnected`（與 Nous 斷線）、`report_expired`（`received_age_s > 30`）、`plug_unknown`（`state` 是 `unknown`，細節看 `why`）、`reading_expired`（`age_s > valid_s`）。`usable` 是 true 時是 null |
 
 - 過期或斷線時報告照樣留著，`usable` 變 false。
 - 在 `localctl.py` 組 `drive-status` 回覆時合進去（和 `mission_listen`、`voice_stop` 同一處），**不進 `tracks.py`**，下面第 4 項的靜態檢查照樣成立。
@@ -340,8 +343,8 @@ AIOS 的 `app.duck.status` 現在給模型的只有 `battery: {voltage_v, source
 5. `pi_power` 在讀不到 `vcgencmd`（不是 Pi）時，全部是 null、`source: none`，不丟例外。
 6. 每一則送出的 state、ack、event 都通過 schema（duckd 既有的驗證）。
 7. `estop`、`paused`、操作員接手中、任務中收到 `dock_power` 都回 `accepted`，而且 `control_source` 與租約不變。
-8. 回充任務中收到 `drawing`：`battery.charging` 不是 true、不送 `charging_started`，但 `drive-status.dock_power` 看得到完整報告；任務結束後還是 `drawing` 且讀值沒過期，才變 true、送一次 `charging_started`。
-9. `drive-status.dock_power`：沒收過是 `null`；`received_age_s`、`age_s`、`oldest_age_s` 隨時間增加；斷線、超過 30 s、超過 `valid_s`、`unknown` 時 `usable` 都是 false；沒帶 `evidence_age_s` 時 `oldest_age_s` 是 null。
+8. 回充任務中收到 `drawing`：`battery.charging` 是 null、`charging_why` 是 `in_mission`、不送 `charging_started`，但 `drive-status.dock_power` 看得到完整報告；任務結束後還是 `drawing` 且讀值沒過期，才變 true、送一次 `charging_started`。
+9. `drive-status.dock_power`：沒收過是 `null`；`received_age_s`、`age_s`、`oldest_age_s` 隨時間增加；斷線、超過 30 s、超過 `valid_s`、`unknown` 時 `usable` 都是 false，`usable_why` 各是對應的代碼；沒帶 `evidence_age_s`、或它比 `reading_age_s` 小時，`oldest_age_s` 是 null，報告照樣接受。
 10. 假 duckd（`robot/servo_console` 的 `fake_duckd.py`）的 `drive-status` 也要有 `dock_power`，內容可由測試設定；批 5 的測試要用。
 
 ## 11. 電量回報（批 4，AIOS `app.duck.battery`）
