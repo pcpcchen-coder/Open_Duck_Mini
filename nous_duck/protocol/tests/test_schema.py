@@ -172,3 +172,66 @@ def test_tapgo_codes_are_not_ack_reasons():
     for code in ("pose_unknown", "busy", "already_here", "too_far", "unknown_area", "operator_driving"):
         assert list(VALIDATOR.iter_errors({**base, "reason": code})), code
         assert not list(VALIDATOR.iter_errors({**base, "reason": "no_path", "detail": code}))
+
+
+# ------------------------------------------------------------ 充電座插座與電量回報（2026-12-24，ADR-0033 提議，不升版號）
+V0_1_ACTIONS = ("status", "stop", "resume", "walk", "look", "track", "gesture", "express", "antennas", "sound", "presence",
+                "where", "places", "mission_status", "settings_get", "settings_change", "go_to", "find_person",
+                "return_home", "follow_me", "wait_here", "cancel_mission")
+
+
+def _dock_power(**params):
+    return {"protocol_version": "0.1", "type": "command", "sent_at_ms": 1, "request_id": "req_dock_0001",
+            "action": "dock_power", "ttl_ms": 5000, "params": params}
+
+
+def test_dock_power_only_adds_to_v0_1():
+    # 只新增：原本的指令一個不少、順序不變，dock_power 接在最後；版本仍是 0.1；不放進 capabilities。
+    # 舊的 duckd 收到 dock_power 驗不過 schema，回 ack rejected invalid（不是假成功）；Nous 只送給 hello 帶 dock_power 的鴨子。
+    assert SCHEMA["properties"]["protocol_version"] == {"const": "0.1"}
+    assert tuple(SCHEMA["$defs"]["action"]["enum"]) == V0_1_ACTIONS + ("dock_power",)
+    assert SCHEMA["$defs"]["hello"]["properties"]["dock_power"]["type"] == "boolean"
+    assert "dock_power" not in SCHEMA["$defs"]["capabilities"]["propertyNames"]["enum"]
+
+
+def test_dock_power_states_and_unknown_needs_why():
+    # 「不知道」一定要說為什麼；有分類的讀值一定要帶讀值多舊，而且不能帶 why（避免「drawing 但其實過期」這種矛盾）
+    states = SCHEMA["$defs"]["dock_power_params"]["properties"]["state"]["enum"]
+    assert states == ["drawing", "idle", "plug_off", "foreign_load", "unknown"]
+    assert not list(VALIDATOR.iter_errors(_dock_power(state="unknown", why="hub_unreachable")))
+    assert list(VALIDATOR.iter_errors(_dock_power(state="unknown")))
+    for s in ("drawing", "idle", "plug_off", "foreign_load"):
+        assert not list(VALIDATOR.iter_errors(_dock_power(state=s, reading_age_s=3))), s
+        assert list(VALIDATOR.iter_errors(_dock_power(state=s))), s
+        assert list(VALIDATOR.iter_errors(_dock_power(state=s, reading_age_s=3, why="stale"))), s
+
+
+def test_dock_power_carries_no_device_identity():
+    # 隱私：插座的設備 ID、名稱、中控位址只留在 Nous 本機設定，協定裡沒有位置放它們
+    props = set(SCHEMA["$defs"]["dock_power_params"]["properties"])
+    assert props == {"state", "watts", "plug_on", "reading_age_s", "source", "why"}
+    assert SCHEMA["$defs"]["dock_power_params"]["additionalProperties"] is False
+    assert list(VALIDATOR.iter_errors(_dock_power(state="idle", reading_age_s=1, name="plug")))
+
+
+def test_pi_power_has_no_voltage_field():
+    # Pi 4 沒有 5 V 輸入的電壓讀值，只有 get_throttled 旗標：schema 刻意不給電壓欄位，免得有人填估計值
+    pi = SCHEMA["$defs"]["pi_power"]
+    assert pi["additionalProperties"] is False
+    assert set(pi["properties"]) == {"undervoltage_now", "undervoltage_since_boot", "throttled_now", "throttled_since_boot",
+                                     "raw", "source", "age_s", "supply"}
+    assert list(VALIDATOR.iter_errors({"protocol_version": "0.1", "type": "state", "sent_at_ms": 1, "mode": "holding",
+                                       "control_source": "none", "capabilities": {}, "faults": [],
+                                       "pi_power": {"voltage_v": 5.0}}))
+    assert set(pi["properties"]["supply"]["enum"]) == {"shared_servo_battery", "separate_unmetered", "unknown"}
+
+
+def test_battery_fields_are_additive_and_charging_stays_tri_state():
+    # 原本的三個欄位不變；charging 仍是 true／false／null（null＝不知道，不是沒在充）
+    props = SCHEMA["$defs"]["state"]["properties"]["battery"]["properties"]
+    assert props["voltage_v"] == {"type": "number"}
+    assert props["source"] == {"enum": ["servo_bus", "sensor", "none"]}
+    assert props["charging"] == {"type": ["boolean", "null"]}
+    # 電量預警叫 alert_level，不叫 level：ADR-0012 §8 的 level 是 L0～L4 回家等級，那還沒有
+    assert "level" not in props and props["alert_level"]["enum"] == ["ok", "warn", "critical", None]
+    assert "charge_percent" not in props and "percent" not in props

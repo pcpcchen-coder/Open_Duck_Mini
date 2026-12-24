@@ -20,7 +20,7 @@ Key points of v0:
 
 - **Transport**: WebSocket text frames, one JSON message per frame. The duck is the client and connects to its own `127.0.0.1:<port>/duck-link`, which an SSH tunnel carries to the Mac's loopback ([ADR-0009](../docs/adr/ADR-0009-duck-link-transport-and-command-bridge.md) §2.1).
 - **Lease**: Nous sends a `heartbeat` every 500 ms; after 1.5 s without one the duck stops moving and sends `link_lost`.
-- **Commands** (`action`): `settings_get`, `settings_change` (2026-12-04), `status`, `stop`, `resume`, `walk`, `look`, `track`, `gesture`, `express`, `antennas`, `sound`, `presence`, `where`, `places`, `mission_status`, `go_to`, `find_person`, `return_home`, `follow_me`, `wait_here`, `cancel_mission`.
+- **Commands** (`action`): `settings_get`, `settings_change` (2026-12-04), `status`, `stop`, `resume`, `walk`, `look`, `track`, `gesture`, `express`, `antennas`, `sound`, `presence`, `where`, `places`, `mission_status`, `go_to`, `find_person`, `return_home`, `follow_me`, `wait_here`, `cancel_mission`, `dock_power` (2026-12-24, ADR-0033 proposed).
 - **`presence`**: the real state of the Nous voice session (`idle` / `wake` / `listening` / `thinking` / `speaking` / `working` / `error` / `sleeping`); the duck acts it out with its eyes, head, and antennas.
 - **`track`**: vision- or sound-linked head (optionally body) following, computed on the duck; Nous only switches it on and off.
 - **`capabilities`**: each capability reports `available` / `degraded` / `unsupported` / `mock`. Hardware that is absent or unverified must not be reported as `available`.
@@ -132,6 +132,30 @@ Existing values reused (same meaning):
 - **The ack comes late**: duckd waits for `tapgo check` to finish before answering accepted / rejected, usually 1–3 s and at most about 20 s (the check timeout). Nous must wait longer than that for the `go_to` / `return_home` ack, and longer than `ttl_ms`. duckd checks `ttl_ms` when it receives the command, before handling it (`expired`); how long the check runs does not matter.
 - Phases after acceptance: ack `accepted` + `mission_id`, then `mission_progress {phase: "announcing", place}`; `departing` comes only after Nous has spoken the announcement.
 
+## Dock plug and power report (2026-12-24, no version bump, ADR-0033 proposed)
+
+[ADR-0033](../docs/adr/ADR-0033-dock-plug-charging-and-power-report.md) (Traditional Chinese; **proposed, not adopted**): the dock's power adapter is plugged into a smart plug. Nous reads that plug's power from the home's smart-home hub, decides whether the dock is supplying power, and tells the duck; the duck also puts what it can measure about its power into `state`, so Nous can give a full report. **The premise that the plug meters power and that the hub polls it over the LAN is not confirmed yet**; this section fixes the interface first, and neither end implements it yet. Per the [version rule](#version-rule-when-a-change-may-skip-the-version-bump-written-down-2026-12-21) this is additive only, and `protocol_version` stays `"0.1"`:
+
+- **`hello.dock_power: true`** (duck only, optional): the duck accepts `dock_power`. **Nous sends it only to a duck whose hello carries it.**
+- **New command `dock_power`** (Nous → duck, about every 10 s and immediately on every change). The params are a closed object:
+  - `state`: `drawing` (plug on, power at or above the charging threshold), `idle` (plug on, power below the idle threshold), `plug_off` (the plug's switch is off, so the dock has no power), `foreign_load` (above what a 5 V 3 A adapter can draw, so something else is on that plug), `unknown` (no usable reading).
+  - `watts`, `plug_on`, `source` (`lan` / `cloud`).
+  - `reading_age_s`: seconds between the hub receiving this reading and Nous sending the command (on the hub's clock). The duck subtracts it from its own receive time; **no wall-clock comparison across machines**. Required unless `state` is `unknown`.
+  - `why`: required when `state` is `unknown`, forbidden otherwise. Values: `not_configured`, `hub_unreachable`, `hub_error`, `plug_offline`, `stale`, `no_metering`, `no_reading`, `between_thresholds`.
+  - There is **no** field for a device ID, a plug name or the hub address: those stay in Nous's local configuration.
+  - Every threshold behind the classification is a Nous-side setting and is **provisional and unmeasured**.
+- **New `state.battery` fields** (all optional): `reading_age_s`, `alert_level` (`ok` / `warn` / `critical` / null, the duck's local low-battery alert; deliberately not called `level`, because ADR-0012 §8's `level` is the L0–L4 return-home level that does not exist yet), `warn_v`, `refuse_v`, `charging_source` (`dock_plug`; `contacts` is reserved for a future on-duck measurement), `charging_age_s`, `charging_why` (why `charging` is null), `dock_power` (the last report as received, plus `received_age_s`).
+  - `charging` keeps its meaning, still true / false / null, and **null means unknown, not "not charging"**. When the duck has had no `dock_power` for 30 s or has lost its link to Nous, it is null (`charging_why: expired`).
+- **`state.pi_power`** (new, optional, closed object): the Pi 4's own supply flags `undervoltage_now`, `undervoltage_since_boot`, `throttled_now`, `throttled_since_boot`, `raw`, `source`, `age_s`, plus a person-set `supply` (`shared_servo_battery` / `separate_unmetered` / `unknown`). **There is deliberately no voltage field**: a Pi 4 cannot read its 5 V input voltage, only the firmware's under-voltage flags.
+- **Events** `charging_started` / `charging_stopped`: `data.signal` gains the value `dock_plug` (`data` was already open; the navigation simulation uses `mock`, and a future on-duck measurement would use `electrical`). No `charging_stopped` is sent when `charging` becomes null.
+- **Safety never reads these fields**: low voltage, overheating, link loss and the other protections look only at what the duck measures locally (version rule, condition 3; ADR-0033 §5).
+
+**What an old end does**:
+- An old duckd fails schema validation on `dock_power` (`action` is a closed enum) and answers `ack rejected`, `reason: invalid`.
+- A duckd with the new schema but no implementation answers `unsupported`.
+- Neither is a false success, and Nous sends the command only to a duck whose `hello` carries `dock_power` anyway.
+- An old Nous ignores `hello.dock_power`, the new `state.battery` fields and `state.pi_power` (all of those positions are open).
+
 ## Change log
 
 Changes since v0 (none bumped the version; see the [version rule](#version-rule-when-a-change-may-skip-the-version-bump-written-down-2026-12-21)):
@@ -143,6 +167,7 @@ Changes since v0 (none bumped the version; see the [version rule](#version-rule-
 | 2026-12-04 | `hello.speech_emotions`, `express.until` | Ignores them; `until` is sent only to a duck whose hello lists `speech_emotions` |
 | 2026-12-04 | `hello.wake_silence_s` | Ignores it |
 | 2026-12-21 | New ack reasons `not_present`, `voice_not_listening`, `no_path`, `forbidden`, `too_far_distance`, `too_far_uncertain`, `dock_not_installed`, `no_dock`, `already_there`, `cancelled` (ADR-0032) | An old Nous drops that ack; the tool result is `unknown` |
+| 2026-12-24 | `hello.dock_power`, command `dock_power`, new `state.battery` fields, `state.pi_power`, `data.signal: dock_plug` on `charging_*` (ADR-0033 proposed; neither end implements it yet) | An old duckd answers `rejected invalid` to `dock_power` (Nous sends it only to a duck whose hello carries `dock_power`); an old Nous ignores the new fields |
 
 ## Responsibility
 
