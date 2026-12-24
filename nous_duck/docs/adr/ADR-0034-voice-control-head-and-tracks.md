@@ -123,7 +123,8 @@
 | 停 | 有 | `stop`（不碰履帶，除非有語音任務） | `app.duck.stop` | 是 | 實機（頭） | `move` 上線時 `stop` 要能停履帶（§4.2） |
 | 頭出力、放鬆 | 本機 `engage`；自動接手（`head_auto_engage`） | **沒有** | 沒有 | 否 | 實機 | 不開指令；改成說得出原因（§4.1） |
 | 走路（雙足 `walk`） | 拆腿版移除 | `walk` 一律 `unsupported` | `app.duck.walk`（關） | 否 | — | 不開；拆腿版不會有 |
-| `where`、`places`、`find_person`、`follow_me`、`wait_here` | 沒整合（回 `unsupported`） | 有定義 | 有定義（關） | 否 | — | 不開 |
+| `where`、`find_person`、`follow_me`、`wait_here` | 沒整合（回 `unsupported`） | 有定義 | 有定義（關） | 否 | — | 不開 |
+| `places` | 2026-12-24 接上：只回地點 ID | 有定義 | 有定義（關） | 否 | 單元測試 | 給 Nous 端的房間叫法編輯頁用 |
 
 ## 4. 修法提案
 
@@ -225,7 +226,8 @@
 
 - `walk`：不開，拆腿版沒有雙足步態。等 `move` 上線後，從工具定義拿掉或標成被取代。
 - `antennas`、`sound`：不開，沒裝或沒實作。
-- `where`、`places`：duckd 這一版還是 `unsupported`（整合線 12-21 決定先不開），維持。
+- `where`：duckd 這一版還是 `unsupported`（整合線 12-21 決定先不開），維持。
+- `places`：整合線 2026-12-24 改成打開，只回地點 ID；使用者要在 Mac 上填房間叫法，編輯頁需要這份清單。
 - `find_person`、`follow_me`、`wait_here`：不開，沒有實作。
 - 頭出力、放鬆：不開指令。頭的出力由鴨子本機管（自動接手、休息時段守門），Nous 只要說得出原因。
 
