@@ -54,10 +54,16 @@ class FakeErrands:
         return out + [{"id": "mac_notice", "status": "unreadable", "blocks": None, "reason": "not_reported", "confirmed_at_ms": None},
                       {"id": "route_and_undock", "status": "unreadable", "blocks": None, "reason": "checked_each_trip", "confirmed_at_ms": None}]
 
+    def _last_run(self, place: str) -> dict | None:
+        r = next((r for r in reversed(self.runs) if r["place"] == place), None)
+        return r and {"id": r["id"], "ended_at_ms": r["ended_at_ms"], "completed": r["completed"], "attended": True,
+                      "verdict": {None: None, True: "smooth", False: "not_smooth"}[r["smooth"]], "can_smooth": r["completed"]}
+
     def _list(self, _req) -> dict:
         return {"mock": True, "errands": sorted(self.errands, key=lambda e: e["due_at_ms"]), "places": list(self.places), "places_error": None,
                 "clock_synced": self.synced, "switch": self.sw, "prerequisites": self._prerequisites(),
-                "rooms": [{"place": p, "smooth_runs": min(n, NEEDED), "needed": NEEDED, "status": "ok" if n >= NEEDED else "not_ok", "blocks": "room"}
+                "rooms": [{"place": p, "smooth_runs": min(n, NEEDED), "needed": NEEDED, "status": "ok" if n >= NEEDED else "not_ok", "blocks": "room",
+                           "last_run": self._last_run(p)}
                           for p, n in self.places.items()],
                 "unanswered_runs": [{k: r[k] for k in ("id", "place", "ended_at_ms")} for r in self.runs if r["completed"] and r["smooth"] is None],
                 "store_problem": self.store_problem, "departure_available": self.can_depart, "returns_to_dock": False,

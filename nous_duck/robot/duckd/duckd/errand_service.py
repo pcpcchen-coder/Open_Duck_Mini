@@ -26,6 +26,7 @@ from typing import Callable, Protocol
 
 from . import awake
 from .errand_gate import AUTO_OFF_REASONS, FileDigest, Gate
+from .errand_link import ErrandLink, errand_wire, list_wire, unattended_wire
 from .errands import (ACTIVE, ENDED, MAX_AHEAD_MS, MAX_PENDING, PREPARING, RUNNING, VOID_REASONS, WINDOW_MS, Book,
                       ErrandError, Store, local_due_ms)
 
@@ -120,7 +121,8 @@ class ErrandService:
         self._synced: bool | None = None
         self._synced_at = self._purged_at = float("-inf")
         self._started = False
-        self._stop = threading.Event()
+        self.link: ErrandLink | None = None  # duck-link 那一端（ErrandLink 建立時自己接上）
+        self._stop, self._wake = threading.Event(), threading.Event()
         self._thread: threading.Thread | None = None
 
     # ------------------------------------------------------------ 執行緒
@@ -129,16 +131,31 @@ class ErrandService:
         self._thread.start()
 
     def _run(self) -> None:
-        while not self._stop.wait(STEP_S):
+        next_step = time.monotonic() + STEP_S
+        while True:
+            self._wake.wait(max(0.0, next_step - time.monotonic()))
+            self._wake.clear()
+            if self._stop.is_set():
+                return
             try:
+                if self.link is not None:
+                    self.link.drain()
+                if time.monotonic() < next_step:
+                    continue  # 被指令叫醒的，還沒到下一圈
+                next_step = time.monotonic() + STEP_S
                 self.step()
             except ErrandError as exc:  # 檔案寫不進去：內容沒變，下一圈再試
                 log.error("委託單這一圈沒做完：%s", exc.code)
             except Exception:  # noqa: BLE001 排程出錯不能帶倒 duckd；沒寫檔就不會出發
                 log.exception("委託單排程出錯")
 
+    def wake(self) -> None:
+        """有 duck-link 指令在排隊：不用等下一圈。"""
+        self._wake.set()
+
     def stop(self) -> None:
         self._stop.set()
+        self._wake.set()
         with self.lock:
             cur = self.book.current()
             if cur is not None and self.launcher is not None:
@@ -152,29 +169,39 @@ class ErrandService:
             self._synced, self._synced_at = self.probes.clock_synced(), now
         return self._synced is True
 
+    def _changed(self) -> None:
+        if self.link is not None:
+            self.link.changed()
+
     def step(self) -> None:
         with self.lock:
-            now, now_ms = self.clock(), self.wall_ms()
-            if not self._started:
-                self._recover(now_ms)
-                self._started = True
-            try:  # 上次沒寫成功的先補；還是寫不進去也要往下走，執行中的單子不能沒人看
-                for eid, (result, reason) in list(self._abort.items()):
-                    self.book.end(eid, result, reason, now_ms)
-                    del self._abort[eid]
-                self.gate.flush()
-            except ErrandError as exc:
-                log.error("委託單補寫檔案失敗：%s", exc.code)
-            self.gate.boot_step(now, now_ms)
-            self._follow_current(now_ms)
-            if not self._clock_ok(now):
-                return  # 不知道幾點：不出發，也不判斷錯過
-            for e in self.book.all():
-                if e["state"] == ACTIVE and e["due_at_ms"] <= now_ms and e["id"] not in self._abort:
-                    self._due(e, now_ms)
-            if now - self._purged_at >= PURGE_EVERY_S:
-                self.book.purge(now_ms)
-                self._purged_at = now
+            try:
+                self._step()
+            finally:  # 這一圈做到一半出錯，已經改變的還是要告訴 Nous
+                self._changed()
+
+    def _step(self) -> None:
+        now, now_ms = self.clock(), self.wall_ms()
+        if not self._started:
+            self._recover(now_ms)
+            self._started = True
+        try:  # 上次沒寫成功的先補；還是寫不進去也要往下走，執行中的單子不能沒人看
+            for eid, (result, reason) in list(self._abort.items()):
+                self.book.end(eid, result, reason, now_ms)
+                del self._abort[eid]
+            self.gate.flush()
+        except ErrandError as exc:
+            log.error("委託單補寫檔案失敗：%s", exc.code)
+        self.gate.boot_step(now, now_ms)
+        self._follow_current(now_ms)
+        if not self._clock_ok(now):
+            return  # 不知道幾點：不出發，也不判斷錯過
+        for e in self.book.all():
+            if e["state"] == ACTIVE and e["due_at_ms"] <= now_ms and e["id"] not in self._abort:
+                self._due(e, now_ms)
+        if now - self._purged_at >= PURGE_EVERY_S:
+            self.book.purge(now_ms)
+            self._purged_at = now
 
     def _recover(self, now_ms: int) -> None:
         for e in self.book.close_interrupted(now_ms):
@@ -296,9 +323,36 @@ class ErrandService:
             return {"ok": False, "code": "unknown_command", "error": f"unknown cmd {cmd!r}"}
         with self.lock:
             try:
+                if cmd != "errand-list":  # 清單照回，靠 store_problem 說讀不到
+                    self.book.store.require_readable()
                 return {"ok": True, **fn(req)}
             except ErrandError as exc:
                 return {"ok": False, "code": exc.code, "error": exc.detail, **exc.extra}
+            finally:
+                self._changed()
+
+    # ------------------------------------------------------------ duck-link（errand_link.py）
+    def nous(self, action: str, params: dict) -> dict | None:
+        """Nous 送來的指令；回 ack 的 data，拒絕丟 ErrandError。在場檢查在核心做過了。"""
+        with self.lock:
+            try:
+                self.book.store.require_readable()
+                if action == "errand_list":
+                    return list_wire(self.book.all(), self.gate.switch_view())
+                if action == "errand_create":
+                    now_ms = self._need_clock()
+                    e = self.book.create(params["place"], params["due_at_ms"], "voice", now_ms, self.probes.places())
+                    return {"errand": errand_wire(e)}
+                if action == "errand_cancel":
+                    return {"errand": errand_wire(self._cancel({"id": params["errand_id"]})["errand"])}
+                if action == "errand_notice":
+                    self.book.set_notice_accepted(params["errand_id"])
+                    return None
+                if action == "errand_unattended_off":
+                    return {"unattended": unattended_wire(self._off("nous"))}
+                raise ErrandError("unknown_command", f"no such errand action: {action}")
+            finally:
+                self._changed()
 
     def _need_clock(self) -> int:
         if not self._clock_ok(self.clock()):
@@ -344,8 +398,11 @@ class ErrandService:
             raise ErrandError("invalid", "enabled must be true or false")
         if want:
             return {"switch": self.gate.turn_on(self.wall_ms())}
+        return {"switch": self._off("settings_page")}
+
+    def _off(self, reason: str) -> dict:
         try:
-            return {"switch": self.gate.turn_off("settings_page", self.wall_ms())}
+            return self.gate.turn_off(reason, self.wall_ms())
         finally:  # 寫檔失敗也照樣停車
             self._stop_running("unattended_off")
 
@@ -381,4 +438,6 @@ def build(core, directory: Path, map_path: Path) -> ErrandService:
                 {"tilt_stop": probes.tilt_parameters, "under_voltage_stop": probes.under_voltage_parameters},
                 {"tilt_stop": probes.tilt_live, "under_voltage_stop": probes.under_voltage_live},
                 FileDigest(map_path))
-    return ErrandService(Book(store), gate, probes)
+    service = ErrandService(Book(store), gate, probes)
+    core.errand_link = ErrandLink(core, service)
+    return service

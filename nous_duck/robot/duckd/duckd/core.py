@@ -243,6 +243,7 @@ class Duckd:
         self._battery_shown_level = "ok"  # 最近一次插播（並提示音效）時的等級：等級升高才再提示音效
         self.battery_alerts = 0  # 插播了幾次
         self.errands = None  # 委託單（ADR-0035，errand_service.py）：給了 --errands 才有；不在控制迴圈裡跑
+        self.errand_link = None  # 委託單的 duck-link 那一端（errand_link.py）；和 errands 一起接上
         self.places = Places(self)  # 地圖上的地點 ID（duck-link `places`）：給了 --nav-places 才打開
         self.presence_amplitude = 1.0
         #: 講話時抬頭的角度（rad；設定頁 head.talk_pitch_deg）：對話中頭部俯仰往上加這麼多
@@ -454,6 +455,7 @@ class Duckd:
             look_relative=True,
             dock_power=True,
             **({"move_limits": limits_view()} if self.drive_moves.supported else {}),
+            **({"errands": self.errand_link.hello()} if self.errand_link is not None else {}),
             **self._voice_hello(),
         )
 
@@ -579,7 +581,7 @@ class Duckd:
     # ================================================================ 連線
     def _hello_signature(self):
         return (tuple(self.listed_gestures()), repr(self.public_moves()), repr(self._voice_hello()), self.wake_silence_s,
-                self.drive_moves.supported)
+                self.drive_moves.supported, self.errand_link is not None)
 
     def _maybe_resend_hello(self, now: float) -> None:
         """動作清單、語音辨識詞或喚醒後等待秒數變了（對應表改了、頭接手或放開、功能開關、設定頁）→ 重送 hello
@@ -639,7 +641,8 @@ class Duckd:
                     ws = msg.get("wake_silence_s")
                     # Nous 回報它在用的喚醒後等待秒數（回讀）；沒帶＝舊版 Nous，不知道這個設定
                     self.peer = {"software": msg.get("software"), "mock": msg.get("mock", False),
-                                 "wake_silence_s": ws if isinstance(ws, int) and not isinstance(ws, bool) else None}
+                                 "wake_silence_s": ws if isinstance(ws, int) and not isinstance(ws, bool) else None,
+                                 "errands": "errands" in msg}  # 看得懂委託單的事件
             elif kind == "command":
                 self._command(msg, now, now if received_at is None else received_at)
             # ack／state／event 是鴨子送的；Nous 送來就忽略
@@ -709,6 +712,24 @@ class Duckd:
             self._acks.popitem(last=False)
         self._out.append(ack)
         self._state_dirty = True
+
+    def late_ack(self, rid: str, d: Decision, data: dict | None = None) -> None:
+        """在別的執行緒處理完的指令（委託單）。斷線了就只記著：Nous 重連後重送同一個 request_id 會拿到它。"""
+        with self.lock:
+            try:
+                self._ack(rid, d, data)
+            except ValueError:  # 不合 schema 是程式錯誤，還是要回一個 ack
+                log.exception("%s 的 ack 不合 schema", rid)
+                self._ack(rid, Decision(False, "internal"))
+            if not self.connected:
+                self._out.clear()
+
+    def errand_events(self, events: list[tuple[str, dict]]) -> None:
+        """委託單的變動。只送給 hello 帶了 `errands` 的 Nous；斷線時不排隊，重連後 Nous 用 errand_list 補齊。"""
+        with self.lock:
+            if self.connected and self.peer is not None and self.peer.get("errands"):
+                for name, data in events:
+                    self._event(name, data=data)
 
     def _mission_state(self) -> dict | None:
         m = self.missions.m
@@ -990,6 +1011,31 @@ class Duckd:
     def _do_places(self, params, ttl_ms, now, rid):
         d = self.places.request(rid)
         return DEFER if d is None else d
+
+    # ---------------------------------------------------------------- 委託單（ADR-0035，errand_link.py）
+    def _errand(self, action: str, params, ttl_ms, rid):
+        if self.errand_link is None:
+            return Decision(False, "unsupported", "duckd started without --errands", cause="errands_off")
+        d = self.errand_link.submit(action, params, ttl_ms, rid)
+        return DEFER if d is None else d
+
+    def _do_errand_list(self, params, ttl_ms, now, rid):
+        return self._errand("errand_list", params, ttl_ms, rid)
+
+    def _do_errand_create(self, params, ttl_ms, now, rid):
+        """用說的預約：只收鴨子旁邊、本機喚醒開始的對話（和 go_to 同一個在場檢查）。"""
+        if self.errand_link is not None and self.missions._presence_code(now) is not None:
+            return Decision(False, "not_present", "errand_create needs a conversation started at the duck")
+        return self._errand("errand_create", params, ttl_ms, rid)
+
+    def _do_errand_cancel(self, params, ttl_ms, now, rid):
+        return self._errand("errand_cancel", params, ttl_ms, rid)
+
+    def _do_errand_notice(self, params, ttl_ms, now, rid):
+        return self._errand("errand_notice", params, ttl_ms, rid)
+
+    def _do_errand_unattended_off(self, params, ttl_ms, now, rid):
+        return self._errand("errand_unattended_off", params, ttl_ms, rid)
 
     _do_where = _do_find_person = _mission_unsupported
     _do_follow_me = _do_wait_here = _mission_unsupported
