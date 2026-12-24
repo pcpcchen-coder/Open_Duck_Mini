@@ -29,7 +29,7 @@
 | 舵機控制台 | 原本 8080 的控制台，用同源 iframe 嵌在這一頁（設定服務只轉發）。「進入調校模式」時 duckd 先讓出匯流排、「結束調校」後還給它；頂端的「緊急停止」在任何分區都按得到 | 2026-12-03，只在模擬匯流排與模擬身體的 duckd 上驗證過，**沒有實機**（ADR-0019 §2.9）。2026-12-11 起機體設定是拆腿版（`~/duck/body_profile.json` 寫 `legless`）時，控制台給拆腿版的頁面，這一區就嵌那一版，設定頁本身不用改（見 `servo_console/README.md`） |
 | 系統狀態（唯讀） | **頭部狀態**（頁面頂端也有：出力中／停放／正在放到休息姿勢／休息／沒出力，照 duckd 回報的 `hold_watch`；停放與休息附原因與休息姿勢）、五個服務（duckd、duck-doa、duck-voice、duck-console、duck-settings）有沒有在跑、duckd 狀態、各服務回報的警告（例如麥克風沒有聲音）、Pi 溫度與負載、設定檔版本與問題、還原上一版、不在這一頁的東西、最近的變更 | 只讀，不啟動也不停止任何東西 |
 
-共 106 項，其中 96 項可以設定（有程式在讀：duckd 51、duck-doa 10、duck-voice 15、duck-console 20）、10 項顯示但停用（2026-12-05 數，`tests/test_schema.py` 會核對）。另外「語音動作」存在 `moves.json`，不算在這 106 項裡。
+共 107 項，其中 97 項可以設定（有程式在讀：duckd 52、duck-doa 10、duck-voice 15、duck-console 20）、10 項顯示但停用（2026-12-24 數，`tests/test_schema.py` 會核對）。另外「語音動作」存在 `moves.json`，不算在這 107 項裡。
 
 每一項的生效狀態照各服務的回報顯示：「已生效」、「已讀到，但現在沒有效果」（例如頭沒有出力，所以頭部小動作不會動；Nous 還沒回報支援喚醒後等待時間；原因由服務回報）、「要重啟才生效」、「等服務套用」、「套用失敗：原因」、「沒在跑」、「還是舊版程式」。
 
@@ -52,7 +52,8 @@
 | presence → 表情 | `duckd/presence.py` 的 `EXPRESSION` | duckd | 原本改程式；現在即時 | 已實作 | `eyes.presence.<狀態>` 8 項 |
 | presence → 頭部小動作的角度與節奏 | `duckd/presence.py` 的常數 | duckd | 原本改程式 | 已實作 | 開關兩個（`features.presence_head_motion`、`features.speaking_bob`）＋幅度倍率 `head.presence_amplitude`（0～1）＋講話時抬頭的角度 `head.talk_pitch_deg`（0～30°）＋對話時脖子的角度 `head.talk_neck_pitch_deg`（−18～40°，預設 −16°，2026-12-04）；個別角度沒接 |
 | 動作庫的動作內容 | `duckd/library/*.json` | duckd | 重新部署 | 已實作 | 沒接（動作要過載入檢查，ADR-0015） |
-| 眼睛幀率 | `--eyes-fps`（服務預設 15） | duckd | 原本要重啟；現在即時 | 已實作 | `eyes.fps`（2～20，進階） |
+| 眼睛幀率 | `--eyes-fps`（服務預設 15） | duckd | 原本要重啟；現在即時 | 已實作 | `eyes.fps`「平時」（2～20） |
+| 休息時的眼睛幀率 | 沒有（2026-12-24 新增） | duckd | 即時；休息時段、沒有對話也沒有任務時才用，插播的表情照平時的值 | 已實作（單元測試、mock） | `eyes.fps_rest`（2～20，預設 5 暫定） |
 | 眼睛畫面亮度 | 沒有（全亮） | duckd | 即時 | 已實作（**軟體調暗**：BLK 在 GPIO 6，沒有硬體 PWM，背光一直全亮、不省電） | `eyes.brightness`（0.1～1） |
 | 眼睛外環的外觀（粗細、鏡頭沒開時的亮度、配色組合、對話時呼吸或常亮、待機外環顯示或不顯示） | `duck_eyes/status.py` 的常數（寫死） | duckd | 原本改程式；現在即時 | 已實作（單元測試、無頭瀏覽器；實機目視待做） | `eyes.ring.width`（7～15 px，預設 7；2026-12-02 前是 4～7）、`eyes.ring.level`（0.3～1）、`eyes.ring.palette`（三組預設，沒有任意色碼）、`eyes.ring.conversation`、`eyes.ring.standby` |
 | 眼睛螢幕自動恢復（軟／硬重新初始化的間隔） | duckd 啟動參數 `--eyes-refresh-s`／`--eyes-hard-refresh-s`（30／60 秒） | duckd | 原本要改服務設定、重啟；現在即時 | 已實作（單元測試；實機待部署後目視） | `eyes.panel.refresh_s`、`eyes.panel.hard_refresh_s`（0＝不做，5～600 秒；進階）。實體螢幕沒在用時頁面標「不會做」。同一區有「現在就重新初始化眼睛螢幕」的硬／軟按鈕（`POST /api/eyes_reinit`，轉給 `duckd-ctl eyes-reinit`；不碰舵機；螢幕沒有回讀，按完要人看） |

@@ -234,6 +234,20 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   await page.waitForFunction(() => /沒有儲存/.test(document.getElementById("toast").textContent));
   ok("幀率超出範圍被拒絕", /超出範圍 2～20/.test(await card(page, "eyes.fps").innerText()));
   await page.click("#discard");
+  // 休息時的幀率（2026-12-24）：和平時的分開設、都在進階區外面；旁邊照實寫現在用哪一個、實際幀率
+  ok("平時與休息時的幀率都在進階區外面", await page.evaluate(() => ["eyes.fps", "eyes.fps_rest"].every((k) => { const c = document.getElementById("card-" + k); return c && !c.closest("details"); })));
+  const fpsRest = card(page, "eyes.fps_rest").locator("input[type=number]");
+  await fpsRest.fill("3");
+  await fpsRest.blur();
+  await page.click("#save");
+  ok("休息時的幀率改了，duckd 即時套用", await until(async () => (await chip(page, "eyes.fps_rest")) === "已生效" && /目前 3/.test(await card(page, "eyes.fps_rest").innerText()), 8000), await chip(page, "eyes.fps_rest"));
+  ok("休息幀率說明：耗電是使用者觀察、沒有量測數字；最低 2 的原因", await until(async () => { const t = await card(page, "eyes.fps_rest").innerText(); return /沒有量測數字/.test(t) && /最低 2 fps/.test(t) && /預設 5/.test(t); }, 3000), await card(page, "eyes.fps_rest").innerText());
+  ok("幀率卡片旁顯示 duckd 回報的目標與實際幀率", await until(async () => {
+    const a = await page.locator('[id="fps-live-eyes.fps"]').innerText(), b = await page.locator('[id="fps-live-eyes.fps_rest"]').innerText();
+    return /現在(用的就是|沒有用)這一項/.test(a) && /現在(用的就是|沒有用)這一項/.test(b) && /實際/.test(a + b) && (/用的就是/.test(a) !== /用的就是/.test(b));
+  }, 8000), await page.locator('[id="fps-live-eyes.fps_rest"]').innerText());
+  await scrollTo(card(page, "eyes.fps_rest"));
+  await page.screenshot({ path: path.join(outDir, "settings-desktop-eyes-fps.png") });
 
   // 眼睛外環：外觀可以挑，duckd 即時套用；「鏡頭開著」的提示不能從這頁關掉
   ok("眼睛區寫明鏡頭開著的青色外環不能關", /鏡頭開著.*不能從這裡關掉/.test(await page.locator("#sec-eyes .sec-desc").first().innerText()));
