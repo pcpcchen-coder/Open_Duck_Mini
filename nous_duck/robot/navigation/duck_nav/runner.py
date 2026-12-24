@@ -328,9 +328,10 @@ class RunResult:
     #: 第一個有航向的 frame（`start`）與任務結束那一拍（`end`，完成、失敗、取消都記）的 duckd `heading.yaw_deg`、
     #: `heading.t`，和當下導航自己的偏航與時間。只印到 stdout，不進事件、不改 schema。
     yaw_check: dict = field(default_factory=dict)
-    #: 看路請求的紀錄：送了幾次、失敗幾次（舊版 duckd 回 unknown cmd）、頭不能用的原因（`blocked`）、結束時放開的結果
+    #: 看路請求的紀錄：送了幾次、失敗幾次（舊版 duckd 回 unknown cmd）、頭不能用的原因（`blocked`）、結束時放開的結果、
+    #: 回充確認窗開著時放開的結果（`raised`，每個窗一筆）
     head_look: dict = field(default_factory=lambda: {"sent": 0, "failed": 0, "error": None, "blocked_first": None,
-                                                      "last_blocked": None, "at_pose": None, "released": None})
+                                                      "last_blocked": None, "at_pose": None, "released": None, "raised": []})
     #: 失敗時的頭暈表情（§8.8）：沒送是 None；送了記 {expression, ok, error, sound}。`sound` 照抄 duckd 回覆
     #: （`played` true／false／null），不推定有聲音
     fail_express: dict | None = None
@@ -509,6 +510,7 @@ class NavRunner:
         self.nav, self.request, self.clock = nav, request, clock
         self.arrive_rise = arrive_rise
         self._look_t = -math.inf
+        self._look_paused = False  # 回充確認窗開著：不送看路請求
         self.front = front
         self.cfg = cfg or RunnerConfig()
         self.frames = FrameBuilder(self.cfg.heading_max_age_s)
@@ -703,7 +705,14 @@ class NavRunner:
     def _look(self, now: float) -> None:
         """看路請求（A 線 #295）：每 look_every_s 送一次。頭不能用（`look.blocked`）只記一筆、照樣走：
         沒有鏡頭時頭的姿勢不影響導航（整合線定）；有鏡頭時 navigator 從鏡頭資料的 `head` 照 ADR-0029 判斷。"""
-        if not self.cfg.head_look or now - self._look_t < self.cfg.look_every_s:
+        if not self.cfg.head_look:
+            return
+        if self.nav.confirming:
+            self._pause_look()
+            return
+        if self._look_paused:  # 窗結束、要開出去重試：馬上再低頭
+            self._look_paused, self._look_t = False, -math.inf
+        if now - self._look_t < self.cfg.look_every_s:
             return
         self._look_t = now
         hl = self.result.head_look
@@ -722,6 +731,17 @@ class NavRunner:
             self.nav.note("head_unavailable", {"head_blocked": blocked})
         hl["last_blocked"] = blocked
         hl["at_pose"] = look.get("at_pose")
+
+    def _pause_look(self) -> None:
+        """回充確認窗開著（車停穩、在座上等 1～2 分鐘）：放開看路，頭回對話姿勢（整合線 2026-12-24 定；移動＝低頭、到了＝抬頭）。
+        抬不抬照 `arrive_rise`，和回到家一樣：休息時段不抬。只送頭的請求，開車的 0 速度指令照送，扭力與開車權不變。"""
+        hl = self.result.head_look
+        if self._look_paused or hl["sent"] == 0:
+            return
+        self._look_paused = True
+        rep = self.request({"cmd": "head-look", "source": SOURCE, "release": True, "rise": self.arrive_rise})
+        last = (((rep or {}).get("look") or {}).get("last") or {}) if isinstance(rep, dict) else {}
+        hl["raised"].append({"rise": self.arrive_rise, "ok": bool(rep and rep.get("ok")), "rise_veto": last.get("rise_veto")})
 
     def _release_look(self) -> None:
         """任務結束：放開看路。到點照 arrive_rise；失敗照原因（release_rise）。只在送過看路請求時送。"""
@@ -785,7 +805,7 @@ class NavRunner:
         p = public_phase(self.nav)
         if p is None or p == self._phase_last or now - self._phase_t < self.cfg.phase_min_gap_s:
             return
-        self._phase_event(p, self.nav.mission.phase, now)
+        self._phase_event(p, self.nav.event_phase(), now)
 
     def _voice_stop(self, st: dict | None) -> str | None:
         vs = (voice_stop(st, self._stop_baseline, self.beat_id(), id_unique=self.cfg.mission_id is not None)

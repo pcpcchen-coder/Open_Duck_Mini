@@ -1006,7 +1006,7 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
                 if now >= next_progress and not runner.result.done:
                     next_progress = now + PROGRESS_EVERY_S
                     pj = _pose_json(nav, "mission")
-                    emit({"type": "progress", "phase": nav.mission.phase if nav.mission else None,
+                    emit({"type": "progress", "phase": nav.event_phase(),
                           "pose": pj and pj["pose"], "sigma_xy": pj and pj["sigma_xy"], "sigma_yaw": pj and pj["sigma_yaw"],
                           "travel_m": round(nav._dr_distance, 3), "remaining_m": _r(_remaining(nav), 2),
                           "t": round(now - t0, 2), "mock": mock})
