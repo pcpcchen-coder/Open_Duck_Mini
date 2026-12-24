@@ -105,6 +105,9 @@ PARK_IDLE_S = 600.0
 REST_SPEED = math.radians(15.0)  # 放到休息姿勢的速度（比一般的 30°/s 慢）
 TALK_NECK_DEFAULT_DEG = -16.0  # 坐下3 的脖子（2026-12-04 使用者選的參考姿勢）
 RISE_SPEED = math.radians(15.0)  # 叫醒時從休息姿勢抬到對話姿勢的速度（和放下去一樣慢；ADR-0014 補充 §H）
+#: 匯流排讀取失敗時要寫進 log 的電壓歷史：每 0.5 s 一筆，留約 10 s
+BUS_VOLT_EVERY_S = 0.5
+BUS_VOLT_HISTORY = 20
 RISE_MIN = math.radians(3.0)  # 離對話姿勢不到這麼多就不另外抬
 RISE_TOL = math.radians(6.0)  # 回讀和目標差這麼多以內算抬到了
 RISE_EXTRA_S = 3.0  # 最多等「距離／速度＋這麼多秒」；到時沒抬到就放棄：放回休息姿勢、關扭力
@@ -225,6 +228,8 @@ class Duckd:
         self.missions = VoiceMissions(self, None)
         #: Pi 供電旗標的快取（pi_power.py，__main__ 接上背景讀取）；沒接就是「不知道」。**不能在這裡開子行程**
         self.read_throttled = lambda: None
+        self._bus_volts: deque[tuple[float, float]] = deque(maxlen=BUS_VOLT_HISTORY)  # 匯流排讀得到時的 (時間, 電壓)
+        self._bus_failing = False
         self.pi_power = None
         #: Pi 的電源從哪來：人在啟動參數 `--pi-supply` 設定，不是量到的（state.pi_power.supply）
         self.pi_supply = "unknown"
@@ -499,6 +504,33 @@ class Duckd:
         if temp:
             fields["temperature_c"] = temp
         return fields
+
+    def _bus_fail_step(self, now: float, r: BodyReading) -> None:
+        """舵機匯流排開始讀取失敗的那一刻，把失敗前的電壓與 Pi 供電旗標記進 log（2026-12-24 整條匯流排沒回應過一次，
+        當時沒留電壓，分不出是不是舵機電源中斷）。只記錄，不改任何保護；每次失敗只記一筆。"""
+        if not r.engaged:
+            self._bus_failing = False
+            self._bus_volts.clear()  # 放開後電壓不再更新，下次接手重新記
+            return
+        if "servo_comm" not in r.faults:
+            if self._bus_failing:
+                self._bus_failing = False
+                log.warning("舵機匯流排恢復讀取（電壓 %s V）", r.voltage_v)
+            if r.voltage_v and (not self._bus_volts or now - self._bus_volts[-1][0] >= BUS_VOLT_EVERY_S):
+                self._bus_volts.append((now, r.voltage_v))
+            return
+        if self._bus_failing:
+            return
+        self._bus_failing = True
+        if self._bus_volts:
+            t, v = self._bus_volts[-1]
+            volts = (f"最後電壓 {v:.2f} V（{now - t:.1f} s 前），"
+                     f"失敗前 {now - self._bus_volts[0][0]:.0f} s 內最低 {min(x for _, x in self._bus_volts):.2f} V")
+        else:
+            volts = "沒有失敗前的電壓"
+        thr = self.read_throttled()
+        log.warning("舵機匯流排讀取失敗：%s；Pi throttled=%s；履帶 %s；%s", volts, "讀不到" if thr is None else f"0x{thr:x}",
+                    "沒啟用" if self.tracks is None else self.tracks.state, getattr(self.body, "comm_error", None) or "沒有錯誤說明")
 
     def _battery_fields(self) -> dict:
         now = self._last_tick or 0.0
@@ -2419,6 +2451,7 @@ class Duckd:
             self._last_tick = now
             a = self.arbiter
             self.reading = r = self.body.read(now)
+            self._bus_fail_step(now, r)
             self._reading_t = now
             self._local_conv_step(now)
             self._mission_inputs(now)
