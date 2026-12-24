@@ -78,13 +78,8 @@ _REASON = {
 
 
 def _throttled(core):
-    f = getattr(core, "read_throttled", None)
-    if f is None:
-        from .walk_session import read_throttled as f  # noqa: PLC0415
-    try:
-        return f()
-    except Exception:  # noqa: BLE001
-        return None
+    """快取的旗標（pi_power.py），不會等；None＝不知道，當成不能出發。"""
+    return core.read_throttled()
 
 
 def ack_reason(code: str) -> str:
