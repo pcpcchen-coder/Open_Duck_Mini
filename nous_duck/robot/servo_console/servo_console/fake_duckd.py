@@ -860,6 +860,9 @@ class FakeDuckd:
                "low_voltage": self._lowv_view(now),
                # 充電座插座的報告（ADR-0033 §6.1）：預設沒有收到過；測試直接設 `dock_power`，要自己標 mock
                "dock_power": None if self.dock_power is None else {**self.dock_power, "mock": True},
+               # 傾角停車（A 線）：只有欄位形狀，假的車永遠是平的、不會觸發
+               "tilt": {"deg": 0.0, "monitored": True, "stop_deg": 15.0, "clear_deg": 10.0, "latched": False,
+                        "last_trip": None, "unmonitored_s": 0.0},
                # 模擬導航任務（mock，真 duckd 沒有這個欄位）
                "mock_mission": self._mission_view(now),
                "limits": {"ready_idle_s": READY_IDLE_S, "max_track_speed_mps": round(d.cfg.max_track_speed, 3),
@@ -893,6 +896,7 @@ class FakeDuckd:
         out = {"ok": fresh, "age_s": None if age is None else round(age, 3), "extra_age_s": None if age is None else round(age, 3),
                "euler_deg": [round(-yaw_deg % 360.0, 1), 0.0, 0.0] if has else None,
                "accel": [0.0, 0.0, 9.8] if has else None,
+               "tilt_deg": 0.0 if has else None,
                "gyro": [0.0, 0.0, 0.0 if g.dead else round(g.body_rate(), 3)] if has else None,
                "calibration": [3, 3, 3, 0] if has else None, "temperature_c": 30 if has else None,
                "samples": g.samples, "read_errors": g.errors, "last_error": "mock：模擬 IMU 讀不到" if g.dead else None,

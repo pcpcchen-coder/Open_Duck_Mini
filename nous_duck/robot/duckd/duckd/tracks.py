@@ -37,7 +37,8 @@
 
 還沒有、要先說清楚的：
 
-- **沒有翻倒（傾角）保護**：duckd 現在有 BNO055 了（A2），但只用陀螺儀 z 軸當航向；傾角保護還沒做。
+- **傾角保護的門檻沒有在實機校準**（2026-12-24 做進來，只有單元測試）：這台車平放時讀到幾度、過門檻時會不會誤停、
+  翻倒前來不來得及停都沒量過。它只能停車，不能防止已經在翻的車翻倒。
 - **控制端消失時輪子不會停**：STS3215 輪模式會一直照最後的速度轉；查 Feetech 公開資料沒有通訊逾時保護。
   Pi 斷電或當機但舵機電源還在（12-11 就發生過）時軟體完全救不到。Pi 5 V 供電問題解決前履帶不落地跑；
   要有能切舵機電源的實體開關。軟體緩解（systemd ExecStopPost／WatchdogSec、改用模式 3 步進短指令）
@@ -121,6 +122,19 @@ LOW_V_CONFIRM = 2
 #: 也讓人看得到停車原因，不會被導航或搖桿馬上蓋掉。
 LOW_V_HOLD_S = 10.0
 
+#: 傾角停車（使用者 2026-12-12 同意要做；ADR-0026 §2.5 第 5 點）。傾角＝機身 z 軸和鉛直線的夾角，不分前後左右。
+#: 門檻 15° 是草案值，**沒有在實機校準**：靜態翻倒角估計最壞約 27.6°。啟動參數 `--tracks-tilt-stop-deg` 可改。
+TILT_STOP_DEFAULT_DEG = 15.0
+TILT_STOP_RANGE_DEG = (8.0, 20.0)
+#: 每一筆新讀值都在門檻以上、前後至少這麼久才停（重力約 11 Hz，等於連續 3～4 筆）；中間有一筆低於門檻就重算
+TILT_CONFIRM_S = 0.2
+#: 解除：自動，不用人按。停車後至少 TILT_HOLD_S，而且傾角連續 TILT_CLEAR_S 都低於「門檻 − TILT_CLEAR_MARGIN_DEG」
+TILT_HOLD_S = 10.0
+TILT_CLEAR_S = 2.0
+TILT_CLEAR_MARGIN_DEG = 5.0
+#: 任務行駛中傾角「不知道」連續這麼久就停車（之前來源自己已經等了 0.5 s 才說不知道，合計約 1 s）
+TILT_LOST_S = 0.5
+
 
 
 def odom_time(odom_t: float | None, now: float) -> dict:
@@ -135,7 +149,9 @@ class TrackDrive:
     def __init__(self, io: Callable[[], tuple | None], *, calibration: CalibrationStatus,
                  limits: Limits | None = None, heading=None, imu_calibration=None,
                  heading_required: bool = False, scale_source: str | None = None,
-                 low_voltage_stop_v: float = LOW_V_STOP_DEFAULT_V):
+                 low_voltage_stop_v: float = LOW_V_STOP_DEFAULT_V,
+                 tilt: Callable[[], tuple[float, float] | None] | None = None,
+                 tilt_stop_deg: float = TILT_STOP_DEFAULT_DEG):
         self.io = io
         self.calibration = calibration
         self.core = TrackCore(calibration, limits=limits)
@@ -163,6 +179,18 @@ class TrackDrive:
         self._pi_gap_t: float | None = None
         #: 最後一次送出非零履帶速度的時間（含減速斜坡，不分來源）；沒動過是 None。不看輪速回讀：停住時可能有雜訊
         self.last_motion_t: float | None = None
+        #: 傾角來源（`DuckdImu.tilt`）：回 (度數, 讀到的時間)，None＝不知道。沒接來源就沒有傾角保護（只有舊的單元測試）；
+        #: `__main__` 一律會接，IMU 打不開時來源回 None
+        self.tilt_source = tilt
+        self.tilt_stop_deg = min(max(float(tilt_stop_deg), TILT_STOP_RANGE_DEG[0]), TILT_STOP_RANGE_DEG[1])
+        self.tilt_trip: dict | None = None  # 上一次傾角停車：{t, kind, tilt_deg, threshold_deg, why}
+        self.tilt_latched = False  # 停過車、還沒確認回正
+        self.tilt_unmonitored_s = 0.0  # 履帶扭力開著、卻不知道傾角的累計秒數（只增不減）
+        self._tilt: tuple[float, float] | None = None
+        self._tilt_over_t: float | None = None
+        self._tilt_level_t: float | None = None
+        self._tilt_lost_t: float | None = None  # 從什麼時候開始不知道（扭力開著時）
+        self._tilt_step_t: float | None = None
         self.odom = Odometry(self.cfg)
         self._reset_session()
 
@@ -216,10 +244,40 @@ class TrackDrive:
                 "pi": {"throttled": self.pi_throttled, "monitored": self.pi_throttled is not None,
                        "unmonitored_s": round(self.pi_unmonitored_s, 1)}}
 
+    def tilt_problem(self, now: float, source: str) -> tuple[str, str] | None:
+        """傾角不讓這個來源開車的原因 (代碼, 給人看的話)。傾斜擋所有來源；讀不到只擋任務（旁邊不一定有人）。"""
+        if self.tilt_source is None:
+            return None
+        got = self.tilt_source()
+        if self.tilt_latched:
+            deg = "讀不到" if got is None else f"{got[0]:.0f}°"
+            return "tilt", (f"傾斜停車還沒解除（現在 {deg}）：把車扶正放平，低於 {self.tilt_stop_deg - TILT_CLEAR_MARGIN_DEG:g}° "
+                            f"{TILT_CLEAR_S:g} 秒、而且停車滿 {TILT_HOLD_S:g} 秒才能再開")
+        if got is None:
+            return None if source == "operator" else ("tilt_unknown", "讀不到傾角，任務不出發")
+        if got[0] >= self.tilt_stop_deg:
+            return "tilt", f"車身傾斜 {got[0]:.0f}°（門檻 {self.tilt_stop_deg:g}°），不能開車"
+        return None
+
+    def _tilt_held(self, now: float, source: str) -> dict | None:
+        if self.state == "ready":  # 正在開：由 _watch_tilt 照持續時間判斷，單筆超過不能擋掉下一筆指令
+            return None
+        bad = self.tilt_problem(now, source)
+        return None if bad is None else {"ok": False, "reason": bad[0], "error": bad[1], "tilt": self.tilt_view(now)}
+
+    def tilt_view(self, now: float) -> dict:
+        got = self.tilt_source() if self.tilt_source is not None else None
+        return {"deg": None if got is None else round(got[0], 1), "monitored": got is not None,
+                "stop_deg": self.tilt_stop_deg, "clear_deg": self.tilt_stop_deg - TILT_CLEAR_MARGIN_DEG,
+                "latched": self.tilt_latched, "last_trip": self.tilt_trip,
+                "unmonitored_s": round(self.tilt_unmonitored_s, 1)}
+
     def start(self, now: float, source: str = DEFAULT_SOURCE) -> dict:
         if (err := self._check_source(source)) is not None:
             return {"ok": False, "reason": "invalid", "error": err}
         if (held := self._low_v_held(now, source)) is not None:
+            return held
+        if (held := self._tilt_held(now, source)) is not None:
             return held
         if (pre := self._outranked(source, now)) is not None:
             # 人在開車，或人剛按停止（STOP_HOLD_S 保留期）：導航不能重新開扭力
@@ -313,6 +371,8 @@ class TrackDrive:
             return {"ok": False, "reason": "invalid", "error": f"duration_s 要在 0～{COMMAND_MAX_S:g} 秒"}
         if (held := self._low_v_held(now, source)) is not None:
             return held
+        if (held := self._tilt_held(now, source)) is not None:
+            return held
         if (pre := self._outranked(source, now)) is not None:  # 先看擁有權：人停的時候導航看得到 preempted，不只是 not_ready
             return pre
         if self.state != "ready":
@@ -342,6 +402,8 @@ class TrackDrive:
         t = self.core.turn
         heartbeat = t is not None and t.turn_id == turn_id
         if not heartbeat and (held := self._low_v_held(now, source)) is not None:
+            return held
+        if not heartbeat and (held := self._tilt_held(now, source)) is not None:
             return held
         if not heartbeat and (pre := self._outranked(source, now)) is not None:
             return pre
@@ -409,6 +471,7 @@ class TrackDrive:
 
     # ------------------------------------------------------------ 每圈
     def step(self, now: float) -> None:
+        self._watch_tilt(now)
         if self.state == "off":
             self._pi_gap_t = None
             self.core.idle(now)  # 扭力關著也要讀航向、靜止時估零偏（開機後第一次出發要等這個）
@@ -533,17 +596,74 @@ class TrackDrive:
         self._pi_v_hold_until = now + LOW_V_HOLD_S
         self._low_v_stop(now, why)
 
+    def _watch_tilt(self, now: float) -> None:
+        """傾角保護，每圈看一次快取（不碰 I2C）。扭力關著也要看，才知道扶正了沒有。"""
+        if self.tilt_source is None:
+            return
+        dt = 0.0 if self._tilt_step_t is None else max(0.0, now - self._tilt_step_t)
+        self._tilt_step_t = now
+        got = self.tilt_source()
+        if got is None:
+            self._tilt_over_t = self._tilt_level_t = None
+            if self.state == "off":
+                self._tilt_lost_t = None
+                return
+            if self._tilt_lost_t is None:
+                self._tilt_lost_t = now
+                log.warning("傾角：不知道（重力讀不到或不合理），行駛中沒有傾角保護")
+            else:
+                self.tilt_unmonitored_s += dt
+            o = self.owner_view(now)
+            if (self.state == "ready" and now - self._tilt_lost_t >= TILT_LOST_S
+                    and o is not None and o["source"] != "operator"):
+                why = "tilt_unknown：讀不到傾角，任務停車"
+                self.tilt_trip = {"t": round(now, 3), "kind": "tilt_unknown", "tilt_deg": None,
+                                  "threshold_deg": self.tilt_stop_deg, "why": why}
+                self._protect_stop(now, why, "tilt_unknown")
+            return
+        self._tilt_lost_t = None
+        if got == self._tilt:
+            return  # 同一筆讀值：不重複算
+        self._tilt = got
+        deg, t = got
+        if self.tilt_latched:
+            if deg >= self.tilt_stop_deg - TILT_CLEAR_MARGIN_DEG:
+                self._tilt_level_t = None
+            elif self._tilt_level_t is None:
+                self._tilt_level_t = t
+            elif t - self._tilt_level_t >= TILT_CLEAR_S and now - self.tilt_trip["t"] >= TILT_HOLD_S:
+                self.tilt_latched, self._tilt_level_t, self._tilt_over_t = False, None, None
+                log.warning("傾斜停車解除：傾角 %.1f°，可以再開", deg)
+            return
+        if deg < self.tilt_stop_deg:
+            self._tilt_over_t = None
+            return
+        if self._tilt_over_t is None:
+            self._tilt_over_t = t
+        if self.state == "off" or t - self._tilt_over_t < TILT_CONFIRM_S:
+            return  # 扭力關著：不用停，出發前會看當下的傾角
+        why = f"tilt：車身傾斜 {deg:.0f}°（門檻 {self.tilt_stop_deg:g}°）"
+        self.tilt_latched = True
+        self._tilt_level_t = None
+        self.tilt_trip = {"t": round(now, 3), "kind": "tilt", "tilt_deg": round(deg, 1),
+                          "threshold_deg": self.tilt_stop_deg, "why": why}
+        if self.state == "ready":  # 已經在停的（人停、低電壓）：不蓋掉原本的原因，只記下來、擋住再出發
+            self._protect_stop(now, why, "tilt")
+
     def _low_v_stop(self, now: float, why: str) -> None:
-        # 不看來源、不看擁有權：人（搖桿、duckd-ctl）和導航一樣停；擁有權清掉，導航看到的是 low_voltage，不是被人接手
+        self._protect_stop(now, why, "low_voltage")
+
+    def _protect_stop(self, now: float, why: str, cause: str) -> None:
+        # 不看來源、不看擁有權：人（搖桿、duckd-ctl）和導航一樣停；擁有權清掉，導航看到的是 cause，不是被人接手
         self.owner = None
-        self.last_stop = {"source": None, "why": why, "t": round(now, 3), "cause": "low_voltage"}
+        self.last_stop = {"source": None, "why": why, "t": round(now, 3), "cause": cause}
         if why not in self.fault:
             self.fault.append(why)
         self._cmd = None
-        self.core.stop_command(now, "low_voltage")  # 照減速斜坡停（不直接寫 0）；轉向結果記 low_voltage
+        self.core.stop_command(now, cause)  # 照減速斜坡停（不直接寫 0）；轉向結果記 cause
         self.state = "stopping"
         self._stop_why = why
-        log.warning("履帶低電壓停車：%s", why)
+        log.warning("履帶保護停車：%s", why)
 
     def _torque_off(self, why: str, now: float | None = None) -> None:
         got = self.io()
@@ -581,6 +701,8 @@ class TrackDrive:
             "last_stop": self.last_stop,
             # 行駛中低電壓停車（門檻、連續筆數、保留期、上一次停車的讀值）；導航看 last_trip／last_stop.cause
             "low_voltage": self.low_v_view(now),
+            # 傾角保護：現在幾度、有沒有在看、停車後解除了沒有、上一次停車
+            "tilt": self.tilt_view(now),
             "ids": {"left": self.left_id, "right": self.right_id},
             "calibration": self.calibration.snapshot(),
             "fault": list(self.fault),
