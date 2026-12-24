@@ -99,6 +99,16 @@ async function checkErrand(t) {
   await ctl({ cmd: "errand-test", do: "set_store_problem", args: ["store_unreadable"] });
   ok("預約檔讀不到：說讀不到，不顯示成沒有預約", await until(async () => /檔案讀不到/.test(await text("#errand-why"))) && !(await p.locator("#errand-list").isVisible()));
   await ctl({ cmd: "errand-test", do: "set_store_problem" });
+  // 網路整個斷掉（請求沒有回應，也沒有錯誤）：不能一直留著舊的清單，送出的不能說失敗或成功
+  await until(async () => p.locator("#errand-list").isVisible());
+  const hang = () => {};
+  await p.route("**/api/errand_cancel", hang);
+  await items().first().getByRole("button", { name: "取消" }).click();
+  await p.route("**/api/errand_status", hang);
+  ok("請求卡住：清單與開關收起來，顯示讀不到", await until(async () => /讀不到預約.*沒有回應/.test(await text("#errand-why"))) && !(await p.locator("#errand-list").isVisible()) && !(await p.locator("#errand-unatt").isVisible()));
+  ok("請求卡住：送出的寫不知道有沒有成功", await until(async () => /不知道有沒有成功/.test(await text("#toast"))));
+  await p.unroute("**/api/errand_status", hang); await p.unroute("**/api/errand_cancel", hang);
+  ok("連回來後清單重新出現，而且還能操作", await until(async () => (await items().count()) === 1 && await items().first().getByRole("button", { name: "取消" }).isEnabled()));
   // 舊版 duckd、duckd 不在：不留舊的清單
   fs.writeFileSync(sock + ".mode", "no_moves");
   ok("舊版 duckd：說還沒有預約功能，不顯示表單", await until(async () => /還沒有預約功能/.test(await text("#errand-why"))) && !(await p.locator("#errand-body").isVisible()));
