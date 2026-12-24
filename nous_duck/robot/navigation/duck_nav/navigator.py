@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from .front import STALE, NearLayer, SeenLayer
 from .gait import GaitModel
 from .dock_confirm import ConfirmConfig, DockConfirm
+from .doorview import door_view
 from .geometry import Pose2D, rect_distance, to_body, to_map, wrap
 from .localization import Localizer, LocalizerConfig
 from .mapfile import DuckMap
@@ -79,6 +80,19 @@ class NavConfig:
     max_replans_same_spot: int = 10
     #: 門關著時停在門前多遠（m，離門中心）。
     door_standoff_m: float = 0.5
+    #: 停在門前後，左右各轉一次看完整個門寬，才回報這一片像不像門板（ADR-0035 §6；只在鏡頭模式有用，叫起床的任務才打開）。
+    #: 看完把 `door_view` 放進 `mission_failed` 的 data；原因照舊是 `door_closed`。數值暫定。
+    door_check: bool = False
+    #: 往門邊看的時候，門邊離畫面中線留這麼多（rad）；最多轉離正面多少
+    door_check_inset: float = 0.17
+    door_check_max_turn: float = 0.75
+    #: 每個方向停多久收資料（s）；看不清楚時最多等多久
+    door_check_hold_s: float = 0.6
+    door_check_wait_s: float = 3.0
+    #: 要左右看的時候站遠一點（m）：扣掉到點容許量 0.12，門板仍在鏡頭看得到的範圍（約 0.37 m 起）裡
+    door_check_standoff_m: float = 0.6
+    #: 比這個站位近超過這麼多（m），先回站位再看
+    door_check_close_m: float = 0.08
     #: 估計位置離禁區的距離小於「這個值＋不確定度」就立刻停下、任務失敗。
     zone_guard_m: float = 0.20
     zone_guard_sigma_gain: float = 1.0
@@ -473,7 +487,7 @@ class Navigator:
         m = m or self.mission
         if m is None:
             return None
-        return "docking" if m.phase == "dock_confirm" else m.phase
+        return {"dock_confirm": "docking", "door_check": "final_turn"}.get(m.phase, m.phase)
 
     @property
     def confirming(self) -> bool:
@@ -774,6 +788,8 @@ class Navigator:
             return self._final_turn_step(), head0
         if ph == "final_settle":
             return self._final_settle_step(), head0
+        if ph == "door_check":
+            return self._door_check_step(frame), head0
         if ph == "dock_approach":
             return self._dock_approach_step(frame), head0
         if ph == "dock_settle":
@@ -953,6 +969,18 @@ class Navigator:
                 return stop
             self._replan_wait_until = self.t + 2.0
             return stop
+        ex, ey = m.plan.points[-1]
+        if self.cfg.front_vision and math.hypot(ex - m.goal.x, ey - m.goal.y) > self.cfg.arrive_tol_m:
+            # 目的地被看到的東西佔住，規劃器改到最近走得到的格子：照原本的目標走永遠不會「到」，會在原地一直轉
+            if m.door_fail is not None:  # 門前的站位：停在走得到的地方就好
+                m.goal = Pose2D(ex, ey, m.goal.yaw)
+            else:
+                m.strikes += 1
+                if m.strikes > self._strike_limit():
+                    self._fail("blocked", {"replans": m.replans, "detail": "goal_occupied", "cause": "front_obstacle"})
+                    return stop
+                self._replan_wait_until = self.t + 2.0
+                return stop
         m.seg = 0
         if m.total_m <= 0:
             m.total_m = max(m.plan.length_m, 1e-6)
@@ -983,7 +1011,7 @@ class Navigator:
             self._fail("door_closed", {"door": door_id})
             return
         rc = self.map.rooms[side].center
-        d = self.cfg.door_standoff_m
+        d = self.cfg.door_check_standoff_m if self._door_check_on() else self.cfg.door_standoff_m
         if door.axis == "x":
             sgn = 1.0 if rc[1] > door.center[1] else -1.0
             stand = (door.center[0], door.center[1] + sgn * d)
@@ -993,13 +1021,64 @@ class Navigator:
             stand = (door.center[0] + sgn * d, door.center[1])
             yaw = math.pi if sgn > 0 else 0.0
         m.door_fail = door_id
-        if math.hypot(stand[0] - pose.x, stand[1] - pose.y) < 0.25:
-            self._fail("door_closed", {"door": door_id})
+        near = math.hypot(stand[0] - pose.x, stand[1] - pose.y) < 0.25
+        if near and self._door_check_on():
+            # 比站位近太多：門板在鏡頭看得到的範圍（約 0.37 m 起）之前，看不完整，先退回站位
+            gap = abs(pose.y - door.center[1]) if door.axis == "x" else abs(pose.x - door.center[0])
+            near = gap >= d - self.cfg.door_check_close_m
+        if near:
+            if self._door_check_on():
+                m.goal, m.goal_yaw = Pose2D(pose.x, pose.y, yaw), yaw
+                self._door_check_start()
+            else:
+                self._fail("door_closed", {"door": door_id})
             return
         m.goal = Pose2D(stand[0], stand[1], yaw)
         m.goal_yaw = yaw
         m.strikes = 0
         self._set_phase("planning")
+
+    # ---------------------------------------------------------------- 看清楚是不是門（ADR-0035 §6）
+    def _door_check_on(self) -> bool:
+        return self.cfg.door_check and self.cfg.front_vision
+
+    def _door_check_start(self) -> None:
+        """停在門前、不再前進：忘掉路上記的點（可能是走開的人），左右各看一次，最後轉回正面。"""
+        cfg, m, pose = self.cfg, self.mission, self.loc.pose
+        door = self.map.doors[m.door_fail]
+        face = m.goal_yaw
+        yaws = []
+        for sgn in (-1.0, 1.0):
+            h = sgn * door.width_m / 2
+            ex, ey = (door.center[0] + h, door.center[1]) if door.axis == "x" else (door.center[0], door.center[1] + h)
+            a = wrap(math.atan2(ey - pose.y, ex - pose.x) - face)
+            a = math.copysign(max(0.0, abs(a) - cfg.door_check_inset), a)
+            yaws.append(max(-cfg.door_check_max_turn, min(cfg.door_check_max_turn, a)))
+        self._door_scan = {"yaws": [wrap(face + a) for a in sorted(yaws)] + [face], "i": 0, "t0": self.t, "hold": 0.0}
+        self._near.clear()
+        self._seen.clear()
+        self._set_phase("door_check")
+
+    def _door_check_step(self, frame: SensorFrame):
+        cfg, m, d = self.cfg, self.mission, self._door_scan
+        stop = (0.0, 0.0, 0.0)
+        pose = self.loc.pose
+        e = wrap(d["yaws"][d["i"]] - pose.yaw)
+        if not d.get("there"):
+            if abs(e) > 0.09 and self.t - d["t0"] < 15.0:
+                return (0.0, 0.0, math.copysign(self.gait.TURN_CMD_FINE, e))
+            d.update(there=True, t0=self.t, hold=0.0)
+        if abs(self._wz) < 0.03 and frame.front is not None and getattr(frame.front, "valid", False):
+            d["hold"] += max(frame.dt, 0.0)
+        if d["hold"] < cfg.door_check_hold_s and self.t - d["t0"] < cfg.door_check_wait_s:
+            return stop
+        d.update(i=d["i"] + 1, t0=self.t, there=False)
+        if d["i"] < len(d["yaws"]):
+            return stop
+        view = door_view(self.map.doors[m.door_fail], (pose.x, pose.y), [(p.x, p.y) for p in self._near.pts.values()],
+                         [(x, y) for _, x, y in self._seen.free.values()])
+        self._fail("door_closed", {"door": m.door_fail, "door_view": view})
+        return stop
 
     def _door_blocked_on_route(self) -> str | None:
         """目前路線（拓撲層）會經過的門裡，有沒有哪一扇的門口整個被擋住、穿不過去。"""
@@ -1426,7 +1505,10 @@ class Navigator:
     def _arrived(self) -> None:
         m = self.mission
         if m.door_fail is not None:
-            self._fail("door_closed", {"door": m.door_fail})
+            if self._door_check_on():
+                self._door_check_start()
+            else:
+                self._fail("door_closed", {"door": m.door_fail})
         elif m.kind == "go_to":
             extra = {"final_yaw": self._final_yaw} if self._final_yaw is not None else {}
             self._done({"uncertainty_m": round(self.loc.pos_sigma, 3), **self._travel(), **extra})

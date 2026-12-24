@@ -67,6 +67,7 @@ uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requi
 .venv/bin/python -m tracks_sim.profile        # 重新產生導航的履帶底盤設定檔（硬體參數改了就跑）
 .venv/bin/python -m tracks_sim.chassis_study --out ../docs/validation/data/tracks-narrow-dock-sim-2026-12-13.json   # 設定檔的來回任務，有／沒有扶手（1440 趟，12 核實測 3 分 22 秒）
 PYTHONPATH=.:../robot/navigation:../robot/tracks .venv/bin/python -m tracks_sim.tag_study --time   # 標籤貼法比較（ADR-0037；--time 只量單趟時間）
+PYTHONPATH=.:../robot/navigation:../robot/tracks .venv/bin/python -m tracks_sim.errand_study --time   # 叫人起床的來回（ADR-0035 批 5；--time 只量單趟時間）
 ```
 
 無頭執行；截圖、GIF 與 `tagcheck` 需要離螢幕 OpenGL（macOS 直接可用，Linux 設 `MUJOCO_GL=egl`）。

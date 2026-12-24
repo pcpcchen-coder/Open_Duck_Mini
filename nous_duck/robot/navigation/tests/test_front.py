@@ -14,6 +14,7 @@ import pytest
 
 from duck_nav import front as F
 from duck_nav.geometry import Pose2D, to_body, to_map
+from duck_nav.mock_sensors import MockFrontCamera
 from duck_nav.runner import stage1_navigator
 
 from test_runner_fake_duckd import Rig
@@ -141,100 +142,11 @@ def test_near_layer_remembers_clears_and_drops():
 # ------------------------------------------------------------------ 假鏡頭（mock）
 
 
-class FakeCamera:
-    """照 rig 的「真實位置」與地圖座標的箱子算 `front_obstacles`（mock，不是雙目偵測）。
+class FakeCamera(MockFrontCamera):
+    """假前方鏡頭（mock）：位置取自 rig 的「真實位置」。"""
 
-    看得到：機身 x 0.37～1.43（低頭 35°：車頭前 0.26～1.32 m），半寬從 0.24 m（近）線性到 0.40 m；
-    截斷照 §8.1：走廊點優先、照 x 排、64 點；coverage 截在最近的走廊點。"""
-
-    def __init__(self, rig, boxes=(), period=0.1, latency=0.06, with_seen=True, hole_boxes=()):
-        self.rig, self.boxes, self.period, self.latency = rig, list(boxes), period, latency
-        #: 平的、沒視差的區域（素色地墊、陰影；mock）：邊上給 hole 點，不擋視線、不算看過的地面
-        self.hole_boxes = list(hole_boxes)
-        self.with_seen = with_seen  # False：舊版感知，不給 seen
-        self.latest = F.FrontLatest()
-        self.last_cap = -1e9
-        self.seq = 0
-        self.mode = "ok"  # ok｜off（不送）｜或任一 reason（valid false）
-        self.head = {"pitch_deg": -35.0, "yaw_deg": 0.0, "at_pose": True, "owner": "nav_look", "blocked": None}
-
-    def pose(self):
-        r = self.rig
-        return Pose2D(r.true[0], r.true[1], r.yaw0 + r.fake.gyro.true_yaw)
-
-    def message(self, t_cap):
-        self.seq += 1
-        base = {"v": 1, "type": "front_obstacles", "seq": self.seq, "t_capture": t_cap, "frame": "base", "head": self.head, "mock": True}
-        if self.mode != "ok":
-            return {**base, "valid": False, "reason": self.mode, "points": [], "point_src": [], "coverage": None, "seen": None}
-        pose = self.pose()
-        pts = []
-        src = {}
-        for x0, y0, x1, y1 in self.boxes + self.hole_boxes:
-            kind = "hole" if (x0, y0, x1, y1) in self.hole_boxes and (x0, y0, x1, y1) not in self.boxes else "bump"
-            nx, ny = max(2, math.ceil((x1 - x0) / 0.03)), max(2, math.ceil((y1 - y0) / 0.03))  # 每 3 cm 一點
-            for px, py in ([(x0 + (x1 - x0) * i / nx, y) for i in range(nx + 1) for y in (y0, y1)]
-                           + [(x, y0 + (y1 - y0) * i / ny) for i in range(ny + 1) for x in (x0, x1)]):
-                if True:
-                    bx, by = to_body(pose, px, py)
-                    hw = min(0.40, 0.24 + (bx - 0.37) * 0.16 / 0.4)
-                    if 0.37 <= bx <= 1.43 and abs(by) <= hw and not self._occluded(pose, bx, by):
-                        q = (round(bx, 3), round(by, 3))
-                        pts.append(q)
-                        if src.get(q) != "bump":
-                            src[q] = kind
-        corr = sorted(p for p in pts if abs(p[1]) <= 0.16)
-        rest = sorted(p for p in pts if abs(p[1]) > 0.16)
-        keep = sorted((corr + rest)[:64])
-        x_max = corr[0][0] if corr else 1.43
-        dropped = sorted(set(pts) - set(keep))
-        seen = self._seen(pose, dropped[0][0] if dropped else None) if self.with_seen else None
-        return {**base, "valid": True, "reason": "ok", "points": [list(p) for p in keep], "point_src": [src[p] for p in keep],
-                "coverage": {"x_min": 0.37, "x_max": max(0.37, x_max), "half_w": 0.16}, "seen": seen}
-
-    def _occluded(self, pose, bx, by):
-        """箱子邊上這一點被箱子自己（或別的箱子）擋住：從鏡頭看過去，到它之前就先穿過箱子（只看得到朝向鏡頭的那一面）。"""
-        d = math.hypot(bx, by)
-        k = max(0.0, (d - 0.02) / d)  # 往鏡頭拉 2 cm，避開點本身所在的邊
-        return self._blocked(pose, bx * k, by * k)
-
-    def _blocked(self, pose, bx, by):
-        """地面這一點看不到：在箱子裡，或從鏡頭（機身原點）看過去被箱子擋住。"""
-        n = max(1, int(math.hypot(bx, by) / 0.02))
-        for i in range(1, n + 1):
-            mx, my = to_map(pose, bx * i / n, by * i / n)
-            if any(x0 <= mx <= x1 and y0 <= my <= y1 for x0, y0, x1, y1 in self.boxes):
-                return True
-        return False
-
-    def _in_hole(self, pose, bx, by):
-        mx, my = to_map(pose, bx, by)
-        return any(x0 <= mx <= x1 and y0 <= my <= y1 for x0, y0, x1, y1 in self.hole_boxes)
-
-    def _seen(self, pose, cut_x):
-        """§8.2 的 seen：每 5 cm 一列，從中線往兩側連續看到地面的範圍；中線看不到就不給那一列；截斷時只留到第一個被丟掉的點之前。"""
-        out = []
-        x = 0.35
-        while x < 1.40 - 1e-9:
-            xc = x + 0.025
-            hw = min(0.40, 0.24 + (xc - 0.37) * 0.16 / 0.4)
-            if xc >= 0.37 and (cut_x is None or x + 0.05 <= cut_x) and not self._blocked(pose, xc, 0.0) and not self._in_hole(pose, xc, 0.0):
-                side = []
-                for sgn in (-1, 1):
-                    y = 0.0
-                    while (abs(y) + 0.02 <= hw + 1e-9 and not self._blocked(pose, xc, y + sgn * 0.02)
-                           and not self._in_hole(pose, xc, y + sgn * 0.02)):
-                        y += sgn * 0.02
-                    side.append(round(y, 3))
-                out.append([round(x, 3), side[0], side[1]])
-            x += 0.05
-        return out
-
-    def poll(self, now):
-        if self.mode != "off" and now - self.last_cap >= self.period:
-            self.last_cap = now
-            self.latest.offer(F.parse_message(json.loads(json.dumps(self.message(now - self.latency)))), now)
-        return self.latest.current(now)
+    def __init__(self, rig, boxes=(), **kw):
+        super().__init__(lambda: Pose2D(rig.true[0], rig.true[1], rig.yaw0 + rig.fake.gyro.true_yaw), boxes, **kw)
 
 
 def _front_rig(home, boxes=(), start=None):

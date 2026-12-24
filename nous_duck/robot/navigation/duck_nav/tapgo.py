@@ -40,6 +40,7 @@ import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from . import errand as ER
 from .geometry import Pose2D, wrap
 from .homebase import _atomic_write, load_map_with_home, read_home
 from .localization import Localizer
@@ -89,6 +90,10 @@ MESSAGES = {
     "dock_not_installed": "充電座還沒設定成可以用（dock_installed 關著），不能自己回充",
     "no_dock": "不知道充電座在哪：請先在控制台的「鴨子的家」設定充電座位置",
     "voice_not_listening": "停止句沒在聽（{why}），用說的出發先不動",
+    "errand_place_only": "叫人起床只能去地圖上的地點或回充電座",
+    "errand_needs_front_camera": "叫人起床一定要開前方鏡頭，這次不出發",
+    "errand_needs_stop_phrase": "叫人起床一定要能用停止句停下（origin voice），這次不出發",
+    "errand_fixed_speed": "叫人起床的速度是固定的，不能改",
 }
 POSE_WHY = {
     "no_file": "還沒有記錄過位置",
@@ -691,6 +696,19 @@ class DockCfg:
         return dock_from_home(self.home, self.contact_m, self.staging_m)
 
 
+def errand_problem(target: dict, origin: str, speed: float, turn_rate: float, has_front: bool) -> str | None:
+    """叫人起床的限制（ADR-0035 §4.1）：不符合就不出發，不自己改成別的值。"""
+    if target["kind"] not in ("place", "return_home"):
+        return "errand_place_only"
+    if not has_front:
+        return "errand_needs_front_camera"
+    if origin != "voice":
+        return "errand_needs_stop_phrase"
+    if abs(speed - ER.SPEED) > 1e-9 or abs(turn_rate - ER.TURN_RATE) > 1e-9:
+        return "errand_fixed_speed"
+    return None
+
+
 def undock_prep(st: PoseState | None, dcfg: DockCfg) -> tuple[Dock | None, PoseState | None, str | None]:
     """位姿檔記著「可能在座上」：回傳 (充電座, 出發前檢查用的起點＝出座開完的位置, 問題代碼)。
     不在座上：(None, st, None)。在座上但控制台沒設充電座：(None, None, "no_dock")——不知道往哪出座，不出發。"""
@@ -866,7 +884,7 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
                 odom_scale: float = 1.0, odom_cal: bool = False, front=None, rise_at_home: str = "auto",
                 hour: int | None = None, fail_express: bool = True, settings_dir: Path | None = None,
                 target: dict | None = None, origin: str = "console", mission_id: str | None = None,
-                dock_cfg: DockCfg | None = None, tags=None) -> int:
+                dock_cfg: DockCfg | None = None, tags=None, errand: bool = False) -> int:
     """拿鎖 → 再檢查一次 → `accepted` → 跑任務（20 Hz）→ 寫位姿檔 → `result`。`emit(dict)` 印一行 JSON。
     `stop_requested()` 為真（stdin EOF、SIGTERM）就取消任務（`console_gone`）。回傳結束碼。
 
@@ -874,13 +892,16 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
     `origin`／`mission_id`：ADR-0032 §4.1.2。語音任務（`voice`）出發前要讀到 duck-voice 正在聽停止句，否則 `voice_not_listening`。
     `dock_cfg`：控制台設的充電座與出座參數。位姿檔記著「可能在座上」時先直線出座（ADR-0032 §2.4.1），沒設充電座就不出發。
     `tags`：標籤觀測的來源（ADR-0037）；沒給＝不用標籤，行為不變。命令列還沒有這個選項：感知端的格式沒定。
-    出發前的「太遠」檢查不因為有標籤而放寬。"""
+    出發前的「太遠」檢查不因為有標籤而放寬。
+    `errand`：叫人起床的一趟（ADR-0035 批 5）：一定要有前方鏡頭、固定慢速、只收地點或回充；門口過不去時左右看清楚，
+    結果多一段 `errand`（`errand.summarize`）。duckd 去一次、回一次，中間自己叫人。"""
     dcfg = dock_cfg or DockCfg()
     from .runner import (PHASE_PREPARING, NavRunner, RunnerConfig, home_rise,  # 延後 import：避免和 runner 互相 import
                          is_home_goal)
 
     target = target or {"kind": "point", "place": None, "x": x, "y": y, "yaw": yaw}
     homing = target["kind"] == "return_home"
+    leg = "return" if homing else "go"
     beats = {"pre": 0}
 
     mock = duck_map.synthetic
@@ -898,6 +919,8 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
 
     def result(ok: bool, code=None, message=None, **kw) -> int:
         kw.setdefault("mission_id", mission_id)
+        if errand:  # 還沒出發就結束的都走這裡；出發後的由下面算好帶進來
+            kw.setdefault("errand", ER.summarize(leg, started=False, ok=False, cause=kw.get("cause")))
         emit({"type": "result", "ok": ok, "code": code, "reason": kw.pop("reason", None), "cause": kw.pop("cause", None),
               "message": message, "pose": kw.pop("pose", None), "travel_m": kw.pop("travel_m", None),
               "final_yaw": kw.pop("final_yaw", None), "target": target_json(target), "origin": origin, "mock": mock, **kw})
@@ -915,6 +938,10 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
             request({"cmd": "mission", "id": mission_id, "release": True})
         return result(False, code, message, **kw)
 
+    if errand:
+        bad = errand_problem(target, origin, speed, turn_rate, front is not None)
+        if bad is not None:
+            return result(False, bad, _msg(bad))
     if "code" in target:  # 目的地本身不行（地點不存在、回充沒打開、沒有充電座）：不拿鎖、不動
         return result(False, target["code"], _msg(target["code"]))
 
@@ -976,7 +1003,7 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
                            + (TAG_EXTRA_S / TIME_FACTOR if tags is not None else 0.0))
         nav = stage1_navigator(duck_map, speed=speed, turn_rate=turn_rate, dr_max_distance_m=max_distance,
                                mission_timeout_s=limit, odom_scale=odom_scale, odom_scale_calibrated=odom_cal,
-                               front_vision=front is not None, tag_localization=tags is not None, undock_m=dcfg.undock_m,
+                               front_vision=front is not None, door_check=errand, tag_localization=tags is not None, undock_m=dcfg.undock_m,
                                undock_timeout_s=dcfg.undock_timeout_s, dock_confirm_origin=origin)
         # 到點放開看路：回到家照 --rise-at-home（auto：休息時段不抬），其他地點抬頭進入對話姿勢
         # 醒著時段讀設定 head.awake_start／awake_end（ADR-0031）；Pi 沒對時當成休息
@@ -984,7 +1011,7 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
         arrive_rise = home_rise(rise_at_home, hour, settings_dir=settings_dir) if home_goal else True
         # 失敗時的頭暈表情與音效（ADR-0029 §8.8）：控制台開的任務沒有 Nous，由執行器做；Nous 下的任務用 --no-fail-express
         runner = NavRunner(nav, request, clock=clock, front=front, tags=tags, arrive_rise=arrive_rise, stop_baseline=baseline,
-                           cfg=RunnerConfig(fail_express=fail_express, origin=origin, mission_id=mission_id))
+                           cfg=RunnerConfig(fail_express=fail_express and not errand, origin=origin, mission_id=mission_id))
         if homing:
             r = runner.begin_home(st.pose, st.sigma_xy, st.sigma_yaw, on_dock=dock is not None)
         else:
@@ -1055,6 +1082,17 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
         elif key == "dock_failed" and data.get("detail") == "no_charging_signal":
             msg += "（等不到充電訊號：" + ("等過充電座插座的讀值，還是沒有確認到）" if any(
                 r.get("opened") for r in data.get("dock_confirm") or []) else "鴨子側還沒有充電量測，插座的讀值也用不了，倒退到底也確認不了）")
+        extra = {}
+        if errand:
+            trusted = nav.loc.pose is not None and nav.loc.localized
+            info = ER.summarize(leg, started=True, ok=res.ok, reason=res.reason, cause=res.cause, data=data, duck_map=duck_map,
+                                pose=nav.loc.pose, trusted=trusted, goal_xy=None if homing else (x, y),
+                                near=nav.where()["place"] if trusted else None)
+            extra["errand"] = info
+            # 失敗表情與音效：停在門口還要叫人，不做；休息時段不出聲（ADR-0035 §4.4）
+            if fail_express and info["call"] == "none" and home_rise("auto", hour, settings_dir=settings_dir):
+                runner.cfg = replace(runner.cfg, fail_express=True)
+                runner._fail_express()
         travel = round(nav._dr_distance, 2)
         if not res.ok and key in ("dead_reckoning_limit", "timeout", "drive_mismatch"):
             msg += f"（走了 {travel:.1f} m）"
@@ -1066,7 +1104,7 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
                       phases=res.phases, undock_first=dock is not None, undocked=undocked, maybe_on_dock=maybe_on_dock,
                       **({"dock": {k: data.get(k) for k in ("detail", "attempts", "charging", "charging_signal_mock",
                                                             "reached_contact", "docked", "charging_signal",
-                                                            "dock_confirm")}} if homing else {}), **res.power)
+                                                            "dock_confirm")}} if homing else {}), **extra, **res.power)
         return code if out_ok[0] else (code or 1)
     finally:
         lock.__exit__(None, None, None)
@@ -1119,6 +1157,9 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
     ap.add_argument("--odom-cal", type=Path, help="run：鏈輪里程比例的本機校正檔（同 duck_nav.runner）")
     ap.add_argument("--front-camera", action="store_true",
                     help="run：用前方鏡頭的障礙資料（ADR-0029，收 UDP 127.0.0.1:8796）；倒退沒有鏡頭保護；沒給＝第一階段，沒有鏡頭保護")
+    ap.add_argument("--errand", action="store_true",
+                    help="run：叫人起床的一趟（ADR-0035，預設關）。只收 --place 或 --return-home，一定要 --front-camera 與 --origin voice，"
+                         "速度固定；結果行多一段 errand")
     ap.add_argument("--rise-at-home", choices=["auto", "yes", "no"], default="auto",
                     help="run：目的地是鴨子的家時到了抬不抬頭（auto＝醒著時段抬、休息時段與 Pi 沒對時不抬，ADR-0031）；其他地點一律抬頭")
     ap.add_argument("--settings-dir", type=Path, default=None,
@@ -1154,6 +1195,8 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
                 and UNDOCK_TIMEOUT_RANGE[0] <= a.undock_timeout_s <= UNDOCK_TIMEOUT_RANGE[1]):
             raise ValueError(f"--undock-m 要在 {UNDOCK_RANGE[0]}～{UNDOCK_RANGE[1]} m、"
                              f"--undock-timeout-s 要在 {UNDOCK_TIMEOUT_RANGE[0]:.0f}～{UNDOCK_TIMEOUT_RANGE[1]:.0f} s")
+        if a.errand and a.action != "run":
+            raise ValueError("--errand 只給 run")
         if a.origin == "voice" and a.mission_id is None:
             raise ValueError("--origin voice 要給 --mission-id（duckd 給的任務 id）")
         if not (0 < a.sigma_xy <= 1.0 and 0 < a.sigma_yaw_deg <= 45):
@@ -1223,7 +1266,9 @@ def _run_cli(a, duck_map: DuckMap, target: dict, request, boot, stdin, stdout, d
             front = FrontReceiver(port=PORT)
         except OSError as exc:
             _out({"type": "result", "ok": False, "code": "front_camera_unavailable",
-                  "message": f"收不了前方鏡頭的資料（UDP 127.0.0.1:{PORT}：{exc}），這次不出發", "mock": duck_map.synthetic}, stdout)
+                  "message": f"收不了前方鏡頭的資料（UDP 127.0.0.1:{PORT}：{exc}），這次不出發", "mock": duck_map.synthetic,
+                  **({"errand": ER.summarize("return" if target["kind"] == "return_home" else "go", started=False, ok=False)} if a.errand else {})},
+                 stdout)
             return 1
     stop = threading.Event()
     src = stdin or sys.stdin
@@ -1248,7 +1293,7 @@ def _run_cli(a, duck_map: DuckMap, target: dict, request, boot, stdin, stdout, d
                            emit=lambda o: _out(o, stdout), target=target, origin=a.origin, mission_id=a.mission_id,
                            stop_requested=stop.is_set, speed=a.speed, turn_rate=a.turn_rate, max_distance=a.max_distance,
                            odom_scale=k, odom_cal=k_cal, front=front, rise_at_home=a.rise_at_home,
-                           fail_express=not a.no_fail_express, settings_dir=a.settings_dir, dock_cfg=dcfg)
+                           fail_express=not a.no_fail_express, settings_dir=a.settings_dir, dock_cfg=dcfg, errand=a.errand)
     finally:
         for sig, h in old.items():
             signal.signal(sig, h)
