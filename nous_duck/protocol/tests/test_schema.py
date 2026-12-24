@@ -277,3 +277,19 @@ def test_move_has_no_velocity_or_duration_stream():
 def test_move_result_uses_existing_walk_done_event():
     assert "walk_done" in SCHEMA["$defs"]["event"]["properties"]["event"]["enum"]
     assert any(m.get("event") == "walk_done" and m.get("data", {}).get("kind") == "move" for m in _lines("valid.jsonl"))
+
+
+# ------------------------------------------------------------ 隱私模式回報（2026-12-24，ADR-0006、ADR-0011，不升版號）
+def test_privacy_mode_is_optional_open_and_state_only():
+    # 選填、只在 state（鴨子 → Nous）；不是列舉：以後多一個模式時，舊的 Nous 不會丟掉整則 state。
+    assert SCHEMA["properties"]["protocol_version"] == {"const": "0.1"}
+    state = SCHEMA["$defs"]["state"]
+    assert state["properties"]["privacy_mode"]["$ref"] == "#/$defs/name"
+    assert "enum" not in state["properties"]["privacy_mode"] and "privacy_mode" not in state["required"]
+    holders = [k for k, d in SCHEMA["$defs"].items() if "privacy_mode" in json.dumps(d)]
+    assert holders == ["state"]
+    base = {"protocol_version": "0.1", "type": "state", "sent_at_ms": 1, "mode": "docked", "control_source": "none",
+            "capabilities": {}, "faults": []}
+    for mode in ("normal", "guest", "night", "full", "a_later_mode"):
+        assert not list(VALIDATOR.iter_errors({**base, "privacy_mode": mode})), mode
+    assert not list(VALIDATOR.iter_errors(base))

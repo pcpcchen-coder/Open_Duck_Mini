@@ -230,6 +230,10 @@
         "presence": { "$ref": "#/$defs/presence_params/properties/state" },
         "expression": { "$ref": "#/$defs/name" },
         "tracking": { "enum": ["none", "face", "sound"] },
+        "privacy_mode": {
+          "$ref": "#/$defs/name",
+          "description": "The duck's current privacy mode (ADR-0006 2.3), added 2026-12-24, optional. Known values: normal, guest, night, full. Deliberately not an enum: a receiver treats any value it does not know as full. Duck -> Nous only; Nous can never loosen the mode through this field."
+        },
         "head": {
           "type": "object",
           "description": "Read-back joint angles in radians, with the age of the reading.",

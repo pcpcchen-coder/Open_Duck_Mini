@@ -71,3 +71,5 @@
 {"protocol_version":"0.1","type":"ack","sent_at_ms":1796600000031,"request_id":"req_00000306","status":"accepted","applied":{"head_yaw":-0.52,"duration_s":0.5,"hold_s":10},"clamped":false}
 {"protocol_version":"0.1","type":"ack","sent_at_ms":1796600000032,"request_id":"req_00000307","status":"rejected","reason":"unsupported","cause":"head_engaging","detail":"head is not engaged"}
 {"protocol_version":"0.1","type":"ack","sent_at_ms":1796600000033,"request_id":"req_00000308","status":"rejected","reason":"unsupported","cause":"rest_period","detail":"head is not engaged (rest period: not a local wake)"}
+{"protocol_version":"0.1","type":"state","sent_at_ms":1796600200000,"mock":true,"mode":"docked","control_source":"none","capabilities":{"head":{"status":"mock"}},"faults":[],"privacy_mode":"guest"}
+{"protocol_version":"0.1","type":"state","sent_at_ms":1796600200000,"mock":true,"mode":"docked","control_source":"none","capabilities":{"head":{"status":"mock"}},"faults":[],"privacy_mode":"a_later_mode"}
