@@ -875,8 +875,8 @@
    "go_wrong_ok": 0,
    "dock_wrong_ok": 0,
    "why_not_docked": {
-    "arms": 1,
-    "gave_up": 2
+    "arms": 2,
+    "gave_up": 1
    },
    "first_entry_lat_mm_p50_p95": [
     10.3,
@@ -946,8 +946,8 @@
    "go_wrong_ok": 0,
    "dock_wrong_ok": 0,
    "why_not_docked": {
-    "arms": 3,
-    "gave_up": 3
+    "arms": 5,
+    "gave_up": 1
    },
    "first_entry_lat_mm_p50_p95": [
     16.7,
@@ -1085,7 +1085,8 @@
    "go_wrong_ok": 0,
    "dock_wrong_ok": 0,
    "why_not_docked": {
-    "gave_up": 5
+    "arms": 1,
+    "gave_up": 4
    },
    "first_entry_lat_mm_p50_p95": [
     12.4,

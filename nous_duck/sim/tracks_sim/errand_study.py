@@ -190,15 +190,20 @@ class ErrandLoop:
         return gyro_k if now == "dock_turn" else 0.0
 
 
+def touched_dock(leg: dict) -> bool:
+    """倒退進座的過程碰到過扶手或充電座。`arms` 只在車尾進到扶手之間才有紀錄，頂到扶手前端的只算在 `hits`。"""
+    return any(a["hits"] for a in leg["arms"]) or bool(leg["attempts"] and leg["hits"])
+
+
 def why_not_docked(leg: dict) -> str | None:
-    """回程沒接上的原因：`position`＝還沒開始倒退就因為位置估不準停住；`arms`＝倒退時車尾碰到扶手；
-    `short`＝倒到底，沒碰扶手也沒接上；`other`＝其他。"""
+    """回程沒接上的原因：`position`＝還沒開始倒退就因為位置估不準停住；`arms`＝倒退時碰到扶手或充電座（之後才放棄的也算這項）；
+    `gave_up`＝對不準而放棄，全程沒碰到；`short`＝倒到底，沒碰扶手也沒接上；`other`＝其他。"""
     if leg["code"] == "docked":
         return None if leg["real"] else "other"
-    if leg["cause"] == "dock_align" and not any(a["hits"] for a in leg["arms"]):
-        return "gave_up"  # 對不準就沒倒：比碰到扶手安全，但一樣不算成功
-    if any(a["hits"] for a in leg["arms"]) or (leg["attempts"] and leg["hits"]):
+    if touched_dock(leg):
         return "arms"
+    if leg["cause"] == "dock_align":
+        return "gave_up"  # 比碰到扶手安全，但一樣不算成功
     if leg["attempts"]:
         return "short"
     return "position" if leg["cause"] == "dead_reckoning_limit" else "other"
@@ -320,7 +325,8 @@ def align_table(d: dict) -> list[str]:
         w, e = s["why_not_docked"], s["back_errors_mm"]
         first = sum(x["code"] == "docked" and x["real"] and x["attempts"] == 1 for x in b)
         ok = sum(x["code"] == "docked" and x["real"] for x in b)
-        cells = [g["name"], scene[g["goal"], g["door_closed"]], f"{ok}／{len(rows)}", first, w.get("gave_up", 0), w.get("arms", 0), w.get("short", 0) + w.get("other", 0) + w.get("position", 0)]
+        rubbed = sum(x["code"] == "docked" and x["real"] and touched_dock(x) for x in b)  # 接上了，但途中碰到過
+        cells = [g["name"], scene[g["goal"], g["door_closed"]], f"{ok}／{len(rows)}", first, rubbed, w.get("gave_up", 0), w.get("arms", 0), w.get("short", 0) + w.get("other", 0) + w.get("position", 0)]
         cells += [f"{e[k][0]:.0f}／{e[k][1]:.0f}" for k in ("total", "position", "turn", "slip")]
         out.append("| " + " | ".join(str(c) for c in cells) + " |")
     return out

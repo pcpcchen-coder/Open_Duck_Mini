@@ -1679,9 +1679,12 @@ class Navigator:
         self.loc.since_tag_s = 0.0
 
     def _dock_turn_out_step(self):
-        """沒對準：轉成背對充電座再往前開回遠點。不倒車退出去，後面看不到。"""
+        """沒對準：轉成背對充電座再往前開回遠點。不倒車退出去，後面看不到；轉不過去就停在原地回報失敗。"""
         e = wrap(self.map.dock.pose.yaw - self.loc.pose.yaw)
-        if abs(e) <= self.cfg.tag_turn_tol or self.t - self._phase_t0 > 30.0:
+        if self.t - self._phase_t0 > 30.0:  # 還朝著充電座就換階段，`_dock_retreat_step` 會倒車
+            self._align_fail("turn_out_timeout")
+            return (0.0, 0.0, 0.0)
+        if abs(e) <= self.cfg.tag_turn_tol:
             self._set_phase("dock_retreat")
             return (0.0, 0.0, 0.0)
         return (0.0, 0.0, math.copysign(self.gait.TURN_CMD if abs(e) > 0.6 else self.gait.TURN_CMD_FINE, e))
