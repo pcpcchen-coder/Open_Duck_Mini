@@ -1,0 +1,154 @@
+{
+  "generated_by": "nous_duck/hardware/dock/cad (python -m dock_cad.tag_board)",
+  "status": "只有幾何檢查；還沒列印、沒裝過、沒有實機驗證",
+  "tags": [
+    {
+      "id": 100,
+      "family": "tag36h11",
+      "black_mm": 150.0,
+      "center_dock_mm": [
+        -12.0,
+        -150.0,
+        800.0
+      ]
+    },
+    {
+      "id": 101,
+      "family": "tag36h11",
+      "black_mm": 150.0,
+      "center_dock_mm": [
+        -12.0,
+        150.0,
+        800.0
+      ]
+    }
+  ],
+  "screws": {
+    "M3×16": 16,
+    "M3×8": 8
+  },
+  "heat_inserts_m3": 24,
+  "parts": [
+    {
+      "file": "tag_sleeve_left.stl",
+      "title": "夾座（左）",
+      "qty": 1,
+      "print_size_mm": [
+        57.8,
+        250.0,
+        24.4
+      ],
+      "estimated_pla_g_each": 84,
+      "orientation": "外側平面朝下、夾唇朝上，免支撐"
+    },
+    {
+      "file": "tag_sleeve_right.stl",
+      "title": "夾座（右）",
+      "qty": 1,
+      "print_size_mm": [
+        57.8,
+        250.0,
+        24.4
+      ],
+      "estimated_pla_g_each": 84,
+      "orientation": "外側平面朝下、夾唇朝上，免支撐"
+    },
+    {
+      "file": "tag_post_lower.stl",
+      "title": "下立柱（左右共用）",
+      "qty": 2,
+      "print_size_mm": [
+        20.0,
+        245.0,
+        20.0
+      ],
+      "estimated_pla_g_each": 38,
+      "orientation": "沒有缺口的平面朝下，免支撐"
+    },
+    {
+      "file": "tag_post_upper_left.stl",
+      "title": "上立柱（左）",
+      "qty": 1,
+      "print_size_mm": [
+        20.0,
+        245.0,
+        20.0
+      ],
+      "estimated_pla_g_each": 42,
+      "orientation": "內側平面朝下、缺口朝上，免支撐"
+    },
+    {
+      "file": "tag_post_upper_right.stl",
+      "title": "上立柱（右）",
+      "qty": 1,
+      "print_size_mm": [
+        20.0,
+        245.0,
+        20.0
+      ],
+      "estimated_pla_g_each": 42,
+      "orientation": "內側平面朝下、缺口朝上，免支撐"
+    },
+    {
+      "file": "tag_panel_left.stl",
+      "title": "面板（左，貼 id 101）",
+      "qty": 1,
+      "print_size_mm": [
+        210.0,
+        247.8,
+        9.0
+      ],
+      "estimated_pla_g_each": 179,
+      "orientation": "正面（貼標籤那面）朝下，免支撐"
+    },
+    {
+      "file": "tag_panel_right.stl",
+      "title": "面板（右，貼 id 100）",
+      "qty": 1,
+      "print_size_mm": [
+        210.0,
+        247.8,
+        9.0
+      ],
+      "estimated_pla_g_each": 179,
+      "orientation": "正面（貼標籤那面）朝下，免支撐"
+    },
+    {
+      "file": "tag_splice.stl",
+      "title": "面板接合片",
+      "qty": 1,
+      "print_size_mm": [
+        62.0,
+        68.0,
+        4.0
+      ],
+      "estimated_pla_g_each": 15,
+      "orientation": "平放"
+    },
+    {
+      "file": "tag_tie.stl",
+      "title": "後橫桿",
+      "qty": 1,
+      "print_size_mm": [
+        30.0,
+        220.8,
+        4.0
+      ],
+      "estimated_pla_g_each": 24,
+      "orientation": "平放"
+    },
+    {
+      "file": "tag_brace.stl",
+      "title": "後撐腳（左右共用）",
+      "qty": 2,
+      "print_size_mm": [
+        125.0,
+        240.0,
+        10.0
+      ],
+      "estimated_pla_g_each": 54,
+      "orientation": "平放"
+    }
+  ],
+  "estimated_pla_g_total": 833
+}
