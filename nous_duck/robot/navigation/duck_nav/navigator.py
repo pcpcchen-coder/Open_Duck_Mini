@@ -970,8 +970,8 @@ class Navigator:
             self._replan_wait_until = self.t + 2.0
             return stop
         ex, ey = m.plan.points[-1]
-        if self.cfg.front_vision and math.hypot(ex - m.goal.x, ey - m.goal.y) > self.cfg.arrive_tol_m:
-            # 目的地被看到的東西佔住，規劃器改到最近走得到的格子：照原本的目標走永遠不會「到」，會在原地一直轉
+        if self._door_check_on() and math.hypot(ex - m.goal.x, ey - m.goal.y) > self.cfg.arrive_tol_m:
+            # 只在叫人起床的任務：目的地被看到的東西佔住，規劃器改到最近走得到的格子：照原本的目標走永遠不會「到」，會在原地一直轉
             if m.door_fail is not None:  # 門前的站位：停在走得到的地方就好
                 m.goal = Pose2D(ex, ey, m.goal.yaw)
             else:

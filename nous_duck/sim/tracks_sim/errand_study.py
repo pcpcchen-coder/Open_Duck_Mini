@@ -188,6 +188,32 @@ def summary(rows: list[dict]) -> dict:
             "go_time_p50": round(float(np.median([g["time_s"] for g in gos]))), "fixes": round(sum(leg["fixes"] for leg in gos + backs) / len(rows), 1)}
 
 
+def entry_errors(rows: list[dict], first_only: bool = False) -> dict:
+    """車尾每次進到扶手前緣時的真實偏差（同一趟重試的也算；`first_only`＝每趟只算第一次）：左右 mm 與航向度，中位數與 95%。"""
+    a = [x for r in rows if r["back"] for x in r["back"]["arms"][: 1 if first_only else None]]
+    if not a:
+        return {"n": 0}
+    lat, yaw = [abs(1000 * x["lateral_m"]) for x in a], [abs(math.degrees(x["yaw_rad"])) for x in a]
+    return {"n": len(a), "lat_mm_p50_p95": [round(float(np.percentile(lat, q)), 1) for q in (50, 95)],
+            "yaw_deg_p50_p95": [round(float(np.percentile(yaw, q)), 1) for q in (50, 95)]}
+
+
+def report(d: dict) -> dict:
+    """驗證紀錄裡的數字，全部從結果檔的逐趟資料重算（`--report 結果檔`）。"""
+    rows = d["rows"]
+    far = [r["back"] for r in rows if r["goal"] != "near" and r["back"]]
+    lays = list(dict.fromkeys(r["layout"] for r in rows))
+    return {"n": len(rows), "go_touched": sum(r["go"]["hits"] > 0 for r in rows), "back_touched": sum(r["back"]["hits"] > 0 for r in rows if r["back"]),
+            "docked": sum(r["back"]["code"] == "docked" and r["back"]["real"] for r in rows if r["back"]),
+            "far_back_denied": sum(not b["allowed"] for b in far), "distance_limit": sum(r["back"]["limit"] == "distance" for r in rows if r["back"]),
+            "go_time_s_p50": {f"{r}:{lay}": round(float(np.median([x["go"]["time_s"] for x in rows if x["goal"] == r and x["layout"] == lay and not x["door_closed"]])))
+                              for r in ("near", "hall", "room") for lay in lays},
+            "back_time_s_p50": {f"{g}{':closed' if c else ''}:{lay}": round(float(np.median([x["back"]["time_s"] for x in rows if (x["goal"], x["door_closed"], x["layout"]) == (g, c, lay)])))
+                                for g, c in (("near", False), ("hall", False), ("room", False), ("room", True)) for lay in lays},
+            "entry_errors": {lay: entry_errors([r for r in rows if r["layout"] == lay]) for lay in lays},
+            "groups": [{k: g[k] for k in ("layout", "goal", "door_closed")} | summary([r for r in rows if r["g"] == i]) for i, g in enumerate(d["groups"])]}
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--time", action="store_true")
@@ -195,7 +221,12 @@ def main(argv=None) -> int:
     ap.add_argument("--first-seed", type=int, default=0)
     ap.add_argument("--workers", type=int, default=5)
     ap.add_argument("--out")
+    ap.add_argument("--report", help="不跑模擬：從結果檔重算驗證紀錄裡的數字")
     a = ap.parse_args(argv)
+    if a.report:
+        with open(a.report, encoding="utf-8") as f:
+            print(json.dumps(report(json.load(f)), ensure_ascii=False, indent=1))
+        return 0
     if a.time:
         for layout, goal, closed in (("none", "near", False), ("none", "room", False), ("tags3", "room", False), ("tags3", "room", True)):
             t = time.time()
