@@ -18,6 +18,7 @@
 |---|---|---|
 | 頂端系統資訊 | 2026-12-04：固定在頁面最上方（緊急停止下面）的一列：舵機電壓、舵機最高溫、Pi 溫度、Pi 供電（降頻／電壓不足旗標）、異常、Nous 連線、對話狀態、Wi-Fi、負載、記憶體、儲存空間、開機多久、部署版本。每 3 秒更新；點一下看說明。見下面「頂端系統資訊」 | 單元測試、無頭瀏覽器對假的 duckd；**沒有在 Pi 上看過**（Pi 供電旗標在 Pi 上哪一條讀得到要實機確認） |
 | 走路 | 第一次試走用（2026-12-04，[ADR-0022](../../docs/adr/ADR-0022-walk-bus-handoff.md) §2.4）：開始（架高／著地，先確認）、繼續踏步、暫停、結束；**按住才走、放開就停**的前進／左轉／右轉三顆；步態狀態（相對傾角、足底開關、跌倒、緊急停止、傾角停下、腿部目標異常、被拒絕的原因）、現在誰在控制。頂端的「暫停走路」與「緊急停止」在任何分區都看得到 | **腿會動**。duckd 的走路交接是 A 線 PR #138；頁面只對假的 duckd（mock）測過，**沒有連過步態 host、沒有實機**。見下面「走路」 |
+| 叫人起床 | 2026-12-24（[ADR-0035](../../docs/adr/README.md)，還在 PR）：預約地點與時間、清單、修改、取消；有人看著走的「順利／不順利」與每個房間的 5 趟計數；「沒人在場」總開關與每一項前提。見下面「叫人起床」 | **鴨子還不會自己出發**，總開關也還打不開（沒有實機驗證紀錄）。單元測試、無頭瀏覽器對假的 duckd；要 A 線有 `errand-*` 的 duckd 並以 `--errands` 啟動，否則頁面照實說沒有 |
 | 功能開關 | 對話時讓頭出力、聽聲轉頭、具名動作、對話時的頭部小動作、說話時點頭、喚醒詞、對話提示音、表情音效、快沒電時眼睛警示 | 9 項接上（duckd 6 項、duck-voice 3 項），即時生效。「快沒電時眼睛警示」（2026-12-05）預設開，只看舵機電池，頭放鬆時讀不到電壓（ADR-0012 補充 2026-12-05）；「表情音效」預設關（ADR-0024 §2.5）；「對話時讓頭出力」預設關（ADR-0014 補充 §A）；聽聲轉頭只在對話中轉。看人（鏡頭未到）、語音終端是停用的 |
 | 語音與聲音 | **喇叭音量（對話與提示音）**、提示音音量與上限、表情音效音量、夜間時段不播表情音效、夜間開始／結束、本機靜音、喚醒詞、門檻倍數、喚醒後等你開口的時間；進階 1 項 | 11 項接上 `duck-voice`，即時生效。「喚醒後等你開口的時間」（10～60 秒，2026-12-04）由 duckd 用 `hello.wake_silence_s` 轉給 Nous，改了約 1 秒內重送；**計時的是 Nous**，Nous 在自己的 hello 回報同樣的值才顯示「已生效」，Nous 端還沒支援前會照實顯示原因。喇叭音量調的是喇叭的硬體音量，對話的聲音也會跟著變；夜間時段目前只用在表情音效；夜間上限、變聲停用 |
 | 聽聲轉頭門檻 | 語音能量門檻、停穩等待、回正時間、死區；進階 5 項 | 9 項都接上（`duck-doa` 5 項、duckd 4 項），即時生效 |
@@ -97,10 +98,12 @@
 | `duck_settings/moves.py` | 語音動作的對應表（`moves.json`）：格式、驗證、讀寫、歷史版本、變更紀錄、內建 8 筆。只用標準函式庫（見下面「語音動作的對應表」） |
 | `duck_settings/sysinfo.py` | 頂端系統資訊：整理 duckd 的舵機讀值與 Pi 的 `/proc`、`/sys`，照現成門檻標示正常／注意／異常；沒有讀值時寫原因與上次看到的時間 |
 | `duck_settings/walk.py` | 走路按鈕：三個方向換成速度、轉給 duckd 的本機介面（不續送）、每一次按記進變更紀錄 |
+| `duck_settings/errand.py` | 「叫人起床」：轉給 duckd 的 `errand-*` 指令、把代碼換成中文、打開總開關前先問過後果、寫變更紀錄。不存單子、不判斷能不能出發 |
 | `duck_settings/cli.py` | 本機命令列：`list`／`get`／`set`／`reset`／`import-doa` |
-| `tests/` | 單元測試、HTTP、對模擬聲源方位服務的端到端、語音動作對應表與 API、走路按鈕、頂端系統資訊（258 項，其中字元規則照 `protocol/examples/move-text.json` 的樣本） |
+| `tests/` | 單元測試、HTTP、對模擬聲源方位服務的端到端、語音動作對應表與 API、走路按鈕、頂端系統資訊、叫人起床（302 項，其中字元規則照 `protocol/examples/move-text.json` 的樣本） |
 | `tests/web/check_settings.cjs` | 無頭瀏覽器檢查與截圖（自己啟動設定頁＋模擬的 duckd 與聲源方位服務；語音動作區另外對假的 duckd） |
 | `tests/fake_duckd_moves.py` | 假的 duckd 本機控制介面（mock）：回報頭部上限與動作庫、試播、各種失敗情境；簡化的走路交接狀態機（不是步態 host） |
+| `tests/fake_errands.py`、`tests/web/check_errand.cjs` | 假的委託單服務（mock，格式照 A 線的 `errand_service.py`，由 `test_errand.py` 的契約測試比對）；預約頁的無頭瀏覽器檢查，`check_settings.cjs` 會一起跑，也可以單獨跑（約 30 秒） |
 | [`../deploy/pi4/deploy_settings.sh`](../deploy/pi4/deploy_settings.sh) | 部署到 Pi、systemd 服務 `duck-settings` |
 
 其他模組裡跟設定有關的檔案：[`../duckd/duckd/settings_in.py`](../duckd/duckd/settings_in.py)（duckd 讀設定）、[`../audio/duck_audio/doa.py`](../audio/duck_audio/doa.py) 的 `DoaSettings`。
@@ -143,6 +146,19 @@ Nous 只有在頭有出力、或開著「對話時讓頭出力」時才看得到
 | `MovesStore(dir).save(moves, source, head_limits=, gestures=, base_revision=)` | 整張表換掉；另有 `upsert`、`delete`、`set_enabled`、`restore_previous`，都走 `save` |
 | `normalize_move(move, head_limits=, gestures=)`／`validate_moves(moves, head_limits=, gestures=)` | 只檢查不存（試播還沒存的內容時用） |
 | `MoveError` | 被拒絕。`errors`：`{"<id>.<欄位>": 原因}`（例如 `look_left.steps[0].head_yaw_deg`、`wave_hi.phrases[1]`），`code`：`invalid`／`conflict`／`io`；什麼都沒寫進去 |
+
+## 叫人起床（預約與「沒人在場」總開關）
+
+狀態：2026-12-24，ADR-0035（PR #366、#380，寫這裡時還沒合併）。驗證層級：單元測試（`tests/test_errand.py`）、對**假的 duckd**（mock）的無頭瀏覽器（桌機 1280、手機 390）；另外在開發機上用 A 線分支（c227b940）真的 `ErrandService` 跑過契約測試。**沒有上 Pi，鴨子沒有出發過。**
+
+- **判斷都在 duckd**：地點清單、上限、重複、時間能不能用、能不能出發、總開關能不能開。頁面送「日期＋時分」，顯示它的回覆。頁面不存單子；duckd 沒在跑時顯示「讀不到」，不拿舊清單出來，開關也不能按。
+- **照實說會不會出發**：總開關關著、那個房間沒走順 5 趟、或這一版 duckd 還不會出發，都寫「時間到了只提醒、不出發」。
+- **通知**：「通知還沒送到 Mac」只是顯示，不影響預約有沒有效。
+- **總開關**：每一項前提列出狀態、會不會擋、原因、最後確認時間。會擋的沒成立，由 duckd 拒絕；只剩可以開的沒成立，先列出後果，再按一次才送。關掉不用確認。
+- **順利／不順利**：按那一趟的 ID 記，重複按只算一次，剛按錯可以改（重新整理頁面後就不能從這裡改，duckd 的清單只給還沒回答的）。
+- **紀錄**：建立、修改、取消、開關、回答，每一次都寫進 `changes.jsonl`（時間、來源 IP、結果），只有單號、地點代號與時間。地點只收代號，自由文字送不出去。
+- **沒收到回覆**時寫「不知道有沒有成功」，不自動重送。
+- 前提的中文名稱與後果寫在 `errand.py` 的 `CHECKS`；duckd 多一項時，頁面先顯示代號，契約測試會提醒要補。
 
 ## 走路（按住才走、放開就停）
 
@@ -270,6 +286,8 @@ ssh duck-pi4 '~/duck/settings/duck-settings set privacy.sound_direction true'
 
 走路：`GET /api/walk_status`、`POST /api/walk_start {suspended, confirmed}`、`POST /api/walk_hold {dir: forward|left|right, press}`、`POST /api/walk_release {press, why}`、`POST /api/walk_resume`、`POST /api/walk_pause`、`POST /api/walk_stop`。轉給 duckd 本機介面的 `walk-status`、`walk-start`、`walk-hold`、`walk-release`、`walk-resume`、`walk-pause`、`walk-stop`（A 線 PR #138）。
 
+叫人起床：`GET /api/errand_status`、`POST /api/errand_create {place, date, time}`、`POST /api/errand_replace {id, place, date, time}`、`POST /api/errand_cancel {id}`、`POST /api/errand_unattended {enabled, acknowledged}`、`POST /api/errand_trip_answer {run_id, smooth}`。轉給 duckd 的 `errand-list`、`errand-create`、`errand-update`、`errand-cancel`、`errand-switch`、`errand-run-verdict`。
+
 語音動作：`POST /api/moves_save {move, base_revision}`、`POST /api/moves_delete {id, base_revision}`、`POST /api/moves_enable {id, enabled, base_revision}`、`POST /api/moves_restore_previous`、`POST /api/try_move {id}` 或 `{move}`、`POST /api/try_move_stop`、`GET /api/try_move_status`。`/api/state` 多一塊 `moves`（清單、版本、duckd 回報的頭部上限與動作庫、duckd 讀到的版本）。
 
 被拒絕時回 400（不合格，`errors` 逐項說明）、409（別人先改過了；或 duckd 沒有試播，`duckd_code` 是 duckd 給的原因代碼）、403（存取限制）、503（duckd 沒在跑，不能預覽或試播）、500（寫不進檔案，附原因）。
@@ -292,5 +310,6 @@ ssh duck-pi4 '~/duck/settings/duck-settings set privacy.sound_direction true'
 - presence 各狀態的個別角度、人臉追蹤的增益、聽聲轉頭的平滑視窗：還在程式裡。
 - 語音動作：duckd 讀表、試播與播放（A 線）、Nous 拿到名稱與說法（B 線）；都接上之後在實機上試播、補驗證紀錄。內建角度要使用者在場調。
 - 走路：接上 A 線的 duckd（PR #138）之後，先在 Pi 上用 `--fake` 步態 host、再架高、再著地扶著，照[走路測試流程](../../docs/walk-test-plan.md)補實機紀錄。手機上真的手指（不是模擬的 PointerEvent）放開、滑出、來電切走時有沒有停，要在實機上看。
+- 叫人起床：A 線合併後在 Pi 上以 `--errands` 啟動，看真的地點清單與預約；出發、有人在場的「現在去叫」、Mac 通知都還沒做。
 - 頂端系統資訊：部署到 Pi 後確認 Pi 供電旗標哪一條讀得到（sysfs／vcgencmd／hwmon）、舵機讀值在頭停放與出力時有出來、Wi-Fi 與版本正確，補實機截圖。
 - 頁面只有繁體中文。
