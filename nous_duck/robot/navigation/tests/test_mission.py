@@ -122,11 +122,12 @@ def test_return_home_docks_backwards_with_mock_charging(home, validate_event):
     loop.run_until_idle()
     events = loop.result.events[n0:]
     names = [e["event"] for e in events]
-    assert names[-3:] == ["docked", "charging_started", "mission_done"], (names, events[-1])
+    assert names[-2:] == ["docked", "mission_done"] and "charging_started" not in names, (names, events[-1])
     for e in events:
         validate_event(e)
     done = events[-1]
     assert done["data"]["charging_signal_mock"] is True  # 模擬裡的充電訊號是 mock
+    assert done["data"]["docked"] is True and done["data"]["charging_signal"] == "mock"
     assert events[-2]["data"]["signal"] == "mock"
     # 背對充電座（面朝外）停在座上：觸點面貼著停止面。
     tp = loop.body.true_pose

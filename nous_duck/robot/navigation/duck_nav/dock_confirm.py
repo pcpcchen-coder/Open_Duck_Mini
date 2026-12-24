@@ -113,7 +113,6 @@ class DockConfirm:
         """窗內每拍一次。回傳 (狀態, 窗長)：`wait`／`opened`（這一拍開窗，只有一次）／`confirmed`／`ended`。"""
         cfg, rec = self.cfg, self.log[-1]
         if moving is True:
-            self._moving_t = self._moving_t if self._moving_t is not None else t
             if self._still_t is not None and cfg.restart_on_moving:
                 self._still_t, self._moving_t = None, t
                 rec["restarts"] += 1

@@ -128,6 +128,7 @@ v0 的重點：
 - **舊的 Nous 收到新的值**：驗不過 schema，整則 ack 丟掉；指令等不到 ack 逾時，工具結果是 `unknown`，不會說成功。舊的 duckd 不會送新的值。
 - **出發後的失敗**（`mission_failed`）用 `event.reason`，它本來就是開放的 name 格式，不受這張表影響。`reason` 直接放導航或 duckd 的代碼：導航（`duck_nav/navigator.py` 的 `FAIL_REASONS`）有 `door_closed`、`lost`、`blocked`、`forbidden`、`timeout`、`fell`、`cancelled`、`dock_failed`、`undock_failed`（2026-12-24 補：出座往前開滿時間上限還沒開出，`data.detail: undock_timeout`、`data.moved_m`；刻意不用 `dock_failed`）；duckd（`duckd/voice_mission.py`）有 `announce_timeout`（複誦 10 s 內沒播完，不出發；同名的 `data.announce_timeout: true` 旗標也會出現在之後的結束事件裡）、`nav_start_failed`（開不了 `tapgo run`）、`mission_not_started`、`conversation_ended`、`voice_not_listening`、`nav_exited`、`nav_bad_output`。這份清單是舉例，之後新增的代碼照樣是 name 格式，細的原因在 `data.cause` 或 `data.detail`（例如停止句：`cancelled`＋`data.cause: local_voice`）。
 - **兩個 `cancelled` 不一樣**：ack 的 `reason: cancelled`＝這一則 `go_to`／`return_home` 在路線檢查途中被 `stop` 取消，**沒有受理、沒有 `mission_id`、車沒動**；事件 `mission_failed` 的 `reason: cancelled`＝已經受理、出發後的任務被取消（停止句、控制台、Nous 的 `cancel_mission`），細的原因看 `data.cause`。Nous 用訊息類型（ack 或 event）分辨，不會混在一起。
+- **回充的確認**（ADR-0033 §6，2026-12-24）：停下後開確認窗時送**一次** `mission_progress`，`data` 帶 `phase: "dock_confirm"`、`attempt`、`window_s`（沒有 `phase_change`）；窗內其他進度的 `phase` 是 `docking`。確認到時 `docked` 帶 `data.signal: "dock_plug"`，`mission_done` 帶 `data.docked: true`、`data.charging_signal: "dock_plug"`。`data.dock_confirm` 是每次嘗試的紀錄，只供除錯。只有單元測試與 mock，沒有實機。
 - 階段改變的 `mission_progress` 帶 `data.phase_change: true`，`data.phase` 是對外的名稱（ADR-0032 §4.3）。
 - **ack 會晚**：duckd 要等 `tapgo check` 跑完才回 accepted／rejected，通常 1～3 秒，最長約 20 秒（檢查逾時）。Nous 等 `go_to`／`return_home` 的 ack 要等得比這久，也比 `ttl_ms` 久。`ttl_ms` 是 duckd 收到指令、開始處理前判斷的（`expired`），檢查跑多久不影響。
 - 受理之後的階段：ack `accepted`＋`mission_id`，接著 `mission_progress {phase: "announcing", place}`；Nous 念完複誦句後才有 `departing`。
@@ -189,6 +190,7 @@ v0 的重點：
     - `event.reason` 放原因（name 格式，A 線 2026-12-24 確認）。`stopped`：`local_voice`（停止句）、`voice_not_listening`、`stop`（Nous 的 stop）、`operator`（控制台）、`superseded`（新的 `move`）。`failed`：`low_voltage`、`imu_lost`、`timeout`、`estop`、`fell`、`hardware_fault`、`tilt`（車身傾斜停車）、`tilt_unknown`（讀不到傾角）、`not_started`（履帶開不起來，例如沒有校正檔或 IMU 零偏還沒好）。
     - `reason: low_voltage` 時帶 `data.cause`：`drive_servo`（驅動舵機量到低電壓）或 `pi_under_voltage`（Pi 回報欠壓）。其他原因不帶。
     - `data.pi_unmonitored_s`（可省略）：這一趟有幾秒讀不到 Pi 供電旗標；沒有就不帶。語音任務的 `mission_done`、`mission_failed` 也可能帶。有這個欄位時，沒停下來不代表沒欠壓。
+    - `data.low_voltage_kind`（可省略，只在 `go_to`／`return_home` 的 `mission_failed`）：`data.cause` 是 `low_voltage` 時說明是哪一種，`drive_servo` 或 `pi_under_voltage`。導航的低電壓停車是 `reason: cancelled`、`data.cause: low_voltage`，和 `walk_done`（`reason: low_voltage`，種類放 `data.cause`）不同。分不出是不是這一趟的就不帶。
     - 注意：任務事件的 `data.cause` 是導航失敗或取消的原因，和 `walk_done` 的這個欄位不是同一組值。
     - 傾斜（`tilt`、`tilt_unknown`）從 duckd 的傾角停車（本 repo PR 345）開始才會出現。出發前就被擋下時，ack 是 `fallen`（傾斜中）或 `hardware_fault`（讀不到傾角），精確代碼在 `move` 的 `cause` 或 `go_to`、`return_home` 的 `detail`。Nous 看到精確代碼是 `tilt` 時不要說成「跌倒了」。
     - 開始前就被拒絕的走 ack 的 `reason`，不會有 `walk_done`。

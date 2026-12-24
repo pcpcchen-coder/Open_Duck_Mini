@@ -68,7 +68,7 @@ def test_round_trip_dock_to_room_and_back(validate):
     loop.nav.return_home()
     loop.run_until_idle(400)
     names = [e["event"] for e in loop.result.events]
-    assert names[-3:] == ["docked", "charging_started", "mission_done"], loop.result.events[-1]
+    assert names[-2:] == ["docked", "mission_done"] and "charging_started" not in names, loop.result.events[-1]
     for e in loop.result.events:
         validate(e)
         assert e["data"]["mock"] is True

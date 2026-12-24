@@ -439,12 +439,16 @@ class Navigator:
             msg["data"] = d
         self._events.append(msg)
 
+    def _event_phase(self) -> str:
+        """例行進度事件的階段。`dock_confirm` 只給開窗那一次用（Nous 看到它就開始補讀，ADR-0033 §6.4），窗內的例行事件報 `docking`。"""
+        return "docking" if self.mission.phase == "dock_confirm" else self.mission.phase
+
     def note(self, detail: str, data: dict | None = None) -> None:
         """執行器記一筆進度事件（例如頭不能用），任務沒在跑就不記。事件下一次 `step` 一起送出。"""
         m = self.mission
         if m is None:
             return
-        self._emit("mission_progress", None, {"kind": m.kind, "phase": m.phase, "detail": detail,
+        self._emit("mission_progress", None, {"kind": m.kind, "phase": self._event_phase(), "detail": detail,
                                               "progress": round(m.progress, 3), **(data or {})})
 
     def _fail(self, reason: str, detail: dict | None = None) -> None:
@@ -669,7 +673,7 @@ class Navigator:
         if self.t - m.last_progress_t >= cfg.progress_interval_s:
             m.last_progress_t = self.t
             w = self.where()
-            self._emit("mission_progress", None, {"kind": m.kind, "phase": m.phase, "progress": round(m.progress, 3), "near": w["place"], "uncertainty_m": w["uncertainty_m"]})
+            self._emit("mission_progress", None, {"kind": m.kind, "phase": self._event_phase(), "progress": round(m.progress, 3), "near": w["place"], "uncertainty_m": w["uncertainty_m"]})
         self._last_cmd = cmd_out
         return self._finish(out)
 
