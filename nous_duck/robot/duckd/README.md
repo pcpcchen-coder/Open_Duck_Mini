@@ -257,7 +257,7 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 | `--errand-call` | 接上叫人的程式；`duck-voice` 也要加 `--call-out` | `--errand-launch`；`--voice-port` 不能是 0、不能有 `--no-percept` |
 | `--errand-return-home` | 叫完試著自己回充電座；沒給就留在原地 | `--errand-launch`、`--dock-installed` |
 | `--errand-find-tags`、`--errand-door-look` | `tapgo run` 加 `--find-tags`、去程加 `--door-look` | `--errand-launch` |
-| `--errand-dock-align` | 回程的 `tapgo check`、`run` 加 `--dock-align`，座前看標籤對準。旋轉中心還沒量，**先不要在實機打開** | `--errand-return-home` |
+| `--errand-dock-align` | 回程的 `tapgo check`、`run` 加 `--dock-align`，座前看標籤對準。抬頭不夠高時不回座，見下面的「抬頭夠不夠高」。旋轉中心還沒量，**先不要在實機打開** | `--errand-return-home` |
 
 1. **準備**：抬頭，查身體、路線（`tapgo check --errand`）、停止句有沒有在聽。頭到位後等 3 秒，不出聲。60 秒內沒備妥就結束，不出發。有人在開車、有別的任務、有人在跟鴨子說話時，先在時間窗內等。
 2. **去程**：先把「用過了」寫進檔案，再開 `tapgo run --place … --errand`。結果行的 `errand.call` 是 `none` 就停在原地、記成失敗。結果行缺欄位或自相矛盾也算失敗。
@@ -268,6 +268,10 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 - **停下**：停止句、Nous 的 `stop`／`cancel_mission`、取消單子、關總開關、傾斜、欠壓、緊急停止、停止句沒在聽、導航沒回應，都會停車、收掉 tapgo（關 stdin → SIGTERM → SIGKILL），不重試、不回去。傾斜或讀不到傾角時，單子作廢、總開關關掉。
 - **喊停優先**：喊停之後才收到「走到了」或「接上了」，這一趟照樣算被叫停：不叫人、不回程。
 - **控制台優先**：車停著的時候（準備、叫人、回程前）控制台開車、借走匯流排或開自己的導航，就停止叫人、結束這一趟，記 `operator_took_over`。這時不送停車，因為車已經是控制台的。已經叫到人、正要回程時被接手，算完成、留在原地。
+- **抬頭夠不夠高**：開了找標籤、看門口或座前對位時，`tapgo check` 過了之後再看停車抬頭的姿勢，脖子＋頭（照頭部範圍夾過）要 20° 以上（感知端自己的門檻是 15°）。不夠時：
+  - 回程要座前對位的，不出發回座，留在原地，`return_reason` 是 `look_pose_too_low`；
+  - 找標籤、看門口只是輔助，照走，`outcome.look_pose` 記 `too_low`。
+  - 看哪個姿勢：`tapgo check` 回 `look_pose: "look_up"` 就算固定姿勢；沒有這一欄（舊的導航）就算使用者設定的對話姿勢。
 - **時間上限**：tapgo 自己會在 `accepted` 行的 `time_limit_s` 停下；再過 30 秒還沒有結果，duckd 停車並記 `nav_timeout`。
 - **出發流程自己出錯**：停車、收掉 tapgo、停止叫人，記 `internal_error`。例外不會傳進控制迴圈，同一圈的行駛控制與緊急停止照常。
 - **紀錄**：先寫這一趟的紀錄、再結束單子。寫不進去就兩個一起留著，每一圈再試；存好之前不出發下一張，`returns_to_dock` 是 false。
@@ -546,6 +550,11 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
     - **不會讓頭出力、不解除停放或急停**：頭放鬆、停放、休息、急停時請求照收，`head.look.blocked` 照實回報（relaxed／parked／rest／estop），導航照 ADR-0029 直接失敗。
     - 請求有效時：不算閒置（不會自動放開頭）；不開始追臉（已在追臉就結束）；`rise` 回 `superseded`；rise 的停留被取代。
     - 結束：`{"release":true}` 或過期 → 頭抬回對話姿勢並停留 60 s（`RISE_HOLD_MAX_S`），之後交給 presence、照既有規則放開。`{"release":true,"rise":false}`（安全條件失敗時）不抬、交給 presence。**duckd 自己也擋**（過期時 runner 帶不了 rise:false）：行駛低電壓停車保持期、履帶安全停車的 fault（IMU、堵轉…）、頭部的電壓或溫度保護、電池預警或危險時不抬，`look.last.rise_veto` 寫原因。`rise` 回 `superseded` 時帶 `owner`（`nav_look`／`gesture`／`tracking`／`local`）。
+    - **任務中停車抬頭看**（找標籤、看門口、座前對位；2026-12-25，整合線的決定，使用者還沒表示意見）：`{"release":true,"pose":"look_up"}`（`duckd-ctl head-look --release --look-up`）抬到**固定角度**，名目脖子 5°、頭 17°，照頭部範圍夾，**這兩個數字沒有實機量測**。不看使用者設定的對話姿勢，也不改它：對話姿勢調低時看不到牆上的標籤。
+      - 沒帶 `pose` 或名稱不認得，照舊抬到對話姿勢（到點、回充確認都是這樣）。
+      - `look.last` 多 `pose`（實際用的：`look_up`／`talk`，沒抬是 null）、`goal_deg`（夾過後）；抬完再多 `reached`、`reached_why`、`actual_deg`。
+      - 有人開始對話就回對話姿勢，對話結束後不會自己再抬；要接著看由導航重新要求。停留 60 秒到期、或任務結束（不帶 `pose` 的 release），也回對話姿勢。安全原因照上一條擋。
+      - 驗證層級：單元測試（MockBody），沒有實機。
     - status `head` 加 `actual_t`（讀回時間，`time.monotonic()`）、owner 新值 `nav_look`、`look{requested, active, source, target_deg, at_pose, tol_deg, blocked, expires_in_s, last}`；`at_pose` 容差 ±5°（暫定，重力下垂待實機量）。
     - 驗證層級：單元測試（MockBody，`tests/test_nav_look.py` 11 項），**沒有實機**；看路姿勢的線束與眼睛螢幕要使用者同意後做靜態檢查。
   - 2026-12-20 人停車後的保留期（ADR-0028 §2.3 第 3 點）：

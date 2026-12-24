@@ -224,3 +224,157 @@ def test_superseded_says_owner():
     h, _ = _harness()
     look_for(h, 3.0)
     assert h.core.local_rise(h.t, hold_s=20)["owner"] == "nav_look"
+
+
+# ------------------------------------------------------------------ 任務中停車抬頭看（pose=look_up，2026-12-25）
+def _low_talk(**kw):
+    """使用者把對話姿勢調低：脖子 -16、頭 0（也是設定的預設值）。"""
+    h, body = _harness(**kw)
+    h.core.apply_settings({"head.talk_neck_pitch_deg": -16, "head.talk_pitch_deg": 0})
+    return h, body
+
+
+def neck(body):
+    return math.degrees(body.head["neck_pitch"])
+
+
+def look_up(h):
+    look_for(h, 8.0)
+    r = h.core.local_head_look(h.t, release=True, pose="look_up")
+    assert r["released"]
+    return r["look"]["last"]
+
+
+def test_look_up_uses_the_fixed_pose_not_the_talk_pose():
+    h, body = _low_talk()
+    last = look_up(h)
+    assert last["rise"] and last["pose"] == "look_up" and last["goal_deg"] == {"neck_pitch": 5.0, "head_pitch": 17.0}
+    h.run(8.0)
+    assert neck(body) == pytest.approx(5, abs=2) and pitch(body) == pytest.approx(17, abs=2)
+    last = h.core.nav_look_last
+    assert last["reached"] is True and last["actual_deg"]["head_pitch"] == pytest.approx(17, abs=2)
+    assert (math.degrees(h.core.talk_neck), math.degrees(h.core.talk_pitch)) == pytest.approx((-16, 0))  # 設定沒有被改
+    h.run(20.0)  # 停著看的時候不會自己掉下去
+    assert neck(body) + pitch(body) > 20
+
+
+@pytest.mark.parametrize("kw", [{}, {"pose": None}, {"pose": "something_new"}, {"pose": 3}])
+def test_without_look_up_the_talk_pose_is_used_as_before(kw):
+    h, body = _low_talk()
+    look_for(h, 8.0)
+    r = h.core.local_head_look(h.t, release=True, **kw)
+    assert r["look"]["last"]["pose"] == "talk" and r["look"]["last"]["goal_deg"]["neck_pitch"] == -16.0
+    h.run(8.0)
+    assert neck(body) == pytest.approx(-16, abs=2) and pitch(body) == pytest.approx(0, abs=2)
+
+
+def test_look_up_is_clamped_to_the_head_range():
+    h, body = _low_talk()
+    rng = h.core.arbiter.limits.head_range
+    rng["head_pitch"] = (rng["head_pitch"][0], math.radians(10))
+    assert look_up(h)["goal_deg"]["head_pitch"] == 10.0 and h.core.up_pitch_deg("look_up") == pytest.approx(15)
+    assert h.core.up_pitch_deg() == pytest.approx(-16)
+
+
+@pytest.mark.parametrize("after", [0.5, 8.0])  # 還在抬、已經抬到
+def test_conversation_while_looking_up_goes_to_the_talk_pose_and_stays(after):
+    h, body = _low_talk()
+    look_up(h)
+    h.run(after)
+    h.cmd("presence", {"state": "listening"})
+    h.run(0.1)
+    assert h.core._rise["kind"] == "talk"  # 馬上回頭，不先抬完
+    h.run(6.0)
+    assert neck(body) == pytest.approx(-16, abs=3) and pitch(body) < 8
+    h.cmd("presence", {"state": "idle"})
+    h.run(6.0)
+    assert neck(body) < 0  # 不會自己再抬上去；由導航決定
+    look_for(h, 8.0)
+    h.core.local_head_look(h.t, release=True, pose="look_up")
+    h.run(8.0)
+    assert neck(body) + pitch(body) > 20  # 重新要求就再抬
+
+
+def test_driving_on_lowers_the_head_again_and_arrival_uses_the_talk_pose():
+    h, body = _low_talk()
+    look_up(h)
+    h.run(6.0)
+    look_for(h, 8.0)
+    assert pitch(body) == pytest.approx(NAV, abs=3)
+    h.core.local_head_look(h.t, release=True)
+    h.run(8.0)
+    assert neck(body) == pytest.approx(-16, abs=2)
+
+
+def test_failing_while_driving_after_a_look_up_does_not_raise_the_head():
+    h, _ = _low_talk()
+    look_up(h)
+    h.run(6.0)
+    look_for(h, 8.0)
+    h.core.local_head_look(h.t, release=True, rise=False)
+    h.run(0.5)
+    assert h.core._rise is None and not h.core._look_up_held
+
+
+@pytest.mark.parametrize("rise", [True, False])
+def test_mission_ending_while_looking_up(rise):
+    h, body = _low_talk()
+    look_up(h)
+    h.run(6.0)
+    h.core.local_head_look(h.t, release=True, rise=rise)
+    assert not h.core._look_up_held
+    assert (h.core.head_hold is not None) is rise and h.core.presence_motion is not rise
+    h.run(6.0)
+    if rise:
+        assert neck(body) == pytest.approx(-16, abs=2)
+
+
+def test_hold_expiry_returns_to_the_talk_pose_when_navigation_is_gone():
+    h, body = _low_talk()
+    look_up(h)
+    h.run(55.0)
+    assert neck(body) == pytest.approx(5, abs=2)
+    h.run(15.0)
+    assert neck(body) == pytest.approx(-16, abs=3) and not h.core._look_up_held
+
+
+def test_local_rise_after_looking_up_goes_to_the_talk_pose():
+    h, body = _low_talk()
+    look_up(h)
+    h.run(0.5)
+    assert h.core.local_rise(h.t, hold_s=60)["goal_deg"]["neck_pitch"] == -16.0  # 叫人時每段時間續一次的那個
+    h.run(6.0)
+    assert neck(body) == pytest.approx(-16, abs=2) and not h.core._look_up_held
+
+
+@pytest.mark.parametrize("when", ["before", "during"])
+def test_safety_blocks_extra_head_moves(when):
+    h, body = _low_talk()
+    if when == "before":
+        look_for(h, 8.0)
+        _stub_tracks(h, held=True)
+        last = h.core.local_head_look(h.t, release=True, pose="look_up")["look"]["last"]
+        assert (last["rise"], last["rise_veto"], last["pose"], last["goal_deg"]) == (False, "low_voltage", None, None)
+        return
+    look_up(h)
+    h.run(6.0)
+    _stub_tracks(h, held=True)
+    h.core.local_head_look(h.t, release=True)
+    assert h.core._rise is None and h.core.head_hold is None
+
+
+def test_estop_or_rest_forgets_the_look_up_pose():
+    for end in (lambda h: h.core.local_estop("test", h.t), lambda h: h.core.rest(h.t, "test")):
+        h, _ = _low_talk()
+        look_up(h)
+        h.run(6.0)
+        end(h)
+        h.run(0.1)
+        assert not h.core._look_up_held and h.core._rise is None
+
+
+def test_look_up_through_localctl():
+    h, _ = _low_talk()
+    look_for(h, 8.0)
+    r = localctl.handle(h.core, None, {"cmd": "head-look", "release": True, "rise": True, "pose": "look_up"}, h.t)
+    assert r["look"]["last"]["pose"] == "look_up"

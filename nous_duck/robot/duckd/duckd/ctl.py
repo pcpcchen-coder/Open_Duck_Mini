@@ -90,6 +90,7 @@ def main() -> int:
         p.add_argument("--" + j.replace("_", "-"), type=float, default=None, help=f"look：{j}（度）")
     p.add_argument("--hold", type=float, default=3.0, help="look：到位後停留秒數（0.5～30）")
     p.add_argument("--release", action="store_true", help="head-look：立刻放開看路請求")
+    p.add_argument("--look-up", action="store_true", help="head-look --release：抬到任務中抬頭看的固定姿勢，不是對話姿勢")
     p.add_argument("--no-rise", action="store_true", help="head-look --release：放開後不抬回對話姿勢")
     p.add_argument("--ttl", type=float, default=1.0, help="head-look：請求有效秒數（≤1）")
     p.add_argument("--auto", action="store_true", help="rise：頭沒出力時照「對話時讓頭出力」的方式自動接手")
@@ -121,6 +122,8 @@ def main() -> int:
         fields.update(source="mission", ttl_s=args.ttl)
         if args.release:
             fields.update(release=True, rise=not args.no_rise)
+            if args.look_up:
+                fields["pose"] = "look_up"
     elif args.cmd == "rise":
         if args.auto:
             fields["auto"] = True

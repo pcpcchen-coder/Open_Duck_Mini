@@ -475,7 +475,9 @@ class FakeDuckd:
             if self.presence not in CONVERSATION_STATES:
                 self.hold_until, self.hold_kind = now + RISE_HOLD_MAX_S, "rise"
         self.nav_look_last = {"at": round(now, 2), "why": why, "rise": raised,
-                              "rise_veto": veto if rise and held else None, "seconds": round(now - req["since"], 2)}
+                              "rise_veto": veto if rise and held else None, "seconds": round(now - req["since"], 2),
+                              # 簡化：任務中抬頭看（pose=look_up）沒有做，一律抬到對話姿勢並照實回報
+                              "pose": "talk" if raised else None, "goal_deg": dict(TALK_POSE_DEG) if raised else None}
 
     def _look_view(self, now: float) -> dict:
         req = self._nav_requested(now)
