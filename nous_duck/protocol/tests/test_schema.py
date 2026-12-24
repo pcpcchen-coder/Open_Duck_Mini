@@ -290,10 +290,10 @@ def test_dock_power_evidence_age_is_optional_and_numeric():
     assert list(VALIDATOR.iter_errors(_dock_power(state="unknown", why="stale", evidence_age_s=17)))
 
 
-def test_battery_charging_why_in_mission():
-    """任務中收到 drawing 時還沒判定，不能說「不在充電座」（ADR-0033 §10）。"""
+def test_battery_charging_why_is_open_name():
+    """charging_why 只是說明用：多一個原因不能讓舊的 Nous 丟掉整則 state（ADR-0033 §10）。"""
     rows = (ROOT / "examples" / "valid.jsonl").read_text(encoding="utf-8").splitlines()
     msg = next(m for m in map(json.loads, rows) if (m.get("battery") or {}).get("charging_why"))
-    for why, ok in (("in_mission", True), ("away_from_dock", True), ("driving", False)):
+    for why, ok in (("in_mission", True), ("away_from_dock", True), (None, True), ("future_reason", True), ("Not A Name", False), (3, False)):
         msg["battery"]["charging_why"] = why
         assert (not list(VALIDATOR.iter_errors(msg))) is ok, why

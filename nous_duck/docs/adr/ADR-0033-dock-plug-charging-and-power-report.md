@@ -302,7 +302,7 @@ AIOS 的 `app.duck.status` 現在給模型的只有 `battery: {voltage_v, source
 | `charging` | §4.2 的表 |
 | `charging_source` | `"dock_plug"`；沒有報告時 null |
 | `charging_age_s` | 現在 −（接收時間 − `reading_age_s`） |
-| `charging_why` | `charging` 是 null 時：`not_supported`（沒收過任何報告）、`expired`（超過 30 s）、`plug_unknown`、`foreign_load`、`away_from_dock`（只用在導航定位離座 1 m 以外）、`in_mission`（任務進行中收到 `drawing`，還沒判定；回充確認窗裡鴨子可能就在座上，不能說「不在充電座」） |
+| `charging_why` | `charging` 是 null 時：`not_supported`（沒收過任何報告）、`expired`（超過 30 s）、`plug_unknown`、`foreign_load`、`away_from_dock`（只用在導航定位離座 1 m 以外）、`in_mission`（任務進行中收到 `drawing`，還沒判定；回充確認窗裡鴨子可能就在座上，不能說「不在充電座」）。開放的 name 字串，不是封閉列舉；Nous 不認得時當「不知道原因」 |
 | `dock_power` | 最後一次報告＋`received_age_s`；不含 `reading_age_s`（總年齡看 `charging_age_s`） |
 
 **本機 `drive-status`**（給導航，§6.1）
