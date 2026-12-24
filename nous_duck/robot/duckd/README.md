@@ -151,17 +151,20 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 | `track` | 有感知來源在餵 UDP 8793 時支援（只動頭；`body: true` 會被改成 false 並回報）；沒有來源回 `unsupported`。`sound` 見下面「聽聲辨位轉頭」 |
 | `walk` | `unsupported`：步態 host 還沒接進主程式、實機走路要有人在場（足底開關已接上，按壓與站姿讀值正確，走路踩地沒測；見[走路前提清單](../../docs/walk-prerequisites.md)） |
 | `antennas`、`sound` | `unsupported`：沒有天線舵機；聲音還沒接進 duckd（D 線） |
-| `go_to`、`return_home` | 啟動時給 `--nav-map`＋`--nav-python` 才打開（用說的出發，[ADR-0032](../../docs/adr/ADR-0032-voice-go-to-attended.md)，見下面「用說的出發」）；沒給回 `unsupported`（`data.code: navigation_off`） |
+| `go_to`、`return_home` | 啟動時給 `--voice-go-to`（加上 `--nav-map`、`--nav-python`）才打開（用說的出發，[ADR-0032](../../docs/adr/ADR-0032-voice-go-to-attended.md)，見下面「用說的出發」）；沒給回 `unsupported`（`data.code: navigation_off`） |
 | `mission_status`、`cancel_mission` | 語音任務進行中或結束過才有內容；否則 `no_mission` |
 | `move` | 用說的短距離移動，有 `--tracks` 與 duck-voice 通道才支援（只有單元測試，見下面「用說的短距離移動」） |
-| `places` | 地圖上的地點 ID：`data.places` 是 `[{"id": …}]`，**只有 ID**，沒有座標、叫法或地圖路徑（合成地圖多帶 `mock: true`）。來源是背景跑的 `tapgo places`，結果快取到地圖檔變了為止。沒設定導航地圖：`unsupported`、`cause: navigation_off`。讀不到：`internal`，`cause` 是 `map_unreadable`、`places_timeout` 或 `places_failed`，**不回空清單**。要 duckd 帶 `--nav-map`、`--nav-python` 啟動，這也會同時打開 `go_to`。只有單元測試（合成地圖） |
+| `places` | 地圖上的地點 ID：`data.places` 是 `[{"id": …}]`，**只有 ID**，沒有座標、叫法或地圖路徑（合成地圖多帶 `mock: true`）。來源是背景跑的 `tapgo places`，結果快取到地圖檔變了為止。沒打開：`unsupported`、`cause: places_off`。讀不到：`internal`，`cause` 是 `map_unreadable`、`places_timeout` 或 `places_failed`，**不回空清單**。啟動時給 `--nav-places`（加上 `--nav-map`、`--nav-python`）才打開，**不會**打開 `go_to`。只有單元測試（合成地圖） |
 | `where`、`find_person`、`follow_me`、`wait_here` | `unsupported`（規劃中） |
 
 ## 用說的出發（`go_to`、`return_home`，ADR-0032）
 
 驗證層級：**單元測試**（假 tapgo、假履帶、假 duck-voice，MockBody；另有一個測試開真的子行程，一個測試對照 D 線的 `duck_audio.stop_phrase`）。**沒上 Pi、沒有實機、沒接過 Nous。** 程式在 `duckd/voice_mission.py`。
 
-- 啟動參數：`--nav-map`、`--nav-python`（必要）、`--nav-dir`、`--nav-state-dir`、`--nav-odom-cal`、`--nav-front-camera`（同控制台）；`--dock-installed`（預設關：`return_home` 直接拒絕，`dock_not_installed`；實機回充驗過才加）。
+- **兩個開關各自獨立**，都要和 `--nav-map`、`--nav-python` 一起給（少了就拒絕啟動）；只給地圖不會打開任何一個：
+  - `--nav-places`：`places` 回報地點 ID。車不會動。只開這個時，`capabilities.navigation` 是 `degraded`、原因寫 `place list only`（Nous 端看這一項決定要不要送 `places`），`go_to`、`return_home` 照舊回 `unsupported`（`navigation_off`）。
+  - `--voice-go-to`：打開 `go_to`、`return_home`，**鴨子會自己開車**。
+- 其他啟動參數：`--nav-dir`、`--nav-state-dir`、`--nav-odom-cal`、`--nav-front-camera`（同控制台）；`--dock-installed`（預設關：`return_home` 直接拒絕，`dock_not_installed`；實機回充驗過才加）。
 - 收到指令：
   1. 在場檢查（§3.2）：本機喚醒詞開始的對話還沒結束、這段裡 Nous 送過 presence、心跳租約正常、本機喚醒後不超過 10 分鐘；
   2. 身體檢查：頭出力、`filtered_v` ≥ 7.8 V 而且讀值新、throttled 目前位是 0；

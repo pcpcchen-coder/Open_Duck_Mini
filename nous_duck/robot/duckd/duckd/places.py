@@ -52,25 +52,30 @@ class Places:
 
     def __init__(self, core):
         self.core = core
+        #: 導航的位置（voice_mission.NavConfig）；None＝沒打開。和 missions.cfg（用說的出發）各自決定
+        self.cfg = None
         self.cache: tuple[tuple, dict] | None = None  # (地圖檔的識別, data)
         self._loading = False
         self._waiting: list[str] = []
         self._q: queue.Queue = queue.Queue()
 
+    @property
+    def enabled(self) -> bool:
+        return self.cfg is not None
+
     def _key(self) -> tuple | None:
-        cfg = self.core.missions.cfg
         try:
-            st = os.stat(cfg.map_path)
+            st = os.stat(self.cfg.map_path)
         except OSError:
             return None
-        return str(cfg.map_path), st.st_mtime_ns, st.st_size
+        return str(self.cfg.map_path), st.st_mtime_ns, st.st_size
 
     def request(self, rid: str) -> tuple[Decision, dict] | Decision | None:
         """None＝ack 之後送。"""
         if rid in self._waiting:
             return None
-        if not self.core.missions.enabled:
-            return Decision(False, "unsupported", "duckd started without a navigation map", cause="navigation_off")
+        if not self.enabled:
+            return Decision(False, "unsupported", "duckd started without --nav-places", cause="places_off")
         key = self._key()
         if key is None:
             return Decision(False, "internal", "the map file is missing or invalid", cause="map_unreadable")
@@ -82,13 +87,13 @@ class Places:
 
     def load(self, key: tuple | None = None) -> None:
         """背景讀一次（已經在讀就不重複）。啟動時先呼叫，第一次問就不用等。"""
-        ms = self.core.missions
-        if key is None and ms.enabled:
+        ms = self.core.missions  # 借它跑子行程的方法（測試也只換一處）
+        if key is None and self.enabled:
             key = self._key()
         if self._loading or key is None:
             return
         self._loading = True
-        cmd, env, check, q = ms.cfg.base("places"), ms.cfg.env(), ms.check, self._q
+        cmd, env, check, q = self.cfg.base("places"), self.cfg.env(), ms.check, self._q
 
         def work() -> None:
             try:

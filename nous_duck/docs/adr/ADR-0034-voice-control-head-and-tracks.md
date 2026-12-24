@@ -119,7 +119,7 @@
 | 跟隨注視（臉／聲音） | 有 | `track` | `app.duck.track` | 是 | 聲音轉頭實機（11-29）；臉要有感知來源 | 留 |
 | 履帶前進、後退 | 有 `drive-cmd`（速度×時間，≤3 s） | **沒有** | 沒有（`walk` 關著，而且是雙足語意） | 否 | duckd 單元；控制台實機 | **新增 `move`**（§4.2） |
 | 履帶原地轉角度 | 有 `drive-turn`／`turn_to`（BNO055） | **沒有** | 沒有 | 否 | 單元；控制台實機 | **新增 `move`**（§4.2） |
-| 去某處、回充電座 | 有（要 `--nav-map`、`--dock-installed`） | `go_to`／`return_home` | 有（鴨子終端） | 是（#169 起） | 單元＋mock；未上實機 | 留 |
+| 去某處、回充電座 | 有（要 `--voice-go-to`、`--nav-map`、`--dock-installed`） | `go_to`／`return_home` | 有（鴨子終端） | 是（#169 起） | 單元＋mock；未上實機 | 留 |
 | 停 | 有 | `stop`（不碰履帶，除非有語音任務） | `app.duck.stop` | 是 | 實機（頭） | `move` 上線時 `stop` 要能停履帶（§4.2） |
 | 頭出力、放鬆 | 本機 `engage`；自動接手（`head_auto_engage`） | **沒有** | 沒有 | 否 | 實機 | 不開指令；改成說得出原因（§4.1） |
 | 走路（雙足 `walk`） | 拆腿版移除 | `walk` 一律 `unsupported` | `app.duck.walk`（關） | 否 | — | 不開；拆腿版不會有 |
@@ -260,7 +260,7 @@
    - 設定頁打開「對話時讓頭出力」（`features.head_auto_engage`）。不然頭永遠不會自己接手，就是 §2.1-1。
    - `head.window_deg` 設 45（過渡做法，新版 duckd 部署前）。這是 11-29 的實機值；15 會讓「向右看」只轉 15°。
    - Pi 要對時。沒對時一律當休息時段，就是 §2.1-2。
-   - 用移動的話，duckd 要帶 `--tracks`（批 6 之後）；用 `go_to` 的話要帶 `--nav-map`。
+   - 用移動的話，duckd 要帶 `--tracks`（批 6 之後）；用 `go_to` 的話要帶 `--voice-go-to` 和 `--nav-map`、`--nav-python`；只要地點清單就帶 `--nav-places`，不會打開 `go_to`。
 3. **怎麼說**：用鴨子的喚醒詞開始對話，鴨子本機要聽到。這樣休息時段也能轉頭，`go_to`／`move` 也才會受理。
 
 ## 6. 使用者的決定
