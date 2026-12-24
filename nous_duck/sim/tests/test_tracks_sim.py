@@ -338,3 +338,27 @@ def test_odometry_counts_the_sideways_shift_of_turning():
             nav.step(SensorFrame(t=i * 0.02, dt=0.02, gyro_z=math.pi / 2, applied_cmd=(0.0, 0.0, math.pi / 2), track_speed=0.0))
         out[on] = nav.loc.pose.x - 1.0
     assert abs(out[False]) < 0.001 and out[True] == pytest.approx(-0.0624, abs=0.004)
+
+
+def test_errand_record_numbers_come_from_the_data_file():
+    """驗證紀錄 §3、§4 的數字都能從資料檔的逐趟資料重算。"""
+    from tracks_sim import errand_study as S
+    docs = Path(__file__).resolve().parents[2] / "docs" / "validation"
+    d = json.loads((docs / "data" / "errand-round-trip-sim-2026-12-24.json").read_text(encoding="utf-8"))
+    text, r = (docs / "errand-round-trip-sim-2026-12-24.md").read_text(encoding="utf-8"), S.report(d)
+    assert (r["n"], r["go_touched"], r["back_touched"], r["docked"], r["far_back_denied"], r["distance_limit"]) == (240, 0, 137, 20, 180, 86)
+    for want, got in zip(d["groups"], r["groups"]):
+        assert {k: got[k] for k in want} == want
+    for name, lay in (("不貼", "none"), ("3 張", "tags3"), ("4 張", "tags3_dock")):
+        e = r["entry_errors"][lay]
+        (a, b), (c, f) = e["lat_mm_p50_p95"], e["yaw_deg_p50_p95"]
+        assert f"| {name} | {e['n']} | {a}／{b} mm | {c}／{f}° |" in text
+
+
+def test_dock_align_record_table_comes_from_the_data_file():
+    from tracks_sim import errand_study as S
+    docs = Path(__file__).resolve().parents[2] / "docs" / "validation"
+    d = json.loads((docs / "data" / "dock-align-sim-2026-12-24.json").read_text(encoding="utf-8"))
+    text = (docs / "dock-align-sim-2026-12-24.md").read_text(encoding="utf-8")
+    table = S.report(d)["table"]
+    assert len(table) == 18 and all(line in text for line in table)

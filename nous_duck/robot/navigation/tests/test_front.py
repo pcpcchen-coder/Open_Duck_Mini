@@ -221,6 +221,20 @@ def test_wall_of_boxes_fails_blocked_after_two_detours(home):
     assert fail and fail[-1]["reason"] == "blocked" and fail[-1]["data"].get("cause") == "front_obstacle"
 
 
+@pytest.mark.parametrize("box,detail,replans,stop", [((-0.15, -0.35, 0.15, -0.10), "stop_zone", 3, (3.2238, 3.7294)), ((-0.10, -0.10, 0.10, 0.10), None, 1, (2.8084, 3.4521))])
+def test_occupied_goal_without_door_check_is_the_same_as_before(home, box, detail, replans, stop):
+    """目的地被箱子佔住，沒開 `door_check`（不是叫人起床）：照舊停 4 s、自己繞、繞兩次都失敗才 `blocked`（使用者 12-20）。
+    數值是合併前的 v2（9f7eafd1）用同一組箱子跑出來的。"""
+    g = home.places["hallway"]
+    r, cam = _front_rig(home, [(g.x + box[0], g.y + box[1], g.x + box[2], g.y + box[3])])
+    r.runner.begin("hallway", cam.pose())
+    r.run(300)
+    fail = _events(r, "mission_failed")[-1]
+    assert fail["reason"] == "blocked" and fail["data"].get("detail") == detail
+    assert r.nav.last_mission.replans == replans
+    assert r.true[0] == pytest.approx(stop[0], abs=0.005) and r.true[1] == pytest.approx(stop[1], abs=0.005)
+
+
 def test_camera_silent_stops_then_fails_after_10s(home):
     """鏡頭沒在送（過期）：不前進，想前進累積 10 s 就失敗（lost＋vision_unavailable＋stale）。"""
     r, cam = _front_rig(home)
