@@ -107,7 +107,7 @@ def test_expired_command_is_dropped(h):
 
 def test_look_moves_mock_head_and_state_reads_back(h):
     ack = h.cmd("look", {"head_yaw": 0.3, "head_pitch": -0.1, "duration_s": 1.0})
-    assert ack["status"] == "accepted" and ack["applied"] == {"head_yaw": 0.3, "head_pitch": -0.1, "duration_s": 1.0}
+    assert ack["status"] == "accepted" and ack["applied"] == {"head_yaw": 0.3, "head_pitch": -0.1, "duration_s": 1.0, "hold_s": 10.0}
     h.run(1.5)
     st = h.last_state()
     assert st["mock"] is True and st["mode"] == "holding" and st["control_source"] == "duck_link"
