@@ -146,12 +146,16 @@ v0 的重點：
   - 分類的門檻全部是 Nous 端的設定值，**暫定、未量測**。
 - **`state.battery` 新增欄位**（都可省略）：`reading_age_s`、`alert_level`（`ok`／`warn`／`critical`／null，鴨子本機的快沒電預警；故意不叫 `level`，ADR-0012 §8 的 `level` 是還沒做的 L0～L4）、`warn_v`、`refuse_v`、`charging_source`（`dock_plug`；`contacts` 留給將來鴨子身上的量測）、`charging_age_s`、`charging_why`（`charging` 是 null 的原因）、`dock_power`（最後收到的報告原樣，加 `received_age_s`）。
   - `charging` 的意思不變，仍是 true／false／null，**null＝不知道，不是沒在充**。鴨子 30 s 沒收到 `dock_power` 或與 Nous 斷線就是 null（`charging_why: expired`）。
+  - **讀值過期**：Nous 讀到中控的讀值超過 90 s 就送 `unknown`／`stale`。鴨子這端也自己檢查：就算收到的是 `drawing`，只要 `charging_age_s`（接收後經過的時間＋`reading_age_s`）超過 90 s，就當 null（`plug_unknown`）。
 - **`state.pi_power`**（新、可省略、封閉物件）：Pi 4 自己的供電旗標 `undervoltage_now`、`undervoltage_since_boot`、`throttled_now`、`throttled_since_boot`、`raw`、`source`、`age_s`，以及由人設定的 `supply`（`shared_servo_battery`／`separate_unmetered`／`unknown`）。**刻意沒有電壓欄位**：Pi 4 讀不到 5 V 輸入電壓，只有韌體的欠壓旗標。
 - **事件** `charging_started`／`charging_stopped`：`data.signal` 多一個值 `dock_plug`（`data` 本來就是開放的；導航的模擬用 `mock`、將來鴨子身上的量測用 `electrical`）。`charging` 變成 null 時**不送** `charging_stopped`。
-- **安全判斷不讀這些欄位**：低電壓、過熱、通訊中斷等保護一律只看鴨子本機量到的值（版本規則第 3 條；ADR-0033 §5）。
+- **方向與用途**：`dock_power` 是 Nous 把「插座讀到的事實」告訴鴨子。鴨子只能拿它當「充電中」的佐證，顯示在 `battery.charging`，**不能拿來放寬任何檢查**（ADR-0001：安全與狀態判斷在鴨子本機）。
+- **安全判斷不讀這些欄位**（版本規則第 3 條；ADR-0033 §5）：低電壓、過熱、通訊中斷等保護一律只看鴨子本機量到的值。`warn_v`、`refuse_v`、`alert_level` 只是回報給 Nous 看的，鴨子本機的低電壓判斷不能改成依賴插座讀值或 Nous 送來的 `dock_power`。
 
 **舊的一端會怎樣**：
-- 舊的 duckd 收到 `dock_power`，驗不過 schema（`action` 是封閉列舉），回 `ack rejected`、`reason: invalid`。
+- `hello`、`state`、`state.battery` 都沒有 `additionalProperties: false`，是「舊的一端會忽略的位置」；新欄位全部可省略，舊的 duckd 不送也照樣通過 schema（AIOS 的 `server/duck/link.ts` 會丟掉驗不過的訊息，所以這點要成立）。`state.pi_power` 本身是封閉物件，但它在 `state` 這個開放的位置上。
+- `dock_power` 屬於「送出的一端先確認對方支援才送」（和 `express.until` 先看 `hello.speech_emotions` 一樣）：Nous 只送給 `hello` 帶了 `dock_power` 的鴨子。
+- 萬一舊的 duckd 還是收到 `dock_power`：驗不過 schema（`action` 是封閉列舉），回 `ack rejected`、`reason: invalid`。這是照 duckd `core.py` 的 `on_text`（v2 97bca39）：有 `request_id` 的 command 驗不過時會回 ack，不是丟掉；heartbeat 等其他訊息驗不過才是直接丟掉。
 - 用了新 schema、還沒實作的 duckd 回 `unsupported`。
 - 兩種都不是假成功，而且 Nous 本來就只送給 `hello` 帶了 `dock_power` 的鴨子。
 - 舊的 Nous 忽略 `hello.dock_power`、`state.battery` 的新欄位與 `state.pi_power`（這幾個位置都是開放的）。

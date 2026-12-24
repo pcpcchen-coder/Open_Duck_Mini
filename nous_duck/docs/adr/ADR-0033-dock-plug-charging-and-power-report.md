@@ -181,7 +181,7 @@ AIOS 的 `app.duck.status` 現在給模型的只有 `battery: {voltage_v, source
 
 **測試要求**
 1. 從 `idle` 到 `drawing` → `charging: true`，送一次 `charging_started`；回到 `idle` → `charging: false`，送一次 `charging_stopped`。
-2. 30 s 沒報告、斷線、`unknown`、`foreign_load` → `charging: null`，原因正確，**不送** `charging_stopped`。
+2. 30 s 沒報告、斷線、`unknown`、`foreign_load` → `charging: null`，原因正確，**不送** `charging_stopped`。收到 `drawing` 但 `charging_age_s` 超過 90 s → null（`plug_unknown`）。
 3. 導航定位在離座 1 m 外卻是 `drawing` → null（`away_from_dock`）。
 4. **安全隔離**：`charging: true` 時，低於 6.6 V 照樣拒絕動作；`battery_watch` 照樣預警；履帶 7.3 V 照樣停車；過熱照樣擋。外加靜態檢查：`battery_watch.py`、`limits.py`、`tracks.py`、`fall.py`、`arbiter.py` 不引用 `charging`／`dock_power`。
 5. `pi_power` 在讀不到 `vcgencmd`（不是 Pi）時，全部是 null、`source: none`，不丟例外。
