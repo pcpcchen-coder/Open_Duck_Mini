@@ -171,7 +171,7 @@ Existing values reused (same meaning):
 - **Command `move`** (new action, closed params): **exactly one** of `distance_m` (straight, forward positive, backward negative) and `turn_deg` (turn in place, counter-clockwise = to the duck's own left positive), never 0; optional `speed_mps` (0–0.12; the duck may go slower, actual value in `applied`).
   - The duck chooses the speed, default `hello.move_limits.speed_mps` (the user chose slow; line A proposes 0.06 m/s, the same as navigation stage 1).
   - Turns are closed loop on the BNO055 heading; straight lines hold heading with the gyro and measure distance with sprocket odometry (slip and skipped teeth are not seen).
-  - **Attended only**: the same presence check as voice go_to (`not_present`, see the previous section).
+  - **Attended only**: the same presence check as voice go_to (`not_present`, see "Sending the duck somewhere at home by voice").
   - **Beyond the caps it is always rejected, never clamped**: `out_of_range` with the cap in `detail`. The schema's ±2 m and ±360° are format bounds only; the real caps are in `hello.move_limits`.
   - While a navigation mission (map tap or voice go_to) runs: `busy_mission` (the user decided on 2026-12-24 to reject; Nous asks "shall I stop first?"). A new `move` cancels a running `move`.
   - Other rejections reuse existing values: `voice_not_listening`, `low_battery`, `hardware_fault`, `controller_active`, `estop_latched`, `fallen`.

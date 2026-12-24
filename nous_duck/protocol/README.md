@@ -171,7 +171,7 @@ v0 的重點：
 - **指令 `move`**（新 action，params 封閉）：`distance_m`（直行，前正後負）和 `turn_deg`（原地轉，逆時針＝往鴨子自己的左為正）**二選一**，不能是 0；可選 `speed_mps`（0～0.12，鴨子可以更慢，實際值在 `applied`）。
   - 速度由鴨子決定，預設是 `hello.move_limits.speed_mps`（使用者決定慢速；A 線提 0.06 m/s，和導航第一階段相同）。
   - 轉向用 BNO055 航向閉迴路；直行用陀螺儀維持方向，距離用鏈輪里程（打滑、跳齒量不到）。
-  - **只在有人在場時**：在場檢查和語音出發同一套（`not_present`，見上一節）。
+  - **只在有人在場時**：在場檢查和語音出發同一套（`not_present`，見「用說的叫鴨子去家裡某處」）。
   - **超過上限一律拒絕、不夾限**：回 `out_of_range`，`detail` 寫上限。schema 的 ±2 m、±360° 只是格式界限，實際上限看 `hello.move_limits`。
   - 導航任務（點地圖或用說的出發）進行中：回 `busy_mission`（使用者 2026-12-24 決定：拒絕，Nous 問「要先停下來嗎」）。新的 `move` 會取消還在跑的舊 `move`。
   - 其他拒絕沿用現有的值：`voice_not_listening`、`low_battery`、`hardware_fault`、`controller_active`、`estop_latched`、`fallen`。
