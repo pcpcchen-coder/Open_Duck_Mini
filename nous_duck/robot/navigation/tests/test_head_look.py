@@ -131,6 +131,8 @@ def test_duckd_unreachable_releases_without_rise(home):
     (False, "no_path", None, True),
     (False, "cancelled", "console_gone", True),
     (False, "cancelled", "low_voltage", False),
+    (False, "cancelled", "tilt", False),
+    (False, "cancelled", "tilt_unknown", False),
     (False, "cancelled", "estop", False),
     (False, "cancelled", "imu_unavailable", False),
     (False, "cancelled", "duckd_unreachable", False),
