@@ -628,6 +628,8 @@ class NavRunner:
             self._abort("duckd_unreachable")
             return self.result
         frame = self.frames.build(st, now)
+        # 看路請求的回覆說頭給對話用：有沒有鏡頭都知道。放開看路（抬頭看、確認窗）時這個值是舊的，那時導航不看它
+        frame.talking = self.result.head_look["last_blocked"] == "conversation"
         if self.front is not None:
             frame.front = self.front.poll(now)  # 沒過期的最新一包；過期或沒收到是 None（navigator 當成看不清楚）
         use_tags = self.nav.cfg.tag_localization or self.nav.cfg.dock_align  # 路上找標籤，或座前對位

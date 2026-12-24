@@ -858,6 +858,7 @@ RESULT_ZH = {
     "duckd_unreachable": "連不上身體程式，停下來了",
     "console_gone": "控制台斷了，任務取消",
     "timeout": "超過預估時間，停下來了",
+    "conversation_timeout": "等講話結束等了 5 分鐘，先停在這裡",
     "internal_error": "導航程式出錯，已停車",
     "low_voltage": "電壓太低，停下來了，請充電或換電池",
     "tilt": "車身歪了，停下來了，請把鴨子扶正",
@@ -1071,8 +1072,10 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
                     emit({"type": "progress", "phase": nav.event_phase(),
                           "pose": pj and pj["pose"], "sigma_xy": pj and pj["sigma_xy"], "sigma_yaw": pj and pj["sigma_yaw"],
                           "travel_m": round(nav._dr_distance, 3), "remaining_m": _r(_remaining(nav), 2),
-                          # 不計入任務時限的累計等待（回充確認窗）：duckd 的外層時限要跟著加
-                          "paused_s": round(nav.confirm.spent_s, 1), "t": round(now - t0, 2), "mock": mock})
+                          # 不計入任務時限的累計等待（回充確認窗、停著等對話）：duckd 的外層時限要跟著加
+                          "paused_s": round(nav.paused_s, 1),
+                          # 等對話超過 10 s 又接著走的累計次數：duckd 看到變大就播「我繼續走了」，導航不等它
+                          "resumes": nav.resumes, "waiting": "conversation" if nav.talk_waiting else None, "t": round(now - t0, 2), "mock": mock})
                 sleep(period)
         except Exception as exc:  # noqa: BLE001  迴圈裡任何例外都要先停車，再照樣寫位姿、印 result（整合線 2026-12-20）
             print(f"任務迴圈出錯，停車：{exc!r}", file=sys.stderr)

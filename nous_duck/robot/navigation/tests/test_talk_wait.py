@@ -1,0 +1,156 @@
+"""走到一半有人跟鴨子講話：停著等，不算進任務時限（使用者 2026-12-25 採用：最多 5 分鐘、等超過 10 秒才說「我繼續走了」）。
+
+真的 `run_mission`、執行器與導航；duckd、頭、鏡頭、車身都是假的（mock），合成地圖。沒有上 Pi、沒有實機。
+"""
+
+import math
+
+import pytest
+
+from duck_nav import tapgo as T
+from duck_nav.geometry import Pose2D
+from test_errand import ErrandRig, _rig, tapgo
+from test_head_look import LookRig
+from test_tapgo_run import LIVING, _place
+from test_voice_go import homed  # noqa: F401  （fixture）
+
+
+class TalkRig(ErrandRig):
+    """`talks`：[(開始, 結束)]，從建立起算的秒數；這段時間頭給對話用。鏡頭這時拍不到地面。"""
+
+    talks: list = []
+    t0 = 0.0
+
+    def talking(self):
+        return any(a <= self.clock.t - self.t0 < b for a, b in self.talks)
+
+    def _fake_handle(self, req):
+        if req.get("cmd") != "head-look" or req.get("release"):
+            return super()._fake_handle(req)
+        busy = self.talking()
+        self.cam.mode = "head_pose" if busy else "ok"
+        self.cam.head = {**self.cam.head, "at_pose": not busy, "owner": "conversation" if busy else "nav_look"}
+        return {"ok": True, "look": {"requested": True, "active": not busy, "blocked": "conversation" if busy else None, "at_pose": not busy}}
+
+
+def _talk_rig(homed, tmp, talks):
+    _, m, doc = homed
+    rig, m0, doc = _rig(homed, start=Pose2D(1.6, 1.5, 0.0), tmp=tmp)
+    rig.__class__ = TalkRig
+    rig.talks, rig.t0 = talks, rig.clock.t
+    return rig, m0, doc
+
+
+def _drives(rig):
+    return [s for s in rig.sent if s["cmd"] == "drive-cmd"]
+
+
+SOURCES = {
+    "errand": {},
+    "voice": {"errand": False},
+    "console": {"errand": False, "origin": "console", "mission_id": None},
+}
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_talking_on_a_short_way_does_not_time_out(homed, tmp_path, source):
+    """短路線，對話 55 秒以前會 `timeout`。三種來源都一樣：停著等，講完走到。"""
+    rig, m0, doc = _talk_rig(homed, tmp_path, [(8.0, 63.0), (70.0, 75.0)])
+    res, out = tapgo(rig, m0, doc, tmp_path, place="hall_near", **SOURCES[source])
+    assert res["ok"], res
+    acc, prog = next(o for o in out if o["type"] == "accepted"), [o for o in out if o["type"] == "progress"]
+    waits = [o for o in prog if o["waiting"]]
+    assert waits and {o["waiting"] for o in waits} == {"conversation"}
+    xy = [o["pose"][:2] for o in waits if o["t"] < 60]
+    assert math.dist(xy[2], xy[-1]) < 0.01  # 停著
+    # 等待算進 paused_s：不倒退、不比時間快；超過 10 秒的那一次才算「我繼續走了」，而且講完馬上加
+    for a, b in zip(prog, prog[1:]):
+        assert 0.0 <= b["paused_s"] - a["paused_s"] <= b["t"] - a["t"] + 0.11 and a["resumes"] <= b["resumes"]
+    assert prog[-1]["paused_s"] == pytest.approx(60.0, abs=1.5) and prog[-1]["resumes"] == 1
+    first = next(o for o in prog if o["resumes"] == 1)
+    assert 0.0 <= first["t"] - next(o["t"] for o in prog if o["t"] > waits[0]["t"] and not o["waiting"]) <= 0.5
+    assert prog[-1]["t"] > acc["time_limit_s"], (prog[-1]["t"], acc["time_limit_s"])  # 等待算進去的話就逾時了
+
+
+def test_commands_and_beats_never_stop_while_waiting(homed, tmp_path):
+    """duckd 的低電壓檢查靠指令在跑、停止句靠心跳；約 10 秒沒有指令還會關扭力。"""
+    rig, m0, doc = _talk_rig(homed, tmp_path, [(8.0, 48.0)])
+    seen = []
+    handle = rig._fake_handle
+
+    def spy(req):
+        if req.get("cmd") in ("drive-cmd", "mission") and 10.0 < rig.clock.t - rig.t0 < 47.0:
+            seen.append((req["cmd"], rig.clock.t, req))
+        return handle(req)
+
+    rig._fake_handle = spy
+    assert tapgo(rig, m0, doc, tmp_path, place="hall_near")[0]["ok"]
+    for cmd, gap in (("drive-cmd", 0.11), ("mission", 0.61)):
+        t = [q[1] for q in seen if q[0] == cmd]
+        assert len(t) > 50 and max(b - a for a, b in zip(t, t[1:])) < gap
+    assert all(q["vx"] == 0.0 and q["yaw"] == 0.0 for c, _, q in seen if c == "drive-cmd")
+
+
+def test_five_minutes_in_total_then_it_gives_up_with_a_clear_code(homed, tmp_path):
+    """一趟累計 300 秒，不是每次各 300 秒；到了不算「繼續走」。"""
+    rig, m0, doc = _talk_rig(homed, tmp_path, [(8.0, 158.0), (165.0, 900.0)])
+    res, out = tapgo(rig, m0, doc, tmp_path, place="hall_near")
+    assert not res["ok"] and (res["reason"], res["cause"]) == ("timeout", "conversation_timeout")
+    assert "5 分鐘" in res["message"] and res["errand"]["code"] == "not_reached"
+    prog = [o for o in out if o["type"] == "progress"]
+    assert prog[-1]["paused_s"] == pytest.approx(300.0, abs=1.0) and prog[-1]["resumes"] == 1
+    assert res["pose"]["sigma_xy"] < 0.30  # 等了 5 分鐘，位置還可信
+
+
+def test_works_without_a_camera(home, tmp_path):
+    """點地圖出發、沒開鏡頭：只靠 duckd 的回覆也知道有人在講話。"""
+    rig = LookRig(home, start=LIVING)
+    _place(rig, tmp_path)
+    p, n = home.places["hallway"], {"i": 0}
+
+    def sleep(dt):
+        rig._advance(dt)
+        n["i"] += 1
+        rig.blocked = "conversation" if 200 <= n["i"] < 1800 else None
+
+    out = []
+    code = T.run_mission(home, p.x, p.y, None, tmp_path, rig.request, None, emit=out.append, clock=rig.clock, sleep=sleep)
+    prog = [o for o in out if o["type"] == "progress"]
+    assert code == 0 and prog[-1]["paused_s"] == pytest.approx(80.0, abs=1.5) and prog[-1]["resumes"] == 1
+
+
+def test_talking_before_leaving_is_not_a_resume(homed, tmp_path):
+    rig, m0, doc = _talk_rig(homed, tmp_path, [(0.0, 20.0)])
+    res, out = tapgo(rig, m0, doc, tmp_path, place="hall_near")
+    last = [o for o in out if o["type"] == "progress"][-1]
+    assert res["ok"] and last["paused_s"] > 15 and last["resumes"] == 0
+
+
+def test_stop_word_while_waiting(homed, tmp_path):
+    rig, m0, doc = _talk_rig(homed, tmp_path, [(8.0, 200.0)])
+    res, out = tapgo(rig, m0, doc, tmp_path, place="hall_near", hook=lambda n, r: r.voice_stop_now() if n == 800 else None)
+    assert res["cause"] == "local_voice" and [o for o in out if o["type"] == "progress"][-1]["resumes"] == 0
+
+
+def test_gyro_noise_while_standing_does_not_use_up_the_position(home):
+    """停著等時只有陀螺儀雜訊：不確定度幾乎不變；被人轉動（轉得夠快）就照樣記進去。"""
+    from duck_nav.runner import stage1_navigator
+    from duck_nav.types import SensorFrame
+
+    nav = stage1_navigator(home)
+    nav.loc.set_pose(LIVING, 0.05, 0.05)
+    nav.go_to("hallway")
+    t = 0.0
+
+    def step(gz, talking=True):
+        nonlocal t
+        t += 0.05
+        nav.step(SensorFrame(t=t, dt=0.05, gyro_z=gz, applied_cmd=(0, 0, 0), stepping=False, track_speed=0.0, talking=talking))
+
+    for i in range(5000):
+        step(0.02 if i % 2 else -0.02)
+    assert nav.mission is not None and nav.loc.pos_sigma < 0.06
+    yaw = nav.loc.pose.yaw
+    for _ in range(20):
+        step(0.5)
+    assert nav.loc.pose.yaw - yaw == pytest.approx(0.5, abs=0.01)

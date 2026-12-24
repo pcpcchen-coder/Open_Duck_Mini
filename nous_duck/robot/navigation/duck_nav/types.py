@@ -71,6 +71,8 @@ class SensorFrame:
     head_yaw: float | None = None
     #: 頭到了看路（低頭）姿勢沒有；None＝不知道（頭不能用、舊版 duckd）。只給 `tagscan` 用。
     head_down: bool | None = None
+    #: 有人正在和鴨子對話（duckd `head-look` 回覆的 `look.blocked == "conversation"`）：停著等，不算進任務時限
+    talking: bool = False
     #: 前方鏡頭的最新一包（`duck_nav.front.FrontObs`，沒過期的）；None＝沒收到或過期。
     #: 只有 `NavConfig.front_vision` 打開時 navigator 才看它（ADR-0029 §8）。
     front: object | None = None
