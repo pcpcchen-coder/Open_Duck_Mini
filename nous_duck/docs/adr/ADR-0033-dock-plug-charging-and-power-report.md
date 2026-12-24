@@ -150,6 +150,7 @@ AIOS 的 `app.duck.status` 現在給模型的只有 `battery: {voltage_v, source
 
 補充（2026-12-24 修訂）：
 - 剛開始還沒有連續 2 筆讀值時，報 `unknown`，`why` 用 `no_reading`。
+- 報 `unknown` 時，**只要知道讀值來源就要帶 `source`**。沒帶會被當成來源不明，§6.2 第 5 點就不開確認窗；區網的 `no_reading` 帶了 `source: "lan"` 才會開窗，等補讀湊滿 2 筆。
 - 還在保留前一個分類時（方向剛變、或落在 1.0～2.0 W），`evidence_age_s` 仍從當初判成那個分類的舊讀值算起，所以會一直變大，不會被當成新的證據。
 
 ### 4.2 鴨子端：`battery.charging`

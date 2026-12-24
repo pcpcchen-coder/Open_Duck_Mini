@@ -142,7 +142,7 @@ v0 的重點：
   - `ttl_ms` 照一般指令的規則：鴨子開始處理時已經超過就回 `expired`。這和讀值多舊（`reading_age_s`）是兩件事；建議 Nous 送 5000。
   - params 是封閉物件：
   - `state`：`drawing`（插座開、功率到充電門檻）、`idle`（插座開、功率低於空載門檻）、`plug_off`（插座開關是關的，充電座沒電）、`foreign_load`（超過 5 V 3 A 變壓器吸得到的上限，插座上接了別的東西）、`unknown`（沒有可用的讀值）。
-  - `watts`、`plug_on`、`source`（`lan`／`cloud`）。
+  - `watts`、`plug_on`、`source`（`lan`／`cloud`）。只要知道讀值來源就要帶 `source`，`unknown` 也一樣；沒帶會被當成來源不明（ADR-0033 §4.1）。
   - `valid_s`（10～900）：從中控收到讀值算起，Nous 認為它還算「現在」的秒數。`state` 不是 `unknown` 時必填。Nous 依路徑給：區網輪詢短（暫定 90），雲端讀值稀疏時長（暫定 360，中控背景讀雲端至少 300 s 一次）。
   - `evidence_age_s`（選填，2026-12-24 修訂加入）：這次分類所依據的讀值裡**最舊一筆**的年齡，算法和 `reading_age_s` 一樣。`drawing`、`idle` 是最近連續 2 筆（讀值時間不同的兩筆，同一筆重複讀到不算）中較舊的那筆；`plug_off`、`foreign_load` 就是最新那筆。它會隨新讀值往前移，**不是**「這個狀態從多久前開始」，也不會小於 `reading_age_s`。回充用它只認「停下之後才讀到」的讀值（ADR-0033 §6）；沒帶時當「不知道」、不能用來確認進座，**不能當 0**。JSON Schema 比不了兩個欄位：鴨子收到 `evidence_age_s` 比 `reading_age_s` 小的報告時，照樣接受報告，但把這個欄位當成沒帶。`unknown` 不能帶。
   - **不另加支援旗標**：從這次修訂起，`hello.dock_power` 的意思包含「認得 `evidence_age_s`」。宣告它的 duckd 必須用這一版以後的 schema；只有前一版 schema 的 duckd 不可以宣告。所以這次修訂要比 duckd 的實作（ADR-0033 批 2）先合併。
