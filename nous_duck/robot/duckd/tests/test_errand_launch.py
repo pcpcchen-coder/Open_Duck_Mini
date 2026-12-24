@@ -225,7 +225,8 @@ def test_no_caller_or_no_camera_never_departs(make):
     r = make(caller=False)
     eid = r.book_now()
     r.go(1)
-    assert r.end(eid)[:2] == ("failed", "call_not_available") and not r.core.engaged
+    assert r.end(eid)[:2] == ("failed", "call_not_available") and not r.core.engaged  # 頭也沒抬
+    assert not r.checks and not r.procs and r.errand(eid)["used"] is False
     assert r.svc.handle("errand-list", {})["departure_available"] is False
 
 
@@ -283,6 +284,15 @@ def test_conditions_lost_between_ready_and_departure_do_not_drive(make):
     r.core.battery.filtered_v = 7.0
     r.launcher.depart({"id": r.launcher.r["id"]})
     assert not r.procs and r.launcher.r is None
+
+
+def test_caller_lost_during_preparation_does_not_drive(make):
+    r = make()
+    eid = r.book_now()
+    r.go(1)
+    r.caller.why = "local_voice_missing"
+    r.go(15)
+    assert r.end(eid)[:2] == ("failed", "local_voice_missing") and not r.procs
 
 
 # ------------------------------------------------------------------ 去程與叫人

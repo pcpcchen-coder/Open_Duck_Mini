@@ -277,7 +277,7 @@ duckd 決定**在哪裡叫、叫幾次**；實作的一方負責出聲、計時�
 
 | 方法 | 內容 |
 |---|---|
-| `ready()` | `None`＝可以叫；否則回原因代碼（小寫英數字與底線），例如本機「起床了」的檔案不在。**沒準備好就不出發** |
+| `ready()` | `None`＝可以叫；否則回原因代碼（小寫英數字與底線），例如本機「起床了」的檔案不在。到點時與開車前一刻各問一次，**沒準備好就不出發** |
 | `start(request)` | `{"errand_id", "place", "where", "times", "interval_s"}`。`where` 是 `inside`（房間裡）或 `at_door`（門口，大聲一點）；`times` 是 3、`interval_s` 是 30 |
 | `poll(nous_connected)` | `{"phase": "calling" 或 "ended", "calls": 已經叫了幾次, "result": …}`。`result` 只在 `ended` 時看 |
 | `stop(cause)` | 馬上停止出聲與聽回答；可能重複呼叫 |

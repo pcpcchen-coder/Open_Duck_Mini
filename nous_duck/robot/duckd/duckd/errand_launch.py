@@ -186,7 +186,7 @@ class ErrandLauncher:
             now, r = self.clock(), self.r
             if r is None or r["id"] != e["id"] or r["stage"] != "prepare" or r["m"]["state"] != "errand":
                 return
-            code = self._blocked(now) or self._safety(now)
+            code = self._blocked(now) or self._safety(now) or self._caller_ready()  # 到了才發現不能叫就太晚了
             if code is not None:
                 self._end(now, False, code)
             else:
