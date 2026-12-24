@@ -67,9 +67,13 @@ class Rig:
         self.face_sources: list[FaceSource] = []
         self.face_error: Exception | None = None
         self.model_missing = False
+        self.front_error: Exception | None = None
+        self.present = True
 
         def open_front():
             assert all(s.closed for s in self.face_sources), "看臉的鏡頭還沒關"
+            if self.front_error is not None:
+                raise self.front_error
             s = FakeSource(self.clock)
             self.front_sources.append(s)
             return s
@@ -97,7 +101,7 @@ class Rig:
 
         front = FrontObstacleService(calib, lambda: None, open_front, self.front_sent.append, clock=self.clock)
         self.svc = CameraService(front, self.duckd, lambda: self.privacy, lambda: self.borrowed, self.face_sent.append,
-                                 open_face if face else None, make_detector, clock=self.clock, cfg=cfg or CameraServiceConfig())
+                                 open_face if face else None, make_detector, lambda: self.present, clock=self.clock, cfg=cfg or CameraServiceConfig())
 
     def duckd(self):
         if not self.duckd_up:
@@ -345,6 +349,66 @@ def test_run_closes_everything_on_stop():
 
     r.svc.run(lambda: len(n) >= 20, sleep)
     assert r.face_sources and r.face_sources[-1].closed
+
+
+# ---- 鏡頭狀態（給 duckd 照實回報） ----
+
+
+def cam(r):
+    return r.face_sent[-1]["camera"]
+
+
+def test_camera_field_on_while_starting_and_while_front_uses_it():
+    r = Rig(people=[LEFT])
+    r.run(0.1)
+    assert r.last()[2] == "starting" and cam(r) == "on"
+    r.requested = True
+    r.run(0.5, dt=0.1)
+    assert r.front_open and r.last()[2] == "mission" and cam(r) == "on"
+
+
+@pytest.mark.parametrize("change,want", [
+    (lambda r: setattr(r, "privacy", Privacy(False, "normal")), "off"),
+    (lambda r: setattr(r, "period", "rest"), "off"),
+    (lambda r: setattr(r, "face_error", CameraBlocked("眼睛（假）")), "off"),
+    (lambda r: setattr(r, "model_missing", True), "off"),
+    (lambda r: setattr(r, "borrowed", True), "busy"),
+    (lambda r: setattr(r, "face_error", CameraBusy("別人（假）")), "busy"),
+    (lambda r: setattr(r, "face_error", CameraError("開不了（假）")), "missing"),
+])
+def test_camera_field_when_not_open(change, want):
+    r = Rig()
+    change(r)
+    r.run(0.5)
+    assert cam(r) == want
+
+
+def test_camera_unplugged_while_off_is_missing_and_never_opened():
+    r = Rig()
+    r.privacy, r.present = Privacy(False, "normal"), False
+    r.run(1.0)
+    assert cam(r) == "missing" and r.last()[2] == "privacy" and r.face_sources == []
+    r.present = True
+    r.run(1.2)
+    assert cam(r) == "off"
+
+
+@pytest.mark.parametrize("exc,want", [(CameraError("開不了（假）"), "missing"), (CameraBlocked("眼睛（假）"), "off"), (CameraBusy("別人（假）"), "busy")])
+def test_camera_field_when_mission_cannot_open(exc, want):
+    r = Rig()
+    r.requested, r.front_error = True, exc
+    r.run(0.5, dt=0.1)
+    assert cam(r) == want and r.last()[2] == "mission"
+    r.front_error = None
+    r.run(3.0, dt=0.1)
+    assert cam(r) == "on"
+
+
+def test_mission_without_calibration_says_off():
+    r = Rig(calib=None)
+    r.requested = True
+    r.run(0.5, dt=0.1)
+    assert cam(r) == "off"
 
 
 # ---- 隱私設定檔 ----

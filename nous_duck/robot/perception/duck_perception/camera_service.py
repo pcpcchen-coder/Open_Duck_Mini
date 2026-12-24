@@ -160,6 +160,8 @@ class CameraService:
     send_face: Callable[[dict], None]
     open_face: Callable[[], object] | None = None
     make_detector: Callable[[], object] | None = None
+    #: 鏡頭有沒有接著（只看系統的裝置清單，不開鏡頭）
+    present_fn: Callable[[], bool] = lambda: True
     clock: Callable[[], float] = time.monotonic
     cfg: CameraServiceConfig = field(default_factory=CameraServiceConfig)
     face_cfg: FaceStateConfig = field(default_factory=FaceStateConfig)
@@ -172,6 +174,7 @@ class CameraService:
         self.decision = Decision("off")
         self._status: dict | None = None
         self._privacy = PRIVACY_CLOSED
+        self._present = True
         self._why: str | None = None  # 看臉的鏡頭開不起來的原因
         self._next_status = self._next_privacy = self._next_open = self._next_detect = self._next_send = 0.0
         self._sent_key: tuple | None = None
@@ -254,6 +257,24 @@ class CameraService:
             return unknown(self._why or "starting")
         return self.tracker.state(self.clock())
 
+    def camera_state(self) -> str:
+        """鏡頭現在的狀態（`face_state.CAMERA`）。"""
+        from .uvc import CameraBlocked, CameraBusy
+
+        if self.source is not None or self.front.camera_open:
+            return "on"
+        if self.decision.mode == "front":
+            failure = self.front.open_failure
+            if isinstance(failure, CameraBusy):
+                return "busy"
+            if failure is not None and not isinstance(failure, CameraBlocked):
+                return "missing"
+        elif self.decision.face_why == "busy" or self._why == "busy":
+            return "busy"
+        elif self._why == "no_camera":
+            return "missing"
+        return "off" if self._present else "missing"
+
     # ---- 一個週期 ----
 
     def step(self) -> None:
@@ -261,6 +282,7 @@ class CameraService:
         if now >= self._next_privacy:
             self._next_privacy = now + self.cfg.privacy_every_s
             self._privacy = self.privacy_fn()
+            self._present = self.open_face is None or self.present_fn()
         if now >= self._next_status or self.decision.mode == "front":
             self._next_status = now + self.cfg.status_every_s
             self._status = self.status_fn()
@@ -278,11 +300,12 @@ class CameraService:
             self._send(self.clock())
 
     def _send(self, now: float) -> None:
-        s = self.face_state()
-        if s.key() == self._sent_key and now < self._next_send:
+        s, camera = self.face_state(), self.camera_state()
+        key = (*s.key(), camera)
+        if key == self._sent_key and now < self._next_send:
             return
-        self._sent_key, self._next_send = s.key(), now + self.cfg.send_every_s
-        self.send_face(face_state_message(s, int(round(now * 1000))))
+        self._sent_key, self._next_send = key, now + self.cfg.send_every_s
+        self.send_face(face_state_message(s, int(round(now * 1000)), camera))
         self.counters.sent += 1
 
     def close(self) -> None:
@@ -320,7 +343,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - 要真的�
     from .camera_lock import ServiceLock, borrow_requested
     from .eyes_gate import query_duckd
     from .face_detect import DownscaledDetector, YuNetDetector, detect_size
-    from .uvc import DEFAULT_MODE, DETECT_WIDTH, StereoMode, UvcStereoSource
+    from .uvc import DEFAULT_MODE, DETECT_WIDTH, StereoMode, UvcStereoSource, find_camera
 
     calib, err = load_calib(args.calib)
     front_mode = StereoMode(2 * calib.eye_size[0], calib.eye_size[1]) if calib is not None else DEFAULT_MODE
@@ -341,7 +364,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - 要真的�
     front = FrontObstacleService(calib, query_duckd, open_front, udp_sender(DEFAULT_HOST, args.port), calib_error=err,
                                  config=ServiceConfig(rate_hz=args.rate))
     svc = CameraService(front, query_duckd, lambda: read_privacy(args.settings_dir), borrow_requested,
-                        udp_sender(DEFAULT_HOST, DUCKD_PORT), open_face if args.face else None, make_detector,
+                        udp_sender(DEFAULT_HOST, DUCKD_PORT), open_face if args.face else None, make_detector, lambda: find_camera() is not None,
                         cfg=CameraServiceConfig(face_while_resting=args.face_while_resting))
     stop: list[int] = []
     signal.signal(signal.SIGTERM, lambda *_: stop.append(1))  # 正常收尾：關鏡頭、告訴 duckd 關了
