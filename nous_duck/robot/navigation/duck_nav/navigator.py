@@ -29,7 +29,7 @@ from .planner import CostMap, Plan, PlanError, PlannerConfig, plan_path
 from .types import HeadTarget, NavOutput, SensorFrame
 
 PROTOCOL_VERSION = "0.1"
-FAIL_REASONS = ("door_closed", "lost", "blocked", "forbidden", "timeout", "fell", "cancelled", "dock_failed")
+FAIL_REASONS = ("door_closed", "lost", "blocked", "forbidden", "timeout", "fell", "cancelled", "dock_failed", "undock_failed")
 
 #: 機身原點到背後觸點凸台外表面的距離（m）：`robot.xml` 的 body_back 幾何在 base 的 x = −0.019，
 #: 凸台外表面在列印座標 x = −0.143（`hardware/dock/cad/dock_cad/params.py` 的 `BOSS_FACE_X`）。
@@ -811,10 +811,15 @@ class Navigator:
         速度：`gait.FWD_CMD` 是雙足時代留下的名字，值是底盤設定檔的前進指令；`stage1_navigator(speed=…)` 會把它改成
         第一階段的慢速（`tapgo` 一律 0.06 m/s），和行駛、進座同一個上限。"""
         xd, yd = self._dock_xy()
-        timed_out = self._undock_s > self.cfg.undock_timeout_s
-        if xd >= BASE_TO_CONTACT_M + self.cfg.undock_m or timed_out:
+        if self._undock_s > self.cfg.undock_timeout_s:
+            # 往前開滿時間上限還沒開到：人可能還在扶手之間，不能當成已出座去規畫（會原地轉）。任務失敗、不發 undocked，
+            # 呼叫端保留「可能在座上」（2026-12-24 整合線定）。原因不用 dock_failed：Nous 會說成「沒有接上充電座」。
+            # 限制：距離是里程推算的，履帶打滑而鏈輪照轉時推算照樣走滿，這裡抓不到（實機前只有鏡頭與人在旁邊兩道）
+            self._fail("undock_failed", {"detail": "undock_timeout", "moved_m": round(max(xd - BASE_TO_CONTACT_M, 0.0), 3)})
+            return (0.0, 0.0, 0.0), HeadTarget()
+        if xd >= BASE_TO_CONTACT_M + self.cfg.undock_m:
             self.on_dock = False
-            self._emit("undocked", None, {"place": self.map.dock.place, "timed_out": timed_out})
+            self._emit("undocked", None, {"place": self.map.dock.place})
             self._set_phase("planning")
             return (0.0, 0.0, 0.0), HeadTarget()
         e = wrap(self.loc.pose.yaw - self.map.dock.pose.yaw)

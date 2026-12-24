@@ -487,6 +487,27 @@ def test_undock_blocked_keeps_waiting_and_never_counts_as_undocked(home):
     assert ev["reason"] == "blocked" and ev["data"]["cause"] == "front_obstacle" and ev["data"]["detail"] == "undocking"
 
 
+def test_undock_timeout_without_reaching_distance_fails_and_never_plans(home):
+    """往前開了 15 s（沒被擋）還沒開滿 0.55 m（鏈輪不轉：卡住）：任務失敗 `undock_failed`＋`undock_timeout`，
+    不發 undocked、從沒進規劃（人可能還在扶手之間，不能原地轉；2026-12-24 整合線定）。
+    原因不用 dock_failed：Nous 會說成「沒有接上充電座」。限制：打滑而鏈輪照轉時里程照樣走滿，這裡抓不到。"""
+    nav = _undocking_nav(home)
+    pose0 = nav.loc.pose
+    t, evs, phases = 10.0, [], set()
+    for _ in range(int(20 / 0.05)):
+        t += 0.05
+        out = nav.step(_frame(t, _cam(t)))
+        evs += out.events
+        if nav.mission is None:
+            break
+        phases.add(nav.mission.phase)
+        nav.loc.set_pose(pose0, 0.02, 0.02)  # 鏈輪不轉：推算位置一直沒動
+    assert phases == {"undocking"} and not [e for e in evs if e["event"] == "undocked"]
+    ev = [e for e in evs if e["event"] == "mission_failed"][-1]
+    assert ev["reason"] == "undock_failed" and ev["data"]["detail"] == "undock_timeout"
+    assert 15.0 <= t - 10.0 <= 15.5
+
+
 def test_phase_block_fails_after_limit(home):
     """其他階段（這裡用退出充電座、面向外）連續被擋 20 s：blocked＋front_obstacle＋階段名。"""
     nav = stage1_navigator(home, front_vision=True)

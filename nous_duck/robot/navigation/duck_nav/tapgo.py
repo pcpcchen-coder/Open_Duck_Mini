@@ -800,6 +800,7 @@ RESULT_ZH = {
     "local_voice": "聽到停止，任務取消",
     "voice_not_listening": "停止句沒在聽了，先停下來",
     "dock_failed": "沒有接上充電座",
+    "undock_failed": "沒能開出充電座（往前開了一段時間還沒開出去，可能卡住了；下一趟會再先出座）",
 }
 
 
