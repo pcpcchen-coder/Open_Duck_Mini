@@ -18,6 +18,7 @@ const os = require("node:os");
 const net = require("node:net");
 const { spawn } = require("node:child_process");
 const { chromium } = require("playwright");
+const { checkErrand } = require("./check_errand.cjs");
 
 const robot = path.resolve(__dirname, "..", "..", "..");
 const outDir = path.resolve(process.argv[2] || path.join(robot, "settings", "dist", "screens"));
@@ -110,7 +111,7 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
 
   // ---------------------------------------------------------------- 桌面
   const page = await open({ width: 1280, height: 900 });
-  ok("走路、八個分區加系統狀態都在", (await page.locator("nav a").allInnerTexts()).join("|") === "走路|功能開關|語音與聲音|聽聲轉頭門檻|舵機|頭部動作|眼睛|隱私|機體量測值|語音動作|系統狀態|舵機控制台");
+  ok("走路、叫人起床、八個分區加系統狀態都在", (await page.locator("nav a").allInnerTexts()).join("|") === "走路|叫人起床|功能開關|語音與聲音|聽聲轉頭門檻|舵機|頭部動作|眼睛|隱私|機體量測值|語音動作|系統狀態|舵機控制台");
   // 2026-12-04 使用者回報寬螢幕上分區按鈕被截斷（最後一顆「舵機控制台」只露出一半）：桌面寬度要全部看得到、沒有被藏起來的
   for (const w of [1280, 1920]) {
     await page.setViewportSize({ width: w, height: 900 });
@@ -703,6 +704,9 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   ok("手機 375：點頂端的暫停 → 步態暫停", await until(async () => (await wstate()).gait.paused === true, 4000));
   await fetchOk(base2 + "/api/walk_stop", { method: "POST", headers: { "Content-Type": "application/json", "X-Duck-Settings": "1" }, body: "{}" });
   await wph.close();
+
+  // ---------------------------------------------------------------- 叫人起床（ADR-0035；自己的設定頁＋假 duckd）
+  await checkErrand({ browser, ok, until, run, freePort, work, outDir, robot, external, consoleErrors });
 
   // ---------------------------------------------------------------- 頂端系統資訊（sysinfo.py；對假 duckd）
   const setDuckState = (o) => fs.writeFileSync(sock2 + ".state", JSON.stringify(o));

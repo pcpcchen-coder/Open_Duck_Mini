@@ -24,6 +24,12 @@
 - POST /api/walk_hold         {dir, press}                  按住：頁面每 0.1 s 送一次，duckd 每筆只管 0.3 s；伺服器不續送
 - POST /api/walk_release      {press, why}                  放開（速度 0）
 - POST /api/walk_resume／walk_pause／walk_stop {}
+- GET  /api/errand_status                                   「叫人起床」的預約、總開關與每一趟的回答（ADR-0035；`errand.py`）
+- POST /api/errand_create      {place, date, time}          新增預約（設好就生效；規則由 duckd 檢查）
+- POST /api/errand_replace     {id, place, date, time}      修改＝作廢舊的、建立新的
+- POST /api/errand_cancel      {id}
+- POST /api/errand_unattended  {enabled, acknowledged}      「沒人在場」總開關（能不能開由 duckd 判斷）
+- POST /api/errand_trip_answer {run_id, smooth}             這一趟順利或不順利
 - GET  /healthz
 
 存取範圍（ADR-0019 §2.4）：
@@ -50,6 +56,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 from . import __version__, schema, status
+from . import errand as er
 from . import moves as mv
 from . import voice as vc
 from . import sysinfo as si
@@ -121,6 +128,7 @@ class SettingsApp:
         self._status_lock = threading.Lock()
         self._status: tuple[float, dict, dict, dict] | None = None
         self.walk = wk.WalkControl(duckd_sockets, self._log_try)
+        self.errands = er.ErrandControl(duckd_sockets, self._log_try)
         # 頂端系統資訊（sysinfo.py）：Pi 本機的 /proc、/sys 讀值；測試可以換掉
         self.pi_extra = lambda: si.pi_extra(data_dir=store.directory)
         self.servo_seen = si.ServoSeen()
@@ -367,6 +375,8 @@ class SettingsApp:
             return self._try_move(body, client)
         elif action in wk.ACTIONS:
             return self.walk.command(action, body, client)
+        elif action in er.ACTIONS:
+            return self.errands.command(action, body, client)
         elif action == "rest_head":
             return self._rest_head(client)
         elif action == "eyes_reinit":
@@ -523,6 +533,9 @@ def make_handler(app: SettingsApp):
             elif path == "/api/walk_status":
                 if self._gate(api=True):
                     self._json(HTTPStatus.OK, {"ok": True, **app.walk.status()})
+            elif path == "/api/errand_status":
+                if self._gate(api=True):
+                    self._json(HTTPStatus.OK, {"ok": True, **app.errands.status()})
             else:
                 self._json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "找不到"})
 
@@ -615,7 +628,7 @@ def make_handler(app: SettingsApp):
                 log.exception("%s 失敗", action)
                 self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": f"伺服器錯誤：{exc}"})
                 return
-            if action not in ("preview_expression", "sound_preview", "try_move", "try_move_stop", "eyes_reinit", "estop_all", *wk.ACTIONS):
+            if action not in ("preview_expression", "sound_preview", "try_move", "try_move_stop", "eyes_reinit", "estop_all", *wk.ACTIONS, *er.ACTIONS):
                 log.info("%s：改了 %s", action, sorted(result.get("changed", {})))
             self._json(HTTPStatus.OK, {"ok": True, **result})
 
