@@ -110,21 +110,23 @@ class ErrandLink:
     def drain(self) -> None:
         while self._queue:
             action, params, rid, deadline = self._queue.popleft()
-            data = None
-            # 過期的不做。取消與關總開關只會讓鴨子不動，晚了也照做
-            if action not in ("errand_cancel", "errand_unattended_off") and self.service.clock() > deadline:
-                d = Decision(False, "expired")
-            else:
-                try:
-                    d, data = Decision(True), self.service.nous(action, params)
-                except ErrandError as exc:
-                    d, data = refusal(exc)
-                except Exception:  # noqa: BLE001 出錯也要回恰好一個 ack
-                    log.exception("處理 %s 失敗", action)
-                    d = Decision(False, "internal")
-            with self.core.lock:
-                self._rids.discard(rid)
-                self.core.late_ack(rid, d, data)
+            # 同一段 service.lock 裡組內容並排進送出佇列：別的執行緒的事件插不進來，ack 不會比先送的事件舊
+            with self.service.lock:
+                data = None
+                # 過期的不做。取消與關總開關只會讓鴨子不動，晚了也照做
+                if action not in ("errand_cancel", "errand_unattended_off") and self.service.clock() > deadline:
+                    d = Decision(False, "expired")
+                else:
+                    try:
+                        d, data = Decision(True), self.service.nous(action, params)
+                    except ErrandError as exc:
+                        d, data = refusal(exc)
+                    except Exception:  # noqa: BLE001 出錯也要回恰好一個 ack
+                        log.exception("處理 %s 失敗", action)
+                        d = Decision(False, "internal")
+                with self.core.lock:
+                    self._rids.discard(rid)
+                    self.core.late_ack(rid, d, data)
 
     # ------------------------------------------------------------ 事件
     def _snapshot(self) -> tuple[dict, dict]:
