@@ -27,6 +27,7 @@ class Decision:
     detail: str | None = None
     applied: dict | None = None
     clamped: bool = False
+    cause: str | None = None  # 比 reason 細的原因（duck-link `ack.cause`，只在拒絕時帶）
 
 
 @dataclass

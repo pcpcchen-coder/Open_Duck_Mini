@@ -42,7 +42,7 @@
   Pi 斷電或當機但舵機電源還在（12-11 就發生過）時軟體完全救不到。Pi 5 V 供電問題解決前履帶不落地跑；
   要有能切舵機電源的實體開關。軟體緩解（systemd ExecStopPost／WatchdogSec、改用模式 3 步進短指令）
   的評估寫在 duckd/README.md「履帶驅動」，都還沒做。
-- 給 Nous 的 `walk` 還是 unsupported：只有本機 `duckd-ctl drive-*` 能開車，台架驗證過再開放。
+- 給 Nous 的 `walk` 是 unsupported（拆腿版沒有步態）；用說的短距離移動走 `move`（voice_move.py，ADR-0034），來源是 mission。
 - 左右 ID 與安裝正負號讀這台車的校正檔（`~/duck/tracks_calibration.json`，`duck_tracks.calibration`；台架 CLI、
   控制台同一份，`duckd --tracks-calibration` 可以指到別的檔）。**沒有校正檔或讀不懂：`drive-start` 拒絕**，
   原因寫「方向未校正」；`drive-status` 的 `calibration` 欄位寫目前用的值與來源。
@@ -154,8 +154,13 @@ class TrackDrive:
         self.low_v_stop_v = LOW_V_STOP_DEFAULT_V
         self.set_low_voltage_stop_v(low_voltage_stop_v)
         self._low_n = 0  # 連續幾筆低（扭力開著時才算）
-        self.low_v_trip: dict | None = None  # 上一次低電壓停車：{t, threshold_v, consecutive, readings}
+        self.low_v_trip: dict | None = None  # 上一次低電壓停車：{t, kind, threshold_v, consecutive, readings, why}
         self._low_v_hold_until: float | None = None
+        self._pi_v_hold_until: float | None = None  # Pi 欠壓停車後的保留期：只擋任務，不擋人
+        self.pi_throttled: int | None = None  # core 每圈放進來的快取（pi_power.py）；None＝不知道
+        #: 履帶扭力開著、卻不知道 Pi 有沒有欠壓的累計秒數（只增不減；要看某一趟就取前後的差）
+        self.pi_unmonitored_s = 0.0
+        self._pi_gap_t: float | None = None
         self.odom = Odometry(self.cfg)
         self._reset_session()
 
@@ -184,25 +189,35 @@ class TrackDrive:
         self.low_v_stop_v = min(max(float(v), LOW_V_RANGE_V[0]), LOW_V_RANGE_V[1])
         return self.low_v_stop_v
 
-    def _low_v_held(self, now: float) -> dict | None:
-        """低電壓停車後的保留期：任何來源都不能出發，回 `low_voltage`（導航以這個原因結束任務）。"""
-        if self._low_v_hold_until is None or now >= self._low_v_hold_until:
+    def _low_v_hold(self, now: float, source: str | None = None) -> float | None:
+        """保留期到什麼時候。驅動舵機低電壓擋所有來源；Pi 欠壓只擋任務（source 是 None 時兩種都看）。"""
+        ends = [self._low_v_hold_until, None if source == "operator" else self._pi_v_hold_until]
+        ends = [e for e in ends if e is not None and now < e]
+        return max(ends) if ends else None
+
+    def _low_v_held(self, now: float, source: str) -> dict | None:
+        """低電壓停車後的保留期：不能出發，回 `low_voltage`（導航以這個原因結束任務）。"""
+        until = self._low_v_hold(now, source)
+        if until is None:
             return None
-        return {"ok": False, "reason": "low_voltage", "retry_after_s": round(self._low_v_hold_until - now, 1),
-                "error": f"行駛中電壓過低停車，{self._low_v_hold_until - now:.0f} s 內不能再出發"
+        return {"ok": False, "reason": "low_voltage", "retry_after_s": round(until - now, 1),
+                "error": f"行駛中電壓過低停車，{until - now:.0f} s 內不能再出發"
                          + (f"（{self.low_v_trip['why']}）" if self.low_v_trip else ""),
                 "low_voltage": self.low_v_view(now)}
 
     def low_v_view(self, now: float) -> dict:
-        hold = None if self._low_v_hold_until is None else max(0.0, self._low_v_hold_until - now)
+        until = self._low_v_hold(now)
+        hold = None if until is None else until - now
         return {"stop_v": self.low_v_stop_v, "confirm": LOW_V_CONFIRM, "hold_s": LOW_V_HOLD_S,
                 "consecutive": self._low_n, "hold_remaining_s": None if not hold else round(hold, 1),
-                "last_trip": self.low_v_trip}
+                "last_trip": self.low_v_trip,
+                "pi": {"throttled": self.pi_throttled, "monitored": self.pi_throttled is not None,
+                       "unmonitored_s": round(self.pi_unmonitored_s, 1)}}
 
     def start(self, now: float, source: str = DEFAULT_SOURCE) -> dict:
         if (err := self._check_source(source)) is not None:
             return {"ok": False, "reason": "invalid", "error": err}
-        if (held := self._low_v_held(now)) is not None:
+        if (held := self._low_v_held(now, source)) is not None:
             return held
         if (pre := self._outranked(source, now)) is not None:
             # 人在開車，或人剛按停止（STOP_HOLD_S 保留期）：導航不能重新開扭力
@@ -294,7 +309,7 @@ class TrackDrive:
             return {"ok": False, "reason": "unsupported", "error": "履帶不能側移：vy 不支援（只能 vx、yaw_rate）"}
         if not 0 < duration_s <= COMMAND_MAX_S:
             return {"ok": False, "reason": "invalid", "error": f"duration_s 要在 0～{COMMAND_MAX_S:g} 秒"}
-        if (held := self._low_v_held(now)) is not None:
+        if (held := self._low_v_held(now, source)) is not None:
             return held
         if (pre := self._outranked(source, now)) is not None:  # 先看擁有權：人停的時候導航看得到 preempted，不只是 not_ready
             return pre
@@ -324,7 +339,7 @@ class TrackDrive:
             return {"ok": False, "reason": "invalid", "error": "deg、duration、max_yaw 要是數字"}
         t = self.core.turn
         heartbeat = t is not None and t.turn_id == turn_id
-        if not heartbeat and (held := self._low_v_held(now)) is not None:
+        if not heartbeat and (held := self._low_v_held(now, source)) is not None:
             return held
         if not heartbeat and (pre := self._outranked(source, now)) is not None:
             return pre
@@ -393,8 +408,10 @@ class TrackDrive:
     # ------------------------------------------------------------ 每圈
     def step(self, now: float) -> None:
         if self.state == "off":
+            self._pi_gap_t = None
             self.core.idle(now)  # 扭力關著也要讀航向、靜止時估零偏（開機後第一次出發要等這個）
             return
+        self._watch_pi_gap(now)
         if not self.core.due(now):
             return
         got = self.io()
@@ -426,6 +443,8 @@ class TrackDrive:
             log.warning("履帶安全停車：%s", "；".join(res.tripped))
         elif self.state == "ready" and res.slow_read:
             self._check_low_voltage(now)
+        if self.state == "ready":
+            self._check_pi_power(now)
         if res.write_error:
             self.fault.append(res.write_error)
             if res.torque_off_error:  # 例如 USB 被拔掉：寫不進去、也關不掉，只能切電
@@ -474,10 +493,43 @@ class TrackDrive:
         readings = [{"id": sid, "voltage": round(v, 2)} for sid, v in rows]
         why = (f"low_voltage：驅動舵機電壓連續 {self._low_n} 筆低於 {self.low_v_stop_v:g} V（"
                + "、".join(f"ID {sid} {v:.1f} V" for sid, v in low) + "）")
-        self.low_v_trip = {"t": round(now, 3), "threshold_v": self.low_v_stop_v, "consecutive": self._low_n,
-                           "readings": readings, "why": why}
+        self.low_v_trip = {"t": round(now, 3), "kind": "drive_servo", "threshold_v": self.low_v_stop_v,
+                           "consecutive": self._low_n, "readings": readings, "why": why}
         self._low_v_hold_until = now + LOW_V_HOLD_S
         self._low_n = 0
+        self._low_v_stop(now, why)
+
+    def _watch_pi_gap(self, now: float) -> None:
+        """行駛中讀不到 Pi 供電旗標：不停車，但要記下來，免得「沒停」被讀成「沒欠壓」。"""
+        if self.pi_throttled is not None:
+            if self._pi_gap_t is not None:
+                log.warning("Pi 供電：又讀得到了（行駛中累計 %.1f s 沒有監看）", self.pi_unmonitored_s)
+                self._pi_gap_t = None
+            return
+        if self._pi_gap_t is None:
+            log.warning("Pi 供電：不知道（讀不到旗標），行駛中沒有欠壓監看；不停車")
+        else:
+            self.pi_unmonitored_s += max(0.0, now - self._pi_gap_t)
+        self._pi_gap_t = now
+
+    def _check_pi_power(self, now: float) -> None:
+        """任務（導航、用說的移動）行駛中 Pi 欠壓就停車：和出發前有欠壓就拒絕同一個方向（整合線 2026-12-24 的決定，使用者還沒表示意見）。
+
+        一次就停、不等第二筆：旗標每秒才讀一次，Pi 若因欠壓重開機，履帶就沒有人管。人自己在開（operator）時不停，
+        只看得到旗標。不知道（None）也不停：那是讀取失敗，不是欠壓；驅動舵機的低電壓停車照常在看。"""
+        v = self.pi_throttled
+        if v is None or not v & 0x1:
+            return
+        o = self.owner_view(now)
+        if o is None or o["source"] == "operator":
+            return
+        why = f"low_voltage：Pi 供電不足（throttled=0x{v:x}）"
+        self.low_v_trip = {"t": round(now, 3), "kind": "pi_under_voltage", "threshold_v": None, "consecutive": 1,
+                           "readings": [], "why": why}
+        self._pi_v_hold_until = now + LOW_V_HOLD_S
+        self._low_v_stop(now, why)
+
+    def _low_v_stop(self, now: float, why: str) -> None:
         # 不看來源、不看擁有權：人（搖桿、duckd-ctl）和導航一樣停；擁有權清掉，導航看到的是 low_voltage，不是被人接手
         self.owner = None
         self.last_stop = {"source": None, "why": why, "t": round(now, 3), "cause": "low_voltage"}

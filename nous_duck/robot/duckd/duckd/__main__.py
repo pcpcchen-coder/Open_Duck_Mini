@@ -310,6 +310,11 @@ def main() -> int:
     core, link = build(args)
     if core.library.rejected:
         logging.warning("被拒絕載入的動作：%s", core.library.rejected)
+    from .pi_power import PiPowerWatch  # noqa: PLC0415
+
+    core.pi_power = PiPowerWatch()
+    core.read_throttled = core.pi_power.value
+    core.pi_power.start()
     ctl = LocalControl(core, link, args.ctl_socket)
     ctl.start()
     if core.posture is not None and not args.body == "mock":
@@ -317,7 +322,8 @@ def main() -> int:
         from .head_real import scan_port_users  # noqa: PLC0415
         from .walk_session import WalkSession  # noqa: PLC0415
 
-        core.walk = WalkSession(core, ctl.path.parent, port_free=lambda: not scan_port_users([args.serial]))
+        core.walk = WalkSession(core, ctl.path.parent, throttled=core.read_throttled,
+                                port_free=lambda: not scan_port_users([args.serial]))
     if core.percept:
         try:
             core.percept.start()
@@ -380,6 +386,7 @@ def main() -> int:
         core.percept.stop()
     if core.voice:
         core.voice.close()
+    core.pi_power.stop()
     ctl.stop()
     logging.info("duckd 結束")
     return 0

@@ -191,6 +191,24 @@ v0 的重點：
 - **舊的一端**：舊的 duckd 收到 `move` 或 `look.relative` 回 `rejected invalid`，不會動；Nous 本來就只送給 hello 帶了支援欄位的鴨子。舊的 Nous 忽略 `hello` 的新欄位、`ack.cause`、`applied.hold_s`；`walk_done` 本來就在事件列舉裡。
 - **安全不靠新欄位**：在場、電壓、急停、停止句都在鴨子本機判斷；Nous 沒送 `move` 就不會動。
 
+## 隱私模式回報（2026-12-24，不升版號）
+
+`state` 多一個選填欄位 `privacy_mode`，讓 Nous 知道鴨子現在的隱私模式（[ADR-0006 §2.3](../docs/adr/ADR-0006-privacy-settings.md)）。第一個用途是鴨子旁邊的對話能不能用家人記憶（[ADR-0011 §3.2](../docs/adr/ADR-0011-duck-memory.md)）。**鴨子端還沒實作**：設定頁的 `privacy.mode` 仍是規劃中。Nous 端在 AIOS 的分支上，只通過單元測試。
+
+| 值（由寬到嚴） | Nous 對鴨子旁邊對話的記憶 |
+|---|---|
+| `normal` | 照常 |
+| `guest`、`night`、`full` | 不取用、不寫入，並照實說 |
+| 其他值 | 當成最嚴的 `full` |
+
+- **`night` 和 `guest` 一樣不用記憶。** 用說的就能從 `guest` 切到 `night`（算收緊），如果 `night` 可以用記憶，訪客一句話就能打開。ADR-0011 §3.2 原本寫夜間可以寫入；要放寬得由使用者決定，而且要先改收緊順序。
+- **不是列舉。** 格式是 `name`（小寫英數與底線）。以後多一個模式時，舊的 Nous 不會因為驗不過而丟掉整則 `state`。
+- **沒有這個欄位**：已經收到 `state` 時，代表是舊版鴨子，照常。**還沒收到 `state`，或已經斷線**：不知道，Nous 先不用記憶。上一次連線留下的 `state` 不算。
+- **一段對話往最嚴的算**：對話中只要出現過 `normal` 以外的值，到下一次喚醒之前都不用記憶。切換時 Nous 會結束已經帶著記憶的通話並重新開始；已經送給語音模型的內容收不回來。
+- **只有鴨子送給 Nous。** Nous 不能用它改鴨子的模式。放寬的規則照 ADR-0006 §3。
+- **鴨子還沒真的做到的模式不要送。** ADR-0006 的訪客模式還包括不辨識身分、不主動找人、不進臥室；這些沒生效前，不能回報 `guest`。
+- 鴨子切換模式時要立刻補送一則 `state`，正常連線時 Nous 約 1 秒內就會知道。鴨子讀不到自己的設定時送 `full`（ADR-0006 §3）。
+
 ## 變更紀錄
 
 v0 之後的變更（都沒有升版號；規則見[版本規則](#版本規則什麼時候可以不升版號2026-12-21-寫明)）：
@@ -206,6 +224,7 @@ v0 之後的變更（都沒有升版號；規則見[版本規則](#版本規則�
 | 2026-12-24（修訂） | `dock_power` 的 params 與 `state.battery.dock_power` 多一個選填欄位 `evidence_age_s`；`state.battery.charging_why` 多一個已知值 `in_mission`，並從封閉列舉改成開放的 name 字串（ADR-0033 §6、§10） | params 是封閉物件，只認得前一列 schema 的鴨子會回 `rejected invalid`。加入時沒有任何鴨子宣告 `hello.dock_power`，第一個宣告的 duckd（批 2）就認得它，所以 Nous 不會送到不認得的一端。`state.battery` 端：#326 之前的 Nous 忽略這些欄位。**放寬 `charging_why` 是版本規則「只新增」之外的例外**，根據是這個欄位當天才由 #326 加入，還沒有任何一端實作或送出，放寬不會讓任何已存在的訊息變成不合法。這個例外只適用這一個欄位，其他封閉列舉不能照辦；只認得前一列 schema 的 Nous 會丟掉帶 `in_mission` 的整則 state，所以 AIOS 直接同步這一版，不先發布前一列那版 |
 | 2026-12-24 | 指令 `move`、`look.relative`、`hello.move_limits`、`hello.look_relative`、`ack.cause`、look 的 `applied.hold_s`（ADR-0034） | 忽略新欄位；新指令與 `relative` 驗不過就回 `rejected invalid`；只送給 hello 帶了支援欄位的鴨子 |
 | 2026-12-24（修訂二） | `state.battery.charging_why` 多一個已知值 `await_reading`（ADR-0033 §4.2） | schema 不變：它是開放的 name 字串，不認得的 Nous 當成「不知道原因」 |
+| 2026-12-24 | `state.privacy_mode`（鴨子端還沒實作） | 舊的 Nous 忽略這個欄位，記憶照舊；舊的鴨子不送，新的 Nous 照常用記憶 |
 
 ## 職責
 
