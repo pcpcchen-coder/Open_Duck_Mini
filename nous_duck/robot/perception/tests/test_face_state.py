@@ -42,7 +42,7 @@ class Run:
 
     def now(self, later=0.0):
         s = self.tr.state(self.t + later)
-        assert check_message(face_state_message(s, 1)) is None
+        assert check_message(face_state_message(s, 1, "on")) is None
         return s.seen, s.bearing, s.why
 
 
@@ -191,11 +191,11 @@ def test_stale_head_reading_is_not_used():
 
 
 def test_message_fields_and_unknown_reasons():
-    m = face_state_message(unknown("mission"), 5)
+    m = face_state_message(unknown("mission"), 5, "on")
     assert m == {"v": 1, "kind": "face_state", "seen": None, "bearing": None, "distance": None, "age_ms": None,
-                 "why": "mission", "t_ms": 5, "mock": False}
+                 "why": "mission", "camera": "on", "t_ms": 5, "mock": False}
     for why in WHY:
-        assert check_message(face_state_message(unknown(why), 1)) is None
+        assert check_message(face_state_message(unknown(why), 1, "off")) is None
     with pytest.raises(ValueError):
         unknown("nobody_home")
     assert BEARINGS == ("left", "center", "right")
@@ -203,7 +203,15 @@ def test_message_fields_and_unknown_reasons():
 
 @pytest.mark.parametrize("bad", [
     {"seen": 1}, {"seen": False, "why": "stale"}, {"seen": None, "why": None}, {"bearing": "left"}, {"distance": 1.0},
-    {"age_ms": -1}, {"age_ms": True}, {"kind": "face"}, {"mock": None}, {"extra": 1}, {"seen": False, "why": None, "age_ms": None},
+    {"age_ms": -1}, {"age_ms": True}, {"kind": "face"}, {"mock": None}, {"camera": None}, {"camera": "broken"},
+    {"seen": False, "why": None, "age_ms": 5, "camera": "off"}, {"seen": False, "why": None, "age_ms": None},
 ])
 def test_check_message_rejects(bad):
-    assert check_message({**face_state_message(unknown("stale"), 1), **bad}) is not None
+    assert check_message({**face_state_message(unknown("stale"), 1, "on"), **bad}) is not None
+
+
+def test_check_message_ignores_extra_fields_but_needs_all_known_ones():
+    m = face_state_message(unknown("stale"), 1, "on")
+    assert check_message({**m, "added_later": 1}) is None
+    for k in m:
+        assert check_message({a: b for a, b in m.items() if a != k}) is not None, k

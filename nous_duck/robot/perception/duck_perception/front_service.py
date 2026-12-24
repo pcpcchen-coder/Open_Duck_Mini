@@ -160,6 +160,8 @@ class FrontObstacleService:
         if self.detector is not None and self.detector.calib_error:
             self.calib_error = self.detector.calib_error
         self.source = None
+        #: 最近一次開不起來或掉線的例外；鏡頭開著時是 None
+        self.open_failure: Exception | None = None
         self.seq = 0
         self._last_requested: float | None = None
         self._next_open = 0.0
@@ -193,8 +195,10 @@ class FrontObstacleService:
             self.source = self.open_source()
             self.counters.opens += 1
             self.counters.last_open_error = None
+            self.open_failure = None
         except CameraError as exc:  # 包含 CameraBlocked（眼睛沒在顯示）
             self.source = None
+            self.open_failure = exc
             self.counters.open_failures += 1
             self.counters.last_open_error = str(exc)[:120]
             self._next_open = now + self.cfg.retry_open_s
@@ -269,6 +273,7 @@ class FrontObstacleService:
             frame = self.source.read()
         except CameraError as exc:  # 掉線（CameraLost）、眼睛停了（CameraBlocked）
             self._close()
+            self.open_failure = exc
             self.counters.last_open_error = str(exc)[:120]
             self._next_open = now + self.cfg.retry_open_s
             self._next_idle_send = 0.0
