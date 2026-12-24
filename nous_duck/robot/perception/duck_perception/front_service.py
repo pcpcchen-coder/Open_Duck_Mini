@@ -1,6 +1,8 @@
 """前方障礙的送出服務（ADR-0029 PR 3）：導航任務期間開鏡頭，把 `front_obstacles` 送給 duck-nav。
 
-    python -m duck_perception.front_service --calib ~/duck/d-line/front_stereo_calib.json
+    python -m duck_perception.camera_service --calib ~/duck/d-line/front_stereo_calib.json
+
+（2026-12-24 起由 `camera_service` 執行；它是唯一會開鏡頭的常駐程式。`python -m duck_perception.front_service` 照舊可用，會轉過去。）
 
 每個週期（預設 10 Hz）：
 
@@ -10,7 +12,7 @@
      都送），任務結束、失敗、被搶車時送 `release`，runner 當掉時 1 s 後自己過期。
      所以這個服務常駐、又有校正檔時，**沒帶 `--front-camera` 的導航任務也會開鏡頭**（只是導航不讀）。這符合
      使用者「只在導航任務期間開」的決定（整合線 2026-12-21 同意）。互動校正程式（`front_calib_run`）送的看路請求
-     也一樣是 `source: mission`，所以重新校正前要先停掉這個服務，不然兩邊會搶同一支鏡頭。
+     也一樣是 `source: mission`；它開鏡頭時會先借（`camera_lock`），這個服務會讓出來，期間送 `camera_off`。
    - `head.actual_deg`、`head.actual_t`：頭的讀回角度與讀回時間（`time.monotonic()`，和拍攝時間同一個時鐘）。
    - `head.look.at_pose`、`head.look.blocked`、`head.owner`。
 2. **鏡頭只在導航任務期間開**（使用者 2026-12-20 決定）：看路請求有效 → 開；請求過期後再等 `grace_s`（預設 5 s，
@@ -37,18 +39,16 @@
 
 from __future__ import annotations
 
-import argparse
 import ipaddress
 import json
 import math
 import socket
-import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from .front_calib import FrontStereoCalib, load_calib
+from .front_calib import FrontStereoCalib
 from .front_obstacles import FrontObstacleDetector, FrontObstacleResult, HeadReading, front_obstacles_message, invalid
 
 DEFAULT_HOST = "127.0.0.1"
@@ -181,6 +181,9 @@ class FrontObstacleService:
             self.source = None
             self.counters.closes += 1
 
+    def close(self) -> None:
+        self._close()
+
     def _try_open(self, now: float) -> None:
         from .uvc import CameraError
 
@@ -226,16 +229,28 @@ class FrontObstacleService:
             return f"head yaw/roll {yaw:.1f}/{roll:.1f} deg"
         return None
 
-    def step(self) -> dict | None:
-        """跑一個週期；回傳這個週期送出的訊息（沒送就 None）。"""
+    def mission_active(self, status: dict | None, now: float) -> bool:
+        """導航任務期間（看路請求有效，或過期還在緩衝期內）。重複呼叫沒有關係。"""
+        if head_from_status(status).requested:
+            self._last_requested = now
+        return self._last_requested is not None and now - self._last_requested <= self.cfg.grace_s
+
+    def step(self, blocked: str | None = None) -> dict | None:
+        """跑一個週期；回傳這個週期送出的訊息（沒送就 None）。
+
+        `blocked`：現在不准開鏡頭的原因（`camera_service` 給的，例如隱私設定）；有給就關鏡頭、送 `camera_off`。
+        """
         from .uvc import CameraError
 
         now = self.clock()
-        head = head_from_status(self.status_fn())
-        if head.requested:
-            self._last_requested = now
-        mission = self._last_requested is not None and now - self._last_requested <= self.cfg.grace_s
+        status = self.status_fn()
+        head = head_from_status(status)
+        mission = self.mission_active(status, now)
 
+        if blocked is not None:
+            self._close()
+            return self._emit_idle(now, invalid("camera_off", head.reading, error=blocked),
+                                   self.cfg.waiting_rate_hz if mission else self.cfg.idle_rate_hz)
         if self.detector is None:  # 沒有校正檔：不開鏡頭
             self._close()
             return self._emit_idle(now, invalid("no_calibration", head.reading, error=self.calib_error),
@@ -280,31 +295,10 @@ class FrontObstacleService:
 
 
 def main(argv: list[str] | None = None) -> int:  # pragma: no cover - 要真的鏡頭與 duckd
-    p = argparse.ArgumentParser(description="ADR-0029 前方障礙送出服務：導航任務期間開鏡頭，送 front_obstacles 給 duck-nav")
-    p.add_argument("--calib", type=Path, required=True, help="雙目校正參數 JSON（front_calibrate 產生）")
-    p.add_argument("--port", type=int, default=DEFAULT_PORT)
-    p.add_argument("--rate", type=float, default=ServiceConfig.rate_hz)
-    args = p.parse_args(argv)
+    """常駐程式只有一個：`camera_service`。這裡留著舊的指令，等於不開人臉的 `camera_service`。"""
+    from .camera_service import main as camera_main
 
-    from .eyes_gate import query_duckd
-    from .uvc import DEFAULT_MODE, StereoMode, UvcStereoSource
-
-    calib, err = load_calib(args.calib)
-    mode = StereoMode(2 * calib.eye_size[0], calib.eye_size[1]) if calib is not None else DEFAULT_MODE
-
-    def open_source():
-        return UvcStereoSource(mode=mode)
-
-    svc = FrontObstacleService(calib, query_duckd, open_source, udp_sender(DEFAULT_HOST, args.port), calib_error=err,
-                               config=ServiceConfig(rate_hz=args.rate))
-    print(json.dumps({"service": "front_obstacles", "port": args.port, "calib": str(args.calib), "calib_error": err}, ensure_ascii=False),
-          file=sys.stderr)
-    try:
-        svc.run()
-    except KeyboardInterrupt:
-        pass
-    print(json.dumps({"counters": svc.counters.__dict__}, ensure_ascii=False), file=sys.stderr)
-    return 0
+    return camera_main(argv)
 
 
 if __name__ == "__main__":  # pragma: no cover
