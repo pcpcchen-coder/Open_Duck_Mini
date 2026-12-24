@@ -38,6 +38,7 @@ duckd 不做語音、視覺、決策（那是 Nous 的事，[ADR-0001](../../doc
 | `duckd/posture.py`、`duckd/postures/postures.json` | 原地蹲低／起立（ADR-0020 草案）：站姿 ↔ 蹲姿一條路徑、時間軸每拍最多前進 0.03 秒、收手停在原地、跟隨誤差自動停住。姿勢檔由 `sim/posture_sim/poses.py` 產生 | 姿勢 |
 | `duckd/settings_in.py` | 讀「[鴨子設定](../settings/README.md)」（ADR-0019）：啟動時讀頭部角速度與活動範圍，之後每秒看一次有沒有變，即時套用功能開關、聽聲轉頭的時間與死區、對話小動作幅度、presence 的表情對應；回報實際在用的值 | 設定 |
 | `duckd/errands.py`、`duckd/errand_gate.py`、`duckd/errand_service.py` | 委託單（ADR-0035）：存檔與狀態機、「沒人在場」總開關與前提檢查、到點判斷與本機介面。`--errands` 才有，**還沒接出發** | 委託單 |
+| `duckd/errand_link.py` | 委託單接 duck-link：五個 `errand_*` 指令、兩個事件、存檔 ↔ 協定的轉換與拒絕原因 | 委託單 |
 | `duckd/mock_hub.py` | **假的** hub（mock）：測試與開發用，不是 Nous，也不是 B 線的 hub | 測試 |
 | [`../deploy/pi4/deploy_duckd.sh`](../deploy/pi4/deploy_duckd.sh) | 部署到 Pi、systemd 服務 `duckd` | A8 |
 
@@ -213,7 +214,7 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 - **單子只有 duckd 一份**（`state.json`，權限 600）：單號、種類、地點 ID、時間、來源、狀態、結果代碼。沒有姓名，沒有自由輸入的欄位。
 - **狀態**：`active` → `preparing` → `running` → `ended`。`result` 是 `completed`、`failed`、`missed`、`voided`、`cancelled`、`reminded`。
 - **只用一次**：出發前先把「用過了」寫進檔案，寫不進去就不出發。duckd 重開時還沒跑完的單子一律結束，不重跑。
-- **上限**：待執行 50 張、30 天內、同地點同一分鐘算重複；時間窗 10 分鐘，過了不補跑。
+- **上限**：還沒結束的（含執行中）50 張、30 天內、同地點同一分鐘算重複；時間窗 10 分鐘，過了不補跑。
 - 排程在自己的執行緒，不在 50 Hz 控制迴圈裡，因為寫檔要等 SD 卡。
 
 本機指令（同一個 UNIX socket，給設定頁用；失敗回 `{"ok": false, "code": …}`）：
@@ -224,14 +225,25 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 | `errand-create` | `place`、`date`（`YYYY-MM-DD`）、`time`（`HH:MM`，鴨子的本地時間） | `errand`、`warnings`（`may_miss`：和別張太近） |
 | `errand-update` | `id`＋同上 | 新的 `errand`、`replaced_id`（舊單作廢，單號會變） |
 | `errand-cancel` | `id` | `errand`；已出發的多 `stopping: true` |
-| `errand-switch` | `enabled` | `switch`；打不開時 `code: prerequisites_not_met` 加 `failed` |
+| `errand-switch` | `enabled` | `switch`；關掉但沒存好時回 `store_write_failed`（現在已經關了），再關一次會重試寫檔；打不開時 `code: prerequisites_not_met` 加 `failed` |
 | `errand-run-verdict` | `run_id`、`smooth` | `place`、`smooth_runs` |
+
+- `rooms[].last_run`：那個房間最近一趟，`{id, ended_at_ms, completed, attended, verdict, can_smooth}`，沒有就是 null。`verdict` 是 null（還沒回答）、`smooth`、`not_smooth`；已回答的只有這一趟還能改，`can_smooth` 為 false 時不收「順利」。
+- 預約檔案讀不到時（`store_unreadable`），除了 `errand-list`，每個指令都拒絕。`errand-list` 照回，但單子是空的，**要先看 `store_problem`，不能當成沒有預約**。
+
+**和 Nous 之間（duck-link）**：有 `--errands` 時 `hello` 帶 `errands: {max: 50}`，收 `errand_list`、`errand_create`、`errand_cancel`、`errand_notice`、`errand_unattended_off`。欄位與拒絕原因照[協定說明](../../protocol/README.md)的對照表。
+
+- 沒有「出發」和「打開總開關」的指令，收到一律拒絕。
+- `errand_create` 要通過在場檢查（和 `go_to` 同一個），來源記 `voice`。其他四個不用在場，任何模式都收。
+- 指令在委託單自己的執行緒處理，ack 之後才送。等太久過期的不做；取消與關總開關例外，晚了也照做。
+- 單子或總開關一變，不管是誰改的，都送事件給 `hello` 帶了 `errands` 的 Nous。斷線時不補送，Nous 重連後用 `errand_list` 補齊。同一個指令造成的事件可能比它的 ack 早到。
+- 驗證層級：單元測試，對手是假的 Nous。沒有和真的 Nous 端對接過，沒有上 Pi。
 
 **總開關的前提**：`tilt_stop`、`under_voltage_stop`、`stop_phrase`、`box_stop` 會擋。它們看 `verifications.json`，紀錄裡有測試版次與相關參數的指紋，和現在的不同就失效；**改了停車邏輯要把 `errand_gate.BLOCKING` 的版次加一**。停止句與紙箱停車的參數在別的程式，duckd 還拿不到，先當成不知道（不成立）。寫紀錄的工具還沒做。
 
 **5 趟**：每個房間各自算，綁地圖檔（含充電座位置）的指紋。失敗、被叫停、傾角停車自動歸零。`rooms` 裡沒走完的房間，預約只提醒。
 
-還沒做：出發流程、有人在場的「現在去叫」（所以 5 趟現在累計不起來）、和 Nous 之間的協定（建立、取消、清單、通知送達）、任務失敗卻沒通知到人時自動關總開關、寫驗證紀錄的工具。
+還沒做：出發流程、有人在場的「現在去叫」（所以 5 趟現在累計不起來）、任務失敗卻沒通知到人時自動關總開關、寫驗證紀錄的工具。
 
 ## 充電座插座：有沒有在充電（`dock_power`，ADR-0033）
 

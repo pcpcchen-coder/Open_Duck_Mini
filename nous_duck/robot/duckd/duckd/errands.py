@@ -142,10 +142,14 @@ class Store:
             raise ValueError("runs")
         return doc
 
-    def commit(self, change):
-        """`change(doc)` 改一份副本；寫檔成功才換上。回傳 change 的回傳值。"""
+    def require_readable(self) -> None:
+        """檔案讀不到時手上是空的，不代表沒有單子：不能拿它回答，也不能寫。"""
         if self.problem == "store_unreadable":
             raise StoreError("store_unreadable", "the errand file cannot be read")
+
+    def commit(self, change):
+        """`change(doc)` 改一份副本；寫檔成功才換上。回傳 change 的回傳值。"""
+        self.require_readable()
         doc = copy.deepcopy(self.doc)
         out = change(doc)
         try:
@@ -184,8 +188,12 @@ class Book:
     def all(self) -> list[dict]:
         return [dict(e) for e in sorted(self.store.doc["errands"], key=lambda e: (e["due_at_ms"], e["created_at_ms"], e["id"]))]
 
+    def unfinished(self) -> list[dict]:
+        """還沒結束的，包含執行中（上限與重複看這些，和 duck-link 的說法一致）。"""
+        return [e for e in self.all() if e["state"] != ENDED]
+
     def pending(self) -> list[dict]:
-        """還沒執行的（上限與重複只看這些）。"""
+        """還沒執行的。"""
         return [e for e in self.all() if e["state"] in (ACTIVE, PREPARING)]
 
     def current(self) -> dict | None:
@@ -207,12 +215,12 @@ class Book:
             raise ErrandError("errand_past", "the time has already passed")
         if due - now_ms > MAX_AHEAD_MS:
             raise ErrandError("errand_too_far", "more than 30 days ahead")
-        others = [e for e in self.pending() if e["id"] != skip]
+        others = [e for e in self.unfinished() if e["id"] != skip]
         for e in others:
             if e["place"] == place and e["due_at_ms"] // 60000 == due // 60000:
                 raise ErrandError("errand_duplicate", "same place and minute already booked", errand_id=e["id"])
         if len(others) >= MAX_PENDING:
-            raise ErrandError("errand_full", f"at most {MAX_PENDING} pending errands")
+            raise ErrandError("errand_full", f"at most {MAX_PENDING} unfinished errands")
 
     def _new(self, place: str, due: int, source: str, now_ms: int) -> dict:
         if source not in SOURCES:
