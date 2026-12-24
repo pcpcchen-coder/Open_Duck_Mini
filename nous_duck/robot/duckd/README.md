@@ -273,7 +273,7 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 - **紀錄**：先寫這一趟的紀錄、再結束單子。寫不進去就兩個一起留著，每一圈再試；存好之前不出發下一張，`returns_to_dock` 是 false。
 - **和 Nous 斷線不會停**：出發後照走（使用者 2026-12-24 的決定）。
 - **一次一趟**：從準備到結束都佔著任務，這段時間 `go_to`、`return_home`、`move` 回 busy。這幾個指令的在場檢查沒有改。
-- **`outcome`**：結束的單子多這一段，只有代碼與 ID。`go`（去程的 `errand.code`）、`door`、`near`、`call`（`inside`／`at_door`）、`calls`（叫了幾次）、`answer`、`returned`（`docked`／`stayed`／`dock_unconfirmed`／`return_failed`）、`return_reason`。沒做到的那一步就沒有欄位。
+- **`outcome`**：結束的單子多這一段，只有代碼與 ID。`go`（去程的 `errand.code`）、`door`、`near`、`call`（`inside`／`at_door`）、`calls`（播完幾次，0～3）、`answer`、`returned`（`docked`／`stayed`／`dock_unconfirmed`／`return_failed`）、`return_reason`。沒做到的那一步就沒有欄位。
 - **完成與失敗**：有叫到人就是 `completed`，沒人回答、被擋下沒回座也算；沒走到、聲音播不出來、中途被叫停或安全停車是 `failed`（或 `cancelled`、`voided`）。
 - **`errand-list` 的 `returns_to_dock`**：`--errand-return-home` 開著，而且這條路線最近一次要回座的那一趟真的 `docked`，才是 true。
 - **`near`**：回程沒動就被擋下時，回程的 `near` 是空的，單子留著去程的，所以「我留在哪裡」看 `outcome.near`。
@@ -295,13 +295,15 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 
 | `result` | 意思 | 單子 |
 |---|---|---|
-| `answered` | 聽到回答。只代表有人回答，不代表叫醒了 | 完成 |
+| `answered` | 至少播完一次之後聽到回答。只代表有人回答，不代表叫醒了 | 完成 |
 | `no_answer` | 叫完、最後一次也聽完了，沒有人回答。叫了幾次看 `outcome.calls` | 完成 |
 | `not_listening` | 有播，但總共超過 10 秒沒在聽，**不能說沒有人回答** | 失敗 `call_not_listening`，留在原地 |
 | `not_played` | 一次都沒播完 | 失敗 `call_not_played`，留在原地 |
 | `interrupted` | 對話太久，沒有叫完 | 失敗 `call_interrupted`，留在原地 |
 
-`calls` 只算播完的次數；播完代表聲音交給播放裝置，不代表有人聽到。
+`calls` 只算播完的次數；播完代表聲音交給播放裝置，不代表有人聽到。一次都還沒播完就收到的「回答」不算（喇叭卡住時，`duck-voice` 也會先回「開始播了」）。
+
+**要跟人說結果的一方（Nous、通知）**：叫了幾次一律用 `outcome.calls`，不能寫死「叫了 3 次」。例如只播完一次、另外兩次沒播成，結果是 `no_answer`、`calls` 是 1，要說「叫了 1 次，沒有人回答」。duckd 自己不組這種句子，只給代碼和次數。
 
 #### 介面（`errand_launch.Caller`）
 
@@ -319,7 +321,7 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 - `nous_connected` 是 false 時，只能播本機那句不含名字的，次數與間隔不變。現在不管有沒有連線都只播這句。
 - 鴨子自己出聲時不算回答。回答在本機比對，聲音不送出去、不存檔。
 - 叫人的時候任務心跳還在送（`phase: calling`），停止句照樣在聽，由 duckd 處理。
-- 回了不認得的內容或出錯，當成 `not_played`。超過 3 次的最長時間（每次 50 秒，另加 30 秒；暫停不算）還沒結束，duckd 會呼叫 `stop`，記成 `call_timeout`。
+- 回了不認得的內容或出錯，當成 `not_played`。超過 3 次的最長時間（每次 50 秒，另加 30 秒；對話暫停不算，最多扣 5 分鐘）還沒結束，duckd 會呼叫 `stop`，記成 `call_timeout`。
 
 ## 充電座插座：有沒有在充電（`dock_power`，ADR-0033）
 

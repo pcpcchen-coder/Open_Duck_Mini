@@ -52,6 +52,10 @@ REST_WAIT_S = 15.0
 CALL_TIMES, CALL_INTERVAL_S, CALL_GRACE_S = 3, 30.0, 30.0
 #: 一次叫人從送出到播完最多多久（errand_call.py 的兩段期限）
 CALL_SAY_MAX_S = 20.0
+#: 對話暫停最多讓叫人的時限延長多少（不照單全收叫人程式回的數字）
+CALL_PAUSE_MAX_S = 300.0
+#: 叫人的程式每圈都出錯時，多久記一次
+CALLER_LOG_EVERY_S = 60.0
 CALL_RESULTS = ("answered", "no_answer", "not_listening", "not_played", "interrupted")
 #: 有叫到（至少播完一次），但這張單子算失敗的結果 → 單子的原因
 CALL_FAILED = {"not_played": "call_not_played", "not_listening": "call_not_listening", "interrupted": "call_interrupted"}
@@ -144,6 +148,7 @@ class ErrandLauncher:
         self._ended: tuple[str, dict] | None = None  # 上一趟的 (單號, poll 的回覆)
         self._procs: list[list] = []  # 已經有結果、還沒退出的子行程：[proc, 從什麼時候, 做到哪一步]
         self._rest_at: float | None = None
+        self._caller_log_at: float | None = None  # 上次記下「叫人的程式出錯」的時間
         self._checks: queue.Queue = queue.Queue()
         self._n = 0
         core.missions.launcher = self
@@ -288,8 +293,11 @@ class ErrandLauncher:
             try:
                 self.caller.step(now)
             except Exception:  # noqa: BLE001 叫人的程式出錯：當成沒播出來，不影響停車與收尾
-                if self.r is not None and self.r["stage"] == "calling":
-                    log.exception("委託單 %s：叫人的程式出錯", self.r["id"])
+                calling = self.r is not None and self.r["stage"] == "calling"
+                if calling or self._caller_log_at is None or now - self._caller_log_at >= CALLER_LOG_EVERY_S:
+                    self._caller_log_at = now
+                    log.exception("叫人的程式出錯（%s）", f"委託單 {self.r['id']} 叫人中" if calling else "沒有在叫人")
+                if calling:
                     self._stop_caller("call_failed")
                     self._call_ended(self.r, now, "not_played")
         self._reap(now)
@@ -541,7 +549,8 @@ class ErrandLauncher:
         try:
             st = self.caller.poll(bool(self.core.connected and self.core.arbiter.lease_ok))
             calls, ended, result = st.get("calls"), st["phase"] == "ended", st.get("result")
-            limit = CALL_TIMES * (CALL_INTERVAL_S + CALL_SAY_MAX_S) + CALL_GRACE_S + float(st.get("paused_s") or 0.0)  # 暫停的時間不算
+            limit = CALL_TIMES * (CALL_INTERVAL_S + CALL_SAY_MAX_S) + CALL_GRACE_S
+            limit += min(max(float(st.get("paused_s") or 0.0), 0.0), CALL_PAUSE_MAX_S)  # 暫停的時間不算
         except Exception:  # noqa: BLE001
             log.exception("委託單 %s：叫人的程式出錯", r["id"])
             self._stop_caller("call_failed")

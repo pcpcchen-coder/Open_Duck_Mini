@@ -12,6 +12,7 @@
 3. 聽 30 s，再叫下一次。
 
 - **對話中**（`call_ack` 的原因是 `conversation`，看 `duck-voice` 的，不看 duckd 自己的）：心跳照送、計時停住；結束後靜 5 s 再接著叫。
+- **有人回答**：至少播完一次之後聽到的才算。`started` 只代表聲音交給了播放程式，喇叭卡住時也會有。
 - **沒在聽不能當成沒有人回答**：總共超過 10 s 沒在聽，結果是 `not_listening`。鴨子自己出聲的那幾秒不算。
 
 都在控制迴圈裡、拿著 core.lock 呼叫，不等待。驗證層級：單元測試（假的 `duck-voice`）＋真的 `duck-voice` 程式配假麥克風、假喇叭；
@@ -110,10 +111,10 @@ class LocalCaller:
         c["talk"] = m["reason"] == "conversation"
         if m["answer"] is None:
             return
-        if c["started"]:
+        if c["done"]:
             self._end("answered")
-        else:  # 還沒出過聲就「有人回答」：誤認。duck-voice 只記第一個，清掉才收得到真的
-            log.info("還沒叫就聽到回答，不算")
+        else:  # 還沒有一次播完就「有人回答」（喇叭卡住也會先回 started）：不算。duck-voice 只記第一個，清掉才收得到真的
+            log.info("還沒播完過就聽到回答，不算")
             self._send({"kind": "call", "id": c["id"], "active": False})
             c.update(ack=None, ack_at=None, beat_at=None)
 
@@ -187,8 +188,7 @@ class LocalCaller:
 
     def _end(self, result: str, cause: str | None = None) -> None:
         c, self.c = self.c, None
-        calls = max(len(c["done"]), 1 if result == "answered" else 0)
-        self.last = {"phase": "ended", "calls": calls, "result": result, "paused_s": c["paused_s"]}
+        self.last = {"phase": "ended", "calls": len(c["done"]), "result": result, "paused_s": c["paused_s"]}
         self._send({"kind": "call", "id": c["id"], "active": False})
         log.info("叫人結束：%s（播完 %d 次，沒在聽 %.0f s）", cause or result, len(c["done"]), c["deaf_s"])
 
