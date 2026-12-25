@@ -13,6 +13,31 @@
 | C6 | 回充 `return_home` | 完成（充電訊號是 mock；V 形導引沒模擬） | 單元測試＋模擬；實機卡硬體 |
 | C7 | 禁區、門、迷路的保護 | 完成 | 單元測試＋模擬 |
 
+## 2026-12-25：叫人起床與回充電座
+
+全部是單元測試、假 duckd、合成畫面與平面模擬，**沒有上 Pi，沒有實機**；相關功能預設都關著。
+
+| 已合併 | 內容 |
+|---|---|
+| [pcpcchen-coder/Open_Duck_Mini#427](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/427) | 回充電座的出發前檢查算進路上的標籤 |
+| [pcpcchen-coder/Open_Duck_Mini#428](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/428) | 走到一半有人講話就停著等，最多 5 分鐘 |
+| [pcpcchen-coder/Open_Duck_Mini#431](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/431) | 進了房間、被擋在目標點前面時就地叫（`room_reached`） |
+| [pcpcchen-coder/Open_Duck_Mini#435](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/435) | 分不清在哪一間時不回報 `room_reached` |
+| [pcpcchen-coder/Open_Duck_Mini#437](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/437) | 出發前檢查算進轉身誤差與抬頭時間 |
+| [pcpcchen-coder/Open_Duck_Mini#438](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/438) | 對話停了 3 秒才接著走 |
+| [pcpcchen-coder/Open_Duck_Mini#440](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/440) | 「我繼續走了」的 10 秒改算整段停車時間 |
+| [pcpcchen-coder/Open_Duck_Mini#441](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/441) | 房間重疊時不在別間的門口叫人；少一張標籤的推算算進白停的誤差 |
+
+**還沒完成**
+
+- [pcpcchen-coder/Open_Duck_Mini#442](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/442)：座前看低標籤的姿勢（`dock_look`）與小標籤的誤差。審查中。
+- [pcpcchen-coder/Open_Duck_Mini#426](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/426)：高 900 mm 的標籤立板。使用者說太大，停用，PR 停放。
+- **充電座標籤**：使用者已把兩張 75 mm 貼在上椅背（[列印檔與貼法](../../../hardware/dock/tags/README.md)、[方案比較](../../validation/dock-low-tag-options-2026-12-25.md)）。實際尺寸還沒回報，鏡頭認不認得到還沒測。
+- 導航、duckd、感知三邊都更新到鴨子上之前，不要在實機打開座前對位（`--errand-dock-align`）。
+- 三邊都合併後，整段串接測試要有一條改用矮標籤。
+- **房間重疊**：地圖只存房間的外接長方形，重疊時有的房間給不出 `room_reached` 或 `at_door`，半路被擋就不會叫人。要解決得讓地圖存房間的真正形狀。
+- [pcpcchen-coder/Open_Duck_Mini#441](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/441) 審查後要補的：釘住「少一張照樣停下來」的測試、同方向少 3 張以上的算法、驗證紀錄「怎麼算」的舊敘述。
+
 ## 怎麼執行
 
 ```bash
