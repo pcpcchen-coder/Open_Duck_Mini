@@ -562,6 +562,12 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
     - 對話中不動，回 `conversation`；對話結束後再送一次會重新抬頭。
     - 回覆固定欄位：`{ok, reached, reason, rising, already, hold_until_s, goal_deg, actual_deg, filtered_v, filtered_v_age_s, throttled}`。`reached` 沒動時是 null；`reason` 見 `core.local_rise` 說明；`throttled` 是 `vcgencmd get_throttled` 的整數（讀不到 null）；`filtered_v` 是 10 s 中位數，抬完要等約 6 s、`filtered_v_age_s` < 2 才反映頭的負載。
     - 驗證層級：單元測試（MockBody），**沒有實機**。
+  - 2026-12-25 **抬頭被斷線打斷就再抬**（使用者：「抬頭被中斷就自動再抬一次」；只有單元測試，沒上 Pi）：抬到對話姿勢途中，duckd 判定和 Nous 斷線（1.5 秒沒收到心跳，包括控制迴圈自己卡住）會停下頭，以前之後就一直低著。現在隔 **10 秒**再抬，最多再抬 **3 次**（`RISE_AGAIN_GAP_S`、`RISE_AGAIN_MAX`，暫定，沒有量測）。
+    - 只在醒著時段、頭是 duckd 自動接手的、而且脖子或頭還比對話姿勢低 6° 以上時抬。連不連得上 Nous 都會抬，和自動接手一樣。
+    - 先等：休息時段、Pi 欠壓、電池預警與過熱等保護、履帶低電壓或故障停車、履帶在動、追蹤、動作或停留中。最多再等 **60 秒**（`RISE_AGAIN_WAIT_S`，暫定），過了就不抬，不會很久以後突然抬頭。
+    - 直接取消：放鬆、停放、停止服務、匯流排借出、手動接手的頭、導航開始看路（之後抬不抬由看路的結束決定），或停止、緊急停止、跌倒。先停止再斷線也算停止。
+    - 被打斷時頭沒跟上指令（例如舵機卡住，差 6° 以上）：3 秒後就放回休息姿勢、關扭力，不等 10 秒。再抬時抬不到，照原本的時限一樣放回。兩種都是 120 秒內不自動接手。
+    - `status` 的 `rise_last.reason` 是 `link_lost`（以前記 `superseded`），`rise_again` 是再抬了幾次、在等什麼、還有幾秒；次數用完是 `gave_up`，等太久是 `expired`；頭卡住時 `rise_last.reason` 是 `stuck`。
   - 2026-12-21 醒著時段（[ADR-0031](../../docs/adr/ADR-0031-awake-head-up.md)，草案；單元測試，沒上 Pi）：
     - 醒著時段（設定 `head.awake_start`／`head.awake_end`，預設 06:00～23:00；**Pi 沒對時就當休息時段**）presence 閒置時，頭的目標是對話姿勢＋東張西望（`head.glance_pitch_deg` ±5°、`head.glance_yaw_deg` ±10°，每 20～40 s 換方向），不是平視。開關 `features.awake_head_up`（預設開）。
     - 醒著時段自己接手抬頭、閒置不放，在不在充電座上都一樣（2026-12-21 第二版，使用者「抬到電壓偏低才放下」）；電池預警（預警解除要再讀到電壓）、過熱 55 °C（45 °C 才再抬）、連續出力 2 小時（休 10 分）放到休息姿勢。`docked_charging` 只回報（沒有充電量測，一律 null）。status 的 `awake.all_day`（第一版叫 `dock_all_day`）。

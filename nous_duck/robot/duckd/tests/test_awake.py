@@ -1,7 +1,9 @@
 """醒著時段（ADR-0031，草案）：時段與對時、醒著閒置＝對話姿勢＋東張西望、座上整天抬頭的保護。MockBody，單元測試，沒有實機。"""
+import logging
 import math
 import random
 import time
+from dataclasses import replace
 
 import pytest
 from conftest import make_harness
@@ -9,7 +11,7 @@ from conftest import make_harness
 from duckd.awake import AwakeSchedule, Glance, in_window, parse_hhmm
 from duckd.body import MockBody
 from duckd.body import EngageError
-from duckd.core import AWAKE_BREAK_S, AWAKE_MAX_ENGAGED_S, AWAKE_TEMP_COOL_S
+from duckd.core import AWAKE_BREAK_S, AWAKE_MAX_ENGAGED_S, AWAKE_TEMP_COOL_S, RISE_AGAIN_GAP_S, RISE_AGAIN_MAX, RISE_AGAIN_WAIT_S, RISE_EXTRA_S, RISE_RETRY_S
 from duckd.limits import Limits
 
 
@@ -310,3 +312,386 @@ def test_rest_without_shutdown_still_comes_back():
     h.core.rest(h.t, "fixture")
     h.run(40.0)
     assert body.engaged
+
+
+# ------------------------------------------------------------------ 抬頭被斷線打斷就再抬（使用者 2026-12-25）
+def _stall(h, seconds=1.6):
+    """控制迴圈卡住：這段時間沒有跑，也沒有收到心跳（2026-12-25 07:12 開機後的情況）。之後心跳照常。"""
+    h.t += seconds
+    h.tick()  # 這一圈判定斷線
+    h.t += 0.02
+    h._next_hb = h.t
+
+
+def _cut(hour=10, at=0.0, **kw):
+    """自動接手、開始抬頭後 `at` 秒被斷線打斷，頭還在低處。"""
+    h, body = _harness(hour=hour, neck=-56.0, head=-37.0, engage=False, **kw)
+    for _ in range(100):
+        if h.core._rise is not None:
+            break
+        h.run(0.02)
+    assert h.core._rise is not None and body.engaged
+    h.run(at)
+    _stall(h)
+    h.run(0.1)
+    assert h.core._rise is None and h.core.rise_last["reason"] == "link_lost" and h.arbiter.lease_ok
+    return h, body
+
+
+def _stick(body):
+    """舵機卡住：指令照走，讀回來的角度不變。"""
+    read, stuck = body.read, dict(body.head)
+
+    def stuck_read(now):
+        r = read(now)
+        return replace(r, head=dict(stuck)) if r.head is not None else r
+
+    body.read = stuck_read
+
+
+def _rising(h):
+    """跑到開始抬為止。"""
+    for _ in range(round((RISE_AGAIN_GAP_S + 1.0) / 0.02)):
+        if h.core._rise is not None:
+            return
+        h.run(0.02)
+    raise AssertionError("沒有開始抬")
+
+
+def _neck(body):
+    return math.degrees(body.head["neck_pitch"])
+
+
+@pytest.mark.parametrize("at", [0.0, 2.0])
+def test_rise_cut_by_a_stall_is_tried_again(at):
+    h, body = _cut(at=at)
+    low = _neck(body)
+    h.run(RISE_AGAIN_GAP_S - 1.0)
+    assert _neck(body) == pytest.approx(low, abs=0.1)  # 還沒到時間：不動
+    h.run(8.0)
+    assert _neck(body) == pytest.approx(5.0, abs=1.0) and h.core.rise_last["reached"] is True
+    assert h.core.rise_again_view(h.t) is None and h.core.auto_engage["engages"] == 1
+
+
+def test_rise_cut_and_nous_really_gone_is_tried_again():
+    """真的斷線：抬頭是本機的事，不需要 Nous（自動接手本來就不看連線）。"""
+    h, body = _harness(neck=-56.0, head=-37.0, engage=False)
+    h.run(1.0)
+    h.heartbeats = False
+    h.arbiter.link_down(h.t)
+    h.run(RISE_AGAIN_GAP_S + 8.0)
+    assert not h.arbiter.lease_ok and _neck(body) == pytest.approx(5.0, abs=1.0)
+
+
+def test_rise_again_has_a_limit():
+    h, body = _cut()
+    starts = 0
+    for _ in range(RISE_AGAIN_MAX + 3):
+        t0 = h.t
+        while h.core._rise is None and h.t - t0 < RISE_AGAIN_GAP_S + 5:
+            h.run(0.02)
+        if h.core._rise is None:
+            break
+        assert h.t - t0 >= RISE_AGAIN_GAP_S - 0.2
+        starts += 1
+        _stall(h)
+        h.run(0.1)
+    assert starts == RISE_AGAIN_MAX
+    assert h.core.rise_again_view(h.t) == {"retries": RISE_AGAIN_MAX, "max": RISE_AGAIN_MAX, "waiting": "gave_up", "next_in_s": None}
+    h.run(300.0)
+    assert h.core._rise is None and _neck(body) < -40
+
+
+def test_stuck_servo_is_relaxed_not_pushed_again_and_again():
+    """再抬時舵機卡住：照原本的時限放回休息姿勢、關扭力，不算進這裡的重試。"""
+    h, body = _cut()
+    _stick(body)
+    h.run(RISE_AGAIN_GAP_S + 30.0)
+    assert h.core.rise_last["reached"] is False and not body.engaged
+    assert h.core.rise_again_view(h.t) is None and h.core.auto_engage["engages"] == 1
+    assert h.core._auto_next_try - h.t > RISE_RETRY_S / 2
+
+
+@pytest.mark.parametrize("how,forever", [
+    (lambda h: h.cmd("stop"), True),
+    (lambda h: (h.core.local_estop("test", h.t), h.core.arbiter.clear_estop_local()), True),
+    (lambda h: h.core.lend_bus("console", 1, h.t), False),
+])
+def test_stop_estop_or_lent_bus_cancels_the_retry(how, forever):
+    h, body = _cut()
+    how(h)
+    h.run(0.1)
+    assert h.core.rise_again_view(h.t) is None
+    if forever:
+        h.run(60.0)
+        assert h.core._rise is None and _neck(body) < -50
+
+
+@pytest.mark.parametrize("name,block,clear", [
+    ("rest_period", lambda h: setattr(h.core, "awake", AwakeSchedule(wall=wall_at(23, 30), synced=lambda: True)),
+     lambda h: setattr(h.core, "awake", AwakeSchedule(wall=wall_at(10), synced=lambda: True))),
+    ("under_voltage", lambda h: setattr(h.core, "read_throttled", lambda: 0x1), lambda h: setattr(h.core, "read_throttled", lambda: 0x0)),
+    # 保護擋著時平常會先放下頭；履帶在動時才會延後，這裡也不能抬
+    ("break", lambda h: (setattr(h.core, "_awake_veto", lambda now, r: "break"), setattr(h.core, "tracks_active", lambda: True)),
+     lambda h: (setattr(h.core, "_awake_veto", lambda now, r: None), setattr(h.core, "tracks_active", lambda: False))),
+    ("driving", lambda h: setattr(h.core, "tracks_active", lambda: True), lambda h: setattr(h.core, "tracks_active", lambda: False)),
+    ("head_in_use", lambda h: setattr(h.core, "tracking", "sound"), lambda h: setattr(h.core, "tracking", "none")),
+])
+def test_retry_waits_while_the_head_should_not_rise(name, block, clear):
+    h, body = _cut()
+    block(h)
+    h.run(RISE_AGAIN_GAP_S + 5.0)
+    assert h.core._rise is None and _neck(body) < -50 and h.core.rise_again_view(h.t)["waiting"] == name
+    clear(h)
+    h.run(8.0)
+    assert _neck(body) == pytest.approx(5.0, abs=1.0)
+
+
+def test_released_by_hand_is_not_retried():
+    h, body = _cut()
+    h.core.features["head_auto_engage"] = False  # 看得出是不是這裡抬的，不是自動接手
+    h.core.rest(h.t, "local")
+    assert h.core.rise_again_view(h.t) is None
+    h.run(60.0)
+    assert not body.engaged
+
+
+def test_manual_head_is_not_raised_after_a_cut():
+    h, body = _harness(neck=-56.0, head=-37.0)
+    h.core.local_rise(h.t)
+    assert h.core._rise is not None and not h.core._auto_engaged
+    _stall(h)
+    h.run(RISE_AGAIN_GAP_S + 8.0)
+    assert h.core.rise_again_view(h.t) is None and _neck(body) < -50
+
+
+def test_look_taking_over_is_not_a_cut():
+    h, body = _harness(neck=-56.0, head=-37.0, engage=False)
+    h.run(1.0)
+    assert h.core._rise is not None
+    h.cmd("look", {"head_yaw": 0.1})
+    h.run(0.1)
+    assert h.core.rise_last["reason"] == "superseded" and h.core.rise_again_view(h.t) is None
+
+
+def test_head_already_up_is_left_alone():
+    """最後幾度才被打斷：頭不低，不用再抬。"""
+    h, body = _harness(neck=-10.0, head=5.0, engage=False)
+    for _ in range(500):
+        if h.core._rise is not None and _neck(body) >= 1.0:
+            break
+        h.run(0.02)
+    assert h.core._rise is not None
+    _stall(h)
+    h.run(0.1)
+    n = h.core.rise_last["at"]
+    h.run(RISE_AGAIN_GAP_S + 3.0)
+    assert h.core.rise_again_view(h.t) is None and h.core.rise_last["at"] == n
+
+
+@pytest.mark.parametrize("why", ["stopping", "parked"])
+def test_stopping_or_parked_is_not_retried(why):
+    h, body = _cut()
+    r = h.core.reading
+    if why == "stopping":
+        h.core.stopping = True
+    else:
+        h.core.begin_release(h.t)
+        h.core.features["awake_head_up"] = False
+        h.run(3.0)
+        assert h.core.parked
+    h.core._rise_again = {"n": 0, "at": h.t, "waiting": None}
+    h.arbiter.halted_by_link = True
+    h.core._rise_again_step(h.t, r)
+    assert h.core.rise_again_view(h.t) is None and h.core._rise is None
+
+
+def test_look_taking_over_the_retry_ends_it():
+    """再抬途中 Nous 用頭看別的地方：不再自己抬。"""
+    h, body = _cut()
+    for _ in range(round((RISE_AGAIN_GAP_S + 1.0) / 0.02)):
+        if h.core._rise is not None:
+            break
+        h.run(0.02)
+    assert h.core._rise is not None
+    h.cmd("look", {"head_yaw": 0.1})
+    h.run(0.1)
+    assert h.core._rise is None and h.core.rise_last["reason"] == "superseded" and h.core.rise_again_view(h.t) is None
+
+
+@pytest.mark.parametrize("before", [1.5, 4.6])
+def test_stuck_servo_cut_while_pushing_is_relaxed_soon(before, caplog):
+    """審查（2026-12-25）：舵機卡住，指令已經走遠或走到目標才被斷線打斷。3 秒內放回休息姿勢、關扭力，不能一直出力。"""
+    caplog.set_level(logging.INFO)
+    h, body = _harness(neck=-56.0, head=-37.0, engage=False)
+    _rising(h)
+    _stick(body)
+    h.run(before)
+    assert h.core._rise is not None and h.arbiter.head_settled() is (before > 4.0)
+    _stall(h)
+    h.run(0.1)
+    assert h.core.rise_again_view(h.t)["retries"] == 0
+    caplog.clear()
+    h.run(RISE_EXTRA_S + 0.1)
+    assert h.core.hold_watch["state"] == "resting" and h.core.rise_again_view(h.t) is None
+    assert h.core.rise_last["reason"] == "stuck" and h.core.rise_last["reached"] is False
+    h.run(20.0)
+    assert not body.engaged and h.core.rise_again_view(h.t) is None and h.core.auto_engage["engages"] == 1
+    assert len([r for r in caplog.records if "再抬（第" in r.getMessage()]) == 0
+    h.run(RISE_RETRY_S - 40.0)
+    assert not body.engaged
+
+
+def test_retry_that_does_not_start_is_dropped(monkeypatch, caplog):
+    """仲裁器沒有接受抬頭：收掉，不是每一圈再試、再記一行。"""
+    caplog.set_level(logging.INFO)
+    h, body = _cut()
+    monkeypatch.setattr(h.arbiter, "rise_goal", lambda *a: False)
+    h.run(RISE_AGAIN_GAP_S + 5.0)
+    assert h.core.rise_again_view(h.t) is None
+    assert len([r for r in caplog.records if "再抬（第" in r.getMessage()]) == 1
+
+
+def _stop(h):
+    h.cmd("stop")
+
+
+def _estop(h):
+    h.core.local_estop("test", h.t)
+
+
+@pytest.mark.parametrize("halt", [_stop, _estop])
+@pytest.mark.parametrize("when", ["waiting", "rising", "rising_again"])
+def test_stopped_then_link_closed_in_the_same_tick(halt, when):
+    """審查（2026-12-25）：停止或急停之後，同一圈內連線關閉。斷線不能改寫「被叫停」，解除之後也不能自己抬。"""
+    if when == "rising":
+        h, body = _harness(neck=-56.0, head=-37.0, engage=False)
+        _rising(h)
+        h.run(0.5)
+    else:
+        h, body = _cut()
+        if when == "rising_again":
+            _rising(h)
+            h.run(0.5)
+    halt(h)
+    h.core.on_close(h.t)
+    h.heartbeats = False
+    h.run(0.1)
+    assert h.core.rise_again_view(h.t) is None and h.core._rise is None and h.core.rise_last["reached"] is None
+    neck = _neck(body)
+    if halt is _estop:
+        h.core.local_clear_estop()
+    h.run(RISE_AGAIN_GAP_S + 20.0)
+    assert _neck(body) <= neck + 1.0 and h.core.rise_again_view(h.t) is None
+
+
+@pytest.mark.parametrize("when", ["rising", "rising_again"])
+def test_manual_engage_while_rising_is_not_a_cut(when):
+    if when == "rising":
+        h, body = _harness(neck=-56.0, head=-37.0, engage=False)
+    else:
+        h, body = _cut()
+    _rising(h)
+    h.run(0.5)
+    h.core.engage(h.t)
+    h.run(0.1)
+    neck = _neck(body)
+    assert h.core.rise_last["reason"] == "superseded" and h.core.rise_again_view(h.t) is None
+    h.run(RISE_AGAIN_GAP_S + 8.0)
+    assert _neck(body) == pytest.approx(neck, abs=1.0)
+
+
+def test_retry_expires_instead_of_rising_much_later():
+    h, body = _cut()
+    h.core.read_throttled = lambda: 0x1
+    h.run(RISE_AGAIN_GAP_S + RISE_AGAIN_WAIT_S - 1.0)
+    assert h.core.rise_again_view(h.t)["waiting"] == "under_voltage"
+    h.run(2.0)
+    assert h.core.rise_again_view(h.t) == {"retries": 0, "max": RISE_AGAIN_MAX, "waiting": "expired", "next_in_s": None}
+    h.core.read_throttled = lambda: 0x0
+    h.run(120.0)
+    assert h.core._rise is None and _neck(body) < -50
+
+
+@pytest.mark.parametrize("kind", ["nav", "look_up"])
+def test_only_rises_to_the_talk_pose_are_retried(kind):
+    h, body = _harness(neck=5.0, head=17.0, engage=False)
+    h.run(8.0)
+    goal = {"neck_pitch": math.radians(-15.0), "head_pitch": math.radians(-10.0)}
+    h.core._begin_rise(h.t, goal=goal, kind=kind, force=True)
+    if kind == "look_up":
+        h.core.nav_look_last = {}
+    h.run(0.1)
+    assert h.core._rise["kind"] == kind
+    _stall(h)
+    h.run(0.1)
+    assert h.core._rise is None and h.core.rise_again_view(h.t) is None
+
+
+def test_retry_waits_for_a_local_look():
+    h, body = _cut()
+    h.core._set_hold("look", h.t + 20.0, "local")
+    h.run(RISE_AGAIN_GAP_S + 2.0)
+    assert h.core._rise is None and h.core.rise_again_view(h.t)["waiting"] == "head_in_use"
+
+
+@pytest.mark.parametrize("how", [
+    lambda h: h.core.local_head_look(h.t),
+    lambda h: setattr(h.core, "_look_up_held", True),
+])
+def test_navigation_looking_cancels_the_retry(how):
+    """看路結束時抬不抬由看路決定（安全原因時不抬）：這裡不能之後又抬起來。"""
+    h, body = _cut()
+    how(h)
+    h.core._rise_again_step(h.t, h.core.reading)
+    assert h.core.rise_again_view(h.t) is None
+
+
+def test_reached_clears_the_retry_at_once():
+    h, body = _cut()
+    _rising(h)
+    assert h.core.rise_again_view(h.t)["retries"] == 1
+    while h.core._rise is not None:  # 有時限（`_rise_step`），不會無限等
+        h.run(0.02)
+    assert h.core.rise_last["reached"] is True and h.core.rise_again_view(h.t) is None
+
+
+def test_error_in_the_retry_check_does_not_break_the_loop(caplog):
+    h, body = _cut()
+
+    def boom(now):
+        raise RuntimeError("test")
+
+    h.core._nav_rise_veto = boom
+    h.run(RISE_AGAIN_GAP_S + 1.0)
+    assert h.core.rise_again_view(h.t) is None and h.core._rise is None and h.core.reading.engaged
+    assert sum("再抬的檢查出錯" in r.getMessage() for r in caplog.records) == 1
+    assert h.core.loop_hz > 40
+
+
+def test_link_lost_again_while_waiting_keeps_the_retry():
+    h, body = _cut()
+    h.run(2.0)
+    _stall(h)
+    h.run(RISE_AGAIN_GAP_S + 8.0)
+    assert _neck(body) == pytest.approx(5.0, abs=1.0)
+
+
+def test_expired_look_down_that_was_cut_goes_back_up():
+    """看路途中控制迴圈卡住：看路請求同時過期，本來就要抬回對話姿勢，這次抬頭又被斷線打斷 → 一樣再抬。
+    導航還活著、又送看路請求就取消，由看路決定。"""
+    for nav_alive in (False, True):
+        h, body = _harness(neck=5.0, head=17.0, engage=False)
+        h.run(8.0)
+        assert h.core.local_head_look(h.t)["ok"]
+        h.run(1.0)
+        _stall(h, 3.0)
+        h.run(0.1)
+        assert h.core.rise_last["reason"] == "link_lost" and h.core.rise_again_view(h.t) is not None
+        if nav_alive:
+            h.core.local_head_look(h.t)
+            h.run(0.1)
+            assert h.core.rise_again_view(h.t) is None
+        else:
+            h.run(RISE_AGAIN_GAP_S + 8.0)
+            assert math.degrees(body.head["head_pitch"]) == pytest.approx(17.0, abs=2.0)
