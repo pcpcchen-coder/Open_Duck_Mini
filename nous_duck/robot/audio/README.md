@@ -176,8 +176,8 @@ duck-voice ─ UDP 8793 ─► {"v":1,"kind":"mission_say_result","id":"…","n"
 - **播的時候停止句照聽**，`mission_ack` 照回 `listening: true`、`degraded: self_playback`。但這一兩秒裡有人喊停可能聽漏，漏多少**沒量**。
 - 同一個 (`id`,`n`) 不重播，再收到只回上一次的結果。格式不對、不認得的 `say` 不回。
 - `reason`：`disabled`、`not_active`、`conversation`、`busy`、`clip_missing`、`clip_bad`、`clip_mock`、`speaker_not_found`、`stopped`、`playback_error`、`playback_timeout`，或音量閘門的原因（例如 `hard_mute`）。`done` 不代表有人聽到。
-- **音檔**：放 `sounds/mission_resume.wav`，和「起床了」一起錄。檔名有 `synthetic`、`fixture` 的一律不播。
-- 驗證層級：單元測試（假喇叭、假麥克風）。合成語音直接餵引擎，沒有誤觸發停止句、喚醒詞或叫人的回答（MeloTTS 3 種速度、macOS `say` 7 個語音）；**沒有經過喇叭和麥克風**，正式音檔錄好後要再測。
+- **音檔**：放 `sounds/mission_resume.wav`，和「起床了」一起錄。合成佔位檔一律不播：看檔名（`synthetic`、`fixture`），`sounds/` 裡的另外比對內容（`config/mock_clips.json`），改了檔名也認得。
+- 驗證層級：單元測試（假喇叭、假麥克風）。合成語音直接餵引擎，沒有誤觸發停止句、喚醒詞或叫人的回答（MeloTTS 3 種速度、macOS `say` 7 個語音）；**沒有經過喇叭和麥克風**，正式音檔錄好後要再測。紀錄與要上機量的項目見 [`mission-say-synthetic-2026-12-25.md`](../../docs/validation/mission-say-synthetic-2026-12-25.md)。
 
 ### 叫人起床：播本機句、聽回答（ADR-0035，2026-12-25，預設關）
 

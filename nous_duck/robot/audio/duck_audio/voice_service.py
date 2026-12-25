@@ -719,6 +719,7 @@ class VoiceService:
         # 從這裡開始佔著喇叭（`_expr_lock`），由 `_play_say` 放開
         self._said.begin(mid, n)
         s = self._saying = _Saying(mid, n, now)
+        self.wake_tick()  # 出聲前就先停止聽喚醒詞與回答，不等下一次檢查
         assert self.loop is not None
         self.loop.run_in_executor(None, self._play_say, s, self.say_lines[m["say"]])
 
@@ -809,8 +810,8 @@ class VoiceService:
             return
         log.info("停止句 %s（任務 %s）", keyword_id, msg["mission_id"])
         self._send_up(msg)
-        if self._saying is not None:  # 先送出停止句，再停自己的聲音
-            self._abort_say(self._saying, "stopped")
+        if (s := self._saying) is not None:  # 先送出停止句，再停自己的聲音。只讀一次：播放執行緒隨時會清掉它
+            self._abort_say(s, "stopped")
 
     def _send_up(self, msg: dict) -> None:
         """送給 duckd 的感知埠（只到 loopback）。只有代號、時間與狀態，沒有任何音訊。"""

@@ -24,6 +24,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from dataclasses import dataclass
@@ -51,9 +52,20 @@ class ClipError(ValueError):
         self.reason = reason
 
 
+#: 合成佔位檔的內容雜湊（`fixtures/` 不會部署到 Pi，所以另外放一份）
+MOCK_CLIPS = Path(__file__).resolve().parents[1] / "config" / "mock_clips.json"
+#: 正式音檔只會放這裡。別的地方不比對內容：整段測試會把佔位檔複製到暫存資料夾，假裝是正式的
+SOUNDS_DIR = Path(__file__).resolve().parents[1] / "sounds"
+
+
 def is_mock_clip(path: Path) -> bool:
-    """合成的佔位檔：檔名有 `synthetic` 或 `fixture`。"""
-    return any(w in path.name for w in ("synthetic", "fixture"))
+    """合成的佔位檔：檔名有 `synthetic` 或 `fixture`，或放在正式的 `sounds/` 裡、內容卻是記錄過的佔位檔（改了檔名）。"""
+    if any(w in path.name for w in ("synthetic", "fixture")):
+        return True
+    if path.resolve().parent != SOUNDS_DIR or not path.is_file():
+        return False
+    known = json.loads(MOCK_CLIPS.read_text(encoding="utf-8"))["sha256"]
+    return hashlib.sha256(path.read_bytes()).hexdigest() in known
 
 
 def read_local_clip(path: Path) -> tuple[np.ndarray, int]:

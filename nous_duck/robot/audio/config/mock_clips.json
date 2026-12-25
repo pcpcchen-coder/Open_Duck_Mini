@@ -1,0 +1,7 @@
+{
+  "comment": "合成佔位檔的內容雜湊（tools/make_speech_fixture.py 產生，不要手改）。改了檔名也認得出來；重新編碼過就認不出來。",
+  "sha256": [
+    "607dab6fc1670680ce1ac8465457818d8cc3f87ad6fe4f7c3fb4cfa0ad717e77",
+    "cca0cf02206c3763504a27616ce9a27cb669bc344add8c2f2a2e8bf1cbe62020"
+  ]
+}
