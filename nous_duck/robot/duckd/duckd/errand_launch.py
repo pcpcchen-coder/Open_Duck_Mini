@@ -47,6 +47,8 @@ RUN_GRACE_S = 30.0
 RUN_PAUSE_MAX_S = 900.0
 #: 走到一半等對話、等完要接著走時請 duck-voice 說一句（「我繼續走了」）。導航在 `progress` 行的 `resumes` 累計次數；多的不理
 RESUME_SAY, RESUMES_MAX = "resume", 99
+#: 一張單子最多說幾次「我繼續走了」（**暫定**，沒有實測依據）：導航回報錯了也不會一直講。超過就不說、照走
+RESUME_SAYS_MAX = 5
 #: 累計等待不會比時間走得快；兩行 progress 的間隔會抖，每一行容許多這麼多
 RUN_PAUSE_SLACK_S = 2.0
 #: 停車時讀不到或超過傾角持續多久才算數（同行駛中的 1 s）
@@ -74,6 +76,8 @@ CALL_FAILED = {"not_played": "call_not_played", "not_listening": "call_not_liste
 #: 車停著的時候控制台接手開車、借走匯流排、或開了自己的導航（控制台優先）
 TAKEN_OVER = "operator_took_over"
 SAFETY = ("tilt", "tilt_unknown", "low_voltage", "drive_mismatch", "estop", "fallen")
+#: 導航說這一趟是被人停下或被接手的（`duck_nav/errand.py` 的 HUMAN_STOP，加上不知道被誰停的）：就算結果寫要叫，也不叫
+HUMAN_STOP = ("local_voice", "operator_preempted", "console_override", "console_gone", "stopped_externally")
 #: 出發前就在目標點上：不走路，直接叫（使用者 2026-12-25：「直接叫」）
 HERE = "already_here"
 #: `room_reached`：進了目的地房間、但被擋在目標點之前，就地叫（使用者 2026-12-25：「叫。」；由導航判定）
@@ -411,6 +415,11 @@ class ErrandLauncher:
         m["resumes"] = v
         if m.get("killed") or m.get("stop_at") is not None:
             return  # 已經被叫停：不能說「我繼續走了」
+        said = self.r["resume_says"] = self.r.get("resume_says", 0) + 1
+        if said > RESUME_SAYS_MAX:
+            if said == RESUME_SAYS_MAX + 1:
+                log.warning("委託單 %s：「我繼續走了」已經說了 %d 次，這張單子不再說", self.r["id"], RESUME_SAYS_MAX)
+            return
         try:
             self.core.voice.mission_say(m["id"], v, RESUME_SAY)
         except Exception:  # noqa: BLE001 說不出來不能影響走路
@@ -589,11 +598,9 @@ class ErrandLauncher:
         m.update(state="running", t_spawn=now, handed_over=False, terminal=False)
         log.warning("委託單 %s：開 tapgo run（%s）", r["id"], r["leg"])
 
-    def _watch_run(self, r: dict, now: float) -> None:
-        """行駛中：履帶自己會停；這裡確保 tapgo 也收掉，單子記得到原因。"""
-        m, c = r["m"], self.core
-        if m.get("killed"):
-            return
+    def _run_safety(self, m: dict) -> str | None:
+        """這一段行駛從開始到現在，duckd 自己看到的安全原因。"""
+        c = self.core
         bad = "estop" if c.arbiter.estop_reason else "fallen" if c.arbiter.fallen else None
         s = c.tracks.last_stop if c.tracks is not None else None
         if bad is None and s is not None and s.get("t", 0.0) >= round(m["t_spawn"], 3) and s.get("cause") in SAFETY:
@@ -602,6 +609,14 @@ class ErrandLauncher:
         # 頭部的低電壓保護（6.6 V）先發生時，履帶是跟著頭放開而停的，導航只看得到「被操作者停」：原因在這裡記對
         if bad is None and ((v is not None and v & 0x1) or (c.reading is not None and "low_voltage" in (c.reading.faults or ()))):
             bad = "low_voltage"
+        return bad
+
+    def _watch_run(self, r: dict, now: float) -> None:
+        """行駛中：履帶自己會停；這裡確保 tapgo 也收掉，單子記得到原因。"""
+        m, c = r["m"], self.core
+        if m.get("killed"):
+            return
+        bad = self._run_safety(m)
         if bad is None:
             hb = c.missions.hb
             if not m["handed_over"] or (hb is not None and hb["id"] == m["id"]):
@@ -617,14 +632,18 @@ class ErrandLauncher:
     def _go_ended(self, r: dict, now: float, info: dict | None, cancelled: bool, why: str | None) -> None:
         if info is not None:
             r["outcome"]["go"] = info["code"]
-        if not cancelled and info is not None and info["code"] == "not_started" and why == HERE:
-            r["outcome"].update(go=HERE, near=r["place"])  # 出發前檢查（30 秒內、位置準）過了，tapgo 再查一次時剛好算在點上：車沒有動，一樣直接叫
-            self._start_calling(r, now, "inside")
-            return
-        if cancelled or info is None or info["call"] == "none":
+        here = info is not None and info["code"] == "not_started" and why == HERE
+        if cancelled or info is None or (info["call"] == "none" and not here):
             self._end(now, False, why or ("nav_bad_output" if info is None else info["code"]))
             return
-        self._start_calling(r, now, info["call"])
+        # 安全原因、被人停下或接手而結束的一律不叫，不管導航的結果寫要不要叫；duckd 剛看到、導航還不知道的也算
+        bad = why if why in SAFETY + HUMAN_STOP else self._run_safety(r["m"]) or self._taken_over(now)
+        if bad is not None:
+            self._end(now, False, bad)
+            return
+        if here:  # 出發前檢查（30 秒內、位置準）過了，tapgo 再查一次時剛好算在點上：車沒有動，一樣直接叫
+            r["outcome"].update(go=HERE, near=r["place"])
+        self._start_calling(r, now, "inside" if here else info["call"])
 
     def _start_calling(self, r: dict, now: float, where: str) -> None:
         r["outcome"]["call"] = where
