@@ -82,6 +82,7 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
                 "rest_after_s": {"release_after": getattr(core, "auto_release_idle_s", None), "park": getattr(core, "park_idle_s", None),
                                  "total": (getattr(core, "auto_release_idle_s", 0) or 0) + (getattr(core, "park_idle_s", 0) or 0)},
                 "rise_last": getattr(core, "rise_last", None),
+                "rise_again": core.rise_again_view(now) if hasattr(core, "rise_again_view") else None,
                 "try_move": core.try_view() if hasattr(core, "try_view") else None,
                 "hello_resends": getattr(core, "hello_resends", None),
                 "awake": core.awake_view(now) if hasattr(core, "awake_view") else None,

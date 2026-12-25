@@ -137,6 +137,8 @@ ACTIVE_STATES = ("wake", "listening", "thinking", "speaking", "working")  # 算�
 NAV_LOOK_HEAD_PITCH_DEFAULT_DEG = -38.0  # 暫定（ADR-0029 §2.1；鏡頭實際俯角待實機量）
 NAV_LOOK_HEAD_PITCH_RANGE_DEG = (-45.0, 0.0)
 NAV_LOOK_TOL = math.radians(5.0)  # 到位容差（重力下垂，暫定 ±5°，待實機量；容差只在這裡定）
+#: 抬到對話姿勢途中被斷線判定打斷、頭還低著（使用者 2026-12-25：「抬頭被中斷就自動再抬一次」）：隔多久再抬、最多幾次（都是暫定，沒有量測）
+RISE_AGAIN_GAP_S, RISE_AGAIN_MAX = 10.0, 3
 RISE_RETRY_S = 120.0  # 抬不起來之後，這麼久之內不再自動接手（不在對話中一直抬、一直失敗）
 REST_TIMEOUT_S = 10.0  # 放到休息姿勢最多等這麼久（systemd 的 TimeoutStopSec 是 15 s）
 MISSION_ACTIONS = ("where", "places", "go_to", "find_person", "return_home", "follow_me", "wait_here")
@@ -271,6 +273,7 @@ class Duckd:
         self.nav_move_last: dict | None = None  # 上一次低頭到看路姿勢的結果（和 rise_last 同格式）
         self._reading_t: float | None = None
         self.rise_last: dict | None = None  # 最近一次抬起的結果（duckd-ctl status）
+        self._rise_again: dict | None = None  # 抬頭被斷線打斷，等著再抬：{n: 已經再抬幾次, at: 最早什麼時候, waiting: 在等什麼}
         self.expression_map = dict(EXPRESSION)
         self.tracking = "none"
         self.tracking_paused = False
@@ -1135,6 +1138,7 @@ class Duckd:
             actual = self.body.engage()
             self.arbiter.enable_head(actual)
             self._home = dict(actual)
+            self._rise_again = None
             self.parked_since = None
             self.hold_watch.update(state="active", reason="", since=round(now, 2))
             self.reading = self.body.read(now)
@@ -1718,6 +1722,7 @@ class Duckd:
             self._cancel_gesture("interrupted")
             self._end_tracking()
             self.presence_motion = False
+            self._rise_again = None
             self._clear_hold("release")
             if self._rise is not None:
                 self._end_rise(now, None, "release")
@@ -2093,12 +2098,18 @@ class Duckd:
     def _rise_step(self, now: float, r: BodyReading) -> None:
         a, rise = self.arbiter, self._rise
         if a.head_source != "local":  # look 等更高優先的指令接手了：不再等
-            self._end_rise(now, None, "superseded")
+            cut = a.head_source == "none" and a.halted_by_link and rise["kind"] == "talk"
+            self._end_rise(now, None, "link_lost" if cut else "superseded")
+            if cut:
+                self._rise_cut(now)
+            elif self._rise_again is not None:
+                self._rise_again = None  # 別人接手了頭，或被停止、急停叫停：不再自己抬
             return
         goal = rise["goal"]
         near = r.head is not None and all(abs(r.head[n] - goal[n]) <= RISE_TOL for n in goal)
         if a.head_settled() and near:
             self._end_rise(now, True, "")
+            self._rise_again = None
         elif now >= rise["until"]:
             # 抬不到（新頭殼重、電壓掉）：不一直頂著（脖子低於一般範圍時，仲裁器只准往上，在原地接手也會一直頂），
             # 放回休息姿勢、關扭力；一段時間內不再自動接手
@@ -2107,6 +2118,51 @@ class Duckd:
             self.auto_engage.update(state="blocked", reason=f"叫醒後抬不到對話姿勢，{int(RISE_RETRY_S)} 秒內不再自動出力")
             self.auto_engage["failures"] += 1
             self.begin_release(now, relax=True, why="rise timeout")
+
+    def _rise_cut(self, now: float) -> None:
+        """抬到對話姿勢途中被斷線判定叫停。抬頭是本機的事、不需要 Nous，但斷線會停下所有動作，之後沒有別的地方會再抬。"""
+        n = 0 if self._rise_again is None else self._rise_again["n"]
+        if n >= RISE_AGAIN_MAX:
+            log.warning("抬頭被斷線打斷，已經再抬 %d 次，不再試（下次對話開始或重新接手時才會再抬）", n)
+            self._rise_again = {"n": n, "at": None, "waiting": "gave_up"}
+            return
+        self._rise_again = {"n": n, "at": now + RISE_AGAIN_GAP_S, "waiting": None}
+        log.info("抬頭被斷線打斷：頭還低著的話，%.0f 秒後再抬一次（第 %d／%d 次）", RISE_AGAIN_GAP_S, n + 1, RISE_AGAIN_MAX)
+
+    def rise_again_view(self, now: float) -> dict | None:
+        g = self._rise_again
+        return None if g is None else {"retries": g["n"], "max": RISE_AGAIN_MAX, "waiting": g["waiting"],
+                                       "next_in_s": None if g["at"] is None else round(max(0.0, g["at"] - now), 1)}
+
+    def _rise_again_step(self, now: float, r: BodyReading) -> None:
+        """抬頭被斷線打斷之後再抬。只在原本就該抬著（醒著時段整天抬頭、自動接手的頭、沒有保護擋著）而且頭還低著時做；
+        別的來源在用頭、履帶在動時先等。抬不到由 `_rise_step` 的時限處理：放回休息姿勢、關扭力。"""
+        g = self._rise_again
+        if g is None or g["at"] is None or self._rise is not None:
+            return
+        if (self.stopping or not r.engaged or self.parked or not self._auto_engaged or self._releasing_until is not None
+                or not self.arbiter.halted_by_link):
+            self._rise_again = None  # 放鬆、停放、手動接手的頭、匯流排借出，或之後又被停止、急停、跌倒、保護叫停：不是這裡該抬的
+            return
+        if now < g["at"]:
+            return
+        goal = self._pose_goal("talk")
+        if r.head is None or max(goal[n] - r.head[n] for n in ("neck_pitch", "head_pitch")) <= RISE_TOL:
+            if r.head is not None:
+                self._rise_again = None  # 已經不低了
+            return
+        v = self.read_throttled()
+        why = ("rest_period" if not self._awake_hold_wants(now) else
+               self._awake_veto(now, r) or ("under_voltage" if v is not None and v & 0x1 else None) or
+               ("head_in_use" if (self.player.active or self.tracking != "none" or self._hold_active(now)
+                                  or self._nav_requested(now) or self._look_up_held) else
+                "driving" if self.tracks_active() else None))
+        g["waiting"] = why
+        if why is not None:
+            return
+        g["n"] += 1
+        log.info("抬頭被斷線打斷過、頭還低著：再抬（第 %d／%d 次）", g["n"], RISE_AGAIN_MAX)
+        self._begin_rise(now)
 
     def _end_rise(self, now: float, reached: bool | None, why: str) -> None:
         rise, self._rise = self._rise, None
@@ -2758,6 +2814,7 @@ class Duckd:
             self._dock_step(now)
             self._auto_engage_step(now, r)
             r = self.reading  # 接手或放開後重讀過
+            self._rise_again_step(now, r)
             if self._nav_look is not None and not self._nav_requested(now):
                 self._end_nav_look(now, "expired", rise=True)  # 導航當掉（不再續送）：像 deadman，頭抬回對話姿勢
             if self._look_up_held:

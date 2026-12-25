@@ -75,6 +75,7 @@ class SafetyArbiter:
         self.head_speed: dict[str, float] = {}
         self.head_ref: dict[str, float] | None = None
         self.head_source = "none"  # none / look / stream
+        self.halted_by_link = False  # 頭最近一次被叫停是因為斷線（不是 stop、緊急停止、跌倒）
         self.head_deadline = math.inf
         # 走路
         self.paused = True  # 以暫停狀態啟動（ADR-0009 §2.5）
@@ -108,12 +109,14 @@ class SafetyArbiter:
             return
         self.lease_ok = False
         self._halt(now)
+        self.halted_by_link = True
         self._lost_reported = True
         self._events.append(("link_lost", {}))
 
     # ------------------------------------------------------------ 共用
     def _halt(self, now: float) -> None:
         """停止所有動作：頭停在目前的設定值，速度目標歸零（加速度限制下減速）。"""
+        self.halted_by_link = False
         self.head_goal = dict(self.head_cmd)
         self.head_source = "none"
         self.head_deadline = math.inf
