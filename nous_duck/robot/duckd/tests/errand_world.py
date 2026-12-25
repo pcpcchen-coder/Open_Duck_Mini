@@ -170,7 +170,8 @@ class SyncRelay(PresenceRelay):
 
 
 class World:
-    def __init__(self, tmp_path, monkeypatch, *, clip=True, door_closed=False, return_home=True, find_tags=True, dock_align=True, talk=(5, 20), plug_sees=True):
+    def __init__(self, tmp_path, monkeypatch, *, clip=True, door_closed=False, return_home=True, find_tags=True, dock_align=True, talk=(5, 20), plug_sees=True, low_tags=False):
+        self.low_tags = low_tags
         import_siblings(monkeypatch)
         from duck_nav import tapgo as T
         from duck_nav.geometry import Pose2D, compose
@@ -258,7 +259,7 @@ class World:
             def too_dark(self, img):
                 return False
 
-            def detect(_, img, head, sizes):
+            def detect(_, img, head, sizes, **_kw):  # 感知端可能多帶找法的選項（例如銳化），幾何算的用不到
                 return [TagPose(o.tag_id, o.x, o.y, 0.9, o.yaw, o.sigma_xy, o.sigma_yaw, 1.0, False)
                         for o in tagcam.observe(self.car.pose, head.pitch) if o.tag_id in sizes]
 
@@ -287,10 +288,11 @@ class World:
         like = next(q for q in d["places"] if q["id"] == "hallway")
         d["places"] += [{**like, "id": i, "room": room, "pose": [x, y]} for i, (room, x, y) in PLACES.items()]
         tags = [(i, *t) for i, t in enumerate(ROUTE_TAGS)]
-        for i, y in enumerate((-0.15, 0.15)):
+        ys, z_dock, size = ((-0.05, 0.05), 0.34, 0.075) if self.low_tags else ((-0.15, 0.15), 0.7, 0.15)  # 低的：直接貼在上椅背
+        for i, y in enumerate(ys):
             q = compose(dock.pose, Pose2D(0.06, y, 0.0))
-            tags.append((100 + i, q.x, q.y, q.yaw, 0.7))
-        d["tags"] = [{"id": i, "family": "tag36h11", "size_m": 0.15, "pose": {"x": x, "y": y, "z": z, "yaw": yaw}} for i, x, y, yaw, z in tags]
+            tags.append((100 + i, q.x, q.y, q.yaw, z_dock))
+        d["tags"] = [{"id": i, "family": "tag36h11", "size_m": size if i >= 100 else 0.15, "pose": {"x": x, "y": y, "z": z, "yaw": yaw}} for i, x, y, yaw, z in tags]
         p.write_text(json.dumps(d))
         return p, doc
 

@@ -5,7 +5,7 @@ import math
 import numpy as np
 import pytest
 
-from duck_nav.dockalign import AlignConfig, Look, dock_tags, solve
+from duck_nav.dockalign import AlignConfig, Look, dock_look_pose, dock_tags, solve
 from duck_nav.geometry import Pose2D, compose, to_body, wrap
 from duck_nav.mapfile import Tag
 from duck_nav.tagview import HeadCam
@@ -86,3 +86,22 @@ def test_only_tags_on_the_dock_count():
     out = dock_tags(SimpleNamespace(dock=dock, tags={t.id: t for t in (on, side, back)}), CFG)
     assert list(out) == [1] and out[1].x == pytest.approx(0.05) and out[1].y == pytest.approx(-0.1)
     assert dock_tags(SimpleNamespace(dock=None, tags={1: on}), CFG) == {}
+
+
+def test_small_tags_are_trusted_less_and_big_ones_not_more():
+    """距離與朝向誤差照標籤大小放大：75 mm 比 150 mm 不準，200 mm 不會因此變得更準；沒給大小和以前一樣。"""
+    far, near = Pose2D(1.25, 0.0, math.pi), Pose2D(0.72, 0.0, math.pi)
+    looks = [look(far, far, TWO), look(near, near, TWO)]
+
+    def e95(size):
+        return solve(looks, TWO, far, (0.05, 0.05), CAM, CFG, size and dict.fromkeys(TWO, size)).end_95_m(0.6, CFG.turn_sigma)
+    assert e95(0.075) > e95(0.15) == e95(0.2) == e95(None)
+
+
+@pytest.mark.parametrize("zs,want", [((0.34, 0.34), "dock_look"), ((0.7, 0.7), "look_up"), ((0.34, 0.8), "look_up"), ((), "look_up")])
+def test_low_dock_tags_need_the_level_pose(zs, want):
+    from types import SimpleNamespace
+    dock = SimpleNamespace(pose=Pose2D(0.0, 0.0, 0.0))
+    tags = {i: Tag(i, 0.075, 0.06, 0.1 * i, z, 0.0) for i, z in enumerate(zs)}
+    tags[9] = Tag(9, 0.15, 2.0, 0.0, 0.2, 0.0)  # 不在充電座上的不算
+    assert dock_look_pose(SimpleNamespace(dock=dock, tags=tags), CFG) == want
