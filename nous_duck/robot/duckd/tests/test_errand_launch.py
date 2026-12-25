@@ -1413,6 +1413,41 @@ def test_stopped_duck_does_not_say_it_keeps_going(make):
     assert v.said == []
 
 
+def test_resume_line_has_a_limit_per_errand(make, caplog):
+    """導航一直加 `resumes`：說到上限就不再說，照走；去程和回程合起來算。"""
+    r, eid = _running(make)
+    v = SayVoice(r)
+    n = el.RESUME_SAYS_MAX - 1
+    for i in range(1, n + 1):
+        _progress(r, eid, resumes=i)
+    assert len(v.said) == n
+    r.result("go", "arrived", ok=True, call="inside")
+    r.go(1)
+    r.caller.end("answered")
+    r.until_proc(2)
+    r.beat("return")
+    for i in range(1, 30):
+        r.procs[-1].say(type="progress", phase="returning", resumes=i)
+        r.beat("return")
+        r.listen(f"{eid}_return")
+        r.run(0.1)
+    assert v.said[n:] == [(f"{eid}_return", 1, "resume")]
+    assert sum("不再說" in x.getMessage() for x in caplog.records) == 1
+    assert not r.procs[-1].stdin_closed
+
+
+def test_console_takes_over_while_waiting_for_a_conversation(make):
+    """等對話時控制台接手：行駛中由導航讓開並回報；單子結束，不叫、不說「我繼續走了」、不回去。"""
+    r, eid = _running(make)
+    v = SayVoice(r)
+    _drive(r, eid, 60, lambda t: t)
+    r.tracks.owner_view = lambda now: {"source": "operator"}
+    r.result("go", "stopped", reason="cancelled", cause="operator_preempted")
+    r.go(3)
+    assert r.end(eid)[:2] == ("failed", "operator_preempted")
+    assert not r.caller.requests and v.said == [] and len(r.procs) == 1
+
+
 def test_result_of_the_resume_line_is_only_logged(make, caplog):
     caplog.set_level("INFO")
     r, eid = _running(make)
@@ -1591,6 +1626,80 @@ def test_contradicting_room_reached_results_do_not_call(make, ok, call):
     r.result("go", "room_reached", ok=ok, call=call)
     r.go(1)
     assert r.end(eid)[0] == "failed" and not r.caller.requests
+
+
+CALLING = [("arrived", True, "inside"), ("room_reached", False, "inside"), ("door_closed", False, "at_door"),
+           ("room_unreachable", False, "at_door")]
+
+
+@pytest.mark.parametrize("cause", [*el.SAFETY, *el.HUMAN_STOP])
+@pytest.mark.parametrize("code,ok,call", CALLING)
+def test_trip_ended_for_safety_never_calls(make, code, ok, call, cause):
+    """導航的結果寫要叫，但原因是安全或被人停下：不叫、不回去。"""
+    r = make(return_home=True)
+    eid = r.depart()
+    r.result("go", code, ok=ok, call=call, near="hall", reason="cancelled", cause=cause)
+    r.go(3)
+    result, reason, out = r.end(eid)
+    assert result in ("failed", "voided") and reason == cause and out == {"go": code, "near": "hall"}
+    assert not r.caller.requests and len(r.procs) == 1
+
+
+@pytest.mark.parametrize("code,ok,call", CALLING)
+@pytest.mark.parametrize("why,setup", [
+    ("tilt", lambda r: setattr(r.tracks, "last_stop", {"t": round(r.h.t, 3), "cause": "tilt"})),
+    ("low_voltage", lambda r: setattr(r.tracks, "last_stop", {"t": round(r.h.t, 3), "cause": "low_voltage"})),
+    ("low_voltage", lambda r: setattr(r.core, "read_throttled", lambda: 0x1)),
+    ("estop", lambda r: setattr(r.core.arbiter, "estop_reason", "test")),
+    ("operator_took_over", lambda r: setattr(r.tracks, "owner_view", lambda now: {"source": "operator"})),
+    ("operator_took_over", lambda r: setattr(r.core, "bus_lent", {"holder": "console", "pid": 1, "since": 0.0, "was_engaged": True})),
+])
+def test_safety_seen_by_duckd_as_the_result_arrives_does_not_call(make, code, ok, call, why, setup):
+    """結果和安全原因同一刻到：導航還不知道，duckd 已經看到。"""
+    r = make()
+    eid = r.depart()
+    r.beat()
+    m = r.launcher.r["m"]
+    setup(r)
+    out = {"ok": ok, "errand": {"leg": "go", "code": code, "call": call}}
+    with r.core.lock:
+        r.launcher.leg_ended(r.h.t, out)
+    assert m["state"] == "errand" and not r.caller.requests
+    r.core.bus_lent = None
+    r.go(1)
+    assert r.end(eid)[1] == why
+
+
+def test_safety_stop_of_an_earlier_trip_does_not_silence_this_one(make):
+    r = make()
+    r.tracks.last_stop = {"t": round(r.h.t, 3), "cause": "low_voltage"}
+    r.arrive()
+    assert len(r.caller.requests) == 1
+
+
+@pytest.mark.parametrize("by", ["check", "run"])
+def test_already_in_the_room_then_drives_home(make, by):
+    """已經在房間、回程開著：叫完自己回充電座（使用者 2026-12-24：「自己回充電座。」）。"""
+    r = make(return_home=True)
+    if by == "check":
+        _here(r)
+        eid = r.book_now()
+        r.go(6)
+        assert not r.procs
+    else:
+        eid = r.depart()
+        r.result("go", "not_started", code="already_here", cause="already_here")
+        r.go(1)
+    n = len(r.procs)
+    assert len(r.caller.requests) == 1
+    r.check_out = {"ok": True, "code": None}  # 回程的檢查：充電座不在這裡
+    r.caller.end("answered")
+    r.until_proc(n + 1)
+    assert len(r.procs) == n + 1 and "--return-home" in r.procs[-1].cmd
+    r.result("return", "docked", ok=True)
+    r.go(1)
+    result, reason, out = r.end(eid)
+    assert (result, reason, out["go"], out["returned"]) == ("completed", None, "already_here", "docked")
 
 
 def test_refused_return_keeps_where_the_duck_is(make):
