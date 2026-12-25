@@ -6,6 +6,9 @@
 2. 路上任何一張標籤沒看到（掉了、被擋、認不出來），還是低於上限。充電座上的標籤整組算一張。
 3. 上一段路真的靠標籤修正成功過（位姿檔的 `tag_seen`）：標籤、鏡頭、感知端剛才是好的。
 
+沒算進去的（放行不等於一定回得到）：照地圖的幾何看得到就當成認得出來，沒算失焦、反光、太暗、有人擋住；沒算打滑、繞開障礙
+多走的路。第 2 條只保證少一張（組）標籤還過得了。出發後估不準照樣停車。
+
 驗證層級：單元測試＋用存檔的平面模擬重算（mock）。觀測誤差是導航設定的假設值，沒有實機量過。
 """
 
@@ -48,6 +51,8 @@ def predict_tags(duck_map, cfg, cm, start: Pose2D, sigma_xy: float, sigma_yaw: f
     loc, cam = Localizer(duck_map, cfg.localizer), HeadCam()
     loc.set_pose(start, sigma_xy, sigma_yaw)
     yaw, worst, ok, skip, in_time = start.yaw, sigma_xy, True, 0.0, 0
+    # 開了座前對位：抬頭看的時間要留給座前（`Navigator._tag_maybe_start`）。每次停車當成看滿一個方向的上限
+    reserve, looked_s = (cfg.tag_max_views + 2) * cfg.tag_look_timeout_s, 0.0
     used: list[int] = []
 
     def step(vx: float, wz: float) -> None:
@@ -63,13 +68,17 @@ def predict_tags(duck_map, cfg, cm, start: Pose2D, sigma_xy: float, sigma_yaw: f
         yaw = to
 
     def look(x: float, y: float) -> None:
-        nonlocal skip, in_time
+        nonlocal skip, in_time, looked_s
+        if cfg.dock_align and looked_s + reserve > cfg.align.look_budget_s:
+            return
         if loc.pos_sigma <= max(cfg.tag_soft_sigma_m, skip) or cm.blocked_xy(x, y):
             return
-        here = Pose2D(x, y, yaw)
-        views = plan_views(duck_map, here, cam, cfg.tag_max_range_m)
+        views = plan_views(duck_map, Pose2D(x, y, yaw), cam, cfg.tag_max_range_m)
         if not views:
             return
+        ahead = yaw
+        turn(views[0][1])  # 轉過去看，看完再轉回來，兩段的誤差都算
+        here = Pose2D(x, y, yaw)
         tag = duck_map.tags[views[0][0]]
         o = compose(inverse(here), tag.pose)
         r = math.hypot(o.x, o.y)
@@ -78,6 +87,8 @@ def predict_tags(duck_map, cfg, cm, start: Pose2D, sigma_xy: float, sigma_yaw: f
         used.append(tag.id)
         in_time += ok
         skip = loc.pos_sigma + cfg.tag_retry_growth_m
+        looked_s += cfg.tag_look_timeout_s
+        turn(ahead)
 
     for a, b in zip(path, path[1:]):
         seg = math.hypot(b[0] - a[0], b[1] - a[1])

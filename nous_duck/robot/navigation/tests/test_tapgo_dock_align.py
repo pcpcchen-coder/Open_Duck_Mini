@@ -149,6 +149,22 @@ def test_far_return_goes_home_when_the_tags_can_be_seen(homed, tmp_path, monkeyp
     assert w.rig.on
 
 
+def test_looking_and_not_seeing_any_tag_clears_tag_seen(homed, tmp_path, monkeypatch, capsys, tl):
+    """之前看到過，這趟有找卻都沒看到：位姿檔變回否，回程不能再靠它放行。"""
+    w = World(homed, tmp_path, monkeypatch, tl, route=ROOM_TAGS)
+    real = T.current_pose
+
+    def seen_before(*a, **kw):
+        st, *rest = real(*a, **kw)
+        return (T.replace(st, tag_seen=True), *rest)
+
+    monkeypatch.setattr(T, "current_pose", seen_before)
+    w.eyes.tagcam = HeadTagCamera(T.replace(load_map(w.path), tags={}), seed=3)  # 影像正常，但沒有標籤
+    _, go, out, _ = w.run(capsys, "--place", "brother_far", "--find-tags")
+    details = {(o.get("data") or {}).get("detail") for o in out if o["type"] == "event"}
+    assert "tag_not_seen" in details and "tag_fix" not in details and go["pose"]["tag_seen"] is False
+
+
 @pytest.mark.parametrize("route,go_args,why", [
     ([(6.9, 1.0, math.pi, 0.9)], ["--find-tags"], "none_in_time"),  # 路上沒有標籤（唯一一張在別的房間）：充電座上的要走到客廳才看得到，太晚了
     (ROOM_TAGS, [], "one_missing"),  # 去程沒有找標籤，到的時候已經不準：房間裡那張沒看到就回不來

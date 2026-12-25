@@ -41,6 +41,9 @@ class Trial:
         self.map = ErrandLoop(layout, 0).map
         self.cfg = stage1_navigator(self.map, speed=ER.SPEED, turn_rate=ER.TURN_RATE).cfg
         self.cm = CostMap(self.map, self.cfg.planner)
+        # 充電座上有標籤就當成有開座前對位：路上的抬頭時間要替它留（`tagpredict`）
+        self.align = bool(dock_tags(self.map, AlignConfig()))
+        self.cfg = replace(self.cfg, dock_align=self.align)
         self.checker = T.Checker(self.map, speed=ER.SPEED, turn_rate=ER.TURN_RATE)
         *goal, self.goal_yaw = T.home_dock_goal(self.map, ER.SPEED, ER.TURN_RATE)
         self.goal = tuple(goal)
@@ -69,7 +72,8 @@ class Trial:
 
         w, end, n = worst()
         ones = [worst(d)[0] for d in self.drops]
-        new = self.checker.check(T.PoseState(p, sigma, sy, "trial", tag_seen=seen), *self.goal, self.goal_yaw, here_ok=True, suggest=False, use_tags=True)
+        new = self.checker.check(T.PoseState(p, sigma, sy, "trial", tag_seen=seen), *self.goal, self.goal_yaw, here_ok=True, suggest=False, use_tags=True,
+                                 dock_align=self.align)
         return {"sigma_yaw": sy, "odom": old["ok"], "odom_sigma": old["predicted_sigma_m"], "tags": w < lim, "tags_worst": round(w, 3), "tags_end": round(end, 3),
                 "looks": n, "seen": new["ok"], "code": new["code"], "any1": w < lim and max(ones, default=w) < lim, "any1_worst": round(max(ones, default=w), 3)}
 
