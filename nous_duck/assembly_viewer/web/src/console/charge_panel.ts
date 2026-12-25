@@ -126,7 +126,7 @@ export class ChargePanel {
     const rows: [string, string][] = [
       [ongoing ? "這次開始" : "上次充電", ongoing ? this.startText(s) : this.whenText(s)],
       [ongoing ? "已經充了" : "充了多久", duration(s.end - s.start)],
-      ["插座送出的電", `${s.wh.toFixed(1)} Wh`],
+      ["插座送出的電（推算）", `約 ${s.wh.toFixed(1)} Wh`],
       ["電池電壓", voltageText(s)],
     ];
     for (const [k, v] of rows) {
@@ -182,7 +182,7 @@ export class ChargePanel {
         ul.className = "ch-list";
         for (const s of d.sessions.slice(from, to)) {
           const li = ul.appendChild(document.createElement("li"));
-          li.appendChild(document.createElement("strong")).textContent = `${s.wh.toFixed(1)} Wh`;
+          li.appendChild(document.createElement("strong")).textContent = `約 ${s.wh.toFixed(1)} Wh`;
           li.append(`　${duration(s.end - s.start)}・${this.whenText(s)}`, document.createElement("br"), `電池 ${voltageText(s)}`);
         }
         return ul;
@@ -195,13 +195,13 @@ export class ChargePanel {
         list.appendChild(more);
       }
     } else list.textContent = this.error ? "" : d ? "這段時間沒有充電紀錄。" : "讀取中…";
-    this.q("#ch-days").replaceChildren(table(["日期", "插座送出 Wh"], [...(d?.days ?? [])].reverse().map((x) => [x.day, x.wh.toFixed(1)])));
+    this.q("#ch-days").replaceChildren(table(["日期", "插座送出 Wh（推算）"], [...(d?.days ?? [])].reverse().map((x) => [x.day, x.wh.toFixed(1)])));
     const notes = [];
     if (this.error) notes.push(`讀不到充電紀錄：${this.error}${d ? "（上面是之前讀到的）" : ""}`);
     if (d?.error) notes.push(`現在記不進去：${d.error}`);
     const gap = d?.sessions.reduce((a, s) => a + (s.gap_s >= 120 ? s.gap_s : 0), 0) ?? 0;
     if (gap) notes.push(`充電中有 ${duration(gap)}讀不到插座，那段的電沒有算進去，實際會多一點。`);
-    notes.push("Wh 是牆上的插座送出的電，包含變壓器和充電板的損耗，不等於充進電池的電。充電中的電壓會比拿開後高一點。");
+    notes.push("Wh 是推算的：插座的功率（約 30 秒一筆）乘上時間，不是電表讀數。它是牆上那一端的電，包含變壓器和充電板的損耗，不等於充進電池的電。充電中的電壓會比拿開後高一點。");
     this.q("#ch-note").textContent = notes.join(" ");
     this.draw();
   }
