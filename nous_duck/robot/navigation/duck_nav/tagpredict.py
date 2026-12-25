@@ -1,0 +1,117 @@
+"""出發前檢查算進路上的標籤（ADR-0037 §6）：沿規劃的路推算不確定度，照地圖看得到標籤的地方就當成修正一次。純計算，不送指令。
+
+只給回充電座用。只算里程就過得了的不會走到這裡；過不了時，下面三個都成立才放行（`judge`）：
+
+1. 全程的不確定度都低於上限。
+2. 路上任何一張標籤沒看到（掉了、被擋、認不出來），還是低於上限。充電座上的標籤整組算一張。
+3. 上一段路真的靠標籤修正成功過（位姿檔的 `tag_seen`）：標籤、鏡頭、感知端剛才是好的。
+
+驗證層級：單元測試＋用存檔的平面模擬重算（mock）。觀測誤差是導航設定的假設值，沒有實機量過。
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, replace
+
+from .dockalign import AlignConfig, dock_tags
+from .geometry import Pose2D, compose, inverse, wrap
+from .localization import Localizer
+from .tagscan import plan_views
+from .tagview import HeadCam
+from .types import TagObservation
+
+#: 每走這麼遠看一次附近有沒有標籤（m）
+LOOK_EVERY_M = 0.10
+#: 不放行的原因（`tag_why`）
+WHY = {
+    "tags_off": "這趟沒有打開找標籤",
+    "none_in_time": "位置估不準之前，路上沒有看得到的標籤",
+    "not_enough": "路上的標籤不夠密，中間有一段會估不準",
+    "one_missing": "路上只要有一張標籤沒看到，就會估不準",
+    "not_seen_yet": "來的路上沒有靠標籤修正成功過，不知道標籤看不看得到",
+}
+
+
+@dataclass(frozen=True)
+class TagPrediction:
+    ok: bool  # 全程都低於上限（位置與航向，同 `Localizer.localized`）
+    worst_m: float
+    end_m: float
+    used: tuple[int, ...]  # 依序用到的標籤
+    in_time: int  # 估不準之前用到幾次
+
+
+def predict_tags(duck_map, cfg, cm, start: Pose2D, sigma_xy: float, sigma_yaw: float, path: list, speed: float, turn_rate: float,
+                 goal_yaw: float | None = None, dt: float = 0.05) -> TagPrediction:
+    """同 `tapgo.predict`，加上停車看標籤的修正（每次只算最好的那一張）。什麼時候停、看不看得到，和導航用同一套設定。"""
+    loc, cam = Localizer(duck_map, cfg.localizer), HeadCam()
+    loc.set_pose(start, sigma_xy, sigma_yaw)
+    yaw, worst, ok, skip, in_time = start.yaw, sigma_xy, True, 0.0, 0
+    used: list[int] = []
+
+    def step(vx: float, wz: float) -> None:
+        nonlocal worst, ok
+        loc.predict(dt, vx, 0.0, wz, True)
+        worst, ok = max(worst, loc.pos_sigma), ok and loc.localized
+
+    def turn(to: float) -> None:
+        nonlocal yaw
+        d = wrap(to - yaw)
+        for _ in range(int(abs(d) / turn_rate / dt)):
+            step(0.0, math.copysign(turn_rate, d))
+        yaw = to
+
+    def look(x: float, y: float) -> None:
+        nonlocal skip, in_time
+        if loc.pos_sigma <= max(cfg.tag_soft_sigma_m, skip) or cm.blocked_xy(x, y):
+            return
+        here = Pose2D(x, y, yaw)
+        views = plan_views(duck_map, here, cam, cfg.tag_max_range_m)
+        if not views:
+            return
+        tag = duck_map.tags[views[0][0]]
+        o = compose(inverse(here), tag.pose)
+        r = math.hypot(o.x, o.y)
+        loc.update([TagObservation(tag.id, o.x, o.y, o.yaw, math.hypot(cfg.tag_map_sigma_m, cfg.tag_range_frac * r, 0.02),
+                                   math.hypot(cfg.tag_map_sigma_yaw, math.radians(2.0) * (1 + r * r)), True)])
+        used.append(tag.id)
+        in_time += ok
+        skip = loc.pos_sigma + cfg.tag_retry_growth_m
+
+    for a, b in zip(path, path[1:]):
+        seg = math.hypot(b[0] - a[0], b[1] - a[1])
+        if seg < 1e-6:
+            continue
+        turn(math.atan2(b[1] - a[1], b[0] - a[0]))
+        since = LOOK_EVERY_M
+        for i in range(int(seg / speed / dt)):
+            step(speed, 0.0)
+            since += speed * dt
+            if since >= LOOK_EVERY_M:
+                since, k = 0.0, (i + 1) * speed * dt / seg
+                look(a[0] + k * (b[0] - a[0]), a[1] + k * (b[1] - a[1]))
+    if goal_yaw is not None:
+        turn(goal_yaw)
+    return TagPrediction(ok and worst < cfg.localizer.lost_pos_sigma, worst, loc.pos_sigma, tuple(used), in_time)
+
+
+def judge(duck_map, cfg, cm, start: Pose2D, sigma_xy: float, sigma_yaw: float, path: list, speed: float, turn_rate: float,
+          goal_yaw: float | None, tag_seen: bool) -> dict:
+    """回傳 `{ok, why, worst_m, one_missing_worst_m, end_m, tags}`；`why` 是 `WHY` 的代碼，放行時是 None。"""
+    def run(drop=frozenset()):
+        m = replace(duck_map, tags={k: t for k, t in duck_map.tags.items() if k not in drop}) if drop else duck_map
+        return predict_tags(m, cfg, cm, start, sigma_xy, sigma_yaw, path, speed, turn_rate, goal_yaw)
+
+    p = run()
+    out = {"ok": False, "why": None, "worst_m": p.worst_m, "one_missing_worst_m": None, "end_m": p.end_m, "tags": sorted(set(p.used))}
+    if not p.ok:
+        return {**out, "why": "not_enough" if p.in_time else "none_in_time"}
+    dock = frozenset(dock_tags(duck_map, AlignConfig()))
+    # 沒用到的標籤拿掉也不影響結果，不用算
+    drops = {dock if i in dock else frozenset({i}) for i in p.used}
+    ones = [run(d) for d in drops]
+    out["one_missing_worst_m"] = max((q.worst_m for q in ones), default=p.worst_m)
+    if not all(q.ok for q in ones):
+        return {**out, "why": "one_missing"}
+    return {**out, "ok": tag_seen, "why": None if tag_seen else "not_seen_yet"}

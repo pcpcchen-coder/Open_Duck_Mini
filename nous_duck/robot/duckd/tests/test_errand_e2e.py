@@ -83,14 +83,14 @@ def test_waiting_for_the_plug_does_not_run_into_the_outer_limit(world):
 
 
 def test_far_return_refused_stays_in_the_room(world):
-    w = world()
+    w = world(find_tags=False, dock_align=False)
     eid = w.book("brother_far")
     w.until_calling(eid)
     there = w.xy()
     w.answer()
     result, reason, out = w.until_ended(eid)
     assert (result, reason) == ("completed", None)
-    assert (out["go"], out["answer"], out["returned"], out["return_reason"]) == ("arrived", "answered", "stayed", "too_far_uncertain")
+    assert (out["go"], out["answer"], out["returned"], out["return_reason"]) == ("arrived", "answered", "stayed", "no_tag_to_localize")
     assert legs(w) == ["go"] and w.xy() == pytest.approx(there, abs=0.01)
 
 
