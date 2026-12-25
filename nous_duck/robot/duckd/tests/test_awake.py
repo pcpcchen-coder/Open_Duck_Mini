@@ -768,26 +768,46 @@ def test_first_retry_works_with_a_lagging_readback():
     assert _neck(body) == pytest.approx(5.0, abs=1.0) and h.core.auto_engage["failures"] == 0
 
 
-def test_stuck_needs_continuous_mismatch_and_loop_stalls_do_not_count():
+def _feeder():
+    """等在低處（不再試），直接餵讀回：`feed(差幾度, 幾秒)`。"""
     h, body = _cut()
     h.core._rise_again.update(at=None, waiting="gave_up")
-    low = dict(h.core.reading.head)
-    off = {**low, "neck_pitch": low["neck_pitch"] + math.radians(8.0)}
     step, r = h.core._rise_again_step, h.core.reading
 
-    def feed(head, seconds, dt=0.02):
+    def feed(deg, seconds=0.02, dt=0.02):
+        head = {**r.head, "neck_pitch": h.arbiter.head_cmd["neck_pitch"] + math.radians(deg)}
         for _ in range(round(seconds / dt)):
             h.t += dt
             step(h.t, replace(r, head=head))
+        return h.core.rise_again_view(h.t) is None  # 判定卡住、放回休息
 
-    feed(off, 2.5)
-    feed(low, 0.02)  # 對上一次就重新算
-    feed(off, 2.5)
-    step(h.t + 5.0, replace(r, head=off))  # 控制迴圈卡 5 秒：最多算 0.1 秒
-    assert h.core.rise_again_view(h.t) is not None and h.core.hold_watch["state"] == "active"
-    h.t += 5.0
-    feed(off, 0.6)
-    assert h.core.rise_again_view(h.t) is None and h.core.rise_last["reason"] == "stuck"
+    return h, feed
+
+
+def test_stuck_takes_three_seconds_and_loop_stalls_do_not_count():
+    h, feed = _feeder()
+    assert not feed(8.0, 2.5)
+    assert not feed(8.0, 5.0, dt=5.0)  # 控制迴圈卡 5 秒：最多算 0.1 秒
+    assert not feed(8.0, 0.3)
+    assert feed(8.0, 0.2) and h.core.rise_last["reason"] == "stuck" and h.core.hold_watch["state"] == "resting"
+
+
+@pytest.mark.parametrize("on,off,limit", [(0.02, 0.02, 9.0), (0.1, 0.1, 9.0), (0.5, 0.5, 9.0), (0.1, 0.2, 18.0)])
+def test_readback_jumping_around_the_tolerance_still_lets_go(on, off, limit):
+    """審查（2026-12-25）：誤差在 6° 上下跳，永遠累不到連續 3 秒，會一直出力。"""
+    h, feed = _feeder()
+    t0, gone = h.t, False
+    while not gone and h.t - t0 < 60.0:
+        gone = feed(6.5, on) or feed(5.5, off)
+    assert gone and h.t - t0 < limit
+
+
+def test_short_mismatches_far_apart_are_forgotten():
+    h, feed = _feeder()
+    for _ in range(20):
+        assert not feed(8.0, 1.0) and not feed(0.0, 6.0)
+    assert not feed(0.0, 300.0)
+    assert feed(8.0, 3.2)  # 正常很久之後才卡住，一樣 3 秒
 
 
 def test_head_moved_by_others_is_not_judged_here():
@@ -798,6 +818,7 @@ def test_head_moved_by_others_is_not_judged_here():
     assert h.core.local_look({"head_pitch": math.radians(10.0)}, 9.0, h.t)["ok"]
     h.run(RISE_EXTRA_S + 3.0)
     assert h.arbiter.head_source != "none" and h.core.rise_last["reason"] == "link_lost" and body.engaged
+    assert h.core._rise_again["off_s"] == 0.0
 
 
 def test_missing_readback_keeps_the_retry():

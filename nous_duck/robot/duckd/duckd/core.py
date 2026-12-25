@@ -145,6 +145,8 @@ NAV_LOOK_TOL = math.radians(5.0)  # 到位容差（重力下垂，暫定 ±5°�
 RISE_AGAIN_GAP_S, RISE_AGAIN_MAX = 10.0, 3
 #: 時間到了但還不能抬（欠壓、頭有別的用途、履帶在動…）最多再等多久；過了就不抬，免得很久以後突然抬頭（暫定）
 RISE_AGAIN_WAIT_S = 60.0
+#: 判斷卡住時，讀回對得上的時間只抵掉這個比例：讀回在容差上下跳時也會累積到，不會一直出力（**暫定**，沒有實測依據）
+RISE_OFF_DECAY = 0.2
 RISE_RETRY_S = 120.0  # 抬不起來之後，這麼久之內不再自動接手（不在對話中一直抬、一直失敗）
 REST_TIMEOUT_S = 10.0  # 放到休息姿勢最多等這麼久（systemd 的 TimeoutStopSec 是 15 s）
 MISSION_ACTIONS = ("where", "places", "go_to", "find_person", "return_home", "follow_me", "wait_here")
@@ -279,7 +281,7 @@ class Duckd:
         self.nav_move_last: dict | None = None  # 上一次低頭到看路姿勢的結果（和 rise_last 同格式）
         self._reading_t: float | None = None
         self.rise_last: dict | None = None  # 最近一次抬起的結果（duckd-ctl status）
-        self._rise_again: dict | None = None  # 抬頭被斷線打斷，等著再抬：{n: 已經再抬幾次, seen: 上一圈的時間, off_s: 讀回連續對不上指令多久, at: 最早什麼時候（None＝不再抬）, waiting: 在等什麼}
+        self._rise_again: dict | None = None  # 抬頭被斷線打斷，等著再抬：{n: 已經再抬幾次, seen: 上一圈的時間, off_s: 讀回累積對不上指令多久, at: 最早什麼時候（None＝不再抬）, waiting: 在等什麼}
         self.expression_map = dict(EXPRESSION)
         self.tracking = "none"
         self.tracking_paused = False
@@ -2158,9 +2160,15 @@ class Duckd:
         if r.head is None:
             return
         joints = ("neck_pitch", "head_pitch")
-        # 卡住＝沒有人在動頭、讀回卻一直對不上指令。讀回落後指令多少沒有實機量過，所以要連續這麼久才算；控制迴圈卡住的時間不算
-        off = a.head_source == "none" and any(abs(a.head_cmd[n] - r.head[n]) > RISE_TOL for n in joints)
-        g["off_s"] = g["off_s"] + min(now - g["seen"], 0.1) if off else 0.0
+        # 卡住＝沒有人在動頭、讀回卻一直對不上指令。讀回落後指令多少沒有實機量過，所以要累積 RISE_EXTRA_S（暫定）才算；
+        # 對得上的時間慢慢抵掉，不是一次就歸零；別的來源在動頭就重新算；控制迴圈卡住的時間不算
+        dt = min(now - g["seen"], 0.1)
+        if a.head_source != "none":
+            g["off_s"] = 0.0
+        elif any(abs(a.head_cmd[n] - r.head[n]) > RISE_TOL for n in joints):
+            g["off_s"] += dt
+        else:
+            g["off_s"] = max(0.0, g["off_s"] - RISE_OFF_DECAY * dt)
         g["seen"] = now
         if g["off_s"] >= RISE_EXTRA_S:
             self.rise_last = {**(self.rise_last or {}), "at": round(now, 2), "reached": False, "reason": "stuck",
