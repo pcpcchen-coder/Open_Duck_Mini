@@ -70,6 +70,11 @@
       "date": "2026-12-20",
       "title": "導航首跑：合成直線地圖 3 m，實機三趟 mission_done",
       "doc": "nous_duck/docs/validation/nav-firstrun-line-2026-12-20.md"
+    },
+    {
+      "date": "2026-12-25",
+      "title": "第一次用說的讓鴨子移動：實機 6 趟（往前 10～20 cm、右轉 90°），中途喊停 0.1 秒內關履帶",
+      "doc": "nous_duck/docs/validation/voice-move-first-2026-12-25.md"
     }
   ],
   "stages": [
