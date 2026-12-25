@@ -35,6 +35,8 @@ NECK_LINK_M = 0.066
 #: 抬頭轉軸到鏡頭：頭平視時往前、往上（robot.xml 各段相加，加上鏡頭在頭殼的假設位置 (0.095, 0, −0.03)）
 LEVER_X_M = 0.100
 LEVER_Z_M = 0.050
+#: 銳化（合成畫面挑的）：原圖加上 `GAIN` 倍的（原圖減去模糊圖）
+SHARPEN_GAIN, SHARPEN_SIGMA_PX = 3.0, 2.0
 
 
 @dataclass(frozen=True)
@@ -118,11 +120,14 @@ class TagDetector:
         # 兩種找角的方法（合成畫面量的）：APRILTAG 準（2 m 的距離偏差約 1 cm，另一種約 3 cm）、慢約 10 倍，標籤小於約 35 像素時會漏；
         # SUBPIX 補它漏掉的，角點雜訊當成比較大。
         self._finders = [(self._finder(cv2.aruco.CORNER_REFINE_APRILTAG), self.p.px_sigma), (self._finder(cv2.aruco.CORNER_REFINE_SUBPIX), self.p.px_sigma_fallback)]
+        #: `sharpen` 用：每格多取幾個點，糊掉的格子比較分得出黑白
+        self._sharp_finder = self._finder(cv2.aruco.CORNER_REFINE_SUBPIX, cell_px=8)
 
     @staticmethod
-    def _finder(method: int):
+    def _finder(method: int, cell_px: int = 4):
         dp = cv2.aruco.DetectorParameters()
         dp.cornerRefinementMethod = method
+        dp.perspectiveRemovePixelPerCell = cell_px
         dp.errorCorrectionRate = 0.4  # 最多修 2 個位元（預設 3）：寧可少看到，不要認錯編號
         return cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_APRILTAG_36h11), dp)
 
@@ -133,11 +138,18 @@ class TagDetector:
     def too_dark(self, gray: np.ndarray) -> bool:
         return float(gray[::4, ::4].mean()) < self.p.dark_mean
 
-    def detect(self, gray: np.ndarray, head: HeadAngles, sizes: dict[int, float]) -> list[TagPose]:
+    def _passes(self, gray: np.ndarray, sharpen: bool):
+        yield from ((f, gray, s) for f, s in self._finders)
+        if sharpen:
+            soft = cv2.GaussianBlur(gray, (0, 0), SHARPEN_SIGMA_PX)
+            yield self._sharp_finder, cv2.addWeighted(gray, 1 + SHARPEN_GAIN, soft, -SHARPEN_GAIN, 0), self.p.px_sigma_fallback
+
+    def detect(self, gray: np.ndarray, head: HeadAngles, sizes: dict[int, float], sharpen: bool = False) -> list[TagPose]:
+        """`sharpen`：前面的方法漏掉時，再用銳化過的畫面找一次（小標籤加失焦；用在充電座）。都找到就不花這個時間。"""
         found: dict[int, TagPose] = {}
         twice: set[int] = set()  # 同一個編號出現兩次：不知道哪張是真的，都不用
-        for finder, px_sigma in self._finders:
-            corners, ids, _ = finder.detectMarkers(gray)
+        for finder, image, px_sigma in self._passes(gray, sharpen):
+            corners, ids, _ = finder.detectMarkers(image)
             ids = [] if ids is None else [int(i) for i in np.asarray(ids).ravel()]
             twice |= {i for i in ids if ids.count(i) > 1}
             for quad, tid in zip(corners, ids):
@@ -148,6 +160,16 @@ class TagDetector:
             if len(found) == len(sizes):
                 break
         return [found[i] for i in sorted(found) if i not in twice]
+
+    def corners(self, gray: np.ndarray, wanted) -> dict[int, np.ndarray]:
+        """認得到的標籤四個角（像素，左上起順時針）。給量模糊程度用。"""
+        out: dict[int, np.ndarray] = {}
+        for finder, image, _ in self._passes(gray, True):
+            quads, ids, _ = finder.detectMarkers(image)
+            for quad, i in zip(quads, [] if ids is None else np.asarray(ids).ravel()):
+                if int(i) in wanted:
+                    out.setdefault(int(i), np.asarray(quad, dtype=np.float64).reshape(4, 2))
+        return out
 
     def _pose(self, quad: np.ndarray, tid: int, size: float, head: HeadAngles, px_sigma: float) -> TagPose | None:
         p, h = self.p, size / 2

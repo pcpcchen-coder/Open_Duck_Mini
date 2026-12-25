@@ -5,6 +5,8 @@
     {"type":"tag_look","v":1,"mission_id":"m-12","req":3,"active":true,"ttl_s":1.0,"tags":[{"id":3,"size_m":0.15}]}
     {"type":"door_look","v":1,"mission_id":"m-12","req":4,"active":true,"ttl_s":1.0,"door":{"x":0.6,"y":0.0,"yaw":3.14,"width_m":0.8}}
 
+倒進充電座之前看椅背上的標籤，`tag_look` 另帶 `"pose": "dock_look"`（見 `POSE_PITCH_DEG`）；不帶就是抬頭看牆上（`look_up`）。
+
 兩種請求共用同一串 `req`，同一時間只做一種。沒打開的那一種（`--tags`、`--door-view`）收到請求也不算數，不開鏡頭。
 
 什麼時候算數（`TagLookRequests.update`，全部成立）：
@@ -58,6 +60,12 @@ KEEP_MISSIONS = 16
 STATUS_GAP_S = 1.0
 MAX_TAGS = 64
 SIZE_RANGE_M = (0.03, 0.5)
+#: 請求說頭應該在哪個姿勢 → 讀回的俯仰和（脖子＋頭，度）要在這個範圍才看。這是在防「頭還沒到位，卻回報看了、沒有標籤」。
+#: - `look_up`（請求沒寫就是這個）：duckd 抬到 `duckd/core.py` 的 `LOOK_UP_POSE_DEG`，脖子 5°＋頭 17°＝22°，低於 15° 就是沒抬到位。
+#: - `dock_look`：看充電座上椅背（標籤中心離地約 0.34 m），名目脖子 0°、頭 −10°。合成畫面裡 −23～+4° 看得到兩張 75 mm，兩邊各留幾度。
+#:   看路姿勢（約 −38°）與抬頭看的 22° 都在範圍外。
+#: 都是名目值與合成畫面的結果，沒有實機量測；和使用者設定的對話姿勢無關
+POSE_PITCH_DEG = {"look_up": (15.0, math.inf), "dock_look": (-19.0, -1.0)}
 REASONS = ("ok", "head_moving", "head_pose", "too_dark", "no_calibration", "privacy", "eyes_down", "ring_not_shown", "camera_off")
 
 
@@ -83,6 +91,7 @@ class TagLook:
     sizes: dict[int, float]
     #: 看門口的請求才有；None＝找標籤
     door: DoorSpec | None = None
+    pose: str = "look_up"
 
 
 def parse_request(m) -> TagLook | None:
@@ -96,6 +105,9 @@ def parse_request(m) -> TagLook | None:
         return TagLook(mid, req, False, 0.0, {})
     if not _num(ttl) or ttl <= 0:
         return None
+    pose = m.get("pose", "look_up")
+    if not isinstance(pose, str) or pose not in POSE_PITCH_DEG or (m["type"] == "door_look" and pose != "look_up"):
+        return None
     if m["type"] == "door_look":
         door = parse_door(m.get("door"))
         return None if door is None else TagLook(mid, req, True, min(float(ttl), MAX_TTL_S), {}, door)
@@ -108,7 +120,7 @@ def parse_request(m) -> TagLook | None:
         if not _num(t.get("size_m")) or not SIZE_RANGE_M[0] <= t["size_m"] <= SIZE_RANGE_M[1]:
             return None
         sizes[t["id"]] = float(t["size_m"])
-    return TagLook(mid, req, True, min(float(ttl), MAX_TTL_S), sizes)
+    return TagLook(mid, req, True, min(float(ttl), MAX_TTL_S), sizes, pose=pose)
 
 
 def heartbeat_mission(status: dict | None) -> str | None:
@@ -230,9 +242,6 @@ class TagLookConfig:
     max_head_speed_deg_s: float = 5.0  # 讀回角度變得比這快＝還在動（未校準）
     settle_s: float = 0.3  # 停下來後再等多久（未校準）
     roll_tol_deg: float = 2.0
-    #: 讀回的俯仰和（脖子＋頭）低於這個＝頭還沒抬到位（未校準）。導航停車抬頭看時，duckd 抬到固定角度
-    #: `duckd/core.py` 的 `LOOK_UP_POSE_DEG`：脖子 5°＋頭 17°＝22°，名目值、沒有實機量測；和使用者設定的對話姿勢無關
-    min_up_pitch_deg: float = 15.0
     idle_every_s: float = 0.2  # 沒有畫面可看時多久送一次原因
 
 
@@ -268,12 +277,14 @@ class HeadWatch:
                 self._still_since = float(t)
         self.angles, self.t, self.roll = new, float(t), float(vals[3])
 
-    def problem(self, t_capture: float) -> str | None:
+    def problem(self, t_capture: float, pose: str | None = "look_up") -> str | None:
+        """`pose` 是 None＝不管頭在什麼角度（只給靜態確認的工具用）。"""
         if self.angles is None or abs(t_capture - self.t) > self.cfg.head_max_age_s or abs(self.roll) > self.cfg.roll_tol_deg:
             return "head_pose"
         if self._still_since is None or t_capture - self._still_since < self.cfg.settle_s:
             return "head_moving"
-        if self.angles.pitch < self.cfg.min_up_pitch_deg:  # 停著但沒抬起來：看不到牆上，不能說「看了、沒有」
+        lo, hi = POSE_PITCH_DEG[pose] if pose is not None else (-math.inf, math.inf)
+        if not lo <= self.angles.pitch <= hi:  # 停著但不在這次要的姿勢：看不到標籤，不能說「看了、沒有」
             return "head_pose"
         return None
 
@@ -370,7 +381,7 @@ class TagFinder:
         if frame is None:
             return None
         mock = bool(frame.mock or self.mock_calib)
-        reason, tags = self.head.problem(frame.t_capture), []
+        reason, tags = self.head.problem(frame.t_capture, self.look.pose), []
         if self.look.door is not None:
             return self._door(frame, reason, mock)
         if reason is None:
@@ -378,7 +389,8 @@ class TagFinder:
                 gray = self.detector.prepare(frame.left)
                 reason = "too_dark" if self.detector.too_dark(gray) else "ok"
                 if reason == "ok":
-                    tags = self.detector.detect(gray, self.head.angles, self.look.sizes)
+                    how = {"sharpen": True} if self.look.pose == "dock_look" else {}  # 小標籤才多花時間
+                    tags = self.detector.detect(gray, self.head.angles, self.look.sizes, **how)
             except Exception as exc:  # noqa: BLE001 偵測出錯：不送，不能說成「看了、沒有標籤」
                 self.counters.detect_errors += 1
                 self.counters.last_error = f"{type(exc).__name__}: {exc}"[:120]
