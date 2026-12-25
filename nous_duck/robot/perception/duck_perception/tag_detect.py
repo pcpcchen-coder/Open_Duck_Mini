@@ -110,13 +110,18 @@ def camera_at_head(calib: FrontStereoCalib, head: HeadAngles) -> tuple[np.ndarra
 
 
 class TagDetector:
-    """`detect(左眼影像, 頭角度, {編號: 邊長 m})`。`maps` 可以共用前方障礙偵測已經算好的重映射表。"""
+    """`detect(左眼影像, 頭角度, {編號: 邊長 m})`。`maps` 可以共用前方障礙偵測已經算好的重映射表。
 
-    def __init__(self, calib: FrontStereoCalib, params: TagParams | None = None, maps=None) -> None:
+    `calib=None`：還沒校正，只能用 `prepare` 與 `corners`（認編號、量模糊），不能用 `detect`（算不出距離）。
+    """
+
+    def __init__(self, calib: FrontStereoCalib | None, params: TagParams | None = None, maps=None) -> None:
         self.calib, self.p = calib, params or TagParams()
-        self.maps = maps if maps is not None else rectify_maps(calib)
-        ri = calib.rectified
-        self.K = np.array([[ri.fx, 0, ri.cx], [0, ri.fy, ri.cy], [0, 0, 1.0]])
+        self.maps, self.K = maps, None
+        if calib is not None:
+            self.maps = maps if maps is not None else rectify_maps(calib)
+            ri = calib.rectified
+            self.K = np.array([[ri.fx, 0, ri.cx], [0, ri.fy, ri.cy], [0, 0, 1.0]])
         # 兩種找角的方法（合成畫面量的）：APRILTAG 準（2 m 的距離偏差約 1 cm，另一種約 3 cm）、慢約 10 倍，標籤小於約 35 像素時會漏；
         # SUBPIX 補它漏掉的，角點雜訊當成比較大。
         self._finders = [(self._finder(cv2.aruco.CORNER_REFINE_APRILTAG), self.p.px_sigma), (self._finder(cv2.aruco.CORNER_REFINE_SUBPIX), self.p.px_sigma_fallback)]
@@ -161,10 +166,10 @@ class TagDetector:
                 break
         return [found[i] for i in sorted(found) if i not in twice]
 
-    def corners(self, gray: np.ndarray, wanted) -> dict[int, np.ndarray]:
-        """認得到的標籤四個角（像素，左上起順時針）。給量模糊程度用。"""
+    def corners(self, gray: np.ndarray, wanted, sharpen: bool = True) -> dict[int, np.ndarray]:
+        """認得到的標籤四個角（像素，左上起順時針）。給量模糊程度用；不用校正。"""
         out: dict[int, np.ndarray] = {}
-        for finder, image, _ in self._passes(gray, True):
+        for finder, image, _ in self._passes(gray, sharpen):
             quads, ids, _ = finder.detectMarkers(image)
             for quad, i in zip(quads, [] if ids is None else np.asarray(ids).ravel()):
                 if int(i) in wanted:
