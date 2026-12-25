@@ -35,6 +35,10 @@ from .tagview import HeadCam
 from .types import HeadTarget, NavOutput, SensorFrame
 
 PROTOCOL_VERSION = "0.1"
+#: 鏡頭資料的 `head.blocked`（感知端照抄 duckd 的 `look.blocked`）裡「頭暫時被借走、會還」的值。
+#: 其他（parked、relaxed、rest、estop，以及不認得的）等不到，直接失敗
+HEAD_BORROWED = ("conversation", "gesture", "tracking", "local")
+
 FAIL_REASONS = ("door_closed", "lost", "blocked", "forbidden", "timeout", "fell", "cancelled", "dock_failed", "undock_failed")
 
 #: 機身原點到背後觸點凸台外表面的距離（m）：`robot.xml` 的 body_back 幾何在 base 的 x = −0.019，
@@ -123,8 +127,14 @@ class NavConfig:
     front_strike_reset_m: float = 1.0
     #: 想前進卻看不清楚，連續這麼久就失敗（使用者決定「超過 10 秒」；收到一包看得清楚的就歸零）
     front_blind_fail_s: float = 10.0
-    #: 頭被更高優先序的來源借走（對話等）時另計的上限（整合線定，暫定）
+    #: 頭被更高優先序的來源借走（手勢、追蹤等）時另計的上限（整合線定，暫定）。對話另外算：`talk_max_s`
     front_borrowed_fail_s: float = 60.0
+    #: 走到一半有人講話：停著等，一趟累計最多這麼久，不算進任務時限（使用者 2026-12-25 採用：最多等 5 分鐘）
+    talk_max_s: float = 300.0
+    #: 這一次等超過這麼久、等完要接著走，才算一次「我繼續走了」（`resumes`；同上）
+    talk_say_s: float = 10.0
+    #: 停著等時，轉速低於這個（rad/s）當成陀螺儀雜訊，不算在轉：不然等 5 分鐘光是雜訊就會估不準（假設值，沒有實機量過）
+    talk_still_rate: float = 0.05
     #: navigating 以外的階段（離座、靠座、退出充電座）不繞路：前方有東西就停著等，連續這麼久就失敗（暫定）
     front_phase_block_fail_s: float = 20.0
     #: 靠座（dock_approach）時，落在地圖上充電座結構（外擴這麼多）裡的點不算障礙：面向充電座走，一定看得到它
@@ -298,7 +308,11 @@ class Navigator:
         #: 倒退段走完了、還沒開出來：可能在座上（ADR-0033 §6.2 第 4 點）。不代表已接上
         self.maybe_on_dock = False
         self.confirm = DockConfirm()
-        #: 目前時間（秒）＝最後一個 `SensorFrame.t`。時間基準由呼叫端決定（模擬從 0、Pi 上是 time.monotonic()，開機秒數）。
+        #: 停著等對話：這一趟累計幾秒、這一次從幾秒開始（None＝沒在等）、等超過 `talk_say_s` 又接著走幾次
+        self.talk_s = 0.0
+        self._talk_from: float | None = None
+        self.resumes = 0
+        #: 目前時間（秒）＝最後一個 `SensorFrame.t`，扣掉這一趟停著等對話的時間：等的時候各階段的計時都停住。時間基準由呼叫端決定（模擬從 0、Pi 上是 time.monotonic()，開機秒數）。
         #: 任務的時間起點（`started_t`、階段起點）一律在任務開始後的下一個 frame 補上（`_mission_t_pending`）：
         #: 開始任務時的 self.t 可能是初值 0，或很久以前最後一個 frame 的時間（常駐的呼叫端閒置很久）。
         self.t = 0.0
@@ -461,6 +475,7 @@ class Navigator:
         self._reset_drive_check(seen=False)
         self._src_time = {"odometry": 0.0, "applied": 0.0}
         self._final, self._final_yaw = {"fixes": 0, "sign": 0.0}, None
+        self.talk_s, self._talk_from, self.resumes = 0.0, None, 0
         self._start_pose = self.loc.pose  # 任務開始時的估計姿態：完成時回報「相對起點」的位移（不給地圖座標）
         self._set_phase("undocking" if self.on_dock else "planning")
         # self.t 不一定是「現在」：還沒收到過 frame 時是初值 0（2026-12-20 Pi 首跑：runner 在第一拍之前 go_to，
@@ -611,15 +626,46 @@ class Navigator:
         self.last_mission, self.mission = m, None
 
     # ================================================================ 主迴圈
+    @property
+    def paused_s(self) -> float:
+        """這一趟不算進任務時限的累計等待：回充確認窗＋停著等對話。"""
+        return self.confirm.spent_s + self.talk_s
+
+    @property
+    def talk_waiting(self) -> bool:
+        return self._talk_from is not None
+
+    def _talk_step(self, frame: SensorFrame) -> bool:
+        """有人在講話就停著等；回傳這一拍是不是在等。抬頭看標籤或門口、回充確認窗本來就停著，照原本的規則，不在這裡等。
+
+        兩個來源任一個說在對話就等：duckd 的回覆（`frame.talking`，每 0.5 s），和感知端照抄的 `head.blocked`（各自讀 duckd，
+        對話開始與結束時會比前者早或晚一點）。"""
+        head = getattr(frame.front, "head", None) if self.cfg.front_vision else None
+        talking = frame.talking or (isinstance(head, dict) and head.get("blocked") == "conversation")
+        if self.mission is None or self.mission.phase == "dock_confirm" or self.looking_up or not talking:
+            if self._talk_from is not None:
+                waited, self._talk_from = self.talk_s - self._talk_from, None
+                if self.mission is not None:
+                    said = waited > self.cfg.talk_say_s and self._dr_distance > 0.02  # 還沒出發就在講的，不說「繼續」
+                    self.resumes += said
+                    self.note("conversation_over", {"waited_s": round(waited, 1), "resumes": self.resumes})
+            return False
+        if self._talk_from is None:
+            self._talk_from = self.talk_s
+            self.note("conversation_wait")
+        self.talk_s += max(frame.dt, 0.0)
+        return True
+
     def step(self, frame: SensorFrame) -> NavOutput:
-        self.t = frame.t
+        waiting = self._talk_step(frame)
+        self.t = frame.t - self.talk_s
         if self._mission_t_pending:
             self._mission_t_pending = False
             if self.mission is not None:
                 self.mission.started_t = self.t
                 self._phase_t0 = self.t
                 if self.mission.phase == "undocking":
-                    self.confirm.left_dock(self.t)
+                    self.confirm.left_dock(self.t + self.talk_s)
         cfg = self.cfg
         # ---- 1. 定位：預測＋更新 ----
         cmd = frame.applied_cmd if frame.applied_cmd is not None else self._last_cmd
@@ -650,6 +696,8 @@ class Navigator:
         elif self._gyro_missing_since is None:
             self._gyro_missing_since = self.t
         wz = frame.gyro_z if gyro else self._v_est[2]
+        if waiting and abs(wz) < cfg.talk_still_rate and (frame.track_speed or 0.0) < 1e-3:
+            wz = 0.0
         self._wz = wz
         vx, vy, noise = self._v_est[0], self._v_est[1], 1.0
         if cfg.odom_source:
@@ -682,7 +730,7 @@ class Navigator:
             self._last_cmd = (0.0, 0.0, 0.0)
             return self._finish(out)
         out.active = True
-        self.confirm.watch(self.t, frame.dock_power)
+        self.confirm.watch(self.t + self.talk_s, frame.dock_power)
         if m.phase == "dock_confirm":
             self.confirm.spent_s += max(frame.dt, 0.0)
         if self.looking_up:
@@ -716,6 +764,13 @@ class Navigator:
                 if rect_distance(pose.x, pose.y, z.rect) < guard:
                     self._fail("forbidden", {"zone": z.id, "zone_kind": z.kind})
                     return self._finish(out)
+
+        if waiting:
+            if self.talk_s > cfg.talk_max_s:
+                self._fail("timeout", {"cause": "conversation_timeout", "waited_s": round(self.talk_s, 1)})
+            self._moving_since = None
+            self._last_cmd = (0.0, 0.0, 0.0)
+            return self._finish(out)  # 照送 0；階段不變，講完照原本的階段繼續
 
         # ---- 3. 依階段決定指令 ----
         cmd_out, head = self._phase_step(frame)
@@ -1474,13 +1529,13 @@ class Navigator:
         head = None if f is None else getattr(f, "head", None)
         blocked = head.get("blocked") if isinstance(head, dict) else None
         detail = {"cause": "vision_unavailable", "sensor_reason": reason}
-        if blocked:  # 頭停放、放鬆、休息：等不到，直接失敗（導航不叫醒頭的舵機，整合線定）
+        if blocked and blocked not in HEAD_BORROWED:  # 頭停放、放鬆、休息：等不到，直接失敗（導航不叫醒頭的舵機，整合線定）
             self._fail("lost", {**detail, "blocked": blocked, "duration_s": 0.0})
             return
         dt = max(frame.dt, 0.0)
         owner = head.get("owner") if isinstance(head, dict) else None
-        if reason == "head_pose" and owner not in (None, "nav_look"):
-            # 頭被更高優先序的來源借走（對話、表情、手勢）：不算進 10 s，另計上限
+        if blocked or (reason == "head_pose" and owner not in (None, "nav_look")):
+            # 頭被更高優先序的來源借走（手勢、追蹤、本機操控）：不算進 10 s，另計上限。對話在 `_talk_step` 就停著等了，不會走到這裡
             self._borrow_s += dt
             if self._borrow_s > cfg.front_borrowed_fail_s:
                 self._fail("lost", {**detail, "head_owner": owner, "duration_s": round(self._borrow_s, 1)})
@@ -1787,7 +1842,7 @@ class Navigator:
                 self.maybe_on_dock = True
                 why = self.confirm.skip_reason(frame.dock_power)
                 if why is None:  # 先停車，停下後開確認窗（ADR-0033 §6.2）
-                    self.confirm.begin(self.t, self.mission.dock_attempts)
+                    self.confirm.begin(self.t + self.talk_s, self.mission.dock_attempts)
                     self._set_phase("dock_confirm")
                 else:
                     self.confirm.skip(self.mission.dock_attempts, why)
@@ -1824,7 +1879,7 @@ class Navigator:
             self._docked("mock" if frame.charging_mock else "electrical",
                          {"charging": True, "charging_signal_mock": bool(frame.charging_mock)})
             return stop
-        state, window = self.confirm.step(self.t, frame.moving, frame.dock_power)
+        state, window = self.confirm.step(self.t + self.talk_s, frame.moving, frame.dock_power)
         if state == "opened":
             self._emit("mission_progress", None, {"kind": m.kind, "phase": "dock_confirm", "attempt": m.dock_attempts,
                                                   "window_s": window, "progress": round(m.progress, 3)})
@@ -1845,7 +1900,7 @@ class Navigator:
             return
         self._emit("mission_progress", None, {"kind": m.kind, "phase": "dock_retry", "detail": why, "attempt": m.dock_attempts, "progress": round(m.progress, 3)})
         self._set_phase("dock_retreat")
-        self.confirm.left_dock(self.t)
+        self.confirm.left_dock(self.t + self.talk_s)
 
     def _dock_retreat_step(self):
         """往前走出充電座、回到對位起點重來。"""

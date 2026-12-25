@@ -282,7 +282,7 @@ def test_head_parked_fails_immediately(home):
 
 
 def test_head_borrowed_does_not_count_toward_10s(home):
-    """頭被對話借走 15 s：不算進 10 s（另計 60 s）；還回來就繼續走到。"""
+    """頭被手勢借走 15 s：不算進 10 s（另計 60 s）；還回來就繼續走到。對話另外算，見 test_talk_wait.py。"""
     r, cam = _front_rig(home)
     r.runner.begin("hallway", cam.pose())
 
@@ -290,10 +290,10 @@ def test_head_borrowed_does_not_count_toward_10s(home):
         t = i * 0.05
         if 5.0 <= t < 20.0:
             cam.mode = "head_pose"
-            cam.head = {**cam.head, "at_pose": False, "owner": "conversation"}
+            cam.head = {**cam.head, "at_pose": False, "owner": "gesture", "blocked": "gesture"}
         else:
             cam.mode = "ok"
-            cam.head = {**cam.head, "at_pose": True, "owner": "nav_look"}
+            cam.head = {**cam.head, "at_pose": True, "owner": "nav_look", "blocked": None}
 
     r.run(220, after_tick=tick)
     assert r.runner.result.ok

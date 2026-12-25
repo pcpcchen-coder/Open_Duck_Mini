@@ -67,6 +67,8 @@ DEG = math.pi / 180.0
 SOURCE = "mission"
 #: 停車抬頭看標籤、門口、充電座時要的姿勢名稱（整合線 2026-12-25）：只有名稱，角度在 duckd
 LOOK_UP = "look_up"
+#: duckd 上一次說「頭給對話用」之後，這麼久內沒有新的回覆還算在對話（看路請求每 0.5 s 一次，容許漏兩次）
+TALKING_VALID_S = 1.6
 DEFAULT_SOCKET = "/run/duckd/duckd.sock"
 
 
@@ -520,6 +522,7 @@ class NavRunner:
         self.look = look
         self.arrive_rise = arrive_rise
         self._look_t = -math.inf
+        self._talking_t = -math.inf  # duckd 上一次說頭給對話用的時間
         self._look_paused = False  # 回充確認窗開著：不送看路請求
         self.front = front
         self.cfg = cfg or RunnerConfig()
@@ -628,6 +631,9 @@ class NavRunner:
             self._abort("duckd_unreachable")
             return self.result
         frame = self.frames.build(st, now)
+        # 看路請求的回覆說頭給對話用：有沒有鏡頭都知道。太久沒有成功的回覆就不算，免得一直等到上限。
+        # 放開看路（抬頭看、確認窗）時不送請求，那時導航也不看它
+        frame.talking = now - self._talking_t <= TALKING_VALID_S
         if self.front is not None:
             frame.front = self.front.poll(now)  # 沒過期的最新一包；過期或沒收到是 None（navigator 當成看不清楚）
         use_tags = self.nav.cfg.tag_localization or self.nav.cfg.dock_align  # 路上找標籤，或座前對位
@@ -754,6 +760,7 @@ class NavRunner:
                 hl["blocked_first"] = blocked
             self.nav.note("head_unavailable", {"head_blocked": blocked})
         hl["last_blocked"] = blocked
+        self._talking_t = now if blocked == "conversation" else -math.inf
         hl["at_pose"] = look.get("at_pose")
 
     def _look_request(self, now: float) -> None:
