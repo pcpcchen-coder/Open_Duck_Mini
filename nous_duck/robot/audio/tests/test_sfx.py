@@ -9,6 +9,10 @@ import numpy as np
 import pytest
 
 from duck_audio import sfx_synth
+from duck_audio.call_out import CallConfig
+from duck_audio.kws import AUDIO_ROOT
+from duck_audio.mission_say import load_lines
+from duck_audio.voice_service import CALL_CONFIG, MISSION_SAY_CONFIG
 from duck_audio.wavio import read_wav
 
 AUDIO = Path(__file__).resolve().parents[1]
@@ -84,7 +88,9 @@ def test_committed_wavs_match_generator_and_manifest(tmp_path):
     committed = json.loads((SOUNDS / "manifest.json").read_text(encoding="utf-8"))
     fresh = sfx_synth.write_all(tmp_path)
     assert committed["listened"] is False
-    assert sorted(p.name for p in SOUNDS.glob("*.wav")) == sorted(e["file"] for e in committed["sounds"])
+    # 本機句（「起床了」「我繼續走了」）不是程式產生的音效，錄好後放在同一個資料夾
+    lines = {CallConfig.load(CALL_CONFIG, AUDIO_ROOT).clip, *(x.clip for x in load_lines(MISSION_SAY_CONFIG, AUDIO_ROOT).values())}
+    assert sorted(p.name for p in SOUNDS.glob("*.wav") if p not in lines) == sorted(e["file"] for e in committed["sounds"])
     for a, b in zip(committed["sounds"], fresh["sounds"]):
         assert a == b
         assert hashlib.sha256((SOUNDS / a["file"]).read_bytes()).hexdigest() == a["sha256"]

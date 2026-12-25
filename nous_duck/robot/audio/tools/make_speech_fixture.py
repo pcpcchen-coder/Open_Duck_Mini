@@ -164,6 +164,11 @@ def main() -> int:
         "files": entries,
     }
     (OUT / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    mocks = {
+        "comment": "合成佔位檔的內容雜湊（tools/make_speech_fixture.py 產生，不要手改）。改了檔名也認得出來；重新編碼過就認不出來。",
+        "sha256": sorted(e["sha256"] for e in entries if e["role"] in ("call_clip", "say_clip")),
+    }
+    (OUT.parent / "config" / "mock_clips.json").write_text(json.dumps(mocks, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     total = sum((OUT / e["file"]).stat().st_size for e in entries)
     print(f"產生 {len(entries)} 個檔案，共 {total / 1024:.0f} KB → {OUT}")
     return 0

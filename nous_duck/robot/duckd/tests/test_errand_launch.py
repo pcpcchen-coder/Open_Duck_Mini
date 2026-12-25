@@ -3,6 +3,7 @@
 全部是 mock：tapgo 是假的（多數是假物件，兩個測試開真的子行程跑假的 tapgo），叫人的程式是假的，履帶是假的（只記停止），
 MockBody，合成的地點與驗證紀錄。驗證層級：單元測試，沒有 Pi、沒有實機。"""
 import json
+import math
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -1743,7 +1744,9 @@ def test_tapgo_arguments():
     back = tapgo_args(both, "run", "return", "room_a", "x")
     assert "--find-tags" in back and "--door-look" not in back and "room_a" not in back
     check = tapgo_args(both, "check", "go", "room_a")
-    assert check[-2:] == ["--errand", "--front-camera"]  # check 不收 run 才有的參數
+    assert check[-3:] == ["--errand", "--front-camera", "--find-tags"]  # 其他是 run 才有的參數，check 不收
+    assert "--find-tags" in tapgo_args(both, "check", "return", "room_a")  # 不帶的話，遠處回座只算里程，會被擋下
+    assert tapgo_args(plain, "check", "return", "room_a")[-2:] == ["--errand", "--front-camera"]
     align = LaunchConfig(nav, return_home=True, dock_align=True)
     for action in ("check", "run"):
         assert "--dock-align" in tapgo_args(align, action, "return", "room_a", "x")
@@ -1807,6 +1810,54 @@ def test_return_needs_a_high_enough_look_when_it_must_align(make, pose, nav_pose
         assert (result, out["returned"], out["return_reason"], out["look_pose"]) == ("completed", "stayed", "look_pose_too_low", "too_low")
     else:
         assert "look_pose" not in r.launcher.r["outcome"]
+
+
+@pytest.mark.parametrize("dock,limit,goes", [
+    ("dock_look", None, True), ("dock_look", -8.0, True), ("dock_look", -5.0, False), ("look_up", None, True),
+    ("some_new_pose", None, False), ("talk", None, False), (7, None, False), (["dock_look"], None, False)])
+def test_return_with_a_named_dock_pose_is_not_judged_by_height(make, dock, limit, goes):
+    """矮標籤：座前對位的姿勢本來就低，不能用「合計 20° 以上」擋；頭部範圍夾掉太多、或名稱不認得才擋。對話姿勢多低都沒關係。"""
+    r = make(return_home=True, dock_align=True)
+    talk_pose(r, -16, 0)
+    r.check_out.update(look_pose="look_up", dock_look_pose=dock)
+    if limit is not None:
+        lim = r.core.arbiter.limits.head_range
+        lim["head_pitch"] = (math.radians(limit), lim["head_pitch"][1])
+    eid = r.arrive()
+    r.caller.end("answered")
+    r.go(8)
+    assert len(r.procs) == (2 if goes else 1)
+    if goes:
+        assert "look_pose" not in r.launcher.r["outcome"]
+    else:
+        result, _, out = r.end(eid)
+        assert (result, out["returned"], out["return_reason"]) == ("completed", "stayed", "dock_pose_unavailable")
+
+
+def test_dock_pose_is_judged_by_itself_not_by_the_pose_used_on_the_way(make):
+    r = make(return_home=True, dock_align=True)
+    talk_pose(r, -16, 0)
+    r.check_out["dock_look_pose"] = "look_up"  # 路上沒說用哪個姿勢＝對話姿勢，很低
+    r.arrive()
+    r.caller.end("answered")
+    r.go(8)
+    assert len(r.procs) == 2 and r.launcher.r["outcome"]["look_pose"] == "too_low"  # 路上看不到只是記下來
+
+
+@pytest.mark.parametrize("cfg", [{"find_tags": True}, {"dock_align": True}])
+@pytest.mark.parametrize("look,tag_check,goes", [
+    ("look_up", {"ok": True}, True), (None, {"ok": True}, False), (None, {"ok": False}, True), (None, None, True), (None, "ok", True)])
+def test_way_back_that_only_works_with_tags_needs_a_high_enough_look(make, cfg, look, tag_check, goes):
+    """只算里程過不了、靠路上的標籤才過：抬頭看不到標籤就不出發。只算里程就過的照走。"""
+    r = make(return_home=True, **cfg)
+    talk_pose(r, -16, 0)
+    r.check_out.update(dock_look_pose="dock_look", tag_check=tag_check, **({"look_pose": look} if look else {}))
+    eid = r.arrive()
+    r.caller.end("answered")
+    r.go(8)
+    assert len(r.procs) == (2 if goes else 1)
+    if not goes:
+        assert r.end(eid)[2]["return_reason"] == "look_pose_too_low"
 
 
 @pytest.mark.parametrize("cfg,noted", [({"find_tags": True}, True), ({"door_look": True}, True), ({}, False), ({"dock_align": True}, False)])

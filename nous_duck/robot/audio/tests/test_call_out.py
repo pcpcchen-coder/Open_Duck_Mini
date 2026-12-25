@@ -11,6 +11,7 @@ import json
 import os
 import re
 import threading
+from dataclasses import replace
 import time
 from pathlib import Path
 
@@ -439,7 +440,7 @@ def test_ready_reports_each_missing_piece(tmp_path, monkeypatch):
         svc.answer_engine_error = "model_not_loaded"
         assert await ask() == ("model_not_loaded", True)
         svc.answer_engine_error = None
-        svc.call_cfg = CallConfig.load(vs.CALL_CONFIG, AUDIO_ROOT)
+        svc.call_cfg = replace(svc.call_cfg, clip=tmp_path / "none.wav")
         assert await ask() == ("clip_missing", False)
         assert Speaker.made == []  # 問「能不能叫」不會出聲
 
@@ -450,7 +451,7 @@ def test_missing_clip_and_broken_speaker_are_failures_not_success(tmp_path, monk
     async def scenario(svc, duckd):
         await _until(lambda: svc.mic_status == "on")
         await _hold(duckd, lambda: svc.call.active(svc._now()), LONG_HB)
-        good, svc.call_cfg = svc.call_cfg, CallConfig.load(vs.CALL_CONFIG, AUDIO_ROOT)
+        good, svc.call_cfg = svc.call_cfg, replace(svc.call_cfg, clip=tmp_path / "none.wav")
         duckd.send(SAY)
         await _hold(duckd, lambda: _results(duckd), LONG_HB)
         svc.call_cfg = good

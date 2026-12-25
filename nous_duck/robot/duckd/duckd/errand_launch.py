@@ -31,6 +31,8 @@ log = logging.getLogger("duckd.errand_launch")
 HEAD_WAIT_S = 3.0
 #: 停車抬頭看標籤、門口時，脖子＋頭（照範圍夾過）至少要抬這麼高才有用；感知端自己的門檻是 15°，這裡留餘裕
 LOOK_POSE_MIN_DEG = 20.0
+#: 座前對位的固定姿勢（`dock_look`，看矮標籤）不能用「抬得夠高」檢查；頭部範圍把它夾掉這麼多以上就看不到標籤（**暫定**，沒有量測）
+DOCK_POSE_OFF_DEG = 3.0
 #: 去程、回程的出發前準備最多多久；過了就用當時卡住的原因結束
 PREPARE_MAX_S = 60.0
 #: 路線檢查的結果最多用多久，過了重查
@@ -123,6 +125,8 @@ def tapgo_args(cfg: LaunchConfig, action: str, leg: str, place: str, mission_id:
     cmd = nav.base(action) + nav.target("return_home" if leg == "return" else "go_to", place) + ["--errand", "--front-camera"]
     if cfg.dock_align and leg == "return":
         cmd.append("--dock-align")  # check 也要帶：地圖上沒有充電座的標籤時，出發前就知道
+    if cfg.find_tags:
+        cmd.append("--find-tags")  # check 也要帶：不帶的話，遠處回座只算里程，會被當成太遠擋下
     if action != "run":
         return cmd
     cmd += ["--origin", "voice", "--mission-id", str(mission_id)]
@@ -130,8 +134,6 @@ def tapgo_args(cfg: LaunchConfig, action: str, leg: str, place: str, mission_id:
         cmd += ["--odom-cal", str(nav.odom_cal)]
     if nav.settings_dir is not None:
         cmd += ["--settings-dir", str(nav.settings_dir)]
-    if cfg.find_tags:
-        cmd.append("--find-tags")
     if cfg.door_look and leg == "go":
         cmd.append("--door-look")
     return cmd
@@ -566,17 +568,37 @@ class ErrandLauncher:
                 continue
             if code is not None:
                 return _name(code) or "check_failed"
-            if not self._look_pose_ok(r, out) and r["leg"] == "return" and self.cfg.dock_align:
-                return "look_pose_too_low"  # 座前對位一定看不到標籤：不要開回去停在充電座前面
+            if (why := self._look_pose_why(r, out)) is not None:
+                return why
             r["check"] = r["check_at"]
 
-    def _look_pose_ok(self, r: dict, out: dict) -> bool:
-        """停車抬頭看的時候抬得夠不夠高。`tapgo check` 回 `look_pose: "look_up"`＝導航會要固定姿勢；沒回＝舊的導航，
-        會抬到使用者設定的對話姿勢。不夠時，找標籤和看門口只是輔助：記下來照走。"""
-        cfg = self.cfg
-        if not (cfg.find_tags or (cfg.door_look and r["leg"] == "go") or (cfg.dock_align and r["leg"] == "return")):
-            return True
-        pose = "look_up" if out.get("look_pose") == "look_up" else "talk"
+    def _look_pose_why(self, r: dict, out: dict) -> str | None:
+        """停車看的姿勢看不看得到標籤或門口；一定要看到卻看不到就回原因代碼，不出發。
+
+        - 路上找標籤、看門口：`tapgo check` 回 `look_pose: "look_up"`＝導航會要固定姿勢；沒回＝舊的導航，會抬到使用者設定的
+          對話姿勢。要抬得夠高。平常只是輔助，不夠時記下來照走；但回程只算里程過不了、靠標籤才過的（`tag_check.ok`），不夠就不走。
+        - 座前對位（只有回程）：一定要看到標籤，不要開回去停在充電座前面。`dock_look_pose` 是導航會要的姿勢；沒回＝舊的導航，
+          和路上用同一個姿勢、同一個標準。"""
+        cfg, back = self.cfg, r["leg"] == "return"
+        path = "look_up" if out.get("look_pose") == "look_up" else "talk"
+        if back and cfg.dock_align:
+            dock = out.get("dock_look_pose")
+            if dock is None or dock == "look_up":
+                if not self._high_enough(r, dock or path):
+                    return "look_pose_too_low"
+            else:
+                off = self.core.pose_off_deg(dock) if isinstance(dock, str) else None
+                if off is None or off > DOCK_POSE_OFF_DEG:
+                    log.warning("委託單 %s：座前對位的姿勢 %r %s，看不到充電座的標籤", r["id"], dock,
+                                "這一版 duckd 不認得" if off is None else f"被頭部範圍夾掉 {off:.0f}°")
+                    return "dock_pose_unavailable"
+        if cfg.find_tags or (cfg.dock_align if back else cfg.door_look):  # 導航的 `--dock-align` 也會在路上找標籤
+            tags = out.get("tag_check")
+            if not self._high_enough(r, path) and back and isinstance(tags, dict) and tags.get("ok") is True:
+                return "look_pose_too_low"
+        return None
+
+    def _high_enough(self, r: dict, pose: str) -> bool:
         deg = self.core.up_pitch_deg(pose)
         if deg >= LOOK_POSE_MIN_DEG - 1e-6:
             return True
