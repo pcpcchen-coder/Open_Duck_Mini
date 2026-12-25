@@ -8,7 +8,7 @@
 2026-12-25 前一版因此誤判沒到位，沒開鏡頭就結束。
 
 驗證層級：A 線的原版 2026-12-25 在鴨子上（1.25 m）**跑過一次**，正常結束。這一版只整理排版、換記錄資料夾，
-用假的 duckd-ctl 跑過測試，還沒上 Pi。
+並補上收尾途中不再被第二個信號打斷；用假的 duckd-ctl 跑過測試，還沒上 Pi。
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ def ctl(*a: str) -> subprocess.CompletedProcess:
 def snap() -> dict:
     d = json.loads(ctl("status").stdout)
     s, eyes = d["state"], d["eyes"]
-    thr = subprocess.run(["vcgencmd", "get_throttled"], capture_output=True, text=True).stdout.strip()
+    thr = subprocess.run(["vcgencmd", "get_throttled"], capture_output=True, text=True, timeout=5).stdout.strip()
     return {"thr": thr, "v": s["battery"]["voltage_v"], "faults": s["faults"], "pres": s["presence"], "trk": d["tracks"]["state"], "eng": d["engaged"],
             "act": d["head"]["actual_deg"], "look": d["head"]["look"], "ring": eyes.get("ring"), "cam": eyes.get("camera_streaming"), "lent": d["bus_lent"]}
 
@@ -63,6 +63,7 @@ def stop_camera(p: subprocess.Popen) -> None:
         p.wait(5)
     except subprocess.TimeoutExpired:
         p.kill()
+        p.wait()
 
 
 def main(name: str) -> int:
@@ -86,10 +87,14 @@ def main(name: str) -> int:
                 replies.append((r.returncode, (r.stdout + r.stderr)[-400:]))
             stop.wait(1)
 
+    signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
     def quit_(*_):
+        for g in signals:
+            signal.signal(g, signal.SIG_IGN)  # 收尾途中不再被打斷：收尾沒做完，頭會一直留在 dock_look
         raise SystemExit(130)
 
-    for g in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    for g in signals:
         signal.signal(g, quit_)
     p = holder = None
     try:
@@ -131,9 +136,10 @@ def main(name: str) -> int:
         say("after", snap())
         return 0 if p.returncode == 0 else 1
     finally:
+        stop.set()
         if p is not None and p.poll() is None:
             stop_camera(p)
-        stop.set()  # 先停重送，再放開姿勢；順序反過來頭又會回去
+        # 先等重送停下，再放開姿勢；順序反過來頭又會回去
         if holder is not None:
             holder.join()
             r = ctl("head-look", "--release")

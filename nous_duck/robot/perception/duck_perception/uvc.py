@@ -303,12 +303,12 @@ class UvcStereoSource:
         if img.ndim != 3 or img.shape[2] != 3 or img.shape[1] != self.mode.width or img.shape[0] != self.mode.height:
             raise CameraLost(f"畫面大小不對：{img.shape}")
         if self.mirror:
-            img = img[:, ::-1]  # 整張左右翻回來：兩半對調、每一眼也轉正
+            img = img[:, ::-1]  # 整張左右翻：兩半對調、每一眼也左右相反（這支鏡頭不需要）
         if self.rotate_180:
             img = img[::-1, ::-1]
         half = self.mode.width // 2
         a, b = img[:, :half], img[:, half:]
-        # 哪一半是鴨子的左眼，一律在套用 rotate_180 之後用遮鏡頭的檢查決定（swap_eyes），不在這裡推
+        # 套用 rotate_180 之後左半當左眼；不對時用 swap_eyes 換。該用什麼設定由 `tools/dock_tag_scan_run.py facing` 量，不在這裡推
         if self.swap_eyes:
             a, b = b, a
         return np.ascontiguousarray(a), np.ascontiguousarray(b)

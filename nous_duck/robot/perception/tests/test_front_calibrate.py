@@ -102,7 +102,7 @@ def test_swapped_eyes_rejected():
     s = CalibSession(truth.eye_size)
     for i, (Rb, tb) in enumerate(calibration_poses(truth, 14, seed=2)):
         left, right = render_stereo_board(truth, Rb, tb, seed=i)
-        s.add_stereo_view(right, left)  # 左右放反（例如忘了還原鏡像）
+        s.add_stereo_view(right, left)  # 兩眼放反（例如多設了 swap_eyes）
     with pytest.raises(ValueError, match="swapped"):
         s.calibrate_stereo()
 
