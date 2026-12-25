@@ -75,7 +75,7 @@ class SafetyArbiter:
         self.head_speed: dict[str, float] = {}
         self.head_ref: dict[str, float] | None = None
         self.head_source = "none"  # none / look / stream
-        self.halted_by_link = False  # 頭最近一次被叫停是因為斷線（不是 stop、緊急停止、跌倒）
+        self.halted_by_link = False  # 頭在動的時候被斷線叫停，之後沒有再被別的原因（stop、緊急停止、跌倒…）叫停，也沒有開始新的抬頭
         self.head_deadline = math.inf
         # 走路
         self.paused = True  # 以暫停狀態啟動（ADR-0009 §2.5）
@@ -108,8 +108,9 @@ class SafetyArbiter:
         if not self.lease_ok:
             return
         self.lease_ok = False
+        cut = self.head_source != "none" or self.halted_by_link  # 早就被 stop、緊急停止等叫停的，斷線不改寫原因
         self._halt(now)
-        self.halted_by_link = True
+        self.halted_by_link = cut
         self._lost_reported = True
         self._events.append(("link_lost", {}))
 
@@ -258,6 +259,7 @@ class SafetyArbiter:
             self.head_speed[n] = v * abs(g - self.head_cmd[n]) / far if far > 1e-6 else v
         if self.head_ref is not None:
             self.head_ref.update(goal)
+        self.halted_by_link = False
         self.head_source = "local"
         self.head_deadline = math.inf
         return True
