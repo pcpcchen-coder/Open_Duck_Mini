@@ -244,7 +244,7 @@ python -m duck_nav.runner --map ~/duck/nav/maps/home.duckmap.json --pose 0.6,0.6
 - `--dock-align` 只給 `--return-home`，`run` 還要 `--front-camera`；給錯是用法錯誤（結束碼 2，車不動）。它同時打開「把原地轉的位移算進里程」：模擬裡兩件缺一不可，所以不分開給。
 - 給了 `--dock-align`，**路上也會停車找牆上的標籤**，等於同時給 `--find-tags`（2026-12-25 改；原本互相獨立）。只給 `--find-tags` 就只找標籤、不對位。兩個都向 `camera_service --tags` 要觀測。
 - **出發前檢查會把路上的標籤算進去**（下面「遠處的回程」）。`check` 也收 `--find-tags`；只開找標籤、沒開對位時，`check` 要一起帶，不然會照舊只算里程。
-- 地圖上要有貼在充電座上的標籤，沒有就不出發：`no_dock_tags`。出發前可以先問 `tapgo check --return-home --dock-installed --dock-align`。充電座附近牆上的標籤也會被當成充電座的（觸點平面前後 30 cm、左右 50 cm 內，方向差 20° 內），位置同樣要量準。
+- 地圖上要有貼在充電座上的標籤，沒有就不出發：`no_dock_tags`。有的貼高、有的貼低（以中心離地 0.50 m 分）也不出發：`dock_tags_mixed`，要把沒在用的從地圖移除。出發前可以先問 `tapgo check --return-home --dock-installed --dock-align`。充電座附近牆上的標籤也會被當成充電座的（觸點平面前後 30 cm、左右 50 cm 內，方向差 20° 內），位置同樣要量準。
 - **時限變長**：給了 `--dock-align`，任務時限多 400 s，上限從 600 s 改成 900 s（對不準會開出去重來，模擬最久 719 s）。外層的逾時要比 `accepted` 行的 `time_limit_s` 長。
 
 結果行（回程）：
@@ -256,6 +256,7 @@ python -m duck_nav.runner --map ~/duck/nav/maps/home.duckmap.json --pose 0.6,0.6
 | 對不準，重來 2 次仍不行 | false | `reason: dock_failed`、`cause: dock_align`，細節在 `dock.detail` | `return_failed` | 充電座附近，沒有接上 |
 | **出發前檢查擋下**（沒有標籤可定位） | false | `code` 和 `cause` 都是 `no_tag_to_localize`，原因在 `tag_check.why`，沒有 `accepted` 行 | `not_started` | **留在原地，完全沒動** |
 | 地圖上沒有充電座的標籤 | false | `code: no_dock_tags` | `not_started` | 留在原地，完全沒動 |
+| 地圖上充電座的標籤有高有低 | false | `code: dock_tags_mixed` | `not_started` | 留在原地，完全沒動 |
 
 - `not_started` 時 `errand.near` 是 null：通知「我留在哪裡」要用**去程**結果的 `near`。沒動過，所以位姿檔不變，也不送看路或開車指令。
 - **遠處的回程**（[ADR-0037](../../docs/adr/ADR-0037-tag-localization-stop-and-look-up.md) §6）：只算里程就過得了的照舊放行。過不了時，下面都成立才放行，否則 `no_tag_to_localize`：

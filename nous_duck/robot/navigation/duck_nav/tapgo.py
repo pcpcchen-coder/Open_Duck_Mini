@@ -93,6 +93,7 @@ MESSAGES = {
     "no_dock": "不知道充電座在哪：請先在控制台的「鴨子的家」設定充電座位置",
     "voice_not_listening": "停止句沒在聽（{why}），用說的出發先不動",
     "no_dock_tags": "地圖上沒有貼在充電座上的標籤，沒辦法對準，這次不出發",
+    "dock_tags_mixed": "地圖上充電座的標籤有的貼高、有的貼低，座前一次只看得到一種；請把沒在用的從地圖移除，這次不出發",
     "errand_place_only": "叫人起床只能去地圖上的地點或回充電座",
     "errand_needs_front_camera": "叫人起床一定要開前方鏡頭，這次不出發",
     "errand_needs_stop_phrase": "叫人起床一定要能用停止句停下（origin voice），這次不出發",
@@ -741,6 +742,15 @@ def dock_tag_ids(duck_map: DuckMap) -> list[int]:
     return sorted(dock_tags(duck_map, AlignConfig()))
 
 
+def dock_tag_problem(duck_map: DuckMap) -> str | None:
+    """座前對位要用的標籤行不行：問題代碼，沒問題是 None。"""
+    from .dockalign import AlignConfig, dock_tags_mixed
+
+    if not dock_tag_ids(duck_map):
+        return "no_dock_tags"
+    return "dock_tags_mixed" if dock_tags_mixed(duck_map, AlignConfig()) else None
+
+
 def undock_prep(st: PoseState | None, dcfg: DockCfg) -> tuple[Dock | None, PoseState | None, str | None]:
     """位姿檔記著「可能在座上」：回傳 (充電座, 出發前檢查用的起點＝出座開完的位置, 問題代碼)。
     不在座上：(None, st, None)。在座上但控制台沒設充電座：(None, None, "no_dock")——不知道往哪出座，不出發。"""
@@ -1001,8 +1011,8 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
             return result(False, bad, _msg(bad))
     if "code" in target:  # 目的地本身不行（地點不存在、回充沒打開、沒有充電座）：不拿鎖、不動
         return result(False, target["code"], _msg(target["code"]))
-    if dock_align and not dock_tag_ids(duck_map):
-        return result(False, "no_dock_tags", _msg("no_dock_tags"))
+    if dock_align and (bad := dock_tag_problem(duck_map)) is not None:
+        return result(False, bad, _msg(bad))
 
     try:
         lock = mission_lock(state_dir)
@@ -1337,8 +1347,8 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
         _out({"ok": False, "code": target["code"], "message": _msg(target["code"]), "target": target_json(target),
               "mock": duck_map.synthetic, **extra}, stdout)
         return 1
-    if a.dock_align and not dock_tag_ids(duck_map):
-        _out({"ok": False, "code": "no_dock_tags", "message": _msg("no_dock_tags"), "target": target_json(target),
+    if a.dock_align and (bad := dock_tag_problem(duck_map)) is not None:
+        _out({"ok": False, "code": bad, "message": _msg(bad), "target": target_json(target),
               "mock": duck_map.synthetic, **extra}, stdout)
         return 1
     out = _check_one(chk, a.state_dir, request, boot, target["x"], target["y"], target["yaw"],

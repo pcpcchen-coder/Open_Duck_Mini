@@ -51,7 +51,7 @@ class ShiftRig(ErrandRig):
 class World:
     """一隻假的鴨子＋真的命令列。`run(...)` 等於 duckd 開一次 `tapgo run`。"""
 
-    def __init__(self, homed, tmp_path, monkeypatch, tl, dock_tags=(-0.15, 0.15), answers=True, route=ROUTE_TAGS, dock_z=0.7, dock_size=0.15):
+    def __init__(self, homed, tmp_path, monkeypatch, tl, dock_tags=(-0.15, 0.15), answers=True, route=ROUTE_TAGS, dock_z=0.7, dock_size=0.15, dock_x=0.06):
         p, _, doc = homed
         self.path, self.state = p, tmp_path / "state"
         dock = T.DockCfg(doc).dock()
@@ -62,9 +62,10 @@ class World:
         # 門內側：這張地圖的充電座離門近，回程剛好放行；房間裡側：去得了，回程被出發前檢查擋下
         d["places"] += [{**room, "id": "brother_inside", "pose": [1.6, 4.4]}, {**room, "id": "brother_far", "pose": [2.6, 4.8]}]
         tags = [(i, *t) for i, t in enumerate(route)]
-        for i, y in enumerate(dock_tags):
-            q = compose(dock.pose, Pose2D(0.06, y, 0.0))
-            tags.append((100 + i, q.x, q.y, q.yaw, dock_z))
+        zs = dock_z if isinstance(dock_z, tuple) else (dock_z,) * len(dock_tags)
+        for i, (y, z) in enumerate(zip(dock_tags, zs)):
+            q = compose(dock.pose, Pose2D(dock_x, y, 0.0))
+            tags.append((100 + i, q.x, q.y, q.yaw, z))
         d["tags"] = [{"id": i, "family": "tag36h11", "size_m": dock_size if i >= 100 else 0.15, "pose": {"x": x, "y": y, "z": z, "yaw": yaw}} for i, x, y, yaw, z in tags]
         p.write_text(json.dumps(d))
         m, _ = T.resolve_target(load_map(p), return_home=True, dock_installed=True, home=doc)
@@ -199,10 +200,50 @@ def test_no_reply_from_perception_stops_in_front_of_the_dock(homed, tmp_path, mo
     assert to_body(T.DockCfg(homed[2]).dock().pose, *w.rig.true)[0] > 1.0
 
 
+#: 兩張 75 mm 貼在上椅背：離地 0.34 m，椅背正面在觸點平面後 12 mm（`dock_cad.params.BACK_FRONT_X`）
+PAPER = {"dock_tags": (-0.05, 0.05), "dock_z": 0.34, "dock_size": 0.075, "dock_x": -0.012}
+
+
+def test_tags_seen_only_from_the_near_stop_never_back_in(homed, tmp_path, monkeypatch, capsys, tl):
+    """遠的停車點看不到（例如太糊）、走近才看得到：不往前走到近的停車點，也不倒退。"""
+    w = World(homed, tmp_path, monkeypatch, tl, **PAPER)
+    dock, cam = T.DockCfg(homed[2]).dock().pose, w.eyes.tagcam
+    real = cam.observe
+    monkeypatch.setattr(cam, "observe", lambda p, *a, **kw: real(p, *a, **kw) if to_body(dock, p.x, p.y)[0] < 1.0 else [])
+    w.run(capsys, "--place", "living_near")
+    code, back, _, sent = w.run(capsys, *BACK)
+    assert code == 1 and (back["cause"], back["dock"]["detail"]) == ("dock_align", "not_seen"), back
+    assert {(q["at"], q["result"]) for q in back["dock_align"]["looks"]} == {("far", "not_seen")} and not _backing(sent)
+
+
+def test_tag_size_reaches_the_solver(homed, tmp_path, monkeypatch, capsys, tl):
+    """座前解位置時要知道標籤多大，不然小標籤會被當成和大的一樣準。"""
+    from duck_nav import navigator as NV
+
+    seen, real = [], NV.solve
+    monkeypatch.setattr(NV, "solve", lambda *a: seen.append(a[6]) or real(*a))
+    w = World(homed, tmp_path, monkeypatch, tl, **PAPER)
+    w.run(capsys, "--place", "living_near")
+    assert w.run(capsys, *BACK)[0] == 0
+    assert len(seen) >= 2 and all(q[100] == q[101] == 0.075 for q in seen)
+
+
+def test_high_and_low_dock_tags_together_are_refused_before_leaving(homed, tmp_path, monkeypatch, capsys, tl):
+    """高低混用：座前只會抬頭看高的，低的永遠看不到。`check` 與 `run` 都要在出發前說清楚。"""
+    w = World(homed, tmp_path, monkeypatch, tl, dock_tags=(-0.05, 0.05, 0.0), dock_z=(0.34, 0.34, 0.9))
+    w.run(capsys, "--place", "living_near")
+    code, back, _, sent = w.run(capsys, *BACK)
+    assert (code, back["code"], back["errand"]["code"]) == (1, "dock_tags_mixed", "not_started") and sent == []
+    check = ["check", "--map", str(w.path), "--state-dir", str(w.state), "--return-home", "--dock-installed"]
+    for extra, bad in (([], None), (["--dock-align"], "dock_tags_mixed")):  # 沒開座前對位就不關它的事
+        T.main(check + extra, request=w.rig.request, boot=None)
+        assert json.loads(capsys.readouterr().out.strip().splitlines()[-1])["code"] == bad
+
+
 @pytest.mark.parametrize("paper", [False, True])
 def test_paper_tags_on_the_backrest_use_the_level_pose(homed, tmp_path, monkeypatch, capsys, tl, paper):
     """兩張 75 mm 貼在上椅背（離地 0.34 m）：座前請 `dock_look`，路上仍是 `look_up`，整趟接上；標籤高的照舊只用 `look_up`。"""
-    kw = {"dock_tags": (-0.05, 0.05), "dock_z": 0.34, "dock_size": 0.075} if paper else {}
+    kw = PAPER if paper else {}
     w = World(homed, tmp_path, monkeypatch, tl, **kw)
     w.run(capsys, "--place", "living_near", "--find-tags")
     code, back, _, sent = w.run(capsys, *BACK)

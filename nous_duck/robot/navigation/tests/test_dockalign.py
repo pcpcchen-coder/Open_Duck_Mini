@@ -5,7 +5,7 @@ import math
 import numpy as np
 import pytest
 
-from duck_nav.dockalign import AlignConfig, Look, dock_look_pose, dock_tags, solve
+from duck_nav.dockalign import AlignConfig, Look, dock_look_pose, dock_tags, dock_tags_mixed, solve
 from duck_nav.geometry import Pose2D, compose, to_body, wrap
 from duck_nav.mapfile import Tag
 from duck_nav.tagview import HeadCam
@@ -104,4 +104,18 @@ def test_low_dock_tags_need_the_level_pose(zs, want):
     dock = SimpleNamespace(pose=Pose2D(0.0, 0.0, 0.0))
     tags = {i: Tag(i, 0.075, 0.06, 0.1 * i, z, 0.0) for i, z in enumerate(zs)}
     tags[9] = Tag(9, 0.15, 2.0, 0.0, 0.2, 0.0)  # 不在充電座上的不算
-    assert dock_look_pose(SimpleNamespace(dock=dock, tags=tags), CFG) == want
+    m = SimpleNamespace(dock=dock, tags=tags)
+    assert dock_look_pose(m, CFG) == want and dock_tags_mixed(m, CFG) is (zs == (0.34, 0.8))
+
+
+def test_backrest_tags_need_the_far_stop():
+    """75 mm 貼在上椅背（椅背正面在觸點平面後 12 mm）：兩個停車點都看到才低於上限；只有近的那次，兩張也超過。"""
+    back = CFG.near_m - 0.162
+    far, near = Pose2D(1.25, 0.0, math.pi), Pose2D(CFG.near_m, 0.0, math.pi)
+
+    def e95(ys, *at):
+        tags = {i: Pose2D(-0.012, y, 0.0) for i, y in enumerate(ys)}
+        return solve([look(p, p, tags) for p in at], tags, at[0], (0.05, 0.05), CAM, CFG, dict.fromkeys(tags, 0.075)).end_95_m(back, CFG.turn_sigma)
+    pair = (-0.05, 0.05)
+    assert e95(pair, far, near) < CFG.max_end_95_m - 0.003 and e95(pair, near) > CFG.max_end_95_m
+    assert e95(pair, far, near) < e95((0.0,), far, near) - 0.003  # 一張幾乎貼著上限

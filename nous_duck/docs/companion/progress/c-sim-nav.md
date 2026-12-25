@@ -27,16 +27,15 @@
 | [pcpcchen-coder/Open_Duck_Mini#438](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/438) | 對話停了 3 秒才接著走 |
 | [pcpcchen-coder/Open_Duck_Mini#440](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/440) | 「我繼續走了」的 10 秒改算整段停車時間 |
 | [pcpcchen-coder/Open_Duck_Mini#441](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/441) | 房間重疊時不在別間的門口叫人；少一張標籤的推算算進白停的誤差 |
+| [pcpcchen-coder/Open_Duck_Mini#442](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/442) | 座前看低標籤的姿勢（`dock_look`）與小標籤的誤差 |
 
 **還沒完成**
 
-- [pcpcchen-coder/Open_Duck_Mini#442](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/442)：座前看低標籤的姿勢（`dock_look`）與小標籤的誤差。審查中。
 - [pcpcchen-coder/Open_Duck_Mini#426](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/426)：高 900 mm 的標籤立板。使用者說太大，停用，PR 停放。
 - **充電座標籤**：使用者已把兩張 75 mm 貼在上椅背（[列印檔與貼法](../../../hardware/dock/tags/README.md)、[方案比較](../../validation/dock-low-tag-options-2026-12-25.md)）。實際尺寸還沒回報，鏡頭認不認得到還沒測。
 - 導航、duckd、感知三邊都更新到鴨子上之前，不要在實機打開座前對位（`--errand-dock-align`）。
-- 三邊都合併後，整段串接測試要有一條改用矮標籤。
 - **房間重疊**：地圖只存房間的外接長方形，重疊時有的房間給不出 `room_reached` 或 `at_door`，半路被擋就不會叫人。要解決得讓地圖存房間的真正形狀。
-- [pcpcchen-coder/Open_Duck_Mini#441](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/441) 審查後要補的：釘住「少一張照樣停下來」的測試、同方向少 3 張以上的算法、驗證紀錄「怎麼算」的舊敘述。
+- 2026-12-25 補完：前兩輪審查留下的測試與算法、`dock_tags_mixed`（高低標籤混用時出發前擋下）、整段串接有一條改用矮標籤。都只有單元測試與模擬。
 
 ## 怎麼執行
 
