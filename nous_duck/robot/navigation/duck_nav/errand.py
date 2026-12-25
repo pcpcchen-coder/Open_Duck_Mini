@@ -26,13 +26,22 @@ CODES = {
 }
 
 
+def _goal_room(duck_map, goal_xy):
+    """目標點在哪一間：照地點自己記的房間；沒有記的，只能落在一間的外接長方形裡。分不清是 None。"""
+    named = {p.room for p in duck_map.places.values() if math.hypot(p.x - goal_xy[0], p.y - goal_xy[1]) < 0.01}
+    rooms = [r for r in duck_map.rooms.values() if (r.id in named if named else point_in_rect(*goal_xy, r.rect))]
+    return rooms[0] if len(rooms) == 1 else None
+
+
 def room_door(duck_map, pose, goal_xy):
-    """站在目的地房間門外：回傳那扇門；已經在房間裡、還隔著別的門、離門太遠都是 None。"""
-    if pose is None:
+    """站在目的地房間門外：回傳那扇門；已經在房間裡、還隔著別的門、離門太遠都是 None。
+
+    房間重疊時同 `in_goal_room`：目標或人在的地方分不清是哪一間就是 None，免得在別間的門口叫人。"""
+    goal = None if pose is None else _goal_room(duck_map, goal_xy)
+    inside = [] if goal is None else [r.id for r in duck_map.rooms.values() if point_in_rect(pose.x, pose.y, r.rect)]
+    if len(inside) != 1 or inside[0] == goal.id:
         return None
-    here, goal = duck_map.room_at(pose.x, pose.y), duck_map.room_at(*goal_xy)
-    if not here or not goal or here == goal:
-        return None
+    here, goal = inside[0], goal.id
     route = topo_route(duck_map, here, goal) or []
     if len(route) != 1:
         return None
@@ -43,17 +52,14 @@ def room_door(duck_map, pose, goal_xy):
 def in_goal_room(duck_map, pose, goal_xy, sigma: float) -> bool:
     """確定已經在目的地房間裡（把位置不確定度算進去）。靠近門口、靠牆而不確定的都不算。
 
-    地圖只有每個房間的外接長方形，L 形的房間會和別間重疊（`vacuum_import`）。所以人在的地方要離**別間**的長方形也夠遠；
-    目標點照地點自己記的房間，沒有記的只能落在一間裡。分不清就不算，免得在別的房間叫人。"""
-    if pose is None:
+    地圖只有每個房間的外接長方形，L 形的房間會和別間重疊（`vacuum_import`）。所以人在的地方要離**別間**的長方形也夠遠。
+    分不清就不算，免得在別的房間叫人。"""
+    goal = None if pose is None else _goal_room(duck_map, goal_xy)
+    if goal is None:
         return False
-    named = {p.room for p in duck_map.places.values() if math.hypot(p.x - goal_xy[0], p.y - goal_xy[1]) < 0.01}
-    goals = [r for r in duck_map.rooms.values() if (r.id in named if named else point_in_rect(*goal_xy, r.rect))]
-    if len(goals) != 1:
-        return False
-    keep, (x0, y0, x1, y1) = max(IN_ROOM_SIGMAS * sigma, IN_ROOM_MIN_M), goals[0].rect
+    keep, (x0, y0, x1, y1) = max(IN_ROOM_SIGMAS * sigma, IN_ROOM_MIN_M), goal.rect
     return (min(pose.x - x0, x1 - pose.x, pose.y - y0, y1 - pose.y) >= keep
-            and not any(point_in_rect(pose.x, pose.y, r.rect, keep) for r in duck_map.rooms.values() if r is not goals[0]))
+            and not any(point_in_rect(pose.x, pose.y, r.rect, keep) for r in duck_map.rooms.values() if r is not goal))
 
 
 def _cannot_enter(reason, cause, data) -> bool:
