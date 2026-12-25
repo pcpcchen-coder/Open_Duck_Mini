@@ -88,6 +88,10 @@ class PresenceRelay:
             return False
         return True
 
+    def mission_say(self, mid: str, n: int, say: str) -> bool:
+        """任務途中請 duck-voice 播一句本機音檔（`say` 目前只有 `resume`＝「我繼續走了」）。只送一次，不等結果。"""
+        return self.call({"kind": "mission_say", "id": mid, "n": n, "say": say})
+
     def expression_sound(self, sound: str, expression: str, cause: str) -> bool:
         """表情音效的提示（ADR-0024 §2.2）。只有代號與原因，沒有音訊。回傳有沒有送出去（不代表有播）。"""
         msg = {"v": 1, "kind": "expression_sound", "sound": sound, "expression": expression, "cause": cause}

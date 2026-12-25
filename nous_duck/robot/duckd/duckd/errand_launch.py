@@ -42,8 +42,11 @@ NAV_SILENT_S = 5.0
 #: tapgo 自己會在 `accepted` 行的 `time_limit_s` 停下；再過這麼久還沒有結果才由這裡停。上限不寫死：開對位時比較長
 RUN_GRACE_S = 30.0
 #: tapgo 在 `progress` 行回報的 `paused_s`（這一趟沒算進它自己時限的累計等待）最多讓外層時限延長多少（暫定）。
-#: 現在只有回充確認窗：每次最久 5＋120＋30＋5 s、最多 3 次＝480 s（`duck_nav/dock_confirm.py`），留一點餘裕
-RUN_PAUSE_MAX_S = 600.0
+#: 導航的理論最長：回充確認窗每次 5＋120＋30＋5 s、最多 3 次＝480 s（`duck_nav/dock_confirm.py`），加上路上有人跟鴨子講話、
+#: 一趟累計最多等 300 s（使用者 2026-12-25 採用的建議）＝780 s，留一點餘裕
+RUN_PAUSE_MAX_S = 900.0
+#: 走到一半等對話、等完要接著走時請 duck-voice 說一句（「我繼續走了」）。導航在 `progress` 行的 `resumes` 累計次數；多的不理
+RESUME_SAY, RESUMES_MAX = "resume", 99
 #: 累計等待不會比時間走得快；兩行 progress 的間隔會抖，每一行容許多這麼多
 RUN_PAUSE_SLACK_S = 2.0
 #: 停車時讀不到或超過傾角持續多久才算數（同行駛中的 1 s）
@@ -321,6 +324,9 @@ class ErrandLauncher:
                 if calling:
                     self._stop_caller("call_failed")
                     self._call_ended(self.r, now, "not_played")
+        p = self.core.percept
+        for x in (p.take_say_results() if hasattr(p, "take_say_results") else ()):
+            log.info("任務 %s 途中說話（第 %d 次）：%s", x["id"], x["n"], x["reason"] or x["status"])  # 只記錄，不影響走
         self._reap(now)
         self._rest_step(now)
         r = self.r
@@ -393,7 +399,25 @@ class ErrandLauncher:
             self.r["m"]["deadline"] = now + limit + RUN_GRACE_S
 
     def progress(self, now: float, out: dict) -> None:
-        """tapgo 的 `progress` 行：累計等待 `paused_s` 讓外層的上限跟著延長。沒有這一欄（舊的導航）就不延長。
+        """tapgo 的 `progress` 行。"""
+        self._resumed(out)
+        self._paused(now, out)
+
+    def _resumed(self, out: dict) -> None:
+        """`resumes` 變大＝剛等完一段對話、要接著走：請 duck-voice 說一句。只送一次、不等結果；沒有音檔、喇叭被佔用就是不說，照走。"""
+        m, v = self.r["m"], out.get("resumes")
+        if not isinstance(v, int) or isinstance(v, bool) or not m.get("resumes", 0) < v <= RESUMES_MAX:
+            return
+        m["resumes"] = v
+        if m.get("killed") or m.get("stop_at") is not None:
+            return  # 已經被叫停：不能說「我繼續走了」
+        try:
+            self.core.voice.mission_say(m["id"], v, RESUME_SAY)
+        except Exception:  # noqa: BLE001 說不出來不能影響走路
+            log.exception("委託單 %s：送不出「繼續走」的提示", self.r["id"])
+
+    def _paused(self, now: float, out: dict) -> None:
+        """累計等待 `paused_s` 讓外層的上限跟著延長。沒有這一欄（舊的導航）就不延長。
         不照單全收：不是數字、變小、或增加得比時間還快的那一筆不採用，沿用上一個值。"""
         if "paused_s" not in out:
             return

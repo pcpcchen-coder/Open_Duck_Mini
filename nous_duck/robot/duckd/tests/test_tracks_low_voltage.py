@@ -117,3 +117,18 @@ def test_constructor_threshold():
     assert TrackDrive(lambda: None, calibration=T3_CAL, low_voltage_stop_v=7.6).low_v_stop_v == 7.6
     assert TrackDrive(lambda: None, calibration=T3_CAL, low_voltage_stop_v=3.0).low_v_stop_v == LOW_V_RANGE_V[0]
     assert TrackDrive(lambda: None, calibration=T3_CAL).low_v_stop_v == LOW_V_STOP_DEFAULT_V == 7.3
+
+
+def test_low_voltage_still_stops_after_standing_still_for_five_minutes(tmp_path):
+    """導航停在原地等人講完話（最多 5 分鐘）：0 速度指令讓扭力一直開著，低電壓保護要照樣有效。"""
+    t, bus, now = driving(tmp_path)
+
+    def still(n):
+        return t.command(0.0, 0.0, 0.0, 3.0, n, source="mission")
+
+    now = run(t, now, 300.0, each=still)
+    assert t.state == "ready" and all(bus.torque[i] for i in DRIVE_IDS)
+    feed_voltages(bus, [7.2, 7.1])
+    now = run(t, now, 1.6, each=still)
+    assert t.state == "off" and not any(bus.torque[i] for i in DRIVE_IDS)
+    assert t.last_stop["cause"] == "low_voltage"
