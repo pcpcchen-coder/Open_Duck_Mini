@@ -9,8 +9,9 @@ import threading
 import numpy as np
 import pytest
 from test_call_out import Engine, Speaker, _fake_aplay, _of, _run
-from test_stop_phrase import _have_runtime, _hold, _until
+from test_stop_phrase import WAIT_S, _have_runtime, _hold, _until
 
+from duck_audio import call_out as co
 from duck_audio import mission_say as ms
 from duck_audio import stop_phrase as sp
 from duck_audio import voice_service as vs
@@ -29,7 +30,7 @@ class Endless(Speaker):
     def write(self, pcm):
         super().write(pcm)
         if len(self.chunks) > 1:
-            self.killed.wait()
+            self.killed.wait(WAIT_S * 2)  # 有上限：測試失敗時不要永遠卡著
             raise PlaybackError("被停掉")
 
 
@@ -102,7 +103,9 @@ def test_ending_the_mission_or_a_conversation_stops_it(tmp_path, monkeypatch, ho
     async def scenario(svc, duckd):
         svc._sink = Endless
         await _start(duckd, svc)
-        duckd.send(SAY)
+        await _until(svc.kws_on.is_set)
+        svc.on_control(json.dumps(SAY).encode())
+        assert not svc.kws_on.is_set()  # 出聲前就關，不等下一次檢查
         await _until(lambda: Speaker.made and Speaker.made[0].chunks)
         if how is None:
             svc.mission.expires_at = svc._now()  # 心跳過期
@@ -112,6 +115,73 @@ def test_ending_the_mission_or_a_conversation_stops_it(tmp_path, monkeypatch, ho
         assert _results(duckd) == [(1, "failed", reason)] and Speaker.made[0].killed.is_set() and not svc._expr_lock.locked()
 
     _go(tmp_path, monkeypatch, scenario)
+
+
+def test_stopping_a_stuck_speaker_does_not_hold_up_acks(tmp_path, monkeypatch):
+    """收掉 `aplay` 時卡住，心跳照回。放開之前一直卡著，所以不看時間。"""
+    entered, release, gave_up = threading.Event(), threading.Event(), threading.Event()
+
+    class Stuck(Endless):
+        def abort(self):
+            entered.set()
+            if not release.wait(WAIT_S * 2):  # 沒人放開＝事件迴圈被卡住，跑不到下面的 release
+                gave_up.set()
+            super().abort()
+
+    async def scenario(svc, duckd):
+        svc._sink = Stuck
+        await _hold(duckd, lambda: duckd.acks() and duckd.acks()[-1]["listening"], MISSION)
+        duckd.send(SAY)
+        await _hold(duckd, lambda: Speaker.made and Speaker.made[0].chunks, MISSION)
+        Engine.made["STOP"].fire = "STOP_YAZI_TING"
+        await _hold(duckd, entered.is_set, MISSION)
+        k = len(duckd.acks())
+        await _hold(duckd, lambda: len(duckd.acks()) >= k + 5, MISSION)
+        assert all(a["listening"] for a in duckd.acks()[k:]) and not gave_up.is_set() and _results(duckd) == []
+        release.set()
+        await _until(lambda: _results(duckd) == [(1, "failed", "stopped")])
+
+    try:
+        _go(tmp_path, monkeypatch, scenario)
+    finally:
+        release.set()
+
+
+def test_stop_phrase_right_when_the_line_ends_does_not_raise(tmp_path, monkeypatch):
+    """播放執行緒會在任何時候清掉 `_saying`：讀第二次就可能是 None。"""
+
+    async def scenario(svc, duckd):
+        await _start(duckd, svc)
+        s, reads = vs._Saying("m1", 1, svc._now()), []
+
+        class Racy(type(svc)):
+            @property
+            def _saying(self):
+                reads.append(1)
+                return s if len(reads) == 1 else None
+
+            @_saying.setter
+            def _saying(self, v):
+                pass
+
+        monkeypatch.setattr(svc, "__class__", Racy)
+        svc._on_stop_phrase("STOP_YAZI_TING")
+        monkeypatch.undo()
+        assert s.why == "stopped"
+
+    _go(tmp_path, monkeypatch, scenario)
+
+
+def test_renamed_placeholder_is_still_a_placeholder(tmp_path, monkeypatch):
+    monkeypatch.setattr(co, "SOUNDS_DIR", tmp_path.resolve())
+    man = json.loads((AUDIO_ROOT / "fixtures" / "manifest.json").read_text(encoding="utf-8"))["files"]
+    clips = [e for e in man if e["role"] in ("call_clip", "say_clip")]
+    assert len(clips) == 2 and sorted(e["sha256"] for e in clips) == json.loads(co.MOCK_CLIPS.read_text(encoding="utf-8"))["sha256"]
+    for e in clips:
+        shutil.copy(AUDIO_ROOT / "fixtures" / e["file"], tmp_path / "real.wav")
+        assert co.is_mock_clip(tmp_path / "real.wav")
+    shutil.copy(AUDIO_ROOT / "sounds" / "listen_on.wav", tmp_path / "other.wav")
+    assert not co.is_mock_clip(tmp_path / "other.wav") and not co.is_mock_clip(tmp_path / "none.wav")
 
 
 def test_not_said_and_not_queued_when_it_cannot_be_said_now(tmp_path, monkeypatch):
