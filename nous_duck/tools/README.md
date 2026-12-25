@@ -15,7 +15,6 @@
 | [`tracks_feasibility.py`](tracks_feasibility.py) | 履帶底盤的名目推算（拿掉腿後的質量與質心、靜態翻倒角與要多大的底盤、急停與過門檻、驅動扭力與速度、STS3215 輪模式、續航）；[履帶底盤評估](../hardware/tracks/README.md)的數字來源（只用標準函式庫，`--check` 會重新讀上游 `robot.xml` 核對質量） | 可用（推算，非量測） |
 | [`servo_bench.py`](servo_bench.py) | 舵機工作台：STS3215 逐顆設定 ID 與零位（參數同上游 `configure_motor.py`）、掃描、14 軸檢查、限速回零位、放鬆、即時看位置；不用先裝 Runtime，Mac／Pi 都能跑（需要 pyserial；`selftest` 不需要） | 可用（模擬匯流排檢查通過；實機已設定 14 顆） |
 | [`mac_launch_agents.sh`](mac_launch_agents.sh) | Mac 這一半的開機常駐（路線 2）：Nous 開發實例（8791）與到鴨子的 SSH 通道裝成使用者的 launchd LaunchAgent；`--status`、`--uninstall`。不動平常用的 Nous（8787）。2026-11-28 實機裝好 |
-| [`enable_dock_plug.py`](enable_dock_plug.py) | 設定 Nous 的充電座插座監看（[ADR-0033](../docs/adr/ADR-0033-dock-plug-charging-and-power-report.md)）：找出插座、寫 `dock-plug.json` 與 `.env`。**由使用者自己跑**；對中控只讀設備清單，不開關插座、不重啟 Nous、不印權杖（只用標準函式庫） | 單元測試（假中控）；還沒對真的中控跑過。測試在 `tests/`，CI 還沒有跑它 |
 | [`mac_duck_menubar/`](mac_duck_menubar/README.md) | 「鴨子 Nous」Mac 選單列 App：看 8791 的 Nous 與鴨子的狀態，在視窗裡打開 8791 的設定畫面與 Pi 上的鴨子設定頁；`install.sh`（`--status`、`--uninstall`）。不動平常用的 Nous（8787） | 第一版（已裝在使用者的 Mac、使用者試過；Pi 開機時的鴨子設定頁已補驗，視窗裡存設定沒試過） |
 | [`devlog/`](devlog/README.md) | 開發日誌網頁產生器：從 git 歷史、驗證紀錄、ADR、每日觀察與重建路徑產生 [`docs/devlog/index.html`](../docs/devlog/index.html)（只用標準函式庫） | 可用（單元測試） |
 
