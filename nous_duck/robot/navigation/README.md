@@ -131,6 +131,7 @@ A 線要把走路指令來源做成可換的（操作頁「按住才走」、duc
 | [`duck_nav/runner.py`](duck_nav/runner.py) | **導航執行器**（ADR-0028，家中導航第一階段）：在 Pi 上當 duckd 本機控制介面的客戶端，`drive-status` → `SensorFrame`、`NavOutput` → `drive-cmd`（duration 0.3 s 每拍重送）；純里程模式（固定起點、不掃標籤）；看門狗、別人開車就讓。**只用假 duckd（mock）測過，沒上 Pi、沒上實機** |
 | [`duck_nav/tagscan.py`](duck_nav/tagscan.py)、[`duck_nav/tagview.py`](duck_nav/tagview.py) | 停車、抬頭、找標籤、修正位置的流程，與鏡頭看不看得到標籤的幾何（ADR-0037；**預設關**，單元測試＋模擬，沒有實機） |
 | [`duck_nav/look_link.py`](duck_nav/look_link.py) | 停車抬頭看的收送（**預設關**）：向感知端要標籤觀測（`--find-tags`）或門口上方通不通（`--door-look`），UDP 8797／8798，只走本機。先有任務心跳才送請求；格式不對、不是這次請求、拍攝時間不對的丟掉；`valid: false` 當成沒有觀測；真實地圖不收 `mock`。結果行的 `look` 有收了幾包、丟掉的原因。單元測試＋假 duckd，請求用感知端真的解析程式核對；沒上 Pi、沒實機 |
+| [`duck_nav/tagpredict.py`](duck_nav/tagpredict.py) | 回充的出發前檢查把路上的標籤算進去（ADR-0037 §6）：沿路推算、少一張也要過得了、去程真的看到過；單元測試＋[離線重算](../../docs/validation/precheck-tags-trial-2026-12-25.md)，沒有實機 |
 | [`duck_nav/dockalign.py`](duck_nav/dockalign.py) | 倒退進充電座前的精準對位：遠、近各停一次看充電座上的標籤，對不準就不倒退，`dock_failed`＋`cause: dock_align`（`tapgo run --return-home --dock-align`，**預設關**；[怎麼接](#回程對位的參數給-duckd-接2026-12-25)；見[驗證紀錄](../../docs/validation/dock-align-sim-2026-12-24.md)；單元測試＋模擬，沒有實機） |
 | [`duck_nav/mock_sensors.py`](duck_nav/mock_sensors.py) | **mock**：幾何合成的標籤觀測與障礙點、幾何判定的充電訊號、假前方鏡頭（`MockFrontCamera`，測試與模擬共用） |
 | [`duck_nav/testing.py`](duck_nav/testing.py) | **mock**：運動學假鴨與共用的閉迴路（測試用，不是物理模擬） |
@@ -224,7 +225,7 @@ python -m duck_nav.runner --map ~/duck/nav/maps/home.duckmap.json --pose 0.6,0.6
 
 ## 回程對位的參數（給 duckd 接，2026-12-25）
 
-倒退進充電座前，先停車抬頭看貼在充電座上的標籤，對準了才倒退。**預設關**；沒給時 `tapgo` 的行為和之前完全相同。
+倒退進充電座前，先停車抬頭看貼在充電座上的標籤，對準了才倒退。回來的路上也會找牆上的標籤修正位置。**預設關**；沒給時 `tapgo` 的行為和之前完全相同。
 
 ```text
 去：tapgo run --errand --front-camera --origin voice --mission-id <id> --place <地點> [--find-tags] [--door-look]
@@ -234,7 +235,8 @@ python -m duck_nav.runner --map ~/duck/nav/maps/home.duckmap.json --pose 0.6,0.6
 （兩趟都還要 `--map`、`--state-dir`、`--speed 0.06`、`--turn-rate 0.29` 等既有參數。）
 
 - `--dock-align` 只給 `--return-home`，`run` 還要 `--front-camera`；給錯是用法錯誤（結束碼 2，車不動）。它同時打開「把原地轉的位移算進里程」：模擬裡兩件缺一不可，所以不分開給。
-- 和 `--find-tags`（路上找牆上的標籤）互相獨立，可以只給一個。兩個都向 `camera_service --tags` 要觀測。
+- 給了 `--dock-align`，**路上也會停車找牆上的標籤**，等於同時給 `--find-tags`（2026-12-25 改；原本互相獨立）。只給 `--find-tags` 就只找標籤、不對位。兩個都向 `camera_service --tags` 要觀測。
+- **出發前檢查會把路上的標籤算進去**（下面「遠處的回程」）。`check` 也收 `--find-tags`；只開找標籤、沒開對位時，`check` 要一起帶，不然會照舊只算里程。
 - 地圖上要有貼在充電座上的標籤，沒有就不出發：`no_dock_tags`。出發前可以先問 `tapgo check --return-home --dock-installed --dock-align`。充電座附近牆上的標籤也會被當成充電座的（觸點平面前後 30 cm、左右 50 cm 內，方向差 20° 內），位置同樣要量準。
 - **時限變長**：給了 `--dock-align`，任務時限多 400 s，上限從 600 s 改成 900 s（對不準會開出去重來，模擬最久 719 s）。外層的逾時要比 `accepted` 行的 `time_limit_s` 長。
 
@@ -245,11 +247,21 @@ python -m duck_nav.runner --map ~/duck/nav/maps/home.duckmap.json --pose 0.6,0.6
 | 接上，插座確認 | true | | `docked` | 座上 |
 | 倒到底，等不到確認 | false | `reason: dock_failed`、`dock.detail: no_charging_signal` | `dock_unconfirmed` | 座上 |
 | 對不準，重來 2 次仍不行 | false | `reason: dock_failed`、`cause: dock_align`，細節在 `dock.detail` | `return_failed` | 充電座附近，沒有接上 |
-| **出發前檢查擋下**（太遠，位置會估不準） | false | `code` 和 `cause` 都是 `too_far_uncertain`，沒有 `accepted` 行 | `not_started` | **留在原地，完全沒動** |
+| **出發前檢查擋下**（沒有標籤可定位） | false | `code` 和 `cause` 都是 `no_tag_to_localize`，原因在 `tag_check.why`，沒有 `accepted` 行 | `not_started` | **留在原地，完全沒動** |
 | 地圖上沒有充電座的標籤 | false | `code: no_dock_tags` | `not_started` | 留在原地，完全沒動 |
 
 - `not_started` 時 `errand.near` 是 null：通知「我留在哪裡」要用**去程**結果的 `near`。沒動過，所以位姿檔不變，也不送看路或開車指令。
-- **現在遠處的回程多半會被出發前檢查擋下**：它只算里程，不算標籤（[ADR-0037](../../docs/adr/ADR-0037-tag-localization-stop-and-look-up.md) §2 第 7 點）。擋不擋看距離與走法，不是看「是不是房間」。
+- **遠處的回程**（[ADR-0037](../../docs/adr/ADR-0037-tag-localization-stop-and-look-up.md) §6）：只算里程就過得了的照舊放行。過不了時，下面都成立才放行，否則 `no_tag_to_localize`：
+
+  | `tag_check.why` | 意思 |
+  |---|---|
+  | `tags_off` | 這趟沒開找標籤，也沒開對位 |
+  | `none_in_time` | 位置估不準之前，路上沒有看得到的標籤 |
+  | `not_enough` | 標籤不夠密，中間有一段會估不準 |
+  | `one_missing` | 只要有一張沒看到，就會估不準 |
+  | `not_seen_yet` | 來的路上沒有靠標籤修正成功過（位姿檔的 `tag_seen`） |
+
+  去程、點地圖出發，以及沒開這兩個功能的一般回充都沒有改，太遠時仍是 `too_far_uncertain`。
 - `dock.detail` 的值：`not_seen`、`inconsistent`、`uncertain`、`lateral`、`look_budget`、`turn_out_timeout`、`no_dock_tag`。
 - 結果行多一段 `dock_align: {realigns, looks: [{at, result, tags, lateral_mm, end_95_mm}]}`，除錯用。
 

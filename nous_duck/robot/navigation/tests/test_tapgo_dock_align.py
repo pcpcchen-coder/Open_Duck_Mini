@@ -25,6 +25,7 @@ from test_voice_go import homed  # noqa: F401  （fixture）
 
 S = -math.pi / 2
 ROUTE_TAGS = [(2.7, 2.949, S, 0.9), (2.2, 3.949, S, 0.9)]
+ROOM_TAGS = ROUTE_TAGS + [(0.051, 4.8, 0.0, 0.9)]  # 目的地房間裡再一張（ADR-0037 §3：每個會去的房間至少一張）
 
 
 class ShiftRig(ErrandRig):
@@ -50,7 +51,7 @@ class ShiftRig(ErrandRig):
 class World:
     """一隻假的鴨子＋真的命令列。`run(...)` 等於 duckd 開一次 `tapgo run`。"""
 
-    def __init__(self, homed, tmp_path, monkeypatch, tl, dock_tags=(-0.15, 0.15), answers=True):
+    def __init__(self, homed, tmp_path, monkeypatch, tl, dock_tags=(-0.15, 0.15), answers=True, route=ROUTE_TAGS):
         p, _, doc = homed
         self.path, self.state = p, tmp_path / "state"
         dock = T.DockCfg(doc).dock()
@@ -60,7 +61,7 @@ class World:
         room = next(q for q in d["places"] if q["id"] == "brother_room")
         # 門內側：這張地圖的充電座離門近，回程剛好放行；房間裡側：去得了，回程被出發前檢查擋下
         d["places"] += [{**room, "id": "brother_inside", "pose": [1.6, 4.4]}, {**room, "id": "brother_far", "pose": [2.6, 4.8]}]
-        tags = [(i, *t) for i, t in enumerate(ROUTE_TAGS)]
+        tags = [(i, *t) for i, t in enumerate(route)]
         for i, y in enumerate(dock_tags):
             q = compose(dock.pose, Pose2D(0.06, y, 0.0))
             tags.append((100 + i, q.x, q.y, q.yaw, 0.7))
@@ -130,18 +131,39 @@ def test_whole_errand_from_dock_and_back_with_alignment(homed, tmp_path, monkeyp
     assert _backing(sent) and back["mock"] is True
 
 
-def test_far_return_is_refused_before_leaving_and_the_duck_stays(homed, tmp_path, monkeypatch, capsys, tl):
-    """現況：出發前檢查只算里程、不算標籤，從遠處（這裡是房間裡側）回來不放行。鴨子留在房間，一公分都不動（ADR-0035 §8.3）。
-
-    這是之後通知使用者的依據。放行規則改了（ADR-0037 §2 第 7 點），這個測試要跟著改。"""
-    w = World(homed, tmp_path, monkeypatch, tl)
+def test_far_return_goes_home_when_the_tags_can_be_seen(homed, tmp_path, monkeypatch, capsys, tl):
+    """只算里程回不來的地方（房間裡側）：路上有標籤、去程真的看到過，就放行，而且真的回得到座上（ADR-0037 §6）。"""
+    w = World(homed, tmp_path, monkeypatch, tl, route=ROOM_TAGS)
     code, go, _, _ = w.run(capsys, "--place", "brother_far", "--find-tags")
+    assert (code, go["errand"]["near"], go["pose"]["tag_seen"]) == (0, "brother_far", True), go
+    check = ["check", "--map", str(w.path), "--state-dir", str(w.state), "--return-home", "--dock-installed"]
+    got = []
+    for extra in ([], ["--find-tags"], ["--dock-align"]):
+        T.main(check + extra, request=w.rig.request, boot=None)
+        got.append(json.loads(capsys.readouterr().out.strip().splitlines()[-1]))
+    assert [q["code"] for q in got] == ["too_far_uncertain", None, None]  # 沒開找標籤的一般回充照舊
+    assert got[0]["reach_m"] < got[0]["length_m"] and got[1]["reach_m"] is None
+    assert got[1]["tag_check"]["one_missing_worst_m"] < 0.30 and got[1]["tag_check"]["tags"]
+    code, back, _, _ = w.run(capsys, *BACK)
+    assert (code, back["errand"]["code"]) == (0, "docked"), back
+    assert w.rig.on
+
+
+@pytest.mark.parametrize("route,go_args,why", [
+    ([(6.9, 1.0, math.pi, 0.9)], ["--find-tags"], "none_in_time"),  # 路上沒有標籤（唯一一張在別的房間）：充電座上的要走到客廳才看得到，太晚了
+    (ROOM_TAGS, [], "one_missing"),  # 去程沒有找標籤，到的時候已經不準：房間裡那張沒看到就回不來
+])
+def test_far_return_without_usable_tags_stays_and_says_why(homed, tmp_path, monkeypatch, capsys, tl, route, go_args, why):
+    """沒有標籤可定位：留在房間，一公分都不動（ADR-0035 §8.3）。這是之後通知使用者的依據。"""
+    w = World(homed, tmp_path, monkeypatch, tl, route=route)
+    code, go, _, _ = w.run(capsys, "--place", "brother_far", *go_args)
     assert (code, go["errand"]["code"], go["errand"]["near"]) == (0, "arrived", "brother_far"), go
     at, pose_file = tuple(w.rig.true), sorted((q.name, q.read_bytes()) for q in w.state.iterdir() if q.suffix == ".json")
     w.rig.run_fake(90.0)
     code, back, out, sent = w.run(capsys, *BACK)
     assert code == 1 and [o["type"] for o in out] == ["result"]  # 沒有 accepted
-    assert (back["code"], back["cause"], back["reason"]) == ("too_far_uncertain", "too_far_uncertain", None)
+    assert (back["code"], back["cause"], back["reason"]) == ("no_tag_to_localize", "no_tag_to_localize", None)
+    assert back["tag_check"]["why"] == why and "沒有標籤可定位" in back["message"]
     assert back["errand"] == {"leg": "return", "code": "not_started", "call": "none", "door": None, "near": None}
     assert not [s for s in sent if s["cmd"].startswith("drive-") and s["cmd"] != "drive-status"]  # 沒要開車權、沒送移動
     assert not [s for s in sent if s["cmd"] == "head-look"]
@@ -161,7 +183,7 @@ def test_no_reply_from_perception_stops_in_front_of_the_dock(homed, tmp_path, mo
     assert to_body(T.DockCfg(homed[2]).dock().pose, *w.rig.true)[0] > 1.0
 
 
-def test_alignment_alone_does_not_look_for_tags_on_the_way(homed, tmp_path, monkeypatch, capsys, tl):
+def test_alignment_alone_also_looks_for_tags_on_the_way(homed, tmp_path, monkeypatch, capsys, tl):
     w = World(homed, tmp_path, monkeypatch, tl)
     navs, make = [], T.stage1_navigator
     monkeypatch.setattr(T, "stage1_navigator", lambda *a, **kw: navs.append((kw, make(*a, **kw))) or navs[-1][1])
@@ -170,7 +192,7 @@ def test_alignment_alone_does_not_look_for_tags_on_the_way(homed, tmp_path, monk
     _, back, out, _ = w.run(capsys, "--return-home", "--dock-installed", "--dock-align")
     assert back["errand"]["code"] == "docked", back
     assert w.opened == [{"tags": True, "door": False, "accept_mock": True}]
-    assert [(n.cfg.tag_localization, n.cfg.dock_align, n.cfg.odom_turn_shift) for kw, n in navs if "mission_timeout_s" in kw] == [(False, False, False), (False, True, True)]
+    assert [(n.cfg.tag_localization, n.cfg.dock_align, n.cfg.odom_turn_shift) for kw, n in navs if "mission_timeout_s" in kw] == [(False, False, False), (True, True, True)]
 
 
 def test_without_dock_tags_on_the_map_nothing_moves(homed, tmp_path, monkeypatch, capsys, tl):
