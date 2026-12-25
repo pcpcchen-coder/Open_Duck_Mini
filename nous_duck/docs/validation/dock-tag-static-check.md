@@ -87,6 +87,14 @@ cd ~/duck/d-line/perception && ~/duck/perception-venv/bin/python -m duck_percept
 
 **左右對不對**：`mirrored` 認得到、`as_is` 認不到時，可能是畫面左右相反，也可能是紙印反了，兩者的數字一樣。把頭轉到左右 0°、−8°、+8° 各看一次（`scan(..., axis="head_yaw")`），用 `facing_report()` 判斷：頭往左轉，畫面裡的東西應該往右移；兩眼的順序看視差的正負。結果的 `use` 就是該用的 `mirror`、`swap_eyes`，不夠清楚時是 `null`。不靠人說左右。
 
+**在鴨子上跑的腳本**（A 線寫的，會動頭、會開鏡頭，自己監看電源與收尾）：
+
+| 腳本 | 做什麼 | 驗證層級 |
+|---|---|---|
+| [`tools/dock_tag_station.py`](../../robot/perception/tools/dock_tag_station.py) | 單站：重送 `dock_look`、到位後看一次 | 原版 12-25 實機跑過一次；整理後只有單元測試 |
+| [`tools/dock_tag_scan_run.py`](../../robot/perception/tools/dock_tag_scan_run.py) `pitch` | 逐角度掃描 | 原版 12-25 實機跑過一次；整理後只有單元測試 |
+| 同一支 `facing` | 轉頭判斷左右 | 只有單元測試 |
+
 ## 步驟
 
 頭的姿勢超過 5 秒沒重送就會離開，連續重送最多 60 秒，兩個對話來回傳話來不及。所以頭部和鏡頭的指令都由 **A 線接著執行**，同意也由 A 線問。D 線看數字、判定合不合格。
