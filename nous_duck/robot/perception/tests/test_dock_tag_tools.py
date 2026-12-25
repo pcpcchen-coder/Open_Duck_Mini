@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import signal
 import subprocess
 import sys
@@ -28,6 +29,7 @@ class Body:
     def __init__(self):
         self.goal, self.now, self.t = [20.0, 0.0], [20.0, 0.0], time.monotonic()  # 總俯仰、左右
         self.calls, self.events, self.throttled_after, self.asked, self.boom = [], [], None, 0, False
+        self.extra = {}
         self.big = np.full((1100, 1040), 150, np.uint8)
         s = why.strip(33, 1.2)
         self.big[500:500 + s.shape[0], 480:480 + s.shape[1]] = s
@@ -48,7 +50,7 @@ class Body:
         thr = 0x50000 if self.throttled_after is not None and self.asked > self.throttled_after else 0
         return {"ok": True, "engaged": True, "state": {"faults": [], "presence": "idle", "battery": {"voltage_v": 7.8}}, "tracks": {"state": "off"},
                 "eyes": {"ring": "camera_on"}, "pi_power": {"throttled": thr},
-                "head": {"actual_deg": {"neck_pitch": 0.0, "head_pitch": self.now[0], "head_yaw": self.now[1], "head_roll": 0.0}, "actual_t": self.t}}
+                "head": {"actual_deg": {"neck_pitch": 0.0, "head_pitch": self.now[0], "head_yaw": self.now[1], "head_roll": 0.0}, "actual_t": self.t}, **self.extra}
 
     def open(self):
         self.events.append("open")
@@ -120,6 +122,53 @@ def test_a_signal_right_after_opening_still_closes(body, monkeypatch):
     assert body.events[-2:] == ["close", "look"]
 
 
+def said(text):
+    return {d["k"]: d for d in map(json.loads, text.splitlines()) if "k" in d}
+
+
+def test_failing_to_return_the_head_is_not_reported_as_done(body, monkeypatch, capsys):
+    """收尾的 look 失敗：印失敗、不印 head_back；已經收到的數字照樣印。"""
+    def look(neck, head, yaw, hold):
+        if hold == 1:
+            raise SystemExit("look 失敗：mock")
+        body.look(neck, head, yaw, hold)
+
+    monkeypatch.setattr(run, "look", look)
+    assert run.pitch(body.open, body.ask, (-10,)) is False
+    out = capsys.readouterr().out
+    assert "head_back_failed" in said(out) and "head_back" not in said(out) and len(reports(out)) == 1
+
+
+@pytest.mark.parametrize("state, why_not", [({"engaged": False}, "not_engaged"), ({"parked": {"since": 1}}, "parked"), ({"ok": False}, "no_status")])
+def test_a_head_that_was_let_go_is_not_lifted_again(body, capsys, state, why_not):
+    """途中有人讓頭放鬆或停放：look 會讓 duckd 自動接手，所以收尾不能送。"""
+    real = body.read
+
+    def read():
+        body.extra = state
+        return real()
+
+    body.read = read
+    with pytest.raises(SystemExit):
+        run.pitch(body.open, body.ask, (-10,))
+    assert body.events[-1] == "close" and body.calls[-1][:2] != (5, 20)
+    assert said(capsys.readouterr().out)["head_left"]["why"] == why_not
+
+
+def test_the_talk_pose_comes_from_duckd_when_it_says_so(body):
+    body.extra = {"talk_pose_deg": {"neck_pitch": 3.0, "head_pitch": 12.0}}
+    assert run.pitch(body.open, body.ask, (-10,)) is True and body.calls[-1] == (3.0, 12.0, 0)
+
+
+@pytest.mark.parametrize("state", [{"bus_lent": {"holder": "x"}}, {"parked": {"since": 1}},
+                                   {"state": {"faults": [], "presence": "idle", "battery": {"voltage_v": 7.3}}}])
+def test_not_ready_means_nothing_moves(body, state):
+    body.extra = state
+    with pytest.raises(SystemExit):
+        run.pitch(body.open, body.ask, (-25,))
+    assert body.events == []
+
+
 def test_trouble_before_starting_moves_nothing(body):
     body.throttled_after = 0
     with pytest.raises(SystemExit):
@@ -145,15 +194,15 @@ print(json.dumps({{"state": {{"battery": {{"voltage_v": 7.8}}, "faults": [], "pr
 FAKE_PY = """#!{py}
 import signal, sys, time
 def stop(*_):
-    print("closed", flush=True); sys.exit(130)
-signal.signal(signal.SIGINT, stop)
+    time.sleep({slow}); open("camera_closed", "w").close(); sys.exit(130)
+signal.signal(signal.SIGINT, stop); open("camera_ready", "w").close()
 {body}
 """
 
 
-def station(tmp_path, presence="idle", camera='print(\'{"frames": 30}\')'):
+def station(tmp_path, presence="idle", camera='print(\'{"frames": 30}\')', slow=0):
     duck = tmp_path / "duck"
-    for path, text in (("duckd/duckd-ctl", FAKE_CTL.format(py=sys.executable, presence=presence)), ("perception-venv/bin/python", FAKE_PY.format(py=sys.executable, body=camera)),
+    for path, text in (("duckd/duckd-ctl", FAKE_CTL.format(py=sys.executable, presence=presence)), ("perception-venv/bin/python", FAKE_PY.format(py=sys.executable, body=camera, slow=slow)),
                        ("bin/vcgencmd", "#!/bin/sh\necho throttled=0x0\n")):
         f = duck / path
         f.parent.mkdir(parents=True, exist_ok=True)
@@ -164,23 +213,45 @@ def station(tmp_path, presence="idle", camera='print(\'{"frames": 30}\')'):
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
 
-def test_station_script(tmp_path):
-    """三種情況同時跑：正常、開始前就有人在對話、開鏡頭途中收到停止信號。"""
-    good, busy, stopped = (tmp_path / n for n in ("good", "busy", "stopped"))
-    a, b, c = station(good), station(busy, presence="talking"), station(stopped, camera="time.sleep(30)")
+def alive(pid):
     try:
-        for line in c.stdout:
-            if "during" in line:
-                break
-        c.send_signal(signal.SIGTERM)
-        out = {n: p.communicate(timeout=40) for n, p in (("a", a), ("b", b), ("c", c))}
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def test_station_script(tmp_path):
+    """四種情況同時跑：正常、開始前就有人在對話、開鏡頭途中收到停止信號、收尾途中又收到第二個。"""
+    good, busy, stopped, twice = (tmp_path / n for n in ("good", "busy", "stopped", "twice"))
+    ps = {good: station(good), busy: station(busy, presence="talking"), stopped: station(stopped, camera="time.sleep(60)"),
+          twice: station(twice, camera="time.sleep(60)", slow=2)}
+    pids, out = {}, {}
+    try:
+        for d in (stopped, twice):
+            for line in ps[d].stdout:
+                pids[d] = json.loads(line).get("camera_pid", pids.get(d))
+                if "during" in line and (d / "duck/d-line/perception/camera_ready").exists():
+                    break
+            ps[d].send_signal(signal.SIGTERM)
+        time.sleep(0.7)  # 這時正在等鏡頭子行程結束
+        ps[twice].send_signal(signal.SIGTERM)
+        out = {d: p.communicate(timeout=60) for d, p in ps.items()}
+        left = {d: alive(pid) for d, pid in pids.items()}
     finally:
-        for p in (a, b, c):
+        for p in ps.values():
             p.kill()
             p.wait()
-    assert a.returncode == 0, out["a"][1]
-    assert '\\"frames\\": 30' in out["a"][0] and (good / "duck/tag-check/far.log").read_text() == out["a"][0]
-    calls = (good / "duck/duckd/calls").read_text().splitlines()
-    assert calls[0] == "head-look --release --dock-look" and calls[-1] == "head-look --release"
-    assert b.returncode == 2 and not (busy / "duck/duckd/calls").exists() and "camera_pid" not in out["b"][0]
-    assert c.returncode == 130 and (stopped / "duck/duckd/calls").read_text().splitlines()[-1] == "head-look --release"
+        for pid in pids.values():
+            if pid and alive(pid):
+                os.kill(pid, signal.SIGKILL)
+    calls = lambda d: (d / "duck/duckd/calls").read_text().splitlines()  # noqa: E731
+    assert ps[good].returncode == 0, out[good][1]
+    assert '\\"frames\\": 30' in out[good][0] and (good / "duck/tag-check/far.log").read_text() == out[good][0]
+    assert calls(good)[0] == "head-look --release --dock-look" and calls(good)[-1] == "head-look --release"
+    assert ps[busy].returncode == 2 and not (busy / "duck/duckd/calls").exists() and "camera_pid" not in out[busy][0]
+    for d in (stopped, twice):
+        assert ps[d].returncode == 130 and calls(d)[-1] == "head-look --release", out[d]
+        assert (d / "duck/d-line/perception/camera_closed").exists() and left[d] is False  # 鏡頭子行程自己關好、真的結束了
+        log = (d / "duck/tag-check/far.log").read_text()
+        assert '"release"' in log and '"end"' in log

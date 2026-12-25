@@ -102,6 +102,20 @@ def test_first_numbers_survive_when_the_second_mode_fails(camera, capsys):
     assert res["camera_error"] and res[why.MODES[0]]["frames"] == why.FRAMES and why.MODES[1] not in res
 
 
+@pytest.mark.parametrize("error, code", [(uvc.CameraLost("mock"), 1), (SystemExit(143), 143), (RuntimeError("mock"), None)])
+def test_an_error_while_looking_still_closes_the_camera(camera, monkeypatch, error, code):
+    def read(self):
+        raise error
+
+    monkeypatch.setattr(uvc.UvcStereoSource, "read", read)
+    if isinstance(error, uvc.CameraError):
+        assert why.main() == code
+    else:
+        with pytest.raises(type(error)):
+            why.main()
+    assert len(camera.opened) == camera.closed == 1
+
+
 def test_privacy_setting_keeps_the_camera_closed(camera):
     camera.permitted = False
     assert why.main() == 1 and camera.opened == []
