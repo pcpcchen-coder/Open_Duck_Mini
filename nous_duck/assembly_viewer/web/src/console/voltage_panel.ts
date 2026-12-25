@@ -12,17 +12,17 @@ const RANGES: [string, string][] = [
 const REFRESH_MS = 60_000;
 
 const two = (n: number) => String(n).padStart(2, "0");
-const dayText = (t: number) => {
+export const dayText = (t: number) => {
   const d = new Date(t * 1000);
   return `${d.getMonth() + 1}/${d.getDate()}`;
 };
-const clockText = (t: number) => {
+export const clockText = (t: number) => {
   const d = new Date(t * 1000);
   return `${two(d.getHours())}:${two(d.getMinutes())}`;
 };
 
 /** x 軸刻度：24 小時每 4 小時一格，其他對齊當地的半夜 */
-function ticks(from: number, to: number): { t: number; label: string }[] {
+export function ticks(from: number, to: number): { t: number; label: string }[] {
   const out: { t: number; label: string }[] = [];
   const days = (to - from) / 86_400;
   const d = new Date(from * 1000);
@@ -51,6 +51,7 @@ export class VoltagePanel {
   constructor(
     private root: HTMLElement,
     private fetchRange: (range: string) => Promise<VoltageHistory>,
+    private onRange: (range: string) => void = () => {},
   ) {
     this.canvas = this.q<HTMLCanvasElement>("#chart-vh");
     for (const [key, label] of RANGES) {
@@ -64,6 +65,7 @@ export class VoltagePanel {
         this.cursor = null;
         this.loadedAt = -Infinity;
         this.render();
+        this.onRange(key);
         void this.poll();
       });
       this.q("#vh-ranges").appendChild(b);

@@ -112,6 +112,8 @@ def main() -> None:
                    help="拆腿版「鴨子的家」：duck_nav 所在的資料夾（子行程的工作目錄與 PYTHONPATH，例如 ~/duck/nav）")
     p.add_argument("--voltage-log-dir", type=Path, default=None,
                    help="電池電壓歷史的資料夾（預設 ~/duck/voltage_history）。--mock 沒給時用暫存資料夾，裡面是**模擬**的歷史")
+    p.add_argument("--charge-log-dir", type=Path, default=None,
+                   help="充電紀錄的資料夾（預設 ~/duck/charge_history）。--mock 沒給時用暫存資料夾，裡面是**模擬**的紀錄")
     args = p.parse_args()
     fake = None
     if args.fake_duckd or args.fake_duckd_old:
@@ -212,6 +214,15 @@ def main() -> None:
         voltage_dir = Path(tempfile.mkdtemp(prefix="duck-voltage-mock-"))
         write_mock_history(voltage_dir)
         logging.warning("電壓歷史：模擬資料（mock），在 %s", voltage_dir)
+    from .charge_log import ChargeLog, write_mock_charges  # noqa: PLC0415
+
+    charge_dir = args.charge_log_dir or HOME / "duck" / "charge_history"
+    if args.mock and args.charge_log_dir is None:
+        import tempfile  # noqa: PLC0415
+
+        charge_dir = Path(tempfile.mkdtemp(prefix="duck-charge-mock-"))
+        write_mock_charges(charge_dir)
+        logging.warning("充電紀錄：模擬資料（mock），在 %s", charge_dir)
     app = ConsoleApp(
         controller,
         Sensors(mock=args.mock, feet=not profile.legless),
@@ -225,6 +236,7 @@ def main() -> None:
         home=home,
         navgo=navgo,
         voltage_log=VoltageLog(voltage_dir, mock=args.mock),
+        charge_log=ChargeLog(charge_dir, mock=args.mock),
     )
     if args.connect:
         app.command("connect", {})  # 一樣先請 duckd 讓出

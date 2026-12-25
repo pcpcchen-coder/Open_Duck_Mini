@@ -1,10 +1,11 @@
 // 舵機控制台的頁面：輪詢 /api/state、畫 3D 姿勢、送指令。所有安全規則在伺服器端；這裡只負責顯示與送出。
 import { readMeshBin } from "../data";
+import { ChargePanel } from "./charge_panel";
 import { drawChart } from "./charts";
 import { type CameraView, PoseViewer } from "./pose_viewer";
 import { HomePanel } from "./home_panel";
 import { OperatePanel } from "./operate_panel";
-import type { ConsoleBundle, ConsoleState, HistorySample, HomeReply, JointState, VoltageHistory } from "./types";
+import type { ChargeHistory, ConsoleBundle, ConsoleState, HistorySample, HomeReply, JointState, VoltageHistory } from "./types";
 import { VoltagePanel } from "./voltage_panel";
 
 const TOKEN_KEY = "nous-duck-console:token";
@@ -459,12 +460,14 @@ const BATT_HI = 8.4; // 右端：2S 滿電
 let powerHistory: HistorySample[] = [];
 let historyAt = 0;
 let voltagePanel: VoltagePanel | null = null;
+let chargePanel: ChargePanel | null = null;
 
 function pct(v: number): string {
   return `${Math.min(100, Math.max(0, ((v - BATT_LO) / (BATT_HI - BATT_LO)) * 100)).toFixed(1)}%`;
 }
 
 function renderPower(s: ConsoleState): void {
+  chargePanel?.now(s.charge ?? null);
   const p = s.power;
   const batt = $("#battery");
   batt.replaceChildren();
@@ -557,6 +560,7 @@ function renderPower(s: ConsoleState): void {
 
 function drawPowerCharts(s: ConsoleState): void {
   if ($('[data-pane="power"]').hidden) return;
+  chargePanel?.draw();
   voltagePanel?.draw(s.limits.volt_warn_v, s.limits.volt_stop_v, s.tracks?.battery_alert?.warn_v ?? null);
   const t = powerHistory.map((h) => h.t);
   drawChart($<HTMLCanvasElement>("#chart-volt"), t, [{ label: "電池", values: powerHistory.map((h) => h.battery_v), color: "--accent", band: { lo: powerHistory.map((h) => h.v_min), hi: powerHistory.map((h) => h.v_max) } }], {
@@ -589,6 +593,7 @@ async function pollHistory(): Promise<void> {
   if ($('[data-pane="power"]').hidden || Date.now() - historyAt < 2000) return;
   historyAt = Date.now();
   void voltagePanel?.poll();
+  void chargePanel?.poll();
   try {
     const res = await request<{ samples: HistorySample[] }>("api/history");
     powerHistory = res.samples;
@@ -803,7 +808,8 @@ function bindControls(): void {
 
 async function main(): Promise<void> {
   bindControls();
-  voltagePanel = new VoltagePanel($("#voltage-history"), (range) => request<VoltageHistory>("api/voltage_history", { range }));
+  voltagePanel = new VoltagePanel($("#voltage-history"), (range) => request<VoltageHistory>("api/voltage_history", { range }), (range) => chargePanel?.setRange(range));
+  chargePanel = new ChargePanel($("#charge"), $("#charge-history"), (range) => request<ChargeHistory>("api/charge_history", { range }));
   const bundle = readBundle();
   if (bundle.cart) setupLegless(bundle);
   $("#build-info").textContent = `控制台建置 ${bundle.build.built_at} · commit ${bundle.build.git_commit} · three.js ${bundle.build.three_version}` + (bundle.cart ? " · 拆腿版頁面" : "");

@@ -18,6 +18,7 @@ for p in (ROBOT / "duckd", ROBOT / "servo_console", ROBOT / "tracks"):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
+from duckd.dock_plug import DockPlug  # noqa: E402
 from duckd.imu import DuckdImu  # noqa: E402
 from duckd.tracks import TrackDrive  # noqa: E402
 from servo_console.bus import MockBus  # noqa: E402
@@ -380,3 +381,13 @@ def test_dock_power_report_is_settable_and_marked_mock():
     fake.dock_power = {"state": "drawing", "watts": 13.0, "usable": True, "usable_why": None, "oldest_age_s": 3.0}
     got = fake.handle({"cmd": "drive-status"})["dock_power"]
     assert got["mock"] is True and got["state"] == "drawing" and got["oldest_age_s"] == 3.0
+
+
+def test_battery_charging_fields_match_real_duckd():
+    """`state.battery` 的充電欄位（控制台的充電紀錄讀這裡）和真的 duckd 的 dock_plug 一樣，沒報告、有報告都比。"""
+    real, fake = DockPlug(), FakeDuckd(clock=Clock())
+    assert real.battery_fields(0.0) == fake.handle({"cmd": "status"})["state"]["battery"]
+    real.receive({"state": "drawing", "watts": 12.0, "plug_on": True, "source": "lan", "valid_s": 90, "reading_age_s": 2.0}, 0.0)
+    fake.handle({"cmd": "fake-power", "plug_w": 12.0})
+    a, b = real.battery_fields(1.0), fake.handle({"cmd": "status"})["state"]["battery"]
+    assert set(a) == set(b) and set(b["dock_power"]) - set(a["dock_power"]) == {"mock"} and set(a["dock_power"]) <= set(b["dock_power"])

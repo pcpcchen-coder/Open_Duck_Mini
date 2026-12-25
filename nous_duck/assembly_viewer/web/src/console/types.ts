@@ -121,6 +121,46 @@ export interface VoltageHistory {
   rows: VoltageRow[];
 }
 
+/** 現在有沒有在充電（charge_log.charge_now）：`charging` 是 duckd 的判斷，null＝不知道 */
+export interface ChargeNow {
+  duckd: boolean;
+  charging: boolean | null;
+  why: string | null;
+  /** 插座的讀值現在能不能用；不能用時 watts 是 null */
+  usable: boolean;
+  plug: string | null;
+  watts: number | null;
+  age_s: number | null;
+}
+
+/** 一次充電。wh 是牆上插座送出的電，不是充進電池的電 */
+export interface ChargeSession {
+  start: number;
+  end: number;
+  wh: number;
+  max_w: number;
+  v_start: number | null;
+  v_end: number | null;
+  ongoing: boolean;
+  /** false＝開始（結束）那時沒有讀值，真正的時間不知道 */
+  start_seen: boolean;
+  end_seen: boolean;
+  gap_s: number;
+}
+
+export interface ChargeHistory {
+  range: string;
+  from: number;
+  to: number;
+  bin_s: number;
+  error: string | null;
+  mock: boolean;
+  rows: { t: number; w: number; hi: number }[];
+  /** 新的在前 */
+  sessions: ChargeSession[];
+  days: { day: string; wh: number }[];
+}
+
 export interface Alarm {
   key: string;
   level: "warn" | "stop";
@@ -196,6 +236,8 @@ export interface ConsoleState {
   feet?: FeetState;
   pi: PiState;
   power: PowerSummary;
+  /** 經 duckd 操控的機體才有；舊版伺服器沒有 */
+  charge?: ChargeNow;
   sounds: string[];
   /** 拆腿版：被車鎖住、要保持關扭力的關節（雙足是空的；舊版伺服器沒有這個欄位） */
   torque_locked?: string[];

@@ -89,6 +89,11 @@ dialog form { display: grid; gap: 10px; }
 dialog input { padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); }
 
 .battery { padding: 10px; border-radius: 10px; background: var(--soft); margin-bottom: 8px; }
+.charge { padding: 10px; border-radius: 10px; background: var(--soft); margin-bottom: 8px; }
+.charge .big-num.ok::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--ok); margin-right: 6px; }
+.charge p { margin: 2px 0 6px; }
+#charge-history h4 { font-size: 13px; margin: 10px 0 4px; }
+.ch-list { list-style: none; margin: 0; padding: 0; } .ch-list li { padding: 5px 0; border-bottom: 1px solid var(--soft); font-variant-numeric: tabular-nums; }
 .battery .big-num { margin: 2px 0; }
 .vbar { position: relative; height: 12px; border-radius: 6px; margin: 8px 0 18px; background: linear-gradient(90deg, var(--danger) 0%, var(--danger) var(--stop), #e0a100 var(--stop), #e0a100 var(--warn), var(--ok) var(--warn), var(--ok) 100%); }
 .vbar .needle { position: absolute; top: -4px; width: 3px; height: 20px; background: var(--ink); border-radius: 2px; transform: translateX(-50%); }
