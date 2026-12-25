@@ -84,6 +84,22 @@ ssh duck-pi4 'sudo systemctl stop duck-console'
 
 每行的欄位：`t`（那一分鐘開始的 Unix 秒）、`v`／`lo`／`hi`（平均、最低、最高 V）、`n`（讀值筆數）、`src`（`duckd`、`bus`、`mixed`）、`chg`（`true`／`false`／`null`＝不知道）、`uv`（Pi 欠壓旗標亮著的秒數）。
 
+## 有沒有在充電、充了多少（2026-12-25）
+
+驗證層級：單元測試、本機瀏覽器（模擬匯流排、假 duckd、**模擬**的 30 天紀錄）。**還沒有部署到 Pi，也還沒有接過真的插座資料。**
+
+「電力」分頁最上面寫現在有沒有在充、這次充了多久與多少；「電壓歷史記錄」裡多了插座功率圖、每次充電與每天的用電量。
+
+- **資料來源**：duckd `status` 的 `state.battery`（ADR-0033）。Nous 讀充電座那顆智慧插座，約每 10 秒把功率送給鴨子。控制台只讀 duckd，不連中控、不碰插座。Nous 的插座監看沒打開時，頁面寫「不知道有沒有在充電」和原因；怎麼打開見 [`tools/enable_dock_plug.py`](../../tools/enable_dock_plug.py)。
+- **在家**：那顆插座只供電給充電座（使用者 2026-12-25），所以有送電＝在家而且接上了。沒送電時分不出是不在家還是沒接好，頁面兩種都寫。
+- **充了多少**有兩個數字，都不換算成百分比：
+  - 插座送出的電（Wh）：功率乘時間，只算 `drawing` 的時候。是牆上那一端，包含變壓器與充電板的損耗，**不等於充進電池的電**。
+  - 電池電壓：開始與結束（或現在）前後 10 分鐘內的讀值。頭放鬆時 duckd 不讀電壓，那時寫「沒有讀值」。
+- **讀不到插座**的時間不記、不算進 Wh，頁面寫少了多久；不會當成「沒在充」。停不到 10 分鐘又開始送電算同一次（暫定）。
+- **存在哪裡**：Pi 的 `~/duck/charge_history/YYYY-MM-DD.jsonl`（`--charge-log-dir` 可改），一行一分鐘，留 90 天。**安全判斷不讀這份紀錄**。
+
+每行的欄位：`t`、`w`／`hi`（平均、最高 W）、`s`（有讀值的秒數）、`on`（在送電的秒數）、`wh`、`v`（當時的電池電壓或 `null`）、`chg`（duckd 的判斷）。
+
 ## 互換兩顆舵機的 ID（`tools/servo_swap_id.py`，2026-12-10）
 
 兩顆舵機實體對調之後（例如右膝 ID 13 和頭 pitch ID 31 對調做比較），把 ID 換回對應的位置。**會寫 EEPROM**，每次都要使用者當場同意。
@@ -108,6 +124,8 @@ ssh duck-pi4 'sudo systemctl stop duck-console'
 | `servo_console/controller.py` | 控制核心：連線、50 Hz 迴圈、限速、安全規則、偏移、姿勢 |
 | `servo_console/system.py` | Pi 狀態、BNO055、足底開關、音效（拆腿版經 duckd 時不開 I2C、沒有足底開關） |
 | `servo_console/voltage_log.py` | 電池電壓的長期歷史：每分鐘一筆、存檔、保留 90 天、給頁面的彙整 |
+| `servo_console/charge_log.py` | 充電座插座功率的長期紀錄、切出每一次充電與 Wh |
+| `servo_console/minute_log.py` | 上面兩個共用的底層：每分鐘一行的檔案、保留天數、分格與快取 |
 | `servo_console/server.py` | HTTP 伺服器（只用標準函式庫）與 API |
 | `servo_console/body_profile.py` | 機體設定 `biped`／`legless`（A 線，和 duckd 共用 `~/duck/body_profile.json`） |
 | `servo_console/tracks.py`、`tracks_ids.py` | 拆腿版的驅動舵機 40／41 在調校（維修）模式裡的狀態：**只讀、不開車**，進來時扭力開著就照規則關掉 |

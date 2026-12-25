@@ -92,6 +92,12 @@
     <section data-pane="tracks" class="pane" id="tracks-pane" hidden></section>
     <section data-pane="home" class="pane" id="home-pane" hidden></section>
     <section data-pane="power" class="pane" hidden>
+      <section id="charge" class="charge" aria-label="充電" hidden>
+        <h3>充電 <span id="ch-mock" class="muted small" hidden>（模擬資料）</span></h3>
+        <div id="ch-now" class="big-num" aria-live="polite"></div>
+        <p id="ch-plug" class="muted small"></p>
+        <div id="ch-session"></div>
+      </section>
       <div id="battery" class="battery"></div>
       <div id="power-totals"></div>
       <section id="voltage-history" aria-label="電壓歷史記錄">
@@ -102,6 +108,14 @@
         <p id="vh-readout" class="small" aria-live="polite"></p>
         <p id="vh-note" class="muted small"></p>
         <details class="small"><summary>每日最低與最高</summary><div id="vh-table" class="table-wrap"></div></details>
+        <div id="charge-history">
+          <h4>充電座插座的功率</h4>
+          <canvas id="chart-ch" class="chart" aria-label="充電座插座功率歷史"></canvas>
+          <h4>每次充電</h4>
+          <div id="ch-list" class="small"></div>
+          <p id="ch-note" class="muted small"></p>
+          <details class="small"><summary>每天插座送出的電</summary><div id="ch-days" class="table-wrap"></div></details>
+        </div>
       </section>
       <h3>最近 15 分鐘：電池電壓（推估）</h3>
       <p class="legend-line"><span class="sw sw-accent"></span>中位數 <span class="sw sw-band"></span>最低～最高舵機</p>

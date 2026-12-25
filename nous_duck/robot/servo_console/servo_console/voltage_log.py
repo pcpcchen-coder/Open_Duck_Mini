@@ -16,28 +16,16 @@
 from __future__ import annotations
 
 import json
-import logging
 import math
-import re
-import threading
 import time
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Callable
 
-log = logging.getLogger("servo_console.voltage_log")
+from .minute_log import KEEP_DAYS, RANGES, MinuteLog, day_of, merge_charging, num  # noqa: F401  RANGES 給 server 與測試用
 
-KEEP_DAYS = 90
 #: duckd 的電壓超過這麼久沒更新就不是現在的值（和 duckd battery_watch.STALE_S 相同）
 STALE_S = 5.0
 UNDER_VOLTAGE = 0x1
-#: 頁面能選的範圍：名稱 → (總秒數, 一格幾秒)。每個範圍最多約 500 格
-RANGES = {"24h": (86_400, 180), "7d": (7 * 86_400, 1_200), "30d": (30 * 86_400, 5_400), "90d": (90 * 86_400, 16_200)}
-_FILE = re.compile(r"^\d{4}-\d{2}-\d{2}\.jsonl$")
-
-
-def _num(v) -> float | None:
-    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
 
 
 def charging_from_duckd(status: dict | None) -> bool | None:
@@ -53,166 +41,56 @@ def reading_from_duckd(status: dict | None) -> dict | None:
     ba = (status or {}).get("battery_alert")
     if not isinstance(ba, dict):
         return None
-    v, age = _num(ba.get("filtered_v")), _num(ba.get("reading_age_s"))
+    v, age = num(ba.get("filtered_v")), num(ba.get("reading_age_s"))
     if v is None or v <= 0 or age is None or age > STALE_S:
         return None
     return {"v": v, "src": "duckd", "chg": charging_from_duckd(status)}
-
-
-def _merge(rows: list[dict], t: int) -> dict:
-    """幾筆併成一筆：最低取最低、最高取最高、平均照筆數加權。"""
-    n = sum(r["n"] for r in rows)
-    chg = [r.get("chg") for r in rows]
-    src = {r.get("src") for r in rows}
-    return {
-        "t": t, "v": round(sum(r["v"] * r["n"] for r in rows) / n, 3),
-        "lo": min(r["lo"] for r in rows), "hi": max(r["hi"] for r in rows), "n": n,
-        "src": src.pop() if len(src) == 1 else "mixed",
-        # 有一筆在充就標在充；全部都說沒在充才是 false
-        "chg": True if True in chg else False if all(c is False for c in chg) else None,
-        "uv": sum(r.get("uv") or 0 for r in rows),
-    }
-
-
-def _bin(rows: list[dict], size: int) -> list[dict]:
-    groups: dict[int, list[dict]] = {}
-    for r in rows:
-        groups.setdefault(int(r["t"] // size) * size, []).append(r)
-    return [_merge(groups[t], t) for t in sorted(groups)]
 
 
 def _days(rows: list[dict]) -> list[dict]:
     """每天（本機日期）的最低、最高、有沒有充電紀錄。用細的紀錄算，不用圖上跨日的大格子。"""
     out: dict[str, dict] = {}
     for r in sorted(rows, key=lambda r: r["t"]):
-        k = datetime.fromtimestamp(r["t"]).date().isoformat()
+        k = day_of(r["t"])
         d = out.setdefault(k, {"day": k, "lo": r["lo"], "hi": r["hi"], "charged": False})
         d.update(lo=min(d["lo"], r["lo"]), hi=max(d["hi"], r["hi"]), charged=d["charged"] or r.get("chg") is True)
     return list(out.values())
 
 
-def _parse(line: str) -> dict | None:
-    """讀不懂的行（例如斷電時只寫了一半）略過，檔案裡照樣留著。"""
-    try:
-        r = json.loads(line)
-    except ValueError:
-        return None
-    if not isinstance(r, dict) or any(_num(r.get(k)) is None for k in ("t", "v", "lo", "hi", "n")) or r["n"] < 1:
-        return None
-    return r
+class VoltageLog(MinuteLog):
+    what = "電壓歷史"
 
+    @staticmethod
+    def merge(rows: list[dict], t: int) -> dict:
+        """幾筆併成一筆：最低取最低、最高取最高、平均照筆數加權。"""
+        n = sum(r["n"] for r in rows)
+        src = {r.get("src") for r in rows}
+        return {
+            "t": t, "v": round(sum(r["v"] * r["n"] for r in rows) / n, 3),
+            "lo": min(r["lo"] for r in rows), "hi": max(r["hi"] for r in rows), "n": n,
+            "src": src.pop() if len(src) == 1 else "mixed",
+            "chg": merge_charging(rows),
+            "uv": sum(r.get("uv") or 0 for r in rows),
+        }
 
-class VoltageLog:
-    def __init__(self, directory: Path | str, clock: Callable[[], float] = time.time, mock: bool = False):
-        self.dir = Path(directory)
-        self.mock = mock  # 模擬的電壓：頁面要標
-        self.clock = clock
-        self._lock = threading.Lock()  # 目前這一分鐘與寫檔
-        self._read_lock = threading.Lock()  # 一次只讀一份，免得好幾個頁面同時佔 CPU
-        self._minute: int | None = None
-        self._samples: list[dict] = []
-        self._pruned_on: str | None = None
-        self._cache: dict[str, tuple[tuple[int, int], list[dict]]] = {}
-        #: 寫入失敗的原因（磁碟滿、沒有權限）；頁面要顯示，不能看起來像正常在記
-        self.error: str | None = None
+    @staticmethod
+    def valid(r: dict) -> bool:
+        return all(num(r.get(k)) is not None for k in ("v", "lo", "hi", "n")) and r["n"] >= 1
 
-    # ------------------------------------------------------------ 記
     def add(self, reading: dict | None, throttled: int | None = None) -> None:
-        """每秒呼叫一次。`reading` 是 None 時這一秒沒有電壓，只會讓上一分鐘的紀錄寫出去。"""
-        with self._lock:
-            minute = int(self.clock() // 60) * 60
-            if self._minute is not None and minute != self._minute:
-                self._write()
-            self._minute = minute
-            v = _num((reading or {}).get("v"))
-            if v is not None and v > 0:
-                self._samples.append({"v": v, "lo": round(v, 2), "hi": round(v, 2), "n": 1, "src": reading.get("src"),
-                                      "chg": reading.get("chg"), "uv": 1 if throttled is not None and throttled & UNDER_VOLTAGE else 0})
-
-    def flush(self) -> None:
-        """停止服務時把還沒滿一分鐘的寫出去。"""
-        with self._lock:
-            self._write()
-
-    def _write(self) -> None:
-        rows, minute = self._samples, self._minute
-        self._samples = []
-        if not rows or minute is None:
-            return
-        day = datetime.fromtimestamp(minute).date().isoformat()
-        path = self.dir / f"{day}.jsonl"
-        try:
-            self.dir.mkdir(parents=True, exist_ok=True)
-            with path.open("a+b") as f:
-                # 上次斷電只寫了一半（沒有換行）：先換行，不要黏在壞掉的那行後面
-                if f.tell() > 0:
-                    f.seek(-1, 2)
-                    if f.read(1) != b"\n":
-                        f.write(b"\n")
-                f.write((json.dumps(_merge(rows, minute), separators=(",", ":")) + "\n").encode())
-        except OSError as exc:
-            if self.error is None:
-                log.warning("電壓歷史寫不進去：%s", exc)
-            self.error = f"寫不進去：{exc.strerror or exc}"
-            return
-        self.error = None
-        if self._pruned_on != day:
-            self._pruned_on = day
-            self._prune(date.fromisoformat(day))
-
-    def _prune(self, today: date) -> None:
-        """刪掉超過保留天數的檔案；只碰自己命名格式的檔案。時鐘不準（日期在未來的檔案）不刪。"""
-        oldest = (today - timedelta(days=KEEP_DAYS)).isoformat()
-        for name in self._files():
-            if name[:10] < oldest:
-                try:
-                    (self.dir / name).unlink()
-                    self._cache.pop(name, None)
-                except OSError as exc:
-                    log.warning("電壓歷史：刪不掉過期的 %s：%s", name, exc)
-
-    def _files(self) -> list[str]:
-        try:
-            return sorted(p.name for p in self.dir.iterdir() if _FILE.match(p.name))
-        except OSError:
-            return []
-
-    # ------------------------------------------------------------ 看
-    def _day(self, name: str, size: int) -> list[dict]:
-        """一天的紀錄。長範圍用併成 10 分鐘的版本，檔案沒變就不重讀。"""
-        path = self.dir / name
-        try:
-            st = path.stat()
-            key = (st.st_mtime_ns, st.st_size)
-            if size >= 600 and name in self._cache and self._cache[name][0] == key:
-                return self._cache[name][1]
-            text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError as exc:
-            log.warning("電壓歷史：讀不到 %s：%s", name, exc)
-            return []
-        rows = [r for line in text.splitlines() if (r := _parse(line)) is not None]
-        if size < 600:
-            return rows
-        rows = _bin(rows, 600)
-        self._cache[name] = (key, rows)
-        time.sleep(0.002)  # 讓控制迴圈（同一個行程）有機會跑
-        return rows
+        """每秒呼叫一次。`reading` 是 None 時這一秒沒有電壓。"""
+        v = num((reading or {}).get("v"))
+        self._push(None if v is None or v <= 0 else {
+            "v": v, "lo": round(v, 2), "hi": round(v, 2), "n": 1, "src": reading.get("src"), "chg": reading.get("chg"),
+            "uv": 1 if throttled is not None and throttled & UNDER_VOLTAGE else 0})
 
     def view(self, name: str) -> dict:
         """頁面要的一段歷史。`rows` 只有有讀值的格子，中間缺的就是那段時間沒有讀值。"""
-        span, size = RANGES[name]
-        now = self.clock()
-        start = now - span
-        first, last = datetime.fromtimestamp(start).date().isoformat(), datetime.fromtimestamp(now).date().isoformat()
-        with self._read_lock:
-            rows = [r for f in self._files() if first <= f[:10] <= last for r in self._day(f, size)]
-        with self._lock:
-            if self._samples and self._minute is not None:
-                rows.append(_merge(self._samples, self._minute))  # 還沒寫出去的這一分鐘
+        size, start, now, rows = self._window(name)
         inside = [r for r in rows if start <= r["t"] <= now]
         latest = max((r for r in rows if r["t"] <= now), key=lambda r: r["t"], default=None)
         return {"range": name, "from": round(start), "to": round(now), "bin_s": size, "keep_days": KEEP_DAYS, "error": self.error, "mock": self.mock,
-                "latest": latest, "days": _days(inside), "rows": _bin(inside, size)}
+                "latest": latest, "days": _days(inside), "rows": self._bin(inside, size)}
 
 
 def write_mock_history(directory: Path, days: int = 30, now: float | None = None) -> None:

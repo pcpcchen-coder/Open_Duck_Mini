@@ -51,7 +51,7 @@ A 線提案第 1、8 節）回覆，讓頁面不用真的鴨子就能開發與�
 - 模擬導航程式送看路請求（mock）：`fake-head {sim_nav_look: true}`，或控制台加 `--fake-nav-look`。開著時，只要開車的是導航
   （`source: "mission"`），假 duckd 自己每個週期續送看路請求，模擬 C 線之後的導航程式。關著（預設）就是導航程式還沒送看路
   請求時的行為（頭整趟停在對話姿勢）。
-- 電壓與降頻（mock）：`filtered_v`、`throttled` 是固定的模擬值，用 `fake-power {pack_v, throttled, drive_v, charging}` 改。
+- 電壓與降頻（mock）：`filtered_v`、`throttled` 是固定的模擬值，用 `fake-power {pack_v, throttled, drive_v, charging, plug_w}` 改。
 - 行駛中低電壓停車（A 線 #288 的規則與欄位）：`fake-power {drive_v}` 調低之後，扭力開著時每 0.25 s 讀一次，
   連續兩筆 < 7.3 V 就停車；`drive-status.last_stop.cause` 是 `low_voltage`，10 s 內 drive-start／drive-cmd／新的 drive-turn
   回 `{ok:false, reason:"low_voltage", retry_after_s}`。**電壓是假的**，只為了在預覽示範頁面怎麼顯示。
@@ -683,10 +683,21 @@ class FakeDuckd:
             return "conversation"
         return "parked" if self.parked else "relaxed"
 
+    def _battery_fields(self) -> dict:
+        """`state.battery` 的充電欄位（真的 duckd：dock_plug.battery_fields）。`dock_power` 測試或 `fake-power {plug_w}` 才有。"""
+        r = self.dock_power
+        if r is None:
+            return {"charging": self.charging, "charging_why": None if self.charging is not None else "not_supported",
+                    "charging_source": None, "charging_age_s": None, "dock_power": None}
+        return {"charging": self.charging, "charging_why": None if self.charging is not None else "await_reading",
+                "charging_source": "dock_plug", "charging_age_s": r.get("age_s", 3.0),
+                "dock_power": {"state": r["state"], "watts": r.get("watts"), "plug_on": True, "source": "lan", "valid_s": 90,
+                               "received_age_s": 1.0, "mock": True}}
+
     def _c_status(self, req, now):
         return {
             "ok": True, "mock": True, "engaged": self.engaged, "parked": self.parked,
-            "state": {"presence": self.presence, "mock": True, "battery": {"charging": self.charging}},
+            "state": {"presence": self.presence, "mock": True, "battery": self._battery_fields()},
             "auto_engage": {"state": "waiting" if not self.engaged else "engaged"},
             "bus_lent": dict(self.bus_lent) if self.bus_lent else None,
             "tracks": {"state": self.state},
@@ -1019,6 +1030,9 @@ class FakeDuckd:
             self.drive_v = float(req["drive_v"])
         if "charging" in req:
             self.charging = None if req["charging"] is None else bool(req["charging"])
+        if "plug_w" in req:  # 充電座插座的功率（mock）；null＝沒有報告
+            w = req["plug_w"]
+            self.dock_power = None if w is None else {"state": "drawing" if w >= 2 else "idle", "watts": float(w), "usable": True}
         if "warn_v" in req:  # 設定頁的 eyes.low_battery_warn_v（mock）
             self.warn_v = float(req["warn_v"])
         return {"ok": True, "mock": True, "pack_v": self.pack_v, "throttled": self.throttled, "drive_v": self.drive_v,
