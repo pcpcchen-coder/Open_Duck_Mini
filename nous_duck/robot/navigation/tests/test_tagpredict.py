@@ -45,6 +45,7 @@ def test_odometry_only_checks_are_unchanged(synthetic):
     (ROUTE, FAR, True, None),
     ([], FAR, True, "none_in_time"),
     (DOORS, replace(FAR, sigma_xy=0.25), True, "none_in_time"),  # 房間裡沒有標籤，還沒走到門口就估不準了
+    (ROUTE[2:], FAR, True, "not_enough"),  # 只有房間裡那張：出了房間就沒有了，後半段估不準
     (ROUTE, replace(FAR, tag_seen=False), True, "not_seen_yet"),
     (ROUTE, FAR, False, "tags_off"),
 ])
@@ -63,6 +64,53 @@ def test_one_missing_tag_must_not_break_the_way_home(synthetic):
     """只有一張撐著全程：那一張沒看到就回不來，不放行。"""
     whys = {i: _check(_map(synthetic, [t]))["tag_check"] for i, t in enumerate(ROUTE)}
     assert any(q["why"] == "one_missing" and q["worst_m"] < 0.30 <= q["one_missing_worst_m"] for q in whys.values()), whys
+
+
+def _predict(m, **cfg):
+    chk = T.Checker(m)
+    path = [(FAR.pose.x, FAR.pose.y), (2.2, 4.2), (2.2, 3.2), (2.7, 3.2), (2.7, 2.2), HOME]
+    return TP.predict_tags(m, replace(chk.cfg, **cfg), chk.cm, FAR.pose, FAR.sigma_xy, FAR.sigma_yaw, path, chk.speed, chk.turn_rate)
+
+
+def test_turning_to_look_and_back_is_counted(synthetic, monkeypatch):
+    """轉去看標籤再轉回來也有誤差：同一條路，要轉的比不用轉的不準。"""
+    m = _map(synthetic, ROUTE)
+    real, plan = _predict(m), TP.plan_views
+    monkeypatch.setattr(TP, "plan_views", lambda dm, p, *a: [(i, p.yaw) for i, _ in plan(dm, p, *a)])  # 假裝標籤都在正前方
+    free = _predict(m)
+    assert real.used and free.used and real.worst_m > free.worst_m
+
+
+def test_looking_time_is_kept_for_the_dock(synthetic):
+    """有座前對位時，路上的抬頭時間用到剩留給座前的就不再停（和導航同一條規則）；沒有對位就不限。"""
+    m = _map(synthetic, ROUTE)
+    al = TP.AlignConfig
+    keep = 5 * 8.0  # （最多看 3 個方向＋座前 2 次）× 每次 8 秒
+    assert len(_predict(m).used) >= 2
+    assert len(_predict(m, dock_align=True, align=al(look_budget_s=keep + 1.0)).used) == 1
+    assert _predict(m, dock_align=True, align=al(look_budget_s=keep - 1.0)).used == ()
+    assert len(_predict(m, align=al(look_budget_s=keep - 1.0)).used) >= 2
+
+
+def test_the_check_passes_dock_alignment_on(synthetic, monkeypatch):
+    seen, real = [], T.judge
+    monkeypatch.setattr(T, "judge", lambda m, cfg, *a: seen.append(cfg.dock_align) or real(m, cfg, *a))
+    for on in (True, False):
+        _check(_map(synthetic, ROUTE), dock_align=on)
+    assert seen == [True, False]
+
+
+FIX, MISS = {"data": {"detail": "tag_fix"}}, {"data": {"detail": "tag_not_seen"}}
+WRONG = {"event": "mission_failed", "reason": "lost", "data": {"cause": "tag_mismatch"}}
+
+
+@pytest.mark.parametrize("events,before,after", [
+    ([FIX], False, True), ([MISS], True, False), ([FIX, MISS], False, True), ([MISS, FIX], False, True),
+    ([WRONG], True, False), ([FIX, WRONG], True, False),
+    ([{"event": "mission_done"}], True, True), ([{"event": "mission_done"}], False, False),  # 沒找：沿用上一趟的
+])
+def test_tag_seen_after_a_trip(events, before, after):
+    assert T.tag_seen_after(events, before) is after
 
 
 def test_tag_seen_survives_the_pose_file_and_old_files_mean_no(tmp_path):

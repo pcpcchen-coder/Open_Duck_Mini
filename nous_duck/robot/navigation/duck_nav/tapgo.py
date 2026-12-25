@@ -195,7 +195,7 @@ class PoseState:
     #: 位姿檔一失效（重開機、地圖改版、被開過或搬過）就跟著沒了；控制台重新設位姿也會清掉（ADR-0032 §2.4.1）。
     maybe_on_dock: bool = False
     #: 走到這裡的路上真的靠標籤修正成功過（回充電座的出發前檢查用，`tagpredict`）。
-    #: 有找卻沒找到就變回 False；那一趟不需要找時沿用上一趟的；人重新設位姿就清掉。
+    #: 每趟怎麼更新見 `tag_seen_after`；人重新設位姿、Pi 重開機（位姿檔失效）就清掉。
     tag_seen: bool = False
 
     def to_json(self) -> dict:
@@ -409,8 +409,8 @@ class Checker:
 
     def check(self, start: PoseState | None, x: float, y: float, yaw: float | None = None, busy: bool = False,
               pose_why: str | None = None, suggest: bool = True, operator: bool | dict = False, here_ok: bool = False,
-              use_tags: bool | None = None) -> dict:
-        """`use_tags`：只給回充電座。True＝只算里程過不了時，改算路上的標籤（`tagpredict`，ADR-0037 §6）；False＝這趟沒開找標籤，
+              use_tags: bool | None = None, dock_align: bool = False) -> dict:
+        """`dock_align`：這趟有座前對位（推算時要替它留抬頭的時間）。`use_tags`：只給回充電座。True＝只算里程過不了時，改算路上的標籤（`tagpredict`，ADR-0037 §6）；False＝這趟沒開找標籤，
         過不了時說「沒有標籤可定位」；None＝照舊只算里程（去程、點地圖、沒開這些功能的回充）。"""
         out = {"ok": False, "code": None, "message": None, "goal": {"at": [_r(x, 4), _r(y, 4)], "yaw": _r(yaw, 4)},
                "start": None, "path": None, "length_m": None, "doors": [], "predicted_sigma_m": None, "reach_m": None,
@@ -464,7 +464,7 @@ class Checker:
             out["reach_at"] = [_r(v, 4) for v in point_along(plan.points, pr.reach_m)]
         if pr.reach_m is not None or pr.sigma_m >= self.limit:
             if use_tags is not None:
-                j = (judge(self.map, self.cfg, self.cm, start.pose, start.sigma_xy, start.sigma_yaw, plan.points, self.speed, self.turn_rate,
+                j = (judge(self.map, replace(self.cfg, dock_align=dock_align), self.cm, start.pose, start.sigma_xy, start.sigma_yaw, plan.points, self.speed, self.turn_rate,
                            yaw, start.tag_seen) if use_tags else {"ok": False, "why": "tags_off"})
                 out["tag_check"] = {k: _r(v) if isinstance(v, float) else v for k, v in j.items()}
                 if not j["ok"]:
@@ -752,13 +752,23 @@ def undock_prep(st: PoseState | None, dcfg: DockCfg) -> tuple[Dock | None, PoseS
     return dock, replace(st, pose=undock_end(dock, dcfg.undock_m), maybe_on_dock=False), None
 
 
+def tag_seen_after(events: list[dict], before: bool) -> bool:
+    """這趟結束後的 `PoseState.tag_seen`：看到的標籤對不上 → 否；修正成功過 → 是；有找卻都沒看到 → 否；
+    整趟都不需要找（或沒開找標籤）→ 沿用上一趟的，所以可能是好幾趟以前看到的。"""
+    data = [e.get("data") or {} for e in events]
+    looked = {d.get("detail") for d in data}
+    if any(d.get("cause") == "tag_mismatch" for d in data):
+        return False
+    return "tag_fix" in looked or (before and "tag_not_seen" not in looked)
+
+
 def return_uses_tags(homing: bool, errand: bool, tags_on: bool) -> bool | None:
     """`Checker.check` 的 `use_tags`。沒開找標籤的一般回充照舊（代碼也照舊）；委託單的回程說清楚是沒有標籤。"""
     return tags_on if homing and (tags_on or errand) else None
 
 
 def _check_one(chk: Checker, state_dir: Path, request, boot, x, y, yaw, here_ok: bool = False,
-               dcfg: DockCfg | None = None, use_tags: bool | None = None) -> dict:
+               dcfg: DockCfg | None = None, use_tags: bool | None = None, dock_align: bool = False) -> dict:
     busy = mission_locked(state_dir)
     st, why, _, op = (None, None, None, False) if busy is not False else current_pose(chk.map, state_dir, request, boot)
     dock, st2, problem = undock_prep(st, dcfg or DockCfg())
@@ -766,7 +776,8 @@ def _check_one(chk: Checker, state_dir: Path, request, boot, x, y, yaw, here_ok:
         out = chk.check(st, x, y, yaw, busy=busy, pose_why=why, operator=op, here_ok=here_ok)
         out.update(ok=False, code=problem, message=_msg(problem) + "（鴨子可能在充電座上，要知道充電座在哪才能先出座）")
         return out
-    out = chk.check(st2, x, y, yaw, busy=busy, pose_why=why, operator=op, here_ok=here_ok, use_tags=use_tags)
+    out = chk.check(st2, x, y, yaw, busy=busy, pose_why=why, operator=op, here_ok=here_ok, use_tags=use_tags,
+                    dock_align=dock_align)
     out["undock_first"] = dock is not None
     return out
 
@@ -1026,7 +1037,7 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
             duck_map = replace(duck_map, dock=dock)  # 出座照控制台設的充電座（不用地圖本體的 dock 段）
         find_tags = dock_align or (tags is not None or (look is not None and look.want_tags) if find_tags is None else find_tags)
         c = chk.check(st_chk, x, y, yaw, pose_why=why, operator=op, suggest=False, here_ok=homing,
-                      use_tags=return_uses_tags(homing, errand, find_tags))
+                      use_tags=return_uses_tags(homing, errand, find_tags), dock_align=dock_align)
         if not c["ok"]:
             return pre_fail(c["code"], c["message"], **{k: c[k] for k in ("pose_why", "tag_check") if k in c})
         if origin == "voice":
@@ -1113,8 +1124,7 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
         maybe_on_dock = ((dock is not None and not undocked) or (homing and (res.ok or nav.maybe_on_dock))
                          or (homing and res.reason == "dock_failed" and data.get("reached_contact") is True))
         # 位姿檔：完成、失敗、取消都寫終點的估計與當時的不確定度（下一趟接著算，ADR-0030 §5.1）
-        looked = {(e.get("data") or {}).get("detail") for e in res.events}
-        tag_seen = "tag_fix" in looked or (st.tag_seen and "tag_not_seen" not in looked)
+        tag_seen = tag_seen_after(res.events, st.tag_seen)
         end = (PoseState(nav.loc.pose, nav.loc.pos_sigma, nav.loc.yaw_sigma, "mission_end", maybe_on_dock=maybe_on_dock, tag_seen=tag_seen)
                if nav.loc.pose is not None else None)
         written = False  # 讀不到 duckd 或寫不了：下一趟會判成不知道位置（照實，不寫猜的）
@@ -1326,7 +1336,8 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
         return 1
     out = _check_one(chk, a.state_dir, request, boot, target["x"], target["y"], target["yaw"],
                      here_ok=target["kind"] == "return_home", dcfg=dcfg,
-                     use_tags=return_uses_tags(target["kind"] == "return_home", a.errand, a.find_tags or a.dock_align))
+                     use_tags=return_uses_tags(target["kind"] == "return_home", a.errand, a.find_tags or a.dock_align),
+                     dock_align=a.dock_align)
     out.update(target=target_json(target), **extra)
     _out(out, stdout)
     return 0 if out["ok"] else 1

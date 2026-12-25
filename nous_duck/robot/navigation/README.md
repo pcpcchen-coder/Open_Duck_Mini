@@ -259,7 +259,9 @@ python -m duck_nav.runner --map ~/duck/nav/maps/home.duckmap.json --pose 0.6,0.6
   | `none_in_time` | 位置估不準之前，路上沒有看得到的標籤 |
   | `not_enough` | 標籤不夠密，中間有一段會估不準 |
   | `one_missing` | 只要有一張沒看到，就會估不準 |
-  | `not_seen_yet` | 來的路上沒有靠標籤修正成功過（位姿檔的 `tag_seen`） |
+  | `not_seen_yet` | 沒有靠標籤修正成功過，或最近一次找標籤沒看到、對不上（位姿檔的 `tag_seen`；整趟不需要找時沿用之前的值） |
+
+  放行不等於一定回得到：沒算失焦、反光、太暗、標籤被擋、打滑、繞路（ADR-0037 §6.4）。
 
   去程、點地圖出發，以及沒開這兩個功能的一般回充都沒有改，太遠時仍是 `too_far_uncertain`。
 - `dock.detail` 的值：`not_seen`、`inconsistent`、`uncertain`、`lateral`、`look_budget`、`turn_out_timeout`、`no_dock_tag`。
