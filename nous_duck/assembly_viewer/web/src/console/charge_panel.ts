@@ -182,7 +182,7 @@ export class ChargePanel {
         ul.className = "ch-list";
         for (const s of d.sessions.slice(from, to)) {
           const li = ul.appendChild(document.createElement("li"));
-          li.appendChild(document.createElement("strong")).textContent = `約 ${s.wh.toFixed(1)} Wh`;
+          li.appendChild(document.createElement("strong")).textContent = `插座送出約 ${s.wh.toFixed(1)} Wh（推算）`;
           li.append(`　${duration(s.end - s.start)}・${this.whenText(s)}`, document.createElement("br"), `電池 ${voltageText(s)}`);
         }
         return ul;
