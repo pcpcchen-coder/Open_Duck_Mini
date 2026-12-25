@@ -73,6 +73,7 @@ Pi 4（不動 `~/duck/runtime-venv`；D 線的檔案都在 `~/duck/d-line/`）�
 ```bash
 rsync -a --delete --exclude .venv --exclude models --exclude __pycache__ --exclude .pytest_cache nous_duck/robot/perception/ duck-pi4:duck/d-line/perception/
 rsync -a --delete --exclude __pycache__ nous_duck/robot/behaviors/ duck-pi4:duck/d-line/behaviors/
+rsync -a --delete --exclude __pycache__ nous_duck/robot/settings/ duck-pi4:duck/d-line/settings/   # 沒有它讀不到隱私設定，不會開鏡頭
 ssh duck-pi4 bash -s < nous_duck/robot/deploy/pi4/setup_perception.sh
 ssh duck-pi4 'cd ~/duck/d-line/perception && ~/duck/perception-venv/bin/python tools/bench_detector.py --threads 1'
 ```
