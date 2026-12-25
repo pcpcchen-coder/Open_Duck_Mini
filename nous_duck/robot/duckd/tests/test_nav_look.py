@@ -618,6 +618,7 @@ def test_look_up_through_localctl():
 
 @pytest.mark.parametrize("argv,sent", [
     (["head-look", "--release", "--look-up"], {"release": True, "rise": True, "pose": "look_up"}),
+    (["head-look", "--release", "--dock-look"], {"release": True, "rise": True, "pose": "dock_look"}),
     (["head-look", "--release"], {"release": True, "rise": True}), (["head-look", "--look-up"], {}),
 ])
 def test_ctl_look_up_flag(monkeypatch, argv, sent):
@@ -627,3 +628,82 @@ def test_ctl_look_up_flag(monkeypatch, argv, sent):
     ctl.main()
     fields = {k: v for k, v in got.items() if k in ("release", "rise", "pose")}
     assert got["cmd"] == "head-look" and fields == sent
+
+
+# ---------------------------------------------------------------- 座前對位的姿勢（看矮標籤）
+def dock_look(h):
+    return h.core.local_head_look(h.t, release=True, pose="dock_look")["look"]["last"]
+
+
+def keep_docking(h, seconds):
+    end = h.t + seconds
+    while h.t < end - 1e-9:
+        dock_look(h)
+        h.run(0.5)
+
+
+def test_dock_look_goes_to_its_own_fixed_pose_and_back():
+    h, body = _low_talk()
+    look_for(h, 8.0)
+    last = dock_look(h)
+    assert last["rise"] and last["pose"] == "dock_look" and last["goal_deg"] == {"neck_pitch": 0.0, "head_pitch": -10.0}
+    keep_docking(h, 8.0)
+    assert neck(body) == pytest.approx(0, abs=2) and pitch(body) == pytest.approx(-10, abs=2)
+    assert h.core.nav_look_last["reached"] is True and h.core.nav_look_last["why"] == "release"  # 重送不改寫
+    look_for(h, 8.0)  # 導航接著開車：低頭看路
+    assert pitch(body) == pytest.approx(NAV, abs=3) and h.core._look_up_held is None
+    dock_look(h)
+    h.run(20.0)  # 導航當掉：回對話姿勢
+    assert neck(body) == pytest.approx(-16, abs=3) and h.core._look_up_held is None
+
+
+def test_switching_between_the_two_task_poses_moves_the_head():
+    h, body = _low_talk()
+    look_up(h)
+    keep_looking(h, 8.0)
+    last = dock_look(h)
+    assert (last["pose"], last["why"], last["rise"]) == ("dock_look", "again", True)
+    keep_docking(h, 6.0)
+    assert pitch(body) == pytest.approx(-10, abs=2) and h.core.nav_look_last["reached"] is True
+    keep_looking(h, 6.0)
+    assert pitch(body) == pytest.approx(17, abs=2) and h.core.nav_look_last["pose"] == "look_up"
+
+
+def test_switching_poses_does_not_restart_the_time_limit():
+    h, body = _low_talk()
+    look_up(h)
+    keep_looking(h, LOOK_UP_MAX_S / 2)
+    keep_docking(h, LOOK_UP_MAX_S / 2 + 1)
+    assert dock_look(h)["blocked"] == "time_limit"
+    h.run(8.0)
+    assert neck(body) == pytest.approx(-16, abs=3)
+
+
+@pytest.mark.parametrize("stop,why", [
+    (lambda h: h.core.local_estop("t", h.t), "estop"), (lambda h: h.core.begin_release(h.t, relax=False), None),
+    (lambda h: h.core.begin_release(h.t, relax=True), None), (lambda h: h.cmd("presence", {"state": "listening"}), "conversation")])
+def test_dock_look_obeys_the_same_blocks(stop, why):
+    h, body = _low_talk()
+    look_for(h, 8.0)
+    stop(h)
+    last = dock_look(h)
+    assert last["pose"] is None and last["rise"] is False and last["blocked"] == (why or "rest")
+    assert h.core._look_up_held is None and (h.core._rise is None or h.core._rise["kind"] != "look_up")
+
+
+def test_dock_look_is_clamped_to_the_head_range():
+    h, _ = _low_talk()
+    assert h.core.pose_off_deg("dock_look") == pytest.approx(0) and h.core.pose_off_deg("talk") is None
+    lim = h.core.arbiter.limits.head_range
+    lim["head_pitch"] = (math.radians(-4), lim["head_pitch"][1])
+    assert h.core.pose_off_deg("dock_look") == pytest.approx(6)
+    look_for(h, 4.0)
+    assert dock_look(h)["goal_deg"]["head_pitch"] == -4.0
+
+
+@pytest.mark.parametrize("pose", ["talk", "dock", ["dock_look"], {"a": 1}, 3])
+def test_unknown_pose_names_go_to_the_talk_pose(pose):
+    h, _ = _low_talk()
+    look_for(h, 8.0)
+    last = h.core.local_head_look(h.t, release=True, pose=pose)["look"]["last"]
+    assert last["pose"] == "talk" and h.core._look_up_held is None

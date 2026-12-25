@@ -258,8 +258,8 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 | `--errand-launch` | 建立出發流程 | `--errands`、`--nav-front-camera` |
 | `--errand-call` | 接上叫人的程式；`duck-voice` 也要加 `--call-out` | `--errand-launch`；`--voice-port` 不能是 0、不能有 `--no-percept` |
 | `--errand-return-home` | 叫完試著自己回充電座；沒給就留在原地 | `--errand-launch`、`--dock-installed` |
-| `--errand-find-tags`、`--errand-door-look` | `tapgo run` 加 `--find-tags`、去程加 `--door-look` | `--errand-launch` |
-| `--errand-dock-align` | 回程的 `tapgo check`、`run` 加 `--dock-align`，座前看標籤對準。抬頭不夠高時不回座，見下面的「抬頭夠不夠高」。旋轉中心還沒量，**先不要在實機打開** | `--errand-return-home` |
+| `--errand-find-tags`、`--errand-door-look` | `tapgo check`、`run` 加 `--find-tags`（check 不帶的話，遠處回座只算里程，會被當成太遠擋下）；去程的 `run` 加 `--door-look` | `--errand-launch` |
+| `--errand-dock-align` | 回程的 `tapgo check`、`run` 加 `--dock-align`，座前看標籤對準。姿勢看不到標籤時不回座，見下面的「看不看得到」。旋轉中心還沒量，**先不要在實機打開** | `--errand-return-home` |
 
 1. **準備**：抬頭，查身體、路線（`tapgo check --errand`）、停止句有沒有在聽。頭到位後等 3 秒，不出聲。60 秒內沒備妥就結束，不出發。有人在開車、有別的任務、有人在跟鴨子說話時，先在時間窗內等。
 2. **去程**：先把「用過了」寫進檔案，再開 `tapgo run --place … --errand`。結果行的 `errand.call` 是 `none` 就停在原地、記成失敗。結果行缺欄位或自相矛盾也算失敗。
@@ -270,10 +270,11 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 - **停下**：停止句、Nous 的 `stop`／`cancel_mission`、取消單子、關總開關、傾斜、欠壓、緊急停止、停止句沒在聽、導航沒回應，都會停車、收掉 tapgo（關 stdin → SIGTERM → SIGKILL），不重試、不回去。傾斜或讀不到傾角時，單子作廢、總開關關掉。
 - **喊停優先**：喊停之後才收到「走到了」或「接上了」，這一趟照樣算被叫停：不叫人、不回程。
 - **控制台優先**：車停著的時候（準備、叫人、回程前）控制台開車、借走匯流排或開自己的導航，就停止叫人、結束這一趟，記 `operator_took_over`。這時不送停車，因為車已經是控制台的。已經叫到人、正要回程時被接手，算完成、留在原地。
-- **抬頭夠不夠高**：開了找標籤、看門口或座前對位時，`tapgo check` 過了之後再看停車抬頭的姿勢，脖子＋頭（照頭部範圍夾過）要 20° 以上（感知端自己的門檻是 15°）。不夠時：
-  - 回程要座前對位的，不出發回座，留在原地，`return_reason` 是 `look_pose_too_low`；
-  - 找標籤、看門口只是輔助，照走，`outcome.look_pose` 記 `too_low`。
-  - 看哪個姿勢：`tapgo check` 回 `look_pose: "look_up"` 就算固定姿勢；沒有這一欄（舊的導航）就算使用者設定的對話姿勢。
+- **看不看得到**：`tapgo check` 過了之後，再查停車看的姿勢（照頭部範圍夾過）。路上和座前分開查：
+  - **路上找標籤、看門口**：脖子＋頭合計要 20° 以上（感知端自己的門檻是 15°）。不夠時照走，`outcome.look_pose` 記 `too_low`，因為平常只是輔助。例外：回程只算里程過不了、靠標籤才過的（`tag_check.ok` 是 true），不出發，`return_reason` 是 `look_pose_too_low`。
+  - **座前對位**（只有回程）：看不到就不出發，留在原地。姿勢是 `dock_look`（矮標籤，本來就低）時**不看 20°**，只查有沒有被頭部範圍夾掉超過 3°（`DOCK_POSE_OFF_DEG`，暫定），夾掉太多或名稱不認得是 `dock_pose_unavailable`。
+  - 看哪個姿勢由 `tapgo check` 說：路上是 `look_pose`，沒有這一欄（舊的導航）就算使用者設定的對話姿勢；座前是 `dock_look_pose`，沒有這一欄就和路上用同一個姿勢、同一個 20° 標準，不夠是 `look_pose_too_low`。
+  - 這裡只查角度到不到得了，**不代表鏡頭真的看得到標籤**，那要實機量。
 - **時間上限**：tapgo 自己會在 `accepted` 行的 `time_limit_s` 停下；再過 30 秒還沒有結果，duckd 停車並記 `nav_timeout`。
   - `progress` 行有 `paused_s`（這一趟到目前為止，導航沒算進自己時限的累計等待：回充確認，以及路上等人講完話）時，時限跟著延長。沒有這一欄就不延長。
   - 最多延長 **900 秒**（`RUN_PAUSE_MAX_S`，暫定、未量測）。導航的理論最長是 780 秒：回充確認 480 秒（插座走雲端讀值時每次最久 160 秒，最多 3 次），加上一趟累計最多等對話 300 秒。
@@ -579,9 +580,10 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
     - **不會讓頭出力、不解除停放或急停**：頭放鬆、停放、休息、急停時請求照收，`head.look.blocked` 照實回報（relaxed／parked／rest／estop），導航照 ADR-0029 直接失敗。
     - 請求有效時：不算閒置（不會自動放開頭）；不開始追臉（已在追臉就結束）；`rise` 回 `superseded`；rise 的停留被取代。
     - 結束：`{"release":true}` 或過期 → 頭抬回對話姿勢並停留 60 s（`RISE_HOLD_MAX_S`），之後交給 presence、照既有規則放開。`{"release":true,"rise":false}`（安全條件失敗時）不抬、交給 presence。**duckd 自己也擋**（過期時 runner 帶不了 rise:false）：行駛低電壓停車保持期、履帶安全停車的 fault（IMU、堵轉…）、頭部的電壓或溫度保護、電池預警或危險時不抬，`look.last.rise_veto` 寫原因。`rise` 回 `superseded` 時帶 `owner`（`nav_look`／`gesture`／`tracking`／`local`）。
-    - **任務中停車抬頭看**（找標籤、看門口、座前對位；2026-12-25，整合線的決定，使用者還沒表示意見）：`{"release":true,"pose":"look_up"}`（`duckd-ctl head-look --release --look-up`）抬到**固定角度**，名目脖子 5°、頭 17°，照頭部範圍夾，**這兩個數字沒有實機量測**。不看使用者設定的對話姿勢，也不改它：對話姿勢調低時看不到牆上的標籤。
+    - **任務中停車抬頭看**（找標籤、看門口；2026-12-25，整合線的決定，使用者還沒表示意見）：`{"release":true,"pose":"look_up"}`（`duckd-ctl head-look --release --look-up`）抬到**固定角度**，名目脖子 5°、頭 17°，照頭部範圍夾，**這兩個數字沒有實機量測**。不看使用者設定的對話姿勢，也不改它：對話姿勢調低時看不到牆上的標籤。
+      - **座前對位用另一個姿勢** `"pose":"dock_look"`（`--dock-look`；整合線 2026-12-25）：名目脖子 0°、頭 −10°，**沒有實機量測**。充電座改貼矮標籤（中心離地約 0.34 m），用 `look_up` 太仰。停留、60 秒上限、不抬的規則都和 `look_up` 相同；兩個姿勢可以直接互換，60 秒合起來算。
       - 沒帶 `pose` 或名稱不認得，照舊抬到對話姿勢（到點、回充確認都是這樣）。
-      - `look.last` 多 `pose`（實際用的：`look_up`／`talk`，沒抬是 null）、`goal_deg`（夾過後的**命令值**，不是量到的）、`blocked`；抬完再多 `reached`、`reached_why`、`actual_deg`。`reached` 是每一軸的讀回值離命令值都在 ±6° 以內，`actual_deg` 是當時的**讀回值**。
+      - `look.last` 多 `pose`（實際用的：`look_up`／`dock_look`／`talk`，沒抬是 null）、`goal_deg`（夾過後的**命令值**，不是量到的）、`blocked`；抬完再多 `reached`、`reached_why`、`actual_deg`。`reached` 是每一軸的讀回值離命令值都在 ±6° 以內，`actual_deg` 是當時的**讀回值**。
       - 重送時真的再抬一次、或擋下的原因變了，才改寫 `look.last`，`why` 是 `again`。`blocked` 是沒有抬的原因：`estop`、`fallen`、`rest`、`parked`、`relaxed`、`conversation`、`gesture`、`tracking`、`local`、`time_limit`、`refused`，或安全原因（這時 `rise_veto` 也有同一個值）。
       - 導航看的時候每 0.5 秒重送同一則：已經在抬或到位就只延長停留；**5 秒沒再收到**（導航當掉）就回對話姿勢；一直重送也**最多抬 60 秒**（`LOOK_UP_MAX_S`，暫定；導航看一次最多 8 秒）。導航低頭、任務結束，或停送超過 5 秒後重新計時。
       - 有人開始對話就回對話姿勢；對話結束後收到下一則再抬，不用先低頭。手勢、追蹤、本機 look 用著頭時不搶；頭放鬆、停放、急停時不理它。任務結束（不帶 `pose` 的 release），也回對話姿勢。安全原因照上一條擋。
