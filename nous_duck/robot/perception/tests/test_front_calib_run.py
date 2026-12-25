@@ -287,18 +287,17 @@ def test_camera_lost_mid_way_aborts(tmp_path):
     assert list(tmp_path.iterdir()) == [] and src.closed
 
 
-# ---- 鏡像：鏡頭原始畫面是整張鏡像的，UvcStereoSource 預設 mirror=True 還原 ----
+# ---- 左右：鏡頭原始畫面的左半就是左眼，UvcStereoSource 預設不翻；設成 mirror=True 會整張左右相反 ----
 
 
-def _raw_mirrored(left: np.ndarray, right: np.ndarray) -> np.ndarray:
-    """模擬這支鏡頭送出的原始併排畫面：鴨子的左眼在左半邊、再整張左右鏡像（2026-11-29 實機量到的樣子）。"""
+def _raw(left: np.ndarray, right: np.ndarray) -> np.ndarray:
+    """模擬這支鏡頭送出的原始併排畫面：鴨子的左眼在左半邊，沒有鏡像（2026-12-25 實機量到的樣子）。"""
     import cv2
 
-    side = np.hstack([cv2.cvtColor(left, cv2.COLOR_GRAY2BGR), cv2.cvtColor(right, cv2.COLOR_GRAY2BGR)])
-    return np.ascontiguousarray(side[:, ::-1])
+    return np.hstack([cv2.cvtColor(left, cv2.COLOR_GRAY2BGR), cv2.cvtColor(right, cv2.COLOR_GRAY2BGR)])
 
 
-def _uvc(tmp_path, frames, mirror):
+def _uvc(tmp_path, frames, **setting):
     from test_uvc_camera import Announcements, FakeCapture, FakeGate
 
     from duck_perception.uvc import StereoMode, UvcDevice, UvcStereoSource
@@ -307,34 +306,34 @@ def _uvc(tmp_path, frames, mirror):
     node.write_text("")
     cap = FakeCapture(width=1280, height=360, frames=frames)
     return UvcStereoSource(UvcDevice(node, "fake"), mode=StereoMode(1280, 360, "YUYV", 20), open_capture=lambda n, m: cap,
-                           mirror=mirror, eyes_gate=FakeGate(), announce=Announcements())
+                           eyes_gate=FakeGate(), announce=Announcements(), **setting)
 
 
-def test_default_mirror_restores_left_eye(tmp_path):
+def test_default_gives_the_left_eye(tmp_path):
     import cv2
 
     Rb, tb = calibration_poses(TRUTH, 1)[0]
     left, right = render_stereo_board(TRUTH, Rb, tb)
-    src = _uvc(tmp_path, [_raw_mirrored(left, right)], mirror=True)
+    src = _uvc(tmp_path, [_raw(left, right)])
     f = src.read()
     assert np.array_equal(cv2.cvtColor(f.left, cv2.COLOR_BGR2GRAY), left)
     assert np.array_equal(cv2.cvtColor(f.right, cv2.COLOR_BGR2GRAY), right)
 
 
-def test_calibration_through_uvc_needs_mirror_restored(tmp_path):
+def test_calibration_cannot_tell_a_mirrored_picture(tmp_path):
     from duck_perception.front_calibrate import CalibSession
 
     poses = calibration_poses(TRUTH, 14, seed=2)
     pairs = [render_stereo_board(TRUTH, Rb, tb, seed=i) for i, (Rb, tb) in enumerate(poses)]
     for mirror in (True, False):
-        src = _uvc(tmp_path, [_raw_mirrored(l, r) for l, r in pairs], mirror=mirror)
+        src = _uvc(tmp_path, [_raw(l, r) for l, r in pairs], mirror=mirror)
         s = CalibSession((640, 360))
         for _ in pairs:
             f = src.read()
             s.add_stereo_view(f.left[:, :, 0], f.right[:, :, 0])
         src.close()
         r = s.calibrate_stereo()
-        # 沒還原（兩眼對調、各自左右相反）＝鏡中的世界，校正**照樣成功**、基線也對：光看校正數字分不出來，
+        # 翻錯（兩眼對調、各自左右相反）＝鏡中的世界，校正**照樣成功**、基線也對：光看校正數字分不出來，
         # 所以校正程式要先做遮左鏡頭檢查（下一個測試）
         assert np.linalg.norm(r.raw.T) == pytest.approx(0.052, abs=0.001)
 
@@ -347,21 +346,21 @@ def test_cover_left_eye_check_passes_when_left_is_left(full_run):
 
 def test_cover_left_eye_check_catches_swapped_or_mirrored(tmp_path):
     run, src, _ = make_run(dark_eye="right")  # 遮的是鴨子的左鏡頭，暗的卻是程式的右眼
-    with pytest.raises(CalibAbort, match="左右放反或鏡像沒還原"):
+    with pytest.raises(CalibAbort, match="兩眼放反或畫面左右相反"):
         run.run(tmp_path / "c.json")
     assert not (tmp_path / "c.json").exists() and src.closed
 
 
-def test_cover_check_through_uvc_without_mirror_restore(tmp_path):
-    """真的取幀路徑：原始畫面整張鏡像、遮鴨子左鏡頭。mirror=True 時程式的左眼變暗；mirror=False 時暗的是右眼。"""
+def test_cover_check_through_uvc_catches_a_wrong_flip(tmp_path):
+    """真的取幀路徑：遮鴨子左鏡頭。預設（不翻）時程式的左眼變暗；翻錯時暗的是右眼。"""
     import cv2
 
     from duck_perception.synthetic_floor import render_pair as rp
 
     left, right = rp(FLOOR_CALIB, FloorScene())
     dark_left = (left * 0.1).astype(left.dtype)
-    for mirror, expect_left_dark in ((True, True), (False, False)):
-        src = _uvc(tmp_path, [_raw_mirrored(dark_left, right)], mirror=mirror)
+    for mirror, expect_left_dark in ((False, True), (True, False)):
+        src = _uvc(tmp_path, [_raw(dark_left, right)], mirror=mirror)
         f = src.read()
         src.close()
         lm, rm = cv2.cvtColor(f.left, cv2.COLOR_BGR2GRAY).mean(), cv2.cvtColor(f.right, cv2.COLOR_BGR2GRAY).mean()

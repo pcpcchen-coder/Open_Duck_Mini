@@ -26,7 +26,7 @@ from .face_detect import eyes_above_mouth
 from .link import UdpTargetSender
 from .pipeline import FacePipeline
 from .target import FaceTargetTracker
-from .uvc import DEFAULT_MODE_TEXT, DETECT_WIDTH, MEASURED_FIT, CameraError, StereoMode, UvcStereoSource
+from .uvc import DEFAULT_MODE_TEXT, DETECT_WIDTH, MEASURED_FIT, MEASURED_MIRRORED, CameraError, StereoMode, UvcStereoSource
 
 MAX_SECONDS = 600.0
 
@@ -133,7 +133,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - 需要真�
     ap.add_argument("--seconds", type=float, default=60.0, help=f"跑多久（最多 {MAX_SECONDS:g} 秒）")
     ap.add_argument("--detect-hz", type=float, default=5.0)
     ap.add_argument("--mode", default=DEFAULT_MODE_TEXT, help="併排影像的模式，例如 1280x360:YUYV:20、1280x360:MJPG:30")
-    ap.add_argument("--no-mirror", dest="mirror", action="store_false", help="不把鏡頭的左右鏡像翻回來（預設翻回來，AR0144 2026-11-29 實機量到）")
+    ap.add_argument("--mirror", action=argparse.BooleanOptionalAction, default=MEASURED_MIRRORED, help="把整張左右翻過來（預設不翻：2026-12-25 實機確認鏡頭送出的影像沒有鏡像）")
     ap.add_argument("--swap-eyes", action="store_true", help="左右兩半對調（遮鏡頭檢查的結果）")
     ap.add_argument("--rotate-180", action="store_true", help="畫面轉 180°（畫面上下顛倒時）")
     ap.add_argument("--fit", choices=("squash", "crop"), default=MEASURED_FIT, help="小畫面怎麼從原生畫面來的（camera_check aspect 的結果）")
