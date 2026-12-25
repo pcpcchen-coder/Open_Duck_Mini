@@ -4,6 +4,7 @@
 
     python -m duck_perception.dock_tag_check --calib ~/duck/d-line/front_stereo_calib.json --tag 100:0.075 --tag 101:0.075
 
+- **還沒雙目校正**：把 `--calib …` 換成 `--no-calib`，只回認到幾張、多糊、標籤在畫面裡多大、耗時；**不回距離與角度**。
 - **不動車、不動頭**：只讀 duckd 的頭角度。頭要先由別的工具擺到座前對位的姿勢。
 - 鏡頭照舊經過 `UvcStereoSource`：眼睛沒在顯示、青色環沒確認就不看；隱私設定不准就不開；向 `camera_service` 借，看完就還。
 - 影像只在記憶體裡，不寫檔、不外傳、不顯示。只印一行 JSON：編號、角度、距離、模糊程度、耗時。
@@ -66,6 +67,40 @@ def blur_px(gray: np.ndarray, quad: np.ndarray, tag_id: int) -> float | None:
     return round(float(min(_BLURS, key=cost)), 1)
 
 
+def _head(heads: list[HeadAngles]) -> dict | None:
+    if not heads:
+        return None
+    pitch = [h.pitch for h in heads]
+    # spread＝每張畫面當時的讀回值，最大減最小：頭中途離開時中位數看不出來
+    return {"pitch_deg": round(median(pitch), 1), "yaw_deg": round(median(h.head_yaw for h in heads), 1),
+            "pitch_spread_deg": round(max(pitch) - min(pitch), 1)}
+
+
+def measure_uncalibrated(frames, sizes: dict[int, float]) -> dict:
+    """還沒校正時能先知道的：認到幾張、多糊、在畫面裡多大。沒有距離與角度（算了也不能信，所以不印）。"""
+    det = TagDetector(None)
+    seen = {i: [] for i in sizes}
+    blur = {i: [] for i in sizes}
+    sharp_only = {i: 0 for i in sizes}
+    ms: list[float] = []
+    for left, _head_angles in frames:
+        gray = det.prepare(left)
+        t0 = time.perf_counter()
+        quads = det.corners(gray, sizes)
+        ms.append((time.perf_counter() - t0) * 1e3)
+        plain = det.corners(gray, sizes, sharpen=False)
+        for i, quad in quads.items():
+            seen[i].append(float(np.mean(np.linalg.norm(quad - np.roll(quad, 1, axis=0), axis=1))))
+            sharp_only[i] += i not in plain
+            b = blur_px(gray, quad, i)
+            if b is not None:
+                blur[i].append(b)
+    tags = {i: {"seen": len(v), "seen_only_sharpened": sharp_only[i], "side_px": round(median(v), 1) if v else None,
+                "blur_px": round(median(blur[i]), 1) if blur[i] else None} for i, v in seen.items()}
+    return {"frames": len(ms), "calibrated": False, "tags": tags, "detect_ms": round(median(ms), 1) if ms else None,
+            "head": _head([h for _, h in frames])}
+
+
 def measure(frames, det: TagDetector, sizes: dict[int, float]) -> dict:
     """`frames`：（左眼影像, 頭角度）的列表。只回數字。"""
     got = {i: [] for i in sizes}
@@ -92,11 +127,8 @@ def measure(frames, det: TagDetector, sizes: dict[int, float]) -> dict:
                   "range_spread_m": round(max(t.range_m for t in v) - min(t.range_m for t in v), 3) if v else None,
                   "height_m": mid([t.z for t in v]), "x_m": mid([t.x for t in v]), "y_m": mid([t.y for t in v]),
                   "facing_deg": mid([math.degrees(t.yaw % (2 * math.pi)) - 180.0 for t in v], 1), "blur_px": mid(blur[i], 1)}
-    res = {"frames": len(ms), "tags": out, "detect_ms": mid(ms, 1)}
-    heads = [h for _, h in frames]
-    res["head"] = {"pitch_deg": mid([h.pitch for h in heads], 1), "yaw_deg": mid([h.head_yaw for h in heads], 1),
-                   # 每張畫面當時的讀回值，最大減最小：頭中途離開時中位數看不出來
-                   "pitch_spread_deg": round(max(h.pitch for h in heads) - min(h.pitch for h in heads), 1)} if heads else None
+    res = {"frames": len(ms), "calibrated": True, "tags": out, "detect_ms": mid(ms, 1)}
+    res["head"] = _head([h for _, h in frames])
     both = [i for i in out if out[i]["seen"]]
     if len(both) == 2:
         a, b = (out[i] for i in both)
@@ -147,18 +179,19 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - 要真的�
     from .uvc import CameraError, UvcStereoSource
 
     p = argparse.ArgumentParser(description="充電座標籤的靜態確認：會開鏡頭，使用者在場同意才跑；只印數字")
-    p.add_argument("--calib", type=Path, required=True)
+    how = p.add_mutually_exclusive_group(required=True)
+    how.add_argument("--calib", type=Path, help="雙目校正檔")
+    how.add_argument("--no-calib", action="store_true", help="還沒校正：只看認不認得到、多糊，不回距離與角度")
     p.add_argument("--tag", type=_tag, action="append", required=True, metavar="編號:邊長公尺")
     args = p.parse_args(argv)
-    calib, err = load_calib(args.calib)
-    if calib is None:
+    calib, err = (None, None) if args.no_calib else load_calib(args.calib)
+    if calib is None and not args.no_calib:
         print(f"沒有可用的雙目校正檔：{err}", file=sys.stderr)
         return 1
     privacy = read_privacy()
     if not privacy.camera or privacy.mode not in ("normal", "guest", "night"):
         print("隱私設定不准開鏡頭", file=sys.stderr)
         return 1
-    det = TagDetector(calib)
     _stop_on_signals()
     try:
         source = UvcStereoSource()
@@ -169,9 +202,13 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - 要真的�
     except CameraError as exc:
         print(f"鏡頭開不起來或中途斷了：{exc}", file=sys.stderr)
         return 1
-    res = measure(frames, det, dict(args.tag)) if frames else {"frames": 0}
+    sizes = dict(args.tag)
+    if not frames:
+        res = {"frames": 0}
+    else:
+        res = measure_uncalibrated(frames, sizes) if calib is None else measure(frames, TagDetector(calib), sizes)
     res["incomplete"] = why
-    res["mock"] = calib.mock
+    res["mock"] = calib is not None and calib.mock
     print(json.dumps(res, ensure_ascii=False))
     return 0 if why is None else 1
 

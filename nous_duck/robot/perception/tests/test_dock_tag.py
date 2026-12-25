@@ -186,3 +186,27 @@ def test_a_signal_closes_the_camera_even_when_started_in_the_background(sig):
         p.kill()
         p.wait()
     assert p.returncode == 128 + sig and out.splitlines()[-1] == "closed"
+
+
+def test_static_check_stops_itself_at_the_time_limit():
+    """一直收不到能用的畫面：時間到自己停、關鏡頭、說原因（假鏡頭，上限改成 0.5 秒）。"""
+    assert dc.MAX_S == 20.0 and dc.collect.__defaults__[1] == dc.MAX_S
+    here = Path(__file__).resolve().parent
+    p = subprocess.run([sys.executable, str(here / "_sig_child.py"), "0.5"], cwd=here.parent, env={"PYTHONPATH": str(here.parent)},
+                       stdout=subprocess.PIPE, text=True, timeout=30)
+    lines = p.stdout.splitlines()
+    assert p.returncode == 1 and lines[-2] == "closed" and json.loads(lines[-1])["incomplete"] == "no_frame"
+
+
+@pytest.mark.parametrize("station,side", [("遠", 32), ("近", 58)])
+def test_before_calibration_only_seen_and_blur_are_reported(station, side):
+    rng = np.random.default_rng(5)
+    tags = tags_at(station, rng)
+    m = dc.measure_uncalibrated([(picture(tags, rng, blur_px=1.8), HEAD) for _ in range(5)], SIZES)
+    assert m["calibrated"] is False and m["head"]["pitch_deg"] == -10.0
+    for t in tags:
+        got = m["tags"][t.id]
+        assert set(got) == {"seen", "seen_only_sharpened", "side_px", "blur_px"}  # 沒有距離與角度
+        assert got["seen"] == 5 and got["blur_px"] == pytest.approx(1.8, abs=0.4) and got["side_px"] == pytest.approx(side, rel=0.15)
+    gone = dc.measure_uncalibrated([(np.full((360, 640), 128, np.uint8), HEAD)], SIZES)
+    assert all(v["seen"] == 0 and v["blur_px"] is None for v in gone["tags"].values())
