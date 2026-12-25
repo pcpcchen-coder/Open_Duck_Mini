@@ -26,6 +26,8 @@ Pi 開機後，頭一開始抬就中斷，之後低著約 46 分鐘，沒有再�
 | [#439](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/439)、[#445](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/445) | 抬頭被斷線打斷就隔 10 秒再抬，最多 3 次；頭卡住就放回休息姿勢、關扭力 |
 | [#444](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/444) | 座前對位看矮標籤的頭部姿勢 `dock_look`；要導航與感知端也更新才用得到 |
 
+接下來怎麼更新、哪些先不做：[更新清單](../../pi-update-checklist-2026-12-25.md)。
+
 ### 還沒驗證的
 
 - Pi 關機時頭會不會放鬆；對話中喊停。
