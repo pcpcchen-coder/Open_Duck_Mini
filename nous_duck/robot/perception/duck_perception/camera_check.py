@@ -20,7 +20,7 @@ import time
 
 from . import camera_checks as cc
 from .eyes_gate import RING_NOT_SHOWN
-from .uvc import DEFAULT_MODE_TEXT, CameraBlocked, CameraError, StereoMode, UvcStereoSource
+from .uvc import DEFAULT_MODE_TEXT, MEASURED_MIRRORED, CameraBlocked, CameraError, StereoMode, UvcStereoSource
 from .live import parse_mode
 
 
@@ -72,7 +72,7 @@ def cmd_cover(a) -> dict:
         print("1/2 先量沒遮的亮度（3 秒）…", file=sys.stderr, flush=True)
         b = _grab_stats(src, 3.0)
         before, before_sharp = b["brightness"], b["sharpness"]
-        print(f"2/2 請用手遮住鴨子**自己的{side}邊**那顆鏡頭（面對鴨子時是你的{'右' if a.eye == 'left' else '左'}手邊）；{a.wait:g} 秒後量 3 秒", file=sys.stderr, flush=True)
+        print(f"2/2 請站在鴨子**背後**、和牠看同一個方向，用手遮住你**{side}手邊**那顆鏡頭；{a.wait:g} 秒後量 3 秒", file=sys.stderr, flush=True)
         t_end = time.monotonic() + a.wait
         while time.monotonic() < t_end:
             src.grab()  # 一直抓，免得拿到舊畫面
@@ -162,7 +162,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - 需要真�
     ap.add_argument("--seconds", type=float, default=3.0)
     ap.add_argument("--eye", choices=("left", "right"), default="left", help="cover：請人遮鴨子的哪一邊")
     ap.add_argument("--wait", type=float, default=6.0, help="cover：給人去遮的時間（秒）")
-    ap.add_argument("--no-mirror", dest="mirror", action="store_false", help="不把鏡像翻回來（看原始方向用）")
+    ap.add_argument("--mirror", action=argparse.BooleanOptionalAction, default=MEASURED_MIRRORED, help="把整張左右翻過來（預設不翻：2026-12-25 實機確認鏡頭送出的影像沒有鏡像）")
     ap.add_argument("--swap-eyes", action="store_true")
     ap.add_argument("--rotate-180", action="store_true")
     a = ap.parse_args(argv)

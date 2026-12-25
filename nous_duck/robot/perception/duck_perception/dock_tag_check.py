@@ -13,7 +13,7 @@
 模糊程度（`blur_px`）：照認到的四個角畫出這張標籤該有的樣子，試不同的高斯模糊，取最像的那個。單位是每眼 640×360 畫面的像素，
 和合成畫面研究的 `blur_px` 同一個定義；晃動也會算進去。
 
-驗證層級：**單元測試（合成畫面 mock）**。沒有開過鏡頭、沒有上 Pi。
+驗證層級：`--no-calib` 2026-12-25 在鴨子上跑過；`--calib` 只有單元測試（合成畫面 mock），還沒有真的校正檔。
 """
 
 from __future__ import annotations
@@ -136,8 +136,8 @@ def measure(frames, det: TagDetector, sizes: dict[int, float]) -> dict:
     return res
 
 
-def collect(source, status_fn: Callable[[], dict | None], n: int = FRAMES, max_s: float = MAX_S, clock: Callable[[], float] = time.monotonic):
-    """環確認、頭停穩之後收 n 張。頭在什麼角度都收（角度會印出來）；回（畫面與頭角度的列表, 沒收滿的原因）。"""
+def collect(source, status_fn: Callable[[], dict | None], n: int = FRAMES, max_s: float = MAX_S, clock: Callable[[], float] = time.monotonic, *, keep=lambda f: f.left):
+    """環確認、頭停穩之後收 n 張。頭在什麼角度都收（角度會印出來）；回（畫面與頭角度的列表, 沒收滿的原因）。`keep`：每張留下什麼。"""
     head, out, why, t0 = HeadWatch(TagLookConfig()), [], "no_frame", clock()
     while len(out) < n and clock() - t0 < max_s:
         head.update(status_fn())
@@ -150,7 +150,7 @@ def collect(source, status_fn: Callable[[], dict | None], n: int = FRAMES, max_s
             continue
         why = head.problem(frame.t_capture, None)
         if why is None:
-            out.append((frame.left, head.angles))
+            out.append((keep(frame), head.angles))
     return out, None if len(out) == n else why
 
 

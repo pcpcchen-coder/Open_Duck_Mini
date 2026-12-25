@@ -93,7 +93,6 @@ class Announcements(list):
 
 
 def make_source(tmp_path, cap, **kw) -> UvcStereoSource:
-    kw.setdefault("mirror", False)  # 大部分測試看原始切法；鏡像另外測
     kw.setdefault("mode", SMALL_MODE)  # 合成畫面用小一點的模式（和預設模式無關的規則）
     kw.setdefault("eyes_gate", FakeGate())
     kw.setdefault("announce", Announcements())
@@ -156,17 +155,24 @@ def test_swap_eyes_and_rotate(tmp_path):
     assert f.left.mean() > 150 and tuple(f.right[-1, -1]) == (255, 255, 255)
 
 
-def test_mirror_is_default_and_fixes_eye_order_and_direction(tmp_path):
-    """2026-11-29 實機（AR0144）：鏡頭送出的整張影像是鏡像的。翻回來之後兩半對調、每一眼也左右轉正。"""
+def test_left_half_is_the_left_eye_and_nothing_is_flipped_by_default(tmp_path):
+    """2026-12-25 實機（AR0144）：原始畫面沒有鏡像，左半就是鴨子的左眼。`mirror=True` 會整張翻，兩眼也跟著對調。"""
     img = side_by_side(10, 200, h=360, w=1280)
     img[:, 600] = 255  # 原始左半靠右邊的一條線
     node = tmp_path / "video0"
     node.write_text("")
-    cap = FakeCapture(width=1280, height=360, frames=[img])
-    src = UvcStereoSource(UvcDevice(node, "fake"), open_capture=lambda n, m: cap, eyes_gate=FakeGate(), announce=Announcements())
-    assert src.mode == DEFAULT_MODE and src.mirror is True  # 預設：1280×360、翻回來
+
+    def make(**kw):
+        cap = FakeCapture(width=1280, height=360, frames=[img.copy()])
+        return UvcStereoSource(UvcDevice(node, "fake"), open_capture=lambda n, m: cap, eyes_gate=FakeGate(), announce=Announcements(), **kw)
+
+    src = make()
+    assert src.mode == DEFAULT_MODE and src.mirror is False and src.swap_eyes is False  # 預設：1280×360、不翻、不換
     assert src.model.fx == pytest.approx(src.model.fy) and math.degrees(src.model.hfov_rad) == pytest.approx(65.0)  # 整張縮小，視角不變
     f = src.read()
+    assert f.left.mean() < 50 and f.right.mean() > 150 and (f.left[:, 600] == 255).all()
+    src.close()  # 同時只能有一個在用
+    f = make(mirror=True).read()
     assert f.right.mean() < 50 and f.left.mean() > 150  # 原始左半變成右眼
     assert (f.right[:, 39] == 255).all()  # 那條線翻到右眼靠左邊（640−1−600＝39）
 
