@@ -36,6 +36,8 @@
 | `duck_perception/front_service.py` | 前方障礙送出服務：導航的看路請求有效時才開鏡頭、讀 duckd 的頭角度、送 `front_obstacles` 到 UDP `127.0.0.1:8796`（單元測試，沒接真的鏡頭跑） | ADR-0029 |
 | `duck_perception/tag_detect.py` | 牆上標籤（tag36h11，OpenCV 內建）→ 機身座標的位置與方向（只在合成畫面測過） | ADR-0037 |
 | `duck_perception/tag_look.py` | 導航「找標籤」的請求、期限與送出的觀測；預設關 | ADR-0037 |
+| `duck_perception/dock_tag_check.py` | 充電座標籤貼好後的靜態確認：車不動，只印距離、角度、模糊程度（使用者在場同意才跑；沒跑過） | ADR-0037 |
+| `tools/dock_tag_study.py` | 充電座 75 mm 標籤的失焦、晃動數字表（合成畫面） | ADR-0037 |
 | `duck_perception/door_view.py` | 停在門口抬頭看：門口的東西是不是**確定不是**關著的門；預設關（只在合成畫面測過） | ADR-0035 |
 | `duck_perception/synthetic_tag.py` | **mock**：牆上標籤的合成畫面 | ADR-0037 |
 | `duck_perception/face_measure.py` | 看臉功能的限時量測（只印數字；使用者同意才跑） | ADR-0036 1b |
@@ -220,6 +222,7 @@ msg = front_obstacles_message(r, seq, t_capture, mock)   # ADR-0029 §8.2 的 JS
 - **欄位對應**：這裡的 `tags[].id` 是導航端的 `tag_id`；`mock` 與 `t_capture` 在整包層級，不在每張標籤裡，導航端要自己帶進每筆觀測。
 - **Pi 上未確認**：Pi 的 OpenCV 有沒有 `cv2.aruco` 還沒看過；沒有的話 `--tags` 不能用。
 - 頭還沒抬到位（俯仰和低於 15°，假設值）、還在動、側傾、讀回太舊時不看（`head_moving`、`head_pose`）。頭抬著時前方障礙照樣送 `head_pose`，不會說前面看得清楚。
+- **看充電座上椅背的標籤**（2026-12-25，還沒有程式會送）：請求另帶 `"pose": "look_dock"`，改成讀回俯仰在 −19°～−1° 才看（名目脖子 0°、頭 −10°），漏看時多用銳化過的畫面找一次。不帶 `pose` 時照舊是 15° 門檻。名稱暫定。依據與限制見[合成畫面紀錄](../../docs/validation/dock-tag-75mm-synthetic-2026-12-25.md)，貼好後怎麼確認見[靜態確認步驟](../../docs/validation/dock-tag-static-check.md)（還沒做過）。
 - **頭抬多高由 duckd 決定**（2026-12-25；找標籤、看門口、座前對位都一樣）：導航放開看路時帶 `pose: "look_up"`，duckd 抬到固定角度，脖子 5°＋頭 17°＝合計 22°（`duckd/core.py` 的 `LOOK_UP_POSE_DEG`，照頭部範圍夾）。**這是名目值，沒有實機量測**。它不跟使用者設定的對話姿勢走。
 - **兩個門檻**：這裡的 15° 看的是**讀回值**，每張畫面都查；duckd 出發前查的 20° 看的是**命令值**，只查一次（見 [duckd README](../duckd/README.md) 的「抬頭夠不夠高」）。中間的 5° 留給沒抬到位與讀回誤差，夠不夠沒量過。
 - **頭會中途離開抬頭看的姿勢**，回到使用者設定的對話姿勢：
