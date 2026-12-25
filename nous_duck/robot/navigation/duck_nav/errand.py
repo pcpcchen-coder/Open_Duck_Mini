@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 
+from .geometry import point_in_rect
 from .planner import topo_route
 
 #: 無人模式固定的速度（ADR-0035 §4.1）：不能調快，也不能調慢（走慢不確定度長得更快）
@@ -40,12 +41,19 @@ def room_door(duck_map, pose, goal_xy):
 
 
 def in_goal_room(duck_map, pose, goal_xy, sigma: float) -> bool:
-    """確定已經在目的地房間裡（把位置不確定度算進去）。靠近門口、靠牆而不確定的都不算。"""
-    here = None if pose is None else duck_map.room_at(pose.x, pose.y)
-    if here is None or here != duck_map.room_at(*goal_xy):
+    """確定已經在目的地房間裡（把位置不確定度算進去）。靠近門口、靠牆而不確定的都不算。
+
+    地圖只有每個房間的外接長方形，L 形的房間會和別間重疊（`vacuum_import`）。所以人在的地方要離**別間**的長方形也夠遠；
+    目標點照地點自己記的房間，沒有記的只能落在一間裡。分不清就不算，免得在別的房間叫人。"""
+    if pose is None:
         return False
-    x0, y0, x1, y1 = duck_map.rooms[here].rect
-    return min(pose.x - x0, x1 - pose.x, pose.y - y0, y1 - pose.y) >= max(IN_ROOM_SIGMAS * sigma, IN_ROOM_MIN_M)
+    named = {p.room for p in duck_map.places.values() if math.hypot(p.x - goal_xy[0], p.y - goal_xy[1]) < 0.01}
+    goals = [r for r in duck_map.rooms.values() if (r.id in named if named else point_in_rect(*goal_xy, r.rect))]
+    if len(goals) != 1:
+        return False
+    keep, (x0, y0, x1, y1) = max(IN_ROOM_SIGMAS * sigma, IN_ROOM_MIN_M), goals[0].rect
+    return (min(pose.x - x0, x1 - pose.x, pose.y - y0, y1 - pose.y) >= keep
+            and not any(point_in_rect(pose.x, pose.y, r.rect, keep) for r in duck_map.rooms.values() if r is not goals[0]))
 
 
 def _cannot_enter(reason, cause, data) -> bool:

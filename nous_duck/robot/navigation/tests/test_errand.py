@@ -163,6 +163,24 @@ def test_blocked_inside_the_goal_room_calls_from_there(home, pose, sigma, call):
         assert f(reason, cause, data)["call"] == "none", (reason, cause)
 
 
+def test_overlapping_room_boxes_never_count_as_in_the_room(home):
+    """L 形房間的外接長方形蓋到別間：分不清在哪一間就不叫（免得在別的房間叫人）。"""
+    rooms = dict(home.rooms)
+    r = rooms["brother_room"]
+    big = replace(home, rooms={**rooms, "brother_room": replace(r, rect=(0.0, 4.0, 5.0, 7.0))})  # 蓋到隔壁書房的一部分
+    goal = (2.6, 5.2)
+    assert ER.in_goal_room(big, Pose2D(1.6, 4.8, 0.0), goal, 0.05)
+    assert not ER.in_goal_room(big, Pose2D(4.2, 5.2, 0.0), goal, 0.05)  # 真的在書房，但也在長方形裡
+    assert not ER.in_goal_room(big, Pose2D(3.3, 5.2, 0.0), goal, 0.15)  # 離重疊區不夠遠
+    assert not ER.in_goal_room(big, Pose2D(1.6, 4.8, 0.0), (4.2, 5.2), 0.05)  # 目標點自己就分不清
+    # 目標點是地圖上的地點：照它自己記的房間；人在的地方照樣要分得清
+    named = replace(big, places={**big.places, "corner": replace(big.places["brother_room"], id="corner", x=4.2, y=5.2)})
+    assert ER.in_goal_room(named, Pose2D(1.6, 4.8, 0.0), (4.2, 5.2), 0.05) and not ER.in_goal_room(named, Pose2D(4.0, 5.2, 0.0), (4.2, 5.2), 0.05)
+    # 和地圖裡房間的順序無關
+    flip = replace(big, rooms=dict(reversed(list(big.rooms.items()))))
+    assert not ER.in_goal_room(flip, Pose2D(4.2, 5.2, 0.0), goal, 0.05)
+
+
 def test_return_codes():
     def f(**kw):
         return ER.summarize("return", **{"started": True, "ok": False, **kw})["code"]
