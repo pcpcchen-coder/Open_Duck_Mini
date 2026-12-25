@@ -11,6 +11,7 @@ from duck_nav import tapgo as T
 from duck_nav.geometry import Pose2D
 from test_errand import ErrandRig, _rig, tapgo
 from test_head_look import LookRig
+from test_runner_fake_duckd import _operator
 from test_tapgo_run import LIVING, _place
 from test_voice_go import homed  # noqa: F401  （fixture）
 
@@ -210,6 +211,44 @@ def test_stop_word_while_waiting(homed, tmp_path):
     rig, m0, doc = _talk_rig(homed, tmp_path, [(8.0, 200.0)])
     res, out = tapgo(rig, m0, doc, tmp_path, place="hall_near", hook=lambda n, r: r.voice_stop_now() if n == 800 else None)
     assert res["cause"] == "local_voice" and [o for o in out if o["type"] == "progress"][-1]["resumes"] == 0
+
+
+@pytest.mark.parametrize("talk_s,said", [(6.0, 0), (9.0, 1)])
+def test_ten_seconds_counts_the_whole_stop(homed, tmp_path, talk_s, said):
+    """「等超過 10 秒才說一句」算的是車停了多久：講 9 秒，加上講完後安靜的 3 秒，共停 12 秒，要說。"""
+    rig, m0, doc = _talk_rig(homed, tmp_path, [(8.0, 8.0 + talk_s)])
+    res, out = tapgo(rig, m0, doc, tmp_path, place="hall_near")
+    assert res["ok"] and [o for o in out if o["type"] == "progress"][-1]["resumes"] == said
+
+
+@pytest.mark.parametrize("at,before_cmd", [(8.6, False), (20.0, False), (31.0, False), (20.0, True)])
+def test_operator_takes_over_while_waiting(homed, tmp_path, at, before_cmd):
+    """等待中控制台接手（剛停下、等到一半、講完後安靜的 3 秒、兩拍之間）：馬上讓開，不等對話、不搶回來。"""
+    rig, m0, doc = _talk_rig(homed, tmp_path, [(8.0, 30.0)])
+    handle, taken = rig._fake_handle, []
+
+    def due():
+        return not taken and rig.clock.t - rig.t0 >= at
+
+    def fake(req):
+        if before_cmd and req.get("cmd") == "drive-cmd" and due():
+            taken.append(len(_drives(rig)))
+            assert _operator(rig)["ok"]
+        return handle(req)
+
+    def hook(n, r):
+        if not before_cmd and due():
+            taken.append(len(_drives(r)))
+            assert _operator(r)["ok"]
+
+    rig._fake_handle = fake
+    res, out = tapgo(rig, m0, doc, tmp_path, place="hall_near", hook=hook)
+    last = [o for o in out if o["type"] == "progress"][-1]
+    assert taken and (res["ok"], res["reason"], res["cause"]) == (False, "cancelled", "operator_preempted")
+    assert last["waiting"] == "conversation" and last["resumes"] == 0
+    assert last["t"] < at + 1.5
+    mine = [s for s in _drives(rig)[taken[0]:] if s.get("source") != "operator"]
+    assert len(mine) <= 1 and "drive-stop" not in [s["cmd"] for s in rig.sent[-3:]]
 
 
 def test_gyro_noise_while_standing_does_not_use_up_the_position(home):

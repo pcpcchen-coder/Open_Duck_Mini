@@ -3,10 +3,13 @@ import logging
 import math
 import random
 import time
+from collections import deque
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 from conftest import make_harness
+from test_nav_look import _stub_tracks
 
 from duckd.awake import AwakeSchedule, Glance, in_window, parse_hhmm
 from duckd.body import MockBody
@@ -659,10 +662,11 @@ def test_reached_clears_the_retry_at_once():
 def test_error_in_the_retry_check_does_not_break_the_loop(caplog):
     h, body = _cut()
 
-    def boom(now):
+    def boom(now, source):
         raise RuntimeError("test")
 
-    h.core._nav_rise_veto = boom
+    _stub_tracks(h)
+    h.core.tracks._low_v_held = boom
     h.run(RISE_AGAIN_GAP_S + 1.0)
     assert h.core.rise_again_view(h.t) is None and h.core._rise is None and h.core.reading.engaged
     assert sum("再抬的檢查出錯" in r.getMessage() for r in caplog.records) == 1
@@ -695,3 +699,130 @@ def test_expired_look_down_that_was_cut_goes_back_up():
         else:
             h.run(RISE_AGAIN_GAP_S + 8.0)
             assert math.degrees(body.head["head_pitch"]) == pytest.approx(17.0, abs=2.0)
+
+
+def test_old_track_fault_does_not_block_the_retry():
+    """上一趟留下的停車原因要到下次出發才清：不能讓頭一直低著出力。"""
+    h, body = _cut()
+    _stub_tracks(h, fault=["上一趟：堵轉"])
+    h.run(RISE_AGAIN_GAP_S + 8.0)
+    assert _neck(body) == pytest.approx(5.0, abs=1.0)
+
+
+def test_retry_waits_for_the_track_low_voltage_hold():
+    h, body = _cut()
+    _stub_tracks(h, held=True)
+    h.run(RISE_AGAIN_GAP_S + 5.0)
+    assert h.core.rise_again_view(h.t)["waiting"] == "low_voltage" and h.core._rise is None
+    _stub_tracks(h)
+    h.run(8.0)
+    assert _neck(body) == pytest.approx(5.0, abs=1.0)
+
+
+def test_retry_waits_for_a_gesture():
+    h, body = _cut()
+    h.core.player = SimpleNamespace(active=True)
+    h.t += RISE_AGAIN_GAP_S
+    h.core._rise_again_step(h.t, h.core.reading)
+    assert h.core.rise_again_view(h.t)["waiting"] == "head_in_use" and h.core._rise is None
+
+
+def _lag(body, lag_s):
+    """讀回比指令晚 `lag_s` 秒。實機落後多少沒有量過。"""
+    read, hist = body.read, deque()
+
+    def lagged(now):
+        r = read(now)
+        if r.head is None:
+            return r
+        hist.append((now, dict(r.head)))
+        while len(hist) > 1 and hist[1][0] <= now - lag_s:
+            hist.popleft()
+        return replace(r, head=dict(hist[0][1]))
+
+    body.read = lagged
+
+
+@pytest.mark.parametrize("lag_s", [0.1, 0.3, 1.0, 2.0])
+def test_lagging_readback_is_not_a_stuck_servo(lag_s):
+    """不再試之後，頭在動時又斷線：讀回只是慢一點，不能當成卡住。"""
+    h, body = _cut()
+    h.core._rise_again.update(n=RISE_AGAIN_MAX, at=None, waiting="gave_up")
+    _lag(body, lag_s)
+    h.run(5.0)
+    assert h.core.local_look({"head_pitch": math.radians(10.0)}, 5.0, h.t)["ok"]
+    h.run(0.8)
+    h.core.on_close(h.t)
+    h.run(10.0)
+    assert h.core.rise_last["reason"] == "link_lost" and h.core.hold_watch["state"] == "active" and body.engaged
+
+
+def test_first_retry_works_with_a_lagging_readback():
+    """今早那種開機情境：讀回慢 1 秒也要抬得起來，不能放回休息再等兩分鐘。"""
+    h, body = _harness(neck=-56.0, head=-37.0, engage=False)
+    _lag(body, 1.0)
+    _rising(h)
+    h.run(1.5)
+    _stall(h)
+    h.run(RISE_AGAIN_GAP_S + 9.0)
+    assert _neck(body) == pytest.approx(5.0, abs=1.0) and h.core.auto_engage["failures"] == 0
+
+
+def test_stuck_needs_continuous_mismatch_and_loop_stalls_do_not_count():
+    h, body = _cut()
+    h.core._rise_again.update(at=None, waiting="gave_up")
+    low = dict(h.core.reading.head)
+    off = {**low, "neck_pitch": low["neck_pitch"] + math.radians(8.0)}
+    step, r = h.core._rise_again_step, h.core.reading
+
+    def feed(head, seconds, dt=0.02):
+        for _ in range(round(seconds / dt)):
+            h.t += dt
+            step(h.t, replace(r, head=head))
+
+    feed(off, 2.5)
+    feed(low, 0.02)  # 對上一次就重新算
+    feed(off, 2.5)
+    step(h.t + 5.0, replace(r, head=off))  # 控制迴圈卡 5 秒：最多算 0.1 秒
+    assert h.core.rise_again_view(h.t) is not None and h.core.hold_watch["state"] == "active"
+    h.t += 5.0
+    feed(off, 0.6)
+    assert h.core.rise_again_view(h.t) is None and h.core.rise_last["reason"] == "stuck"
+
+
+def test_head_moved_by_others_is_not_judged_here():
+    """別的來源在動頭時對不上，不歸這裡管。"""
+    h, body = _cut()
+    h.core._rise_again.update(at=None, waiting="gave_up")
+    _stick(body)
+    assert h.core.local_look({"head_pitch": math.radians(10.0)}, 9.0, h.t)["ok"]
+    h.run(RISE_EXTRA_S + 3.0)
+    assert h.arbiter.head_source != "none" and h.core.rise_last["reason"] == "link_lost" and body.engaged
+
+
+def test_missing_readback_keeps_the_retry():
+    h, body = _cut()
+    read = body.read
+    body.read = lambda now: replace(read(now), head=None)
+    h.core._rise_again_step(h.t, replace(h.core.reading, head=None))
+    assert h.core.rise_again_view(h.t)["retries"] == 0
+    body.read = read
+    h.run(RISE_AGAIN_GAP_S + 8.0)
+    assert _neck(body) == pytest.approx(5.0, abs=1.0)
+
+
+def test_a_rise_for_another_reason_starts_the_count_again():
+    h, body = _cut()
+    h.core._rise_again["n"] = RISE_AGAIN_MAX
+    h.core._begin_rise(h.t)  # 例如對話開始
+    assert h.core._rise is not None and h.core.rise_again_view(h.t) is None
+    h.run(0.5)
+    _stall(h)
+    h.run(0.1)
+    assert h.core.rise_again_view(h.t)["retries"] == 0
+
+
+def test_engaging_clears_the_retry_at_once():
+    h, body = _cut()
+    h.core.engage(h.t)
+    assert h.core.rise_again_view(h.t) is None
