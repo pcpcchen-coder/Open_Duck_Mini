@@ -104,6 +104,11 @@ def dock_look_pose(duck_map, cfg: AlignConfig) -> str:
     return DOCK_LOOK if ids and all(duck_map.tags[i].z <= cfg.low_tag_z_m for i in ids) else LOOK_UP
 
 
+def dock_tags_mixed(duck_map, cfg: AlignConfig) -> bool:
+    """充電座上的標籤有高有低：座前只用一個姿勢，會照高的抬頭，低的永遠看不到。出發前就要擋下來。"""
+    return len({duck_map.tags[i].z <= cfg.low_tag_z_m for i in dock_tags(duck_map, cfg)}) > 1
+
+
 def _polar(x: float, y: float, cam_x: float) -> tuple[float, float]:
     return math.hypot(x - cam_x, y), math.atan2(y, x - cam_x)
 

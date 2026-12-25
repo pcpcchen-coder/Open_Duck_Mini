@@ -41,14 +41,18 @@ def test_near_trip_calls_and_docks_again(world):
 
 
 def test_low_talk_pose_still_docks(world):
-    """對話姿勢用 duckd 的預設（−16°、0°，低於感知端「抬到位」的 15°）：抬頭看用的是固定姿勢，不受影響，照樣回座。"""
-    w = world(talk=(-16, 0))
+    """對話姿勢用 duckd 的預設（−16°、0°，低於感知端「抬到位」的 15°）：看標籤用的是固定姿勢，不受影響，照樣回座。
+    標籤是現在貼的那兩張（75 mm、貼在上椅背）：座前三邊都用 `dock_look`，路上仍是 `look_up`。"""
+    w = world(talk=(-16, 0), low_tags=True)
     eid = w.book("living_near")
     w.until_calling(eid)
     w.answer()
     result, reason, out = w.until_ended(eid)
     assert (result, reason, out["returned"]) == ("completed", None, "docked") and w.on_dock()
     assert "look_pose" not in out  # 出發前檢查沒有說不夠高
+    dock = [q for q in w.looks if {t["id"] for t in q["tags"]} & {100, 101}]
+    assert dock and {round(q["head"]["pitch_deg"]) for q in dock} == {-10}
+    assert w.finder.counters.detect_errors == w.finder.requests.bad == w.finder.requests.ignored == 0
 
 
 def test_conversation_during_a_look_resumes_in_the_same_look(world):

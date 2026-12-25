@@ -78,10 +78,13 @@ def predict_tags(duck_map, cfg, cm, start: Pose2D, sigma_xy: float, sigma_yaw: f
         views = [v for v in plan_views(duck_map, Pose2D(x, y, yaw), cam, cfg.tag_max_range_m) if v[0] not in gone]
         if not views:
             return
-        ahead, seen = yaw, None
-        for i, (tid, to) in enumerate(views):  # 轉過去看，看完再轉回來，每一段的誤差都算
-            if i == 0 or (abs(wrap(to - yaw)) > SAME_VIEW and i < cfg.tag_max_views):
+        ahead, seen, turns = yaw, None, 0
+        for tid, to in views:  # 轉過去看，看完再轉回來，每一段的誤差都算
+            if turns == 0 or abs(wrap(to - yaw)) > SAME_VIEW:
+                if turns >= cfg.tag_max_views:  # 方向用完了：不在現在這個畫面裡的就看不到
+                    continue
                 turn(to)
+                turns += 1
                 looked_s += cfg.tag_look_timeout_s
             if tid not in missing:
                 seen = tid
