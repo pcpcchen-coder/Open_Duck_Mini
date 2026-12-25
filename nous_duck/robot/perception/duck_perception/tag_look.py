@@ -5,7 +5,7 @@
     {"type":"tag_look","v":1,"mission_id":"m-12","req":3,"active":true,"ttl_s":1.0,"tags":[{"id":3,"size_m":0.15}]}
     {"type":"door_look","v":1,"mission_id":"m-12","req":4,"active":true,"ttl_s":1.0,"door":{"x":0.6,"y":0.0,"yaw":3.14,"width_m":0.8}}
 
-倒進充電座之前看椅背上的標籤，`tag_look` 另帶 `"pose": "look_dock"`（見 `POSE_PITCH_DEG`）；不帶就是抬頭看牆上（`look_up`）。
+倒進充電座之前看椅背上的標籤，`tag_look` 另帶 `"pose": "dock_look"`（見 `POSE_PITCH_DEG`）；不帶就是抬頭看牆上（`look_up`）。
 
 兩種請求共用同一串 `req`，同一時間只做一種。沒打開的那一種（`--tags`、`--door-view`）收到請求也不算數，不開鏡頭。
 
@@ -62,10 +62,10 @@ MAX_TAGS = 64
 SIZE_RANGE_M = (0.03, 0.5)
 #: 請求說頭應該在哪個姿勢 → 讀回的俯仰和（脖子＋頭，度）要在這個範圍才看。這是在防「頭還沒到位，卻回報看了、沒有標籤」。
 #: - `look_up`（請求沒寫就是這個）：duckd 抬到 `duckd/core.py` 的 `LOOK_UP_POSE_DEG`，脖子 5°＋頭 17°＝22°，低於 15° 就是沒抬到位。
-#: - `look_dock`：看充電座上椅背（標籤中心離地約 0.34 m），名目脖子 0°、頭 −10°。合成畫面裡 −23～+4° 看得到兩張 75 mm，兩邊各留幾度。
+#: - `dock_look`：看充電座上椅背（標籤中心離地約 0.34 m），名目脖子 0°、頭 −10°。合成畫面裡 −23～+4° 看得到兩張 75 mm，兩邊各留幾度。
 #:   看路姿勢（約 −38°）與抬頭看的 22° 都在範圍外。
 #: 都是名目值與合成畫面的結果，沒有實機量測；和使用者設定的對話姿勢無關
-POSE_PITCH_DEG = {"look_up": (15.0, math.inf), "look_dock": (-19.0, -1.0)}
+POSE_PITCH_DEG = {"look_up": (15.0, math.inf), "dock_look": (-19.0, -1.0)}
 REASONS = ("ok", "head_moving", "head_pose", "too_dark", "no_calibration", "privacy", "eyes_down", "ring_not_shown", "camera_off")
 
 
@@ -389,7 +389,7 @@ class TagFinder:
                 gray = self.detector.prepare(frame.left)
                 reason = "too_dark" if self.detector.too_dark(gray) else "ok"
                 if reason == "ok":
-                    tags = self.detector.detect(gray, self.head.angles, self.look.sizes, sharpen=self.look.pose == "look_dock")
+                    tags = self.detector.detect(gray, self.head.angles, self.look.sizes, sharpen=self.look.pose == "dock_look")
             except Exception as exc:  # noqa: BLE001 偵測出錯：不送，不能說成「看了、沒有標籤」
                 self.counters.detect_errors += 1
                 self.counters.last_error = f"{type(exc).__name__}: {exc}"[:120]

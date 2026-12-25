@@ -42,7 +42,7 @@ def look(r, seconds=3.0, **extra):
 
 
 def test_dock_pose_finds_both_tags():
-    m = look(rig(-10.0), pose="look_dock")
+    m = look(rig(-10.0), pose="dock_look")
     assert m["valid"] and [t["id"] for t in m["tags"]] == [100, 101] and m["head"]["pitch_deg"] == -10.0
 
 
@@ -55,16 +55,16 @@ def test_low_head_is_still_refused_when_the_request_does_not_say_dock():
 @pytest.mark.parametrize("neck, pitch", [(0.0, REF), (5.0, 17.0), (0.0, -20.0), (0.0, 0.0)])
 def test_dock_look_with_the_head_somewhere_else_is_refused(neck, pitch):
     """還在看路姿勢、抬頭看的姿勢，或差太多，一樣不看。"""
-    m = look(rig(pitch, neck), pose="look_dock")
+    m = look(rig(pitch, neck), pose="dock_look")
     assert m["reason"] == "head_pose" and not m["valid"]
 
 
 def test_pose_names():
-    assert parse_request(request()).pose == "look_up" and parse_request({**request(), "pose": "look_dock"}).pose == "look_dock"
-    for bad in ("", "talk", None, 1, ["look_dock"]):
+    assert parse_request(request()).pose == "look_up" and parse_request({**request(), "pose": "dock_look"}).pose == "dock_look"
+    for bad in ("", "talk", None, 1, ["dock_look"]):
         assert parse_request({**request(), "pose": bad}) is None
     door = {**request(), "type": "door_look", "door": {"x": 0.6, "y": 0.0, "yaw": 3.14, "width_m": 0.8}}
-    assert parse_request(door) is not None and parse_request({**door, "pose": "look_dock"}) is None
+    assert parse_request(door) is not None and parse_request({**door, "pose": "dock_look"}) is None
     assert POSE_PITCH_DEG["look_up"][0] == 15.0
 
 
@@ -94,7 +94,7 @@ def test_only_the_dock_look_pays_for_sharpening(monkeypatch):
     asked = []
     r = rig(-10.0)
     monkeypatch.setattr(r.finder.detector, "detect", lambda g, h, s, sharpen=False: asked.append(sharpen) or [])
-    look(r, pose="look_dock")
+    look(r, pose="dock_look")
     assert asked and all(asked)
     asked.clear()
     r = rig(17.0, 5.0)
