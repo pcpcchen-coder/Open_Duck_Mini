@@ -131,7 +131,7 @@ class NavConfig:
     front_borrowed_fail_s: float = 60.0
     #: 走到一半有人講話：停著等，一趟累計最多這麼久，不算進任務時限（使用者 2026-12-25 採用：最多等 5 分鐘）
     talk_max_s: float = 300.0
-    #: 這一次等超過這麼久、等完要接著走，才算一次「我繼續走了」（`resumes`；同上）
+    #: 這一次停下來超過這麼久（含 `talk_settle_s`）、等完要接著走，才算一次「我繼續走了」（`resumes`；同上）
     talk_say_s: float = 10.0
     #: 對話狀態停了這麼久才算講完（暫定）。Nous 查東西時（presence `working`）duckd 不算對話，中間會空一小段
     talk_settle_s: float = 3.0
@@ -649,7 +649,7 @@ class Navigator:
         talking = talking or (self._talk_from is not None and self._talk_quiet < self.cfg.talk_settle_s)
         if self.mission is None or self.mission.phase == "dock_confirm" or self.looking_up or not talking:
             if self._talk_from is not None:
-                waited, self._talk_from = self.talk_s - self._talk_from - self._talk_quiet, None
+                waited, self._talk_from = self.talk_s - self._talk_from, None  # 整段停下來的時間，含 `talk_settle_s`
                 if self.mission is not None:
                     said = waited > self.cfg.talk_say_s and self._dr_distance > 0.02  # 還沒出發就在講的，不說「繼續」
                     self.resumes += said
