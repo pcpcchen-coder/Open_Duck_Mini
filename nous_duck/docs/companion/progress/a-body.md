@@ -1,6 +1,41 @@
 # A 線（身體）進度
 
-分支：`claude/duck-a-body-8fca8a`（只有本機提交）。程式：[`robot/duckd/`](../../../robot/duckd/README.md)。驗證：[duckd-2026-11-25](../../validation/duckd-2026-11-25.md)。設計：[ADR-0014](../../adr/ADR-0014-duckd-head-direct-and-single-process.md)。最後更新：2026-11-26 11:50。
+分支：`claude/duck-a-body-8fca8a`（只有本機提交）。程式：[`robot/duckd/`](../../../robot/duckd/README.md)。驗證：[duckd-2026-11-25](../../validation/duckd-2026-11-25.md)。設計：[ADR-0014](../../adr/ADR-0014-duckd-head-direct-and-single-process.md)。最後更新：2026-12-25。
+
+> 先看下面「2026-12-25」這一段。再往下是 2026-11-26～27 的舊紀錄，保留當時的寫法；中間一個月的進度沒有寫在這裡，見[驗證紀錄索引](../../validation/README.md)與 duckd 的 README。
+
+## 2026-12-25
+
+### 鴨子上現在跑的版本（實機）
+
+- 早上經使用者同意「更新並驗證」，Pi 上的 duckd 與設定頁更新到 v2 `cd523954`（duckd 原本是 `c3abc13f`）。語音、控制台、導航沒有更新；委託單（叫人起床）的開關都是關的，履帶沒有動。
+- **停止 duckd 後頭有沒有真的放鬆**（[紀錄](../../validation/duckd-stop-release-2026-12-25.md)，[#434](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/434)）：舊版放鬆後 0.34 秒又接手；新版沒有，頭部四顆舵機的扭力連讀三次都是關的。
+- 更新後兩次啟動，頭都自己抬到對話姿勢（4.65、4.77 秒）。
+
+### 早上看到的問題（實機紀錄，原因是推論）
+
+Pi 開機後，頭一開始抬就中斷，之後低著約 46 分鐘，沒有再試（[紀錄](../../validation/rise-interrupted-2026-12-25.md)）。推測是接手那一圈卡了約 1.4 秒，被當成和 Nous 斷線。測試重現得出同樣的結果，但當時的紀錄沒有直接寫出斷線，卡住的原因也沒有量過。**鴨子上的版本還沒有這個修正，重新開機仍可能發生。**
+
+### 已合併到 v2、還沒更新到鴨子上（都只有單元測試或模擬）
+
+| PR | 內容 |
+|---|---|
+| [#429](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/429) | 叫人：已經在目標房間就直接叫，進了房間被擋住就地叫 |
+| [#430](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/430) | 等人講完話的時間算進外層時限，等完說「我繼續走了」（正式音檔還沒錄） |
+| [#436](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/436) | 因安全原因結束的行程一律不叫；「我繼續走了」一張單子最多說 5 次 |
+| [#439](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/439)、[#445](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/445) | 抬頭被斷線打斷就隔 10 秒再抬，最多 3 次；頭卡住就放回休息姿勢、關扭力 |
+| [#444](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/444) | 座前對位看矮標籤的頭部姿勢 `dock_look`；要導航與感知端也更新才用得到 |
+
+### 還沒驗證的
+
+- Pi 關機時頭會不會放鬆；對話中喊停。
+- `dock_look` 的實際角度（名目脖子 0°、頭 −10°），以及鏡頭看不看得到矮標籤。
+- 判斷「頭卡住」的門檻：舵機讀回落後指令多少沒有量過，誤差會不會在 6° 上下跳也沒看過。
+- 傾斜角還沒校正。BNO055 的接線要換成 40pin 排線，換好、重新校正之前不做履帶的實機步驟。
+
+---
+
+# 舊紀錄（2026-11-26～27）
 
 | Step | 狀態 | 驗證層級 |
 |---|---|---|
