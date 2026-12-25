@@ -16,21 +16,32 @@ from test_voice_go import homed  # noqa: F401  （fixture）
 
 
 class TalkRig(ErrandRig):
-    """`talks`：[(開始, 結束)]，從建立起算的秒數；這段時間頭給對話用。鏡頭這時拍不到地面。"""
+    """`talks`：[(開始, 結束)]，從建立起算的秒數；這段時間頭給對話用。
+
+    假鏡頭的 `head` 和真的感知端一樣帶 `blocked`（`front_service.head_state` 照抄 duckd 的 `look.blocked`）。
+    `own_clock`：感知端自己定時讀 duckd，不跟看路請求的回覆同步；`lag`：它晚多久才看到對話結束。"""
 
     talks: list = []
-    t0 = 0.0
+    t0 = lag = 0.0
+    own_clock = False
+    who = "conversation"
 
-    def talking(self):
-        return any(a <= self.clock.t - self.t0 < b for a, b in self.talks)
+    def talking(self, lag=0.0):
+        return any(a <= self.clock.t - self.t0 < b + lag for a, b in self.talks)
+
+    def _camera(self, busy):
+        self.cam.mode = "head_pose" if busy else "ok"
+        self.cam.head = {**self.cam.head, "at_pose": not busy, "owner": self.who if busy else "nav_look", "blocked": self.who if busy else None}
 
     def _fake_handle(self, req):
+        if self.own_clock:
+            self._camera(self.talking(self.lag))
         if req.get("cmd") != "head-look" or req.get("release"):
             return super()._fake_handle(req)
         busy = self.talking()
-        self.cam.mode = "head_pose" if busy else "ok"
-        self.cam.head = {**self.cam.head, "at_pose": not busy, "owner": "conversation" if busy else "nav_look"}
-        return {"ok": True, "look": {"requested": True, "active": not busy, "blocked": "conversation" if busy else None, "at_pose": not busy}}
+        if not self.own_clock:
+            self._camera(busy)
+        return {"ok": True, "look": {"requested": True, "active": not busy, "blocked": self.who if busy else None, "at_pose": not busy}}
 
 
 def _talk_rig(homed, tmp, talks):
@@ -70,6 +81,46 @@ def test_talking_on_a_short_way_does_not_time_out(homed, tmp_path, source):
     first = next(o for o in prog if o["resumes"] == 1)
     assert 0.0 <= first["t"] - next(o["t"] for o in prog if o["t"] > waits[0]["t"] and not o["waiting"]) <= 0.5
     assert prog[-1]["t"] > acc["time_limit_s"], (prog[-1]["t"], acc["time_limit_s"])  # 等待算進去的話就逾時了
+
+
+@pytest.mark.parametrize("own_clock,lag,talks", [(False, 0.0, (8.0, 63.0)), (True, 0.0, (8.0, 63.0)), (True, 0.0, (8.2, 63.2)), (True, 0.0, (8.3, 63.3)),
+                                                 (True, 0.2, (8.0, 63.0))])
+def test_camera_and_duckd_notice_the_talk_at_different_times(homed, tmp_path, own_clock, lag, talks):
+    """鏡頭資料先說或晚說「頭給對話用」的那幾拍，不能當成看不清楚而失敗；一段對話也只算一次。"""
+    rig, m0, doc = _talk_rig(homed, tmp_path, [talks])
+    rig.own_clock, rig.lag = own_clock, lag
+    res, out = tapgo(rig, m0, doc, tmp_path, place="hall_near")
+    last = [o for o in out if o["type"] == "progress"][-1]
+    assert res["ok"], (res["reason"], res["cause"])
+    assert last["resumes"] == 1 and last["paused_s"] == pytest.approx(55.0, abs=1.0)
+
+
+@pytest.mark.parametrize("who,wait_s,ok", [("gesture", 20.0, True), ("tracking", 20.0, True), ("local", 20.0, True), ("gesture", 90.0, False),
+                                           ("parked", 20.0, False), ("relaxed", 20.0, False), ("rest", 20.0, False)])
+def test_other_reasons_the_head_is_away(homed, tmp_path, who, wait_s, ok):
+    """手勢、追蹤、本機操控會還：等，最多 60 秒，不算對話。停放、放鬆、休息等不到：馬上失敗。"""
+    rig, m0, doc = _talk_rig(homed, tmp_path, [(8.0, 8.0 + wait_s)])
+    rig.who = who
+    res, out = tapgo(rig, m0, doc, tmp_path, place="hall_near", errand=False)
+    last = [o for o in out if o["type"] == "progress"][-1]
+    assert res["ok"] is ok and last["paused_s"] == 0 and last["resumes"] == 0
+    if not ok:
+        assert res["cause"] == ("mission_time_limit" if res["reason"] == "timeout" else "vision_unavailable")
+        assert who in ("gesture",) or last["t"] < 12
+
+
+def test_talk_state_does_not_stick_when_head_look_fails(homed, tmp_path):
+    """對話中看路請求開始失敗：對話結束後照樣走，不會一直等到 300 秒。"""
+    rig, m0, doc = _talk_rig(homed, tmp_path, [(8.0, 20.0)])
+    rig.own_clock, handle = True, rig._fake_handle
+
+    def flaky(req):
+        r = handle(req)
+        return {"ok": False, "reason": "busy"} if req.get("cmd") == "head-look" and not req.get("release") and rig.clock.t - rig.t0 >= 10.0 else r
+
+    rig._fake_handle = flaky
+    res, out = tapgo(rig, m0, doc, tmp_path, place="hall_near")
+    assert res["ok"] and [o for o in out if o["type"] == "progress"][-1]["paused_s"] == pytest.approx(12.0, abs=1.0)
 
 
 def test_commands_and_beats_never_stop_while_waiting(homed, tmp_path):

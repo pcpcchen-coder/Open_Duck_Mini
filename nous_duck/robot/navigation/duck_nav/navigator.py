@@ -35,6 +35,10 @@ from .tagview import HeadCam
 from .types import HeadTarget, NavOutput, SensorFrame
 
 PROTOCOL_VERSION = "0.1"
+#: 鏡頭資料的 `head.blocked`（感知端照抄 duckd 的 `look.blocked`）裡「頭暫時被借走、會還」的值。
+#: 其他（parked、relaxed、rest、estop，以及不認得的）等不到，直接失敗
+HEAD_BORROWED = ("conversation", "gesture", "tracking", "local")
+
 FAIL_REASONS = ("door_closed", "lost", "blocked", "forbidden", "timeout", "fell", "cancelled", "dock_failed", "undock_failed")
 
 #: 機身原點到背後觸點凸台外表面的距離（m）：`robot.xml` 的 body_back 幾何在 base 的 x = −0.019，
@@ -632,8 +636,13 @@ class Navigator:
         return self._talk_from is not None
 
     def _talk_step(self, frame: SensorFrame) -> bool:
-        """有人在講話就停著等；回傳這一拍是不是在等。抬頭看標籤或門口、回充確認窗本來就停著，照原本的規則，不在這裡等。"""
-        if self.mission is None or self.mission.phase == "dock_confirm" or self.looking_up or not frame.talking:
+        """有人在講話就停著等；回傳這一拍是不是在等。抬頭看標籤或門口、回充確認窗本來就停著，照原本的規則，不在這裡等。
+
+        兩個來源任一個說在對話就等：duckd 的回覆（`frame.talking`，每 0.5 s），和感知端照抄的 `head.blocked`（各自讀 duckd，
+        對話開始與結束時會比前者早或晚一點）。"""
+        head = getattr(frame.front, "head", None) if self.cfg.front_vision else None
+        talking = frame.talking or (isinstance(head, dict) and head.get("blocked") == "conversation")
+        if self.mission is None or self.mission.phase == "dock_confirm" or self.looking_up or not talking:
             if self._talk_from is not None:
                 waited, self._talk_from = self.talk_s - self._talk_from, None
                 if self.mission is not None:
@@ -1520,13 +1529,13 @@ class Navigator:
         head = None if f is None else getattr(f, "head", None)
         blocked = head.get("blocked") if isinstance(head, dict) else None
         detail = {"cause": "vision_unavailable", "sensor_reason": reason}
-        if blocked:  # 頭停放、放鬆、休息：等不到，直接失敗（導航不叫醒頭的舵機，整合線定）
+        if blocked and blocked not in HEAD_BORROWED:  # 頭停放、放鬆、休息：等不到，直接失敗（導航不叫醒頭的舵機，整合線定）
             self._fail("lost", {**detail, "blocked": blocked, "duration_s": 0.0})
             return
         dt = max(frame.dt, 0.0)
         owner = head.get("owner") if isinstance(head, dict) else None
-        if reason == "head_pose" and owner not in (None, "nav_look"):
-            # 頭被更高優先序的來源借走（對話、表情、手勢）：不算進 10 s，另計上限
+        if blocked or (reason == "head_pose" and owner not in (None, "nav_look")):
+            # 頭被更高優先序的來源借走（手勢、追蹤、本機操控）：不算進 10 s，另計上限。對話在 `_talk_step` 就停著等了，不會走到這裡
             self._borrow_s += dt
             if self._borrow_s > cfg.front_borrowed_fail_s:
                 self._fail("lost", {**detail, "head_owner": owner, "duration_s": round(self._borrow_s, 1)})
