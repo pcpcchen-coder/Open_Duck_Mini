@@ -161,3 +161,10 @@ def test_static_check_never_writes_images():
     src = Path(dc.__file__).read_text(encoding="utf-8")
     assert not re.search(r"imwrite|imencode|imshow|VideoWriter|np\.save|tofile|open\(", src)
     assert [s for s in _strings(dc) if BANNED.search(s)] == []
+
+
+def test_static_check_shows_the_head_leaving_midway():
+    """頭中途離開時中位數看不出來，`pitch_spread_deg` 要看得出來。"""
+    img = np.full((360, 640), 128, np.uint8)
+    res = dc.measure([(img, replace(HEAD, head_pitch=p)) for p in (-10.0, -10.0, -16.0)], DET, SIZES)
+    assert res["head"]["pitch_deg"] == -10.0 and res["head"]["pitch_spread_deg"] == 6.0

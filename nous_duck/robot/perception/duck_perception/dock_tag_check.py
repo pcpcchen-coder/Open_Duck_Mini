@@ -92,6 +92,10 @@ def measure(frames, det: TagDetector, sizes: dict[int, float]) -> dict:
                   "height_m": mid([t.z for t in v]), "x_m": mid([t.x for t in v]), "y_m": mid([t.y for t in v]),
                   "facing_deg": mid([math.degrees(t.yaw % (2 * math.pi)) - 180.0 for t in v], 1), "blur_px": mid(blur[i], 1)}
     res = {"frames": len(ms), "tags": out, "detect_ms": mid(ms, 1)}
+    heads = [h for _, h in frames]
+    res["head"] = {"pitch_deg": mid([h.pitch for h in heads], 1), "yaw_deg": mid([h.head_yaw for h in heads], 1),
+                   # 每張畫面當時的讀回值，最大減最小：頭中途離開時中位數看不出來
+                   "pitch_spread_deg": round(max(h.pitch for h in heads) - min(h.pitch for h in heads), 1)} if heads else None
     both = [i for i in out if out[i]["seen"]]
     if len(both) == 2:
         a, b = (out[i] for i in both)
@@ -151,8 +155,6 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - 要真的�
         print(f"鏡頭開不起來或中途斷了：{exc}", file=sys.stderr)
         return 1
     res = measure(frames, det, dict(args.tag)) if frames else {"frames": 0}
-    heads: list[HeadAngles] = [h for _, h in frames]
-    res["head"] = {"pitch_deg": round(median(h.pitch for h in heads), 1), "yaw_deg": round(median(h.head_yaw for h in heads), 1)} if heads else None
     res["incomplete"] = why
     res["mock"] = calib.mock
     print(json.dumps(res, ensure_ascii=False))
