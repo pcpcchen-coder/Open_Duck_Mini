@@ -1329,7 +1329,7 @@ def test_wait_of_the_first_leg_does_not_carry_over(make):
     assert len(r.procs) == 2 and not r.launcher.r["m"].get("paused")
 
 
-def test_wait_limit_covers_the_longest_dock_confirmation():
+def test_wait_limit_covers_the_longest_dock_confirmation_and_a_conversation():
     """和導航的數字核對：`dock_confirm.py` 改長時這裡會失敗。"""
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "navigation"))
     try:
@@ -1338,7 +1338,98 @@ def test_wait_limit_covers_the_longest_dock_confirmation():
         sys.path.pop(0)
     c = ConfirmConfig()
     longest = c.still_timeout_s + max(window_s("voice", s) for s in ("lan", None)) + c.restart_extra_s + c.still_timeout_s
-    assert 3 * longest == 480.0 < el.RUN_PAUSE_MAX_S
+    talk = 300.0  # 一趟累計最多等對話 5 分鐘（使用者 2026-12-25）
+    assert 3 * longest == 480.0 and 3 * longest + talk < el.RUN_PAUSE_MAX_S
+
+
+def test_conversation_and_dock_waits_in_one_leg_are_all_counted(make):
+    """同一段先等對話 300 秒，再等回充確認 480 秒，中間照走：外層時限不能先到，最後剛好延長 780 秒。"""
+    r, eid = _running(make, leg="return")
+    t = _drive(r, eid, 1200, lambda t: min(max(t - 10, 0), 300) + min(max(t - 340, 0), 480), "return")
+    assert t == pytest.approx(LIMIT + 780, abs=1.5)
+
+
+class SayVoice:
+    """記下「我繼續走了」的請求；其他照原本的假 duck-voice。"""
+
+    def __init__(self, r, fail=False):
+        self.said = []
+
+        def mission_say(mid, n, say):
+            self.said.append((mid, n, say))
+            if fail:
+                raise OSError("no route")
+
+        r.voice.mission_say = mission_say
+
+
+def _progress(r, eid, **kw):
+    r.procs[-1].say(type="progress", phase="going", **kw)
+    r.beat()
+    r.listen(f"{eid}_go")
+    r.run(0.1)
+
+
+def test_resume_line_is_asked_for_once_per_wait(make):
+    r, eid = _running(make)
+    v = SayVoice(r)
+    for n in (0, 0, 1, 1, 1, 0, 1, 2, 2):
+        _progress(r, eid, resumes=n)
+    assert v.said == [(f"{eid}_go", 1, "resume"), (f"{eid}_go", 2, "resume")]
+    assert not r.procs[-1].stdin_closed
+
+
+@pytest.mark.parametrize("bad", [None, True, "1", 1.0, -1, 100, [1]])
+def test_bad_resume_count_says_nothing(make, bad):
+    r, eid = _running(make)
+    v = SayVoice(r)
+    _progress(r, eid, resumes=bad)
+    assert v.said == [] and not r.procs[-1].stdin_closed
+
+
+@pytest.mark.parametrize("old", [True, False])
+def test_failing_to_speak_does_not_stop_the_errand(make, old):
+    """舊的聲音輸出沒有這個方法，或送出時出錯：照走，等待也照樣採計。"""
+    r, eid = _running(make)
+    if not old:
+        SayVoice(r, fail=True)
+    _drive(r, eid, 5, lambda t: t)
+    r.procs[-1].say(type="progress", phase="going", resumes=1, paused_s=5.0)
+    r.beat()
+    r.run(0.1)
+    assert r.launcher.r is not None and not r.procs[-1].stdin_closed and r.launcher.r["m"]["paused"][0] == 5.0
+    r.result("go", "arrived", ok=True, call="inside")
+    r.go(1)
+    assert len(r.caller.requests) == 1
+
+
+def test_stopped_duck_does_not_say_it_keeps_going(make):
+    r, eid = _running(make)
+    v = SayVoice(r)
+    r.procs[-1].stubborn = True
+    r.launcher.cancel(r.h.t, "local_voice")
+    r.procs[-1].say(type="progress", phase="going", resumes=1)
+    r.run(0.1)
+    assert v.said == []
+
+
+def test_result_of_the_resume_line_is_only_logged(make, caplog):
+    caplog.set_level("INFO")
+    r, eid = _running(make)
+    msg = {"v": 1, "kind": "mission_say_result", "id": f"{eid}_go", "n": 12, "status": "failed", "reason": "clip_missing"}
+    r.p.feed(json.dumps(msg).encode())
+    r.p.feed(json.dumps({**msg, "status": "started"}).encode())  # 沒有這個狀態
+    _progress(r, eid)
+    assert sum("clip_missing" in x.getMessage() for x in caplog.records) == 1
+    assert r.p.dropped == 1 and r.p.take_call_msgs() == [] and not r.procs[-1].stdin_closed
+
+
+def test_low_voltage_while_waiting_for_a_conversation_ends_the_errand(make):
+    r, eid = _running(make)
+    _drive(r, eid, 100, lambda t: t)
+    r.tracks.last_stop = {"t": r.h.t, "cause": "low_voltage"}
+    r.go(3)
+    assert r.end(eid)[:2] == ("failed", "low_voltage")
 
 
 @pytest.mark.parametrize("leg", ["go", "return"])
