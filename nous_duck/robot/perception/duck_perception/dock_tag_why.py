@@ -5,12 +5,13 @@
     python -m duck_perception.dock_tag_why
 
 - 規矩和 `dock_tag_check` 一樣：不動車、不動頭；青色環沒確認就不看；隱私設定不准就不開；影像只在記憶體裡，不寫檔、不外傳、不顯示。
-- 兩次都關掉鏡頭之後才開始算（Pi 上要多久沒量過）。只印一行 JSON，看法在 `docs/validation/dock-tag-static-check.md`。
+- 兩次都關掉鏡頭之後才開始算（`main` 在 Pi 上要多久沒量過）。只印一行 JSON，看法在 `docs/validation/dock-tag-static-check.md`。
 
 `match`：把「兩張標籤排在一起」的圖樣縮放、模糊後在整張畫面裡找最像的地方。糊到認不出編號時仍然找得到，
 可以分辨「在畫面裡但太糊」和「不在畫面裡」。`mirrored` 是同一張畫面左右翻過來再找一次，也當作對照。
 
-驗證層級：**單元測試（合成畫面 mock）**。沒有上 Pi、沒有開過鏡頭。
+驗證層級：`scan`、`scan_report`、`facing_report` 2026-12-25 在鴨子上跑過（`docs/validation/dock-tag-onsite-2026-12-25.md`）；
+直接跑這個模組（`main`）只有單元測試（合成畫面 mock、假鏡頭）。
 """
 
 from __future__ import annotations

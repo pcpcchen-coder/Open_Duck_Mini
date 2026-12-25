@@ -1,0 +1,11 @@
+{"t": 0.2, "k": "head", "deg": {"neck_pitch": 5.0, "head_pitch": 17.7, "head_yaw": 1.2, "head_roll": -0.0}, "v": 7.85, "ring": "standby"}
+{"t": 2.5, "k": "head", "deg": {"neck_pitch": -0.3, "head_pitch": -10.5, "head_yaw": -0.1, "head_roll": -0.0}, "v": 7.85, "ring": "standby"}
+{"t": 2.7, "k": "camera_open"}
+{"t": 4.6, "k": "head", "deg": {"neck_pitch": -0.3, "head_pitch": -10.5, "head_yaw": -0.1, "head_roll": -0.0}, "v": 7.85, "ring": "camera_on"}
+{"t": 6.7, "k": "head", "deg": {"neck_pitch": -0.3, "head_pitch": -10.5, "head_yaw": -0.1, "head_roll": -0.0}, "v": 7.85, "ring": "camera_on"}
+{"t": 8.8, "k": "head", "deg": {"neck_pitch": -0.3, "head_pitch": -10.5, "head_yaw": -0.1, "head_roll": -0.0}, "v": 7.85, "ring": "camera_on"}
+{"t": 10.8, "k": "head", "deg": {"neck_pitch": -0.3, "head_pitch": -10.5, "head_yaw": 8.0, "head_roll": -0.0}, "v": 7.85, "ring": "camera_on"}
+{"t": 12.2, "k": "camera_closed", "open_s": 9.7}
+{"t": 12.4, "k": "head_back"}
+{"t": 12.4, "k": "summary", "vmin": 7.8, "rings": [[0.2, "standby"], [3.8, "camera_on"]]}
+{"setting": {"mirror": true, "swap_eyes": false}, "eye_pictures": 30, "both_tags_read": {"as_is": 0, "mirrored": 30}, "px_per_deg": [-9.31, -9.14], "disparity_px": [17.9, 19.5], "steps": [{"target_deg": 0, "frames": 30, "incomplete": null}, {"target_deg": -8, "frames": 5, "incomplete": null}, {"target_deg": 8, "frames": 5, "incomplete": null}], "use": {"mirror": false, "swap_eyes": false}, "print_mirrored": false, "static": {"frames": 30, "calibrated": false, "tags": {"100": {"seen": 30, "seen_only_sharpened": 0, "side_px": 34.5, "blur_px": 0.5}, "101": {"seen": 30, "seen_only_sharpened": 0, "side_px": 34.0, "blur_px": 0.4}}, "detect_ms": 119.8, "head": {"pitch_deg": -10.8, "yaw_deg": -0.1, "pitch_spread_deg": 0.0}}}
