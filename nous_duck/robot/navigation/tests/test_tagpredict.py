@@ -1,5 +1,6 @@
 """出發前檢查算進標籤（`tagpredict`，ADR-0037 §6）與位姿檔的 `tag_seen`。合成地圖，純計算，沒有實機。"""
 
+import json
 import math
 from dataclasses import replace
 
@@ -7,8 +8,9 @@ import pytest
 
 from duck_nav import tapgo as T
 from duck_nav import tagpredict as TP
-from duck_nav.geometry import Pose2D
+from duck_nav.geometry import Pose2D, compose
 from duck_nav.mapfile import Tag
+from test_errand import _rig
 from test_voice_go import homed  # noqa: F401  （fixture）
 
 S = -math.pi / 2
@@ -66,10 +68,10 @@ def test_one_missing_tag_must_not_break_the_way_home(synthetic):
     assert any(q["why"] == "one_missing" and q["worst_m"] < 0.30 <= q["one_missing_worst_m"] for q in whys.values()), whys
 
 
-def _predict(m, **cfg):
+def _predict(m, missing=frozenset(), **cfg):
     chk = T.Checker(m)
     path = [(FAR.pose.x, FAR.pose.y), (2.2, 4.2), (2.2, 3.2), (2.7, 3.2), (2.7, 2.2), HOME]
-    return TP.predict_tags(m, replace(chk.cfg, **cfg), chk.cm, FAR.pose, FAR.sigma_xy, FAR.sigma_yaw, path, chk.speed, chk.turn_rate)
+    return TP.predict_tags(m, replace(chk.cfg, **cfg), chk.cm, FAR.pose, FAR.sigma_xy, FAR.sigma_yaw, path, chk.speed, chk.turn_rate, missing=missing)
 
 
 def test_turning_to_look_and_back_is_counted(synthetic, monkeypatch):
@@ -90,6 +92,38 @@ def test_looking_time_is_kept_for_the_dock(synthetic):
     assert len(_predict(m, dock_align=True, align=al(look_budget_s=keep + 1.0)).used) == 1
     assert _predict(m, dock_align=True, align=al(look_budget_s=keep - 1.0)).used == ()
     assert len(_predict(m, align=al(look_budget_s=keep - 1.0)).used) >= 2
+
+
+def test_a_missing_tag_still_costs_a_stop(synthetic):
+    """少一張：照樣停下來轉過去看，看不到再走。比地圖上根本沒有那張更不準，而且只為它停一次。"""
+    m = _map(synthetic, ROUTE)
+    for i in _predict(m).used:
+        lost, never = _predict(m, missing=frozenset({i})), _predict(replace(m, tags={k: t for k, t in m.tags.items() if k != i}))
+        assert i not in lost.used and lost.worst_m >= never.worst_m - 1e-9
+    assert any(_predict(m, missing=frozenset({i})).worst_m > _predict(replace(m, tags={k: t for k, t in m.tags.items() if k != i})).worst_m
+               for i in _predict(m).used)
+
+
+@pytest.mark.parametrize("cmd", ["check", "run"])
+@pytest.mark.parametrize("flags,on", [(["--dock-align"], True), (["--find-tags"], False)])
+def test_command_line_passes_dock_alignment_to_the_check(homed, tmp_path, monkeypatch, capsys, cmd, flags, on):
+    """`tapgo check`／`run` 有沒有給 `--dock-align`，出發前檢查都要知道（要替座前留抬頭的時間）。"""
+    path, _, doc = homed
+    dock, d = T.DockCfg(doc).dock(), json.loads(path.read_text())
+    q = compose(dock.pose, Pose2D(0.06, 0.0, 0.0))
+    d["tags"] = d.get("tags", []) + [{"id": 100, "family": "tag36h11", "size_m": 0.15, "pose": {"x": q.x, "y": q.y, "z": 0.7, "yaw": q.yaw}}]
+    path.write_text(json.dumps(d))
+    rig, state = _rig(homed, start=Pose2D(1.6, 1.5, 0.0), tmp=tmp_path)[0], tmp_path / "s"
+    seen = []
+
+    def check(self, *a, **kw):
+        seen.append((kw.get("use_tags"), kw.get("dock_align")))
+        return {"ok": False, "code": "no_path", "message": "測試到此為止"}
+
+    monkeypatch.setattr(T.Checker, "check", check)
+    argv = [cmd, "--map", str(path), "--state-dir", str(state), "--settings-dir", str(state), "--return-home", "--dock-installed", *flags]
+    T.main(argv + (["--front-camera"] if cmd == "run" else []), request=rig.request, boot=None)
+    assert seen == [(True, on)], capsys.readouterr().out
 
 
 def test_the_check_passes_dock_alignment_on(synthetic, monkeypatch):

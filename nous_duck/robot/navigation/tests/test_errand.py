@@ -181,6 +181,28 @@ def test_overlapping_room_boxes_never_count_as_in_the_room(home):
     assert not ER.in_goal_room(flip, Pose2D(4.2, 5.2, 0.0), goal, 0.05)
 
 
+def test_overlapping_room_boxes_never_call_at_another_rooms_door(home):
+    """目標落在兩間重疊的地方：照地點記的房間認門，不會把別間的門當成目的地的門；人在的地方分不清也不叫。"""
+    rooms, place = dict(home.rooms), home.places["brother_room"]
+    # 臥室的長方形蓋到隔壁書房；目標點在重疊處，但地點記的是臥室
+    big = replace(home, rooms={**rooms, "study_room": rooms["study_room"], "brother_room": replace(rooms["brother_room"], rect=(0.0, 4.0, 5.0, 7.0))},
+                  places={**home.places, "corner": replace(place, id="corner", x=4.2, y=5.2)})
+    doors = {next(r for r in d.between if r != "hallway"): d for d in home.doors.values() if "hallway" in d.between and
+             set(d.between) & {"brother_room", "study_room"}}
+    goal = (4.2, 5.2)
+
+    def at(d):
+        return Pose2D(d.center[0], d.center[1] - 0.5, math.pi / 2)
+
+    for m in (big, replace(big, rooms=dict(reversed(list(big.rooms.items()))))):  # 和房間的順序無關
+        assert ER.room_door(m, at(doors["brother_room"]), goal).id == doors["brother_room"].id
+        assert ER.room_door(m, at(doors["study_room"]), goal) is None
+        assert ER.room_door(m, at(doors["brother_room"]), (4.3, 5.4)) is None  # 不是地點，分不清是哪一間
+    # 走廊的長方形也被別間蓋到：人在哪一間分不清
+    both = replace(big, rooms={**big.rooms, "study_room": replace(rooms["study_room"], rect=(0.0, 3.0, 9.0, 7.0))})
+    assert ER.room_door(both, at(doors["brother_room"]), goal) is None
+
+
 def test_return_codes():
     def f(**kw):
         return ER.summarize("return", **{"started": True, "ok": False, **kw})["code"]

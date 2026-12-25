@@ -15,12 +15,12 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 from .dockalign import AlignConfig, dock_tags
 from .geometry import Pose2D, compose, inverse, wrap
 from .localization import Localizer
-from .tagscan import plan_views
+from .tagscan import SAME_VIEW, plan_views
 from .tagview import HeadCam
 from .types import TagObservation
 
@@ -46,14 +46,16 @@ class TagPrediction:
 
 
 def predict_tags(duck_map, cfg, cm, start: Pose2D, sigma_xy: float, sigma_yaw: float, path: list, speed: float, turn_rate: float,
-                 goal_yaw: float | None = None, dt: float = 0.05) -> TagPrediction:
-    """同 `tapgo.predict`，加上停車看標籤的修正（每次只算最好的那一張）。什麼時候停、看不看得到，和導航用同一套設定。"""
+                 goal_yaw: float | None = None, dt: float = 0.05, missing: frozenset = frozenset()) -> TagPrediction:
+    """同 `tapgo.predict`，加上停車看標籤的修正（每次只算最好的那一張）。`missing`：照地圖該看到、實際上看不到的標籤，
+    照樣停下來轉過去看（多花時間、多一段轉身誤差），再看下一張；之後不再為它停（同導航）。什麼時候停、看不看得到，和導航用同一套設定。"""
     loc, cam = Localizer(duck_map, cfg.localizer), HeadCam()
     loc.set_pose(start, sigma_xy, sigma_yaw)
     yaw, worst, ok, skip, in_time = start.yaw, sigma_xy, True, 0.0, 0
     # 開了座前對位：抬頭看的時間要留給座前（`Navigator._tag_maybe_start`）。每次停車當成看滿一個方向的上限
     reserve, looked_s = (cfg.tag_max_views + 2) * cfg.tag_look_timeout_s, 0.0
     used: list[int] = []
+    gone: set[int] = set()
 
     def step(vx: float, wz: float) -> None:
         nonlocal worst, ok
@@ -73,13 +75,24 @@ def predict_tags(duck_map, cfg, cm, start: Pose2D, sigma_xy: float, sigma_yaw: f
             return
         if loc.pos_sigma <= max(cfg.tag_soft_sigma_m, skip) or cm.blocked_xy(x, y):
             return
-        views = plan_views(duck_map, Pose2D(x, y, yaw), cam, cfg.tag_max_range_m)
+        views = [v for v in plan_views(duck_map, Pose2D(x, y, yaw), cam, cfg.tag_max_range_m) if v[0] not in gone]
         if not views:
             return
-        ahead = yaw
-        turn(views[0][1])  # 轉過去看，看完再轉回來，兩段的誤差都算
+        ahead, seen = yaw, None
+        for i, (tid, to) in enumerate(views):  # 轉過去看，看完再轉回來，每一段的誤差都算
+            if i == 0 or (abs(wrap(to - yaw)) > SAME_VIEW and i < cfg.tag_max_views):
+                turn(to)
+                looked_s += cfg.tag_look_timeout_s
+            if tid not in missing:
+                seen = tid
+                break
+            gone.add(tid)
+        if seen is None:
+            skip = loc.pos_sigma + cfg.tag_retry_growth_m
+            turn(ahead)
+            return
         here = Pose2D(x, y, yaw)
-        tag = duck_map.tags[views[0][0]]
+        tag = duck_map.tags[seen]
         o = compose(inverse(here), tag.pose)
         r = math.hypot(o.x, o.y)
         loc.update([TagObservation(tag.id, o.x, o.y, o.yaw, math.hypot(cfg.tag_map_sigma_m, cfg.tag_range_frac * r, 0.02),
@@ -87,7 +100,6 @@ def predict_tags(duck_map, cfg, cm, start: Pose2D, sigma_xy: float, sigma_yaw: f
         used.append(tag.id)
         in_time += ok
         skip = loc.pos_sigma + cfg.tag_retry_growth_m
-        looked_s += cfg.tag_look_timeout_s
         turn(ahead)
 
     for a, b in zip(path, path[1:]):
@@ -111,8 +123,7 @@ def judge(duck_map, cfg, cm, start: Pose2D, sigma_xy: float, sigma_yaw: float, p
           goal_yaw: float | None, tag_seen: bool) -> dict:
     """回傳 `{ok, why, worst_m, one_missing_worst_m, end_m, tags}`；`why` 是 `WHY` 的代碼，放行時是 None。"""
     def run(drop=frozenset()):
-        m = replace(duck_map, tags={k: t for k, t in duck_map.tags.items() if k not in drop}) if drop else duck_map
-        return predict_tags(m, cfg, cm, start, sigma_xy, sigma_yaw, path, speed, turn_rate, goal_yaw)
+        return predict_tags(duck_map, cfg, cm, start, sigma_xy, sigma_yaw, path, speed, turn_rate, goal_yaw, missing=drop)
 
     p = run()
     out = {"ok": False, "why": None, "worst_m": p.worst_m, "one_missing_worst_m": None, "end_m": p.end_m, "tags": sorted(set(p.used))}
