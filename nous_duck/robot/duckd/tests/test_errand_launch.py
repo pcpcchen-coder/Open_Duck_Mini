@@ -1813,7 +1813,7 @@ def test_return_needs_a_high_enough_look_when_it_must_align(make, pose, nav_pose
 
 
 @pytest.mark.parametrize("dock,limit,goes", [
-    ("dock_look", None, True), ("dock_look", -8.0, True), ("dock_look", -5.0, False), ("look_up", None, True),
+    ("dock_look", None, True), ("dock_look", -7.05, True), ("dock_look", -6.95, False), ("look_up", None, True),
     ("some_new_pose", None, False), ("talk", None, False), (7, None, False), (["dock_look"], None, False)])
 def test_return_with_a_named_dock_pose_is_not_judged_by_height(make, dock, limit, goes):
     """矮標籤：座前對位的姿勢本來就低，不能用「合計 20° 以上」擋；頭部範圍夾掉太多、或名稱不認得才擋。對話姿勢多低都沒關係。"""
@@ -1846,7 +1846,8 @@ def test_dock_pose_is_judged_by_itself_not_by_the_pose_used_on_the_way(make):
 
 @pytest.mark.parametrize("cfg", [{"find_tags": True}, {"dock_align": True}])
 @pytest.mark.parametrize("look,tag_check,goes", [
-    ("look_up", {"ok": True}, True), (None, {"ok": True}, False), (None, {"ok": False}, True), (None, None, True), (None, "ok", True)])
+    ("look_up", {"ok": True}, True), (None, {"ok": True}, False), (None, {"ok": False}, True), (None, None, True), (None, "ok", True),
+    (None, {"ok": 1}, True), (None, {"ok": "true"}, True)])
 def test_way_back_that_only_works_with_tags_needs_a_high_enough_look(make, cfg, look, tag_check, goes):
     """只算里程過不了、靠路上的標籤才過：抬頭看不到標籤就不出發。只算里程就過的照走。"""
     r = make(return_home=True, **cfg)

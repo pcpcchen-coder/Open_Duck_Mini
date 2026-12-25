@@ -707,3 +707,12 @@ def test_unknown_pose_names_go_to_the_talk_pose(pose):
     look_for(h, 8.0)
     last = h.core.local_head_look(h.t, release=True, pose=pose)["look"]["last"]
     assert last["pose"] == "talk" and h.core._look_up_held is None
+
+
+def test_ctl_refuses_two_poses_at_once(monkeypatch, capsys):
+    sent = []
+    monkeypatch.setattr(ctl, "request", lambda *a, **kw: sent.append(a) or {"ok": True})
+    monkeypatch.setattr(sys, "argv", ["duckd-ctl", "head-look", "--release", "--look-up", "--dock-look"])
+    with pytest.raises(SystemExit) as exc:
+        ctl.main()
+    assert exc.value.code == 2 and not sent and "not allowed with" in capsys.readouterr().err
