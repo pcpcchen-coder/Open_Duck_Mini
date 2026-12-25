@@ -56,6 +56,7 @@ def _drives(rig):
     return [s for s in rig.sent if s["cmd"] == "drive-cmd"]
 
 
+SETTLE = 3.0  # `talk_settle_s`：講完後再等這麼久才接著走，也算在等待裡
 SOURCES = {
     "errand": {},
     "voice": {"errand": False},
@@ -77,7 +78,7 @@ def test_talking_on_a_short_way_does_not_time_out(homed, tmp_path, source):
     # 等待算進 paused_s：不倒退、不比時間快；超過 10 秒的那一次才算「我繼續走了」，而且講完馬上加
     for a, b in zip(prog, prog[1:]):
         assert 0.0 <= b["paused_s"] - a["paused_s"] <= b["t"] - a["t"] + 0.11 and a["resumes"] <= b["resumes"]
-    assert prog[-1]["paused_s"] == pytest.approx(60.0, abs=1.5) and prog[-1]["resumes"] == 1
+    assert prog[-1]["paused_s"] == pytest.approx(60.0 + 2 * SETTLE, abs=1.5) and prog[-1]["resumes"] == 1
     first = next(o for o in prog if o["resumes"] == 1)
     assert 0.0 <= first["t"] - next(o["t"] for o in prog if o["t"] > waits[0]["t"] and not o["waiting"]) <= 0.5
     assert prog[-1]["t"] > acc["time_limit_s"], (prog[-1]["t"], acc["time_limit_s"])  # 等待算進去的話就逾時了
@@ -92,7 +93,7 @@ def test_camera_and_duckd_notice_the_talk_at_different_times(homed, tmp_path, ow
     res, out = tapgo(rig, m0, doc, tmp_path, place="hall_near")
     last = [o for o in out if o["type"] == "progress"][-1]
     assert res["ok"], (res["reason"], res["cause"])
-    assert last["resumes"] == 1 and last["paused_s"] == pytest.approx(55.0, abs=1.0)
+    assert last["resumes"] == 1 and last["paused_s"] == pytest.approx(55.0 + SETTLE, abs=1.0)
 
 
 @pytest.mark.parametrize("who,wait_s,ok", [("gesture", 20.0, True), ("tracking", 20.0, True), ("local", 20.0, True), ("gesture", 90.0, False),
@@ -109,6 +110,34 @@ def test_other_reasons_the_head_is_away(homed, tmp_path, who, wait_s, ok):
         assert who in ("gesture",) or last["t"] < 12
 
 
+@pytest.mark.parametrize("own_clock", [False, True])
+def test_a_short_gap_inside_a_talk_does_not_start_the_car(homed, tmp_path, own_clock):
+    """Nous 查東西時（presence `working`）duckd 不算對話，`blocked` 會短暫變回 null：車不起步，也只算一次等待。"""
+    rig, m0, doc = _talk_rig(homed, tmp_path, [(8.0, 20.0), (22.0, 40.0)])
+    rig.own_clock = own_clock
+    res, out = tapgo(rig, m0, doc, tmp_path, place="hall_near")
+    prog = [o for o in out if o["type"] == "progress"]
+    assert res["ok"] and prog[-1]["resumes"] == 1
+    gap = [o for o in prog if 18.0 < o["t"] < 38.0]
+    assert all(o["waiting"] == "conversation" for o in gap)
+    assert math.dist(gap[0]["pose"][:2], gap[-1]["pose"][:2]) < 0.01
+
+
+def test_head_held_a_moment_after_the_talk(homed, tmp_path):
+    """對話結束後頭還抬著一會兒（`local`）才還：之後照常接著走，仍只算一次。"""
+    rig, m0, doc = _talk_rig(homed, tmp_path, [(8.0, 40.0)])
+    camera = rig._camera
+
+    def after(busy):
+        held = 30.0 <= rig.clock.t - rig.t0 < 40.0
+        rig.who = "local" if held else "conversation"
+        camera(busy)
+
+    rig._camera = after
+    res, out = tapgo(rig, m0, doc, tmp_path, place="hall_near")
+    assert res["ok"] and [o for o in out if o["type"] == "progress"][-1]["resumes"] == 1
+
+
 def test_talk_state_does_not_stick_when_head_look_fails(homed, tmp_path):
     """對話中看路請求開始失敗：對話結束後照樣走，不會一直等到 300 秒。"""
     rig, m0, doc = _talk_rig(homed, tmp_path, [(8.0, 20.0)])
@@ -120,7 +149,7 @@ def test_talk_state_does_not_stick_when_head_look_fails(homed, tmp_path):
 
     rig._fake_handle = flaky
     res, out = tapgo(rig, m0, doc, tmp_path, place="hall_near")
-    assert res["ok"] and [o for o in out if o["type"] == "progress"][-1]["paused_s"] == pytest.approx(12.0, abs=1.0)
+    assert res["ok"] and [o for o in out if o["type"] == "progress"][-1]["paused_s"] == pytest.approx(12.0 + SETTLE, abs=1.0)
 
 
 def test_commands_and_beats_never_stop_while_waiting(homed, tmp_path):
@@ -167,7 +196,7 @@ def test_works_without_a_camera(home, tmp_path):
     out = []
     code = T.run_mission(home, p.x, p.y, None, tmp_path, rig.request, None, emit=out.append, clock=rig.clock, sleep=sleep)
     prog = [o for o in out if o["type"] == "progress"]
-    assert code == 0 and prog[-1]["paused_s"] == pytest.approx(80.0, abs=1.5) and prog[-1]["resumes"] == 1
+    assert code == 0 and prog[-1]["paused_s"] == pytest.approx(80.0 + SETTLE, abs=1.5) and prog[-1]["resumes"] == 1
 
 
 def test_talking_before_leaving_is_not_a_resume(homed, tmp_path):

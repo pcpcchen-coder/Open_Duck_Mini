@@ -133,6 +133,8 @@ class NavConfig:
     talk_max_s: float = 300.0
     #: 這一次等超過這麼久、等完要接著走，才算一次「我繼續走了」（`resumes`；同上）
     talk_say_s: float = 10.0
+    #: 對話狀態停了這麼久才算講完（暫定）。Nous 查東西時（presence `working`）duckd 不算對話，中間會空一小段
+    talk_settle_s: float = 3.0
     #: 停著等時，轉速低於這個（rad/s）當成陀螺儀雜訊，不算在轉：不然等 5 分鐘光是雜訊就會估不準（假設值，沒有實機量過）
     talk_still_rate: float = 0.05
     #: navigating 以外的階段（離座、靠座、退出充電座）不繞路：前方有東西就停著等，連續這麼久就失敗（暫定）
@@ -311,6 +313,7 @@ class Navigator:
         #: 停著等對話：這一趟累計幾秒、這一次從幾秒開始（None＝沒在等）、等超過 `talk_say_s` 又接著走幾次
         self.talk_s = 0.0
         self._talk_from: float | None = None
+        self._talk_quiet = 0.0  # 等待中，對話狀態停了多久
         self.resumes = 0
         #: 目前時間（秒）＝最後一個 `SensorFrame.t`，扣掉這一趟停著等對話的時間：等的時候各階段的計時都停住。時間基準由呼叫端決定（模擬從 0、Pi 上是 time.monotonic()，開機秒數）。
         #: 任務的時間起點（`started_t`、階段起點）一律在任務開始後的下一個 frame 補上（`_mission_t_pending`）：
@@ -642,9 +645,11 @@ class Navigator:
         對話開始與結束時會比前者早或晚一點）。"""
         head = getattr(frame.front, "head", None) if self.cfg.front_vision else None
         talking = frame.talking or (isinstance(head, dict) and head.get("blocked") == "conversation")
+        self._talk_quiet = 0.0 if talking else self._talk_quiet + max(frame.dt, 0.0)
+        talking = talking or (self._talk_from is not None and self._talk_quiet < self.cfg.talk_settle_s)
         if self.mission is None or self.mission.phase == "dock_confirm" or self.looking_up or not talking:
             if self._talk_from is not None:
-                waited, self._talk_from = self.talk_s - self._talk_from, None
+                waited, self._talk_from = self.talk_s - self._talk_from - self._talk_quiet, None
                 if self.mission is not None:
                     said = waited > self.cfg.talk_say_s and self._dr_distance > 0.02  # 還沒出發就在講的，不說「繼續」
                     self.resumes += said
