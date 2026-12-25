@@ -272,6 +272,7 @@ class FakePerception:
         #: 第一次開始看之後幾秒有人開始對話、說多久（秒）；對話時頭被借走，結束後要再收到 `look_up` 才抬上來
         self.talk: tuple[float, float] | None = None
         self.never_up = False
+        self.asked: list[dict] = []  # 收到的請求，原樣
         self.said: list[tuple[int, float, str]] = []  # (請求編號, 時間, 原因)
         advance = rig._advance
 
@@ -284,6 +285,7 @@ class FakePerception:
     def _take(self):
         if self.wire.out and self.first_sent is None:
             self.first_sent = self.rig.clock.t
+        self.asked += self.wire.out
         got, self.wire.out[:] = [json.dumps(m).encode() for m in self.wire.out], []
         return got
 

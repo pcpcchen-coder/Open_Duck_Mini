@@ -209,6 +209,10 @@ def test_paper_tags_on_the_backrest_use_the_level_pose(homed, tmp_path, monkeypa
     assert (code, back["errand"]["code"]) == (0, "docked"), back
     poses = [s["pose"] for s in sent if s["cmd"] == "head-look" and "pose" in s]
     assert set(poses) <= {"look_up", "dock_look"} and (poses[-1] == "dock_look") is paper and ("dock_look" in poses) is paper
+    asks = [m for m in w.eyes.asked if m["type"] == "tag_look" and m["active"]]
+    low = [m for m in asks if m.get("pose") == "dock_look"]
+    assert bool(low) is paper and all("pose" not in m for m in asks if m not in low)
+    assert {t["id"] for t in asks[-1]["tags"]} == {100, 101}  # 座前只列充電座上的
     check = ["check", "--map", str(w.path), "--state-dir", str(w.state), "--return-home", "--dock-installed", "--errand", "--front-camera"]
     for extra, want in (([], None), (["--find-tags", "--dock-align"], "dock_look" if paper else "look_up")):
         T.main(check + extra, request=w.rig.request, boot=None)

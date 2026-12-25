@@ -29,7 +29,7 @@ from .look_link import door_ok, tag_specs
 from .localization import Localizer, LocalizerConfig
 from .mapfile import DuckMap
 from .planner import CostMap, Plan, PlanError, PlannerConfig, plan_path
-from .dockalign import LOOK_UP, AlignConfig, DockLook, Look, dock_look_pose, dock_tags, solve
+from .dockalign import DOCK_LOOK, LOOK_UP, AlignConfig, DockLook, Look, dock_look_pose, dock_tags, solve
 from .tagscan import TagScan, plan_views
 from .tagview import HeadCam
 from .types import HeadTarget, NavOutput, SensorFrame
@@ -949,7 +949,16 @@ class Navigator:
         if not self.looking_up:
             return None
         spec = self._door_spec()
-        return {"door": spec} if spec is not None else {"tags": tag_specs(self.map, self.loc.pose)}
+        if spec is not None:
+            return {"door": spec}
+        tags = tag_specs(self.map, self.loc.pose)
+        if self._dock_look is None:
+            return {"tags": tags}
+        # 座前只列充電座上的：每列一張看不到的，感知端每張畫面就多找一次
+        want: dict = {"tags": [t for t in tags if t["id"] in self._dock_look.ids]}
+        if self.look_pose == DOCK_LOOK:  # 頭接近平視時感知端才不會當成「還沒抬到位」；其他時候不帶
+            want["pose"] = DOCK_LOOK
+        return want
 
     def _tag_maybe_start(self, look_ok: bool | None = None) -> None:
         if look_ok is False:  # 抬頭看的時間用完了：照原樣用里程走
