@@ -343,6 +343,46 @@
       "rate_hz": 16000,
       "duration_s": 0.61,
       "sha256": "541f20741f4681468848b8371978435022f3f6481b09b5e136d1844d9005364a"
+    },
+    {
+      "file": "mission_resume_synthetic_fixture.wav",
+      "role": "say_clip",
+      "key": "mission_resume",
+      "text": "我繼續走了。",
+      "speed": 1.0,
+      "rate_hz": 24000,
+      "duration_s": 1.055,
+      "sha256": "cca0cf02206c3763504a27616ce9a27cb669bc344add8c2f2a2e8bf1cbe62020"
+    },
+    {
+      "file": "kws/negsay_mission_resume_x0.90_synthetic.wav",
+      "role": "say_negative",
+      "key": "mission_resume",
+      "text": "我繼續走了。",
+      "speed": 0.9,
+      "rate_hz": 16000,
+      "duration_s": 1.127,
+      "sha256": "ac3cd3187f885e43857daf7a3efdc0a945f342bbda3ef42b3641540909490594"
+    },
+    {
+      "file": "kws/negsay_mission_resume_x1.00_synthetic.wav",
+      "role": "say_negative",
+      "key": "mission_resume",
+      "text": "我繼續走了。",
+      "speed": 1.0,
+      "rate_hz": 16000,
+      "duration_s": 1.034,
+      "sha256": "61ac94ee93e53bcee0f6780811b937e06095b02c090a955d33cd64ebc54c51cb"
+    },
+    {
+      "file": "kws/negsay_mission_resume_x1.15_synthetic.wav",
+      "role": "say_negative",
+      "key": "mission_resume",
+      "text": "我繼續走了。",
+      "speed": 1.15,
+      "rate_hz": 16000,
+      "duration_s": 0.935,
+      "sha256": "cf6341227a1cc2177c862bba6772292e5cff28a7775cf7e5bd4c9866012e5f1d"
     }
   ]
 }

@@ -1,0 +1,7 @@
+{
+  "comment": "任務途中的本機短句（duck_audio/mission_say.py）。clip 是正式音檔的位置（相對 robot/audio）：要用 Nous 的聲音產生，和「起床了」一起錄，**現在還沒有**，所以會回 clip_missing、不出聲。檔名有 synthetic 或 fixture 的合成佔位檔一律不播（clip_mock）。volume 是線性增益，另外夾在本機上限以內，沒有對著喇叭量過。",
+  "status": "uncalibrated",
+  "lines": {
+    "resume": { "text": "我繼續走了", "clip": "sounds/mission_resume.wav", "volume": 0.35 }
+  }
+}

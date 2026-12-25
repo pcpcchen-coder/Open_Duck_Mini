@@ -71,7 +71,9 @@ CALL_NEGATIVES = {
     "neganswer_zaiwufenzhong": "再五分鐘。",
     "neganswer_chifanle": "吃飯了。",
 }
-ONLY = {"stop": ("stop_phrase", "stop_negative"), "call": ("call_clip", "call_answer", "call_negative")}
+#: 任務途中的短句「我繼續走了」：佔位檔，和 16 kHz 的停止句對照（鴨子自己說的不能觸發停止句）
+SAY_CLIP = {"mission_resume": "我繼續走了。"}
+ONLY = {"say": ("say_clip", "say_negative"), "stop": ("stop_phrase", "stop_negative"), "call": ("call_clip", "call_answer", "call_negative")}
 
 
 def trim(x: np.ndarray, rate: int, pad_s: float = 0.05) -> np.ndarray:
@@ -149,6 +151,11 @@ def main() -> int:
                 synth(text, sp, 16000, OUT / "kws" / f"{key}_x{sp:.2f}_synthetic.wav", "call_answer", key)
         for key, text in CALL_NEGATIVES.items():
             synth(text, 1.0, 16000, OUT / "kws" / f"{key}_synthetic.wav", "call_negative", key)
+    if only in (None, "say"):
+        for key, text in SAY_CLIP.items():
+            synth(text, 1.0, 24000, OUT / f"{key}_synthetic_fixture.wav", "say_clip", key)
+            for sp in SPEEDS:
+                synth(text, sp, 16000, OUT / "kws" / f"negsay_{key}_x{sp:.2f}_synthetic.wav", "say_negative", key)
     manifest = {
         "comment": "合成語音 fixture（MeloTTS zh_en，MIT；經 sherpa-onnx 合成）。不是真人錄音，不含任何人名或家裡的資訊。只有一個合成聲音：不能用來宣稱喚醒率。",
         "synthetic": True,

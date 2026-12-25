@@ -39,16 +39,33 @@ MAX_CALLS = 3
 #: 本機句的長度範圍（秒）與最小峰值：太短、太長或沒有聲音的檔案不能用
 CLIP_MIN_S, CLIP_MAX_S, CLIP_MIN_PEAK = 0.2, 5.0, 0.05
 
-#: 從開始播到播完最多多久（秒）：最長的音檔再加 3 秒。喇叭被佔用時 `aplay` 可能一直等，不能等到很久以後才突然出聲
+#: 從開始播到播完最多多久（秒）：最長的音檔再加 3 秒。喇叭或驅動卡住時，不能等到很久以後才突然出聲
 PLAY_LIMIT_S = CLIP_MAX_S + 3.0
 
 
 class ClipError(ValueError):
-    """`reason`：`clip_missing` 或 `clip_bad`。"""
+    """`reason`：`clip_missing`、`clip_bad`，任務短句另有 `clip_mock`。"""
 
     def __init__(self, reason: str, detail: str) -> None:
         super().__init__(detail)
         self.reason = reason
+
+
+def is_mock_clip(path: Path) -> bool:
+    """合成的佔位檔：檔名有 `synthetic` 或 `fixture`。"""
+    return any(w in path.name for w in ("synthetic", "fixture"))
+
+
+def read_local_clip(path: Path) -> tuple[np.ndarray, int]:
+    if not path.is_file():
+        raise ClipError("clip_missing", f"沒有本機句的音檔：{path.name}")
+    try:
+        x, rate = read_wav(path)
+    except Exception as e:  # noqa: BLE001  壞檔會丟各種例外，一律當成不能用
+        raise ClipError("clip_bad", f"本機句的音檔讀不了：{e}") from e
+    if rate <= 0 or not CLIP_MIN_S <= len(x) / rate <= CLIP_MAX_S or float(np.max(np.abs(x))) < CLIP_MIN_PEAK:
+        raise ClipError("clip_bad", "本機句的音檔長度不對或沒有聲音")
+    return x, rate
 
 
 @dataclass(frozen=True)
@@ -70,19 +87,10 @@ class CallConfig:
 
     @property
     def clip_mock(self) -> bool:
-        """合成的佔位檔：檔名有 `synthetic` 或 `fixture`。"""
-        return any(w in self.clip.name for w in ("synthetic", "fixture"))
+        return is_mock_clip(self.clip)
 
     def read_clip(self) -> tuple[np.ndarray, int]:
-        if not self.clip.is_file():
-            raise ClipError("clip_missing", f"沒有本機句的音檔：{self.clip.name}")
-        try:
-            x, rate = read_wav(self.clip)
-        except Exception as e:  # noqa: BLE001  壞檔會丟各種例外，一律當成不能用
-            raise ClipError("clip_bad", f"本機句的音檔讀不了：{e}") from e
-        if rate <= 0 or not CLIP_MIN_S <= len(x) / rate <= CLIP_MAX_S or float(np.max(np.abs(x))) < CLIP_MIN_PEAK:
-            raise ClipError("clip_bad", "本機句的音檔長度不對或沒有聲音")
-        return x, rate
+        return read_local_clip(self.clip)
 
 
 @dataclass(frozen=True)
