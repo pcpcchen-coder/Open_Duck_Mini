@@ -275,7 +275,7 @@ class Duckd:
         self.nav_move_last: dict | None = None  # 上一次低頭到看路姿勢的結果（和 rise_last 同格式）
         self._reading_t: float | None = None
         self.rise_last: dict | None = None  # 最近一次抬起的結果（duckd-ctl status）
-        self._rise_again: dict | None = None  # 抬頭被斷線打斷，等著再抬：{n: 已經再抬幾次, cut: 什麼時候被打斷, at: 最早什麼時候（None＝不再抬）, waiting: 在等什麼}
+        self._rise_again: dict | None = None  # 抬頭被斷線打斷，等著再抬：{n: 已經再抬幾次, seen: 上一圈的時間, off_s: 讀回連續對不上指令多久, at: 最早什麼時候（None＝不再抬）, waiting: 在等什麼}
         self.expression_map = dict(EXPRESSION)
         self.tracking = "none"
         self.tracking_paused = False
@@ -2122,9 +2122,9 @@ class Duckd:
         n = 0 if self._rise_again is None else self._rise_again["n"]
         if n >= RISE_AGAIN_MAX:
             log.warning("抬頭被斷線打斷，已經再抬 %d 次，不再試（下次對話開始或重新接手時才會再抬）", n)
-            self._rise_again = {"n": n, "cut": now, "at": None, "waiting": "gave_up"}
+            self._rise_again = {"n": n, "seen": now, "off_s": 0.0, "at": None, "waiting": "gave_up"}
             return
-        self._rise_again = {"n": n, "cut": now, "at": now + RISE_AGAIN_GAP_S, "waiting": None}
+        self._rise_again = {"n": n, "seen": now, "off_s": 0.0, "at": now + RISE_AGAIN_GAP_S, "waiting": None}
         log.info("抬頭被斷線打斷：頭還低著的話，%.0f 秒後再抬一次（第 %d／%d 次）", RISE_AGAIN_GAP_S, n + 1, RISE_AGAIN_MAX)
 
     def rise_again_view(self, now: float) -> dict | None:
@@ -2147,8 +2147,11 @@ class Duckd:
         if r.head is None:
             return
         joints = ("neck_pitch", "head_pitch")
-        if (now >= g["cut"] + RISE_EXTRA_S and a.head_source == "none"
-                and any(abs(a.head_cmd[n] - r.head[n]) > RISE_TOL for n in joints)):
+        # 卡住＝沒有人在動頭、讀回卻一直對不上指令。讀回落後指令多少沒有實機量過，所以要連續這麼久才算；控制迴圈卡住的時間不算
+        off = a.head_source == "none" and any(abs(a.head_cmd[n] - r.head[n]) > RISE_TOL for n in joints)
+        g["off_s"] = g["off_s"] + min(now - g["seen"], 0.1) if off else 0.0
+        g["seen"] = now
+        if g["off_s"] >= RISE_EXTRA_S:
             self.rise_last = {**(self.rise_last or {}), "at": round(now, 2), "reached": False, "reason": "stuck",
                               "actual_deg": {n: round(math.degrees(r.head[n]), 1) for n in joints}}
             log.warning("抬頭被斷線打斷後，頭沒有跟上已經送出的角度（停在 %s）：放回休息姿勢、關扭力", self.rise_last["actual_deg"])
@@ -2164,10 +2167,12 @@ class Duckd:
             log.info("抬頭被斷線打斷後等了 %.0f 秒還不能抬（%s）：不再自己抬", RISE_AGAIN_WAIT_S, g["waiting"])
             g.update(at=None, waiting="expired")
             return
-        v = self.read_throttled()
+        v, t = self.read_throttled(), self.tracks
+        # 履帶上一次的停車原因（`tracks.fault`）不看：它要到下次出發才清，和頭能不能抬無關；平常的自動抬頭也不看
         g["waiting"] = why = (
             "rest_period" if not self._awake_hold_wants(now) else
-            self._awake_veto(now, r) or ("under_voltage" if v is not None and v & 0x1 else None) or self._nav_rise_veto(now) or
+            self._awake_veto(now, r) or ("under_voltage" if v is not None and v & 0x1 else None) or
+            ("low_voltage" if t is not None and t._low_v_held(now, "mission") is not None else None) or
             ("head_in_use" if self.player.active or self.tracking != "none" or self._hold_active(now) else
              "driving" if self.tracks_active() else None))
         if why is not None:
