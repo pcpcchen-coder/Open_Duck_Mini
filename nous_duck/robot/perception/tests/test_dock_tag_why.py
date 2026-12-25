@@ -14,6 +14,7 @@ import pytest
 from duck_perception import camera_service, eyes_gate, uvc
 from duck_perception import dock_tag_why as why
 from duck_perception.camera import Frame
+from duck_perception.tag_detect import HeadAngles
 
 from test_camera_service import BANNED, _strings
 from test_dock_tag import picture, status, tags_at
@@ -104,6 +105,63 @@ def test_first_numbers_survive_when_the_second_mode_fails(camera, capsys):
 def test_privacy_setting_keeps_the_camera_closed(camera):
     camera.permitted = False
     assert why.main() == 1 and camera.opened == []
+
+
+class Head:
+    """會慢慢轉的假頭（20°/s）加假鏡頭：畫面照頭的角度畫，原生 1280 寬（mock）。`stuck`：指令沒作用。"""
+
+    ring_confirmed = True
+
+    def __init__(self, stuck=False):
+        self.t, self.pitch, self.goal, self.stuck, self.asked = 0.0, -10.0, -10.0, stuck, []
+        self.rng = np.random.default_rng(3)
+        self.tags = [replace(x, id=201 - x.id) for x in tags_at("遠", self.rng)]
+
+    def move(self, a):
+        self.asked.append(a)
+        self.goal = self.goal if self.stuck else a
+
+    def _tick(self):
+        self.t += 0.05
+        self.pitch += float(np.clip(self.goal - self.pitch, -1.0, 1.0))
+
+    def status(self):
+        return {"ok": True, "head": {"actual_deg": {"neck_pitch": 0.0, "head_pitch": self.pitch, "head_yaw": 0.0, "head_roll": 0.0}, "actual_t": self.t}}
+
+    def grab(self):
+        self._tick()
+
+    def read(self):
+        img = picture(self.tags, self.rng, HeadAngles(0.0, self.pitch, 0.0), blur_px=1.2).repeat(2, 0).repeat(2, 1)
+        return Frame(seq=1, t_capture=self.t, left=img, right=img, mock=True)
+
+
+def test_scan_stops_at_each_angle_and_reports_only_numbers():
+    h = Head()
+    steps = why.scan(h, h.status, [-20, -10, 25], h.move, clock=lambda: h.t)
+    res = why.scan_report(steps)
+    assert [r["target_deg"] for r in res] == [-20, -10, 25] and all(r["frames"] == 2 and r["incomplete"] is None for r in res)
+    assert all(abs(r["head"]["pitch_deg"] - r["target_deg"]) <= 1.5 for r in res)
+    for r in res[:2]:  # 標籤在畫面裡；鏡頭抬高，標籤往畫面下方走
+        assert set(r["small"]["left"]["as_is"]["side_px"]) == {100, 101} and r["small"]["left"]["mirrored"]["side_px"] == {}
+        assert r["full"]["right"]["as_is"]["side_px"][100] == pytest.approx(66, abs=5) and r["match"]["as_is"]["score"] > 0.9
+    assert res[0]["match"]["as_is"]["v"] < res[1]["match"]["as_is"]["v"]
+    assert res[2]["small"]["left"]["as_is"]["side_px"] == {} and res[2]["match"]["as_is"]["score"] < 0.9
+    json.dumps(res)
+
+
+def test_scan_says_when_the_head_never_gets_there():
+    h = Head(stuck=True)
+    steps = why.scan(h, h.status, [-10, 5], h.move, clock=lambda: h.t)
+    assert steps[0]["incomplete"] is None and steps[1]["frames"] == [] and steps[1]["incomplete"] == "not_reached"
+    assert h.asked.count(5) >= 4  # 沒到之前一直重送
+    assert "full" not in why.scan_report(steps)[1]
+
+
+def test_scan_stops_at_the_total_time_limit():
+    h = Head(stuck=True)
+    steps = why.scan(h, h.status, list(range(5, 45)), h.move, max_s=20.0, clock=lambda: h.t)
+    assert h.t < 22.0 and len(steps) < 6
 
 
 def test_never_writes_images():

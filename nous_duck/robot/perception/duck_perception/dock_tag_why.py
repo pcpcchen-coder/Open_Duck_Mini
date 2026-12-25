@@ -17,12 +17,13 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 
 import cv2
 import numpy as np
 
 from .dock_tag_check import _head, _stop_on_signals, collect
-from .tag_detect import MAX_ID, TagDetector
+from .tag_detect import MAX_ID, SHARPEN_GAIN, SHARPEN_SIGMA_PX, TagDetector
 
 MODES = ("1280x360:YUYV:20", "2560x720:MJPG:30")
 FRAMES, MAX_S = 10, 8.0
@@ -43,10 +44,19 @@ def strip(side: float, blur: float) -> np.ndarray:
     return cv2.GaussianBlur(small, (0, 0), blur, borderType=cv2.BORDER_REPLICATE)
 
 
+def both_eyes(frame) -> tuple[np.ndarray, np.ndarray]:
+    return tuple(e if e.ndim == 2 else cv2.cvtColor(e, cv2.COLOR_BGR2GRAY) for e in (frame.left, frame.right))
+
+
+def _narrow(gray: np.ndarray) -> np.ndarray:
+    h, w = gray.shape
+    return gray if w == WIDTH else cv2.resize(gray, (WIDTH, round(h * WIDTH / w)), interpolation=cv2.INTER_AREA)
+
+
 def match(gray: np.ndarray) -> dict:
     """最像的地方：分數（−1～1）、黑框邊長、模糊程度、紙條中心在畫面的位置（0～1，左上是 0,0）、
     那一塊的明暗差（標籤是黑白的，差很大；牆面很小）。"""
-    g = gray if gray.shape[1] == WIDTH else cv2.resize(gray, (WIDTH, round(gray.shape[0] * WIDTH / gray.shape[1])), interpolation=cv2.INTER_AREA)
+    g = _narrow(gray)
 
     g = g.astype(np.float32)
 
@@ -89,6 +99,68 @@ def explain(eyes: list[np.ndarray]) -> dict:
     return out
 
 
+def look_numbers(left: np.ndarray, right: np.ndarray) -> dict:
+    """一張左右眼畫面 → 數字，兩眼各一份。只用快的找法，`quads` 是找到但認不出編號的四邊形數。"""
+    det, out = TagDetector(None), {}
+    for eye, img in (("left", left), ("right", right)):
+        gray = det.prepare(img)
+        one: dict = {"light": light(gray)}
+        for name, g in (("as_is", gray), ("mirrored", np.ascontiguousarray(gray[:, ::-1]))):
+            sides: dict[int, float] = {}
+            quads = 0
+            soft = cv2.GaussianBlur(g, (0, 0), SHARPEN_SIGMA_PX)
+            for finder, image in ((det._finders[1][0], g), (det._sharp_finder, cv2.addWeighted(g, 1 + SHARPEN_GAIN, soft, -SHARPEN_GAIN, 0))):
+                found, ids, rejected = finder.detectMarkers(image)
+                quads = max(quads, len(rejected))
+                for q, i in zip(found, [] if ids is None else np.asarray(ids).ravel()):
+                    q = np.asarray(q, dtype=np.float64).reshape(4, 2)
+                    sides.setdefault(int(i), round(float(np.mean(np.linalg.norm(q - np.roll(q, 1, axis=0), axis=1))), 1))
+            one[name] = {"side_px": sides, "quads": quads}
+        out[eye] = one
+    return out
+
+
+def scan(source, status_fn, angles, move, n: int = 2, per_angle_s: float = 6.0, max_s: float = 90.0, tol_deg: float = 1.5, clock=time.monotonic) -> list[dict]:
+    """頭逐一停在 `angles`（總俯仰，度），每個角度收 `n` 張左右眼灰階畫面。**只收不算**，鏡頭關掉之後再交給 `scan_report`。
+
+    `move(角度)` 由呼叫端提供：只送出指令、馬上回來；沒到之前約每秒會再叫一次。這裡不直接動頭。
+    只收讀回值離目標 `tol_deg` 以內的畫面。鏡頭由呼叫端開、呼叫端關（要用 `finally`）；總共超過 `max_s` 就不再往下。
+    """
+    t0, out = clock(), []
+    for a in angles:
+        left_s = max_s - (clock() - t0)
+        if left_s <= 0:
+            break
+        t1, frames, why = clock(), [], "not_reached"
+        while len(frames) < n and clock() - t1 < min(per_angle_s, left_s):
+            move(a)
+            got, bad = collect(source, status_fn, n - len(frames), 1.0, clock, keep=both_eyes)
+            near = [(f, h) for f, h in got if abs(h.pitch - a) <= tol_deg]
+            frames += near
+            why = bad or ("not_reached" if len(near) < len(got) else why)
+        out.append({"target_deg": a, "frames": frames, "incomplete": None if len(frames) >= n else why})
+    return out
+
+
+def scan_report(steps: list[dict]) -> list[dict]:
+    """`scan` 的結果 → 每個角度一個 dict，只有數字。**先關鏡頭再呼叫**。
+
+    畫面比 640 寬時，`small` 是縮到 640 寬再認一次：原生認得到、縮小認不到，就是解析度不夠。`match` 只看左眼，縮到 640 寬算。
+    """
+    out = []
+    for step in steps:
+        r = {"target_deg": step["target_deg"], "frames": len(step["frames"]), "incomplete": step["incomplete"], "head": _head([h for _, h in step["frames"]])}
+        if step["frames"]:
+            left, right = step["frames"][-1][0]
+            r["full"] = look_numbers(left, right)
+            small = [_narrow(e) for e in (left, right)]
+            if left.shape[1] > WIDTH:
+                r["small"] = look_numbers(*small)
+            r["match"] = {"as_is": match(small[0]), "mirrored": match(np.ascontiguousarray(small[0][:, ::-1]))}
+        out.append(r)
+    return out
+
+
 def main() -> int:  # pragma: no cover - 要真的鏡頭與 duckd
     from .camera_service import read_privacy
     from .eyes_gate import request_duckd
@@ -100,13 +172,12 @@ def main() -> int:  # pragma: no cover - 要真的鏡頭與 duckd
         print("隱私設定不准開鏡頭", file=sys.stderr)
         return 1
     _stop_on_signals()
-    both = lambda f: tuple(cv2.cvtColor(e, cv2.COLOR_BGR2GRAY) for e in (f.left, f.right))  # noqa: E731
     got, res = {}, {}
     try:
         for mode in MODES:
             source = UvcStereoSource(mode=parse_mode(mode))
             try:
-                got[mode] = collect(source, lambda: request_duckd({"cmd": "status"}), FRAMES, MAX_S, keep=both)
+                got[mode] = collect(source, lambda: request_duckd({"cmd": "status"}), FRAMES, MAX_S, keep=both_eyes)
             finally:
                 source.close()
     except CameraError as exc:  # 第二次開不起來時，第一次的數字照樣印
