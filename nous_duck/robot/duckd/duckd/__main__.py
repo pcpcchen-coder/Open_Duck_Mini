@@ -327,7 +327,7 @@ def main() -> int:
                    help="委託單：接上叫人的程式（duck-voice 也要加 --call-out；預設關。正式音檔還沒有，現在加了也不會出發）。要 --errand-launch")
     p.add_argument("--errand-return-home", action="store_true",
                    help="委託單：叫完試著自己回充電座（預設關＝留在原地）。要 --errand-launch、--dock-installed")
-    p.add_argument("--errand-find-tags", action="store_true", help="委託單：tapgo run 加 --find-tags（預設關）")
+    p.add_argument("--errand-find-tags", action="store_true", help="委託單：tapgo check、run 加 --find-tags（預設關）。開了以後，只算里程會太遠的回座，路上有標籤就會放行；實機驗證前不要開")
     p.add_argument("--errand-door-look", action="store_true", help="委託單：去程的 tapgo run 加 --door-look（預設關）")
     p.add_argument("--errand-dock-align", action="store_true",
                    help="委託單：回程的 tapgo 加 --dock-align，座前看標籤對準（預設關；旋轉中心還沒量，先不要在實機打開）。要 --errand-return-home")
