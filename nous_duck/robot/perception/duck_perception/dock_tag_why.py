@@ -22,7 +22,7 @@ import time
 import cv2
 import numpy as np
 
-from .dock_tag_check import _head, _stop_on_signals, collect
+from .dock_tag_check import _head, _stop_on_signals, collect, measure_uncalibrated
 from .tag_detect import MAX_ID, SHARPEN_GAIN, SHARPEN_SIGMA_PX, TagDetector
 
 MODES = ("1280x360:YUYV:20", "2560x720:MJPG:30")
@@ -120,8 +120,8 @@ def look_numbers(left: np.ndarray, right: np.ndarray) -> dict:
     return out
 
 
-def scan(source, status_fn, angles, move, n: int = 2, per_angle_s: float = 6.0, max_s: float = 90.0, tol_deg: float = 1.5, clock=time.monotonic) -> list[dict]:
-    """頭逐一停在 `angles`（總俯仰，度），每個角度收 `n` 張左右眼灰階畫面。**只收不算**，鏡頭關掉之後再交給 `scan_report`。
+def scan(source, status_fn, angles, move, n: int = 2, per_angle_s: float = 6.0, max_s: float = 90.0, tol_deg: float = 1.5, clock=time.monotonic, *, axis: str = "pitch") -> list[dict]:
+    """頭逐一停在 `angles`（度；`axis` 是 "pitch" 總俯仰或 "head_yaw" 左右），每個角度收 `n` 張左右眼灰階畫面。**只收不算**，鏡頭關掉之後再交給 `scan_report`。
 
     `move(角度)` 由呼叫端提供：只送出指令、馬上回來；沒到之前約每秒會再叫一次。這裡不直接動頭。
     只收讀回值離目標 `tol_deg` 以內的畫面。鏡頭由呼叫端開、呼叫端關（要用 `finally`）；總共超過 `max_s` 就不再往下。
@@ -135,7 +135,7 @@ def scan(source, status_fn, angles, move, n: int = 2, per_angle_s: float = 6.0, 
         while len(frames) < n and clock() - t1 < min(per_angle_s, left_s):
             move(a)
             got, bad = collect(source, status_fn, n - len(frames), 1.0, clock, keep=both_eyes)
-            near = [(f, h) for f, h in got if abs(h.pitch - a) <= tol_deg]
+            near = [(f, h) for f, h in got if abs(getattr(h, axis) - a) <= tol_deg]
             frames += near
             why = bad or ("not_reached" if len(near) < len(got) else why)
         out.append({"target_deg": a, "frames": frames, "incomplete": None if len(frames) >= n else why})
@@ -158,6 +158,62 @@ def scan_report(steps: list[dict]) -> list[dict]:
                 r["small"] = look_numbers(*small)
             r["match"] = {"as_is": match(small[0]), "mirrored": match(np.ascontiguousarray(small[0][:, ::-1]))}
         out.append(r)
+    return out
+
+
+def _where(det: TagDetector, gray: np.ndarray) -> tuple[dict[int, float], dict[int, float]]:
+    """正看、左右翻過來看，各認到的標籤中心橫向位置（像素，都換回 `gray` 自己的座標）。"""
+    w = gray.shape[1]
+    a = {i: float(q[:, 0].mean()) for i, q in det.corners(gray, IDS).items()}
+    b = {i: w - 1 - float(q[:, 0].mean()) for i, q in det.corners(np.ascontiguousarray(gray[:, ::-1]), IDS).items()}
+    return a, b
+
+
+def facing_report(steps: list[dict], mirror: bool, swap_eyes: bool, sizes: dict[int, float]) -> dict:
+    """頭左右轉幾度時收的畫面（`scan(..., axis="head_yaw")`）→ 取幀設定的左右對不對。**先關鏡頭再呼叫**。
+
+    - `px_per_deg`：頭每往左轉 1°，標籤在畫面裡移動幾像素。畫面沒有左右相反時是**正的**（名目約 +9）。
+      只靠讀回的頭角度，不靠標籤圖案、也不靠人說左右；所以分得出「畫面相反」和「紙印反了」。
+    - `disparity_px`：同一張標籤在左眼的位置減右眼的位置。兩眼順序對時是**正的**（1.25 m 名目約 +23）；整張鏡像不會改變它。
+    - `use`：該用的 `mirror`、`swap_eyes`；數字不夠清楚時是 None，不猜。
+    - `static`：照 `use` 把畫面轉對之後，用頭在正中間那一站算的 `measure_uncalibrated`。
+    """
+    det = TagDetector(None)
+    pts: dict[tuple[str, int], list[tuple[float, float]]] = {}
+    disp: list[float] = []
+    n = read_as_is = read_mirrored = 0
+    for step in steps:
+        for (left, right), head in step["frames"][:5]:
+            at = []
+            for eye, g in (("left", left), ("right", right)):
+                a, b = _where(det, g)
+                n, read_as_is, read_mirrored = n + 1, read_as_is + (len(a) == 2), read_mirrored + (len(b) == 2)
+                at.append(a or b)
+                for i, u in at[-1].items():
+                    pts.setdefault((eye, i), []).append((head.head_yaw, u))
+            disp += [at[0][i] - at[1][i] for i in at[0] if i in at[1]]
+    slopes = []
+    for v in pts.values():
+        yaw, u = np.array(v).T
+        if np.ptp(yaw) >= 8.0:
+            slopes.append(float(np.polyfit(yaw, u, 1)[0]))
+    out: dict = {"setting": {"mirror": mirror, "swap_eyes": swap_eyes}, "eye_pictures": n, "both_tags_read": {"as_is": read_as_is, "mirrored": read_mirrored},
+                 "px_per_deg": [round(min(slopes), 2), round(max(slopes), 2)] if slopes else None,
+                 "disparity_px": [round(min(disp), 1), round(max(disp), 1)] if disp else None,
+                 "steps": [{"target_deg": s["target_deg"], "frames": len(s["frames"]), "incomplete": s["incomplete"]} for s in steps], "use": None}
+    if len(slopes) != 4 or not disp or not 4.0 < min(map(abs, slopes)) or max(map(abs, slopes)) > 16.0 or min(slopes) * max(slopes) < 0:
+        return out
+    if min(map(abs, disp)) < 8.0 or min(disp) * max(disp) < 0:
+        return out
+    flip, exchange = slopes[0] < 0, disp[0] < 0
+    out["use"] = {"mirror": mirror != flip, "swap_eyes": swap_eyes != exchange}
+    # 畫面照頭的轉動擺正之後還是要翻過來才認得到：反的是紙，不是鏡頭
+    out["print_mirrored"] = (read_as_is if flip else read_mirrored) > (read_mirrored if flip else read_as_is)
+    middle = min(steps, key=lambda s: abs(s["target_deg"]))
+    # 整張翻回來會把兩眼也對調，所以翻或換只做一樣時，左眼來自原本的右眼
+    k = 1 if flip != exchange else 0
+    turn = (lambda g: np.ascontiguousarray(g[:, ::-1])) if flip else (lambda g: g)
+    out["static"] = measure_uncalibrated([(turn(f[k]), h) for f, h in middle["frames"]], sizes)
     return out
 
 

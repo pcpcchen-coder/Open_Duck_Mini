@@ -17,7 +17,7 @@ from duck_perception.camera import Frame
 from duck_perception.tag_detect import HeadAngles
 
 from test_camera_service import BANNED, _strings
-from test_dock_tag import picture, status, tags_at
+from test_dock_tag import CALIB, picture, status, tags_at
 
 
 def eyes(blur, tags=True, n=3, **kw):
@@ -112,7 +112,8 @@ class Head:
 
     ring_confirmed = True
 
-    def __init__(self, stuck=False):
+    def __init__(self, stuck=False, axis="pitch"):
+        self.axis = axis
         self.t, self.pitch, self.goal, self.stuck, self.asked = 0.0, -10.0, -10.0, stuck, []
         self.rng = np.random.default_rng(3)
         self.tags = [replace(x, id=201 - x.id) for x in tags_at("遠", self.rng)]
@@ -126,7 +127,8 @@ class Head:
         self.pitch += float(np.clip(self.goal - self.pitch, -1.0, 1.0))
 
     def status(self):
-        return {"ok": True, "head": {"actual_deg": {"neck_pitch": 0.0, "head_pitch": self.pitch, "head_yaw": 0.0, "head_roll": 0.0}, "actual_t": self.t}}
+        pitch, yaw = (self.pitch, 0.0) if self.axis == "pitch" else (-10.0, self.pitch)  # 轉的是哪一軸
+        return {"ok": True, "head": {"actual_deg": {"neck_pitch": 0.0, "head_pitch": pitch, "head_yaw": yaw, "head_roll": 0.0}, "actual_t": self.t}}
 
     def grab(self):
         self._tick()
@@ -150,6 +152,13 @@ def test_scan_stops_at_each_angle_and_reports_only_numbers():
     json.dumps(res)
 
 
+def test_scan_can_turn_the_head_sideways():
+    h = Head(axis="head_yaw")
+    steps = why.scan(h, h.status, [0, -8, 8], h.move, axis="head_yaw", clock=lambda: h.t)
+    assert [s["incomplete"] for s in steps] == [None] * 3
+    assert all(abs(a.head_yaw - s["target_deg"]) <= 1.5 and a.head_pitch == -10.0 for s in steps for _, a in s["frames"])
+
+
 def test_scan_says_when_the_head_never_gets_there():
     h = Head(stuck=True)
     steps = why.scan(h, h.status, [-10, 5], h.move, clock=lambda: h.t)
@@ -162,6 +171,50 @@ def test_scan_stops_at_the_total_time_limit():
     h = Head(stuck=True)
     steps = why.scan(h, h.status, list(range(5, 45)), h.move, max_s=20.0, clock=lambda: h.t)
     assert h.t < 22.0 and len(steps) < 6
+
+
+@pytest.fixture(scope="module")
+def turned():
+    """頭左右轉 −8°、0°、+8° 的合成雙眼畫面（正確的左眼、右眼）。右眼＝標籤往左移一個基線再畫。"""
+    rng = np.random.default_rng(3)
+    tags = [replace(x, id=201 - x.id) for x in tags_at("遠", rng)]
+    b = CALIB.rectified.baseline_m
+    out = []
+    for yaw in (-8, 0, 8):
+        h, c = HeadAngles(0.0, -10.0, float(yaw)), np.radians(yaw)
+        shifted = [replace(t, x=t.x - b * np.sin(c), y=t.y + b * np.cos(c)) for t in tags]
+        out.append((h, picture(tags, rng, h, blur_px=1.2), picture(shifted, rng, h, blur_px=1.2)))
+    return out
+
+
+def seen_through(turned, raw_mirrored, raw_swapped, print_mirrored, mirror, swap):
+    """照鏡頭真正的樣子排出原始併排畫面，再走 `UvcStereoSource` 真的切法。紙印反：畫面翻過來再把頭的轉向也反過來。"""
+    cut = SimpleNamespace(mode=uvc.DEFAULT_MODE, mirror=mirror, rotate_180=False, swap_eyes=swap)
+    steps = []
+    for h, left, right in turned:
+        if print_mirrored:
+            left, right, h = right[:, ::-1], left[:, ::-1], replace(h, head_yaw=-h.head_yaw)
+        raw = np.hstack([right, left] if raw_swapped else [left, right])
+        raw = np.dstack([raw[:, ::-1] if raw_mirrored else raw] * 3)
+        f = Frame(1, 0.0, *uvc.UvcStereoSource._split(cut, raw), mock=True)
+        steps.append({"target_deg": h.head_yaw, "frames": [(why.both_eyes(f), h)] * 2, "incomplete": None})
+    return why.facing_report(steps, mirror, swap, {100: 0.075, 101: 0.075})
+
+
+@pytest.mark.parametrize("raw_mirrored", [False, True])
+@pytest.mark.parametrize("raw_swapped", [False, True])
+@pytest.mark.parametrize("print_mirrored", [False, True])
+def test_turning_the_head_finds_the_right_setting(turned, raw_mirrored, raw_swapped, print_mirrored):
+    r = seen_through(turned, raw_mirrored, raw_swapped, print_mirrored, mirror=True, swap=False)
+    assert r["use"] == {"mirror": raw_mirrored, "swap_eyes": raw_swapped} and r["print_mirrored"] is print_mirrored
+    assert all(v["seen"] == (0 if print_mirrored else 2) for v in r["static"]["tags"].values())
+    again = seen_through(turned, raw_mirrored, raw_swapped, print_mirrored, **{"mirror": raw_mirrored, "swap": raw_swapped})
+    assert again["use"] == r["use"] and again["px_per_deg"][0] > 7 and 18 < again["disparity_px"][0] <= again["disparity_px"][1] < 28
+
+
+def test_setting_is_not_guessed_without_enough_turn(turned):
+    r = seen_through(turned[1:2], True, False, False, mirror=True, swap=False)
+    assert r["use"] is None and "static" not in r
 
 
 def test_never_writes_images():
