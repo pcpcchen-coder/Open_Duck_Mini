@@ -147,7 +147,7 @@
   - `blocked`：請求有效但沒照做的原因（parked／relaxed／estop／rest／conversation／gesture／local／tracking）。它解決了一個問題：duckd 現在的 `owner` 在沒有其他來源時預設是 `conversation`，光看 owner 分不出「對話在用頭」和「沒人用」。
 - 感知把讀回的 `pitch_deg`／`yaw_deg` 與 `at_pose`、`owner`、`blocked` 照抄進送給導航的 `head`（§8.2）。導航只看感知的 `valid` 與 `head`，不自己讀 duckd，看到 `valid` 才前進。
 - 導航的計時器照 `blocked` 與 `at_pose` 分（C 線照這個接）：
-  - `blocked` 是 gesture、local、tracking：被借走，算 60 s 上限（暫定）；是 conversation：停著等，一趟累計最多 5 分鐘（§2.1 的 2026-12-25 修訂）；
+  - `blocked` 是 gesture、local、tracking：被借走，算 60 s 上限（暫定）；是 conversation：停著等，一趟累計最多 5 分鐘（§2.1 的 2026-12-25 修訂），停了 3 秒（暫定）才接著走，免得 Nous 查東西（`working`，不算對話）的空檔就起步；
   - parked、relaxed、rest：頭不能用，runner 直接失敗、不等 10 s（整合線定，照 A 線的建議；導航不該自己叫醒頭的舵機）。回報 `lost`＋`vision_unavailable`＋`sensor_reason: head_pose`＋`blocked`。從控制台地圖啟動的任務（ADR-0030）開始前會先呼叫 duckd 的 rise 讓頭出力，所以開始時頭是出力的；有鏡頭導航時看路請求優先於 rise 的停留；
   - estop：duckd 停車、關扭力，runner 本來就照 drive 狀態先失敗（`cause: estop`），不經看不清楚的計時；
   - 沒有 `blocked`、`at_pose` 是 false（頭沒擺到位）：算 10 s。
