@@ -46,7 +46,7 @@ from .homebase import _atomic_write, load_map_with_home, read_home
 from .localization import Localizer
 from .mapfile import Dock, DuckMap, MapError
 from .planner import CostMap, PlanError, plan_path
-from .runner import LOOK_UP, default_socket, stage1_navigator, unix_request
+from .runner import default_socket, stage1_navigator, unix_request
 from .tagpredict import WHY as TAG_WHY, judge
 
 POSE_FORMAT = "duck-pose"
@@ -1324,7 +1324,11 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
         return _run_cli(a, duck_map, target, request, boot, stdin, stdout, dcfg)
     # check 不聽停止句，也不開鏡頭的埠：這裡只查參數，和 run 同一套限制
     # duckd 出發前要算抬頭夠不夠高：告訴它這一版抬頭看時會要固定姿勢（舊版沒有這一欄，duckd 就用對話姿勢算）
-    extra = {"look_pose": LOOK_UP} if a.errand else {}
+    extra = {"look_pose": "look_up"} if a.errand else {}
+    if a.dock_align:  # 座前那幾次看標籤用的姿勢（標籤貼得低時是 dock_look）：duckd 要確定自己有這個姿勢才出發
+        from .dockalign import AlignConfig, dock_look_pose
+
+        extra["dock_look_pose"] = dock_look_pose(duck_map, AlignConfig())
     bad = errand_problem(target, "voice", a.speed, a.turn_rate, a.front_camera) if a.errand else None
     if bad is not None:
         _out({"ok": False, "code": bad, "message": _msg(bad), "target": target_json(target), "mock": duck_map.synthetic, **extra}, stdout)

@@ -17,7 +17,7 @@ from duck_nav.doorview import above_door
 from duck_nav.geometry import Pose2D
 from duck_nav.mock_sensors import HeadTagCamera
 from duck_nav.runner import NavRunner, stage1_navigator
-from duck_nav.tagview import HEAD_UP_DEG
+from duck_nav.tagview import DOCK_LOOK_DEG, HEAD_UP_DEG
 from test_errand import DOOR, HALL, WALLS, _rig, tapgo
 from test_head_look import LookRig
 from test_runner_fake_duckd import START
@@ -302,7 +302,7 @@ class FakePerception:
             t0 = self.active[0][0] + self.talk[0]
             talking = t0 <= now < t0 + self.talk[1]
             if now >= t0:
-                raised = not talking and up and any(t >= t0 + self.talk[1] and q.get("pose") == "look_up" for t, q in r.looks)
+                raised = not talking and up and any(t >= t0 + self.talk[1] and q.get("pose") in ("look_up", "dock_look") for t, q in r.looks)
         self.up_since = (self.up_since or now) if raised else None
         look = self.reqs.update(self._status(), now)
         if look is None:
@@ -311,7 +311,8 @@ class FakePerception:
         if len(self.active) == 1:
             assert now == self.first_sent  # 第一包請求就對得上心跳
         self.seq += 1
-        head = tl.HeadAngles(HEAD_UP_DEG, 0.0, 0.0)
+        pitch = DOCK_LOOK_DEG if heads and heads[0].get("pose") == "dock_look" else HEAD_UP_DEG
+        head = tl.HeadAngles(pitch, 0.0, 0.0)
         ready = raised and now - self.up_since > 1.0 and not self.never_up
         why = "ok" if ready else "head_pose" if talking or self.never_up else "head_moving"
         self.said.append((look.req, now, why))
@@ -322,7 +323,7 @@ class FakePerception:
         else:
             pose = Pose2D(r.true[0], r.true[1], r.yaw0 + r.fake.gyro.true_yaw)
             tags = [tl.TagPose(o.tag_id, o.x, o.y, 0.9, o.yaw, o.sigma_xy, o.sigma_yaw, 1.0, False)
-                    for o in self.tagcam.observe(pose, HEAD_UP_DEG) if o.tag_id in look.sizes] if ready else []
+                    for o in self.tagcam.observe(pose, pitch) if o.tag_id in look.sizes] if ready else []
             m = tl.observations_message(look, self.seq, now, why, head, tags, True)
             assert tl.check_message(m) is None
         self.wire.inbox.append(json.dumps(m).encode())

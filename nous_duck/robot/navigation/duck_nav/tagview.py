@@ -21,6 +21,7 @@ DEG = math.pi / 180.0
 CAM_OFFSET_DEG = 3.0
 LOOK_DOWN_DEG = -38.0 + CAM_OFFSET_DEG  # −35
 HEAD_UP_DEG = 5.0 + 17.2 + CAM_OFFSET_DEG  # 約 +25
+DOCK_LOOK_DEG = 0.0 - 10.0 + CAM_OFFSET_DEG  # −7；座前看椅背高度的標籤（名目角度，沒有實機量測；實際角度只在 duckd 定）
 
 
 @dataclass(frozen=True)

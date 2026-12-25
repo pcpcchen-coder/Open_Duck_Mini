@@ -51,7 +51,7 @@ class ShiftRig(ErrandRig):
 class World:
     """一隻假的鴨子＋真的命令列。`run(...)` 等於 duckd 開一次 `tapgo run`。"""
 
-    def __init__(self, homed, tmp_path, monkeypatch, tl, dock_tags=(-0.15, 0.15), answers=True, route=ROUTE_TAGS):
+    def __init__(self, homed, tmp_path, monkeypatch, tl, dock_tags=(-0.15, 0.15), answers=True, route=ROUTE_TAGS, dock_z=0.7, dock_size=0.15):
         p, _, doc = homed
         self.path, self.state = p, tmp_path / "state"
         dock = T.DockCfg(doc).dock()
@@ -64,8 +64,8 @@ class World:
         tags = [(i, *t) for i, t in enumerate(route)]
         for i, y in enumerate(dock_tags):
             q = compose(dock.pose, Pose2D(0.06, y, 0.0))
-            tags.append((100 + i, q.x, q.y, q.yaw, 0.7))
-        d["tags"] = [{"id": i, "family": "tag36h11", "size_m": 0.15, "pose": {"x": x, "y": y, "z": z, "yaw": yaw}} for i, x, y, yaw, z in tags]
+            tags.append((100 + i, q.x, q.y, q.yaw, dock_z))
+        d["tags"] = [{"id": i, "family": "tag36h11", "size_m": dock_size if i >= 100 else 0.15, "pose": {"x": x, "y": y, "z": z, "yaw": yaw}} for i, x, y, yaw, z in tags]
         p.write_text(json.dumps(d))
         m, _ = T.resolve_target(load_map(p), return_home=True, dock_installed=True, home=doc)
         self.rig = ShiftRig(m, m.dock.pose, start=T.dock_base(m.dock))
@@ -197,6 +197,23 @@ def test_no_reply_from_perception_stops_in_front_of_the_dock(homed, tmp_path, mo
     assert back["dock_align"]["realigns"] == 3 and {q["result"] for q in back["dock_align"]["looks"]} == {"not_seen"}
     assert not _backing(sent) and back["maybe_on_dock"] is False
     assert to_body(T.DockCfg(homed[2]).dock().pose, *w.rig.true)[0] > 1.0
+
+
+@pytest.mark.parametrize("paper", [False, True])
+def test_paper_tags_on_the_backrest_use_the_level_pose(homed, tmp_path, monkeypatch, capsys, tl, paper):
+    """兩張 75 mm 貼在上椅背（離地 0.34 m）：座前請 `dock_look`，路上仍是 `look_up`，整趟接上；標籤高的照舊只用 `look_up`。"""
+    kw = {"dock_tags": (-0.05, 0.05), "dock_z": 0.34, "dock_size": 0.075} if paper else {}
+    w = World(homed, tmp_path, monkeypatch, tl, **kw)
+    w.run(capsys, "--place", "living_near", "--find-tags")
+    code, back, _, sent = w.run(capsys, *BACK)
+    assert (code, back["errand"]["code"]) == (0, "docked"), back
+    poses = [s["pose"] for s in sent if s["cmd"] == "head-look" and "pose" in s]
+    assert set(poses) <= {"look_up", "dock_look"} and (poses[-1] == "dock_look") is paper and ("dock_look" in poses) is paper
+    check = ["check", "--map", str(w.path), "--state-dir", str(w.state), "--return-home", "--dock-installed", "--errand", "--front-camera"]
+    for extra, want in (([], None), (["--find-tags", "--dock-align"], "dock_look" if paper else "look_up")):
+        T.main(check + extra, request=w.rig.request, boot=None)
+        out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+        assert (out["look_pose"], out.get("dock_look_pose")) == ("look_up", want), out
 
 
 def test_alignment_alone_also_looks_for_tags_on_the_way(homed, tmp_path, monkeypatch, capsys, tl):
