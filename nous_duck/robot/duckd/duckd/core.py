@@ -117,9 +117,10 @@ RISE_HOLD_MAX_S = 60.0  # 本機 rise 的 hold_s 上限（ADR-0030：控制台�
 NAV_LOOK_TTL_MAX_S = 1.0
 #: 任務中停車抬頭看（找標籤、看門口）的固定姿勢（度；整合線 2026-12-25）。**名目值，沒有實機量測**；照頭部範圍夾。
 #: 和使用者設定的對話姿勢無關：對話姿勢可以調低，低了就看不到牆上的標籤
-LOOK_UP_POSE_DEG = {"neck_pitch": 5.0, "head_pitch": 17.0}
+#: 左右、側傾固定 0：不寫的話，頭會停在東張西望或轉向說話的人時的角度（2026-12-25 實機：停車看標籤時左右留在 2.2°、3.4°）
+LOOK_UP_POSE_DEG = {"neck_pitch": 5.0, "head_pitch": 17.0, "head_yaw": 0.0, "head_roll": 0.0}
 #: 座前對位看充電座上的矮標籤（中心離地約 0.34 m）：接近平視、略低（整合線 2026-12-25）。**名目值，沒有實機量測**；照頭部範圍夾
-DOCK_LOOK_POSE_DEG = {"neck_pitch": 0.0, "head_pitch": -10.0}
+DOCK_LOOK_POSE_DEG = {"neck_pitch": 0.0, "head_pitch": -10.0, "head_yaw": 0.0, "head_roll": 0.0}
 #: 導航可以要的固定姿勢（`head-look` 的 `pose`）。停留、時限、不抬的規則都一樣，只有角度不同
 TASK_POSES_DEG = {"look_up": LOOK_UP_POSE_DEG, "dock_look": DOCK_LOOK_POSE_DEG}
 #: 導航每 0.5 s 重送一次抬頭看的請求；這麼久沒再收到（導航當掉）就回對話姿勢
@@ -1451,7 +1452,8 @@ class Duckd:
 
     def up_pitch_deg(self, pose: str = "talk") -> float:
         """這個姿勢脖子＋頭合計抬多高（度，夾過範圍後）。出發前檢查用。"""
-        return math.degrees(sum(self._pose_goal(pose).values()))
+        goal = self._pose_goal(pose)
+        return math.degrees(goal["neck_pitch"] + goal["head_pitch"])
 
     def pose_off_deg(self, pose: str) -> float | None:
         """這個固定姿勢被頭部範圍夾掉多少（度，最多的那一軸）；不認得的名稱是 None。出發前檢查用。"""
