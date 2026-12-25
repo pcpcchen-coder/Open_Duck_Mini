@@ -138,6 +138,31 @@ def test_go_codes_at_the_door(home, reason, cause, data, code, call):
         assert q["call"] == "none" and q["code"] in ("not_reached", "stopped") and (trusted or q["near"] is None)
 
 
+@pytest.mark.parametrize("pose,sigma,call", [
+    (Pose2D(1.6, 4.8, 1.57), 0.05, "inside"),
+    (Pose2D(1.6, 4.8, 1.57), 0.29, "inside"),
+    (Pose2D(1.6, 4.3, 1.57), 0.20, "none"),  # 剛進門：可能還在門外
+    (Pose2D(1.6, 3.5, 1.57), 0.05, "at_door"),  # 在門外照原本的規則
+    (Pose2D(1.6, 1.5, 1.57), 0.05, "none"),
+])
+def test_blocked_inside_the_goal_room_calls_from_there(home, pose, sigma, call):
+    def f(reason="blocked", cause="front_obstacle", data=None, trusted=True):
+        return ER.summarize("go", started=True, ok=False, reason=reason, cause=cause, data=data or {}, duck_map=home, pose=pose,
+                            goal_xy=(2.6, 5.2), near="brother_room", trusted=trusted, sigma=sigma)
+
+    r = f()
+    assert r["call"] == call and (r["code"] == "room_reached") is (call == "inside") and r["code"] in ER.CODES["go"]
+    if call != "inside":
+        return
+    assert r["door"] is None and r["near"] == "brother_room" and f(cause=None)["code"] == "room_reached"  # 找不到路繞
+    # 位置不可信、安全停車、定位、逾時、被人停下：都不叫
+    assert f(trusted=False)["call"] == "none"
+    for reason, cause, data in (("blocked", "drive_mismatch", {}), ("blocked", None, {"detail": "gait_did_not_start"}), ("timeout", None, {}),
+                                ("lost", "dead_reckoning_limit", {}), ("lost", "vision_unavailable", {}), ("fell", None, {}),
+                                ("cancelled", "low_voltage", {}), ("cancelled", "tilt", {}), ("cancelled", "local_voice", {})):
+        assert f(reason, cause, data)["call"] == "none", (reason, cause)
+
+
 def test_return_codes():
     def f(**kw):
         return ER.summarize("return", **{"started": True, "ok": False, **kw})["code"]
@@ -193,6 +218,23 @@ def test_unsure_doorway_is_not_called_a_closed_door(homed, tmp_path, name, boxes
     assert rig.clock.t - t0 < 120  # 門前的站位被佔住時不會一直原地轉
     y = rig.true[1]
     assert 3.0 < y < 3.75  # 停在走廊側、離門口線有距離
+
+
+def test_blocked_in_front_of_the_goal_inside_the_room(homed, tmp_path):
+    """進了房間，目標前橫著一排東西繞不過去：就地叫，不做失敗音效。一般的「去某處」不受影響。"""
+    row = [(0.05, 4.95, 3.45, 5.05)]
+    seen = []
+    for errand in (True, False):
+        d = tmp_path / str(errand)
+        rig, m0, doc = _rig(homed, row, tmp=d)
+        h = m0.places["brother_room"]
+        m0 = replace(m0, places={**m0.places, "room_deep": replace(h, id="room_deep", x=2.8, y=5.3)})
+        go, _ = tapgo(rig, m0, doc, d, place="room_deep", errand=errand)
+        assert not go["ok"] and (go["reason"], go["cause"]) == ("blocked", "front_obstacle"), go
+        assert 4.2 < rig.true[1] < 4.9 and go["head_look"]["released"]["rise"] is True
+        seen.append((go.get("errand"), go["fail_express"] is None))
+    assert (seen[0][0]["code"], seen[0][0]["call"], seen[0][0]["door"]) == ("room_reached", "inside", None) and seen[0][1]
+    assert seen[1] == (None, False)
 
 
 def test_never_moves_forward_while_looking_at_the_door(homed, tmp_path):

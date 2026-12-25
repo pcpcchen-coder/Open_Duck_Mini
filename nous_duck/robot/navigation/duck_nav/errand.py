@@ -15,10 +15,12 @@ SPEED = 0.06
 TURN_RATE = 0.29
 #: 停在目的地房間的門口這麼近（m，離門中心）才在門口叫。門前站位 0.5 m，前面有箱子時會再退一點
 AT_DOOR_M = 0.95
+#: 離房間邊界要有這麼多才說「已經在房間裡」：位置不確定度的 2 倍，至少 0.10 m（假設值）
+IN_ROOM_SIGMAS, IN_ROOM_MIN_M = 2.0, 0.10
 #: 被人停下：不叫、不回去
 HUMAN_STOP = ("local_voice", "operator_preempted", "console_override", "console_gone")
 CODES = {
-    "go": ("arrived", "door_closed", "room_unreachable", "not_reached", "not_started", "stopped"),
+    "go": ("arrived", "room_reached", "door_closed", "room_unreachable", "not_reached", "not_started", "stopped"),
     "return": ("docked", "dock_unconfirmed", "return_failed", "not_started", "stopped"),
 }
 
@@ -37,6 +39,15 @@ def room_door(duck_map, pose, goal_xy):
     return d if math.hypot(pose.x - d.center[0], pose.y - d.center[1]) <= AT_DOOR_M else None
 
 
+def in_goal_room(duck_map, pose, goal_xy, sigma: float) -> bool:
+    """確定已經在目的地房間裡（把位置不確定度算進去）。靠近門口、靠牆而不確定的都不算。"""
+    here = None if pose is None else duck_map.room_at(pose.x, pose.y)
+    if here is None or here != duck_map.room_at(*goal_xy):
+        return False
+    x0, y0, x1, y1 = duck_map.rooms[here].rect
+    return min(pose.x - x0, x1 - pose.x, pose.y - y0, y1 - pose.y) >= max(IN_ROOM_SIGMAS * sigma, IN_ROOM_MIN_M)
+
+
 def _cannot_enter(reason, cause, data) -> bool:
     """因為「過不去」或「看不清楚」停下（不是安全、硬體、定位的原因）。"""
     if reason == "door_closed":
@@ -48,8 +59,8 @@ def _cannot_enter(reason, cause, data) -> bool:
 
 
 def summarize(leg: str, *, started: bool, ok: bool, reason=None, cause=None, data: dict | None = None,
-              duck_map=None, pose=None, trusted: bool = False, goal_xy=None, near: str | None = None) -> dict:
-    """一趟的結果 → `{leg, code, call, door, near}`。`trusted`：停下時的位置還可信（不確定度在上限內）。"""
+              duck_map=None, pose=None, trusted: bool = False, goal_xy=None, near: str | None = None, sigma: float = math.inf) -> dict:
+    """一趟的結果 → `{leg, code, call, door, near}`。`trusted`：停下時的位置還可信（不確定度在上限內）；`sigma`：那時的位置不確定度（m）。"""
     data = data or {}
     out = {"leg": leg, "code": None, "call": "none", "door": None, "near": near if trusted else None}
     if cause in HUMAN_STOP:
@@ -61,6 +72,8 @@ def summarize(leg: str, *, started: bool, ok: bool, reason=None, cause=None, dat
         out["code"] = "docked" if ok else "dock_unconfirmed" if unconfirmed else "return_failed"
     elif ok:
         out.update(code="arrived", call="inside")
+    elif reason == "blocked" and trusted and _cannot_enter(reason, cause, data) and in_goal_room(duck_map, pose, goal_xy, sigma):
+        out.update(code="room_reached", call="inside")  # 進了房間，被擋在目標前：就地叫（使用者 2026-12-25）
     else:
         door = room_door(duck_map, pose, goal_xy) if trusted and _cannot_enter(reason, cause, data) else None
         if door is None:
