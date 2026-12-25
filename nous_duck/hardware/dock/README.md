@@ -15,7 +15,7 @@ ADR-0004 已決定觸點在**背後**、鴨子**倒退**進座。倒退坐下這
 | 外觀 | 功能 |
 |---|---|
 | **屋頂山牆**＋圓窗 | 窗後裝一顆 RGB 燈當狀態燈（空座待機／充電中／充飽／異常）；煙囪只是裝飾 |
-| **上椅背**（像沙發靠墊，有一圈縫線溝） | 貼 AprilTag（tag36h11、ID 0、黑框 100 mm），中心離地 340 mm，接近鴨子鏡頭高度（約 370 mm） |
+| **上椅背**（像沙發靠墊，有一圈縫線溝） | 貼兩張 AprilTag（tag36h11，面對充電座時左 100、右 101，黑框 75 mm），中心離地 340 mm，接近鴨子鏡頭高度（約 370 mm）。見 [1.1](#11-標籤) |
 | **V 形導引座**（椅墊的位置） | 接住鴨子背後的觸點凸台；45° 斜面把左右偏差推回中間；4 支彈簧頂針 |
 | **中椅背** | 裝 V 形導引座，長槽孔可以上下調 ±15 mm，配合鴨子實際站高 |
 | **底座** | 電子艙：USB-C 5 V 輸入、控制板、開關電路 |
@@ -27,7 +27,22 @@ ADR-0004 已決定觸點在**背後**、鴨子**倒退**進座。倒退坐下這
 |---|---|
 | ![倒退進座](images/dock_backing_in_side.png) | ![爆炸圖](images/dock_exploded.png) |
 
-鴨子在預備點（充電座前方 50 cm）面向充電座時，頭上鏡頭看到的畫面（渲染示意；鏡頭高度 370 mm、AR0144 水平視角 65°、1280×720）：AprilTag 邊長約 196 px，OpenCV 能讀回 ID 0。
+### 1.1 標籤
+
+**現在的做法（2026-12-25 起）**：兩張 75 mm 的標籤印在同一條紙上，直接貼在上椅背正中間。面對充電座，左邊是 ID 100、右邊是 ID 101，中心相距 100 mm。列印檔、貼法與要量的數字在 [`tags/`](tags/README.md)；為什麼選這個方案見[三個矮方案的比較](../../docs/validation/dock-low-tag-options-2026-12-25.md)。
+
+![貼的位置（示意，未實機）](images/tag_position.png)
+
+| 狀態（2026-12-25） | |
+|---|---|
+| 貼上 | 使用者已貼好 |
+| 實際尺寸 | 尚未回報 |
+| 鏡頭認不認得到 | 尚未驗證 |
+| 程式 | duckd 的座前姿勢已合併；導航（[pcpcchen-coder/Open_Duck_Mini#442](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/442)）與感知（[pcpcchen-coder/Open_Duck_Mini#446](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/446)）尚未合併；三邊都沒有部署 |
+
+**原始設計（v0，保留備查）**：單張 tag36h11 ID 0、黑框 100 mm，貼在上椅背的對位框內，中心同樣離地 340 mm。改成兩張，是因為單張推算的倒退誤差超過上限。`cad/` 的程式、上椅背的淺溝與下面的渲染圖仍是這個設計。
+
+（原始設計）鴨子在預備點（充電座前方 50 cm）面向充電座時，頭上鏡頭看到的畫面（渲染示意；鏡頭高度 370 mm、AR0144 水平視角 65°、1280×720）：AprilTag 邊長約 196 px，OpenCV 能讀回 ID 0。
 
 ![鴨子鏡頭視角](images/duck_eye_view_50cm.png)
 
@@ -111,15 +126,16 @@ ADR-0004 已決定觸點在**背後**、鴨子**倒退**進座。倒退坐下這
 | [`dock_plinth.stl`](stl/dock_plinth.stl) | 底座／電子艙 | **必印** | 60 × 200 × 50 | 正面朝下 | 119 g |
 | [`dock_backrest_mid.stl`](stl/dock_backrest_mid.stl) | 中椅背（裝 V 形座） | **必印** | 200 × 200 × 50 | 正面朝下 | 229 g |
 | [`dock_rear_cover.stl`](stl/dock_rear_cover.stl) | 電子艙後蓋 | **必印** | 59 × 199 × 2 | 平放 | 26 g |
-| [`dock_backrest_upper.stl`](stl/dock_backrest_upper.stl) | 上椅背（AprilTag） | 建議 | 160 × 200 × 30 | 正面朝下 | 161 g |
+| [`dock_backrest_upper.stl`](stl/dock_backrest_upper.stl) | 上椅背（AprilTag） | 建議；要貼標籤就要印 | 160 × 200 × 30 | 正面朝下 | 161 g |
 | [`dock_roof.stl`](stl/dock_roof.stl) | 屋頂（狀態燈窗、煙囪） | 建議 | 90 × 200 × 30 | 正面朝下 | 81 g |
 | [`dock_arm_left.stl`](stl/dock_arm_left.stl)、[`dock_arm_right.stl`](stl/dock_arm_right.stl) | 扶手（中空、底部開口） | 選印（外觀） | 198 × 84 × 136 | 底面朝下直立 | 各 249 g |
 | [`body_back_dock.stl`](stl/body_back_dock.stl) | 一體式改裝背殼 | 只有重印背殼時 | 48 × 110 × 125 | 同上游 | 99 g |
-| [`dock_apriltag_tag36h11_id0.svg`](stl/dock_apriltag_tag36h11_id0.svg) | AprilTag 紙本 | **必印**（紙） | 145 × 153（含裁切留白與說明文字） | 以 100% 列印、不要縮放 | — |
+| [`dock_tags_A_v1_A4.pdf`](tags/dock_tags_A_v1_A4.pdf) | AprilTag 貼紙（ID 100、101） | **必印**（紙） | A4 橫放，裁成 194 × 94 | 100% 實際大小、霧面紙 | — |
+| [`dock_apriltag_tag36h11_id0.svg`](stl/dock_apriltag_tag36h11_id0.svg) | 原始設計的 AprilTag 紙本（ID 0） | 不用印，已由上一列取代 | 145 × 153（含裁切留白與說明文字） | 以 100% 列印、不要縮放 | — |
 
 - 只印「必印」：充電座約 520 g；加上建議件約 760 g；全部約 1.26 kg。
 - 屋頂圓窗可以用白色或半透明 PETG 印一片小圓片當燈罩，或在窗後貼一張描圖紙。
-- AprilTag：印完用尺量**黑框邊長要是 100 mm**；建議貼霧面膠帶或護貝（避免反光），貼在上椅背的對位框內。
+- AprilTag：印完用尺量**黑框邊長要是 75 mm**；用霧面紙（避免反光），照 [`tags/`](tags/README.md) 貼在上椅背正中間。
 
 ## 5. 五金與電子零件
 
@@ -153,7 +169,7 @@ ADR-0004 已決定觸點在**背後**、鴨子**倒退**進座。倒退坐下這
 4. 底座 → 中椅背（從電子艙裡往上鎖 4 顆）→ 上椅背（從中椅背後面往上鎖 4 顆）→ 屋頂（2 顆）。
 5. 電子艙：控制板放底座，USB 線從後蓋下緣的缺口進來；頂針的線從中椅背底部的孔下來；狀態燈的線從中央的走線孔一路往上到屋頂圓窗。鎖上後蓋。
 6. 扶手：從椅背內側各鎖 3 顆。
-7. 貼 AprilTag。
+7. 貼 AprilTag（[貼法](tags/README.md)）。
 8. 鴨子這邊：鑽線孔、焊觸片、裝觸點板、接 2.2 節的電路。
 9. **高度校正**：讓鴨子以步態的站姿倒退坐進去，在頂針尖端塗一點白板筆，看觸片上的印子是否在上下的中間；不在中間就鬆開 V 形座的 4 顆螺絲上下調整（±15 mm）。
 
@@ -168,7 +184,8 @@ ADR-0004 已決定觸點在**背後**、鴨子**倒退**進座。倒退坐下這
 | 頂針落在觸片上 | 左右餘裕 4 mm（坐好後只剩 2 mm 晃動）；上下：兩支都接觸 ±9.5 mm、至少一支接觸 ±30.5 mm；前傾後仰 ±3° 仍接觸 |
 | 倒退進座的捕捉範圍 | 左右偏 ±34 mm、偏航 ±5°：第一個碰到的都是凸台與 V 形座 |
 | 外掛觸點板 | 單一實體、與原殼零重疊、貼合面積約 64 cm²；凸台不伸進電池艙、不擋原有圓孔 |
-| AprilTag | OpenCV 讀回 ID 0；渲染的鴨子鏡頭畫面（50 cm）也讀得到 |
+| AprilTag（貼紙 ID 100、101） | 列印檔的圖案讀回 100（左）、101（右），黑框 75 mm、中心相距 100 mm；沒有實機 |
+| AprilTag（原始設計） | OpenCV 讀回 ID 0；渲染的鴨子鏡頭畫面（50 cm）也讀得到 |
 
 **還沒驗證**：實際列印尺寸與公差、頂針與黃銅片的接觸電阻、鴨子實機站高與晃動、倒退步態能不能穩定走進 V 形座、充電座被推動的距離、電路門檻、充電板輸入規格。
 
@@ -214,7 +231,9 @@ python -m dock_cad.render --three /path/to/three.module.js
 | `cad/dock_cad/body_back_mod.py` | 觸點凸台、外掛觸點板、一體式背殼 |
 | `cad/dock_cad/dock_parts.py` | 充電座各零件 |
 | `cad/dock_cad/fit.py` | 干涉、對位、捕捉範圍計算 |
-| `cad/dock_cad/tag.py` | AprilTag SVG |
+| `cad/dock_cad/tag.py` | AprilTag 圖案；原始設計的 SVG |
+| `cad/dock_cad/tag_sheet.py` | 現在用的貼紙列印檔（PDF） |
+| `cad/dock_cad/tag_position_drawing.py`、`tag_options_drawing.py` | 貼的位置圖、方案比較圖（需要 matplotlib，CI 不跑） |
 | `cad/dock_cad/build.py` | 輸出 STL、SVG、`parts.json` |
 | `cad/dock_cad/render.py` | 示意圖 |
 | `cad/dock_cad/electrical.py` | 充電座電路的元件值、偵測門檻、壓降計算（測試：`cad/tests/test_electrical.py`） |
