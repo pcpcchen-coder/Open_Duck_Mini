@@ -288,9 +288,10 @@ class World:
         like = next(q for q in d["places"] if q["id"] == "hallway")
         d["places"] += [{**like, "id": i, "room": room, "pose": [x, y]} for i, (room, x, y) in PLACES.items()]
         tags = [(i, *t) for i, t in enumerate(ROUTE_TAGS)]
-        ys, z_dock, size = ((-0.05, 0.05), 0.34, 0.075) if self.low_tags else ((-0.15, 0.15), 0.7, 0.15)  # 低的：直接貼在上椅背
+        # 低的：直接貼在上椅背，椅背正面在觸點平面後 12 mm（`dock_cad.params.BACK_FRONT_X`）；高的是停用的立板，位置是假設
+        x_dock, ys, z_dock, size = (-0.012, (-0.05, 0.05), 0.34, 0.075) if self.low_tags else (0.06, (-0.15, 0.15), 0.7, 0.15)
         for i, y in enumerate(ys):
-            q = compose(dock.pose, Pose2D(0.06, y, 0.0))
+            q = compose(dock.pose, Pose2D(x_dock, y, 0.0))
             tags.append((100 + i, q.x, q.y, q.yaw, z_dock))
         d["tags"] = [{"id": i, "family": "tag36h11", "size_m": size if i >= 100 else 0.15, "pose": {"x": x, "y": y, "z": z, "yaw": yaw}} for i, x, y, yaw, z in tags]
         p.write_text(json.dumps(d))

@@ -46,6 +46,7 @@ ERRAND_LAYOUTS = {"none": [], "tags3": LAYOUTS["end2_door1"], "tags3_dock": LAYO
 #: `paper`＝兩張 75 mm 直接貼在上椅背（離地 0.34 m），座前用 `dock_look`；鏡頭高度與距離誤差照這個姿勢與大小改
 DOCK_TAGS = {"dock1": (0.0,), "dock2": (-0.15, 0.15), "paper": (-0.05, 0.05)}
 PAPER_SIZE_M, PAPER_Z, PAPER_CAM_Z = 0.075, 0.34, 0.414
+#: `DOCK_TAG_X` 是地圖座標：充電座原點（觸點平面）在合成的家是 x = 0.07，所以標籤在觸點平面後 10 mm
 DOCK_TAG_X, DOCK_TAG_Z = 0.06, 0.70
 CLOSED_DOOR = (1.2, 3.97, 2.0, 4.03)
 PLUG_EVERY_S = 10.0

@@ -104,6 +104,53 @@ def test_a_missing_tag_still_costs_a_stop(synthetic):
                for i in _predict(m).used)
 
 
+def test_judge_makes_the_missing_tag_cost_a_stop(synthetic, monkeypatch):
+    """「少一張也過」要當成看不到（白停一次），不是從地圖拿掉；充電座上的整組一起算。"""
+    dock = [(0.06, 1.5 + y, 0.0, 0.34) for y in (-0.05, 0.05)]
+    m, chk = _map(synthetic, ROUTE + dock), T.Checker(synthetic)
+    ids, calls = frozenset({3, 4}), []
+    assert frozenset(TP.dock_tags(m, TP.AlignConfig())) == ids
+
+    def predict(duck_map, *a, missing=frozenset()):
+        calls.append((duck_map is m, missing))
+        return TP.TagPrediction(True, 0.1, 0.1, (0, 1, 3), 3)
+
+    monkeypatch.setattr(TP, "predict_tags", predict)
+    TP.judge(m, chk.cfg, chk.cm, FAR.pose, 0.1, 0.1, [], 0.06, 0.29, None, True)
+    assert all(same for same, _ in calls)
+    assert calls[0][1] == frozenset() and {q for _, q in calls[1:]} == {frozenset({0}), frozenset({1}), ids}
+
+
+def _looks(monkeypatch, views, missing, **cfg):
+    """直線走 2 m，沿路一直看得到 `views`（方向，相對地圖）；回傳推算結果與轉去看的次數。"""
+    m = _map(_looks.map, [(9.0, 9.0, 0.0, 0.9)] * len(views))
+    chk = T.Checker(_looks.map)
+    monkeypatch.setattr(TP, "plan_views", lambda *a: list(enumerate(views)))
+    cm = type("Free", (), {"blocked_xy": lambda *a: False})()
+    return TP.predict_tags(m, replace(chk.cfg, **cfg), cm, Pose2D(0.0, 0.0, 0.0), 0.13, 0.05, [(0.0, 0.0), (2.0, 0.0)], 0.06, 0.29, missing=frozenset(missing))
+
+
+def test_a_missing_tag_is_only_looked_for_once_and_the_wasted_look_uses_time(synthetic, monkeypatch):
+    _looks.map = synthetic
+    al, keep = TP.AlignConfig, 5 * 8.0
+    # 0 號不在、1 號在另一個方向：第一次停車看兩個方向（16 s），之後只看 1 號（8 s）；每次都再找 0 號就只夠停兩次
+    once = _looks(monkeypatch, [1.0, -1.0], {0}, dock_align=True, align=al(look_budget_s=keep + 25.0), tag_retry_growth_m=0.0, tag_soft_sigma_m=0.0)
+    assert once.used == (1, 1, 1)
+    # 白看的也算時間：只夠再看不到一次時，看完 0、1 就不再停
+    one = _looks(monkeypatch, [1.0, -1.0], {0}, dock_align=True, align=al(look_budget_s=keep + 15.0), tag_retry_growth_m=0.0, tag_soft_sigma_m=0.0)
+    assert one.used == (1,)
+
+
+def test_directions_are_counted_not_tags(synthetic, monkeypatch):
+    """上限是 3 個方向：同一個方向少了 3 張，下一個方向還是要轉過去才看得到；第 4 個方向就不看了。"""
+    _looks.map = synthetic
+    kw = {"tag_retry_growth_m": 9.0}
+    same = _looks(monkeypatch, [1.0, 1.0, 1.0, -1.0], {0, 1, 2}, **kw)
+    turned = _looks(monkeypatch, [1.0, -1.0], {0}, **kw)
+    assert same.used == (3,) and same.end_m == pytest.approx(turned.end_m)
+    assert _looks(monkeypatch, [0.5, 1.0, 1.5, 2.0], {0, 1, 2}, **kw).used == ()
+
+
 @pytest.mark.parametrize("cmd", ["check", "run"])
 @pytest.mark.parametrize("flags,on", [(["--dock-align"], True), (["--find-tags"], False)])
 def test_command_line_passes_dock_alignment_to_the_check(homed, tmp_path, monkeypatch, capsys, cmd, flags, on):
@@ -111,7 +158,7 @@ def test_command_line_passes_dock_alignment_to_the_check(homed, tmp_path, monkey
     path, _, doc = homed
     dock, d = T.DockCfg(doc).dock(), json.loads(path.read_text())
     q = compose(dock.pose, Pose2D(0.06, 0.0, 0.0))
-    d["tags"] = d.get("tags", []) + [{"id": 100, "family": "tag36h11", "size_m": 0.15, "pose": {"x": q.x, "y": q.y, "z": 0.7, "yaw": q.yaw}}]
+    d["tags"] = d.get("tags", []) + [{"id": 100, "family": "tag36h11", "size_m": 0.15, "pose": {"x": q.x, "y": q.y, "z": 0.34, "yaw": q.yaw}}]
     path.write_text(json.dumps(d))
     rig, state = _rig(homed, start=Pose2D(1.6, 1.5, 0.0), tmp=tmp_path)[0], tmp_path / "s"
     seen = []
