@@ -201,7 +201,7 @@ export class ChargePanel {
     if (d?.error) notes.push(`現在記不進去：${d.error}`);
     const gap = d?.sessions.reduce((a, s) => a + (s.gap_s >= 120 ? s.gap_s : 0), 0) ?? 0;
     if (gap) notes.push(`充電中有 ${duration(gap)}讀不到插座，那段的電沒有算進去，實際會多一點。`);
-    notes.push("Wh 是推算的：插座的功率（約 30 秒一筆）乘上時間，不是電表讀數。它是牆上那一端的電，包含變壓器和充電板的損耗，不等於充進電池的電。充電中的電壓會比拿開後高一點。");
+    notes.push("Wh 是推算的：插座的功率（十幾到幾十秒一筆）乘上時間，不是電表讀數。它是牆上那一端的電，包含變壓器和充電板的損耗，不等於充進電池的電。充電中的電壓會比拿開後高一點。");
     this.q("#ch-note").textContent = notes.join(" ");
     this.draw();
   }
