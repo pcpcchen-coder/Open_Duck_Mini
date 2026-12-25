@@ -269,7 +269,7 @@ class VoiceMissions:
             return "not_present"
         return None
 
-    def _body_code(self, now: float) -> str | None:
+    def _body_code(self, now: float, min_v: float = START_MIN_V) -> str | None:
         c = self.core
         if c.arbiter.estop_reason:
             return "estop"
@@ -278,7 +278,7 @@ class VoiceMissions:
         b = c.battery
         if b.filtered_v is None or b.last_reading_at is None or now - b.last_reading_at > VOLTAGE_FRESH_S:
             return "voltage_unknown"
-        if b.filtered_v < START_MIN_V:
+        if b.filtered_v < min_v:
             return "low_voltage"
         t = _throttled(c)
         if t is None or (t & 0xF):
