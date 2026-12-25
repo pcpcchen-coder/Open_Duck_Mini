@@ -389,7 +389,8 @@ class TagFinder:
                 gray = self.detector.prepare(frame.left)
                 reason = "too_dark" if self.detector.too_dark(gray) else "ok"
                 if reason == "ok":
-                    tags = self.detector.detect(gray, self.head.angles, self.look.sizes, sharpen=self.look.pose == "dock_look")
+                    how = {"sharpen": True} if self.look.pose == "dock_look" else {}  # 小標籤才多花時間
+                    tags = self.detector.detect(gray, self.head.angles, self.look.sizes, **how)
             except Exception as exc:  # noqa: BLE001 偵測出錯：不送，不能說成「看了、沒有標籤」
                 self.counters.detect_errors += 1
                 self.counters.last_error = f"{type(exc).__name__}: {exc}"[:120]
