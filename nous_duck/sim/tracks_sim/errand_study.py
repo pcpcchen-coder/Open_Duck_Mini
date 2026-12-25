@@ -24,13 +24,14 @@ import numpy as np
 
 from duck_nav import errand as ER
 from duck_nav import tapgo as T
+from duck_nav.dockalign import DOCK_LOOK
 from duck_nav.gait import CONTROL_DT
 from duck_nav.geometry import Pose2D, to_body, wrap
 from duck_nav.mapfile import Tag
 from duck_nav.mock_sensors import HeadTagCamera, HeadTagCameraConfig, MockDockContact, MockFrontCamera
 from duck_nav.navigator import BASE_TO_CONTACT_M
 from duck_nav.runner import stage1_navigator
-from duck_nav.tagview import HEAD_UP_DEG, LOOK_DOWN_DEG
+from duck_nav.tagview import DOCK_LOOK_DEG, HEAD_UP_DEG, LOOK_DOWN_DEG, HeadCam
 from duck_nav.types import SensorFrame
 
 from .body import SlipConfig, TrackedBody
@@ -42,7 +43,9 @@ GOALS = {"near": (1.4, 2.2), "hall": (2.6, 3.5), "room": (1.6, 4.8)}
 #: 標籤的貼法：3 張（家旁邊、房間裡、門旁），以及再加一張在充電座正上方
 ERRAND_LAYOUTS = {"none": [], "tags3": LAYOUTS["end2_door1"], "tags3_dock": LAYOUTS["end2_door1"] + [(0.001, 1.5, 0.0)]}
 #: 座前對位用：充電座立板上的標籤，左右位置（m）；高度與間距挑在 0.7 m 與 1.25 m 抬頭都看得到
-DOCK_TAGS = {"dock1": (0.0,), "dock2": (-0.15, 0.15)}
+#: `paper`＝兩張 75 mm 直接貼在上椅背（離地 0.34 m），座前用 `dock_look`；鏡頭高度與距離誤差照這個姿勢與大小改
+DOCK_TAGS = {"dock1": (0.0,), "dock2": (-0.15, 0.15), "paper": (-0.05, 0.05)}
+PAPER_SIZE_M, PAPER_Z, PAPER_CAM_Z = 0.075, 0.34, 0.414
 DOCK_TAG_X, DOCK_TAG_Z = 0.06, 0.70
 CLOSED_DOOR = (1.2, 3.97, 2.0, 4.03)
 PLUG_EVERY_S = 10.0
@@ -60,7 +63,8 @@ class ErrandLoop:
         self.map = replace(with_tags(base, ERRAND_LAYOUTS["tags3" if self.align else layout], 0.15, 0.9), dock=base.dock)
         err, true_map = np.random.default_rng(seed + 9000), self.map
         if self.align:
-            on_dock = [Tag(100 + i, 0.15, DOCK_TAG_X, base.dock.pose.y + y, DOCK_TAG_Z, 0.0) for i, y in enumerate(DOCK_TAGS[layout])]
+            size, z = (PAPER_SIZE_M, PAPER_Z) if layout == "paper" else (0.15, DOCK_TAG_Z)
+            on_dock = [Tag(100 + i, size, DOCK_TAG_X, base.dock.pose.y + y, z, 0.0) for i, y in enumerate(DOCK_TAGS[layout])]
             self.map = replace(self.map, tags={**self.map.tags, **{t.id: t for t in on_dock}})
             moved = [replace(t, x=t.x + map_err_m * err.normal(), y=t.y + map_err_m * err.normal()) for t in on_dock]
             true_map = replace(self.map, tags={**self.map.tags, **{t.id: t for t in moved}})
@@ -76,7 +80,10 @@ class ErrandLoop:
         if icr_x is not None:  # 真實的旋轉中心和導航以為的不同（導航用質心推的值，沒量過）
             self.body.p = replace(self.body.p, com_x=icr_x)
         self.nav_over = nav or {}
-        self.tagcam = HeadTagCamera(true_map, seed=seed + 1, config=HeadTagCameraConfig(range_bias_sigma=range_err_m, stop_yaw_sigma=math.radians(head_yaw_deg), stop_range_sigma=head_range_m))
+        cam = {}
+        if layout == "paper":  # 同樣的角點誤差，標籤小一半，距離就錯兩倍
+            range_err_m, cam = range_err_m * 0.15 / PAPER_SIZE_M, {"cam": HeadCam(z_m=PAPER_CAM_Z)}
+        self.tagcam = HeadTagCamera(true_map, seed=seed + 1, **cam, config=HeadTagCameraConfig(range_bias_sigma=range_err_m, stop_yaw_sigma=math.radians(head_yaw_deg), stop_range_sigma=head_range_m))
         self.walls = [s.rect for s in self.map.structures]
         if door_closed:
             self.body.extra_boxes = [CLOSED_DOOR]
@@ -126,7 +133,7 @@ class ErrandLoop:
         self.backs = []
         while (nav.mission is not None or settle > 0) and b.t - t0 < max_s + 5:
             settle -= nav.mission is None
-            up = HEAD_UP_DEG if nav.looking_up else LOOK_DOWN_DEG
+            up = (DOCK_LOOK_DEG if nav.look_pose == DOCK_LOOK else HEAD_UP_DEG) if nav.looking_up else LOOK_DOWN_DEG
             self.pitch += max(-15.0 * CONTROL_DT, min(15.0 * CONTROL_DT, up - self.pitch))
             seen = self.tagcam.observe(b.true_pose, self.pitch) if self.tags_on and self.pitch > LOOK_DOWN_DEG + 5 and self.n % 10 == 0 else []
             f = SensorFrame(t=b.t, dt=CONTROL_DT, tags=seen, gyro_z=b.gyro_z * (1.0 + gyro_k), applied_cmd=tuple(b.cmd), stepping=bool(b.stepping),

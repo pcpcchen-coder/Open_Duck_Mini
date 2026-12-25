@@ -29,7 +29,7 @@ from .look_link import door_ok, tag_specs
 from .localization import Localizer, LocalizerConfig
 from .mapfile import DuckMap
 from .planner import CostMap, Plan, PlanError, PlannerConfig, plan_path
-from .dockalign import AlignConfig, DockLook, Look, dock_tags, solve
+from .dockalign import DOCK_LOOK, LOOK_UP, AlignConfig, DockLook, Look, dock_look_pose, dock_tags, solve
 from .tagscan import TagScan, plan_views
 from .tagview import HeadCam
 from .types import HeadTarget, NavOutput, SensorFrame
@@ -935,6 +935,11 @@ class Navigator:
         return self.mission is not None and (any(s is not None and s.head_up for s in (self._tag_scan, self._dock_look))
                                              or self._door_spec() is not None)
 
+    @property
+    def look_pose(self) -> str:
+        """現在停著看東西要用的頭部姿勢：座前照充電座標籤的高度決定，其他都是 `look_up`。"""
+        return dock_look_pose(self.map, self.cfg.align) if self._dock_look is not None else LOOK_UP
+
     def _door_spec(self) -> dict | None:
         m = self.mission
         return self._door_scan.get("spec") if m is not None and m.phase == "door_check" else None
@@ -944,7 +949,16 @@ class Navigator:
         if not self.looking_up:
             return None
         spec = self._door_spec()
-        return {"door": spec} if spec is not None else {"tags": tag_specs(self.map, self.loc.pose)}
+        if spec is not None:
+            return {"door": spec}
+        tags = tag_specs(self.map, self.loc.pose)
+        if self._dock_look is None:
+            return {"tags": tags}
+        # 座前只列充電座上的：每列一張看不到的，感知端每張畫面就多找一次
+        want: dict = {"tags": [t for t in tags if t["id"] in self._dock_look.ids]}
+        if self.look_pose == DOCK_LOOK:  # 頭接近平視時感知端才不會當成「還沒抬到位」；其他時候不帶
+            want["pose"] = DOCK_LOOK
+        return want
 
     def _tag_maybe_start(self, look_ok: bool | None = None) -> None:
         if look_ok is False:  # 抬頭看的時間用完了：照原樣用里程走
@@ -1765,7 +1779,8 @@ class Navigator:
         if far:
             self._looks, self._look_prior = [], (here, (self.loc.pos_sigma, self.loc.yaw_sigma))
         self._looks.append(Look(here, look.tags))
-        fix = solve(self._looks, dock_tags(self.map, cfg.align), *self._look_prior, HeadCam().x_m, cfg.align) if look.tags else None
+        fix = solve(self._looks, dock_tags(self.map, cfg.align), *self._look_prior, HeadCam().x_m, cfg.align,
+                    {t.id: t.size_m for t in self.map.tags.values()}) if look.tags else None
         data: dict = {"at": "far" if far else "near", "tags": sorted(look.tags)}
         why = "not_seen" if fix is None else None
         if fix is not None:

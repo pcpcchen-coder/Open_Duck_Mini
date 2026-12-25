@@ -20,6 +20,9 @@ from .tagscan import combine
 from .types import TagObservation
 
 
+LOOK_UP, DOCK_LOOK = "look_up", "dock_look"  # duckd 的頭部姿勢名稱
+
+
 @dataclass(frozen=True)
 class AlignConfig:
     """數值都是**假設或模擬挑的**，沒有實機量測。"""
@@ -32,6 +35,10 @@ class AlignConfig:
     range_sigma_m: float = 0.005
     bearing_sigma: float = 0.003
     tag_yaw_sigma: float = math.radians(3.0)
+    #: 上面的距離與朝向誤差是這個大小（黑框邊長）的標籤；更小的照比例放大，更大的不縮小
+    sigma_size_m: float = 0.15
+    #: 充電座標籤的中心都不高於這個高度時，座前改用 `dock_look`（接近平視）；抬頭的 `look_up` 看不到
+    low_tag_z_m: float = 0.50
     #: 標籤貼的位置量得多準
     map_sigma_m: float = 0.003
     cam_yaw_sigma: float = math.radians(1.5)
@@ -91,18 +98,27 @@ def dock_tags(duck_map, cfg: AlignConfig) -> dict[int, Pose2D]:
     return out
 
 
+def dock_look_pose(duck_map, cfg: AlignConfig) -> str:
+    """座前要請 duckd 擺哪個姿勢（只有名稱，角度在 duckd 定）。"""
+    ids = dock_tags(duck_map, cfg)
+    return DOCK_LOOK if ids and all(duck_map.tags[i].z <= cfg.low_tag_z_m for i in ids) else LOOK_UP
+
+
 def _polar(x: float, y: float, cam_x: float) -> tuple[float, float]:
     return math.hypot(x - cam_x, y), math.atan2(y, x - cam_x)
 
 
 def solve(looks: list[Look], tags: dict[int, Pose2D], prior: Pose2D, prior_sigma: tuple[float, float], cam_x: float,
-          cfg: AlignConfig) -> Fix | None:
-    """`prior`：第一次停車時的估計（充電座座標）。沒有任何一次看到充電座的標籤就回 None。"""
+          cfg: AlignConfig, sizes: dict[int, float] | None = None) -> Fix | None:
+    """`prior`：第一次停車時的估計（充電座座標）。沒有任何一次看到充電座的標籤就回 None。
+    `sizes`：標籤黑框邊長（m），小標籤的距離與朝向誤差照比例放大；沒給就當成 `sigma_size_m`。"""
     if not looks or not any(tid in tags for lk in looks for tid in lk.tags):
         return None
     last = looks[-1].odom
     rel = [compose(inverse(last), lk.odom) for lk in looks]
     s_xy, s_yaw = max(prior_sigma[0], cfg.prior_xy_m), max(prior_sigma[1], cfg.prior_yaw)
+
+    grow = {tid: max(1.0, cfg.sigma_size_m / (sizes or {}).get(tid, cfg.sigma_size_m)) for tid in tags}
 
     def residuals(p):
         end = Pose2D(p[0], p[1], p[2])
@@ -117,9 +133,9 @@ def solve(looks: list[Look], tags: dict[int, Pose2D], prior: Pose2D, prior_sigma
                 rng, brg = _polar(o.x, o.y, cam_x)
                 pr, pb = _polar(*to_body(at, tags[tid].x, tags[tid].y), cam_x)
                 s_map = math.hypot(cfg.map_sigma_m, slip)
-                r.append((pr * (1.0 + p[4]) - rng) / math.hypot(cfg.range_sigma_m, s_map))
+                r.append((pr * (1.0 + p[4]) - rng) / math.hypot(cfg.range_sigma_m * grow[tid], s_map))
                 r.append(wrap(pb - p[3] - brg) / math.hypot(cfg.bearing_sigma, s_map / max(pr, 0.2)))
-                r.append(wrap(tags[tid].yaw - at.yaw - o.yaw) / cfg.tag_yaw_sigma)
+                r.append(wrap(tags[tid].yaw - at.yaw - o.yaw) / (cfg.tag_yaw_sigma * grow[tid]))
         return np.array(r)
 
     guess = compose(prior, compose(inverse(looks[0].odom), last))

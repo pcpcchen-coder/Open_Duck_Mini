@@ -66,7 +66,6 @@ DEG = math.pi / 180.0
 #: 導航送給 duckd 的指令來源（ADR-0028 §2.3；duckd 的優先序 operator > mission，沒帶 source 當 operator）
 SOURCE = "mission"
 #: 停車抬頭看標籤、門口、充電座時要的姿勢名稱（整合線 2026-12-25）：只有名稱，角度在 duckd
-LOOK_UP = "look_up"
 #: duckd 上一次說「頭給對話用」之後，這麼久內沒有新的回覆還算在對話（看路請求每 0.5 s 一次，容許漏兩次）
 TALKING_VALID_S = 1.6
 DEFAULT_SOCKET = "/run/duckd/duckd.sock"
@@ -738,7 +737,7 @@ class NavRunner:
             self._pause_look(now, self.arrive_rise)
             return
         if self.nav.looking_up:  # 停車找標籤：任務中，照「停下才抬頭」，和到了哪裡、休息時段無關；安全原因由 duckd 擋
-            self._pause_look(now, True, LOOK_UP)
+            self._pause_look(now, True, self.nav.look_pose)
             return
         if self._look_paused:  # 窗結束、要開出去重試：馬上再低頭
             self._look_paused, self._look_t = False, -math.inf
