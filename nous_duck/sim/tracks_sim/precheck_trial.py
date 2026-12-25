@@ -66,8 +66,7 @@ class Trial:
         old = self.checker.check(T.PoseState(p, sigma, sy, "trial"), *self.goal, None, here_ok=True, suggest=False)
 
         def worst(drop=frozenset()):
-            m = replace(self.map, tags={k: t for k, t in self.map.tags.items() if k not in drop})
-            q = predict_tags(m, self.cfg, self.cm, p, sigma, sy, path, ER.SPEED, ER.TURN_RATE)
+            q = predict_tags(self.map, self.cfg, self.cm, p, sigma, sy, path, ER.SPEED, ER.TURN_RATE, missing=frozenset(drop))
             return q.worst_m, q.end_m, len(q.used)
 
         w, end, n = worst()
