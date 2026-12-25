@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import re
+import signal
+import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -168,3 +170,19 @@ def test_static_check_shows_the_head_leaving_midway():
     img = np.full((360, 640), 128, np.uint8)
     res = dc.measure([(img, replace(HEAD, head_pitch=p)) for p in (-10.0, -10.0, -16.0)], DET, SIZES)
     assert res["head"]["pitch_deg"] == -10.0 and res["head"]["pitch_spread_deg"] == 6.0
+
+
+@pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
+def test_a_signal_closes_the_camera_even_when_started_in_the_background(sig):
+    """從 shell 背景啟動時 INT 預設被忽略；A 線會記 PID 送信號停下，一定要停得掉而且關鏡頭（假鏡頭）。"""
+    here = Path(__file__).resolve().parent
+    p = subprocess.Popen([sys.executable, str(here / "_sig_child.py")], cwd=here.parent, env={"PYTHONPATH": str(here.parent)},
+                         stdout=subprocess.PIPE, text=True, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_IGN))
+    try:
+        assert p.stdout.readline() == "grab\n"
+        p.send_signal(sig)
+        out, _ = p.communicate(timeout=10)
+    finally:
+        p.kill()
+        p.wait()
+    assert p.returncode == 128 + sig and out.splitlines()[-1] == "closed"

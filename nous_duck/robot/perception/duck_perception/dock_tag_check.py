@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import signal
 import sys
 import time
 from pathlib import Path
@@ -126,6 +127,19 @@ def _tag(text: str) -> tuple[int, float]:
     return int(i), float(size)
 
 
+def _stop_on_signals() -> None:
+    """收到 INT、TERM、HUP 就走正常收尾（關鏡頭）。一定要自己接：從 shell 背景啟動時 INT 預設被忽略，TERM 則不收尾就結束。"""
+    sigs = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+    def stop(signum, _frame):
+        for s in sigs:
+            signal.signal(s, signal.SIG_IGN)  # 收尾途中不再被打斷
+        raise SystemExit(128 + signum)
+
+    for s in sigs:
+        signal.signal(s, stop)
+
+
 def main(argv: list[str] | None = None) -> int:  # pragma: no cover - 要真的鏡頭與 duckd
     from .camera_service import read_privacy
     from .eyes_gate import request_duckd
@@ -145,6 +159,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - 要真的�
         print("隱私設定不准開鏡頭", file=sys.stderr)
         return 1
     det = TagDetector(calib)
+    _stop_on_signals()
     try:
         source = UvcStereoSource()
         try:
