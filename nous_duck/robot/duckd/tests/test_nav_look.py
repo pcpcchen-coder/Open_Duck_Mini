@@ -259,7 +259,7 @@ def look_up(h):
 def test_look_up_uses_the_fixed_pose_not_the_talk_pose():
     h, body = _low_talk()
     last = look_up(h)
-    assert last["rise"] and last["pose"] == "look_up" and last["goal_deg"] == {"neck_pitch": 5.0, "head_pitch": 17.0}
+    assert last["rise"] and last["pose"] == "look_up" and last["goal_deg"] == {"neck_pitch": 5.0, "head_pitch": 17.0, "head_yaw": 0.0, "head_roll": 0.0}
     keep_looking(h, 8.0)
     assert neck(body) == pytest.approx(5, abs=2) and pitch(body) == pytest.approx(17, abs=2)
     last = h.core.nav_look_last
@@ -267,6 +267,38 @@ def test_look_up_uses_the_fixed_pose_not_the_talk_pose():
     assert (math.degrees(h.core.talk_neck), math.degrees(h.core.talk_pitch)) == pytest.approx((-16, 0))  # 設定沒有被改
     keep_looking(h, 20.0)  # 停著看的時候不會自己掉下去
     assert neck(body) + pitch(body) > 20
+
+
+@pytest.mark.parametrize("pose", ["look_up", "dock_look"])
+@pytest.mark.parametrize("yaw,roll", [(3.4, 0.0), (-30.0, 0.0), (20.0, 10.0)])  # 東張西望的小偏差、轉向說話的人
+def test_task_poses_turn_the_head_back_to_the_middle(pose, yaw, roll):
+    """2026-12-25 實機：沒有先低頭看路、直接要 `dock_look` 時，左右留在東張西望的角度，標籤檢查因此中止兩次。"""
+    h, body = _harness()
+    for n, deg in (("head_yaw", yaw), ("head_roll", roll)):
+        body.head[n] = h.core.arbiter.head_cmd[n] = h.core.arbiter.head_goal[n] = math.radians(deg)
+    for _ in range(12):
+        h.core.local_head_look(h.t, release=True, pose=pose)
+        h.run(0.5)
+    last = h.core.nav_look_last
+    assert last["pose"] == pose and last["reached"] is True and abs(last["actual_deg"]["head_yaw"]) <= 6
+    assert math.degrees(body.head["head_yaw"]) == pytest.approx(0, abs=0.5)
+    assert math.degrees(body.head["head_roll"]) == pytest.approx(0, abs=0.5)
+
+
+def test_dock_look_after_a_conversation_faces_forward_again():
+    """座前看到一半有人說話、頭轉過去：說完靠重送回來時，左右也要回正。"""
+    h, body = _harness()
+    h.core.local_head_look(h.t, release=True, pose="dock_look")
+    h.run(4.0)
+    h.cmd("presence", {"state": "listening"})
+    h.run(1.0)
+    h.core.arbiter.head_cmd["head_yaw"] = h.core.arbiter.head_goal["head_yaw"] = body.head["head_yaw"] = math.radians(25)  # 轉向說話的人
+    h.cmd("presence", {"state": "idle"})
+    for _ in range(12):
+        h.core.local_head_look(h.t, release=True, pose="dock_look")
+        h.run(0.5)
+    assert h.core.nav_look_last["pose"] == "dock_look" and pitch(body) == pytest.approx(-10, abs=2)
+    assert math.degrees(body.head["head_yaw"]) == pytest.approx(0, abs=0.5)
 
 
 @pytest.mark.parametrize("kw", [{}, {"pose": None}, {"pose": "something_new"}, {"pose": 3}])
@@ -646,7 +678,7 @@ def test_dock_look_goes_to_its_own_fixed_pose_and_back():
     h, body = _low_talk()
     look_for(h, 8.0)
     last = dock_look(h)
-    assert last["rise"] and last["pose"] == "dock_look" and last["goal_deg"] == {"neck_pitch": 0.0, "head_pitch": -10.0}
+    assert last["rise"] and last["pose"] == "dock_look" and last["goal_deg"] == {"neck_pitch": 0.0, "head_pitch": -10.0, "head_yaw": 0.0, "head_roll": 0.0}
     keep_docking(h, 8.0)
     assert neck(body) == pytest.approx(0, abs=2) and pitch(body) == pytest.approx(-10, abs=2)
     assert h.core.nav_look_last["reached"] is True and h.core.nav_look_last["why"] == "release"  # 重送不改寫

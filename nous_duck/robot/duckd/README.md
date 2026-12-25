@@ -162,7 +162,7 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 | `antennas`、`sound` | `unsupported`：沒有天線舵機；聲音還沒接進 duckd（D 線） |
 | `go_to`、`return_home` | 啟動時給 `--voice-go-to`（加上 `--nav-map`、`--nav-python`）才打開（用說的出發，[ADR-0032](../../docs/adr/ADR-0032-voice-go-to-attended.md)，見下面「用說的出發」）；沒給回 `unsupported`（`data.code: navigation_off`） |
 | `mission_status`、`cancel_mission` | 語音任務進行中或結束過才有內容；否則 `no_mission` |
-| `move` | 用說的短距離移動，有 `--tracks` 與 duck-voice 通道才支援（只有單元測試，見下面「用說的短距離移動」） |
+| `move` | 用說的短距離移動，有 `--tracks` 與 duck-voice 通道才支援（往前、右轉與喊停實機試過，見下面「用說的短距離移動」） |
 | `places` | 地圖上的地點 ID：`data.places` 是 `[{"id": …}]`，**只有 ID**，沒有座標、叫法或地圖路徑（合成地圖多帶 `mock: true`）。來源是背景跑的 `tapgo places`，結果快取到地圖檔變了為止。沒打開：`unsupported`、`cause: places_off`。讀不到：`internal`，`cause` 是 `map_unreadable`、`places_timeout` 或 `places_failed`，**不回空清單**。啟動時給 `--nav-places`（加上 `--nav-map`、`--nav-python`）才打開，**不會**打開 `go_to`。只有單元測試（合成地圖） |
 | `dock_power` | 支援：充電座插座的報告，任何模式都收，只拿來回報（只有單元測試，見下面「充電座插座」） |
 | `where`、`find_person`、`follow_me`、`wait_here` | `unsupported`（規劃中） |
@@ -193,12 +193,12 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 
 ## 用說的短距離移動（`move`，ADR-0034）與相對轉頭
 
-驗證層級：**單元測試**（模擬匯流排的履帶、假陀螺儀、假 duck-voice、MockBody，都是 mock）。**沒上 Pi、沒有實機、沒接過 Nous。** 程式在 `duckd/voice_move.py`；協定見 [`protocol/README.md`](../../protocol/README.md) 的「用說的短距離移動與相對轉頭」。上限與規則是使用者 2026-12-24 的決定（整合線轉述）。
+驗證層級：單元測試（mock），加上 2026-12-25 實機 6 趟（duckd `096e19cd`，出發門檻還是 7.8 V 的版本）：往前 10～20 公分、右轉 90° 走完，「往前 30 公分」中途喊「鴨子，停」停下，見[驗證紀錄](../../docs/validation/voice-move-first-2026-12-25.md)。**後退、左轉、7.2 V 的門檻沒有實機試過。** 程式在 `duckd/voice_move.py`；協定見 [`protocol/README.md`](../../protocol/README.md) 的「用說的短距離移動與相對轉頭」。上限與規則是使用者 2026-12-24 的決定（整合線轉述）。
 
 - **什麼時候支援**：duckd 用 `--tracks` 啟動，而且有和 duck-voice 的通道。支援時 `hello.move_limits` 是 `{forward_m: 0.5, backward_m: 0.2, turn_deg: 180, speed_mps: 0.06}`；不支援就不帶，指令回 `unsupported`（`cause`：關著是 `move_disabled`，沒有履帶或通道是 `move_not_available`）。而且設定 `features.voice_move` 開著（預設開）。
 - **開關 `features.voice_move` 預設開**（使用者 2026-12-24 決定）。**鴨子放在桌上時請先關掉**：沒有防撞、不會避開桌邊，行駛噪音下停止句的漏聽率也沒量過，聽錯一句就可能開下桌。在地上、旁邊有人時才用。改了立刻生效並重送 hello；行駛中關掉就停車（`walk_done` 是 `stopped`、`operator`）。開關在設定頁的「功能開關」；關掉之後不能用說的打開。
 - **上限**：超過一律拒絕（`out_of_range`），不夾限。只有 `speed_mps` 會夾到 0.03～0.06（ack `clamped: true`）。
-- **開始前的檢查**：在場（和用說的出發同一套）、急停、跌倒、`filtered_v` ≥ 7.8 V、throttled 是 0、沒有導航任務（`busy_mission`，語音或控制台開的都算）、控制台沒有在開車（`controller_active`）。不複誦。
+- **開始前的檢查**：在場（和用說的出發同一套）、急停、跌倒、`filtered_v` ≥ 7.2 V（使用者 2026-12-25 決定，原本 7.8 V；用說的出發與委託單仍是 7.8 V。行駛中的停車門檻仍是 7.3 V，所以接近 7.2 V 時可能受理了、走沒幾步就停）、throttled 是 0、沒有導航任務（`busy_mission`，語音或控制台開的都算）、控制台沒有在開車（`controller_active`）。不複誦。
 - **先確定停止句在聽才動**：送任務心跳給 duck-voice，收到 `listening: true` 才開履帶；1 s 內沒收到就拒絕（`voice_not_listening`）。ack 等這一步與開履帶都成功才送，所以 `accepted` 就是已經開始動；履帶開不起來是拒絕（`hardware_fault`、`cause: not_started`，`detail` 是細原因，例如 `imu_unavailable`）。
 - **怎麼動**：直行用陀螺儀維持出發時的方向，距離是鏈輪里程（打滑、跳齒量不到）；原地轉用 `drive-turn` 同一套（BNO055）。左右是鴨子自己的左右，`turn_deg` 正＝左。
 - **停**：停止句、Nous 的 `stop`、控制台（搖桿或停止鈕，一定蓋過）、停止句約 1 s 沒在聽、低電壓停車、急停、跌倒、IMU 讀不到。新的 `move` 會先停下舊的再開始；被拒絕的新 `move` 不影響正在跑的。這時新 `move` 的 ack 要等舊的停穩（最多 2 s）再等停止句（最多 1 s），可能比一般的 1 s 久；超過指令的 `ttl_ms` 就回 `expired`、不動。行駛中受理了 `go_to` 或控制台開始導航，`move` 就停。
@@ -583,6 +583,7 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
     - 結束：`{"release":true}` 或過期 → 頭抬回對話姿勢並停留 60 s（`RISE_HOLD_MAX_S`），之後交給 presence、照既有規則放開。`{"release":true,"rise":false}`（安全條件失敗時）不抬、交給 presence。**duckd 自己也擋**（過期時 runner 帶不了 rise:false）：行駛低電壓停車保持期、履帶安全停車的 fault（IMU、堵轉…）、頭部的電壓或溫度保護、電池預警或危險時不抬，`look.last.rise_veto` 寫原因。`rise` 回 `superseded` 時帶 `owner`（`nav_look`／`gesture`／`tracking`／`local`）。
     - **任務中停車抬頭看**（找標籤、看門口；2026-12-25，整合線的決定，使用者還沒表示意見）：`{"release":true,"pose":"look_up"}`（`duckd-ctl head-look --release --look-up`）抬到**固定角度**，名目脖子 5°、頭 17°，照頭部範圍夾，**這兩個數字沒有實機量測**。不看使用者設定的對話姿勢，也不改它：對話姿勢調低時看不到牆上的標籤。
       - **座前對位用另一個姿勢** `"pose":"dock_look"`（`--dock-look`；整合線 2026-12-25）：名目脖子 0°、頭 −10°，**沒有實機量測**。充電座改貼矮標籤（中心離地約 0.34 m），用 `look_up` 太仰。**要三邊都更新才用得到**：導航會送 `dock_look`（PR 442）、感知端接受低頭看標籤（PR 446；舊版要合計 15° 以上）、duckd 認得這個名稱。舊的導航在座前仍送 `look_up`；只更新導航、沒更新 duckd 時，頭會去對話姿勢，看不到標籤。所以先更新 duckd，或三邊一起更新。停留、60 秒上限、不抬的規則都和 `look_up` 相同；兩個姿勢可以直接互換，60 秒合起來算。
+      - **這兩個姿勢也把左右和側傾轉回 0°**（2026-12-25 補）：原本只給脖子和頭的上下，頭會停在東張西望或轉向說話的人時的角度。同一天實機檢查充電座標籤時，左右留在 2.2° 和 3.4°，超過檢查工具的 2° 條件，兩次都中止。修正只有單元測試（模擬身體），**還沒上鴨子**。
       - 沒帶 `pose` 或名稱不認得，照舊抬到對話姿勢（到點、回充確認都是這樣）。
       - `look.last` 多 `pose`（實際用的：`look_up`／`dock_look`／`talk`，沒抬是 null）、`goal_deg`（夾過後的**命令值**，不是量到的）、`blocked`；抬完再多 `reached`、`reached_why`、`actual_deg`。`reached` 是每一軸的讀回值離命令值都在 ±6° 以內，`actual_deg` 是當時的**讀回值**。
       - 重送時真的再抬一次、或擋下的原因變了，才改寫 `look.last`，`why` 是 `again`。`blocked` 是沒有抬的原因：`estop`、`fallen`、`rest`、`parked`、`relaxed`、`conversation`、`gesture`、`tracking`、`local`、`time_limit`、`refused`，或安全原因（這時 `rise_veto` 也有同一個值）。

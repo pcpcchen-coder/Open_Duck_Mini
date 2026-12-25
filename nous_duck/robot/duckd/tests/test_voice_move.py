@@ -154,14 +154,16 @@ def test_needs_a_conversation_started_by_the_ducks_own_wake_word(r):
 
 @pytest.mark.parametrize("setup,reason,cause", [
     (lambda r: setattr(r.core, "read_throttled", lambda: 0x1), "hardware_fault", "throttled"),
-    (lambda r: setattr(r.core.battery, "filtered_v", 7.6), "low_battery", "low_voltage"),
+    (lambda r: setattr(r.core.battery, "filtered_v", 7.19), "low_battery", "low_voltage"),
     (lambda r: r.core.arbiter.estop("test", r.h.t), "estop_latched", None),
     (lambda r: setattr(r.core.arbiter, "fallen", True), "fallen", None),
 ])
-def test_body_checks_refuse(r, setup, reason, cause):
+def test_body_checks_refuse(r, setup, reason, cause, caplog):
     r.converse()
     setup(r)
-    r.send({"distance_m": 0.1})
+    with caplog.at_level("INFO", logger="duckd.voice_move"):
+        r.send({"distance_m": 0.1})
+    assert f"move 拒絕：{reason}（{cause or '—'}）" in caplog.text  # 實機 12-25：沒寫原因，事後查不到是哪一關
     assert r.ack()["reason"] == reason and r.ack().get("cause") == cause
 
 
@@ -436,3 +438,15 @@ def test_legless_walk_gives_the_legless_reason(r):
     r.core.body_profile = load_body_profile(override="legless")
     a = r.h.cmd("walk", {"vx": 0.05, "duration_s": 1.0})
     assert a["reason"] == "unsupported" and "move" in a["detail"] and a["cause"] == "legless"
+
+
+# ------------------------------------------------------------ 出發電壓（使用者 2026-12-25：7.2 V，只改短距離移動）
+def test_move_starts_down_to_7_2_v_but_navigation_still_needs_7_8(r):
+    r.converse()
+    r.core.battery.filtered_v = 7.2
+    now = r.h.t
+    assert r.core.drive_moves._refuse({"distance_m": 0.1}, now) is None
+    assert r.core.missions._body_code(now) == "low_voltage"  # 用說的出發、委託單的門檻不變
+    r.core.battery.filtered_v = 7.19
+    d = r.core.drive_moves._refuse({"distance_m": 0.1}, now)
+    assert (d.accepted, d.reason, d.cause) == (False, "low_battery", "low_voltage")

@@ -38,6 +38,10 @@ BACKWARD_MAX_M = 0.2
 TURN_MAX_DEG = 180.0
 SPEED_MPS = 0.06
 SPEED_MIN_MPS = 0.03  # 再慢履帶可能轉不動，也會拖很久（沒量過）
+#: 出發前的電壓（濾波後，頭出力中）至少要多少。使用者 2026-12-25：「把門檻降低到7.2V」（原本和導航同一個 7.8 V）。
+#: 只用在這裡；導航與委託單的出發門檻不變（voice_mission.START_MIN_V）。行駛中 `TrackDrive` 的低電壓停車（預設 7.3 V）
+#: 也不變，所以接近 7.2 V 時可能受理了、走沒幾步就停（`failed`、`low_voltage`）。
+START_MIN_V = 7.2
 #: 等「停止句在聽」與履帶可以開始，最多多久（Nous 的 ack 逾時是 1.5 s）
 ARM_MAX_S = 1.0
 #: 直行：航向誤差 → 車身轉速
@@ -99,6 +103,7 @@ class VoiceMoves:
         d = self._refuse(params, now)
         if d is not None:
             self.stats["rejected"] += 1
+            log.info("move 拒絕：%s（%s）", d.reason, d.cause or "—")
             return d
         want = float(params.get("speed_mps", SPEED_MPS))
         speed = min(max(want, SPEED_MIN_MPS), SPEED_MPS)
@@ -140,7 +145,7 @@ class VoiceMoves:
         code = c.missions._presence_code(now) or self._busy_code(now)
         if code is None and c._releasing_until is not None:
             code = "head_not_engaged"  # 頭正在放下：等一下履帶會被一起停掉
-        code = code or c.missions._body_code(now)
+        code = code or c.missions._body_code(now, START_MIN_V)
         if code is not None:
             return Decision(False, ack_reason(code), code, cause=code)
         return None
@@ -165,6 +170,7 @@ class VoiceMoves:
 
     def _reject(self, m: dict, code: str, detail: str | None = None) -> None:
         self.stats["rejected"] += 1
+        log.info("move %s 拒絕：%s", m["id"], code)
         self.core._voice_ack(m["rid"], False, code=code, detail=detail, cause=code)
 
     # ------------------------------------------------------------ 停
