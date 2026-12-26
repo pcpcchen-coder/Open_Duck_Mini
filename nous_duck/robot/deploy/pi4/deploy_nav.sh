@@ -101,7 +101,8 @@ Restart=no
 KillSignal=SIGINT
 TimeoutStopSec=5
 ProtectSystem=strict
-ReadWritePaths=/run/duckd
+# state/：任務鎖與位姿檔（tapgo.DEFAULT_STATE_DIR）；沒有寫入權就拿不到鎖、任務不會開始。上面第 2 步會先建好這個目錄
+ReadWritePaths=/run/duckd $PI_HOME/duck/nav/state
 ProtectHome=read-only
 
 [Install]
