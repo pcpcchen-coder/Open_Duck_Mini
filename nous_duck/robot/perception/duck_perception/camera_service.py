@@ -443,7 +443,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - 要真的�
     p.add_argument("--face", action="store_true", help="待機時看有沒有臉（預設關；使用者同意之前不要開）")
     p.add_argument("--tags", action="store_true", help="導航停車抬頭時找牆上的標籤（ADR-0037；預設關，實機量測之前不要開）")
     p.add_argument("--door-view", action="store_true", help="停在門口抬頭看是不是箱子（給 ADR-0035 的導航用；預設關，實機量測之前不要開）")
-    p.add_argument("--photo", action="store_true", help="對話裡叫鴨子看東西時拍一張（ADR-0039 提案；預設關，使用者決定照片去處之前不要開）")
+    p.add_argument("--photo", action="store_true", help="對話裡叫鴨子看東西時拍一張（ADR-0039 提案；預設關；在鴨子上打開要使用者當場同意）")
     p.add_argument("--face-while-resting", action="store_true", help="休息時段也看（預設關）")
     args = p.parse_args(argv)
 

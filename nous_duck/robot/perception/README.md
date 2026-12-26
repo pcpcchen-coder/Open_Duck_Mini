@@ -6,7 +6,7 @@
 **還沒有**：雙目校正與估距。頭跟著臉轉使用者決定先不做（11-29），鏡頭之後主要用在定位導航。鏡頭開著時眼睛外環變青色由 duckd 畫，2026-11-29 實機看過（[`eyes-ring-2026-11-29.md`](../../docs/validation/eyes-ring-2026-11-29.md)）。面板沒有回讀，所以鏡頭目前只在使用者知情的測試時開，還沒有部署常駐服務。
 **前方障礙偵測程式庫**（ADR-0029 PR 1，2026-12-20）：雙目視差→高出地面的點→機身座標障礙點與 `reason`，只在合成雙目 fixture（mock）上驗證（[`front-obstacles-synthetic-2026-12-20.md`](../../docs/validation/front-obstacles-synthetic-2026-12-20.md)）；校正流程（PR 2）只在合成棋盤格（mock）上驗證（[`front-calib-synthetic-2026-12-20.md`](../../docs/validation/front-calib-synthetic-2026-12-20.md)）；開鏡頭的互動校正程式（2026-12-21）只在合成棋盤格＋假 duckd 上測過（[`front-calib-run-synthetic-2026-12-21.md`](../../docs/validation/front-calib-run-synthetic-2026-12-21.md)）；送出服務（PR 3）只有單元測試；**還沒用真的鏡頭校正過、沒上 Pi**。
 **鏡頭服務**（ADR-0036 階段 1b，2026-12-24）：唯一會開鏡頭的常駐程式，分給前方障礙與「看到臉」的狀態；後者**預設關**。只在合成畫面（mock）與假 duckd 上測過，沒有部署（[`camera-service-synthetic-2026-12-24.md`](../../docs/validation/camera-service-synthetic-2026-12-24.md)）。
-**對話裡拍一張**（[ADR-0039](../../docs/adr/ADR-0039-look-and-tell-photo.md) 提案，2026-12-26，`camera_service --photo`，**預設關**）：使用者叫鴨子看東西時拍左眼一張，在記憶體裡壓成 JPEG 交給同一片 Pi 上的 duckd。只有單元測試（合成畫面 mock）；duckd 與 Nous 還沒有收照片的程式，照片可以去哪裡也還沒決定，所以現在拍不到、照片也不會離開鴨子。
+**對話裡拍一張**（[ADR-0039](../../docs/adr/ADR-0039-look-and-tell-photo.md) 提案，2026-12-26，`camera_service --photo`，**預設關**）：使用者叫鴨子看東西時拍左眼一張，在記憶體裡壓成 JPEG 交給同一片 Pi 上的 duckd。只有單元測試（合成畫面 mock）；duckd 與 Nous 還沒有收照片的程式，所以現在拍不到、照片也不會離開鴨子。使用者 2026-12-26 決定：接好之後，這一張可以送給對話用的雲端模型看。
 驗證層級：單元測試（668 項）＋合成資料模擬＋**Pi 4 實機（使用者在場，只看數字；人臉與鏡頭部分）**。內參是名目值、**未校準**。
 紀錄：[`camera-ar0144-2026-11-29.md`](../../docs/validation/camera-ar0144-2026-11-29.md)（現在的鏡頭）、[`camera-uvc-2026-11-29.md`](../../docs/validation/camera-uvc-2026-11-29.md)（換掉的鏡頭）、[`perception-2026-11-25.md`](../../docs/validation/perception-2026-11-25.md)（合成資料）。
 
@@ -15,7 +15,7 @@
 在鴨子的 Pi 4 上，把鏡頭畫面變成「人在哪個方向、多遠」，餵給頭部與走路的控制器。
 
 - 只輸出**方位、距離、信心**；不輸出影像、不算臉部特徵、不做身分辨識（找誰是誰由 Nous 做，ADR-0003）。
-- 影像只在記憶體裡處理，**不寫檔、不進 log、不外傳**（`tests/test_camera_synthetic.py` 會檢查原始碼沒有寫影像檔的呼叫）。
+- 影像只在記憶體裡處理，**不寫檔、不進 log、不外傳**（`tests/test_camera_synthetic.py` 會檢查原始碼沒有寫影像檔的呼叫）。唯一會交出去的是對話裡拍的單張照片（`--photo`，預設關，[ADR-0039 §3](../../docs/adr/ADR-0039-look-and-tell-photo.md#3-照片可以去哪裡)）。
 - 感知結果只送到本機 loopback。
 
 ## 結構
