@@ -74,7 +74,7 @@
 | 夜間音量上限、房間禁止出聲 | `GateState`（沒有來源在設定它） | — | — | 規劃中 | `audio.volume_cap_night`（停用） |
 | 表情音效：開關、音量、夜間不播 | `duck_audio/expression_sound.py` | duck-voice | 即時 | 已實作（2026-12-04，ADR-0024；單元測試，**沒有在鴨子喇叭上播過**；對話中一律不播） | `features.expression_sounds`（預設關）、`audio.expression_volume`、`audio.expression_night_quiet` |
 | 變聲方式、音高、共振峰 | `duck_audio/voice.py` 的參數 | — | — | **路線 2 不適用**（對話的聲音由 Chromium 直接播，不經過變聲） | `audio.voice_*` 3 項（停用） |
-| 喚醒詞、門檻倍數、叫醒後多久不再偵測 | `config/wake_keywords.json` | duck-voice | 即時（喚醒詞幾秒內重新載入） | 已實作（預設「Hello 鴨子／Hey 鴨子」；門檻沒有用真人聲音校準） | `audio.wake_keyword`、`wake_sensitivity`、`wake_holdoff_s`、`features.wake_word` |
+| 喚醒詞、門檻倍數、叫醒後多久不再偵測 | `config/wake_keywords.json` | duck-voice | 即時（喚醒詞幾秒內重新載入） | 已實作（預設「Hello 鴨子／Hey 鴨子」；倍數預設 1.0，2026-12-26 用真人聲音比較過，樣本小） | `audio.wake_keyword`、`wake_sensitivity`、`wake_holdoff_s`、`features.wake_word` |
 | 語音終端（Pi 上的 Chromium） | 沒有（B 線的腳本） | — | — | 規劃中（還沒真的連 Nous 出聲測過） | `features.voice_terminal`（停用） |
 | 對話提示音開關 | `sounds/manifest.json` | duck-voice | 即時 | 已實作（只有語音服務的提示音；表情音效另外由 `features.expression_sounds` 管） | `features.sound_effects` |
 | 常駐喚醒聆聽（麥克風） | 沒有（服務有跑就聽） | duck-voice | 即時 | 已實作 | `privacy.wake_listening`（關掉就不開麥克風） |

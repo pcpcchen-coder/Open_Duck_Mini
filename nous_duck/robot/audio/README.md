@@ -30,7 +30,7 @@ Pi 上的現況與怎麼照 repo 重建：[`pi4-audio-state-2026-11-29.md`](../.
 | `config/stop_phrases.json` | 停止句清單（一律「鴨子」開頭；同一個 KWS 模型，**未校準**） | 2026-12-21 |
 | `duck_audio/call_out.py`、`config/call_answers.json`、`config/call_out.json` | 叫人起床（[ADR-0035 §5～§7](../../docs/adr/ADR-0035-wake-errand-unattended.md)）：播本機句、聽回答的規則；回答的關鍵詞；音檔位置與兩級音量。**預設關、正式音檔還沒有** | 2026-12-25 |
 | `config/wake_keywords.candidates.json` | 喚醒詞**候選**（量測用；使用者還沒決定） | D7 |
-| `config/wake_trial.json`、`tools/wake_compare.py` | 現場比較幾種喚醒設定（同一段聲音同時給每一種聽，另記人聲段數與音量；不存音訊）。**還沒在 Pi 上跑過**，duck-voice 不讀這個設定檔。[原因調查與流程](../../docs/validation/wake-word-diagnosis-2026-12-26.md) | D7 |
+| `config/wake_trial.json`、`tools/wake_compare.py` | 現場比較幾種喚醒設定（同一段聲音同時給每一種聽，另記人聲段數與音量；不存音訊）。2026-12-26 在 Pi 上用過（[現場實測](../../docs/validation/wake-word-live-2026-12-26.md)），duck-voice 不讀這個設定檔。[原因調查與流程](../../docs/validation/wake-word-diagnosis-2026-12-26.md) | D7 |
 | `fixtures/` | **合成語音 fixture**（MeloTTS，MIT；不是真人錄音）：變聲用的一句、喚醒詞用的 14 句、停止句 6 句與對照 2 句、叫人起床的佔位句 1 句、回答 6 句與對照 4 句、「我繼續走了」佔位句 1 句與對照 3 句 | D6、D7、2026-12-21 |
 | `tools/fetch_models.py` | 下載 KWS／TTS 模型並核對 SHA-256（不進版控） | D6、D7 |
 | `tools/make_speech_fixture.py` | 用 MeloTTS 產生 `fixtures/` | D6、D7 |
@@ -94,7 +94,7 @@ Chromium 語音終端（B 線）同時讀 duck_mic、直接播到喇叭；對話
 | `duck_audio/capture.py` | `arecord` 收音（只經管線進記憶體）；3 秒湊不滿一框就丟 `CaptureStalled`，不會無限期卡住 |
 | `duck_audio/mic_health.py`、`duck_audio/xvf3800.py` | 麥克風卡住時的自動恢復：規則（純邏輯）與 XVF3800 的 USB 控制介面（`REBOOT`、版本；標準函式庫 usbfs，不需要 sudo） |
 | `alsa/duck-audio.conf` | ALSA dsnoop 的共用麥克風 `duck_mic`：喚醒服務與 Chromium 同時讀 |
-| `config/wake_keywords.json` | 喚醒詞清單與組合（`YAZI_EN`＝Hello 鴨子＋Hey 鴨子）；用哪一組由設定頁決定 |
+| `config/wake_keywords.json` | 喚醒詞清單與組合（`YAZI_EN`＝Hello 鴨子＋Hey 鴨子）；用哪一組由設定頁決定。2026-12-26 起含台灣口音寫法、16 條搜尋路徑 |
 | `tools/measure_mic.py`、`tools/acoustic_wake_test.py` | 實機量測（底噪、回授、合成語音經喇叭、環境誤觸發） |
 | [`../deploy/pi4/deploy_voice.sh`](../deploy/pi4/deploy_voice.sh) | 部署到 Pi、裝 systemd 服務 `duck-voice`（腳本不 enable、不啟動；Pi 上 11-27 起手動 enable，開機常駐） |
 
@@ -319,7 +319,7 @@ ssh duck-pi4 'sudo systemctl start duck-doa'
 |---|---|
 | 使用者試聽（白天） | 21 個音效的聽感與音量；變聲候選與參數（`docs/validation/media/voice-2026-11-25-*.wav`）；音量上限 |
 | 使用者決定 | 喚醒詞；夜間安全提示要不要出聲；ADR-0017（不裝 PipeWire） |
-| 實測 | 門檻 0.7 的真人喚醒率與誤喚醒率；有電視聲時的聲源方向；走路噪音；開機時麥克風自動救回的完整流程；左邊轉錯邊的原因（要先有[方位診斷紀錄](../../docs/proposals/d-doa-diagnostic-log.md)，提案） |
+| 實測 | 新預設（16 條路徑、倍數 1.0）裝進 duck-voice 後的真人喚醒率與長時間誤喚醒率；有電視聲時的聲源方向；走路噪音；開機時麥克風自動救回的完整流程；左邊轉錯邊的原因（要先有[方位診斷紀錄](../../docs/proposals/d-doa-diagnostic-log.md)，提案） |
 | 語音通道（B 線、AIOS） | 串流播放迴圈；用 Nous 真正的聲音重選變聲參數；可懂度（CER）檢查 |
 
 ## 第三方

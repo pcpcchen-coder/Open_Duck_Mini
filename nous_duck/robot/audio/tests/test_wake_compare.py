@@ -74,14 +74,14 @@ def test_a_variant_can_listen_to_the_unprocessed_channel():
     assert (a.heard, b.heard) == ([0.25], [0.5])
 
 
-def test_trial_starts_from_todays_setting_and_changes_nothing_in_the_service():
+def test_now_is_the_service_setting_and_before_is_the_old_one():
     v = dict((x["id"], c) for x, c in wc.load_variants(TRIAL, BASE, "YAZI_EN"))
-    assert v["now"] == WakeConfig.load(BASE, only_group="YAZI_EN", threshold_scale=0.7) and v["now"].max_active_paths == 4
+    assert v["now"] == WakeConfig.load(BASE, only_group="YAZI_EN") and v["now"].max_active_paths == 16
+    assert [e["id"] for e in v["before"].entries] == ["HELLO_YAZI", "HEY_YAZI_EN", "HEY_YAZI_ZH"]
+    assert v["before"].max_active_paths == 4 and v["before"].entries[0]["threshold"] == 0.105
     assert dict((x["id"], c) for x, c in wc.load_variants(TRIAL, BASE, "YAZI_EN", 0.5))["now"].entries[0]["threshold"] == 0.075
-    assert v["most"].max_active_paths == 16 and len(v["most"].entries) > len(v["now"].entries)
     only = dict((x["id"], c) for x, c in wc.load_variants(TRIAL, BASE, "HEY_YAZI"))
     assert {e["group"] for e in only["more"].entries} == {"HEY_YAZI"}
-    assert "max_active_paths" not in json.loads(BASE.read_text(encoding="utf-8"))
 
 
 def test_run_by_hand_uses_the_shared_microphone(monkeypatch, capsys):

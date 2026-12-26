@@ -1,84 +1,48 @@
 {
-  "comment": "現場比較喚醒設定用（tools/wake_compare.py），duck-voice 不讀這個檔。多的寫法來自 2026-12-26 合成語音（macOS say）在這個模型上被聽成的音，還沒有用真人聲音確認。",
+  "comment": "現場比較喚醒設定用（tools/wake_compare.py），duck-voice 不讀這個檔。now 就是 wake_keywords.json；before 是 2026-12-26 改之前的設定。要試新寫法就加進 extra_entries。",
   "status": "uncalibrated",
-  "extra_entries": [
-    {
-      "id": "TRY_HELLO_YAZI_0",
-      "group": "HELLO_YAZI",
-      "tokens": "h ā l uó y ā z i"
-    },
-    {
-      "id": "TRY_HELLO_YAZI_1",
-      "group": "HELLO_YAZI",
-      "tokens": "h ā l uò y ā z i"
-    },
-    {
-      "id": "TRY_HELLO_YAZI_2",
-      "group": "HELLO_YAZI",
-      "tokens": "HH EH1 L OW0 y ā z i"
-    },
-    {
-      "id": "TRY_HELLO_YAZI_3",
-      "group": "HELLO_YAZI",
-      "tokens": "HH EH0 L OW1 y ā z i"
-    },
-    {
-      "id": "TRY_HELLO_YAZI_4",
-      "group": "HELLO_YAZI",
-      "tokens": "HH AH0 L OW0 y ā z i"
-    },
-    {
-      "id": "TRY_HEY_YAZI_5",
-      "group": "HEY_YAZI",
-      "tokens": "h é y ā z i"
-    },
-    {
-      "id": "TRY_HEY_YAZI_6",
-      "group": "HEY_YAZI",
-      "tokens": "h ē y ā z i"
-    },
-    {
-      "id": "TRY_HEY_YAZI_7",
-      "group": "HEY_YAZI",
-      "tokens": "HH EH1 y ā z i"
-    }
-  ],
+  "extra_entries": [],
   "variants": [
     {
       "id": "now",
       "label": "現在的設定（倍數用 --now-scale 給實際的值）",
-      "threshold_scale": 0.7,
-      "max_active_paths": 4,
+      "threshold_scale": 1.0,
+      "max_active_paths": 16,
       "extra": false
     },
     {
-      "id": "more",
-      "label": "補寫法＋8 條路徑",
+      "id": "before",
+      "label": "2026-12-26 以前：沒有台灣口音寫法、4 條路徑",
       "threshold_scale": 0.7,
-      "max_active_paths": 8,
-      "extra": true
+      "max_active_paths": 4,
+      "extra": false,
+      "only_entries": [
+        "HELLO_YAZI",
+        "HEY_YAZI_EN",
+        "HEY_YAZI_ZH"
+      ]
     },
     {
-      "id": "most",
-      "label": "補寫法＋16 條路徑",
-      "threshold_scale": 1.0,
-      "max_active_paths": 16,
-      "extra": true
+      "id": "more",
+      "label": "8 條路徑",
+      "threshold_scale": 0.7,
+      "max_active_paths": 8,
+      "extra": false
     },
     {
       "id": "loose",
       "label": "放到最寬（只用來找原因，不是候選）",
       "threshold_scale": 0.1,
       "max_active_paths": 16,
-      "extra": true,
+      "extra": false,
       "keywords_score": 3.0
     },
     {
       "id": "raw",
-      "label": "同 most，改聽 ch1（沒有回音消除、音量較小；只用來找原因）",
+      "label": "同 now，改聽 ch1（沒有回音消除、音量較小；只用來找原因）",
       "threshold_scale": 1.0,
       "max_active_paths": 16,
-      "extra": true,
+      "extra": false,
       "channel": 1
     }
   ]
