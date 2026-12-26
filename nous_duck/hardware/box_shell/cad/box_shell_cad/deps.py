@@ -12,7 +12,7 @@ for _d in ("tracks", "head_shell", "dock"):
         sys.path.append(_p)
 
 from manifold3d import Manifold  # noqa: E402,F401
-from tracks_cad.geom import box, cyl, from_trimesh, to_trimesh  # noqa: E402,F401
+from tracks_cad.geom import box, cyl, extrude_yz, from_trimesh, to_trimesh  # noqa: E402,F401
 
 
 def hp():

@@ -209,22 +209,28 @@ bash nous_duck/robot/deploy/pi4/deploy_nav.sh --uninstall     # 拿掉單元與�
 [`deploy_camera.sh`](deploy_camera.sh) 把[鏡頭服務](../../perception/README.md)複製到 `~/duck/camera/`，並安裝 systemd 單元 `duck-camera`（**不 enable、不啟動、不重啟**）。先跑過 `setup_perception.sh`，這支腳本不安裝套件。
 
 - **預設全部關著**：不帶 `--photo`、`--face`、`--tags`、`--door-view`。要打開就在 `~/duck/camera/duck-camera.env` 寫 `CAMERA_ARGS=--photo`（腳本不寫、不刪那個檔）。打開任何一個、啟動服務，都要使用者當場同意。
+- **開機自動啟動**：預設不會。`--boot-on` 打開、`--boot-off` 取消，只改開機設定，不複製檔案，也不啟動、停止或重啟服務；要使用者當場同意才跑。打開後鏡頭仍不會自己開，要有人在對話裡開口。這兩個選項只在 Mac 上用假的 ssh 測過，**還沒套用到 Pi**。
+  - 為什麼原本沒開：是 A 線審查部署腳本（[#477](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/477)）時要求的，**不是使用者的決定**。#477 沒有寫理由；當時這個服務還沒上過 Pi，權限與網路限制都沒驗過。這些在 2026-12-26 都驗過了，沒有查到其他不能打開的理由。
 - 沒有雙目校正檔也能啟動，只是不跑前方障礙。
 - 服務只能寫鎖檔目錄 `~/duck/run`，網路只允許本機，所以畫面寫不進其他地方、也送不出這片板子。**照片送到 Nous 走的是 duckd，不是這個服務。**
 - 手動工具照樣放 `~/duck/d-line/`，用同一個鎖檔目錄向服務借鏡頭。
 - `--face` 另外要 YuNet 模型放在 `~/duck/camera/perception/models/`；這支腳本不下載，更新與移除時也不會刪它。
-- 驗證層級：在 Mac 上用假的 ssh 跑過（`robot/perception/tests/test_deploy_camera.py`）；2026-12-26 在 Pi 上安裝並啟動過（[紀錄](../../../docs/validation/photo-on-duck-2026-12-26.md)），服務自己還沒開過鏡頭。
+- 驗證層級：在 Mac 上用假的 ssh 跑過（`robot/perception/tests/test_deploy_camera.py`）；2026-12-26 在 Pi 上安裝並啟動過（[紀錄](../../../docs/validation/photo-on-duck-2026-12-26.md)），當晚服務自己開鏡頭拍了三張。
 
-第一次在 Pi 上啟動時要確認（2026-12-26 A 線做過，剩最後一項；啟動與開鏡頭都要使用者當場同意）：
+第一次在 Pi 上啟動時要確認（2026-12-26 A 線都做過；啟動與開鏡頭都要使用者當場同意）：
 
 - [x] 不帶任何旗標啟動，服務一直在跑，log 沒有權限錯誤，鏡頭沒有開。
 - [x] **網路限制真的生效**：`IPAddressDeny`／`IPAddressAllow` 要核心支援，不支援時 systemd 只在 log 留警告、照樣啟動。除了看 log，要用同樣兩個設定實際連一次：連本機要成功，連區網的另一台要失敗。
 - [x] 連得到 duckd 的插座；重啟 duckd 之後，不重啟鏡頭服務也還連得到。
 - [x] 讀得到隱私設定（`~/duck/settings` 是唯讀）。
-- [ ] 開鏡頭時（另外同意），`video` 群組權限足夠，`~/duck/run` 的鎖檔寫得進去，手動工具借得到鏡頭。（手動工具開過一次，權限與鎖檔都正常；服務自己還沒開過鏡頭。）
+- [x] 開鏡頭時（另外同意），`video` 群組權限足夠，`~/duck/run` 的鎖檔寫得進去，手動工具借得到鏡頭。（手動工具開過一次；服務自己在步驟 8 開過兩次，都有關回去。）
 
 ```bash
 bash nous_duck/robot/deploy/pi4/deploy_camera.sh
+```
+
+```bash
+bash nous_duck/robot/deploy/pi4/deploy_camera.sh --boot-on
 ```
 
 ```bash

@@ -27,6 +27,7 @@ plt.rcParams["axes.unicode_minus"] = False
 
 CREAM, TEAL, DARK, TRACK, GREY = "#efe6d2", "#2f8f8b", "#4a4d50", "#2b2b2b", "#9a9da0"
 DUCK = "#c9ccd0"
+ORANGE = "#d08a2a"
 STAMP = "設計 v0，未列印、未實機"
 
 
@@ -77,7 +78,7 @@ def scene(cover=True, visor=True, trim=False, h2=False, pose=None, yaw=0.0):
         put(S.visor(), TEAL)
     if cover:
         for k, m in S.body_parts().items():
-            out.append((tris(m), TEAL if k == "front_skirt" else CREAM))
+            out.append((tris(m), TEAL if k == "front_skirt" else DARK if k.startswith("rail") else CREAM))
     if trim:
         out += [(tris(m), TEAL) for m in S.optional_parts().values()]
     return out
@@ -166,7 +167,7 @@ def three_views(path: Path) -> None:
     ax = axs[0, 1]
     show(ax, it, LEFT, (-190, 230, -60, 470))
     ax.set_title("左側視（左邊是前方）", fontsize=13)
-    dim(ax, (-42, 0), (108, 0), "罩子長 150", (0, -22))
+    dim(ax, (-42, 0), (108, 0), "側箱長 150", (0, -22))
     dim(ax, (-107.2, 0), (164.2, 0), "全長 271", (0, -46))
     ax.annotate("斜肩：讓頭低頭又側傾\n到底也碰不到", xy=(-24, 230), xytext=(-182, 262), fontsize=10, arrowprops=dict(arrowstyle="->"))
     ax.annotate("後面不蓋：電池、充電孔、\n觸點、舵機開關照舊", xy=(150, 215), xytext=(108, 318), fontsize=10, arrowprops=dict(arrowstyle="->"))
@@ -174,12 +175,12 @@ def three_views(path: Path) -> None:
     show(ax, it, TOP, (-190, 190, -190, 160))
     ax.set_title("俯視（上面是前方）", fontsize=13)
     dim(ax, (-104, -108), (104, -108), "罩子寬 208", (0, -66))
-    dim(ax, (165, -108), (165, 42), "罩子長 150", (0, 0))
+    dim(ax, (165, -108), (165, 42), "側箱長 150", (0, 0))
     ax = axs[1, 1]
     show(ax, it, iso(38, 20), (-235, 235, -110, 480), 2.6)
     ax.set_title("立體圖", fontsize=13)
     fig.suptitle(f"箱型外殼 外形方案（mm）　{STAMP}", fontsize=16, y=0.985)
-    fig.text(0.5, 0.012, "米白＝左右側箱、綠＝前裙板與面罩框（顏色只是建議）。頭、麥克風、鏡頭、眼睛是現有零件；元件外形是示意。線材、電池盒沒有畫。", ha="center", fontsize=10.5)
+    fig.text(0.5, 0.012, "米白＝左右側箱、綠＝前裙板與面罩框、格柵後面的深灰＝鎖架（顏色只是建議）。頭、麥克風、鏡頭、眼睛是現有零件；元件外形是示意。線材、電池盒沒有畫。", ha="center", fontsize=10.5)
     fig.tight_layout(rect=(0, 0.025, 1, 0.975))
     fig.savefig(path, dpi=100)
     plt.close(fig)
@@ -192,7 +193,7 @@ def options(path: Path) -> None:
     for ax, it, t in (
         (axs[0], scene(cover=False, visor=False), "現在"),
         (axs[1], scene(visor=False), "A：只加身體罩子"),
-        (axs[2], scene(), "B：再加面罩框（建議）"),
+        (axs[2], scene(), "B：再加面罩框（使用者選的）"),
         (axs[3], scene(trim=True), "C：再加固定側飾（可不裝）"),
     ):
         show(ax, it, v, b, 2.4)
@@ -228,10 +229,36 @@ def rear(path: Path) -> None:
     plt.close(fig)
 
 
+def exploded(path: Path) -> None:
+    """拆開來看怎麼裝：鎖架先上，側箱從側面推進去，最後鎖前裙板與面罩框。"""
+    base = scene(cover=False, visor=False)
+    off = {"side_pod_left": (0, 130, 0), "side_pod_right": (0, -130, 0), "rail_left": (0, 45, 0), "rail_right": (0, -45, 0), "front_skirt": (110, 0, 0)}
+    for k, m in S.body_parts().items():
+        base.append((tris(m.translate(list(off[k]))), TEAL if k == "front_skirt" else ORANGE if k.startswith("rail") else CREAM))
+    for s, m in zip((1, -1), S.optional_parts().values()):
+        base.append((tris(m.translate([0, 185 * s, 0])), TEAL))
+    h = C.head_pose()
+    h.set({})
+    t = tris(S.visor())
+    base.append((h.to_cart(t.reshape(-1, 3)).reshape(-1, 3, 3) + [90, 0, 0], TEAL))
+    fig, axs = plt.subplots(1, 2, figsize=(15, 8.2))
+    show(axs[0], base, iso(32, 24), (-300, 300, -150, 480), 2.0)
+    axs[0].set_title("裝的順序：①橘色鎖架　②米白側箱　③綠色前裙板、面罩框（最外側兩片側飾是選配）", fontsize=13)
+    from .parts import rail_left, side_pod_left
+
+    inner = [(tris(side_pod_left()), CREAM), (tris(rail_left().translate([0, -55, 0])), ORANGE)]
+    show(axs[1], inner, iso(-52, 22), (-150, 130, 20, 330), 3.0)
+    axs[1].set_title("左側箱內側：開口邊緣加厚、三條直肋、四顆側面螺絲、兩個前螺母座、兩個側飾孔", fontsize=13)
+    fig.suptitle(f"箱型外殼 組裝　{STAMP}", fontsize=15)
+    fig.tight_layout(rect=(0, 0, 1, 0.95))
+    fig.savefig(path, dpi=95)
+    plt.close(fig)
+
+
 def main() -> None:
     IMG.mkdir(parents=True, exist_ok=True)
-    with ProcessPoolExecutor(4) as ex:  # 每張圖一個行程，約 1 分鐘
-        jobs = [ex.submit(f, IMG / f"{f.__name__}.png") for f in (three_views, options, poses, rear)]
+    with ProcessPoolExecutor(5) as ex:  # 每張圖一個行程，約 1 分鐘
+        jobs = [ex.submit(f, IMG / f"{f.__name__}.png") for f in (three_views, options, poses, rear, exploded)]
         for j in jobs:
             j.result()
 
