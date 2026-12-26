@@ -243,6 +243,20 @@ jobs:
       - name: 執行測試（列印性、履帶齒數、充電座相容、零件不打架、和鴨子不干涉（坐車版、拆腿版）、骨盆架孔位對上游、STL 與程式一致）
         run: python -m pytest nous_duck/hardware/tracks/cad/tests -v
 
+  box-shell-cad:
+    name: 箱型外殼 CAD 測試
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: 安裝依賴
+        run: pip install -r nous_duck/hardware/box_shell/cad/requirements-dev.txt
+      - name: 執行測試（單一實體、頭的活動範圍與鏡頭視角不擋、進充電座、和履帶與機身的間隙、翻倒角）
+        run: python -m pytest nous_duck/hardware/box_shell/cad/tests -v
+
   duck-feet-cad:
     name: 鴨掌 CAD 測試
     runs-on: ubuntu-latest
