@@ -1,4 +1,4 @@
-"""外形（批次 1 的方案，不是可列印的零件：還沒有鎖點、分件與卡榫）。"""
+"""外形：箱體輪廓、讓位與比較用的外形。可列印的零件在 `parts.py`。"""
 
 from __future__ import annotations
 
@@ -12,6 +12,9 @@ from .deps import Manifold, box, cyl, hp
 
 def _rounded_plan(x0, x1, hw, r, z0, z1) -> Manifold:
     posts = [cyl("z", (x, y, 0), r, z0, z1) for x in (x0 + r, x1 - r) for y in (-hw + r, hw - r)]
+    # 側箱外面朝下列印：圓角碰到外側面的那段改成 45° 切線，不用支撐
+    t = r * (2**0.5 - 1)
+    posts += [box(x - 0.01, x + 0.01, s * hw - 0.01 * (s > 0), s * hw + 0.01 * (s < 0), z0, z1) for x in (x0 + r - t, x1 - r + t) for s in (1, -1)]
     return Manifold.batch_hull(posts)
 
 
@@ -50,39 +53,10 @@ def _louvres(side: int) -> Manifold:
     return out
 
 
-def _half(side: int) -> Manifold:
-    y0, y1 = sorted((0.0, side * 400.0))
-    return box(-400, 400, y0, y1, 0, 400)
-
-
-@lru_cache(maxsize=None)
-def side_pod(side: int) -> Manifold:
-    """左（+1）／右（−1）側箱：開口朝機身的薄殼，開口一圈有翻邊。"""
-    keep = _inner_keepout()
-    solid = (outer() - keep) ^ _half(side)
-    shell = solid - ((outer(P.WALL) - _inner_keepout(P.WALL)) ^ _half(side))
-    # 開口：靠機身那面只留一圈翻邊
-    window = (
-        box(P.BOX_X0 + P.RIM_W, P.BOX_X1 - P.RIM_W, 0, 400, P.HIP_TOP_Z + P.RIM_W, P.BOX_Z1 - P.RIM_W)
-        + box(P.BOX_X0 + P.RIM_W, P.BOX_X1 - P.RIM_W, 0, 400, P.BOX_Z0 + P.RIM_W, P.HIP_TOP_Z - P.RIM_W)
-    ) ^ box(-400, 400, 0, P.HIP_HALF_W + P.WALL + 0.5, 0, 400)
-    window = below_shoulder(window, P.RIM_W)
-    if side < 0:
-        window = window.mirror([0, 1, 0])
-    return shell - window - _louvres(side)
-
-
-@lru_cache(maxsize=None)
-def front_skirt() -> Manifold:
-    """前裙板：兩個側箱之間、胸板下面那一片。"""
-    shell = outer() - outer(P.WALL)
-    w0 = P.BODY_HALF_W + P.BODY_GAP
-    s = shell ^ box(P.BOX_X1 - P.CORNER_R, P.BOX_X1 + 1, -w0, w0, P.BOX_Z0 + P.EDGE_R, P.SKIRT_TOP_Z)
-    r = P.LOUVRE_H / 2
-    for z in P.SKIRT_LOUVRE_Z:
-        w = P.SKIRT_LOUVRE_HALF_W - r
-        s -= Manifold.batch_hull([cyl("x", (0, y, z), r, P.BOX_X1 - 6, P.BOX_X1 + 6, 24) for y in (-w, w)])
-    return s
+def csk_x(y: float, z: float, x_face: float) -> Manifold:
+    """朝前（+x）那面的 M3 沉頭。"""
+    r0, r1, h = P.M3_CLEAR / 2, P.M3_CSK_D / 2, P.M3_CSK_H
+    return Manifold.cylinder(h + 0.2, r0, r1 + 0.2 * (r1 - r0) / h, 48).rotate([0, 90, 0]).translate([x_face - h, y, z])
 
 
 @lru_cache(maxsize=None)
@@ -114,7 +88,15 @@ def visor() -> Manifold:
     hollow = _rounded_front(hw - w, z0 + w, z1 - w, 3.0, x0 - 1, x0 + P.VISOR_DEPTH - w) - _rounded_front(
         hw - b - w, z0 + b * 0.6 - w, z1 - b * 0.6 + w, P.VISOR_R + w, x0 - 2, x0 + P.VISOR_DEPTH
     )
-    return ring - hollow
+    v = ring - hollow
+    # 4 個實心柱：沿用前面板現有的螺絲位置，螺絲加長 VISOR_DEPTH
+    from head_cad.parts import front_screw_y
+
+    for y in (front_screw_y(), -front_screw_y()):
+        for z in H.PANEL_SCREW_Z:
+            v += cyl("x", (0, y, z), 3.9, x0, x0 + P.VISOR_DEPTH)
+            v -= cyl("x", (0, y, z), P.M3_CLEAR / 2, x0 - 1, x0 + P.VISOR_DEPTH + 1) + csk_x(y, z, x0 + P.VISOR_DEPTH)
+    return v
 
 
 @lru_cache(maxsize=None)
@@ -137,7 +119,10 @@ def head_box_h2() -> Manifold:
 
 
 def body_parts() -> dict[str, Manifold]:
-    return {"side_pod_left": side_pod(1), "side_pod_right": side_pod(-1), "front_skirt": front_skirt()}
+    """身體罩子的全部零件，放在車上的位置。"""
+    from .parts import placed
+
+    return placed()
 
 
 def optional_parts() -> dict[str, Manifold]:
@@ -147,4 +132,5 @@ def optional_parts() -> dict[str, Manifold]:
 def envelope() -> Manifold:
     """碰撞檢查用的實心外形（側箱內部當成滿的）。"""
     filled = outer() - _inner_keepout()
-    return filled + front_skirt()
+    skirt = box(P.BOX_X1 - 3, P.BOX_X1 + P.SKIRT_T, -P.SKIRT_HALF_W, P.SKIRT_HALF_W, P.BOX_Z0 + P.EDGE_R, P.SKIRT_TOP_Z)
+    return filled + skirt
