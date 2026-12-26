@@ -195,7 +195,7 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 
 ## 對話裡拍一張（`photo`，ADR-0039）
 
-驗證層級：**只有單元測試**（假的鏡頭服務、隨機位元組當照片、MockBody、模擬匯流排）。沒上 Pi，沒開過真的鏡頭，Nous 那一端也還沒接。程式在 `duckd/voice_photo.py`；協定見 [`protocol/README.md`](../../protocol/README.md) 的「對話裡拍一張」，鴨子內部介面見[提案 §6](../../protocol/proposals/d-photo.md)。
+驗證層級：**只有單元測試**（假的鏡頭服務、隨機位元組當照片、MockBody、模擬匯流排）。沒上 Pi，沒開過真的鏡頭，Nous 那一端（[AIOS #192](https://github.com/pcpcchen-coder/AIOS/pull/192)）也只有單元測試，兩端沒有接在一起跑過。程式在 `duckd/voice_photo.py`；協定見 [`protocol/README.md`](../../protocol/README.md) 的「對話裡拍一張」，鴨子內部介面見[提案 §6](../../protocol/proposals/d-photo.md)。
 
 - **開關 `--photo` 預設關**：關著時不宣告 `hello.photo`，指令回 `unsupported`（`cause: photo_off`）。打開後照片會交給 Nous，所以要使用者同意才開；另外還要有加了 `--photo` 的鏡頭服務。**duckd 自己不開鏡頭。**
 - **什麼時候收**：鴨子喚醒詞開始、Nous 已接手、還在進行的對話；結束後 30 秒的尾巴不算。導航、委託單、用說的移動、控制台開車時不收（`cause` 是 `mission` 或 `moving`）；履帶停著但還沒關扭力時照收。是不是使用者開口要求的，由 Nous 判斷。

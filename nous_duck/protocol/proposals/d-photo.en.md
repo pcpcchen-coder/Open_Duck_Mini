@@ -2,7 +2,7 @@
 
 # Protocol proposal (line D): `photo` — one picture when the user asks the duck to look
 
-Status: **written into the schema following the reviews by lines A and B** (the [protocol README](../README.en.md#one-picture-in-a-conversation-2026-12-26-no-version-bump) is authoritative for fields, reasons and time limits; this file keeps the reasoning and the interface inside the duck). Neither end implements it. Date: 2026-12-26. Proposed by: line D (duck-side perception).
+Status: **written into the schema following the reviews by lines A and B** (the [protocol README](../README.en.md#one-picture-in-a-conversation-2026-12-26-no-version-bump) is authoritative for fields, reasons and time limits; this file keeps the reasoning and the interface inside the duck). Both ends are written and off by default; each has unit tests only, they have never run connected to each other, and nothing has run on the Pi. Date: 2026-12-26. Proposed by: line D (duck-side perception).
 For the decision and privacy, see [ADR-0039](../../docs/adr/ADR-0039-look-and-tell-photo.md) (Chinese). On 2026-12-26 the user decided that this kind of picture may be sent to the cloud model used for the conversation.
 
 ## 1. Why the protocol has to change
@@ -126,7 +126,7 @@ This is not part of duck-link; it is here for line A to check. The camera servic
 - duckd answers `{"ok": true}` within 2 seconds when it takes the result (`DELIVER_TIMEOUT_S` in the camera service). duckd receives it under its own small lock and does not wait for the control loop's main lock. For one that does not match, it answers `ok: false` and drops the picture.
 - duckd needs its own timeout (12 seconds): when the camera service is not running there is no reply at all, and duckd has to send `ok: false`, `timeout` itself.
 
-**The camera service reports "ready to take a picture" every 2 seconds** on the same socket (written; format to be confirmed by line A):
+**The camera service reports "ready to take a picture" every 2 seconds** on the same socket (both sides are written to this format):
 
 ```json
 {"cmd": "photo-ready", "ready": true, "mock": false}
@@ -138,7 +138,8 @@ This is not part of duck-link; it is here for line A to check. The camera servic
 
 - Sent only with `--photo`. `reason` is one of `privacy`, `busy`, `no_camera`.
 - `ready: true` only means that the service is running, the settings allow it and the camera is plugged in. The eyes and the cyan ring can be checked only once the camera is open, so they are not reported here; duckd knows about navigation missions itself, so those are not reported either.
-- Suggested: duckd treats the service as absent after 5 seconds without one.
+- After 5 seconds without one, duckd treats the service as absent and answers `no_camera` at once instead of waiting 12 seconds. With `ready: false` it answers the given `reason` at once.
+- A `photo-result` without a picture may leave out `mock`; duckd then uses the value from the latest `photo-ready`. **With a picture it is required**: without it the result is invalid and Nous receives `internal`.
 
 ## 7. Replies from each line
 
