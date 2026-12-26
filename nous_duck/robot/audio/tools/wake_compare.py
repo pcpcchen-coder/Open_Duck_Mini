@@ -46,8 +46,10 @@ from duck_audio.kws import WakeConfig, WakeEngine, build_spotter  # noqa: E402
 CHUNK_FRAMES = 5  # 5 × 20 ms，和 duck-voice 一樣
 #: 同一種設定在這麼短的時間內重複回報，算同一次
 SAME_CALL_S = 1.5
-#: 一塊（100 ms）處理超過這麼久就跟不上即時，結果不可信
-SLOW_MS = 90.0
+#: 落後麥克風超過這麼久就可能漏掉聲音，結果不可信。arecord 與管線合計約能存 1 秒，留一半餘裕。
+#: 不看單一塊的時間：引擎是一陣一陣算的，偶爾一塊超過 100 ms 不會漏音。
+LATE_LIMIT_MS = 500.0
+RATE = 16000
 #: 人聲中間停頓不超過這麼久算同一段；短於 VOICE_MIN_S 的不算（敲擊聲、椅子聲）
 VOICE_GAP_S, VOICE_MIN_S = 0.5, 0.3
 #: 引擎通常在說完後 1 秒內回報
@@ -111,20 +113,26 @@ def shared_mic_env(env) -> None:
 class Compare:
     """把同一段聲音餵給每一種設定並計次。只留時間與次數，不留音訊。"""
 
-    def __init__(self, engines: dict[str, WakeEngine], pool=None, channels: dict[str, int] | None = None) -> None:
-        self.engines, self.pool, self.voices = engines, pool, Voices()
+    def __init__(self, engines: dict[str, WakeEngine], pool=None, channels: dict[str, int] | None = None, clock=time.monotonic) -> None:
+        self.engines, self.pool, self.voices, self.clock = engines, pool, Voices(), clock
         self.channels = [(channels or {}).get(k, 0) for k in engines]
         self.hits: dict[str, list[tuple[float, str]]] = {k: [] for k in engines}
-        self.slow = self.chunks = 0
-        self.max_ms = 0.0
+        self.chunks = self.samples = 0
+        self.max_ms = self.busy_ms = self.late_ms = 0.0
+        self._offset: float | None = None
 
     def feed(self, chunk: np.ndarray, quiet: bool) -> list[tuple[str, float, str]]:
-        t0 = time.perf_counter()
+        t0 = self.clock()
+        # 收到的時刻減掉聲音的長度：固定不變就是跟得上，變大就是落後（漏掉的聲音也會讓它變大，而且不會再變小）
+        self.samples += len(chunk)
+        offset = t0 - self.samples / RATE
+        self._offset = offset if self._offset is None else min(self._offset, offset)
+        self.late_ms = max(self.late_ms, (offset - self._offset) * 1000)
         run = self.pool.map if self.pool is not None else map
         found = list(run(lambda e, ch: e.accept(chunk[:, ch], quiet=quiet), self.engines.values(), self.channels))
-        ms = (time.perf_counter() - t0) * 1000
+        ms = (self.clock() - t0) * 1000
         self.chunks += 1
-        self.slow += ms > SLOW_MS
+        self.busy_ms += ms
         self.max_ms = max(self.max_ms, ms)
         new = []
         for (k, engine), events in zip(self.engines.items(), found):
@@ -148,9 +156,10 @@ class Compare:
     def summary(self, label: str, said: int, seconds: float) -> dict:
         return {"label": label, "said": said, "seconds": round(seconds, 1), "hits": {k: len(v) for k, v in self.hits.items()},
                 "groups": {k: {g: sum(x == g for _, x in v) for g in sorted({x for _, x in v})} for k, v in self.hits.items()},
-                "max_chunk_ms": round(self.max_ms, 1), "slow_chunks": self.slow, "chunks": self.chunks,
+                "max_chunk_ms": round(self.max_ms, 1), "mean_chunk_ms": round(self.busy_ms / max(self.chunks, 1), 1),
+                "late_ms": round(self.late_ms), "chunks": self.chunks,
                 **self.heard(),
-                "reliable": self.chunks > 0 and self.slow <= self.chunks * 0.01}
+                "reliable": self.chunks > 0 and self.late_ms <= LATE_LIMIT_MS}
 
 
 def main() -> int:
