@@ -11,7 +11,8 @@
 | 看圖模組、`app.duck.see`、`app.duck.camera` | 已合併，**旗標關著** | AIOS [#191](https://github.com/pcpcchen-coder/AIOS/pull/191)、[#192](https://github.com/pcpcchen-coder/AIOS/pull/192) |
 | AIOS 規則檔的單張照片例外 | 使用者同意，隨 #192 合併 | 同上 |
 | 和真的 duckd、鏡頭服務接起來 | 在 Mac 上通過；畫面與看圖都是 mock | [驗證紀錄](../../validation/photo-e2e-mac-2026-12-26.md) |
-| 對真的後端送圖、更新 8791、上鴨子 | **還沒做**，每一步都要使用者當場同意 | — |
+| 對真的後端送一張合成圖 | 使用者同意後送了一張，形狀、顏色、位置與文字都對 | [驗證紀錄](../../validation/photo-cloud-synthetic-2026-12-26.md) |
+| 更新 8791、上鴨子、第一次開鏡頭 | **還沒做**，每一步都要使用者當場同意 | — |
 
 ## 2026-12-25：停畫電子腦、影子模式開始
 
