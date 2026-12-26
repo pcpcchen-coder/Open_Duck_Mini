@@ -35,12 +35,18 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
     """now 只給測試用（假時間）；實際執行時是 time.monotonic()，和控制迴圈同一個時鐘。"""
     cmd = request.get("cmd")
     now = time.monotonic() if now is None else now
+    if cmd == "photo-ready":  # 這兩個不拿 core.lock（鏡頭服務不用等接手頭部；voice_photo.py）
+        return core.photos.ready(request)
+    if cmd == "photo-result":
+        return core.photos.result(request)
     if cmd == "status":
         with core.lock:
             s = core.state_fields()
             s.pop("capabilities", None)
+            photo = core.photos.view() if hasattr(core, "photos") else None
             return {
                 "ok": True,
+                **({"photo": photo} if photo is not None else {}),
                 "connected": core.connected,
                 "connects": link.connects if link else None,
                 "engaged": core.engaged,
@@ -395,8 +401,11 @@ class LocalControl:
         with conn:
             try:
                 conn.settimeout(15.0)
-                line = conn.makefile("r", encoding="utf-8").readline()
-                reply = handle(self.core, self.link, json.loads(line))
+                try:
+                    msg = json.loads(conn.makefile("r", encoding="utf-8").readline())
+                except ValueError as exc:  # 例外裡有原文（可能是照片）：只說種類
+                    raise ValueError(type(exc).__name__) from None
+                reply = handle(self.core, self.link, msg)
             except Exception as exc:  # noqa: BLE001
                 reply = {"ok": False, "error": repr(exc)}
             try:
