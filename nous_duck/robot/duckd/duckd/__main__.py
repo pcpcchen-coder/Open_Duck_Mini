@@ -265,7 +265,7 @@ def build(args) -> tuple[Duckd, LinkRunner]:
     apply_nav(core, args)
     core.photos.enabled = bool(getattr(args, "photo", False))
     if core.photos.enabled:
-        logging.warning("對話裡拍照：打開（照片會交給 Nous；只有單元測試驗證過）")
+        logging.warning("對話裡拍照：打開（照片會交給 Nous；在 Mac 上用模擬的鏡頭與身體對接過，實機還沒驗證）")
     core.body_profile_notes = profile_notes
     if profile.legless:
         logging.warning("機體設定：拆腿版（%s）。不碰 ID 12～14、22～24；ID 10、11、20、21 鎖定關扭力；雙足步態停用", profile.source)

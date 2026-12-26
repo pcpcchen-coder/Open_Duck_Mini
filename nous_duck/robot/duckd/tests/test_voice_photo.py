@@ -309,6 +309,7 @@ def test_a_good_photo_is_not_logged_or_shown_in_status(r, caplog):
         assert SECRET[:20] not in json.dumps(handle(r.core, None, {"cmd": "status"}, r.h.t), default=str)
         r.run(2)
     assert r.answer()["ok"] and SECRET[:20] not in caplog.text
+    assert "photo photo：成功，1.0 秒，640×360、44000 bytes、亮度 141.2、色差 23.4、拍到交出 0.05 秒" in caplog.text
     assert not any(SECRET[:20] in json.dumps(a) for a in r.core._acks.values())
 
 
