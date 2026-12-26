@@ -149,6 +149,22 @@ def test_full_trip(rig, caplog):
     assert "點地圖出發" in msgs and "1.2" not in msgs and "1.2" not in caplog.text
 
 
+def test_mission_fields_are_fixed_from_the_start(rig, monkeypatch):
+    """status() 逐欄讀的時候，另一個執行緒不能加新欄位（RuntimeError: dictionary changed size during iteration）。"""
+    born, real = [], threading.Thread
+
+    def thread(*a, args=(), **kw):  # 開任務執行緒的那一刻，欄位就要齊
+        if kw.get("name") == "navgo-mission":
+            born.append((args[0], set(args[0])))
+        return real(*a, args=args, **kw)
+
+    monkeypatch.setattr("servo_console.navgo.threading.Thread", thread)
+    ng(rig, "start", at=[1.0, 1.2], confirm=OK)
+    wait_done(rig)
+    (m, at_start), = born
+    assert set(m) == at_start
+
+
 @pytest.mark.parametrize("setup, why", [
     ({"cmd": "fake-head", "auto_engage": False}, "對話時讓頭出力"),
     ({"cmd": "fake-head", "rise_stuck": True}, "抬不到"),

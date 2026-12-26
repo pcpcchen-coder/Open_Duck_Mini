@@ -253,7 +253,9 @@ class NavGo:
             self._count += 1
             m = {"id": self._count, "at": point, "stage": "head_up", "started_at": time.time(), "head": None,
                  "head_note": None, "head_look": False, "head_end": None, "power": None, "accepted": None, "progress": None, "events": [], "result": None,
-                 "error": None, "exit_code": None, "stop_requested": None, "_stop": threading.Event()}
+                 "error": None, "exit_code": None, "stop_requested": None, "_stop": threading.Event(),
+                 # 欄位一開始就要齊：任務執行緒之後才加新欄位，會讓正在轉 JSON 的 status() 丟例外
+                 "_thread": None, "_look_before": NO_LOOK}
             self._m = m
         self.log("info", "點地圖出發：按了啟動，先抬頭、檢查電壓（目的地不記在紀錄裡）")
         th = threading.Thread(target=self._mission, args=(m,), name="navgo-mission", daemon=True)
