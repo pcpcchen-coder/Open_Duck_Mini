@@ -123,9 +123,18 @@ def test_stops_before_writing_the_unit_when_the_venv_is_missing(pi):
     assert out.returncode != 0 and "setup_perception.sh" in out.stdout and not (pi.etc / "duck-camera.service").exists()
 
 
+def test_update_and_uninstall_keep_the_face_model(pi):
+    assert pi.run().returncode == 0
+    model = pi.home / "duck/camera/perception/models/fixture.onnx"
+    model.parent.mkdir()
+    model.write_text("fixture")
+    assert pi.run().returncode == 0 and model.exists()
+    assert pi.run("--uninstall").returncode == 0 and model.exists()
+
+
 def test_uninstall_removes_unit_and_code_only(pi):
     assert pi.run().returncode == 0
     (pi.home / "duck/camera/duck-camera.env").write_text("CAMERA_ARGS=\n")
     assert pi.run("--uninstall").returncode == 0
-    assert not (pi.etc / "duck-camera.service").exists() and not (pi.home / "duck/camera/perception").exists()
+    assert not (pi.etc / "duck-camera.service").exists() and not (pi.home / "duck/camera/perception/duck_perception").exists() and not (pi.home / "duck/camera/settings").exists()
     assert (pi.home / "duck/camera/duck-camera.env").exists() and (pi.home / "duck/run").is_dir() and pi.venv_python.exists()

@@ -3,7 +3,7 @@
 #
 # 用法（在 repo 的 checkout 裡）：
 #   bash nous_duck/robot/deploy/pi4/deploy_camera.sh [host]               # 預設 host = duck-pi4
-#   bash nous_duck/robot/deploy/pi4/deploy_camera.sh --uninstall [host]   # 拿掉服務單元與程式；參數檔與鎖檔目錄保留
+#   bash nous_duck/robot/deploy/pi4/deploy_camera.sh --uninstall [host]   # 拿掉服務單元與程式；參數檔、模型與鎖檔目錄保留
 #
 # 做的事：
 #   1. 複製 duck_perception 與 duck_settings（只用它的讀取端看隱私設定）到 ~/duck/camera/。
@@ -28,8 +28,8 @@ ROBOT="$REPO/nous_duck/robot"
 UNIT=duck-camera
 
 if [ "$MODE" = uninstall ]; then
-  ssh "$HOST" "sudo systemctl disable --now $UNIT 2>/dev/null || true; sudo rm -f /etc/systemd/system/$UNIT.service; sudo systemctl daemon-reload; rm -rf ~/duck/camera/perception ~/duck/camera/settings"
-  echo "已移除 $UNIT 服務單元與程式（~/duck/camera/duck-camera.env、~/duck/run、~/duck/perception-venv 保留）"
+  ssh "$HOST" "sudo systemctl disable --now $UNIT 2>/dev/null || true; sudo rm -f /etc/systemd/system/$UNIT.service; sudo systemctl daemon-reload; rm -rf ~/duck/camera/perception/duck_perception ~/duck/camera/perception/requirements.txt ~/duck/camera/settings"
+  echo "已移除 $UNIT 服務單元與程式（~/duck/camera/duck-camera.env、~/duck/camera/perception/models、~/duck/run、~/duck/perception-venv 保留）"
   exit 0
 fi
 
