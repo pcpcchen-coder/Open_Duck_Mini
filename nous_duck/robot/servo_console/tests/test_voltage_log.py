@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from servo_console.bus import MockBus  # noqa: E402
 from servo_console.controller import CommandError, Controller  # noqa: E402
 from servo_console.joints import load_joints  # noqa: E402
+from servo_console.handoff import NOT_RUNNING, duckd_status_now  # noqa: E402
 from servo_console.rest_voltage import RestVoltage, blocked_by_duckd  # noqa: E402
 from servo_console.server import ConsoleApp  # noqa: E402
 from servo_console.system import Sensors, SoundPlayer  # noqa: E402
@@ -328,7 +329,7 @@ def test_rest_read_leaves_when_someone_has_the_port(rest, vlog, clock):
 def test_rest_read_is_dropped_if_duckd_opened_meanwhile(rest, clock):
     seen = iter([[], [(1, "duckd")]])  # 開之前沒人，關掉後掃到 duckd
     rest.rest_voltage.port_users = lambda: next(seen)
-    run(rest, clock, 10)
+    run(rest, clock, 60)
     assert rest.bus.log == ["open", "read", "close"] and rest.voltage_log.view("24h")["latest"] is None
 
 
@@ -342,6 +343,48 @@ def test_servo_power_off_is_a_gap_with_a_reason_then_recovers(rest, vlog, clock)
     run(rest, clock, 180)
     v = vlog.view("24h")
     assert v["latest"]["src"] == "rest" and v["why"] is None
+
+
+def test_rest_read_stays_away_from_the_full_minute(rest, clock):
+    at, read = [], rest.rest_voltage.read
+    rest.rest_voltage.read = lambda: at.append(clock.t % 60) or read()
+    run(rest, clock, 3600)
+    assert len(at) == 20 and all(25 <= s <= 45 for s in at)
+
+
+def test_undervoltage_counts_every_second_at_rest(rest, vlog, clock, monkeypatch):
+    monkeypatch.setattr("servo_console.server.pi_status", lambda: {"throttled_value": 0x1})
+    run(rest, clock, 181)
+    (r,) = rows_on_disk(vlog)
+    assert (r["n"], r["uv"], r["src"], r["v"]) == (1, 180, "rest", 8.1)
+
+
+def test_undervoltage_without_any_voltage_writes_nothing(vlog, clock):
+    feed(vlog, clock, [None] * 181, throttled=0x1)
+    assert rows_on_disk(vlog) == [] and vlog.view("24h")["latest"] is None
+
+
+def test_rest_read_when_duckd_is_not_running(rest, vlog, clock):
+    rest.tracks.st = None
+    rest.rest_voltage.ask_duckd = lambda: dict(NOT_RUNNING)
+    run(rest, clock, 60)
+    assert (vlog.view("24h")["latest"]["src"], vlog.view("24h")["latest"]["chg"]) == ("rest", None)
+    rest.users.append((1, "duckd"))  # 沒在回應、但序列埠有人開著
+    run(rest, clock, 180)
+    assert rest.bus.log.count("open") == 1
+
+
+def test_not_running_is_not_confused_with_no_answer(tmp_path):
+    import socket
+    import tempfile
+    with tempfile.TemporaryDirectory(dir="/tmp") as d:  # macOS 的 socket 路徑不能太長
+        path = Path(d) / "s"
+        assert duckd_status_now(path, 0.1) == NOT_RUNNING  # 不存在
+        with socket.socket(socket.AF_UNIX) as srv:
+            srv.bind(str(path))
+            srv.listen(5)
+            assert duckd_status_now(path, 0.1) is None  # 連得上但不回：逾時
+        assert duckd_status_now(path, 0.1) == NOT_RUNNING  # 檔案還在、沒人聽：被拒
 
 
 def test_no_rest_read_when_duckd_does_not_answer(rest, vlog, clock):
@@ -371,7 +414,7 @@ def test_keeps_away_from_the_end_of_a_break():
 def test_no_rest_read_in_service_mode(rest, clock):
     rest.controller.connect()
     rest.controller.fail_count = 1  # 控制台自己握著、正在讀失敗：不能再開一次
-    run(rest, clock, 30)
+    run(rest, clock, 60)
     assert rest.bus.log == []
 
 

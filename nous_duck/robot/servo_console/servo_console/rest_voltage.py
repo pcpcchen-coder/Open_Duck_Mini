@@ -6,7 +6,8 @@ duckd 把頭放鬆後會關掉序列埠，整個休息時段就沒有人讀電�
 
 不和 duckd 搶（A 線 2026-12-26 看過做法）：
 - 先載入 pypot、掃一次誰開著序列埠，再**當場問 duckd**（它接手時拿著鎖，回覆就會是接手後的狀態），確定沒人用才開。
-  問不到就不讀。對話中、快到自動抬頭的時間也不讀。
+  逾時或回覆壞掉就不讀；duckd 根本沒在跑時靠掃描，沒人開著才讀。對話中、快到自動抬頭的時間也不讀。
+- 整分附近不讀（voltage_log.REST_SECONDS）：自動抬頭、休息、預約都在整分觸發。
 - 關掉後再掃一次；看到別人開著，這筆就不要。
 - 序列埠開過一次，不管有沒有讀到，都等下一格再試。
 - duckd 接手前也會掃，看到控制台開著就不接手、30 秒後再試。這是剩下的代價，所以開著的時間要短。
@@ -17,6 +18,8 @@ import statistics
 import time
 from datetime import datetime
 from typing import Callable
+
+from .handoff import NOT_RUNNING
 
 #: 沒開序列埠就放棄時（有人在用、問不到 duckd），隔這麼久再看（秒）
 RETRY_S = 20.0
@@ -29,6 +32,8 @@ QUIET = ("idle", "sleeping")
 
 def blocked_by_duckd(status: dict | None, wall: float) -> str | None:
     """依 duckd 當場的回覆，現在不能讀的原因；可以讀是 None。"""
+    if status == NOT_RUNNING:
+        return None
     if not isinstance(status, dict) or not status.get("ok"):
         return "問不到 duckd，不知道有沒有人在用匯流排"
     if status.get("bus_lent"):

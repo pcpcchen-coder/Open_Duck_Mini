@@ -164,7 +164,7 @@ export class VoltagePanel {
     if (!d) out.textContent = "";
     else if (this.cursor !== null) out.textContent = this.rowText(d.rows[this.cursor], d.bin_s);
     else if (hovering) out.textContent = "這段時間沒有讀值";
-    else if (d.latest) out.textContent = `最後一筆　${this.rowText(d.latest, d.step_s)}`;
+    else if (d.latest) out.textContent = `最後一筆　${this.rowText(d.latest, 60)}`;
     else out.textContent = "";
   }
 
@@ -214,7 +214,7 @@ export class VoltagePanel {
     if (d) {
       const uv = d.rows.reduce((a, r) => a + r.uv, 0);
       notes.push(`每 ${d.step_s / 60} 分鐘記一筆，留 ${d.keep_days} 天；沒開這個網頁也會記，頭放鬆時也會記（沒有出力，電壓會略高）。空白是沒有讀值（關機、舵機沒電），不是 0 V。`);
-      notes.push(`這段期間有電壓讀值時，Pi 供電不足共 ${uv} 秒（Pi 量不到自己的輸入電壓，只有這個旗標）。`);
+      notes.push(`有紀錄的時段裡，Pi 供電不足共 ${uv} 秒（Pi 量不到自己的輸入電壓，只有這個旗標）。`);
     }
     this.q("#vh-note").textContent = notes.join(" ");
     this.table(d);

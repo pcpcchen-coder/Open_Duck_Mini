@@ -7,7 +7,7 @@
 
 誠實規則：
 - **讀不到就不記**（舵機沒電、控制台沒在跑）。頭放鬆時 duckd 的 `filtered_v` 會停在舊值，所以看 `reading_age_s`。空白不補線。
-- Pi 4 量不到自己的 5 V 輸入電壓，只記有電壓讀值的那幾秒裡，有幾秒欠壓旗標是亮的。Pi 用另一顆電池時，那顆完全沒有紀錄。
+- Pi 4 量不到自己的 5 V 輸入電壓，只記那一格有幾秒欠壓旗標是亮的（每秒看一次，和有沒有讀到電壓無關）。整格都沒有電壓就沒有那一筆。Pi 用另一顆電池時，那顆完全沒有紀錄。
 - 有沒有在充電照 duckd 的判斷記，不知道就是 null，不寫成「沒在充」。
 - **只給人看，任何安全判斷都不讀這裡**。
 
@@ -26,8 +26,8 @@ from .minute_log import KEEP_DAYS, RANGES, MinuteLog, day_of, merge_charging, nu
 
 #: duckd 的電壓超過這麼久沒更新就不是現在的值（和 duckd battery_watch.STALE_S 相同）
 STALE_S = 5.0
-#: 一格開始後這麼久還沒有讀值，才由控制台自己讀（平常 duckd 一秒內就有）
-REST_WAIT_S = 5.0
+#: 控制台自己讀電壓只在每分鐘的這幾秒（避開整分：自動抬頭、休息、預約都在整分觸發）
+REST_SECONDS = (25, 45)
 UNDER_VOLTAGE = 0x1
 
 
@@ -67,14 +67,20 @@ class VoltageLog(MinuteLog):
     why: str | None = None
 
     def missing(self) -> bool:
-        """這一格過了幾秒還沒有任何讀值。"""
+        """這一格還沒有任何電壓，而且現在離整分夠遠，可以自己讀。平常 duckd 一秒內就有讀值。"""
+        if not REST_SECONDS[0] <= self.clock() % 60 <= REST_SECONDS[1]:
+            return False
         slot = self._slot()
         with self._lock:
-            return self.clock() - slot >= REST_WAIT_S and not (self._minute == slot and self._samples)
+            return not (self._minute == slot and any(s["n"] for s in self._samples))
 
     @staticmethod
-    def merge(rows: list[dict], t: int) -> dict:
-        """幾筆併成一筆：最低取最低、最高取最高、平均照筆數加權。"""
+    def merge(rows: list[dict], t: int) -> dict | None:
+        """幾筆併成一筆：最低取最低、最高取最高、平均照筆數加權。`n` 是 0 的只有欠壓旗標、沒有電壓。"""
+        uv = sum(r.get("uv") or 0 for r in rows)
+        rows = [r for r in rows if r["n"]]
+        if not rows:
+            return None
         n = sum(r["n"] for r in rows)
         src = {r.get("src") for r in rows}
         return {
@@ -82,7 +88,7 @@ class VoltageLog(MinuteLog):
             "lo": min(r["lo"] for r in rows), "hi": max(r["hi"] for r in rows), "n": n,
             "src": src.pop() if len(src) == 1 else "mixed",
             "chg": merge_charging(rows),
-            "uv": sum(r.get("uv") or 0 for r in rows),
+            "uv": uv,
         }
 
     @staticmethod
@@ -92,9 +98,11 @@ class VoltageLog(MinuteLog):
     def add(self, reading: dict | None, throttled: int | None = None) -> None:
         """每秒呼叫一次。`reading` 是 None 時這一秒沒有電壓。"""
         v = num((reading or {}).get("v"))
-        self._push(None if v is None or v <= 0 else {
-            "v": v, "lo": round(v, 2), "hi": round(v, 2), "n": 1, "src": reading.get("src"), "chg": reading.get("chg"),
-            "uv": 1 if throttled is not None and throttled & UNDER_VOLTAGE else 0})
+        uv = 1 if throttled is not None and throttled & UNDER_VOLTAGE else 0
+        if v is None or v <= 0:
+            self._push({"n": 0, "uv": 1} if uv else None)
+            return
+        self._push({"v": v, "lo": round(v, 2), "hi": round(v, 2), "n": 1, "src": reading.get("src"), "chg": reading.get("chg"), "uv": uv})
 
     def view(self, name: str) -> dict:
         """頁面要的一段歷史。`rows` 只有有讀值的格子，中間缺的就是那段時間沒有讀值。"""

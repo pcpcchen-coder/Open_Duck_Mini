@@ -58,7 +58,8 @@ class MinuteLog:
         self.error: str | None = None
 
     @staticmethod
-    def merge(rows: list[dict], t: int) -> dict:
+    def merge(rows: list[dict], t: int) -> dict | None:
+        """併成一筆；None＝沒有值得記的。"""
         raise NotImplementedError
 
     @staticmethod
@@ -87,7 +88,8 @@ class MinuteLog:
     def _write(self) -> None:
         rows, minute = self._samples, self._minute
         self._samples = []
-        if not rows or minute is None:
+        row = self.merge(rows, minute) if rows and minute is not None else None
+        if row is None:
             return
         day = day_of(minute)
         path = self.dir / f"{day}.jsonl"
@@ -99,7 +101,7 @@ class MinuteLog:
                     f.seek(-1, 2)
                     if f.read(1) != b"\n":
                         f.write(b"\n")
-                f.write((json.dumps(self.merge(rows, minute), separators=(",", ":")) + "\n").encode())
+                f.write((json.dumps(row, separators=(",", ":")) + "\n").encode())
         except OSError as exc:
             if self.error is None:
                 log.warning("%s寫不進去：%s", self.what, exc)

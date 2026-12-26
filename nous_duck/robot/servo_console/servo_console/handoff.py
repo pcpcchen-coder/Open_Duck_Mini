@@ -42,6 +42,26 @@ def duckd_request(path: Path | str, req: dict, timeout: float) -> dict | None:
         return None
 
 
+#: `duckd_status_now` 的回覆：duckd 根本沒在跑（socket 不存在或連線被拒），不是逾時或回覆壞掉
+NOT_RUNNING = {"ok": False, "running": False}
+
+
+def duckd_status_now(path: Path | str, timeout: float = 0.5) -> dict | None:
+    """當場問一次 `status`。沒在跑回 `NOT_RUNNING`；其他問不到的情況回 None。"""
+    reply = duckd_request(path, {"cmd": "status"}, timeout)
+    if reply is not None:
+        return reply
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(timeout)
+            s.connect(str(path))
+    except (FileNotFoundError, ConnectionRefusedError):
+        return dict(NOT_RUNNING)
+    except OSError:
+        pass
+    return None
+
+
 class DuckdHandoff:
     """`required=False`：duckd 沒在跑時照舊直接連線（只給本機的 `--no-duckd-handoff` 與模擬用）。"""
 
