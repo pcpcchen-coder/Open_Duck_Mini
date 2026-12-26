@@ -61,7 +61,7 @@ BOARDS = [
     Board(
         "servo", "舵機板（Waveshare Bus Servo Adapter (A) V1.1）",
         42.0, 33.0,  # [官]
-        below=2.5, stack=1.6 + 11.0, above=0.5,  # [估] 最高的是 DC 圓座，約 11
+        below=3.5, stack=1.6 + 11.0, above=1.5,  # [估] 最高的是 DC 圓座，約 11；餘隙和 case_cad/params.py 相同
         closed=True,
         holes=((2.5, 2.5), (39.5, 2.5), (2.5, 30.5), (39.5, 30.5)), hole_d=2.5,  # [官] 孔距 37 × 28
         ports=(  # [圖]
@@ -185,7 +185,7 @@ def draw(path: Path) -> None:
     ax.plot([140, 160], [54, 54], color=dim_c, lw=3)
     ax.text(150, 52.6, "20 mm", ha="center", va="top", fontsize=10)
     ax.text(0, 114, "電路板與外殼的大小（同一比例，單位 mm）", fontsize=16, weight="bold")
-    ax.text(0, 110, "設計前的示意，不是 CAD，還沒列印；高度與外殼尺寸都是估計", fontsize=11, color="#555555")
+    ax.text(0, 110, "① 的外殼有 CAD，其他還是估計；全部沒有列印過", fontsize=11, color="#555555")
     ax.set_xlim(-4, 190)
     ax.set_ylim(-4, 119)
     ax.set_aspect("equal")
