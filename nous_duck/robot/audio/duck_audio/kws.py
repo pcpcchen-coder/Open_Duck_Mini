@@ -42,6 +42,9 @@ class WakeConfig:
     num_threads: int
     entries: tuple[dict[str, Any], ...]
     status: str = "unconfigured"
+    #: 解碼時同時留幾條路徑（sherpa-onnx 的預設是 4）。2026-12-26 用合成語音看到：4 條時喚醒詞常在走完之前就被刪掉，
+    #: 這時調門檻沒有用；8～16 條好很多，誤觸發也會變多（docs/validation/wake-word-diagnosis-2026-12-26.md）。
+    max_active_paths: int = 4
 
     @classmethod
     def load(cls, path: Path | str, only_group: str | None = None, threshold_scale: float = 1.0) -> "WakeConfig":
@@ -65,7 +68,8 @@ class WakeConfig:
                 raise ValueError(f"關鍵詞格式不對：{e}")
         if d["model"] not in MODEL_DIRS:
             raise ValueError(f"不認得的模型：{d['model']}")
-        return cls(d["model"], float(d["keywords_score"]), float(d["keywords_threshold"]), int(d.get("num_threads", 1)), entries, d.get("status", "unconfigured"))
+        return cls(d["model"], float(d["keywords_score"]), float(d["keywords_threshold"]), int(d.get("num_threads", 1)), entries, d.get("status", "unconfigured"),
+                   int(d.get("max_active_paths", 4)))
 
     def keywords_text(self) -> str:
         """sherpa-onnx 的關鍵詞檔：`tokens [:提升分數] [#門檻] @ID`，一行一個。"""
@@ -109,6 +113,7 @@ def build_spotter(cfg: WakeConfig, models_dir: Path | None = None):
             num_threads=cfg.num_threads,
             keywords_score=cfg.keywords_score,
             keywords_threshold=cfg.keywords_threshold,
+            max_active_paths=cfg.max_active_paths,
             provider="cpu",
         )
     finally:
