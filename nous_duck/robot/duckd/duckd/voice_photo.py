@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import secrets
 import threading
 import time
@@ -60,6 +61,14 @@ def _numbers(body: dict) -> str:
     return f"，{body['width']}×{body['height']}、{size} bytes、亮度 {body['luma']:.1f}、色差 {body['chroma']:.1f}、拍到交出 {body['age_s']:.2f} 秒"
 
 
+def _head_note(p: dict, body: dict) -> str:
+    """拍的時候頭有沒有停著（只在真的有照片時記）。"""
+    if body.get("jpeg_b64") is None:
+        return ""
+    moved = p.get("moved")
+    return f"、頭{'停穩才拍' if p.get('still') else '沒停穩就拍'}，拍照期間{'沒有讀數' if moved is None else f'最多動 {math.degrees(moved):.1f}°'}"
+
+
 class VoicePhotos:
     def __init__(self, core, clock=time.monotonic):
         self.core = core
@@ -84,7 +93,7 @@ class VoicePhotos:
             return Decision(False, "unsupported", "photo: feature is off", cause="photo_off")
         want = params["want"]
         if want == "close":
-            self.cancel("cancelled")
+            self.cancel("cancelled", "使用者說關掉")
             return Decision(True)
         self.stats["requested"] += 1
         code = self._refuse(now)
@@ -138,17 +147,21 @@ class VoicePhotos:
             return "moving"
         return None
 
-    def cancel(self, reason: str) -> None:
-        """「關掉」、喊停、對話結束、開始移動：有在等的請求就回原因，並拿掉 `status.photo`（鏡頭服務看到就關）。"""
+    def cancel(self, reason: str, why: str | None = None) -> None:
+        """「關掉」、喊停、對話結束、開始移動：有在等的請求就回原因，並拿掉 `status.photo`（鏡頭服務看到就關）。
+
+        `why` 只給 log 用：`reason` 是協定的代碼，分不出「關掉」和對話結束。"""
         self._answer({"ok": False, "reason": reason})
-        self._withdraw()
+        self._withdraw(why or reason)
 
     def drop(self) -> None:
         """斷線：什麼都不回，照片丟掉。"""
         self.pending = None
-        self._withdraw()
+        self._withdraw("斷線")
 
-    def _withdraw(self) -> None:
+    def _withdraw(self, why: str) -> None:
+        if self.shown is not None:  # 鏡頭可能開著；鏡頭服務自己先關了（30 秒沒人問）這裡不會知道
+            log.info("photo 收回，請鏡頭服務關鏡頭：%s", why)
         self.shown = None
         with self.lock:
             self._expect = self._got = None
@@ -158,13 +171,15 @@ class VoicePhotos:
         if self.pending is None and self.shown is None:
             return
         if not self._talking(now) or self.core._local_conv is not self._conv:
-            return self.cancel("cancelled")
+            return self.cancel("cancelled", "對話結束")
         p = self.pending
         if p is None:
             return None
         why = self._moving(now)
         if why is not None:
             return self.cancel(why)
+        if p["req"] is not None:
+            self._watch_head(p)
         with self.lock:
             got, self._got = self._got, None
         if got is not None:
@@ -175,13 +190,17 @@ class VoicePhotos:
             why = self._not_ready(now)
             if why is not None:  # 不用等 12 秒：服務不在、鏡頭沒接、隱私設定不准
                 return self.cancel(why)
-            if self._head_still(now) or now - p["t"] >= HEAD_WAIT_S:
+            still = self._head_still(now)
+            if still or now - p["t"] >= HEAD_WAIT_S:
+                p["still"] = still
                 self._show(p)
         return None
 
     def _show(self, p: dict) -> None:
         self.req += 1
         p["req"] = self.req
+        head = self.core.reading.head
+        p["head0"], p["moved"] = None if head is None else dict(head), 0.0
         self.shown = {"session": self.session, "req": self.req, "want": p["want"]}
         with self.lock:
             self._got, self._expect = None, {**self.shown, "rid": p["rid"]}
@@ -197,11 +216,19 @@ class VoicePhotos:
             self.taken += p["want"] == "photo"
         else:
             self.stats["failed"][body["reason"]] = self.stats["failed"].get(body["reason"], 0) + 1
-        log.info("photo %s：%s，%.1f 秒%s", p["want"], "成功" if body["ok"] else body["reason"], self.clock() - p["t"], _numbers(body))
+        log.info("photo %s：%s，%.1f 秒%s", p["want"], "成功" if body["ok"] else body["reason"], self.clock() - p["t"], _numbers(body) + _head_note(p, body))
         msg = body if "type" in body else self.core.protocol.make(
             "photo", request_id=p["rid"], want=p["want"], mock=self._mock(), **body)
         if self.core.connected:
             self.core._out.append(msg)
+
+    def _watch_head(self, p: dict) -> None:
+        """放出請求之後頭實際動了多少（舵機讀回），只拿來記 log。讀不到就當成不知道。"""
+        head = self.core.reading.head
+        if head is None or p["head0"] is None:
+            p["moved"] = None
+        elif p["moved"] is not None:
+            p["moved"] = max(p["moved"], *(abs(head[n] - v) for n, v in p["head0"].items()))
 
     def _head_still(self, now: float) -> bool:
         c = self.core

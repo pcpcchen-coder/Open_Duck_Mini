@@ -779,7 +779,7 @@ class Duckd:
 
     def _do_stop(self, params, ttl_ms, now, rid):
         self.drive_moves.stop(now, "stop")
-        self.photos.cancel("cancelled")
+        self.photos.cancel("cancelled", "喊停")
         self.missions.cancel(now, "stop")  # 語音任務：操作者身分停車、取消（ADR-0032 §6）
         d = self.arbiter.stop(now)
         self._cancel_gesture("stop")

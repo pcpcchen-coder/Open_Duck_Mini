@@ -30,7 +30,7 @@ class FakePi:
         self._tool("ssh", f'shift\nHOME="{self.home}" exec bash -c "$1"\n')
         self._tool("rsync", f'a=()\nfor x in "$@"; do case "$x" in fake-pi:*) x="{self.home}/${{x#fake-pi:}}";; esac; a+=("$x"); done\nexec {shutil.which("rsync")} "${{a[@]}}"\n')
         self._tool("sudo", f'a=()\nfor x in "$@"; do a+=("${{x/#\\/etc\\/systemd\\/system/{self.etc}}}"); done\nexec "${{a[@]}}"\n')
-        self._tool("systemctl", f'echo "$*" >> "{self.calls}"\ncase "$1" in is-enabled) echo disabled; exit 1;; is-active) echo "${{FAKE_ACTIVE:-inactive}}"; exit 3;; esac\n')
+        self._tool("systemctl", f'echo "$*" >> "{self.calls}"\ncase "$1" in is-enabled) cat "{tmp}/enabled" 2>/dev/null || {{ echo disabled; exit 1; }};; enable|disable) [ -n "${{FAKE_STUCK:-}}" ] || echo "$1d" > "{tmp}/enabled";; is-active) echo "${{FAKE_ACTIVE:-inactive}}"; exit 3;; esac\n')
         self.venv_python = self.home / "duck" / "perception-venv" / "bin" / "python"
         self._write(self.venv_python, f'exec "{sys.executable}" "$@"\n')
 
@@ -138,3 +138,36 @@ def test_uninstall_removes_unit_and_code_only(pi):
     assert pi.run("--uninstall").returncode == 0
     assert not (pi.etc / "duck-camera.service").exists() and not (pi.home / "duck/camera/perception/duck_perception").exists() and not (pi.home / "duck/camera/settings").exists()
     assert (pi.home / "duck/camera/duck-camera.env").exists() and (pi.home / "duck/run").is_dir() and pi.venv_python.exists()
+
+
+@pytest.mark.parametrize("option, verb, says", [("--boot-on", "enable", "會在 Pi 開機時自動啟動"), ("--boot-off", "disable", "不會在 Pi 開機時自動啟動")])
+def test_boot_options_change_only_the_boot_setting(pi, option, verb, says):
+    assert pi.run().returncode == 0
+    (pi.home / "duck/camera/duck-camera.env").write_text("CAMERA_ARGS=--photo\n")
+    pi.calls.write_text("")
+    before = {p: p.stat().st_mtime_ns for p in pi.home.rglob("*")}
+    out = pi.run(option, FAKE_ACTIVE="active")
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert [c.split()[0] for c in pi.calls.read_text().splitlines()] == [verb, "is-enabled", "is-active"]
+    assert "--now" not in pi.calls.read_text()  # 不順便啟動或停止
+    assert says in out.stdout and "CAMERA_ARGS=--photo" in out.stdout and "現在 active" in out.stdout
+    assert before == {p: p.stat().st_mtime_ns for p in pi.home.rglob("*")}
+
+
+def test_boot_on_needs_an_installed_unit_and_a_confirmed_result(pi):
+    out = pi.run("--boot-on")
+    assert out.returncode != 0 and "先不帶選項跑一次" in out.stdout and pi.calls.read_text() == ""
+    assert pi.run().returncode == 0
+    out = pi.run("--boot-on", FAKE_STUCK="1")
+    assert out.returncode != 0 and "沒有設成功" in out.stdout
+
+
+def test_updating_keeps_the_boot_setting(pi):
+    assert pi.run().returncode == 0 and pi.run("--boot-on").returncode == 0
+    out = pi.run()
+    assert out.returncode == 0 and "開機啟動 enabled" in out.stdout
+
+
+def test_unknown_option_is_not_taken_as_a_host(pi):
+    out = pi.run("--enable")
+    assert out.returncode == 2 and pi.calls.read_text() == ""
