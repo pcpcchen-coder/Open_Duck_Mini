@@ -1,9 +1,10 @@
-# 箱型外殼外形檢查的執行依賴（鎖定版本，和 tracks、head_shell、dock 的 CAD 相同）
+# 箱型外殼外形檢查的執行依賴（鎖定版本）
+# 前四個和 tracks 的 CAD 相同
 numpy==2.5.4
 trimesh==5.2.1
 manifold3d==3.5.5
 mujoco==4.0.1
-# 最近點、點在網格內判斷、2D 找孔
+# 下面四個是這裡新增的：最近點、點在網格內判斷、2D 找孔
 rtree==1.4.1
 scipy==1.18.1
 shapely==2.2.0

@@ -1,7 +1,7 @@
 """包絡檢查與代價估計。
 
     cd nous_duck/hardware/box_shell/cad
-    python -m box_shell_cad.check      # 印出摘要，寫到 ../envelope.json
+    python -m box_shell_cad.check      # 印出摘要，寫到 ../envelope.json 與 ../stl/
 
 全部是**幾何與估重**，沒有列印、沒有實機。重量用「外殼 1.2 mm＋15 % 填充」估，1.6 mm 壁等於實心。
 """
@@ -21,6 +21,7 @@ from . import shape as S
 from .deps import Manifold, box, from_trimesh, hp, to_trimesh
 
 OUT = Path(__file__).resolve().parents[2] / "envelope.json"
+STL = OUT.parent / "stl"
 G = 9.81
 
 #: 會用到的姿勢（度；正＝抬頭）。來源：duckd `core.py`、`limits.py`（2026-12-26 讀的值）
@@ -149,7 +150,7 @@ def centroid(m: Manifold) -> np.ndarray:
 
 def masses() -> dict:
     parts = {k: round(grams(m), 1) for k, m in {**S.body_parts(), **S.optional_parts(), "visor_h1": S.visor(), "head_box_h2": S.head_box_h2()}.items()}
-    screws = 14.0  # [估] 加長 M3、熱熔螺母、鎖點的料
+    screws = 16.0  # [估] M3 螺絲與熱熔螺母
     body = sum(parts[k] for k in S.body_parts()) + screws
     return {
         "parts_g": parts,
@@ -262,9 +263,11 @@ def gap_to_cover(pts: np.ndarray, reach: float = 40.0) -> float:
     if not len(near):
         return reach
     _, dist, _ = trimesh.proximity.closest_point(tm, near)
-    inside = tm.contains(near)
-    if inside.any():
-        return -float(dist[inside].max())
+    inb = np.all((near > lo) & (near < hi), axis=1)
+    if inb.any():
+        inside = tm.contains(near[inb])
+        if inside.any():
+            return -float(dist[inb][inside].max())
     return min(reach, float(dist.min()))
 
 
@@ -289,35 +292,32 @@ def head_clearance() -> dict:
     return out
 
 
-def head_range_scan() -> dict:
-    """duckd 頭部軟上下限（脖子 −18～+5）：罩子會不會比**機身本身**更早擋到頭。"""
+def _scan_neck(neck: float) -> dict:
     hpz = head_pose()
     pts = head_points()
-    body = [p for p in track_duck().parts if p.name.startswith("body_")]
-    tb = [trimesh.Trimesh(p.vertices, p.faces) for p in body]
-    n = hit_cover = hit_cover_only = 0
-    lowest = 1e9
-    examples = []
-    for neck in (-18, -12, -6, 0, 5):
-        for pitch in (-43, -37, -30, -20, -10, 0, 17):
-            for yaw in (-45, -22, 0, 22, 45):
-                for roll in (-28, -14, 0, 14, 28):
-                    n += 1
-                    hpz.set({"neck_pitch": neck, "head_pitch": pitch}, yaw, roll)
-                    w = hpz.to_cart(pts)
-                    g = gap_to_cover(w, 15.0)
-                    lowest = min(lowest, g)
-                    if g < 0:
-                        hit_cover += 1
-                        own = any(t.contains(w[np.all((w > t.bounds[0]) & (w < t.bounds[1]), axis=1)]).any() for t in tb if np.all((w > t.bounds[0]) & (w < t.bounds[1]), axis=1).any())
-                        if not own:
-                            hit_cover_only += 1
-                            examples.append([neck, pitch, yaw, roll])
-    return {"poses": n, "min_mm": round(lowest, 1), "hits_cover": hit_cover, "hits_cover_but_not_body": hit_cover_only, "examples_neck_pitch_yaw_roll": examples}
+    out = {"poses": 0, "min_mm": 15.0, "hits_cover": 0}
+    for pitch in (-43, -37, -30, -20, -10, 0, 17):
+        for yaw in (-45, -22, 0, 22, 45):
+            for roll in (-28, -14, 0, 14, 28):
+                out["poses"] += 1
+                hpz.set({"neck_pitch": neck, "head_pitch": pitch}, yaw, roll)
+                g = gap_to_cover(hpz.to_cart(pts), 15.0)
+                out["min_mm"] = min(out["min_mm"], g)
+                out["hits_cover"] += g < 0
+    return out
+
+
+def head_range_scan() -> dict:
+    """duckd 頭部軟上下限（脖子 −18～+5）取 875 個姿勢，頭會不會碰到罩子。每個脖子角度一個行程。"""
+    from concurrent.futures import ProcessPoolExecutor
+
+    with ProcessPoolExecutor(5) as ex:
+        rs = list(ex.map(_scan_neck, (-18, -12, -6, 0, 5)))
+    return {"poses": sum(r["poses"] for r in rs), "min_mm": round(min(r["min_mm"] for r in rs), 1), "hits_cover": sum(r["hits_cover"] for r in rs)}
 
 
 def chest_screw_room() -> dict:
-    """頭放下來時，胸板 M3 螺絲頭前面還剩多少（批次 2 的鎖片與螺絲頭要放在這裡）。"""
+    """頭放下來時，胸板 M3 螺絲頭前面還剩多少（為什麼不從胸板鎖）。"""
     hpz = head_pose()
     pts = head_points()
     out = {}
@@ -422,8 +422,9 @@ def dock_check() -> dict:
 def own_clearance() -> dict:
     """罩子（實際薄殼）和車、機身重疊的體積（應該是 0），以及最近距離。"""
     shell = Manifold()
-    for m in S.body_parts().values():
-        shell += m
+    for k, m in S.body_parts().items():
+        if not k.startswith("rail"):  # 鎖架本來就貼著，另外在 assembly 檢查
+            shell += m
     out = {}
     for k, ms in cart_solids().items():
         g = min(float(shell.min_gap(m, 60.0)) for m in ms)
@@ -442,10 +443,46 @@ def own_clearance() -> dict:
     return out
 
 
+def assembly() -> dict:
+    """裝得上去嗎：側箱從側面往內推 60 mm 的路上不碰車、機身與鎖架。"""
+    from .parts import rail_left, side_pod_left
+
+    # 只有左邊；左右對稱
+    fixed = {k: [m for m in ms if m.bounding_box()[4] > 0] for k, ms in cart_solids().items()}
+    fixed["rail"] = [rail_left()]
+    fixed["body"] = [box(-172, 56, -55, 55, 131.7, 274.7)]
+    hits = []
+    for dy in (0, 2, 5, 10, 15, 20, 25, 30, 40, 50, 60):
+        pod = side_pod_left().translate([0, dy, 0])
+        hits += [[dy, k] for k, ms in fixed.items() if sum(float((pod ^ m).volume()) for m in ms) > 0.5]
+    rail = {k: round(sum(float((rail_left() ^ m).volume()) for m in ms), 2) for k, ms in cart_solids().items()}
+    return {
+        "pod_slide_in_hits": hits,
+        "rail_overlap_mm3": {k: v for k, v in rail.items() if v > 0},
+    }
+
+
+def printing() -> dict:
+    from .parts import print_parts, unsupported_mm2
+
+    out = {}
+    for p in print_parts():
+        m = p.printable()
+        b = m.bounding_box()
+        out[p.key] = {
+            "size_mm": [round(b[3] - b[0], 1), round(b[4] - b[1], 1), round(b[5], 1)],
+            "est_g": round(grams(p.solid), 1),
+            "bridged_mm2": round(unsupported_mm2(m)[0], 0),
+            "bridged_worst_layer_mm2": round(unsupported_mm2(m)[1], 0),
+            "orientation": p.note,
+        }
+    return out
+
+
 def run() -> dict:
     return {
         "generated_by": "nous_duck/hardware/box_shell/cad (python -m box_shell_cad.check)",
-        "status": "設計 v0：外形方案與包絡檢查，未列印、未實機；重量與質心都是估計",
+        "status": "設計 v0：未列印、未實機；重量與質心都是估計",
         "sizes": sizes(),
         "mass": masses(),
         "stability": stability(),
@@ -457,11 +494,18 @@ def run() -> dict:
         "eye_view": eye_view(),
         "dock": dock_check(),
         "own_clearance": own_clearance(),
+        "assembly": assembly(),
+        "printing": printing(),
     }
 
 
 def main() -> None:
     r = run()
+    from .parts import print_parts
+
+    STL.mkdir(exist_ok=True)
+    for p in print_parts():
+        to_trimesh(p.printable()).export(STL / f"{p.key}.stl")
     OUT.write_text(json.dumps(r, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     print(json.dumps(r, ensure_ascii=False, indent=1))
 

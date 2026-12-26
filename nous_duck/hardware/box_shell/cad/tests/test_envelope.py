@@ -16,11 +16,11 @@ def test_not_bigger_than_the_whole_duck(r):
 def test_shapes_are_single_solid_pieces():
     for k, m in {**S.body_parts(), **S.optional_parts(), "visor": S.visor()}.items():
         assert m.status().name == "NoError", k
-        assert len(m.decompose()) == 1, k
+        assert len(m.decompose()) == 1, k  # 一體，沒有飄著的碎塊
 
 
 def test_left_right_symmetric():
-    assert S.side_pod(1).volume() == pytest.approx(S.side_pod(-1).volume(), rel=1e-4)
+    assert S.body_parts()["side_pod_left"].volume() == pytest.approx(S.body_parts()["side_pod_right"].volume(), rel=1e-4)
 
 
 def test_head_never_touches_cover(r):
@@ -93,3 +93,76 @@ def test_own_clearance(r):
 
 def test_json_matches_code(r):
     assert json.loads(C.OUT.read_text(encoding="utf-8")) == json.loads(json.dumps(r, ensure_ascii=False))
+
+
+def test_goes_together(r):
+    a = r["assembly"]
+    assert a["pod_slide_in_hits"] == [] and a["rail_overlap_mm3"] == {}
+
+
+def test_parts_do_not_overlap():
+    ps = list(S.body_parts().items())
+    for i, (ka, a) in enumerate(ps):
+        for kb, b in ps[i + 1 :]:
+            assert (a ^ b).volume() < 0.5, (ka, kb)
+
+
+def test_screws_line_up():
+    """每顆螺絲的軸線上，兩件零件都是通的，而且熱熔螺母孔底有料。"""
+    from box_shell_cad.deps import cyl
+
+    p = S.body_parts()
+    for x in P.FOOT_X:
+        for z in P.ARM_SCREW_Z:
+            pin = cyl("y", (x, 0, z), 1.5, P.ARM_END_Y - P.INSERT_DEPTH + 0.1, 105)
+            assert (pin ^ p["side_pod_left"]).volume() < 0.01 and (pin ^ p["rail_left"]).volume() < 0.01
+        # 骨盆架腳的螺絲：鎖架上是通孔，和骨盆架的孔同軸
+        pin = cyl("z", (x, P.FOOT_Y, 0), 1.5, P.HIP_FOOT_TOP_Z - 7, P.HIP_FOOT_TOP_Z + 40)
+        hip = [m for m in C.cart_solids()["hip_bracket"] if m.bounding_box()[1] > 0][0]
+        assert (pin ^ p["rail_left"]).volume() < 0.01 and (pin ^ hip).volume() < 0.01
+        # 螺絲頭與起子（Ø6）從正上方伸得進去
+        head = cyl("z", (x, P.FOOT_Y, 0), 3.0, P.HIP_FOOT_TOP_Z + P.TONGUE_T + 0.1, P.HIP_FOOT_TOP_Z + 100)
+        assert (head ^ p["rail_left"]).volume() < 0.01 and (head ^ hip).volume() < 0.5
+    for y, z in P.SKIRT_SCREW:
+        pin = cyl("x", (0, y, z), 1.5, P.BOX_X1 - P.WALL - P.INSERT_DEPTH + 0.1, 50)
+        assert (pin ^ p["side_pod_left"]).volume() < 0.01 and (pin ^ p["front_skirt"]).volume() < 0.01
+
+
+def test_printable(r):
+    for k, v in r["printing"].items():
+        assert max(v["size_mm"]) <= P.BED - 10, k
+        if not k.startswith("rail"):  # 鎖架的舌片尖端允許一點支撐
+            assert v["bridged_mm2"] <= 220, k
+
+
+def test_stl_matches_code():
+    import trimesh
+
+    from box_shell_cad.parts import print_parts
+
+    want = {p.key: p for p in print_parts()}
+    files = {f.stem: f for f in C.STL.glob("*.stl")}
+    assert set(files) == set(want)
+    for k, f in files.items():
+        t = trimesh.load(f)
+        assert t.is_watertight, k
+        assert t.volume == pytest.approx(want[k].printable().volume(), rel=1e-3), k
+
+
+def test_optional_trim():
+    """側飾貼著側箱但不重疊；2 個孔對得上，側箱外皮沒有打穿。"""
+    from box_shell_cad.deps import cyl
+
+    pod, trims = S.body_parts()["side_pod_left"], S.optional_parts()
+    trim = trims["side_trim_left"]
+    assert (pod ^ trim).volume() < 0.01
+    assert trim.volume() == pytest.approx(trims["side_trim_right"].volume(), rel=1e-4)
+    assert all(len(m.decompose()) == 1 for m in trims.values())
+    skin = P.BOX_HALF_W - P.TRIM_SKIN
+    for x, z in P.TRIM_SCREW:
+        assert (cyl("y", (x, 0, z), 1.5, 90, skin - 0.01) ^ pod).volume() < 0.01
+        plug = cyl("y", (x, 0, z), 1.5, skin, P.BOX_HALF_W)
+        assert (plug ^ pod).volume() == pytest.approx(plug.volume(), rel=0.01)
+        assert (cyl("y", (x, 0, z), 1.5, P.BOX_HALF_W, P.BOX_HALF_W + P.INSERT_DEPTH - 0.1) ^ trim).volume() < 0.01
+    for ms in C.cart_solids().values():
+        assert all((m ^ t).volume() < 0.01 for m in ms for t in trims.values())
