@@ -204,6 +204,27 @@ bash nous_duck/robot/deploy/pi4/deploy_nav.sh                 # 安裝或更新�
 bash nous_duck/robot/deploy/pi4/deploy_nav.sh --uninstall     # 拿掉單元與程式；地圖保留
 ```
 
+### 鏡頭服務 duck-camera（2026-12-26，D 線）
+
+[`deploy_camera.sh`](deploy_camera.sh) 把[鏡頭服務](../../perception/README.md)複製到 `~/duck/camera/`，並安裝 systemd 單元 `duck-camera`（**不 enable、不啟動、不重啟**）。先跑過 `setup_perception.sh`，這支腳本不安裝套件。
+
+- **預設全部關著**：不帶 `--photo`、`--face`、`--tags`、`--door-view`。要打開就在 `~/duck/camera/duck-camera.env` 寫 `CAMERA_ARGS=--photo`（腳本不寫、不刪那個檔）。打開任何一個、啟動服務，都要使用者當場同意。
+- 沒有雙目校正檔也能啟動，只是不跑前方障礙。
+- 服務只能寫鎖檔目錄 `~/duck/run`，網路只允許本機，所以畫面寫不進其他地方、也送不出這片板子。**照片送到 Nous 走的是 duckd，不是這個服務。**
+- 手動工具照樣放 `~/duck/d-line/`，用同一個鎖檔目錄向服務借鏡頭。
+- `--face` 另外要 YuNet 模型放在 `~/duck/camera/perception/models/`；這支腳本不處理。
+- 驗證層級：在 Mac 上用假的 ssh 跑過（`robot/perception/tests/test_deploy_camera.py`），**沒有在 Pi 上跑過**。單元的權限限制（鎖檔、連 duckd、開鏡頭）要在 Pi 上確認。
+
+```bash
+bash nous_duck/robot/deploy/pi4/deploy_camera.sh
+```
+
+```bash
+bash nous_duck/robot/deploy/pi4/deploy_camera.sh --uninstall
+```
+
+### 舵機控制台 duck-console
+
 [`deploy_console.sh`](deploy_console.sh) 把 [舵機控制台](../../servo_console/README.md) 裝成 Pi 上的 systemd 服務 `duck-console`（開機自動啟動、啟動時不碰硬體）。預設不需要 token（區網內任何人都能操作）；要開 token 檢查用 `CONSOLE_REQUIRE_TOKEN=1`。
 
 **2026-12-03 起控制台整合進設定頁**（[ADR-0019 §2.9](../../../docs/adr/ADR-0019-duck-settings-page.md)）：只開 `http://duck-pi4.local:8081/` 的「舵機控制台」分區，舊網址 8080 從區網打開會導過去。匯流排由程式交接：控制台「進入調校模式」先請 duckd 讓出（頭放到休息姿勢、放鬆），「結束調校」放開後還給 duckd；duckd 沒在跑或是舊版就不連線。所以**三個一起部署時照這個順序**（後面的依賴前面的）：
