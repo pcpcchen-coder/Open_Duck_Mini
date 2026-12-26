@@ -397,7 +397,7 @@ v0 的重點：
 
 ## 對話裡拍一張（2026-12-26，不升版號）
 
-使用者在喚醒詞開始的對話裡叫鴨子看東西時，拍**單張**照片（[ADR-0039](../docs/adr/ADR-0039-look-and-tell-photo.md)，設計理由與鴨子內部介面見[提案](proposals/d-photo.md)）。duckd 與 Nous 都還沒實作。使用者 2026-12-26 決定：照片到了 Nous 之後，可以送給對話用的雲端模型看（範圍見 ADR-0039 §3）。
+使用者在喚醒詞開始的對話裡叫鴨子看東西時，拍**單張**照片（[ADR-0039](../docs/adr/ADR-0039-look-and-tell-photo.md)，設計理由與鴨子內部介面見[提案](proposals/d-photo.md)）。兩端都寫好了，開關都預設關：duckd 是 `--photo`（[說明](../robot/duckd/README.md#對話裡拍一張photoadr-0039)），Nous 是 `NOUS_DUCK_SEE`（[AIOS #192](https://github.com/pcpcchen-coder/AIOS/pull/192)）。**各自只有單元測試**（假的對方、合成資料）：兩端沒有實際接在一起跑過，沒上 Pi，沒開過真的鏡頭。使用者 2026-12-26 決定：照片到了 Nous 之後，可以送給對話用的雲端模型看（範圍見 ADR-0039 §3）。
 
 - **`hello.photo`**（鴨子，可省略）：認得 `photo` 指令，而且功能開關開著。隱私關閉、眼睛沒亮這類暫時狀況**不拿掉它**，鴨子才說得出原因；開關改變時重送 `hello`。Nous **只送給帶了 `photo: true` 的鴨子**。
 - **指令 `photo`** `{want}`：`open` 只打開鏡頭、`photo` 拍一張新的（鏡頭沒開就先開）、`close` 關掉。`ack` 只代表收下，不代表拍到。
@@ -451,7 +451,7 @@ v0 之後的變更（都沒有升版號；規則見[版本規則](#版本規則�
 | 2026-12-24 | `hello.errands`，指令 `errand_list`、`errand_create`、`errand_cancel`、`errand_notice`、`errand_unattended_off`，事件 `errand_changed`、`errand_unattended_changed`（ADR-0035；兩端都還沒實作） | 忽略 `hello.errands`；新的指令與事件只送給帶了它的一端 |
 | 2026-12-24（修訂） | 委託單的說明：duckd 存檔與協定的對照表、存檔與地點清單的拒絕代碼、取消執行中的單子不能說「已取消」、範例的原因換成 duckd 實際的代碼 | schema 不變；兩端都還沒實作 |
 | 2026-12-25（提案） | `hello.errands.call_voice`、事件 `errand_call`、指令 `errand_call_voice`、單子的 `call`、`cause` 的 `errand_call_over`（兩端都還沒實作） | 忽略 `call_voice` 與 `call`；事件只送給帶了 `call_voice` 的 Nous，指令只用來回應那個事件 |
-| 2026-12-26 | `hello.photo`、指令 `photo`、訊息類型 `photo`、`cause` 的 `photo_pending`、`photo_limit`、`conversation_too_long`（ADR-0039；兩端都還沒實作） | 忽略 `hello.photo`；指令只送給帶了它的鴨子，舊的 duckd 回 `rejected invalid`；`photo` 訊息只回給送過指令的 Nous |
+| 2026-12-26 | `hello.photo`、指令 `photo`、訊息類型 `photo`、`cause` 的 `photo_pending`、`photo_limit`、`conversation_too_long`（ADR-0039；兩端都寫好、預設關，只有單元測試，沒有接在一起跑過） | 忽略 `hello.photo`；指令只送給帶了它的鴨子，舊的 duckd 回 `rejected invalid`；`photo` 訊息只回給送過指令的 Nous |
 
 ## 職責
 
