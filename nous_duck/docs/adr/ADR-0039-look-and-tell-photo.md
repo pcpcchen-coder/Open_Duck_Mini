@@ -1,6 +1,6 @@
 # ADR-0039：叫鴨子打開鏡頭，問它看到什麼
 
-- 狀態：**照片去處已由使用者決定（甲：可以送雲端，2026-12-26）**；鏡頭服務、duckd、Nous 都寫好、都預設關，驗證到**兩端真的行程在 Mac 上對接；鏡頭畫面、身體、青色環與看圖後端都是 mock**（[2026-12-26 紀錄](../validation/photo-e2e-mac-2026-12-26.md)）；沒上 Pi，沒開過真的鏡頭，沒對真的雲端送過圖，沒試過語音（§6）。
+- 狀態：**照片去處已由使用者決定（甲：可以送雲端，2026-12-26）**；鏡頭服務、duckd、Nous 都寫好、都預設關，驗證到**兩端真的行程在 Mac 上對接；鏡頭畫面、身體、青色環與看圖後端都是 mock**（[2026-12-26 紀錄](../validation/photo-e2e-mac-2026-12-26.md)）；沒上 Pi，沒開過真的鏡頭，真的雲端只送過一張合成圖，沒試過語音（§6）。
 - 日期：2026-12-26
 - 起草：D 線（鴨子端）。範圍由整合線指派。
 - 相關：[ADR-0003 §6](ADR-0003-mobile-terminal-wake-and-find.md#6-隱私)、[ADR-0006](ADR-0006-privacy-settings.md)、[ADR-0013](ADR-0013-camera-always-on-and-home-monitoring.md)、[ADR-0036](ADR-0036-duck-autonomy.md)；[協定提案](../../protocol/proposals/d-photo.md)。
@@ -185,10 +185,10 @@ duck-link 一框上限 64 KiB（65,536 bytes），base64 會變成 4/3 倍，所
 | 鏡頭服務的「拍一張」與「可以拍照」訊號（`--photo`，預設關） | 寫好了 | 單元測試（合成畫面 mock、假 duckd） |
 | duckd：指令、`status.photo`、收照片（`--photo`，預設關） | 寫好了（[#479](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/479)） | 單元測試（假的鏡頭服務、隨機位元組當照片、MockBody） |
 | duck-link schema | 寫好了（[協定 README](../../protocol/README.md#對話裡拍一張2026-12-26不升版號)），A、B 線都看過 | 單元測試（例子） |
-| Nous：工具、收照片、交給模型（`NOUS_DUCK_SEE`，預設關） | 寫好了（[AIOS #192](https://github.com/pcpcchen-coder/AIOS/pull/192)），8791 還沒更新 | 單元測試（mock 鴨子、假的看圖模型、合成位元組）；沒有對真的雲端送過圖片 |
+| Nous：工具、收照片、交給模型（`NOUS_DUCK_SEE`，預設關） | 寫好了（[AIOS #192](https://github.com/pcpcchen-coder/AIOS/pull/192)），8791 還沒更新 | 單元測試（mock 鴨子、假的看圖模型、合成位元組）；真的雲端[送過一張合成圖](../validation/photo-cloud-synthetic-2026-12-26.md)，看得懂 |
 | 三邊接在一起 | 在 Mac 上跑過，52 項通過（[2026-12-26 紀錄](../validation/photo-e2e-mac-2026-12-26.md)） | 兩端真的行程在 Mac 上對接；鏡頭畫面、身體、青色環與看圖後端都是 mock |
 
-**現在還不能用**：三邊的開關都關著，鴨子上跑的 duckd 還是沒有這個功能的版本，鏡頭服務也沒有裝到 Pi，所以照片不會離開鴨子。在 Mac 上接起來跑過，但沒開過真的鏡頭、沒對真的雲端送過圖、沒試過語音。部署、打開開關、第一次開真的鏡頭，每一步都要當場問使用者。
+**現在還不能用**：三邊的開關都關著，鴨子上跑的 duckd 還是沒有這個功能的版本，鏡頭服務也沒有裝到 Pi，所以照片不會離開鴨子。在 Mac 上接起來跑過，但沒開過真的鏡頭、真的雲端只送過一張合成圖、沒試過語音。部署、打開開關、第一次開真的鏡頭，每一步都要當場問使用者。
 
 ## 7. 待決
 
