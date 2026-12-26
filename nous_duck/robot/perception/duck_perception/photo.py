@@ -1,8 +1,7 @@
-"""「拍一張」（ADR-0039 提案）：使用者在喚醒詞對話裡叫鴨子看東西時，拍左眼一張，壓成 JPEG 交給**同一片 Pi 上的 duckd**。
+"""「拍一張」（ADR-0039）：使用者在喚醒詞對話裡叫鴨子看東西時，拍左眼一張，壓成 JPEG 交給**同一片 Pi 上的 duckd**。
 
 由 `camera_service --photo` 使用，**預設關**。使用者 2026-12-26 決定：這一張可以送給對話用的雲端模型看
-（只限這一種照片，ADR-0039 §3）。duckd 還沒有收照片的程式，
-所以現在就算打開這個選項也拍不到東西。
+（只限這一種照片，ADR-0039 §3）。duckd 那一端是它自己的 `--photo`（`voice_photo.py`，也預設關），兩邊都打開才拍得到。
 
 請求只從 duckd 的 `status` 讀（和看臉、導航同一條本機插座），沒有另外開埠，別的程式送不進來：
 
@@ -269,7 +268,7 @@ class PhotoTaker:
 
 
 def deliver_to_duckd(msg: dict) -> bool:
-    """交給 duckd。duckd 還沒有 `photo-result`（ADR-0039 還是提案），現在會回 False。"""
+    """交給 duckd。duckd 沒開 `--photo`、是舊版或請求已經取消時回 False，照片丟掉。"""
     from .eyes_gate import request_duckd
 
     reply = request_duckd({"cmd": "photo-result", **msg}, timeout_s=DELIVER_TIMEOUT_S)

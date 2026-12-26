@@ -7,9 +7,19 @@
 **叫鴨子打開鏡頭、問它看到什麼**：鴨子端的鏡頭服務可以在對話裡拍一張（`camera_service --photo`，預設關），另有 [ADR-0039](../../adr/ADR-0039-look-and-tell-photo.md) 與[協定提案](../../../protocol/proposals/d-photo.md)。
 
 - 驗證層級：單元測試（合成畫面 mock、假 duckd）。沒有開過真的鏡頭。
-- **還不能用**：duckd 與 Nous 的部分還沒寫。
+- duckd（[#479](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/479)）與 Nous（[AIOS #192](https://github.com/pcpcchen-coder/AIOS/pull/192)）也寫好了，都預設關，各自只有單元測試。
+- 另外在 Mac 上把 duckd 與拍照的程式接起來手動跑過一次（同一個行程、假身體、合成畫面；沒有真的插座，也沒有 Nous）：打開、拍兩張、關掉、再開、拍不到回原因都對。這次沒有放進自動測試。
+- **還不能用**：三邊沒有接在一起跑過，沒上 Pi。
 - 使用者決定：這種單張照片可以送給對話用的雲端模型看（ADR-0039 §3）。
 - 沒量過：鏡頭是彩色還是灰階、真實照片的大小、夜間一盞燈的畫面。
+
+| PR | 內容 | 狀態 | 驗證層級 |
+|---|---|---|---|
+| [#474](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/474) | 鏡頭服務的「拍一張」、ADR-0039、協定提案 | 已合併 | 單元測試（合成畫面） |
+| [#475](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/475) | 協定 schema；鏡頭服務回報「可以拍照」 | 已合併 | 單元測試 |
+| [#476](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/476)、[#478](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/478) | 使用者決定單張照片可以送雲端，隱私規則加窄例外 | 已合併 | 文件 |
+| [#477](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/477)、[#481](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/481) | 鏡頭服務的部署腳本與服務單元（只安裝，預設全部關著）、上機檢查清單 | 已合併 | 假的 ssh（mock）；沒上 Pi |
+| [#482](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/482) | 修正偶發失敗的語音服務測試 | 已合併 | 單元測試 |
 
 ## 2026-12-25
 

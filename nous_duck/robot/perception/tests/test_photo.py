@@ -1,4 +1,4 @@
-"""對話裡拍一張（ADR-0039 提案）：合成畫面（mock）、假 duckd。沒有真的鏡頭，也不代表模型看得懂。"""
+"""對話裡拍一張（ADR-0039）：合成畫面（mock）、假 duckd。沒有真的鏡頭，也不代表模型看得懂。"""
 
 from __future__ import annotations
 
