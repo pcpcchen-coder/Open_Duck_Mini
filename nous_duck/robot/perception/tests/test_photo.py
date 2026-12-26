@@ -88,6 +88,8 @@ class PhotoRig(Rig):
             return self.taken
 
         self.svc.photo = PhotoTaker(open_photo, deliver, self.clock)
+        self.ready: list[dict] = []
+        self.svc.send_photo_ready = self.ready.append
 
     def duckd(self):
         st = super().duckd()
@@ -344,6 +346,43 @@ def test_stopping_the_service_closes_the_camera():
     assert not r.photo_open
 
 
+# ---- 可以拍照 ----
+
+
+@pytest.mark.parametrize("change, why", [({}, None), (dict(privacy=Privacy(False, "normal")), "privacy"), (dict(borrowed=True), "busy"),
+                                         (dict(present=False), "no_camera"), (dict(period="rest"), None), (dict(requested=True), None)])
+def test_ready_signal_every_two_seconds_without_opening_the_camera(change, why):
+    r = PhotoRig(calib=None)
+    r.__dict__.update(change)
+    r.run_quiet(9.0)
+    want = {"cmd": "photo-ready", "ready": why is None, "mock": False, **({"reason": why} if why else {})}
+    assert len(r.ready) == 5 and all(m == want for m in r.ready) and not r.photo_sources
+
+
+def test_ready_stays_true_while_taking_photos_and_is_not_sent_without_the_option():
+    r = PhotoRig()
+    r.want()
+    r.run_quiet(6.0)
+    assert r.photo_open and all(m["ready"] for m in r.ready)
+    r = PhotoRig()
+    r.svc.photo = None
+    r.run_quiet(6.0)
+    assert r.ready == []
+
+
+def test_slow_duckd_does_not_block_or_pile_up_ready_signals():
+    gate, got = threading.Event(), []
+    s = photo.ReadySender(lambda m: (got.append(m), gate.wait(10)))
+    for i in range(5):
+        s({"n": i})
+    first = s._thread
+    gate.set()
+    first.join(5)
+    s({"n": 9})
+    s._thread.join(5)
+    assert [m["n"] for m in got] == [0, 9]
+
+
 # ---- 請求格式 ----
 
 GOOD = {"session": "ph_1", "req": 1, "want": "photo", "expires_in_s": 1.0}
@@ -415,11 +454,11 @@ def test_delivery_goes_through_the_unix_socket(monkeypatch):
         t = threading.Thread(target=serve, daemon=True)
         t.start()
         real = eyes_gate.request_duckd
-        monkeypatch.setattr(eyes_gate, "request_duckd", lambda payload: real(payload, path, 5.0))
+        monkeypatch.setattr(eyes_gate, "request_duckd", lambda payload, timeout_s: real(payload, path, 5.0))
         msg = {"session": "ph_1", "req": 1, "ok": True, "jpeg_b64": "A" * 58668}
         assert photo.deliver_to_duckd(msg) is True and photo.deliver_to_duckd(msg) is False
         t.join(5)
         srv.close()
         assert got[0] == {"cmd": "photo-result", **msg}
-    monkeypatch.setattr(eyes_gate, "request_duckd", lambda payload: None)
+    monkeypatch.setattr(eyes_gate, "request_duckd", lambda payload, timeout_s: None)
     assert photo.deliver_to_duckd(msg) is False

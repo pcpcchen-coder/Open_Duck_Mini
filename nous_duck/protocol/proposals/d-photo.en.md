@@ -2,7 +2,7 @@
 
 # Protocol proposal (line D): `photo` — one picture when the user asks the duck to look
 
-Status: **proposal**; the schema has not been changed and neither end implements it. Date: 2026-12-26. Proposed by: line D (duck-side perception).
+Status: **written into the schema following line A's review** (the [protocol README](../README.en.md#one-picture-in-a-conversation-2026-12-26-no-version-bump) is authoritative for fields, reasons and time limits; this file keeps the reasoning and the interface inside the duck). Line B has not replied yet, and neither end implements it. Date: 2026-12-26. Proposed by: line D (duck-side perception).
 For the decision and privacy, see [ADR-0039](../../docs/adr/ADR-0039-look-and-tell-photo.md) (Chinese). **Where the picture may go has not been decided**; this must not be enabled before that.
 
 ## 1. Why the protocol has to change
@@ -31,7 +31,7 @@ This duck accepts the `photo` command and the feature switch is on. Nous sends i
 
 - The `ack` comes back at once and only means the **request was accepted**, not that a picture was taken. It does not wait because taking one can need several seconds.
 - Not a conversation started by the wake word: `rejected`, `not_present`.
-- The previous request has no result yet: `rejected`, `not_allowed` with `cause: photo_pending` (`busy_mission` does not apply).
+- Other rejections use `not_allowed` with a `cause`: `photo_pending`, `photo_limit`, `conversation_too_long`. The duck also rejects it during a spoken move, navigation or an errand, or while the tracks are moving.
 - `close` gets only an `ack`, with no `photo` message afterwards.
 
 ### 2.3 New message type `photo` (duck → Nous)
@@ -52,7 +52,7 @@ After an accepted `open` or `photo`, **at most one**:
 | `jpeg_b64` | One JPEG from the left eye, at most 44,000 bytes (58,668 characters in base64). Required when `want` is `photo` and `ok` is `true`; not allowed otherwise |
 | `age_s` | Seconds from exposure to hand-over to duckd; clocks are not compared across machines |
 | `luma`, `chroma` | Mean brightness and mean colour difference of the whole picture (0–255). Used to say "too dark" or "I cannot tell colours" |
-| `reason` | Required when `ok` is `false`: `privacy`, `busy`, `mission`, `eyes_down`, `ring_not_shown`, `no_camera`, `timeout`, `too_large`, `internal` |
+| `reason` | Required when `ok` is `false`: `privacy`, `busy`, `mission`, `eyes_down`, `ring_not_shown`, `no_camera`, `timeout`, `too_large`, `cancelled`, `moving`, `internal` |
 
 `ok: true` for `want: open` means the camera is open **and the cyan ring is already lit**. Only then may Nous say "it's open".
 
@@ -66,7 +66,7 @@ Both places would keep the picture:
 A separate type can go only to whoever asked and be dropped after use. For `photo` messages both ends must:
 
 - write no file, and keep them out of logs, traces and diagnostic observation records;
-- **keep the content out of error messages when validation fails.** Some validators print the whole field;
+- **keep the content out of error messages when validation fails.** Line A tried it: when `jpeg_b64` is too long, the first 160 characters of the error message are picture data. Record only the field name and the rule, with a test on each end;
 - drop them on disconnect, without sending them later.
 
 ## 4. Confirmation semantics
@@ -75,9 +75,9 @@ A separate type can go only to whoever asked and be dropped after use. For `phot
 |---|---|
 | `ok: true` received | `confirmed` |
 | `ok: false` received | `refused`, and say why |
-| No `photo` message within 12 seconds of the `ack` | `unknown`: say that no picture arrived. **The model must not guess** |
+| No `photo` message within 15 seconds of the `ack` | `unknown`: say that no picture arrived. **The model must not guess** |
 
-The duck has a result within 8 seconds at most; the other 4 are for transfer.
+duckd has a result within 12 seconds at most (3 for the head to settle, 8 for the picture, 1 spare); the other 3 are for transfer.
 
 ## 5. What an old peer does
 
@@ -98,7 +98,8 @@ This is not part of duck-link; it is here for line A to check. The camera servic
 - `session`: one per conversation; letters, digits, `_` and `-`, at most 64 characters.
 - `req`: goes up by 1 for each accepted `open` or `photo`, starting at 1. The camera service handles each number once.
 - `expires_in_s`: duckd keeps it above 0 during the conversation. **When the conversation ends or `close` arrives, duckd removes the whole `photo`** and the camera closes at once. A later request in the same conversation needs a new `session` or a larger `req`.
-- The existing `core.local_conversation()` can decide whether there is a conversation. It has a 30-second tail; to close as soon as the conversation ends, also check `presence`.
+- duckd uses `core.local_conversation()` to decide whether there is a conversation, and also checks `presence`: the former has a 30-second tail, during which no picture may be taken. When the conversation ends or the link drops, `photo` is removed at once.
+- **duckd is responsible for the head being still**: it puts the request in `status` only once the head has settled, and keeps the head still until there is a result. After 3 seconds of waiting the picture is taken anyway.
 
 **The result goes to the same socket**:
 
@@ -107,11 +108,24 @@ This is not part of duck-link; it is here for line A to check. The camera servic
 ```
 
 - The fields match §2.3, plus `quality` (the JPEG quality, not to be sent on). duckd finds the `request_id` from `session` and `req`.
-- duckd answers `{"ok": true}` within 0.5 seconds when it takes the result. For one that does not match, it answers `ok: false` and drops the picture.
-- duckd needs its own timeout (9 seconds suggested): when the camera service is not running there is no reply at all, and duckd has to send `ok: false`, `timeout` itself.
+- duckd answers `{"ok": true}` within 2 seconds when it takes the result (`DELIVER_TIMEOUT_S` in the camera service). duckd receives it under its own small lock and does not wait for the control loop's main lock. For one that does not match, it answers `ok: false` and drops the picture.
+- duckd needs its own timeout (12 seconds): when the camera service is not running there is no reply at all, and duckd has to send `ok: false`, `timeout` itself.
 
-## 7. To be confirmed by each line
+**The camera service reports "ready to take a picture" every 2 seconds** on the same socket (written; format to be confirmed by line A):
 
-1. **Line A**: whether §6 works; whether a frame of about 59 KB affects heartbeats or the control loop; one frame per picture or chunks (trade-offs in [ADR-0039 §4.2](../../docs/adr/ADR-0039-look-and-tell-photo.md#42-大小)).
-2. **Line B**: whether a new message type works; whether §3 misses any place that keeps records; whether 12 seconds is enough.
-3. Only after agreement: change `schemas/`, add valid and invalid examples, then change both ends.
+```json
+{"cmd": "photo-ready", "ready": true, "mock": false}
+```
+
+```json
+{"cmd": "photo-ready", "ready": false, "mock": false, "reason": "privacy"}
+```
+
+- Sent only with `--photo`. `reason` is one of `privacy`, `busy`, `no_camera`.
+- `ready: true` only means that the service is running, the settings allow it and the camera is plugged in. The eyes and the cyan ring can be checked only once the camera is open, so they are not reported here; duckd knows about navigation missions itself, so those are not reported either.
+- Suggested: duckd treats the service as absent after 5 seconds without one.
+
+## 7. Replies from each line
+
+1. **Line A** (2026-12-26, passed on by the integration line): §6 works; one frame per picture preferred. The reasons, time limits, `cause` values and the still head above follow line A's conclusions. "At most 20 per conversation" and "no pictures after 10 minutes of conversation" were set by line A, not decided by the user.
+2. **Line B**: no reply yet. To confirm: whether the new message type works, and whether §3 misses any place that keeps records.

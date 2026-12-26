@@ -59,7 +59,7 @@ from .face_state import (
 from .front_calib import load_calib
 from .front_service import DEFAULT_HOST, DEFAULT_PORT, FrontObstacleService, ServiceConfig, udp_sender
 from .link import DEFAULT_PORT as DUCKD_PORT
-from .photo import PhotoTaker, deliver_to_duckd
+from .photo import READY_EVERY_S, PhotoTaker, ReadySender, deliver_to_duckd
 from .tag_look import OBS_PORT, TagFinder, TagLookRequests, udp_receiver
 from .target import to_bearing
 
@@ -186,6 +186,8 @@ class CameraService:
     face_cfg: FaceStateConfig = field(default_factory=FaceStateConfig)
     #: 對話裡拍一張（`photo.PhotoTaker`）；None＝沒加 `--photo`
     photo: PhotoTaker | None = None
+    #: 送「可以拍照」給 duckd（`photo.ReadySender`）
+    send_photo_ready: Callable[[dict], None] = lambda msg: None
 
     def __post_init__(self) -> None:
         self.counters = _Counters()
@@ -198,7 +200,7 @@ class CameraService:
         self._logged_problem = ""
         self._present = True
         self._why: str | None = None  # 看臉的鏡頭開不起來的原因
-        self._next_status = self._next_privacy = self._next_open = self._next_detect = self._next_send = 0.0
+        self._next_status = self._next_privacy = self._next_open = self._next_detect = self._next_send = self._next_ready = 0.0
         self._sent_key: tuple | None = None
         self.front.status_fn = lambda: self._status
 
@@ -287,6 +289,11 @@ class CameraService:
     def _photo_open(self) -> bool:
         return self.photo is not None and self.photo.source is not None
 
+    def photo_ready(self) -> dict:
+        """現在開口要求拍照的話拍不拍得了。導航任務由 duckd 自己知道，這裡不報；眼睛與青色環要開了鏡頭才查得到。"""
+        why = self.decision.face_why if self.decision.mode == "off" and self.decision.face_why in ("privacy", "busy") else None if self._present else "no_camera"
+        return {"cmd": "photo-ready", "ready": why is None, "mock": False, **({"reason": why} if why else {})}
+
     def camera_state(self) -> str:
         """鏡頭現在的狀態（`face_state.CAMERA`）。"""
         from .uvc import CameraBlocked, CameraBusy
@@ -315,7 +322,7 @@ class CameraService:
             if self._privacy.problem != self._logged_problem:
                 self._logged_problem = self._privacy.problem
                 self.log(f"讀不到隱私設定，不開鏡頭：{self._logged_problem}" if self._logged_problem else "隱私設定讀得到了")
-            self._present = self.open_face is None or self.present_fn()
+            self._present = (self.open_face is None and self.photo is None) or self.present_fn()
         if now >= self._next_status or self.decision.mode == "front":
             self._next_status = now + self.cfg.status_every_s
             self._status = self.status_fn()
@@ -328,6 +335,9 @@ class CameraService:
             self._close_face()  # 一定要在前方障礙偵測開鏡頭之前
             if self._why != "ring_not_shown":
                 self._next_open, self._why = 0.0, None
+        if self.photo is not None and now >= self._next_ready:
+            self._next_ready = now + READY_EVERY_S
+            self.send_photo_ready(self.photo_ready())
         if self.photo is not None and self.decision.mode != "photo":  # 也要在前方障礙偵測與看臉之前
             self.photo.refuse(self.decision.face_why if self.decision.face_why in ("privacy", "busy", "mission") else "internal")
         self.front.step(self.decision.front_blocked, hold=looking)
@@ -421,7 +431,7 @@ def build_service(calib, calib_error: str | None, *, send_front: Callable[[dict]
     return CameraService(front, query_duckd, lambda: read_privacy(settings_dir), borrowed_fn or borrow_requested, send_face,
                          open_face if face else None, make_detector, lambda: find_camera() is not None, finder,
                          cfg=CameraServiceConfig(face_while_resting=face_while_resting),
-                         photo=PhotoTaker(open_face, deliver_to_duckd) if photo else None)
+                         photo=PhotoTaker(open_face, deliver_to_duckd) if photo else None, send_photo_ready=ReadySender())
 
 
 def main(argv: list[str] | None = None) -> int:  # pragma: no cover - 要真的鏡頭與 duckd
