@@ -61,14 +61,19 @@ def csk_x(y: float, z: float, x_face: float) -> Manifold:
 
 @lru_cache(maxsize=None)
 def side_trim(side: int) -> Manifold:
-    """選配：固定在側箱外面的短飾板（不動）。"""
+    """選配：固定在側箱外面的短飾板（不動）。裡面 2 個熱熔螺母柱，從側箱內側鎖。"""
     y0 = P.BOX_HALF_W
     x0, x1, z0, z1, r = *P.ARM_X, *P.ARM_Z, P.ARM_R
 
     def pill(i: float, ya: float, yb: float) -> Manifold:
         return Manifold.batch_hull([cyl("y", (x, 0, z), r - i, ya, yb, 32) for x in (x0 + r, x1 - r) for z in (z0 + r, z1 - r)])
 
-    m = pill(0, y0, y0 + P.ARM_T) - pill(P.WALL, y0 - 1, y0 + P.ARM_T - P.WALL)
+    y1, c = y0 + P.ARM_T, P.ARM_CHAMFER
+    body = Manifold.batch_hull([pill(0, y0, y1 - c), pill(c, y1 - c, y1)])
+    m = body - Manifold.batch_hull([pill(P.WALL, y0 - 1, y1 - P.WALL - c), pill(P.WALL + c, y1 - P.WALL - c, y1 - P.WALL)])
+    for x, z in P.TRIM_SCREW:
+        m += cyl("y", (x, 0, z), 4.0, y0, y1 - P.WALL + 0.1, 32)
+        m -= cyl("y", (x, 0, z), P.INSERT_D / 2, y0 - 1, y0 + P.INSERT_DEPTH, 32)
     return m if side > 0 else m.mirror([0, 1, 0])
 
 
@@ -130,7 +135,7 @@ def optional_parts() -> dict[str, Manifold]:
 
 
 def envelope() -> Manifold:
-    """碰撞檢查用的實心外形（側箱內部當成滿的）。"""
+    """碰撞檢查用的實心外形（側箱內部當成滿的；含選配側飾，取最壞情況）。"""
     filled = outer() - _inner_keepout()
     skirt = box(P.BOX_X1 - 3, P.BOX_X1 + P.SKIRT_T, -P.SKIRT_HALF_W, P.SKIRT_HALF_W, P.BOX_Z0 + P.EDGE_R, P.SKIRT_TOP_Z)
-    return filled + skirt
+    return filled + skirt + side_trim(1) + side_trim(-1)

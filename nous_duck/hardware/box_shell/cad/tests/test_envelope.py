@@ -147,3 +147,22 @@ def test_stl_matches_code():
         t = trimesh.load(f)
         assert t.is_watertight, k
         assert t.volume == pytest.approx(want[k].printable().volume(), rel=1e-3), k
+
+
+def test_optional_trim():
+    """側飾貼著側箱但不重疊；2 個孔對得上，側箱外皮沒有打穿。"""
+    from box_shell_cad.deps import cyl
+
+    pod, trims = S.body_parts()["side_pod_left"], S.optional_parts()
+    trim = trims["side_trim_left"]
+    assert (pod ^ trim).volume() < 0.01
+    assert trim.volume() == pytest.approx(trims["side_trim_right"].volume(), rel=1e-4)
+    assert all(len(m.decompose()) == 1 for m in trims.values())
+    skin = P.BOX_HALF_W - P.TRIM_SKIN
+    for x, z in P.TRIM_SCREW:
+        assert (cyl("y", (x, 0, z), 1.5, 90, skin - 0.01) ^ pod).volume() < 0.01
+        plug = cyl("y", (x, 0, z), 1.5, skin, P.BOX_HALF_W)
+        assert (plug ^ pod).volume() == pytest.approx(plug.volume(), rel=0.01)
+        assert (cyl("y", (x, 0, z), 1.5, P.BOX_HALF_W, P.BOX_HALF_W + P.INSERT_DEPTH - 0.1) ^ trim).volume() < 0.01
+    for ms in C.cart_solids().values():
+        assert all((m ^ t).volume() < 0.01 for m in ms for t in trims.values())

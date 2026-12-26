@@ -38,19 +38,19 @@
  },
  "mass": {
   "parts_g": {
-   "side_pod_left": 120.0,
-   "side_pod_right": 120.0,
+   "side_pod_left": 119.9,
+   "side_pod_right": 119.9,
    "rail_left": 27.9,
    "rail_right": 27.9,
    "front_skirt": 15.9,
-   "side_trim_left": 8.7,
-   "side_trim_right": 8.7,
+   "side_trim_left": 10.0,
+   "side_trim_right": 10.0,
    "visor_h1": 10.1,
    "head_box_h2": 145.8
   },
   "body_hardware_g": 16.0,
   "body_total_g": 328.0,
-  "optional_trim_g": 17.0,
+  "optional_trim_g": 20.0,
   "head_h1_g": 12.0,
   "head_h2_g": 152.0
  },
@@ -424,7 +424,7 @@
     220.0,
     46.5
    ],
-   "est_g": 120.0,
+   "est_g": 119.9,
    "bridged_mm2": 194.0,
    "bridged_worst_layer_mm2": 165.0,
    "orientation": "外側面朝下、開口朝上"
@@ -435,7 +435,7 @@
     220.0,
     46.5
    ],
-   "est_g": 120.0,
+   "est_g": 119.9,
    "bridged_mm2": 194.0,
    "bridged_worst_layer_mm2": 165.0,
    "orientation": "外側面朝下、開口朝上"
@@ -483,6 +483,28 @@
    "bridged_mm2": 0.0,
    "bridged_worst_layer_mm2": 0.0,
    "orientation": "正面朝下"
+  },
+  "side_trim_left": {
+   "size_mm": [
+    38.0,
+    62.0,
+    14.0
+   ],
+   "est_g": 10.0,
+   "bridged_mm2": 0.0,
+   "bridged_worst_layer_mm2": 0.0,
+   "orientation": "選配；外側面朝下"
+  },
+  "side_trim_right": {
+   "size_mm": [
+    38.0,
+    62.0,
+    14.0
+   ],
+   "est_g": 10.0,
+   "bridged_mm2": 0.0,
+   "bridged_worst_layer_mm2": 0.0,
+   "orientation": "選配；外側面朝下"
   }
  }
 }

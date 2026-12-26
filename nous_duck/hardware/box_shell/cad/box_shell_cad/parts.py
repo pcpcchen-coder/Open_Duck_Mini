@@ -13,7 +13,7 @@ from manifold3d import JoinType
 
 from . import params as P
 from .deps import Manifold, box, cyl, extrude_yz
-from .shape import _inner_keepout, _louvres, csk_x, outer, visor
+from .shape import _inner_keepout, _louvres, csk_x, optional_parts, outer, visor
 
 
 def _mirror(m: Manifold) -> Manifold:
@@ -60,6 +60,9 @@ def side_pod_left() -> Manifold:
         for z in P.ARM_SCREW_Z:
             m += cyl("y", (x, 0, z), 6.0, y1 - P.PAD_T - 0.1, y1)
             m -= cyl("y", (x, 0, z), P.M3_CLEAR / 2, 90, 110) + _csk_y(x, z, P.BOX_HALF_W)
+    # 選配側飾的 2 個孔：外皮留 0.4 mm，要裝側飾才從裡面鑽穿
+    for x, z in P.TRIM_SCREW:
+        m -= cyl("y", (x, 0, z), P.M3_CLEAR / 2, 90, P.BOX_HALF_W - P.TRIM_SKIN, 32)
     # 前面兩顆：前裙板
     for y, z in P.SKIRT_SCREW:
         m += _front_boss(y, z) ^ outer(P.WALL - 0.1)
@@ -149,7 +152,7 @@ class Part:
 
 
 def print_parts() -> list[Part]:
-    p = placed()
+    p, trim = placed(), optional_parts()
     return [
         Part("side_pod_left", p["side_pod_left"], (-90, 0, 0), "外側面朝下、開口朝上"),
         Part("side_pod_right", p["side_pod_right"], (90, 0, 0), "外側面朝下、開口朝上"),
@@ -157,6 +160,8 @@ def print_parts() -> list[Part]:
         Part("rail_right", p["rail_right"], (180, 0, 0), "上緣朝下；兩個舌片尖端要一點支撐"),
         Part("front_skirt", p["front_skirt"], (0, 90, 0), "正面朝下"),
         Part("visor", visor(), (0, 90, 0), "正面朝下"),
+        Part("side_trim_left", trim["side_trim_left"], (-90, 0, 0), "選配；外側面朝下"),
+        Part("side_trim_right", trim["side_trim_right"], (90, 0, 0), "選配；外側面朝下"),
     ]
 
 

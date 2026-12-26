@@ -193,7 +193,7 @@ def options(path: Path) -> None:
     for ax, it, t in (
         (axs[0], scene(cover=False, visor=False), "現在"),
         (axs[1], scene(visor=False), "A：只加身體罩子"),
-        (axs[2], scene(), "B：再加面罩框（建議）"),
+        (axs[2], scene(), "B：再加面罩框（使用者選的）"),
         (axs[3], scene(trim=True), "C：再加固定側飾（可不裝）"),
     ):
         show(ax, it, v, b, 2.4)
@@ -235,18 +235,20 @@ def exploded(path: Path) -> None:
     off = {"side_pod_left": (0, 130, 0), "side_pod_right": (0, -130, 0), "rail_left": (0, 45, 0), "rail_right": (0, -45, 0), "front_skirt": (110, 0, 0)}
     for k, m in S.body_parts().items():
         base.append((tris(m.translate(list(off[k]))), TEAL if k == "front_skirt" else ORANGE if k.startswith("rail") else CREAM))
+    for s, m in zip((1, -1), S.optional_parts().values()):
+        base.append((tris(m.translate([0, 185 * s, 0])), TEAL))
     h = C.head_pose()
     h.set({})
     t = tris(S.visor())
     base.append((h.to_cart(t.reshape(-1, 3)).reshape(-1, 3, 3) + [90, 0, 0], TEAL))
     fig, axs = plt.subplots(1, 2, figsize=(15, 8.2))
     show(axs[0], base, iso(32, 24), (-300, 300, -150, 480), 2.0)
-    axs[0].set_title("裝的順序：①橘色鎖架　②米白側箱　③綠色前裙板、面罩框", fontsize=13)
+    axs[0].set_title("裝的順序：①橘色鎖架　②米白側箱　③綠色前裙板、面罩框（最外側兩片側飾是選配）", fontsize=13)
     from .parts import rail_left, side_pod_left
 
     inner = [(tris(side_pod_left()), CREAM), (tris(rail_left().translate([0, -55, 0])), ORANGE)]
     show(axs[1], inner, iso(-52, 22), (-150, 130, 20, 330), 3.0)
-    axs[1].set_title("左側箱內側：開口邊緣加厚、三條直肋、六顆螺絲的位置", fontsize=13)
+    axs[1].set_title("左側箱內側：開口邊緣加厚、三條直肋、四顆側面螺絲、兩個前螺母座、兩個側飾孔", fontsize=13)
     fig.suptitle(f"箱型外殼 組裝　{STAMP}", fontsize=15)
     fig.tight_layout(rect=(0, 0, 1, 0.95))
     fig.savefig(path, dpi=95)
