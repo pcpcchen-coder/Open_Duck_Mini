@@ -6,7 +6,7 @@
 
 **`--tags` 預設關**：導航停車抬頭找牆上標籤時，看路請求已經放開，鏡頭原本 5 秒後就關。加了這個選項，導航的「找標籤」請求有效時
 （`tag_look`；要對得上 duckd 的任務心跳，時間上限見 `tag_look`）算在「導航任務中」，用已經開著的那個鏡頭，不關掉重開。
-**`--photo` 也預設關**（ADR-0039 提案）：使用者在對話裡叫鴨子看東西時拍一張，見 `photo`。
+**`--photo` 也預設關**（ADR-0039）：使用者在對話裡叫鴨子看東西時拍一張，見 `photo`。
 **`--door-view` 也預設關**：停在門口抬頭看是不是箱子（`door_view`），請求、期限與檢查和找標籤完全相同。
 
 同一時間只跑一種。由上往下，第一個成立的算數（`decide`）：
@@ -443,7 +443,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - 要真的�
     p.add_argument("--face", action="store_true", help="待機時看有沒有臉（預設關；使用者同意之前不要開）")
     p.add_argument("--tags", action="store_true", help="導航停車抬頭時找牆上的標籤（ADR-0037；預設關，實機量測之前不要開）")
     p.add_argument("--door-view", action="store_true", help="停在門口抬頭看是不是箱子（給 ADR-0035 的導航用；預設關，實機量測之前不要開）")
-    p.add_argument("--photo", action="store_true", help="對話裡叫鴨子看東西時拍一張（ADR-0039 提案；預設關；在鴨子上打開要使用者當場同意）")
+    p.add_argument("--photo", action="store_true", help="對話裡叫鴨子看東西時拍一張（ADR-0039；預設關；在鴨子上打開要使用者當場同意）")
     p.add_argument("--face-while-resting", action="store_true", help="休息時段也看（預設關）")
     args = p.parse_args(argv)
 
