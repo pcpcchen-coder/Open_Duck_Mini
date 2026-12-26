@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from duck_perception import camera_service, face_measure, face_state
+from duck_perception import camera_service, face_measure, face_state, photo
 from duck_perception.camera_lock import BorrowLock, ServiceLock, borrow_requested
 from duck_perception.camera_service import CameraService, CameraServiceConfig, Privacy, decide, read_privacy
 from duck_perception.face_detect import ModelMissing
@@ -163,6 +163,11 @@ def _st(period="awake"):
     ({"status": {"ok": True}}, ("off", None, "no_status")),
     ({"face_enabled": False}, ("off", None, None)),
     ({"face_enabled": False, "mission": True}, ("front", None, "mission")),
+    ({"photo": True}, ("photo", None, "busy")),
+    ({"photo": True, "face_enabled": False, "status": _st("rest")}, ("photo", None, "busy")),  # 使用者開口：休息時段也拍
+    ({"photo": True, "mission": True}, ("front", None, "mission")),
+    ({"photo": True, "borrowed": True}, ("off", "camera borrowed", "busy")),
+    ({"photo": True, "privacy": Privacy(False, "normal")}, ("off", "privacy", "privacy")),
 ])
 def test_decide(kw, want):
     base = dict(privacy=OPEN, borrowed=False, mission=False, face_enabled=True, status=_st(), face_while_resting=False)
@@ -534,7 +539,7 @@ def _strings(module) -> list[str]:
     return [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs]
 
 
-@pytest.mark.parametrize("module", [face_state, camera_service, face_measure])
+@pytest.mark.parametrize("module", [face_state, camera_service, face_measure, photo])
 def test_output_never_claims_whether_anyone_is_there(module):
     bad = [s for s in _strings(module) if BANNED.search(s)]
     assert bad == []

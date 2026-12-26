@@ -1,11 +1,12 @@
 """鏡頭服務：**唯一會開鏡頭的常駐程式**，把畫面分給前方障礙偵測（ADR-0029）、找標籤（ADR-0037）與人臉偵測（ADR-0036 階段 1b）。
 
-    python -m duck_perception.camera_service --calib ~/duck/d-line/front_stereo_calib.json [--tags] [--door-view] [--face]
+    python -m duck_perception.camera_service --calib ~/duck/d-line/front_stereo_calib.json [--tags] [--door-view] [--photo] [--face]
 
 **`--face` 預設關**。關著時和原本的 `front_service` 一樣，只在導航任務期間開鏡頭，另外多了隱私設定與借用的檢查。
 
 **`--tags` 預設關**：導航停車抬頭找牆上標籤時，看路請求已經放開，鏡頭原本 5 秒後就關。加了這個選項，導航的「找標籤」請求有效時
 （`tag_look`；要對得上 duckd 的任務心跳，時間上限見 `tag_look`）算在「導航任務中」，用已經開著的那個鏡頭，不關掉重開。
+**`--photo` 也預設關**（ADR-0039 提案）：使用者在對話裡叫鴨子看東西時拍一張，見 `photo`。
 **`--door-view` 也預設關**：停在門口抬頭看是不是箱子（`door_view`），請求、期限與檢查和找標籤完全相同。
 
 同一時間只跑一種。由上往下，第一個成立的算數（`decide`）：
@@ -15,6 +16,7 @@
 | `privacy.camera` 關、完全隱私、讀不到隱私設定 | 關 | `privacy` | None，`privacy` |
 | 手動工具借用中（`camera_lock`） | 工具在用 | `camera_off` | None，`busy` |
 | 導航任務中（看路，結束後再等 5 秒；或停車找標籤） | 有校正檔才開 | 跑 | None，`mission` |
+| 對話裡叫它拍照（`--photo`；休息時段也可以） | 開 | `camera_off` | None，`busy` |
 | 沒加 `--face` | 關 | `camera_off` | 不送 |
 | 讀不到 duckd 的狀態 | 關 | `camera_off` | None，`no_status` |
 | 休息時段（使用者 2026-12-24 決定，見 `--face-while-resting`） | 關 | `camera_off` | None，`resting` |
@@ -29,7 +31,7 @@
 讀不到的原因改變時在 stderr 印一次。使用者 2026-12-24 決定不做訪客模式；設定檔裡是訪客或夜間時和一般一樣。
 
 輸出都只送 loopback：前方障礙到 8796（格式不變）；臉的狀態到 duckd 的 8793（`face_state.face_state_message`），每秒一次、有變就立刻送。
-影像只在記憶體裡，這裡沒有寫檔或傳送影像的功能。log 只有次數與錯誤，**不記什麼時候看到臉**（那等於作息紀錄）。
+影像只在記憶體裡、不寫檔；除了 `--photo` 把一張 JPEG 交給同一片 Pi 上的 duckd，這裡沒有傳送影像的功能。log 只有次數與錯誤，**不記什麼時候看到臉**（那等於作息紀錄）。
 
 驗證層級：**單元測試（合成畫面 mock、假 duckd、假 UDP）**。沒有開過真的鏡頭、沒有上 Pi、沒有部署。要等
 使用者同意、實機量測之後才能加 `--face` 跑。看臉功能使用者 2026-12-24 決定不裝硬體指示燈，限制見 `eyes_gate`。
@@ -57,6 +59,7 @@ from .face_state import (
 from .front_calib import load_calib
 from .front_service import DEFAULT_HOST, DEFAULT_PORT, FrontObstacleService, ServiceConfig, udp_sender
 from .link import DEFAULT_PORT as DUCKD_PORT
+from .photo import PhotoTaker, deliver_to_duckd
 from .tag_look import OBS_PORT, TagFinder, TagLookRequests, udp_receiver
 from .target import to_bearing
 
@@ -108,14 +111,14 @@ def read_privacy(directory: Path | None = None) -> Privacy:
 
 @dataclass(frozen=True)
 class Decision:
-    mode: str  # "off"｜"front"｜"face"
+    mode: str  # "off"｜"front"｜"photo"｜"face"
     #: 不准前方障礙偵測開鏡頭的原因；None＝由它自己照任務決定
     front_blocked: str | None = None
     #: 臉的狀態不看的原因（`face_state.WHY`）；mode 是 "face" 時為 None
     face_why: str | None = None
 
 
-def decide(privacy: Privacy, borrowed: bool, mission: bool, face_enabled: bool, status: dict | None, face_while_resting: bool) -> Decision:
+def decide(privacy: Privacy, borrowed: bool, mission: bool, face_enabled: bool, status: dict | None, face_while_resting: bool, photo: bool = False) -> Decision:
     """現在誰可以用鏡頭（純邏輯）。順序就是優先權。"""
     if not privacy.camera or privacy.mode not in ("normal", "guest", "night"):
         return Decision("off", "privacy", "privacy")
@@ -123,6 +126,8 @@ def decide(privacy: Privacy, borrowed: bool, mission: bool, face_enabled: bool, 
         return Decision("off", "camera borrowed", "busy")
     if mission:
         return Decision("front", None, "mission")
+    if photo:
+        return Decision("photo", None, "busy")
     if not face_enabled:
         return Decision("off")
     awake = status.get("awake") if isinstance(status, dict) and status.get("ok") else None
@@ -179,6 +184,8 @@ class CameraService:
     clock: Callable[[], float] = time.monotonic
     cfg: CameraServiceConfig = field(default_factory=CameraServiceConfig)
     face_cfg: FaceStateConfig = field(default_factory=FaceStateConfig)
+    #: 對話裡拍一張（`photo.PhotoTaker`）；None＝沒加 `--photo`
+    photo: PhotoTaker | None = None
 
     def __post_init__(self) -> None:
         self.counters = _Counters()
@@ -276,11 +283,15 @@ class CameraService:
             return unknown(self._why or "starting")
         return self.tracker.state(self.clock())
 
+    @property
+    def _photo_open(self) -> bool:
+        return self.photo is not None and self.photo.source is not None
+
     def camera_state(self) -> str:
         """鏡頭現在的狀態（`face_state.CAMERA`）。"""
         from .uvc import CameraBlocked, CameraBusy
 
-        if self.source is not None or self.front.camera_open:
+        if self.source is not None or self.front.camera_open or self._photo_open:
             return "on"
         if self.decision.mode == "front":
             failure = self.front.open_failure
@@ -310,15 +321,20 @@ class CameraService:
             self._status = self.status_fn()
         looking = self.tags is not None and self.tags.update(self._status)
         mission = self.front.mission_active(self._status, now) or looking
-        self.decision = decide(self._privacy, self.borrowed_fn(), mission, self.open_face is not None, self._status, self.cfg.face_while_resting)
+        self.decision = decide(self._privacy, self.borrowed_fn(), mission, self.open_face is not None, self._status, self.cfg.face_while_resting,
+                               self.photo is not None and self.photo.update(self._status))
 
         if self.decision.mode != "face":
             self._close_face()  # 一定要在前方障礙偵測開鏡頭之前
             if self._why != "ring_not_shown":
                 self._next_open, self._why = 0.0, None
+        if self.photo is not None and self.decision.mode != "photo":  # 也要在前方障礙偵測與看臉之前
+            self.photo.refuse(self.decision.face_why if self.decision.face_why in ("privacy", "busy", "mission") else "internal")
         self.front.step(self.decision.front_blocked, hold=looking)
         if self.tags is not None:  # 沒有有效的請求時它自己不做事；太遠的門不開鏡頭，但要回覆
             self.tags.step(self.front.frame, self._closed_reason(), getattr(self.front.source, "ring_confirmed", False))
+        if self.decision.mode == "photo":
+            self.photo.step()
         if self.decision.mode == "face":
             self._face_step(now)
         if self.open_face is not None:
@@ -343,11 +359,13 @@ class CameraService:
 
     def close(self) -> None:
         self._close_face()
+        if self.photo is not None:
+            self.photo.close()
         self.front.close()
 
     def period_s(self) -> float:
         """這個週期最少多久。看臉時由抓圖（20 fps）決定步調，這裡只防止空轉。"""
-        if self.source is not None:
+        if self.source is not None or self._photo_open:
             return 0.01
         return 1.0 / (self.front.cfg.rate_hz if self.front.camera_open else self.front.cfg.waiting_rate_hz)
 
@@ -362,7 +380,7 @@ class CameraService:
 
 
 def build_service(calib, calib_error: str | None, *, send_front: Callable[[dict], None], send_face: Callable[[dict], None],
-                  settings_dir: Path | None = None, face: bool = False, tags: bool = False, door: bool = False, face_while_resting: bool = False, rate_hz: float = ServiceConfig.rate_hz,
+                  settings_dir: Path | None = None, face: bool = False, tags: bool = False, door: bool = False, photo: bool = False, face_while_resting: bool = False, rate_hz: float = ServiceConfig.rate_hz,
                   lock: Callable[[], object] | None = None, borrowed_fn: Callable[[], bool] | None = None,
                   wrap_detector: Callable[[object], object] | None = None) -> CameraService:
     """接上真的鏡頭與 duckd（這裡還不會開鏡頭）。後三個參數給限時量測工具用（`face_measure`）。"""
@@ -402,7 +420,8 @@ def build_service(calib, calib_error: str | None, *, send_front: Callable[[dict]
                            door_viewer=DoorViewer(calib, maps=front.detector.maps) if usable and door else None)
     return CameraService(front, query_duckd, lambda: read_privacy(settings_dir), borrowed_fn or borrow_requested, send_face,
                          open_face if face else None, make_detector, lambda: find_camera() is not None, finder,
-                         cfg=CameraServiceConfig(face_while_resting=face_while_resting))
+                         cfg=CameraServiceConfig(face_while_resting=face_while_resting),
+                         photo=PhotoTaker(open_face, deliver_to_duckd) if photo else None)
 
 
 def main(argv: list[str] | None = None) -> int:  # pragma: no cover - 要真的鏡頭與 duckd
@@ -414,22 +433,24 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - 要真的�
     p.add_argument("--face", action="store_true", help="待機時看有沒有臉（預設關；使用者同意之前不要開）")
     p.add_argument("--tags", action="store_true", help="導航停車抬頭時找牆上的標籤（ADR-0037；預設關，實機量測之前不要開）")
     p.add_argument("--door-view", action="store_true", help="停在門口抬頭看是不是箱子（給 ADR-0035 的導航用；預設關，實機量測之前不要開）")
+    p.add_argument("--photo", action="store_true", help="對話裡叫鴨子看東西時拍一張（ADR-0039 提案；預設關，使用者決定照片去處之前不要開）")
     p.add_argument("--face-while-resting", action="store_true", help="休息時段也看（預設關）")
     args = p.parse_args(argv)
 
     calib, err = load_calib(args.calib)
     svc = build_service(calib, err, send_front=udp_sender(DEFAULT_HOST, args.port), send_face=udp_sender(DEFAULT_HOST, DUCKD_PORT),
-                        settings_dir=args.settings_dir, face=args.face, tags=args.tags, door=args.door_view, face_while_resting=args.face_while_resting, rate_hz=args.rate)
+                        settings_dir=args.settings_dir, face=args.face, tags=args.tags, door=args.door_view, photo=args.photo, face_while_resting=args.face_while_resting, rate_hz=args.rate)
     stop: list[int] = []
     signal.signal(signal.SIGTERM, lambda *_: stop.append(1))  # 正常收尾：關鏡頭、告訴 duckd 關了
-    print(json.dumps({"service": "camera", "front_port": args.port, "calib": str(args.calib), "calib_error": err, "face": args.face, "tags": args.tags, "door_view": args.door_view},
+    print(json.dumps({"service": "camera", "front_port": args.port, "calib": str(args.calib), "calib_error": err, "face": args.face, "tags": args.tags, "door_view": args.door_view, "photo": args.photo},
                      ensure_ascii=False), file=sys.stderr)
     try:
         svc.run(lambda: bool(stop))
     except KeyboardInterrupt:
         pass
     print(json.dumps({"front": svc.front.counters.__dict__, "face": svc.counters.__dict__,
-                      "looks": svc.tags.counters.__dict__ if svc.tags is not None else None}, ensure_ascii=False), file=sys.stderr)
+                      "looks": svc.tags.counters.__dict__ if svc.tags is not None else None,
+                      "photo": svc.photo.counters.__dict__ if svc.photo is not None else None}, ensure_ascii=False), file=sys.stderr)
     return 0
 
 

@@ -114,4 +114,6 @@ def test_perception_code_never_writes_images():
     for py in pkg.glob("*.py"):
         text = py.read_text(encoding="utf-8")
         for b in banned:
+            if (py.name, b) == ("photo.py", "imencode"):  # 對話裡拍一張：只在記憶體裡壓（test_photo 檢查不寫檔）
+                continue
             assert b not in text, f"{py.name} 不應該有 {b}"
