@@ -38,7 +38,7 @@ R=(rsync -a --delete --exclude __pycache__)
 "${R[@]}" "$ROBOT/audio/config/" "$HOST:duck/voice/config/"
 "${R[@]}" "$ROBOT/audio/alsa/" "$HOST:duck/voice/alsa/"
 "${R[@]}" --exclude web "$ROBOT/settings/duck_settings/" "$HOST:duck/voice/duck_settings/"
-rsync -a "$ROBOT/audio/tools/fetch_models.py" "$HOST:duck/voice/tools/"
+rsync -a "$ROBOT/audio/tools/fetch_models.py" "$ROBOT/audio/tools/wake_compare.py" "$HOST:duck/voice/tools/"
 rsync -a "$ROBOT/audio/requirements.txt" "$ROBOT/audio/requirements-kws.txt" "$ROBOT/audio/requirements-voice.txt" "$HOST:duck/voice/"
 # 語音服務只需要一句回話用的合成語音給模擬的 Nous（mock）測試用
 ssh "$HOST" 'mkdir -p ~/duck/voice/fixtures'
