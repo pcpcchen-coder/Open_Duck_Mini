@@ -41,11 +41,22 @@ def test_every_variant_hears_the_same_audio_and_repeats_count_once():
     assert s["hits"] == {"now": 2, "more": 1} and s["groups"]["now"] == {"HEY_YAZI": 2} and s["reliable"] is True
 
 
-def test_falling_behind_real_time_is_reported_as_unreliable(monkeypatch):
-    monkeypatch.setattr(wc, "SLOW_MS", -1.0)
-    c = wc.Compare({"now": FakeEngine(set())})
-    c.feed(np.zeros((1600, 2), np.float32), quiet=True)
-    assert c.summary("x", 0, 0.1)["reliable"] is False
+def run_with_clock(arrivals, busy=0.0):
+    """`arrivals`：每一塊（100 ms 聲音）交給引擎的時刻。"""
+    ticks = iter([x for t in arrivals for x in (t, t + busy)])
+    c = wc.Compare({"now": FakeEngine(set())}, clock=lambda: next(ticks))
+    for _ in arrivals:
+        c.feed(np.zeros((1600, 2), np.float32), quiet=True)
+    return c.summary("x", 0, len(arrivals) / 10)
+
+
+def test_only_real_lag_makes_the_result_unreliable():
+    bursty = run_with_clock([0.1 * i + (0.06 if i % 3 == 0 else 0) for i in range(1, 60)], busy=0.15)
+    assert bursty["reliable"] is True and bursty["late_ms"] == 60 and bursty["mean_chunk_ms"] == 150.0  # 單塊慢、沒有越落越後
+    slower = run_with_clock([0.12 * i for i in range(1, 60)])
+    assert slower["reliable"] is False and slower["late_ms"] == 1160
+    dropped = run_with_clock([0.1 * i + (0.8 if i > 30 else 0) for i in range(1, 60)])  # 中間漏掉 0.8 秒聲音
+    assert dropped["reliable"] is False
     assert wc.Compare({}).summary("x", 0, 0)["reliable"] is False  # 一塊都沒收到也不算
 
 
