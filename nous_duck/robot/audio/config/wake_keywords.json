@@ -1,10 +1,11 @@
 {
-  "comment": "鴨子的喚醒詞清單。使用者 2026-11-26 決定先用「Hello 鴨子」與「Hey 鴨子」（presets 的 YAZI_EN，兩句同時有效）；之後可能換，所以用哪一組由設定頁的 audio.wake_keyword 決定（對應 presets 的名字，或單一 group）。「英文開頭＋中文鴨子」用 ARPAbet 與帶聲調拼音混寫（zh-en-3M 模型的 tokens.txt 兩種都有）。Hey Nous／Hello Nous 的寫法、提升分數與門檻沿用 AIOS shared/wake-runtime.json（唯讀查閱）。門檻在鴨子的麥克風上還沒有用真人聲音校準。",
+  "comment": "鴨子的喚醒詞清單。使用者 2026-11-26 決定先用「Hello 鴨子」與「Hey 鴨子」（presets 的 YAZI_EN，兩句同時有效）；之後可能換，所以用哪一組由設定頁的 audio.wake_keyword 決定（對應 presets 的名字，或單一 group）。「英文開頭＋中文鴨子」用 ARPAbet 與帶聲調拼音混寫（zh-en-3M 模型的 tokens.txt 兩種都有）。Hey Nous／Hello Nous 的寫法、提升分數與門檻沿用 AIOS shared/wake-runtime.json（唯讀查閱）。台灣口音的寫法（_TW）與 16 條路徑：使用者 2026-12-26 看過現場實測後決定（docs/validation/wake-word-live-2026-12-26.md）；只有一個人、每種情境 10 次，誤觸發只測 5 分鐘，仍算未校準。",
   "status": "uncalibrated",
   "model": "kws-zh-en",
   "keywords_score": 1.5,
   "keywords_threshold": 0.15,
   "num_threads": 1,
+  "max_active_paths": 16,
   "entries": [
     {
       "id": "HEY_NOUS_OW",
@@ -75,6 +76,70 @@
       "group": "HEY_YAZI",
       "text": "Hey 鴨子（Hey 念成「嘿」）",
       "tokens": "h ēi y ā z i",
+      "boost": null,
+      "threshold": null
+    },
+    {
+      "id": "HELLO_YAZI_TW1",
+      "group": "HELLO_YAZI",
+      "text": "Hello 鴨子（台灣口音）",
+      "tokens": "h ā l uó y ā z i",
+      "boost": null,
+      "threshold": null
+    },
+    {
+      "id": "HELLO_YAZI_TW2",
+      "group": "HELLO_YAZI",
+      "text": "Hello 鴨子（台灣口音）",
+      "tokens": "h ā l uò y ā z i",
+      "boost": null,
+      "threshold": null
+    },
+    {
+      "id": "HELLO_YAZI_TW3",
+      "group": "HELLO_YAZI",
+      "text": "Hello 鴨子（台灣口音）",
+      "tokens": "HH EH1 L OW0 y ā z i",
+      "boost": null,
+      "threshold": null
+    },
+    {
+      "id": "HELLO_YAZI_TW4",
+      "group": "HELLO_YAZI",
+      "text": "Hello 鴨子（台灣口音）",
+      "tokens": "HH EH0 L OW1 y ā z i",
+      "boost": null,
+      "threshold": null
+    },
+    {
+      "id": "HELLO_YAZI_TW5",
+      "group": "HELLO_YAZI",
+      "text": "Hello 鴨子（台灣口音）",
+      "tokens": "HH AH0 L OW0 y ā z i",
+      "boost": null,
+      "threshold": null
+    },
+    {
+      "id": "HEY_YAZI_TW1",
+      "group": "HEY_YAZI",
+      "text": "Hey 鴨子（台灣口音）",
+      "tokens": "h é y ā z i",
+      "boost": null,
+      "threshold": null
+    },
+    {
+      "id": "HEY_YAZI_TW2",
+      "group": "HEY_YAZI",
+      "text": "Hey 鴨子（台灣口音）",
+      "tokens": "h ē y ā z i",
+      "boost": null,
+      "threshold": null
+    },
+    {
+      "id": "HEY_YAZI_TW3",
+      "group": "HEY_YAZI",
+      "text": "Hey 鴨子（台灣口音）",
+      "tokens": "HH EH1 y ā z i",
       "boost": null,
       "threshold": null
     },

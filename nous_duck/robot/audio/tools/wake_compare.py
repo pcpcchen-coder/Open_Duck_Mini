@@ -8,7 +8,8 @@
 `alsa/duck-audio.conf`。開始時會印出實際開的裝置。在鴨子上放在自己的資料夾，不動 duck-voice 的程式；
 安裝與執行的完整指令在 `docs/validation/wake-word-diagnosis-2026-12-26.md` §4。
 
-duck-voice 同時在聽的話，說喚醒詞會真的把鴨子叫醒；比較前先在設定頁關掉「常駐喚醒聆聽」，結束後開回來。
+duck-voice 同時在聽的話，說喚醒詞會真的把鴨子叫醒；比較前先在設定頁「功能開關」關掉「喚醒詞」，
+結束後開回來。不要關隱私區的「常駐喚醒聆聽」：那個在設定頁只能關、不能開。
 
     python tools/wake_compare.py --label "1 m Hey" --seconds 45 --said 10
     python tools/wake_compare.py --label "只聊天" --seconds 300 --said 0
@@ -65,7 +66,9 @@ def load_variants(trial: Path, base: Path, preset: str, now_scale: float | None 
         cfg = WakeConfig.load(base, only_group=preset, threshold_scale=v["threshold_scale"])
         threshold = round(cfg.keywords_threshold * v["threshold_scale"], 4)
         more = tuple({**e, "threshold": threshold} for e in d["extra_entries"] if e["group"] in wanted) if v["extra"] else ()
-        out.append((v, dataclasses.replace(cfg, entries=cfg.entries + more, max_active_paths=int(v["max_active_paths"]),
+        keep = v.get("only_entries")
+        entries = tuple(e for e in cfg.entries if keep is None or e["id"] in keep) + more
+        out.append((v, dataclasses.replace(cfg, entries=entries, max_active_paths=int(v["max_active_paths"]),
                                             keywords_score=float(v.get("keywords_score", cfg.keywords_score)))))
     if not out or len({v["id"] for v, _ in out}) != len(out):
         raise ValueError("沒有設定可以比較，或 id 重複")
@@ -157,7 +160,7 @@ def main() -> int:
     ap.add_argument("--said", type=int, default=0, help="這一段預計說幾次；0＝不說喚醒詞，數誤觸發")
     ap.add_argument("--now-scale", type=float, default=None, help="設定頁現在的喚醒門檻倍數；給了才是真的「現在的設定」")
     ap.add_argument("--device", default=os.environ.get("DUCK_MIC_DEVICE", "duck_mic"), help="ALSA 收音裝置；預設是共用的 duck_mic")
-    ap.add_argument("--only", nargs="*", default=None, help="只比這幾種（例如 now more most）；跟不上即時的時候用")
+    ap.add_argument("--only", nargs="*", default=None, help="只比這幾種（例如 now before more）；跟不上即時的時候用")
     ap.add_argument("--preset", default="YAZI_EN")
     ap.add_argument("--trial", type=Path, default=ROOT / "config" / "wake_trial.json")
     ap.add_argument("--config", type=Path, default=ROOT / "config" / "wake_keywords.json")
