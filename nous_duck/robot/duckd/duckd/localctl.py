@@ -42,11 +42,12 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
     if cmd == "status":
         with core.lock:
             s = core.state_fields()
-            s.pop("capabilities", None)
+            caps = s.pop("capabilities", None) or {}
             photo = core.photos.view() if hasattr(core, "photos") else None
             return {
                 "ok": True,
                 **({"photo": photo} if photo is not None else {}),
+                "capabilities": {k: caps[k] for k in ("camera",) if k in caps},  # 和送給 Nous 的 state 同一個值；其他項目不列
                 "connected": core.connected,
                 "connects": link.connects if link else None,
                 "engaged": core.engaged,

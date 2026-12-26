@@ -4,6 +4,11 @@
 # 用法（在 repo 的 checkout 裡）：
 #   bash nous_duck/robot/deploy/pi4/deploy_camera.sh [host]               # 預設 host = duck-pi4
 #   bash nous_duck/robot/deploy/pi4/deploy_camera.sh --uninstall [host]   # 拿掉服務單元與程式；參數檔、模型與鎖檔目錄保留
+#   bash nous_duck/robot/deploy/pi4/deploy_camera.sh --boot-on [host]     # 只把已經裝好的服務設成開機自動啟動
+#   bash nous_duck/robot/deploy/pi4/deploy_camera.sh --boot-off [host]    # 取消開機自動啟動
+#
+# --boot-on／--boot-off **只改開機設定**：不複製檔案、不啟動、不停止、不重啟，正在跑的服務照跑。要使用者當場同意才跑。
+# 設成自動啟動之後，Pi 開機時服務照 duck-camera.env 的參數起來（例如 --photo）；**鏡頭還是不會自己開**，要有人在對話裡開口。
 #
 # 做的事：
 #   1. 複製 duck_perception 與 duck_settings（只用它的讀取端看隱私設定）到 ~/duck/camera/。
@@ -17,11 +22,17 @@
 #
 # 不做的事：不開鏡頭、不啟動服務、不碰舵機匯流排／I2C／GPIO、不動 duckd、其他服務與 ~/duck/d-line。
 #
-# 驗證層級：只在 Mac 上用假的 ssh 跑過（tests/test_deploy_camera.py），**沒有在 Pi 上跑過**。實際部署與啟動要使用者當場同意。
+# 驗證層級：安裝在 2026-12-26 上過 Pi；--boot-on／--boot-off 與 --uninstall 只在 Mac 上用假的 ssh 跑過
+# （perception/tests/test_deploy_camera.py）。實際部署與啟動要使用者當場同意。
 set -euo pipefail
 
 MODE=deploy
-if [ "${1:-}" = "--uninstall" ]; then MODE=uninstall; shift; fi
+case "${1:-}" in
+  --uninstall) MODE=uninstall; shift ;;
+  --boot-on) MODE=enable; shift ;;
+  --boot-off) MODE=disable; shift ;;
+  -*) echo "不認得的選項：$1（可以用 --boot-on、--boot-off、--uninstall）" >&2; exit 2 ;;
+esac
 HOST="${1:-duck-pi4}"
 REPO="$(cd "$(dirname "$0")/../../../.." && pwd)"
 ROBOT="$REPO/nous_duck/robot"
@@ -30,6 +41,18 @@ UNIT=duck-camera
 if [ "$MODE" = uninstall ]; then
   ssh "$HOST" "sudo systemctl disable --now $UNIT 2>/dev/null || true; sudo rm -f /etc/systemd/system/$UNIT.service; sudo systemctl daemon-reload; rm -rf ~/duck/camera/perception/duck_perception ~/duck/camera/perception/requirements.txt ~/duck/camera/settings"
   echo "已移除 $UNIT 服務單元與程式（~/duck/camera/duck-camera.env、~/duck/camera/perception/models、~/duck/run、~/duck/perception-venv 保留）"
+  exit 0
+fi
+
+if [ "$MODE" = enable ] || [ "$MODE" = disable ]; then
+  ssh "$HOST" "sudo test -f /etc/systemd/system/$UNIT.service" || { echo "$HOST 上沒有 $UNIT 服務單元：先不帶選項跑一次這個腳本安裝"; exit 1; }
+  ssh "$HOST" "sudo systemctl $MODE --quiet $UNIT"
+  GOT="$(ssh "$HOST" "systemctl is-enabled $UNIT 2>/dev/null || true")"  # 讀回來才算數
+  if [ "$GOT" != "${MODE}d" ]; then echo "沒有設成功：$UNIT 現在是 ${GOT:-讀不到}"; exit 1; fi
+  if [ "$MODE" = enable ]; then echo "$UNIT 會在 Pi 開機時自動啟動。"; else echo "$UNIT 不會在 Pi 開機時自動啟動。"; fi
+  echo "  現在 $(ssh "$HOST" "systemctl is-active $UNIT 2>/dev/null || true")（這次沒有啟動、停止或重啟）"
+  ARGS="$(ssh "$HOST" 'grep -s "^CAMERA_ARGS=" ~/duck/camera/duck-camera.env || true')"
+  echo "  額外參數：${ARGS:-沒有（拍照、看臉、找標籤都關著）}"
   exit 0
 fi
 
@@ -116,5 +139,6 @@ cat <<MSG
   額外參數：${ARGS:-沒有（拍照、看臉、找標籤都關著）}
   啟動並看 log（要使用者當場同意）： ssh $HOST 'sudo systemctl start $UNIT && journalctl -u $UNIT -f'
   停止：                             ssh $HOST 'sudo systemctl stop $UNIT'
+  開機自動啟動（要使用者當場同意）： 這個腳本加 --boot-on；取消用 --boot-off
 MSG
 if [ "$ACTIVE" = active ]; then echo "  ⚠ 服務正在跑舊版程式；要用新版得自己重啟（會關一次鏡頭）。"; fi

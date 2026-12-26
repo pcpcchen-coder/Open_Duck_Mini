@@ -150,6 +150,57 @@ def test_conversation_end_closes_the_camera(r):
     assert r.status()["req"] == 1  # 新的對話、新的 session
 
 
+def _real_taker(r, monkeypatch):
+    """D 線真的 `PhotoTaker`，鏡頭來源是假的（只記有沒有關）。"""
+    pytest.importorskip("numpy")
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "perception"))
+    photo = pytest.importorskip("duck_perception.photo")
+
+    class Source:
+        ring_confirmed, closed = True, 0
+
+        def grab(self):
+            return True
+
+        def close(self):
+            self.closed += 1
+
+    src = Source()
+    taker = photo.PhotoTaker(lambda: src, lambda m: handle(r.core, None, {"cmd": "photo-result", **m}, r.h.t).get("ok") is True, lambda: r.h.t)
+
+    def turn():  # 鏡頭服務的一個週期：讀狀態、做一步
+        if taker.update(handle(r.core, None, {"cmd": "status"}, r.h.t)):
+            taker.step()
+
+    return taker, src, turn
+
+
+@pytest.mark.parametrize("how, why", [("idle", "對話結束"), ("sleeping", "對話結束"), ("close", "使用者說關掉"), ("stop", "喊停"), ("link", "斷線")])
+def test_an_open_camera_with_nothing_pending_closes_right_away(r, monkeypatch, caplog, how, why):
+    """上機第一輪沒驗到的那條路：已經回答完、鏡頭開著等下一句，這時對話結束。不等 30 秒沒人問的那個時限。"""
+    caplog.set_level(logging.INFO, logger="duckd.voice_photo")
+    taker, src, turn = _real_taker(r, monkeypatch)
+    r.ask("open")
+    turn(), turn()
+    r.run(0.04)
+    assert r.answer()["ok"] is True and r.ph.pending is None
+    r.run(5)
+    turn()
+    assert taker.source is src and src.closed == 0  # 對話還在：開著等
+    if how == "close":
+        r.h.cmd("photo", {"want": "close"})
+    elif how == "stop":
+        r.h.cmd("stop")
+    elif how == "link":
+        r.core.on_close(r.h.t)
+    else:
+        r.h.cmd("presence", {"state": how})
+    r.run(0.04)
+    turn()
+    assert r.status() is None and taker.source is None and src.closed == 1
+    assert [m.message for m in caplog.records if "請鏡頭服務關鏡頭" in m.message] == [f"photo 收回，請鏡頭服務關鏡頭：{why}"]
+
+
 def test_limits_say_which_one_and_do_not_block_normal_follow_ups(r):
     for _ in range(voice_photo.PHOTO_LIMIT):
         assert r.ask(wait=0.5)["status"] == "accepted"
@@ -277,6 +328,23 @@ def test_gives_up_waiting_for_the_head_after_three_seconds(r, monkeypatch):
     assert r.status() is not None
 
 
+@pytest.mark.parametrize("still, moved_rad, says", [(True, 0.0, "頭停穩才拍，拍照期間最多動 0.0°"), (True, 0.1, "頭停穩才拍，拍照期間最多動 5.7°"),
+                                                    (False, 0.0, "頭沒停穩就拍，拍照期間最多動 0.0°"), (True, None, "頭停穩才拍，拍照期間沒有讀數")])
+def test_log_says_whether_the_head_was_still(r, monkeypatch, caplog, still, moved_rad, says):
+    caplog.set_level(logging.INFO, logger="duckd.voice_photo")
+    if not still:
+        monkeypatch.setattr(r.ph, "_head_still", lambda now: False)
+    r.ask(wait=3.1)
+    head = r.core.reading.head
+    r.core.reading.head = None if moved_rad is None else {**head, "head_yaw": head["head_yaw"] + moved_rad}
+    r.ph._watch_head(r.ph.pending)
+    r.give()
+    r.run(0.04)
+    assert r.answer()["ok"] is True
+    [line] = [m.message for m in caplog.records if "成功" in m.message]
+    assert line.endswith(says) and SECRET[:40] not in line
+
+
 # ------------------------------------------------------------ 照片不留下、不外漏
 def test_validation_errors_never_quote_the_picture():
     p = Protocol()
@@ -364,7 +432,12 @@ def test_broken_json_on_the_socket_is_not_echoed(sock):
 
 # ------------------------------------------------------------ 能力回報
 def test_camera_capability_follows_the_service(r):
-    cap = lambda: r.core.capabilities()["camera"]  # noqa: E731
+    def cap():
+        got = handle(r.core, None, {"cmd": "status"}, r.h.t)
+        assert got["capabilities"] == {"camera": r.core.capabilities()["camera"]} and "capabilities" not in got["state"]
+        assert r.core.state_fields()["capabilities"]["camera"] == got["capabilities"]["camera"]  # 和送給 Nous 的一樣
+        return got["capabilities"]["camera"]
+
     assert cap()["status"] == "mock"
     r.ph.ready({"ready": True, "mock": False})
     assert cap()["status"] == "degraded" and "not verified" in cap()["reason"]
