@@ -84,6 +84,36 @@ def test_trial_starts_from_todays_setting_and_changes_nothing_in_the_service():
     assert "max_active_paths" not in json.loads(BASE.read_text(encoding="utf-8"))
 
 
+def test_run_by_hand_uses_the_shared_microphone(monkeypatch, capsys):
+    """手動跑沒有服務單元的環境變數：要開 duck_mic，不能去搶 plughw。"""
+    from duck_audio import capture
+
+    opened = {}
+
+    class Mic:
+        def __init__(self, device):
+            opened.update(device=device, conf=wc.os.environ["ALSA_CONFIG_PATH"])
+
+        def read(self):
+            return np.zeros((320, 2), np.float32)
+
+        def close(self):
+            opened["closed"] = True
+
+    monkeypatch.delenv("DUCK_MIC_DEVICE", raising=False)
+    monkeypatch.setenv("ALSA_CONFIG_PATH", "x")  # 測完還原
+    monkeypatch.delenv("ALSA_CONFIG_PATH")
+    monkeypatch.setattr(capture, "ArecordSource", Mic)
+    monkeypatch.setattr(wc, "build_spotter", lambda cfg, models: None)
+    monkeypatch.setattr(wc, "WakeEngine", lambda cfg, spotter: FakeEngine(set()))
+    monkeypatch.setattr(wc.sys, "argv", ["wake_compare.py", "--label", "x", "--seconds", "0.05"])
+    assert wc.main() == 0
+    assert opened["device"] == "duck_mic" and opened["closed"]
+    conf = Path(opened["conf"].split(":")[1])
+    assert conf.is_file() and "pcm.duck_mic " in conf.read_text(encoding="utf-8")
+    assert "麥克風：duck_mic" in capsys.readouterr().out
+
+
 def test_tool_never_writes_files_or_sends_anything():
     names = {n.attr if isinstance(n, ast.Attribute) else n.id for n in ast.walk(ast.parse(TOOL.read_text(encoding="utf-8")))
              if isinstance(n, (ast.Attribute, ast.Name))}

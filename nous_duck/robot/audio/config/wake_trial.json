@@ -75,7 +75,7 @@
     },
     {
       "id": "raw",
-      "label": "同 most，改聽沒有降噪的聲道（只用來找原因）",
+      "label": "同 most，改聽 ch1（沒有回音消除、音量較小；只用來找原因）",
       "threshold_scale": 1.0,
       "max_active_paths": 16,
       "extra": true,

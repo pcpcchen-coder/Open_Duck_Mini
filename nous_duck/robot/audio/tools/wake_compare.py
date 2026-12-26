@@ -4,6 +4,10 @@
 **會開麥克風**，在鴨子上跑之前要使用者當場同意。音訊只在記憶體裡經過引擎：不寫檔、不印、不送出；
 輸出只有「哪一種設定、第幾秒、哪一句」、次數，以及每次有人聲時的音量（dB）。不出聲、不碰舵機、不送喚醒事件，所以不會開始對話。
 
+麥克風預設開共用裝置 `duck_mic`（dsnoop，和 duck-voice、Chromium 同時讀），ALSA 設定檔沒指定就用這個資料夾的
+`alsa/duck-audio.conf`。開始時會印出實際開的裝置。在鴨子上放在自己的資料夾，不動 duck-voice 的程式；
+安裝與執行的完整指令在 `docs/validation/wake-word-diagnosis-2026-12-26.md` §4。
+
 duck-voice 同時在聽的話，說喚醒詞會真的把鴨子叫醒；比較前先在設定頁關掉「常駐喚醒聆聽」，結束後開回來。
 
     python tools/wake_compare.py --label "1 m Hey" --seconds 45 --said 10
@@ -13,7 +17,8 @@ duck-voice 同時在聽的話，說喚醒詞會真的把鴨子叫醒；比較前
 
 - `voices` 比說的次數少很多：聲音沒進來或太小聲，看 `level_db`、`above_noise_db`。
 - 有人聲、`loose` 有中而 `now` 沒中：是引擎設定太窄。
-- 有人聲、連 `loose` 都沒中（`voices_missed_by_all`）：念法對不上，或聲音品質不好；`raw` 有中就是處理後的聲道有問題。
+- 有人聲、連 `loose` 都沒中（`voices_missed_by_all`）：念法對不上，或聲音品質不好；`raw`（ch1）有中就是 ch0 的處理有問題。
+  反過來不成立：ch1 沒有回音消除、安靜時比 ch0 小約 20 dB，`raw` 沒中可能只是太小聲。
 - 這裡的 `now` 有中、duck-voice 同一時間沒反應：duck-voice 正在不偵測的時段，或沒用到設定頁的值。
 
 設定在 `config/wake_trial.json`。引擎、安靜判斷、每塊長度和 duck-voice 一樣。
@@ -24,6 +29,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import os
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -94,6 +100,11 @@ class Voices:
             self.done.append(v)
 
 
+def shared_mic_env(env) -> None:
+    """手動用 ssh 跑時沒有 duck-voice 服務單元的環境變數，補上共用麥克風的 ALSA 設定。"""
+    env.setdefault("ALSA_CONFIG_PATH", f"/usr/share/alsa/alsa.conf:{ROOT / 'alsa' / 'duck-audio.conf'}")
+
+
 class Compare:
     """把同一段聲音餵給每一種設定並計次。只留時間與次數，不留音訊。"""
 
@@ -145,6 +156,7 @@ def main() -> int:
     ap.add_argument("--seconds", type=float, default=45)
     ap.add_argument("--said", type=int, default=0, help="這一段預計說幾次；0＝不說喚醒詞，數誤觸發")
     ap.add_argument("--now-scale", type=float, default=None, help="設定頁現在的喚醒門檻倍數；給了才是真的「現在的設定」")
+    ap.add_argument("--device", default=os.environ.get("DUCK_MIC_DEVICE", "duck_mic"), help="ALSA 收音裝置；預設是共用的 duck_mic")
     ap.add_argument("--only", nargs="*", default=None, help="只比這幾種（例如 now more most）；跟不上即時的時候用")
     ap.add_argument("--preset", default="YAZI_EN")
     ap.add_argument("--trial", type=Path, default=ROOT / "config" / "wake_trial.json")
@@ -163,7 +175,9 @@ def main() -> int:
     vad = EnergyVad()
     with ThreadPoolExecutor(len(engines)) as pool:
         cmp = Compare(engines, pool, {v["id"]: v.get("channel", 0) for v, _ in variants})
-        src = ArecordSource()
+        shared_mic_env(os.environ)
+        src = ArecordSource(a.device)
+        print(f"麥克風：{a.device}（ALSA 設定 {os.environ['ALSA_CONFIG_PATH']}）", flush=True)
         print(f"開始「{a.label}」，{a.seconds:g} 秒", flush=True)
         t0, block, speech = time.monotonic(), [], False
         try:
