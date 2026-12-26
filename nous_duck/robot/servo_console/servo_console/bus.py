@@ -47,6 +47,11 @@ class FeetechBus:
         self.io = None
         self._lock = threading.Lock()
 
+    @staticmethod
+    def preload() -> None:
+        """先載入 pypot（第一次要一陣子），`open()` 才會快。"""
+        import pypot.feetech  # noqa: F401
+
     def open(self) -> None:
         from pypot.feetech import FeetechSTS3215IO  # 只在 Pi 上有
 
@@ -94,6 +99,9 @@ class FeetechBus:
             "current_ma": [decode_current_ma(int(v)) for v in self._get(self.io.get_present_current, ids, "電流")],
             "status": [decode_status(int(v)) for v in self._get(self.io.get_status, ids, "狀態")],
         }
+
+    def read_voltage(self, ids: list[int]) -> list[float]:
+        return [v / 10.0 for v in self._get(self.io.get_present_voltage, ids, "電壓")]
 
     def read_kp(self, ids: list[int]) -> list[int]:
         return [int(v) for v in self._get(self.io.get_P_coefficient, ids, "kp")]
@@ -147,6 +155,9 @@ class MockBus:
         self.writes: list[dict[int, float]] = []
         self._rng = random.Random(seed)
 
+    def preload(self) -> None:
+        pass
+
     def open(self) -> None:
         self.is_open = True
 
@@ -187,6 +198,10 @@ class MockBus:
             "current_ma": [round(abs(self.goal[i] - self.pos[i]) * 40 + (13.0 if self.torque[i] else 0.0), 1) for i in ids],
             "status": [[] for _ in ids],
         }
+
+    def read_voltage(self, ids: list[int]) -> list[float]:
+        self._check(ids)
+        return [self.voltage for _ in ids]
 
     def read_kp(self, ids: list[int]) -> list[int]:
         self._check(ids)

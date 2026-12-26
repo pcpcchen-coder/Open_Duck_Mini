@@ -1,5 +1,5 @@
-// 「電力」分頁的電壓歷史記錄：伺服器每分鐘記一筆（servo_console/voltage_log.py），這裡只負責看。
-// 沒有讀值的時段（頭放鬆、關機）斷開，不補線。
+// 「電力」分頁的電壓歷史記錄：伺服器每 3 分鐘記一筆（servo_console/voltage_log.py），這裡只負責看。
+// 沒有讀值的時段（關機、舵機沒電）斷開，不補線。
 import { drawChart, timeAt } from "./charts";
 import type { VoltageHistory, VoltageRow } from "./types";
 
@@ -210,10 +210,11 @@ export class VoltagePanel {
     const notes = [];
     if (this.error) notes.push(`讀不到歷史：${this.error}${d ? "（下面是之前讀到的）" : ""}`);
     if (d?.error) notes.push(`現在記不進去：${d.error}`);
+    if (d?.why) notes.push(`現在讀不到電壓：${d.why}`);
     if (d) {
       const uv = d.rows.reduce((a, r) => a + r.uv, 0);
-      notes.push(`每分鐘記一筆，留 ${d.keep_days} 天；沒開這個網頁也會記。空白是沒有讀值（頭放鬆、關機），不是 0 V。`);
-      notes.push(`這段期間有電壓讀值時，Pi 供電不足共 ${uv} 秒（Pi 量不到自己的輸入電壓，只有這個旗標）。`);
+      notes.push(`每 ${d.step_s / 60} 分鐘記一筆，留 ${d.keep_days} 天；沒開這個網頁也會記，頭放鬆時也會記（沒有出力，電壓會略高）。空白是沒有讀值（關機、舵機沒電），不是 0 V。`);
+      notes.push(`有紀錄的時段裡，Pi 供電不足共 ${uv} 秒（Pi 量不到自己的輸入電壓，只有這個旗標）。`);
     }
     this.q("#vh-note").textContent = notes.join(" ");
     this.table(d);

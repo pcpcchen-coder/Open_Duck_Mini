@@ -17,7 +17,7 @@ tracks_duckd.py；沒加 --tracks-via-duckd 時是 tracks.py，只在調校模�
 看得到格局、改得到位置）；之後若要加，擋這個端點即可。
 經 duckd 時 IMU 由 duckd 提供（`imu-status`），控制台不開 I2C（ADR-0027 §2.5）。
 
-電壓歷史（voltage_log.py，2026-12-24）：每分鐘一筆存在 Pi 本機，沒開網頁也在記。`POST /api/voltage_history`（body `{range: 24h|7d|30d|90d}`）
+電壓歷史（voltage_log.py，2026-12-24）：每 3 分鐘一筆存在 Pi 本機，沒開網頁也在記。`POST /api/voltage_history`（body `{range: 24h|7d|30d|90d}`）
 只讀；用 POST 是因為設定頁的轉發不帶網址參數。
 
 充電（charge_log.py，2026-12-25）：`/api/state` 的 `charge` 是現在有沒有在充（duckd 的判斷），`POST /api/charge_history`（body 同上）是
@@ -44,6 +44,7 @@ from . import __version__
 from .charge_log import ChargeLog, charge_now
 from .controller import CommandError, Controller
 from .handoff import HandoffError, NoHandoff
+from .rest_voltage import RestVoltage
 from .system import Sensors, SoundPlayer, pi_status
 from .voltage_log import RANGES, VoltageLog, charging_from_duckd, reading_from_duckd
 
@@ -58,7 +59,8 @@ class ConsoleApp:
 
     def __init__(self, controller: Controller, sensors: Sensors, sound: SoundPlayer, token: str | None, html: bytes,
                  handoff=None, redirect_port: int | None = None, profile=None, tracks=None, home=None, navgo=None,
-                 voltage_log: VoltageLog | None = None, charge_log: ChargeLog | None = None):
+                 voltage_log: VoltageLog | None = None, charge_log: ChargeLog | None = None,
+                 rest_voltage: RestVoltage | None = None):
         self.controller = controller
         #: 機體設定（body_profile.BodyProfile）；None＝雙足（原本的行為）
         self.profile = profile
@@ -74,6 +76,8 @@ class ConsoleApp:
             navgo.log = controller.log
         #: 電池電壓的長期歷史；None＝沒有開
         self.voltage_log = voltage_log
+        #: 沒有人握著匯流排時自己讀一次電壓；None＝不讀（那段歷史留白）
+        self.rest_voltage = rest_voltage
         #: 充電座插座的功率與每一次充電；None＝沒有開
         self.charge_log = charge_log
         self.redirect_port = redirect_port
@@ -116,8 +120,10 @@ class ConsoleApp:
                 "throttled": self._pi.get("throttled_value"),
             }
         )
-        reading = self._voltage_reading(p)
+        reading = self._voltage_reading(p) or self._rest_reading()
         if self.voltage_log is not None:
+            if reading is not None:
+                self.voltage_log.why = None
             self.voltage_log.add(reading, self._pi.get("throttled_value"))
         if self.charge_log is not None:
             self.charge_log.add(self._duckd_status(), (reading or {}).get("v"))
@@ -134,6 +140,17 @@ class ConsoleApp:
                 return None
             return {"v": power["battery_v"], "src": "bus", "chg": charging_from_duckd(status)}
         return reading_from_duckd(status)
+
+    def _rest_reading(self) -> dict | None:
+        """這一格還沒有電壓、控制台沒連線、也沒有別人用匯流排時，自己讀一次（rest_voltage.py）。"""
+        if self.rest_voltage is None or self.voltage_log is None or not self.voltage_log.missing():
+            return None
+        with self.controller.lock:  # 讀的時候不能同時按「取得控制」
+            if self.controller.connected:
+                return None
+            v = self.rest_voltage.read()
+        self.voltage_log.why = self.rest_voltage.why
+        return None if v is None else {"v": v, "src": "rest", "chg": charging_from_duckd(self._duckd_status())}
 
     def stop(self) -> None:
         self._stop.set()
