@@ -145,13 +145,12 @@ class ConsoleApp:
         """這一格還沒有電壓、控制台沒連線、也沒有別人用匯流排時，自己讀一次（rest_voltage.py）。"""
         if self.rest_voltage is None or self.voltage_log is None or not self.voltage_log.missing():
             return None
-        status = self._duckd_status()
         with self.controller.lock:  # 讀的時候不能同時按「取得控制」
             if self.controller.connected:
                 return None
-            v = self.rest_voltage.read(status)
+            v = self.rest_voltage.read()
         self.voltage_log.why = self.rest_voltage.why
-        return None if v is None else {"v": v, "src": "rest", "chg": charging_from_duckd(status)}
+        return None if v is None else {"v": v, "src": "rest", "chg": charging_from_duckd(self._duckd_status())}
 
     def stop(self) -> None:
         self._stop.set()

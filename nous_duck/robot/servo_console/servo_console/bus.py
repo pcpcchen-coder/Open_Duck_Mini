@@ -47,6 +47,11 @@ class FeetechBus:
         self.io = None
         self._lock = threading.Lock()
 
+    @staticmethod
+    def preload() -> None:
+        """先載入 pypot（第一次要一陣子），`open()` 才會快。"""
+        import pypot.feetech  # noqa: F401
+
     def open(self) -> None:
         from pypot.feetech import FeetechSTS3215IO  # 只在 Pi 上有
 
@@ -149,6 +154,9 @@ class MockBus:
         self.is_open = False
         self.writes: list[dict[int, float]] = []
         self._rng = random.Random(seed)
+
+    def preload(self) -> None:
+        pass
 
     def open(self) -> None:
         self.is_open = True

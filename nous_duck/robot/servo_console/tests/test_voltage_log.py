@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from servo_console.bus import MockBus  # noqa: E402
 from servo_console.controller import CommandError, Controller  # noqa: E402
 from servo_console.joints import load_joints  # noqa: E402
-from servo_console.rest_voltage import RETRY_S, RestVoltage  # noqa: E402
+from servo_console.rest_voltage import RestVoltage, blocked_by_duckd  # noqa: E402
 from servo_console.server import ConsoleApp  # noqa: E402
 from servo_console.system import Sensors, SoundPlayer  # noqa: E402
 from servo_console.voltage_log import KEEP_DAYS, RANGES, VoltageLog, reading_from_duckd, write_mock_history  # noqa: E402
@@ -275,8 +275,9 @@ class Bus(MockBus):
     write_goals = set_torque = set_kp = write_speeds = _forbidden
 
 
-RELAXED = {"ok": True, "engaged": False, "parked": False, "bus_lent": None, "battery_alert": {"filtered_v": 7.9, "reading_age_s": 900},
-           "state": {"battery": {"charging": True}}}
+RELAXED = {"ok": True, "engaged": False, "parked": False, "bus_lent": None,
+           "awake": {"window": ["06:00", "23:00"], "all_day": {"break_remaining_s": 0.0}}, "battery_alert": {"filtered_v": 7.9, "reading_age_s": 900},
+           "state": {"presence": "idle", "battery": {"charging": True}}}
 
 
 @pytest.fixture
@@ -284,8 +285,8 @@ def rest(app, clock, monkeypatch):
     """接好 RestVoltage 的控制台：duckd 說頭已放鬆，電壓是 15 分鐘前的。"""
     monkeypatch.setattr("servo_console.server.pi_status", dict)  # 不跑 vcgencmd，測試才快
     bus, users = Bus(), []
-    app.rest_voltage = RestVoltage(lambda: bus, [30, 31, 32, 33], lambda: list(users), clock)
-    app.tracks = FakeTracks(dict(RELAXED))
+    app.rest_voltage = RestVoltage(lambda: bus, [30, 31, 32, 33], lambda: app.tracks.st, lambda: list(users), clock, clock)
+    app.tracks = FakeTracks(json.loads(json.dumps(RELAXED)))
     app.bus, app.users = bus, users
     return app
 
@@ -311,7 +312,7 @@ def test_rest_read_waits_for_duckd_first(rest, clock):
     assert rest.bus.log == []
 
 
-@pytest.mark.parametrize("held", [{"engaged": True}, {"parked": True}, {"bus_lent": {"holder": "步態 host", "kind": "gait"}}])
+@pytest.mark.parametrize("held", [{"engaged": True}, {"parked": True}, {"parked": None}, {"state": {"presence": "wake"}}, {"bus_lent": {"holder": "步態 host", "kind": "gait"}}])
 def test_rest_read_never_touches_a_bus_duckd_holds(rest, vlog, clock, held):
     rest.tracks.st.update(held)
     run(rest, clock, 400)
@@ -324,29 +325,47 @@ def test_rest_read_leaves_when_someone_has_the_port(rest, vlog, clock):
     assert rest.bus.log == [] and "其他程式" in vlog.view("24h")["why"]
 
 
-def test_rest_read_sends_nothing_if_duckd_opened_meanwhile(rest, clock):
-    seen = iter([[], [(1, "duckd")]])  # 開之前沒人，開之後掃到 duckd
+def test_rest_read_is_dropped_if_duckd_opened_meanwhile(rest, clock):
+    seen = iter([[], [(1, "duckd")]])  # 開之前沒人，關掉後掃到 duckd
     rest.rest_voltage.port_users = lambda: next(seen)
     run(rest, clock, 10)
-    assert rest.bus.log == ["open", "close"]
+    assert rest.bus.log == ["open", "read", "close"] and rest.voltage_log.view("24h")["latest"] is None
 
 
 def test_servo_power_off_is_a_gap_with_a_reason_then_recovers(rest, vlog, clock):
     rest.bus.missing = {30}
-    run(rest, clock, 180)
+    run(rest, clock, 360)
     v = vlog.view("24h")
     assert v["rows"] == [] and "沒有回應" in v["why"] and not rest.bus.is_open
-    assert rest.bus.log.count("open") <= 180 // RETRY_S + 1
+    assert rest.bus.log.count("open") == rest.bus.log.count("close") == 2  # 一格只試一次
     rest.bus.missing = set()
     run(rest, clock, 180)
     v = vlog.view("24h")
     assert v["latest"]["src"] == "rest" and v["why"] is None
 
 
-def test_rest_read_when_duckd_is_down(rest, vlog, clock):
+def test_no_rest_read_when_duckd_does_not_answer(rest, vlog, clock):
     rest.tracks.st = None
-    run(rest, clock, 10)
-    assert vlog.view("24h")["latest"]["src"] == "rest" and vlog.view("24h")["latest"]["chg"] is None
+    run(rest, clock, 60)
+    assert rest.bus.log == [] and "問不到" in vlog.view("24h")["why"]
+
+
+def test_status_is_asked_fresh_not_cached(rest, clock):
+    """輪詢到的舊狀態說頭放鬆了，當場問才知道 duckd 剛接手。"""
+    rest.rest_voltage.ask_duckd = lambda: {**RELAXED, "engaged": True}
+    run(rest, clock, 60)
+    assert rest.bus.log == []
+
+
+@pytest.mark.parametrize("hms, ok", [((5, 58, 30), True), ((5, 59, 30), False), ((6, 0, 30), False), ((6, 1, 30), True)])
+def test_keeps_away_from_wake_up_time(hms, ok):
+    assert (blocked_by_duckd(RELAXED, datetime(2026, 12, 20, *hms).timestamp()) is None) is ok
+
+
+def test_keeps_away_from_the_end_of_a_break():
+    noon = datetime(2026, 12, 20, 12).timestamp()
+    st = {**RELAXED, "awake": {"window": ["00:00", "23:00"], "all_day": {"break_remaining_s": 10}}}
+    assert blocked_by_duckd(st, noon) and blocked_by_duckd({**st, "awake": {}}, noon) is None
 
 
 def test_no_rest_read_in_service_mode(rest, clock):
