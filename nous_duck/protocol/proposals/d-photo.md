@@ -2,7 +2,7 @@
 
 # 協定提案（D 線）：`photo`——使用者叫鴨子看東西時拍一張
 
-狀態：**提案**，沒有改 schema，兩端都沒有實作。日期：2026-12-26。提出者：D 線（鴨子端感知）。
+狀態：**已照 A、B 線的審查寫進 schema**（欄位、原因與時限以[協定 README](../README.md#對話裡拍一張2026-12-26不升版號)為準，這裡留設計理由與鴨子內部介面）；兩端都沒有實作。日期：2026-12-26。提出者：D 線（鴨子端感知）。
 決策與隱私見 [ADR-0039](../../docs/adr/ADR-0039-look-and-tell-photo.md)。**照片可以去哪裡還沒決定**，決定之前不能啟用。
 
 ## 1. 為什麼要改協定
@@ -31,7 +31,7 @@
 
 - `ack` 立刻回，只代表**收下請求**，不代表拍到了。不等拍照，是因為要等好幾秒。
 - 不是喚醒詞開始的對話：`rejected`、`not_present`。
-- 上一個請求還沒有結果：`rejected`、`not_allowed`，加 `cause: photo_pending`（`busy_mission` 不適用）。
+- 其他拒絕用 `not_allowed` 加 `cause`：`photo_pending`、`photo_limit`、`conversation_too_long`。用說的移動、導航、委託單進行中或履帶在走時也會拒絕。
 - `close` 只有 `ack`，沒有後面的 `photo` 訊息。
 
 ### 2.3 新的訊息類型 `photo`（鴨子 → Nous）
@@ -52,7 +52,7 @@
 | `jpeg_b64` | 左眼一張 JPEG，最多 44,000 bytes（base64 後 58,668 字元）。`want: photo` 而且 `ok: true` 時必填，其他時候不能帶 |
 | `age_s` | 從曝光到交給 duckd 的秒數，不跨機器比時間 |
 | `luma`、`chroma` | 整張的平均亮度與平均色差（0～255）。用來說「太暗」或「看不出顏色」 |
-| `reason` | `ok: false` 時必填：`privacy`、`busy`、`mission`、`eyes_down`、`ring_not_shown`、`no_camera`、`timeout`、`too_large`、`internal` |
+| `reason` | `ok: false` 時必填：`privacy`、`busy`、`mission`、`eyes_down`、`ring_not_shown`、`no_camera`、`timeout`、`too_large`、`cancelled`、`moving`、`internal` |
 
 `want: open` 的 `ok: true` 代表鏡頭開著，**而且青色環已經亮了**，這時才能說「打開了」。
 
@@ -66,18 +66,33 @@
 獨立的類型可以只交給提出請求的那一方，用完就丟。兩端對 `photo` 訊息都要做到：
 
 - 不寫檔、不進 log 與 trace、不進診斷用的觀察紀錄。
-- **格式驗證失敗時，錯誤訊息不能帶內容。** 有些驗證工具會把整個欄位印出來。
+- **格式驗證失敗時，錯誤訊息不能帶內容。** A 線試過：`jpeg_b64` 太長時，錯誤訊息前 160 字就是照片資料。只記欄位名稱與規則，兩端各有測試。
 - 斷線時丟掉，不補送。
+
+容易漏掉的地方（B 線查的）：
+
+| 地方 | 要求 |
+|---|---|
+| Nous 的 `nous.log`「收到交辦」前 40 字 | 不能有照片；B 線說 AIOS #191 已把鴨子通話改成只記字數 |
+| 雲端失敗時的上游錯誤訊息 | 只回錯誤種類，不帶原文 |
+| 逐字稿：會送到鴨子終端頁面，留在記憶體到通話結束，之後的交辦會附最近 8 則給雲端模型 | 只能有文字描述 |
+| 工具結果，以及交辦中暫存的輸出 | 只能有文字 |
+| Python 的 `JSONDecodeError.doc`、jsonschema 的 `ValidationError`、未攔截的例外進 journal | 攔下來，只記種類與欄位名稱 |
+
+**程式做不到的部分**：當機報告與記憶體置換檔可能留下照片內容，兩端都無法保證沒有。
 
 ## 4. 確認的語意
 
 | 情況 | 工具結果 |
 |---|---|
-| 收到 `ok: true` | `confirmed` |
-| 收到 `ok: false` | `refused`，說出原因 |
-| `ack` 之後 12 秒沒有 `photo` 訊息 | `unknown`，說「沒有收到畫面」，**不能讓模型猜** |
+| 收到 `ok: true` | `confirmed`；`mock: true` 時說是模擬畫面 |
+| `ok: false`，原因是 `timeout`、`too_large`、`internal` | `failed`（試了沒成功） |
+| `ok: false`，其他原因（含 `cancelled`、`moving`） | `refused`，說出原因 |
+| 從收到 `ack` 起算 15 秒沒有 `photo` 訊息 | `unknown`，說「沒有收到畫面」，**不能讓模型猜** |
 
-鴨子端最多 8 秒會有結果，多留 4 秒給傳輸。
+duckd 最多 12 秒會有結果（等頭停穩 3 秒、拍照 8 秒，再留 1 秒），多留 3 秒給傳輸。逾時後 Nous 補送 `close`，晚到的照片丟掉。約 59 KB 的實際傳輸時間沒量過。
+
+使用者的話怎麼對應：「打開鏡頭」送 `open`，成功才說打開了；「你看到什麼」送 `photo`。
 
 ## 5. 舊的一端會怎樣
 
@@ -98,7 +113,8 @@
 - `session`：一段對話一個，英數、`_`、`-`，最長 64 字。
 - `req`：每收下一個 `open` 或 `photo` 加 1，從 1 開始。同一個號碼鏡頭服務只做一次。
 - `expires_in_s`：duckd 在對話期間持續更新，只要大於 0。**對話結束或收到 `close` 就拿掉整個 `photo`**，鏡頭會立刻關。之後同一段對話再開口，要用新的 `session` 或更大的 `req`。
-- 判斷對話可以用現有的 `core.local_conversation()`。它有 30 秒的尾巴，對話一結束就要關的話，要另外看 `presence`。
+- 判斷對話用 `core.local_conversation()`，另外看 `presence`：它有 30 秒的尾巴，尾巴期間不准拍。對話結束或斷線就立刻拿掉 `photo`。
+- **頭停穩由 duckd 負責**：頭停穩後才放進 `status`，到有結果之前頭不動；等超過 3 秒就照拍。
 
 **結果送到同一個插座**：
 
@@ -107,11 +123,24 @@
 ```
 
 - 欄位和 §2.3 相同，另外有 `quality`（JPEG 品質，不用往外送）。duckd 用 `session`＋`req` 找回 `request_id`。
-- duckd 收下就回 `{"ok": true}`，要在 0.5 秒內。對不上的回 `ok: false`，照片丟掉。
-- duckd 自己也要有逾時（建議 9 秒）：鏡頭服務沒在跑時，不會有任何回覆，duckd 要補一則 `ok: false`、`timeout`。
+- duckd 收下就回 `{"ok": true}`，要在 2 秒內（鏡頭服務的 `DELIVER_TIMEOUT_S`）。duckd 用自己的小鎖收，不等控制迴圈的主鎖。對不上的回 `ok: false`，照片丟掉。
+- duckd 自己也要有逾時（12 秒）：鏡頭服務沒在跑時，不會有任何回覆，duckd 要補一則 `ok: false`、`timeout`。
 
-## 7. 請各線確認
+**鏡頭服務每 2 秒報一次「可以拍照」**，送到同一個插座（已寫好，格式待 A 線確認）：
 
-1. **A 線**：§6 可不可行；一框約 59 KB 會不會影響心跳與控制迴圈；要一框一張還是分段（取捨見 [ADR-0039 §4.2](../../docs/adr/ADR-0039-look-and-tell-photo.md#42-大小)）。
-2. **B 線**：新的訊息類型可不可行；§3 列的紀錄位置還有沒有漏；12 秒夠不夠。
-3. 同意之後才改 `schemas/`、加合法與不合法的例子，再動兩端。
+```json
+{"cmd": "photo-ready", "ready": true, "mock": false}
+```
+
+```json
+{"cmd": "photo-ready", "ready": false, "mock": false, "reason": "privacy"}
+```
+
+- 只有加了 `--photo` 才送。`reason` 是 `privacy`、`busy`、`no_camera` 其中一個。
+- `ready: true` 只代表服務在、設定准、鏡頭插著。眼睛與青色環要開了鏡頭才查得到，不在這裡報；導航任務 duckd 自己知道，也不報。
+- 建議 duckd 超過 5 秒沒收到就當成服務不在。
+
+## 7. 各線的回覆
+
+1. **A 線**（2026-12-26，整合線轉達）：§6 可行，贊成一框一張。上面的原因、時限、`cause` 與頭停穩都照 A 線的結論寫。「一段對話最多 20 張」與「對話超過 10 分鐘不拍」是 A 線訂的，不是使用者的決定。
+2. **B 線**（2026-12-26，整合線轉達）：新的訊息類型可行，同意 A 線的原因、`cause` 與時限。§3 的表與 §4 的對照照 B 線的意見寫。Nous 的工具總時限是 35 秒，含看圖 10 秒。

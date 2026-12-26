@@ -20,6 +20,9 @@
 
 開多久：最後一次開口後 `IDLE_S` 關；連續開著最多 `OPEN_MAX_S`，之後再開口會重開。對話結束、離開上面的順序就立刻關。
 
+每 `READY_EVERY_S` 另外送一次 `{"cmd": "photo-ready", "ready": true, "mock": false}`，讓 duckd 知道這個服務在、能不能拍；
+現在拍不了就是 `"ready": false` 加 `reason`（`privacy`、`busy`、`no_camera`）。在背景送，不拖慢前方障礙。
+
 交出去的是 `{"cmd": "photo-result", ...}`，走 duckd 的 UNIX socket（只有同一個帳號連得到）。影像只在記憶體裡：不寫檔、
 不進 log、不留副本；送不到就丟掉、不重送。`luma`、`chroma` 是整張的平均亮度與平均色差（0～255）：`chroma` 每次都接近 0，
 代表這支鏡頭是灰階的。
@@ -32,6 +35,7 @@ from __future__ import annotations
 import base64
 import math
 import re
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Callable
@@ -54,6 +58,9 @@ SETTLE_MAX_S = 1.5
 #: 緩衝裡可能有收到請求之前的畫面（`uvc` 的 BUFFERSIZE 是 2）
 STALE_FRAMES = 2
 RETRY_RING_S = 30.0
+READY_EVERY_S = 2.0
+#: 交照片時等 duckd 回覆多久。12-26 量到 duckd 控制迴圈單圈最長 0.623 s，所以比平常問狀態的 0.5 s 長
+DELIVER_TIMEOUT_S = 2.0
 
 REASONS = ("privacy", "busy", "mission", "eyes_down", "ring_not_shown", "no_camera", "timeout", "too_large", "internal")
 _SESSION = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -264,5 +271,24 @@ def deliver_to_duckd(msg: dict) -> bool:
     """交給 duckd。duckd 還沒有 `photo-result`（ADR-0039 還是提案），現在會回 False。"""
     from .eyes_gate import request_duckd
 
-    reply = request_duckd({"cmd": "photo-result", **msg})
+    reply = request_duckd({"cmd": "photo-result", **msg}, timeout_s=DELIVER_TIMEOUT_S)
     return bool(reply and reply.get("ok") is True)
+
+
+class ReadySender:
+    """在背景送「可以拍照」；上一次還沒送完就跳過這一次。"""
+
+    def __init__(self, send: Callable[[dict], object] | None = None) -> None:
+        self._send = send or self._to_duckd
+        self._thread: threading.Thread | None = None
+
+    @staticmethod
+    def _to_duckd(msg: dict) -> None:
+        from .eyes_gate import request_duckd
+
+        request_duckd(msg)
+
+    def __call__(self, msg: dict) -> None:
+        if self._thread is None or not self._thread.is_alive():
+            self._thread = threading.Thread(target=self._send, args=(msg,), daemon=True)
+            self._thread.start()

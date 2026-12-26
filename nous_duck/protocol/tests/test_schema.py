@@ -193,7 +193,7 @@ def test_dock_power_only_adds_to_v0_1():
     assert SCHEMA["properties"]["protocol_version"] == {"const": "0.1"}
     assert tuple(SCHEMA["$defs"]["action"]["enum"]) == V0_1_ACTIONS + (
         "dock_power", "move", "errand_list", "errand_create", "errand_cancel", "errand_notice", "errand_unattended_off",
-        "errand_call_voice")
+        "errand_call_voice", "photo")
     assert SCHEMA["$defs"]["hello"]["properties"]["dock_power"]["type"] == "boolean"
     assert "dock_power" not in SCHEMA["$defs"]["capabilities"]["propertyNames"]["enum"]
 
@@ -422,3 +422,45 @@ def test_errand_call_results_match_duckd():
     for name in ("README.md", "README.en.md"):
         line = next(l for l in (ROOT / name).read_text(encoding="utf-8").splitlines() if l.startswith("- `result` "))
         assert all(f"`{c}`" in line for c in codes), name
+
+
+# ------------------------------------------------------------ 對話裡拍一張（2026-12-26，不升版號，ADR-0039）
+def _photo(**extra):
+    return {"protocol_version": "0.1", "type": "photo", "sent_at_ms": 9_999_999_999_999, "request_id": "r" * 64, "want": "photo", "ok": True,
+            "mock": True, "jpeg_b64": "A" * 58668, "width": 640, "height": 360, "age_s": 12.345, "luma": 141.2, "chroma": 123.4, **extra}
+
+
+def test_photo_is_additive_to_v0_1():
+    assert SCHEMA["properties"]["protocol_version"] == {"const": "0.1"}
+    assert "photo" not in SCHEMA["$defs"]["hello"]["required"]
+    # 照片不走會被快取、重送或記錄的 ack 與 event
+    assert "photo" not in SCHEMA["$defs"]["event"]["properties"]["event"]["enum"]
+
+
+def test_largest_photo_fits_in_one_frame_and_larger_is_rejected():
+    assert not list(VALIDATOR.iter_errors(_photo()))
+    assert len(json.dumps(_photo()).encode()) < 64 * 1024
+    assert list(VALIDATOR.iter_errors(_photo(jpeg_b64="A" * 58672)))
+
+
+def test_photo_size_limit_matches_camera_service():
+    source = (ROOT.parent / "robot" / "perception" / "duck_perception" / "photo.py").read_text(encoding="utf-8")
+    jpeg = int(re.search(r"^MAX_JPEG_BYTES = ([0-9_]+)$", source, re.M).group(1))
+    assert SCHEMA["$defs"]["photo"]["properties"]["jpeg_b64"]["maxLength"] == -(-jpeg // 3) * 4
+
+
+def test_photo_reasons_are_open_and_documented():
+    source = (ROOT.parent / "robot" / "perception" / "duck_perception" / "photo.py").read_text(encoding="utf-8")
+    codes = set(re.findall(r'"([a-z_]+)"', re.search(r"^REASONS = \((.*)\)$", source, re.M).group(1))) | {"cancelled", "moving"}  # 後兩個由 duckd 給
+    spec = SCHEMA["$defs"]["photo"]["properties"]["reason"]
+    assert "enum" not in spec and set(re.findall(r"[a-z_]+", spec["description"].split("Known values: ")[1])) == codes
+    for name in ("README.md", "README.en.md"):
+        text = (ROOT / name).read_text(encoding="utf-8")
+        assert all(f"| `{c}` |" in text for c in codes), name
+
+
+def test_validation_message_would_leak_the_picture():
+    """為什麼文件要求「驗證失敗只記欄位名稱與原因」：jsonschema 的 message 會帶著照片內容。"""
+    [error] = [e for e in VALIDATOR.iter_errors(_photo(jpeg_b64="A" * 58672)) for e in ([e] if not e.context else e.context) if "jpeg_b64" in e.absolute_path]
+    assert "AAAA" in error.message
+    assert (list(error.absolute_path), error.validator) == (["jpeg_b64"], "maxLength")

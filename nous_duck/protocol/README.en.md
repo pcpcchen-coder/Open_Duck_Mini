@@ -396,6 +396,41 @@ Once the duck has arrived, Nous says "〈name〉, time to get up". When Nous is 
 
 **Safety does not depend on these fields**: Nous cannot use them to make the duck set off, move or call more times. The duck decides how many calls, how far apart, and when to stop.
 
+## One picture in a conversation (2026-12-26, no version bump)
+
+When the user asks the duck to look at something in a conversation started by the wake word, it takes a **single** picture ([ADR-0039](../docs/adr/ADR-0039-look-and-tell-photo.md), Traditional Chinese only; for the reasoning and the interface inside the duck see the [proposal](proposals/d-photo.en.md)). Neither duckd nor Nous has implemented it yet. Where the picture may go after it reaches Nous is set by ADR-0039 §3; this must not be enabled before that section is final and the privacy rules are updated.
+
+- **`hello.photo`** (duck, optional): it knows the `photo` command and the feature switch is on. Temporary obstacles such as privacy being closed or the eyes not showing **do not clear it**, so the duck can say why; the duck re-sends `hello` when the switch changes. Nous sends the command **only to a duck with `photo: true`**.
+- **Command `photo`** `{want}`: `open` only opens the camera, `photo` takes a new picture (opening the camera first if needed), `close` closes it. The `ack` only means accepted, not that a picture was taken.
+- **Message `photo`** (duck → Nous): **at most one** per accepted `open` or `photo`. A picture with `ok: true` carries `jpeg_b64` (at most 44,000 bytes, so the whole message fits one 64 KiB frame), `width`, `height`, `age_s`, `luma` and `chroma`. `ok: true` for `want: open` means the camera is open and the cyan ring is lit. `ok: false` always carries a `reason`.
+
+| `reason` | Meaning |
+|---|---|
+| `privacy` | The privacy settings do not allow it, or cannot be read |
+| `busy` | A tool has borrowed the camera, or another program is using it |
+| `mission` | A navigation mission needs the camera |
+| `eyes_down` | The eye displays are not showing |
+| `ring_not_shown` | The cyan ring was not drawn |
+| `no_camera` | No camera found, or it dropped out |
+| `timeout` | No result within the time limit |
+| `too_large` | Too large even at the strongest compression |
+| `cancelled` | The user said to close it or to stop, or the conversation ended |
+| `moving` | The duck started to move and gave up on this picture |
+| `internal` | Program error |
+
+`reason` is an open string: treat an unknown value as "no picture, reason unknown".
+
+When the command is rejected: `not_present` if the conversation was not started by the wake word; otherwise `not_allowed` with a `cause`: `photo_pending` (the previous one has no result yet), `photo_limit` (at most 20 per conversation), `conversation_too_long` (the conversation has lasted over 10 minutes; ask the user to wake the duck again).
+
+- **Time limits**: duckd always gives a result within 12 seconds (up to 3 for the head to settle, plus 8 for the picture). Nous waits 15 seconds, **counted from receiving the `ack`**; with nothing received the result is `unknown`, and **the model must not guess**. It then sends `close` and drops a picture that arrives late.
+- **Tool result**: `ok: true` is `confirmed`; `timeout`, `too_large` and `internal` are `failed` (tried without success); every other reason is `refused`. With `mock: true` Nous says that it is a simulated picture.
+- **Only for whoever asked**: Nous matches on `request_id`; a message that matches nothing, that nobody is waiting for or that has timed out is dropped and never handed to event listeners.
+- **The duck must check the size before sending**: above 64 KiB the hub closes the whole connection, and other pending commands fail with it. If it does not fit, answer `too_large`.
+- **The picture is not kept**: neither end writes it to a file, a log, a trace or an observation record; it is dropped on disconnect and not sent later. For places that are easy to miss and for what a program cannot guarantee, see [proposal §3](proposals/d-photo.en.md#3-why-not-in-ack-or-event).
+- **A validation failure may record only the field name and the rule, never the value**, with a test on both ends. `jsonschema` prints the value in its error message; when `jpeg_b64` is too long, the first 160 characters are picture data.
+- **`capabilities.camera`**: `unsupported` with a reason when the switch is off, the camera service is not running or privacy does not allow it; `mock` for a fake camera; `degraded` when usable, stating how far it has been verified on the real duck.
+- **Old ends**: an old Nous ignores `hello.photo` and never sends the command, so it receives no `photo` message; an old duckd answers the command with `rejected`, `invalid`. No safety decision reads these fields.
+
 ## Change log
 
 Changes since v0 (none bumped the version; see the [version rule](#version-rule-when-a-change-may-skip-the-version-bump-written-down-2026-12-21)):
@@ -417,6 +452,7 @@ Changes since v0 (none bumped the version; see the [version rule](#version-rule-
 | 2026-12-24 | `hello.errands`, commands `errand_list`, `errand_create`, `errand_cancel`, `errand_notice`, `errand_unattended_off`, events `errand_changed`, `errand_unattended_changed` (ADR-0035; neither side has implemented it yet) | Ignores `hello.errands`; the new commands and events are sent only to an end that lists it |
 | 2026-12-24 (revised) | Errand notes: how duckd's stored file maps to the protocol, refusal codes for the file and the place list, never saying "cancelled" for an errand still under way, and example reasons replaced with duckd's real codes | Schema unchanged; neither side has implemented it yet |
 | 2026-12-25 (proposal) | `hello.errands.call_voice`, event `errand_call`, command `errand_call_voice`, `call` on an errand, cause `errand_call_over` (neither side has implemented it yet) | Ignores `call_voice` and `call`; the event is sent only to a Nous that lists `call_voice`, and the command is only used to answer that event |
+| 2026-12-26 | `hello.photo`, command `photo`, message type `photo`, causes `photo_pending`, `photo_limit`, `conversation_too_long` (ADR-0039; neither side has implemented it yet) | Ignores `hello.photo`; the command goes only to a duck that lists it, and an old duckd answers `rejected invalid`; the `photo` message goes only to a Nous that sent the command |
 
 ## Responsibility
 
@@ -438,7 +474,7 @@ After R-001 (2026-11-12), `state` must also carry: current room / place, pose an
 
 After R-002 (2026-11-19, "follow me / wait here"), the draft also adds: mission type `follow` (progress carries a `phase`), the `wait_here` command, and the events `follow_target_acquired`, `follow_reacquired`, `follow_falling_behind`, `follow_target_lost`, `follow_blocked`, `wait_started`, and `wait_timeout`. None of these messages carry images or appearance features ([ADR-0007 §9.3](../docs/adr/ADR-0007-follow-me-and-wait-here.md#93-duck-link-新增草案正式定義放-protocol先改-schema-再改兩端), Traditional Chinese only).
 
-**Audio and video do not travel as duck-link JSON messages.** The audio stream uses a separate media channel (the AIOS terminal's realtime voice path, or a method decided later; see [ADR-0003 §2.1](../docs/adr/ADR-0003-mobile-terminal-wake-and-find.md#21-終端軟體兩條路線先做可行性-spike), Traditional Chinese only). Raw images never leave the duck; only face features are sent ([ADR-0003 §6](../docs/adr/ADR-0003-mobile-terminal-wake-and-find.md#6-隱私), Traditional Chinese only).
+**Audio and video do not travel as duck-link JSON messages.** (The only exception is the [single picture in a conversation](#one-picture-in-a-conversation-2026-12-26-no-version-bump), not enabled yet.) The audio stream uses a separate media channel (the AIOS terminal's realtime voice path, or a method decided later; see [ADR-0003 §2.1](../docs/adr/ADR-0003-mobile-terminal-wake-and-find.md#21-終端軟體兩條路線先做可行性-spike), Traditional Chinese only). Raw images never leave the duck; only face features are sent ([ADR-0003 §6](../docs/adr/ADR-0003-mobile-terminal-wake-and-find.md#6-隱私), Traditional Chinese only).
 
 ## Design principles
 

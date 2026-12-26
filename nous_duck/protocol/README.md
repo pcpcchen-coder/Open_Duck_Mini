@@ -395,6 +395,41 @@ v0 的重點：
 
 **安全不靠這些欄位**：Nous 不能用它讓鴨子出發、移動，或多叫幾次；次數、間隔、什麼時候停都由鴨子決定。
 
+## 對話裡拍一張（2026-12-26，不升版號）
+
+使用者在喚醒詞開始的對話裡叫鴨子看東西時，拍**單張**照片（[ADR-0039](../docs/adr/ADR-0039-look-and-tell-photo.md)，設計理由與鴨子內部介面見[提案](proposals/d-photo.md)）。duckd 與 Nous 都還沒實作。照片到了 Nous 之後可以去哪裡，以 ADR-0039 §3 為準；那一節定案、隱私規則更新之前不能啟用。
+
+- **`hello.photo`**（鴨子，可省略）：認得 `photo` 指令，而且功能開關開著。隱私關閉、眼睛沒亮這類暫時狀況**不拿掉它**，鴨子才說得出原因；開關改變時重送 `hello`。Nous **只送給帶了 `photo: true` 的鴨子**。
+- **指令 `photo`** `{want}`：`open` 只打開鏡頭、`photo` 拍一張新的（鏡頭沒開就先開）、`close` 關掉。`ack` 只代表收下，不代表拍到。
+- **訊息 `photo`**（鴨子 → Nous）：每個被接受的 `open`、`photo` **最多一則**。`ok: true` 的照片帶 `jpeg_b64`（最多 44,000 bytes，整則放得進一框 64 KiB）、`width`、`height`、`age_s`、`luma`、`chroma`；`want: open` 的 `ok: true` 代表鏡頭開著而且青色環亮了；`ok: false` 一定帶 `reason`。
+
+| `reason` | 意思 |
+|---|---|
+| `privacy` | 隱私設定不准，或讀不到隱私設定 |
+| `busy` | 鏡頭被工具借走，或別的程式在用 |
+| `mission` | 導航任務要用鏡頭 |
+| `eyes_down` | 眼睛螢幕沒在顯示 |
+| `ring_not_shown` | 青色環沒畫出來 |
+| `no_camera` | 找不到鏡頭或中途掉線 |
+| `timeout` | 時限內沒有結果 |
+| `too_large` | 壓到最小還是放不下 |
+| `cancelled` | 說了「關掉」、喊停，或對話結束 |
+| `moving` | 鴨子開始移動，那一張放棄 |
+| `internal` | 程式出錯 |
+
+`reason` 是開放的字串：不認得的值當成「拍不到，原因不明」。
+
+指令被拒絕時：不是喚醒詞開始的對話回 `not_present`；其他用 `not_allowed` 加 `cause`：`photo_pending`（前一張還沒有結果）、`photo_limit`（一段對話最多 20 張）、`conversation_too_long`（對話超過 10 分鐘，請使用者再叫一次）。
+
+- **時限**：duckd 最多 12 秒一定給結果（等頭停穩最多 3 秒，加拍照 8 秒）；Nous **從收到 `ack` 起算**等 15 秒，沒收到就是 `unknown`，**不能讓模型猜**；接著補送 `close`，晚到的照片丟掉。
+- **工具結果**：`ok: true` 是 `confirmed`；`timeout`、`too_large`、`internal` 是 `failed`（試了沒成功）；其他原因是 `refused`。`mock: true` 時要說是模擬畫面。
+- **只交給提出請求的那一方**：Nous 用 `request_id` 對應；對不上、沒人在等、已逾時的一律丟掉，不交給事件監聽者。
+- **鴨子送出前一定要檢查大小**：超過 64 KiB 時 hub 會關掉整條連線，其他等待中的指令也會跟著失敗。放不下就回 `too_large`。
+- **照片不留下**：兩端都不寫檔、不進 log、trace 與觀察紀錄；斷線就丟掉，不補送。容易漏掉的地方與程式做不到的部分見[提案 §3](proposals/d-photo.md#3-為什麼不放在-ack-或-event-裡)。
+- **驗證失敗只能記欄位名稱與規則，不能帶欄位的值**，兩端都要有測試。`jsonschema` 的錯誤訊息會把值印出來，`jpeg_b64` 太長時，前 160 個字就是照片資料。
+- **`capabilities.camera`**：開關關著、鏡頭服務不在或隱私不准是 `unsupported` 加原因；假鏡頭是 `mock`；可以用是 `degraded`，並註明實機驗證到哪裡。
+- **舊的一端**：舊的 Nous 忽略 `hello.photo`，也不會送指令，所以收不到 `photo` 訊息；舊的 duckd 對指令回 `rejected`、`invalid`。安全判斷不讀這些欄位。
+
 ## 變更紀錄
 
 v0 之後的變更（都沒有升版號；規則見[版本規則](#版本規則什麼時候可以不升版號2026-12-21-寫明)）：
@@ -416,6 +451,7 @@ v0 之後的變更（都沒有升版號；規則見[版本規則](#版本規則�
 | 2026-12-24 | `hello.errands`，指令 `errand_list`、`errand_create`、`errand_cancel`、`errand_notice`、`errand_unattended_off`，事件 `errand_changed`、`errand_unattended_changed`（ADR-0035；兩端都還沒實作） | 忽略 `hello.errands`；新的指令與事件只送給帶了它的一端 |
 | 2026-12-24（修訂） | 委託單的說明：duckd 存檔與協定的對照表、存檔與地點清單的拒絕代碼、取消執行中的單子不能說「已取消」、範例的原因換成 duckd 實際的代碼 | schema 不變；兩端都還沒實作 |
 | 2026-12-25（提案） | `hello.errands.call_voice`、事件 `errand_call`、指令 `errand_call_voice`、單子的 `call`、`cause` 的 `errand_call_over`（兩端都還沒實作） | 忽略 `call_voice` 與 `call`；事件只送給帶了 `call_voice` 的 Nous，指令只用來回應那個事件 |
+| 2026-12-26 | `hello.photo`、指令 `photo`、訊息類型 `photo`、`cause` 的 `photo_pending`、`photo_limit`、`conversation_too_long`（ADR-0039；兩端都還沒實作） | 忽略 `hello.photo`；指令只送給帶了它的鴨子，舊的 duckd 回 `rejected invalid`；`photo` 訊息只回給送過指令的 Nous |
 
 ## 職責
 
@@ -437,7 +473,7 @@ R-001（2026-11-12）後，`state` 還要加入：所在房間／地點、位姿
 
 R-002（2026-11-19，「跟著我來／在這等我」）後，草案再加入：mission 類型 `follow`（進度帶 `phase`）、指令 `wait_here`、事件 `follow_target_acquired`、`follow_reacquired`、`follow_falling_behind`、`follow_target_lost`、`follow_blocked`、`wait_started`、`wait_timeout`；這些訊息不帶影像或外觀特徵（[ADR-0007 §9.3](../docs/adr/ADR-0007-follow-me-and-wait-here.md#93-duck-link-新增草案正式定義放-protocol先改-schema-再改兩端)）。
 
-**語音與影像不走 duck-link 的 JSON 訊息**：語音串流走另外的媒體通道（沿用 AIOS 終端的即時語音路徑或之後決定的方式，見 [ADR-0003 §2.1](../docs/adr/ADR-0003-mobile-terminal-wake-and-find.md#21-終端軟體兩條路線先做可行性-spike)）；原始影像不離開鴨子，只送臉部特徵（[ADR-0003 §6](../docs/adr/ADR-0003-mobile-terminal-wake-and-find.md#6-隱私)）。
+**語音與影像不走 duck-link 的 JSON 訊息**（例外只有[對話裡拍的單張照片](#對話裡拍一張2026-12-26不升版號)，還沒啟用）：語音串流走另外的媒體通道（沿用 AIOS 終端的即時語音路徑或之後決定的方式，見 [ADR-0003 §2.1](../docs/adr/ADR-0003-mobile-terminal-wake-and-find.md#21-終端軟體兩條路線先做可行性-spike)）；原始影像不離開鴨子，只送臉部特徵（[ADR-0003 §6](../docs/adr/ADR-0003-mobile-terminal-wake-and-find.md#6-隱私)）。
 
 ## 設計原則
 
