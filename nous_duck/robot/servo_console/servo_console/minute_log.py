@@ -1,4 +1,4 @@
-"""每分鐘一行的本機紀錄檔（`<資料夾>/YYYY-MM-DD.jsonl`，本機日期）：寫入、保留天數、分格與快取。
+"""每 `step_s` 秒一行（預設一分鐘）的本機紀錄檔（`<資料夾>/YYYY-MM-DD.jsonl`，本機日期）：寫入、保留天數、分格與快取。
 
 `voltage_log.VoltageLog`（電池電壓）與 `charge_log.ChargeLog`（充電座插座的功率）共用；一行有哪些欄位、
 怎麼併成一筆，由子類別的 `merge`／`parse` 決定。只給人看，任何安全判斷都不讀。
@@ -41,12 +41,14 @@ class MinuteLog:
     """子類別要給 `what`（訊息裡的名稱）、`merge(rows, t)` 和 `parse(row)`（欄位不對回 False）。"""
 
     what = "紀錄"
+    #: 一行幾秒；要能整除一天
+    step_s = 60
 
     def __init__(self, directory: Path | str, clock: Callable[[], float] = time.time, mock: bool = False):
         self.dir = Path(directory)
         self.mock = mock  # 模擬的資料：頁面要標
         self.clock = clock
-        self._lock = threading.Lock()  # 目前這一分鐘與寫檔
+        self._lock = threading.Lock()  # 目前這一格與寫檔
         self._read_lock = threading.Lock()  # 一次只讀一份，免得好幾個頁面同時佔 CPU
         self._minute: int | None = None
         self._samples: list[dict] = []
@@ -63,11 +65,14 @@ class MinuteLog:
     def valid(row: dict) -> bool:
         raise NotImplementedError
 
+    def _slot(self) -> int:
+        return int(self.clock() // self.step_s) * self.step_s
+
     # ------------------------------------------------------------ 記
     def _push(self, sample: dict | None) -> None:
-        """每秒呼叫一次。None＝這一秒沒有讀值，只會讓上一分鐘的紀錄寫出去。"""
+        """每秒呼叫一次。None＝這一秒沒有讀值，只會讓上一格的紀錄寫出去。"""
         with self._lock:
-            minute = int(self.clock() // 60) * 60
+            minute = self._slot()
             if self._minute is not None and minute != self._minute:
                 self._write()
             self._minute = minute
@@ -75,7 +80,7 @@ class MinuteLog:
                 self._samples.append(sample)
 
     def flush(self) -> None:
-        """停止服務時把還沒滿一分鐘的寫出去。"""
+        """停止服務時把還沒滿一格的寫出去。"""
         with self._lock:
             self._write()
 
@@ -171,7 +176,7 @@ class MinuteLog:
         return rows
 
     def _window(self, name: str) -> tuple[int, float, float, list[dict]]:
-        """範圍名稱 → (一格幾秒, 開始, 現在, 碰到的那幾天的紀錄＋還沒寫出去的這一分鐘)。"""
+        """範圍名稱 → (一格幾秒, 開始, 現在, 碰到的那幾天的紀錄＋還沒寫出去的這一格)。"""
         span, size = RANGES[name]
         now = self.clock()
         first, last = day_of(now - span), day_of(now)

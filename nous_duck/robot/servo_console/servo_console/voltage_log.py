@@ -1,16 +1,17 @@
-"""電池電壓的長期歷史（控制台「電力」分頁）：每分鐘一筆，存在 Pi 本機，重開機也還在。
+"""電池電壓的長期歷史（控制台「電力」分頁）：每 3 分鐘一筆，存在 Pi 本機，重開機也還在。
 
-記的是舵機那顆電池的電壓，有兩個來源，每筆都標：
+記的是舵機那顆電池的電壓，有三個來源，每筆都標：
 - `duckd`：平常（對話、開車）duckd 握著匯流排，用它的 `battery_alert.filtered_v`（最近 10 秒各顆中位數的中位數）。
 - `bus`：調校模式控制台自己讀的各顆中位數。
+- `rest`：頭放鬆、沒有人握著匯流排時，控制台每格自己讀一次（rest_voltage.py，只讀）。沒有負載，會比出力時略高。
 
 誠實規則：
-- **讀不到就不記**。頭放鬆時 duckd 不讀電壓，`filtered_v` 會停在舊值，所以看 `reading_age_s`；那段時間在圖上是空白，不補線。
-- Pi 4 量不到自己的 5 V 輸入電壓，只記那一分鐘有幾秒欠壓旗標是亮的。Pi 用另一顆電池時，那顆完全沒有紀錄。
+- **讀不到就不記**（舵機沒電、控制台沒在跑）。頭放鬆時 duckd 的 `filtered_v` 會停在舊值，所以看 `reading_age_s`。空白不補線。
+- Pi 4 量不到自己的 5 V 輸入電壓，只記有電壓讀值的那幾秒裡，有幾秒欠壓旗標是亮的。Pi 用另一顆電池時，那顆完全沒有紀錄。
 - 有沒有在充電照 duckd 的判斷記，不知道就是 null，不寫成「沒在充」。
 - **只給人看，任何安全判斷都不讀這裡**。
 
-檔案：`<資料夾>/YYYY-MM-DD.jsonl`（本機日期），一行一分鐘，每天約 100 多 KB，留 `KEEP_DAYS` 天。
+檔案：`<資料夾>/YYYY-MM-DD.jsonl`（本機日期），一行 3 分鐘（2026-12-26 以前的是一分鐘一行，照樣讀得懂），每天約 40 KB，留 `KEEP_DAYS` 天。
 時間用系統時鐘。Pi 4 沒有電池時鐘，剛開機、還沒對時前記下的時間可能不準。
 """
 from __future__ import annotations
@@ -25,6 +26,8 @@ from .minute_log import KEEP_DAYS, RANGES, MinuteLog, day_of, merge_charging, nu
 
 #: duckd 的電壓超過這麼久沒更新就不是現在的值（和 duckd battery_watch.STALE_S 相同）
 STALE_S = 5.0
+#: 一格開始後這麼久還沒有讀值，才由控制台自己讀（平常 duckd 一秒內就有）
+REST_WAIT_S = 5.0
 UNDER_VOLTAGE = 0x1
 
 
@@ -59,6 +62,15 @@ def _days(rows: list[dict]) -> list[dict]:
 
 class VoltageLog(MinuteLog):
     what = "電壓歷史"
+    step_s = 180
+    #: 現在讀不到電壓的原因（頁面顯示）；有讀值是 None
+    why: str | None = None
+
+    def missing(self) -> bool:
+        """這一格過了幾秒還沒有任何讀值。"""
+        slot = self._slot()
+        with self._lock:
+            return self.clock() - slot >= REST_WAIT_S and not (self._minute == slot and self._samples)
 
     @staticmethod
     def merge(rows: list[dict], t: int) -> dict:
@@ -89,25 +101,25 @@ class VoltageLog(MinuteLog):
         size, start, now, rows = self._window(name)
         inside = [r for r in rows if start <= r["t"] <= now]
         latest = max((r for r in rows if r["t"] <= now), key=lambda r: r["t"], default=None)
-        return {"range": name, "from": round(start), "to": round(now), "bin_s": size, "keep_days": KEEP_DAYS, "error": self.error, "mock": self.mock,
+        return {"range": name, "from": round(start), "to": round(now), "bin_s": size, "keep_days": KEEP_DAYS, "error": self.error, "why": self.why, "step_s": self.step_s, "mock": self.mock,
                 "latest": latest, "days": _days(inside), "rows": self._bin(inside, size)}
 
 
 def write_mock_history(directory: Path, days: int = 30, now: float | None = None) -> None:
-    """**模擬的歷史（mock）**，給電腦上預覽用：每天放電約 14 小時、休息時沒有讀值、晚上充電。不是量到的資料。"""
+    """**模擬的歷史（mock）**，給電腦上預覽用：每天放電約 14 小時、中午關機一小時、晚上充電。不是量到的資料。"""
     end = int((time.time() if now is None else now) // 60) * 60
     for back in range(days, -1, -1):
         day = datetime.fromtimestamp(end).date() - timedelta(days=back)
         midnight = int(datetime(day.year, day.month, day.day).timestamp())
         lines = []
-        for m in range(0, 1440):
+        for m in range(0, 1440, 3):
             t, h = midnight + m * 60, m / 60
-            if t >= end or 1 <= h < 7 or 13 <= h < 14:  # 頭放鬆、沒有讀值的時段
+            if t >= end or 13 <= h < 14:  # 關機、沒有讀值的時段
                 continue
             charging = h >= 21 or h < 1
             v = 7.35 + 0.95 * min(1.0, ((h - 21) % 24) / 3) if charging else 8.25 - 0.9 * (h - 7) / 14
             v += 0.03 * math.sin(m * 1.7 + back)
             lines.append(json.dumps({"t": t, "v": round(v, 3), "lo": round(v - (0.05 if charging else 0.18), 2), "hi": round(v + 0.04, 2),
-                                     "n": 60, "src": "duckd", "chg": charging, "uv": 0}, separators=(",", ":")))
+                                     "n": 1 if 1 <= h < 7 else 180, "src": "rest" if 1 <= h < 7 else "duckd", "chg": charging, "uv": 0}, separators=(",", ":")))
         if lines:
             (directory / f"{day.isoformat()}.jsonl").write_text("\n".join(lines) + "\n")

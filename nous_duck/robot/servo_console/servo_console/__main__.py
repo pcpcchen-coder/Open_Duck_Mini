@@ -223,6 +223,11 @@ def main() -> None:
         charge_dir = Path(tempfile.mkdtemp(prefix="duck-charge-mock-"))
         write_mock_charges(charge_dir)
         logging.warning("充電紀錄：模擬資料（mock），在 %s", charge_dir)
+    from .rest_voltage import RestVoltage  # noqa: PLC0415
+
+    # 只讀頭部那幾顆；只看序列埠有沒有人開著（GPIO、I2C 平常就是 duckd 在用，和這裡無關）
+    rest_voltage = RestVoltage(bus_factory, [j.servo_id for j in joints if 30 <= j.servo_id <= 33],
+                               (lambda: []) if args.mock else (lambda: scan_port_users([args.serial])))
     app = ConsoleApp(
         controller,
         Sensors(mock=args.mock, feet=not profile.legless),
@@ -237,6 +242,7 @@ def main() -> None:
         navgo=navgo,
         voltage_log=VoltageLog(voltage_dir, mock=args.mock),
         charge_log=ChargeLog(charge_dir, mock=args.mock),
+        rest_voltage=rest_voltage,
     )
     if args.connect:
         app.command("connect", {})  # 一樣先請 duckd 讓出

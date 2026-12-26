@@ -95,6 +95,9 @@ class FeetechBus:
             "status": [decode_status(int(v)) for v in self._get(self.io.get_status, ids, "狀態")],
         }
 
+    def read_voltage(self, ids: list[int]) -> list[float]:
+        return [v / 10.0 for v in self._get(self.io.get_present_voltage, ids, "電壓")]
+
     def read_kp(self, ids: list[int]) -> list[int]:
         return [int(v) for v in self._get(self.io.get_P_coefficient, ids, "kp")]
 
@@ -187,6 +190,10 @@ class MockBus:
             "current_ma": [round(abs(self.goal[i] - self.pos[i]) * 40 + (13.0 if self.torque[i] else 0.0), 1) for i in ids],
             "status": [[] for _ in ids],
         }
+
+    def read_voltage(self, ids: list[int]) -> list[float]:
+        self._check(ids)
+        return [self.voltage for _ in ids]
 
     def read_kp(self, ids: list[int]) -> list[int]:
         self._check(ids)

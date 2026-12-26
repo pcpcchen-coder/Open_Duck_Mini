@@ -114,6 +114,10 @@ export interface VoltageHistory {
   bin_s: number;
   keep_days: number;
   error: string | null;
+  /** 現在讀不到電壓的原因 */
+  why: string | null;
+  /** 幾秒記一筆 */
+  step_s: number;
   mock: boolean;
   latest: VoltageRow | null;
   /** 每天（鴨子本機日期）的最低、最高、有沒有充電紀錄 */
