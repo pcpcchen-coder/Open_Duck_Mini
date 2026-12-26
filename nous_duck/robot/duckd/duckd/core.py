@@ -39,6 +39,7 @@ from .voice_mission import VoiceMissions, ack_reason
 from .dock_plug import DockPlug
 from .places import Places
 from .voice_move import VoiceMoves, limits_view
+from .voice_photo import VoicePhotos
 
 ensure_sibling_packages()
 try:
@@ -138,6 +139,8 @@ AWAKE_BREAK_S = 10 * 60.0  # 休息多久才再抬
 LOCAL_CONV_TAIL_S = 30.0
 #: Nous 的這些頭部指令在休息時段、不是本機喚醒開始的對話裡，照頭沒出力時的方式拒絕
 REST_GUARDED_ACTIONS = ("look", "gesture", "track")
+#: 拍照的請求還沒有結果時不收（頭要停著，ADR-0039）
+PHOTO_HELD_ACTIONS = ("look", "gesture", "track")
 ACTIVE_STATES = ("wake", "listening", "thinking", "speaking", "working")  # 算「對話還在」的 presence 狀態
 NAV_LOOK_HEAD_PITCH_DEFAULT_DEG = -38.0  # 暫定（ADR-0029 §2.1；鏡頭實際俯角待實機量）
 NAV_LOOK_HEAD_PITCH_RANGE_DEG = (-45.0, 0.0)
@@ -257,6 +260,7 @@ class Duckd:
         self.pi_supply = "unknown"
         #: 用說的短距離移動（duck-link `move`，ADR-0034）：有 --tracks 與 duck-voice 通道才支援
         self.drive_moves = VoiceMoves(self)
+        self.photos = VoicePhotos(self)  # 對話裡拍一張（ADR-0039）；`--photo` 才打開
         self._battery_next = -math.inf  # 下一次可以插播的時間
         self._battery_shown_level = "ok"  # 最近一次插播（並提示音效）時的等級：等級升高才再提示音效
         self.battery_alerts = 0  # 插播了幾次
@@ -409,7 +413,7 @@ class Duckd:
             put("eyes", "mock", "virtual panel only (PNG preview); GC9A01 panels not in use")
         put("speaker", "unsupported", "audio is not wired into duckd yet")
         put("microphone", "unsupported", "no microphone")
-        put("camera", "unsupported", "no camera")
+        put("camera", *self.photos.capability(self.photos.clock()))
         for kind in ("face", "sound"):
             src = self.percept.source(kind, 5.0) if self.percept else None
             if kind == "sound" and not self.features["track_sound"]:
@@ -418,6 +422,8 @@ class Duckd:
                 put(f"tracking_{kind}", "unsupported", "no perception source is feeding duckd")
             elif not src.ok:
                 put(f"tracking_{kind}", "unsupported", f"source reports a fault: {src.detail}")
+            elif kind == "face" and self.photos.camera_in_use():  # 鏡頭開著是為了拍照，沒有在找臉
+                put("tracking_face", "unsupported", "camera is open for a photo; not looking for faces")
             elif src.mock:
                 put(f"tracking_{kind}", "mock", "perception source is synthetic")
             elif not self.engaged:
@@ -477,6 +483,7 @@ class Duckd:
             dock_power=True,
             **({"move_limits": limits_view()} if self.drive_moves.supported else {}),
             **({"errands": self.errand_link.hello()} if self.errand_link is not None else {}),
+            **({"photo": True} if self.photos.enabled else {}),
             **self._voice_hello(),
         )
 
@@ -602,7 +609,7 @@ class Duckd:
     # ================================================================ 連線
     def _hello_signature(self):
         return (tuple(self.listed_gestures()), repr(self.public_moves()), repr(self._voice_hello()), self.wake_silence_s,
-                self.drive_moves.supported, self.errand_link is not None)
+                self.drive_moves.supported, self.errand_link is not None, self.photos.enabled)
 
     def _maybe_resend_hello(self, now: float) -> None:
         """動作清單、語音辨識詞或喚醒後等待秒數變了（對應表改了、頭接手或放開、功能開關、設定頁）→ 重送 hello
@@ -633,6 +640,7 @@ class Duckd:
         with self.lock:
             self.connected = False
             self.peer = None
+            self.photos.drop()
             self._out.clear()
             self.arbiter.link_down(now)
 
@@ -702,6 +710,9 @@ class Duckd:
             self._ack(rid, Decision(False, "unsupported", "head is not engaged (rest period: not a local wake)",
                                     cause="rest_period"))
             return
+        if action in PHOTO_HELD_ACTIONS and self.photos.head_frozen() and params.get("target") != "none":
+            self._ack(rid, Decision(False, "not_allowed", "taking a photo", cause="photo_pending"))
+            return
         try:
             handler = getattr(self, f"_do_{action}", None)
             if handler is None:
@@ -768,6 +779,7 @@ class Duckd:
 
     def _do_stop(self, params, ttl_ms, now, rid):
         self.drive_moves.stop(now, "stop")
+        self.photos.cancel("cancelled")
         self.missions.cancel(now, "stop")  # 語音任務：操作者身分停車、取消（ADR-0032 §6）
         d = self.arbiter.stop(now)
         self._cancel_gesture("stop")
@@ -775,6 +787,9 @@ class Duckd:
         self._clear_hold("stop")
         self._end_tracking()
         return d
+
+    def _do_photo(self, params, ttl_ms, now, rid):
+        return self.photos.request(params, rid, now)
 
     def _do_resume(self, params, ttl_ms, now, rid):
         return self.arbiter.resume(now)
@@ -2843,6 +2858,7 @@ class Duckd:
             self.missions.step(now)
             self.places.step(now)
             self.drive_moves.step(now)
+            self.photos.step(now)
             if r.estop and not a.estop_reason:
                 a.estop(r.estop, now)
                 self._cancel_gesture("estop")
@@ -2892,6 +2908,8 @@ class Duckd:
                         self._cancel_gesture("interrupted" if (a.lease_ok or self._play_local) else "link_lost")
                     elif finished and (a.head_settled() or now - self.player.t0 > self.player.gesture.duration_s + 2.0):
                         self._end_play(True, None)
+                elif self.photos.head_frozen():
+                    pass  # 等頭停穩、拍照中（ADR-0039）：不跟著對話與聲音動，仲裁器走完原本的目標就停
                 elif self.tracking != "none":
                     # 聽聲轉頭只在對話中動（電視開著時才不會被帶走；2026-11-26 實機紀錄）。對話外頭停在原地
                     if self.tracking == "sound" and self.presence.state not in CONVERSATION_STATES:

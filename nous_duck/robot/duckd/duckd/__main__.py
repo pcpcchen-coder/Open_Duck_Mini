@@ -263,6 +263,9 @@ def build(args) -> tuple[Duckd, LinkRunner]:
         else:
             logging.warning("履帶驅動啟用（%s；duckd 的履帶驅動只有單元測試＋模擬匯流排驗證過）", cal.describe())
     apply_nav(core, args)
+    core.photos.enabled = bool(getattr(args, "photo", False))
+    if core.photos.enabled:
+        logging.warning("對話裡拍照：打開（照片會交給 Nous；只有單元測試驗證過）")
     core.body_profile_notes = profile_notes
     if profile.legless:
         logging.warning("機體設定：拆腿版（%s）。不碰 ID 12～14、22～24；ID 10、11、20、21 鎖定關扭力；雙足步態停用", profile.source)
@@ -340,6 +343,8 @@ def main() -> int:
     p.add_argument("--nav-state-dir", type=Path, default=None, help="用說的出發：位姿檔與任務鎖的目錄（預設 duck_nav 的 ~/duck/nav/state）")
     p.add_argument("--nav-odom-cal", type=Path, default=None, help="用說的出發：鏈輪里程比例的校正檔（同控制台）")
     p.add_argument("--nav-front-camera", action="store_true", help="用說的出發：tapgo run 加 --front-camera")
+    p.add_argument("--photo", action="store_true",
+                   help="對話裡叫鴨子看東西時拍一張，**照片會交給 Nous**（ADR-0039，預設關）。duckd 不開鏡頭，還要有加了 --photo 的鏡頭服務；使用者同意之前不要開")
     p.add_argument("--dock-installed", action="store_true",
                    help="充電座已裝好、實機回充驗過（ADR-0032 §2.4）。沒加：return_home 一律拒絕（dock_not_installed），車不動")
     p.add_argument("--pi-supply", choices=("unknown", "shared_servo_battery", "separate_unmetered"), default="unknown",

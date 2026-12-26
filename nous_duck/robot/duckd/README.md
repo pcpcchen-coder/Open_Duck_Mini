@@ -30,6 +30,7 @@ duckd 不做語音、視覺、決策（那是 Nous 的事，[ADR-0001](../../doc
 | `duckd/eyes_out.py` | `duck_eyes` 渲染＋實體螢幕（`duck_eyes.gc9a01`）＋虛擬面板（PNG） | A6 |
 | `duckd/percept.py` | 感知的本機輸入（UDP `127.0.0.1:8793`）：人臉／聲音方位、來源存活訊息、喚醒服務送來的 `wake_word` | T5 |
 | `duckd/voice_out.py` | 把目前的 presence 與表情音效的提示用 UDP 送給語音服務（`127.0.0.1:8794`） | 喚醒、表情音效 |
+| `duckd/voice_photo.py` | 對話裡拍一張（ADR-0039，`--photo`，預設關）：把請求交給鏡頭服務、把照片轉給 Nous；自己不開鏡頭 | — |
 | `duckd/track.py` | 聽聲辨位轉頭的目標決定：死區、平滑、舵機自噪音迴避、逾時回正 | T5 |
 | [`tools/head_check.sh`](tools/head_check.sh) | 實機頭部檢查：前置檢查 → 接手 → 端到端與租約量測 → 釋放 | T1 |
 | `duckd/gait_host.py`、`duckd/gait_fakes.py` | 步態 host：以 importlib 載入上游步態腳本、把手把換成仲裁器；假硬體介面（mock） | A7 |
@@ -163,6 +164,7 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 | `go_to`、`return_home` | 啟動時給 `--voice-go-to`（加上 `--nav-map`、`--nav-python`）才打開（用說的出發，[ADR-0032](../../docs/adr/ADR-0032-voice-go-to-attended.md)，見下面「用說的出發」）；沒給回 `unsupported`（`data.code: navigation_off`） |
 | `mission_status`、`cancel_mission` | 語音任務進行中或結束過才有內容；否則 `no_mission` |
 | `move` | 用說的短距離移動，有 `--tracks` 與 duck-voice 通道才支援（往前、右轉與喊停實機試過，見下面「用說的短距離移動」） |
+| `photo` | `--photo` 才支援，**預設關**；只有單元測試（見下面「對話裡拍一張」） |
 | `places` | 地圖上的地點 ID：`data.places` 是 `[{"id": …}]`，**只有 ID**，沒有座標、叫法或地圖路徑（合成地圖多帶 `mock: true`）。來源是背景跑的 `tapgo places`，結果快取到地圖檔變了為止。沒打開：`unsupported`、`cause: places_off`。讀不到：`internal`，`cause` 是 `map_unreadable`、`places_timeout` 或 `places_failed`，**不回空清單**。啟動時給 `--nav-places`（加上 `--nav-map`、`--nav-python`）才打開，**不會**打開 `go_to`。只有單元測試（合成地圖） |
 | `dock_power` | 支援：充電座插座的報告，任何模式都收，只拿來回報（只有單元測試，見下面「充電座插座」） |
 | `where`、`find_person`、`follow_me`、`wait_here` | `unsupported`（規劃中） |
@@ -190,6 +192,19 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 - **Nous 斷線（租約過期、Wi-Fi 斷）時**：受理時要租約正常；已經在跑的語音任務**不因斷線停下**，照走到結束。理由：用說的出發靠的是鴨子本機的停止句與 duck-voice 的「在聽」回報，不靠 Nous（ADR-0032 §4.1）；停車規則（停止句、沒在聽約 1 s 停車、低電壓、緊急停止、控制台）全在本機，斷線不影響。斷線期間的任務事件先存著，重連後補送。還沒開 `tapgo run` 的複誦那段照同樣的規則：Nous 斷了通常播不了複誦，10 s 後以 `announce_timeout` 不出發。ADR-0032 沒有寫斷線要停；之後若決定要停，再改。有測試固定這個行為。
 - 本機指令 `mission`（導航送）：`{"cmd":"mission","id","origin","phase","ttl_s"≤1}`、`release:true`。`drive-status` 多 `mission_listen {id, listening, reason, degraded, age_s}` 與 `voice_stop {mission_id, keyword_id, t_ms, at, stale, cause}`，`last_stop` 帶 `cause` 與 `mission_id`；`status` 多 `voice_mission`。
 - C 線那一端（#316）：`tapgo check/run` 的 `--place`、`--return-home`、`--origin`、`--mission-id`，送 `mission` 心跳，出發前讀 `drive-status.mission_listen`，看到 `voice_stop` 以 `cancelled` 結束。
+
+## 對話裡拍一張（`photo`，ADR-0039）
+
+驗證層級：**只有單元測試**（假的鏡頭服務、隨機位元組當照片、MockBody、模擬匯流排）。沒上 Pi，沒開過真的鏡頭，Nous 那一端也還沒接。程式在 `duckd/voice_photo.py`；協定見 [`protocol/README.md`](../../protocol/README.md) 的「對話裡拍一張」，鴨子內部介面見[提案 §6](../../protocol/proposals/d-photo.md)。
+
+- **開關 `--photo` 預設關**：關著時不宣告 `hello.photo`，指令回 `unsupported`（`cause: photo_off`）。打開後照片會交給 Nous，所以要使用者同意才開；另外還要有加了 `--photo` 的鏡頭服務。**duckd 自己不開鏡頭。**
+- **什麼時候收**：鴨子喚醒詞開始、Nous 已接手、還在進行的對話；結束後 30 秒的尾巴不算。導航、委託單、用說的移動、控制台開車時不收（`cause` 是 `mission` 或 `moving`）；履帶停著但還沒關扭力時照收。是不是使用者開口要求的，由 Nous 判斷。
+- **上限**：一段對話最多 20 張（只算拍到的）、對話超過 10 分鐘不收。**這兩個數字是 A 線訂的安全閥，不是使用者的決定。**
+- **頭**：等頭停穩才把請求放進 `status` 的 `photo`，最多等 3 秒，超過就照拍（可能會糊）。到有結果之前頭不跟著對話動，`look`、`gesture`、`track` 回 `not_allowed`、`photo_pending`；進行中的抬頭與動作照做完。
+- **結果**：每個受理的 `open`、`photo` 回一則 `photo`，最多 12 秒。鏡頭服務超過 5 秒沒報到就馬上回 `no_camera`。拍到一半開始移動是 `moving`；喊停、「關掉」、對話結束是 `cancelled`。斷線就丟掉，不補送。
+- **照片不留下**：不寫檔、不進 log、不進 `status`。訊息驗證失敗只列欄位名稱與規則；本機插座收到壞掉的 JSON 只回錯誤種類；`--log-level DEBUG` 也不會印連線的內容。當機報告與記憶體置換檔不在保證範圍。
+- `photo-ready` 與 `photo-result` 不等控制迴圈的主鎖，接手頭部時鏡頭服務不會卡住。
+- 鏡頭為了拍照開著時，`capabilities.tracking_face` 是 `unsupported`（那時沒有在找臉）。
 
 ## 用說的短距離移動（`move`，ADR-0034）與相對轉頭
 

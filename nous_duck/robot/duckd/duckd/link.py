@@ -18,6 +18,9 @@ from websockets.exceptions import WebSocketException
 from .core import Duckd
 
 log = logging.getLogger("duckd.link")
+#: websockets 在 DEBUG 會把每一框的內容印出來，裡面可能有照片（ADR-0039）：不管 --log-level 都不印
+_ws_log = logging.getLogger("duckd.link.ws")
+_ws_log.setLevel(logging.INFO)
 
 DEFAULT_URL = "ws://127.0.0.1:8791/duck-link"
 PERIOD_S = 0.02
@@ -76,7 +79,7 @@ class LinkRunner:
 
     # ------------------------------------------------------------ 連線（asyncio）
     async def _session(self) -> None:
-        async with connect(self.url, open_timeout=3, ping_interval=None, compression=None, proxy=None, max_size=65536) as ws:
+        async with connect(self.url, open_timeout=3, ping_interval=None, compression=None, proxy=None, max_size=65536, logger=_ws_log) as ws:
             self.connects += 1
             log.info("已連上 %s", self.url)
             while not self._queue.empty():
