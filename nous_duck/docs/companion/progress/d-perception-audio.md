@@ -1,6 +1,14 @@
 # D 線進度：感知與音訊
 
-最後更新：2026-12-25 下午（台北）。只更新下面「2026-12-25」一節；11-26 到 12-24 的工作沒有逐項補記，看[驗證紀錄索引](../../validation/README.md)與[感知](../../../robot/perception/README.md)、[音訊](../../../robot/audio/README.md)的 README。
+最後更新：2026-12-26（台北）。只更新下面「2026-12-26」與「2026-12-25」兩節；11-26 到 12-24 的工作沒有逐項補記，看[驗證紀錄索引](../../validation/README.md)與[感知](../../../robot/perception/README.md)、[音訊](../../../robot/audio/README.md)的 README。
+
+## 2026-12-26
+
+**叫鴨子打開鏡頭、問它看到什麼**：鴨子端的鏡頭服務可以在對話裡拍一張（`camera_service --photo`，預設關），另有 [ADR-0039](../../adr/ADR-0039-look-and-tell-photo.md) 與[協定提案](../../../protocol/proposals/d-photo.md)。
+
+- 驗證層級：單元測試（合成畫面 mock、假 duckd）。沒有開過真的鏡頭。
+- **還不能用**：duckd 與 Nous 的部分還沒寫，照片可以去哪裡也等使用者決定。
+- 沒量過：鏡頭是彩色還是灰階、真實照片的大小、夜間一盞燈的畫面。
 
 ## 2026-12-25
 
@@ -16,7 +24,7 @@
 | [#449](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/449)、[#452](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/452)、[#454](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/454) | 標籤靜態確認的步驟與判定、背景執行時停得下來、沒校正也能先看 | 已合併 | 單元測試；#454 的 `--no-calib` 當天在鴨子上用過 |
 | [#459](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/459) | 左右方向的修正、認不到時的診斷、鴨子上跑過的腳本、實機紀錄 | 已合併 | 實機：診斷跑過，修正後的預設在兩站都認得到 |
 | [#460](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/460) | 腳本收尾：第二個停止信號不打斷、失敗不說成功、頭已放鬆就不再抬起來 | 已合併 | 單元測試；單站腳本在鴨子上跑過，中途收到信號與掃描腳本的部分沒有 |
-| 這一版 | 用正式程式再看一次的實機紀錄 | 開 PR 中 | 文件 |
+| [#461](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/461) | 用正式程式再看一次的實機紀錄 | 已合併 | 文件 |
 
 ### 還沒完成
 
