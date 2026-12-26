@@ -1,8 +1,17 @@
 # B 線進度：Nous 端（`nous_adapter/`）
 
-最後更新：2026-12-25。這一份在 2026-11-29 到 12-25 之間沒有更新；中間的進度看各 PR 與 AIOS 的[驗證文件索引](https://github.com/pcpcchen-coder/AIOS/blob/main/docs/validation/README.md)。
+最後更新：2026-12-26。這一份在 2026-11-29 到 12-25 之間沒有更新；中間的進度看各 PR 與 AIOS 的[驗證文件索引](https://github.com/pcpcchen-coder/AIOS/blob/main/docs/validation/README.md)。
 
 一句話：**能用說的和鴨子對話，也能用說的請它轉頭、抬頭、換表情，並問它有沒有在充電（2026-12-24、12-25 使用者實機確認）；鴨子自己決定做事還在影子模式，只記錄、不動也不出聲。**
+
+## 2026-12-26：請鴨子看東西
+
+| 項目 | 狀態 | 在哪 |
+|---|---|---|
+| 看圖模組、`app.duck.see`、`app.duck.camera` | 已合併，**旗標關著** | AIOS [#191](https://github.com/pcpcchen-coder/AIOS/pull/191)、[#192](https://github.com/pcpcchen-coder/AIOS/pull/192) |
+| AIOS 規則檔的單張照片例外 | 使用者同意，隨 #192 合併 | 同上 |
+| 和真的 duckd、鏡頭服務接起來 | 在 Mac 上通過；畫面與看圖都是 mock | [驗證紀錄](../../validation/photo-e2e-mac-2026-12-26.md) |
+| 對真的後端送圖、更新 8791、上鴨子 | **還沒做**，每一步都要使用者當場同意 | — |
 
 ## 2026-12-25：停畫電子腦、影子模式開始
 
