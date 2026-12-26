@@ -256,6 +256,21 @@ jobs:
       - name: 執行測試（PETG 與 TPU 兩版：封閉實體、和腳掌不重疊、蹼高 6 mm、橫推裝得上去、凸台對沉頭孔、螺絲長度與墊圈座、列印懸空面、STL 與程式一致）
         run: python -m pytest nous_duck/hardware/duck_feet/cad/tests -v
 
+  board-cases-cad:
+    name: 電路板外殼 CAD 測試
+    runs-on: ubuntu-latest
+    # 本機不到 1 秒；卡住時明確失敗
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: 安裝依賴
+        run: pip install -r nous_duck/hardware/board_cases/cad/requirements-dev.txt
+      - name: 執行測試（單一實體、電路板放得進去、插頭有空間、線插著能拆上蓋、螺絲咬合、列印懸空面、STL 與程式一致）
+        run: python -m pytest nous_duck/hardware/board_cases/cad/tests -v
+
   robot-tracks:
     name: 履帶控制程式單元測試（模擬匯流排）
     runs-on: ubuntu-latest
