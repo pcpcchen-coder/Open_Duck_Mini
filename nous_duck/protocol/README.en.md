@@ -422,8 +422,11 @@ When the user asks the duck to look at something in a conversation started by th
 
 When the command is rejected: `not_present` if the conversation was not started by the wake word; otherwise `not_allowed` with a `cause`: `photo_pending` (the previous one has no result yet), `photo_limit` (at most 20 per conversation), `conversation_too_long` (the conversation has lasted over 10 minutes; ask the user to wake the duck again).
 
-- **Time limits**: duckd always gives a result within 12 seconds (up to 3 for the head to settle, plus 8 for the picture). Nous waits 15 seconds after the `ack`; with nothing received the result is `unknown`, and **the model must not guess**.
-- **The picture is not kept**: neither end writes it to a file, a log, a trace or an observation record; it is dropped on disconnect and not sent later.
+- **Time limits**: duckd always gives a result within 12 seconds (up to 3 for the head to settle, plus 8 for the picture). Nous waits 15 seconds, **counted from receiving the `ack`**; with nothing received the result is `unknown`, and **the model must not guess**. It then sends `close` and drops a picture that arrives late.
+- **Tool result**: `ok: true` is `confirmed`; `timeout`, `too_large` and `internal` are `failed` (tried without success); every other reason is `refused`. With `mock: true` Nous says that it is a simulated picture.
+- **Only for whoever asked**: Nous matches on `request_id`; a message that matches nothing, that nobody is waiting for or that has timed out is dropped and never handed to event listeners.
+- **The duck must check the size before sending**: above 64 KiB the hub closes the whole connection, and other pending commands fail with it. If it does not fit, answer `too_large`.
+- **The picture is not kept**: neither end writes it to a file, a log, a trace or an observation record; it is dropped on disconnect and not sent later. For places that are easy to miss and for what a program cannot guarantee, see [proposal §3](proposals/d-photo.en.md#3-why-not-in-ack-or-event).
 - **A validation failure may record only the field name and the rule, never the value**, with a test on both ends. `jsonschema` prints the value in its error message; when `jpeg_b64` is too long, the first 160 characters are picture data.
 - **`capabilities.camera`**: `unsupported` with a reason when the switch is off, the camera service is not running or privacy does not allow it; `mock` for a fake camera; `degraded` when usable, stating how far it has been verified on the real duck.
 - **Old ends**: an old Nous ignores `hello.photo` and never sends the command, so it receives no `photo` message; an old duckd answers the command with `rejected`, `invalid`. No safety decision reads these fields.

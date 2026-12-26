@@ -421,8 +421,11 @@ v0 的重點：
 
 指令被拒絕時：不是喚醒詞開始的對話回 `not_present`；其他用 `not_allowed` 加 `cause`：`photo_pending`（前一張還沒有結果）、`photo_limit`（一段對話最多 20 張）、`conversation_too_long`（對話超過 10 分鐘，請使用者再叫一次）。
 
-- **時限**：duckd 最多 12 秒一定給結果（等頭停穩最多 3 秒，加拍照 8 秒）；Nous 在 `ack` 之後等 15 秒，沒收到就是 `unknown`，**不能讓模型猜**。
-- **照片不留下**：兩端都不寫檔、不進 log、trace 與觀察紀錄；斷線就丟掉，不補送。
+- **時限**：duckd 最多 12 秒一定給結果（等頭停穩最多 3 秒，加拍照 8 秒）；Nous **從收到 `ack` 起算**等 15 秒，沒收到就是 `unknown`，**不能讓模型猜**；接著補送 `close`，晚到的照片丟掉。
+- **工具結果**：`ok: true` 是 `confirmed`；`timeout`、`too_large`、`internal` 是 `failed`（試了沒成功）；其他原因是 `refused`。`mock: true` 時要說是模擬畫面。
+- **只交給提出請求的那一方**：Nous 用 `request_id` 對應；對不上、沒人在等、已逾時的一律丟掉，不交給事件監聽者。
+- **鴨子送出前一定要檢查大小**：超過 64 KiB 時 hub 會關掉整條連線，其他等待中的指令也會跟著失敗。放不下就回 `too_large`。
+- **照片不留下**：兩端都不寫檔、不進 log、trace 與觀察紀錄；斷線就丟掉，不補送。容易漏掉的地方與程式做不到的部分見[提案 §3](proposals/d-photo.md#3-為什麼不放在-ack-或-event-裡)。
 - **驗證失敗只能記欄位名稱與規則，不能帶欄位的值**，兩端都要有測試。`jsonschema` 的錯誤訊息會把值印出來，`jpeg_b64` 太長時，前 160 個字就是照片資料。
 - **`capabilities.camera`**：開關關著、鏡頭服務不在或隱私不准是 `unsupported` 加原因；假鏡頭是 `mock`；可以用是 `degraded`，並註明實機驗證到哪裡。
 - **舊的一端**：舊的 Nous 忽略 `hello.photo`，也不會送指令，所以收不到 `photo` 訊息；舊的 duckd 對指令回 `rejected`、`invalid`。安全判斷不讀這些欄位。
