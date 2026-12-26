@@ -64,7 +64,7 @@
 
 - **不把家人的真實姓名、房間照片、平面圖、地圖資料、錄音或影像放進 repo**（包括 commit 訊息、PR 與 issue）。文件與程式只用 ID（例如 `brother`、`brother_room`），ID 與真實名稱的對照只存在 Nous 本機設定。
 - 測試用的地圖、影像、音訊一律用合成或公開資料，並標示為 fixture。
-- 鴨子的鏡頭與麥克風沿用 AIOS 紅線：原始影像與未喚醒音訊不寫檔、不進 trace、不外傳（見 `nous_duck/docs/adr/ADR-0003-mobile-terminal-wake-and-find.md` §6）。
+- 鴨子的鏡頭與麥克風沿用 AIOS 紅線：原始影像與未喚醒音訊不寫檔、不進 trace、不外傳（見 `nous_duck/docs/adr/ADR-0003-mobile-terminal-wake-and-find.md` §6）。唯一的例外（使用者 2026-12-26 決定）：使用者在喚醒詞對話裡開口要求時拍的單張照片，可以送給對話用的雲端模型看。我們這一端仍然不寫檔、不進 trace、不留副本；供應商可能用於訓練，使用者已接受（`nous_duck/docs/adr/ADR-0039-look-and-tell-photo.md` §3）。
 - 可開關的隱私設定依 `nous_duck/docs/adr/ADR-0006-privacy-settings.md`：模型只能收緊、不能放寬；規則在資料產生處執行。
 
 ## 6. Commit 與 PR
