@@ -1,0 +1,2 @@
+# 只有畫示意圖才需要（鎖定版本，和 head_shell/cad 相同）
+matplotlib==3.10.8
