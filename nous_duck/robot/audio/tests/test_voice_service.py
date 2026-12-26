@@ -147,7 +147,8 @@ def test_end_to_end_wake_uplink_reply_playback(tmp_path, monkeypatch):
         port = server.sockets[0].getsockname()[1]
         svc = h.service(port)
         task = asyncio.ensure_future(svc.run())
-        await until(lambda: svc.session.connected)
+        # connected 只代表 hello 送出去了，假的 Nous 不一定已經收到
+        await until(lambda: svc.session.connected and nous.hello is not None)
         assert nous.hello["uplink"] == {"rate": 16000, "format": "s16le", "channels": 1, "frame_ms": 20}
         # 待命：有人說話也不上行
         for _ in range(50):
@@ -164,6 +165,8 @@ def test_end_to_end_wake_uplink_reply_playback(tmp_path, monkeypatch):
             svc._on_frame(np.zeros(320, np.float32), False)
             await asyncio.sleep(0.001)
         await until(lambda: svc.session.state is State.IDLE and svc.kws_on.is_set(), timeout=10)
+        # 鴨子回到待命時，最後一則 playback 可能還在路上
+        await until(lambda: any(m["type"] == "playback" and m["state"] == "finished" for m in nous.messages))
         types = [m["type"] for m in nous.messages]
         assert types[:2] == ["hello", "turn_start"] and "turn_end" in types
         assert [m["state"] for m in nous.messages if m["type"] == "playback"] == ["started", "finished"]
