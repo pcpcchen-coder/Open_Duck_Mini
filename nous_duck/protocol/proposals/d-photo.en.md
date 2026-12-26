@@ -3,7 +3,7 @@
 # Protocol proposal (line D): `photo` — one picture when the user asks the duck to look
 
 Status: **written into the schema following the reviews by lines A and B** (the [protocol README](../README.en.md#one-picture-in-a-conversation-2026-12-26-no-version-bump) is authoritative for fields, reasons and time limits; this file keeps the reasoning and the interface inside the duck). Neither end implements it. Date: 2026-12-26. Proposed by: line D (duck-side perception).
-For the decision and privacy, see [ADR-0039](../../docs/adr/ADR-0039-look-and-tell-photo.md) (Chinese). **Where the picture may go has not been decided**; this must not be enabled before that.
+For the decision and privacy, see [ADR-0039](../../docs/adr/ADR-0039-look-and-tell-photo.md) (Chinese). On 2026-12-26 the user decided that this kind of picture may be sent to the cloud model used for the conversation.
 
 ## 1. Why the protocol has to change
 

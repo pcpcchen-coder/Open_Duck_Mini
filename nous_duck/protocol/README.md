@@ -397,7 +397,7 @@ v0 的重點：
 
 ## 對話裡拍一張（2026-12-26，不升版號）
 
-使用者在喚醒詞開始的對話裡叫鴨子看東西時，拍**單張**照片（[ADR-0039](../docs/adr/ADR-0039-look-and-tell-photo.md)，設計理由與鴨子內部介面見[提案](proposals/d-photo.md)）。duckd 與 Nous 都還沒實作。照片到了 Nous 之後可以去哪裡，以 ADR-0039 §3 為準；那一節定案、隱私規則更新之前不能啟用。
+使用者在喚醒詞開始的對話裡叫鴨子看東西時，拍**單張**照片（[ADR-0039](../docs/adr/ADR-0039-look-and-tell-photo.md)，設計理由與鴨子內部介面見[提案](proposals/d-photo.md)）。duckd 與 Nous 都還沒實作。使用者 2026-12-26 決定：照片到了 Nous 之後，可以送給對話用的雲端模型看（範圍見 ADR-0039 §3）。
 
 - **`hello.photo`**（鴨子，可省略）：認得 `photo` 指令，而且功能開關開著。隱私關閉、眼睛沒亮這類暫時狀況**不拿掉它**，鴨子才說得出原因；開關改變時重送 `hello`。Nous **只送給帶了 `photo: true` 的鴨子**。
 - **指令 `photo`** `{want}`：`open` 只打開鏡頭、`photo` 拍一張新的（鏡頭沒開就先開）、`close` 關掉。`ack` 只代表收下，不代表拍到。
@@ -473,7 +473,7 @@ R-001（2026-11-12）後，`state` 還要加入：所在房間／地點、位姿
 
 R-002（2026-11-19，「跟著我來／在這等我」）後，草案再加入：mission 類型 `follow`（進度帶 `phase`）、指令 `wait_here`、事件 `follow_target_acquired`、`follow_reacquired`、`follow_falling_behind`、`follow_target_lost`、`follow_blocked`、`wait_started`、`wait_timeout`；這些訊息不帶影像或外觀特徵（[ADR-0007 §9.3](../docs/adr/ADR-0007-follow-me-and-wait-here.md#93-duck-link-新增草案正式定義放-protocol先改-schema-再改兩端)）。
 
-**語音與影像不走 duck-link 的 JSON 訊息**（例外只有[對話裡拍的單張照片](#對話裡拍一張2026-12-26不升版號)，還沒啟用）：語音串流走另外的媒體通道（沿用 AIOS 終端的即時語音路徑或之後決定的方式，見 [ADR-0003 §2.1](../docs/adr/ADR-0003-mobile-terminal-wake-and-find.md#21-終端軟體兩條路線先做可行性-spike)）；原始影像不離開鴨子，只送臉部特徵（[ADR-0003 §6](../docs/adr/ADR-0003-mobile-terminal-wake-and-find.md#6-隱私)）。
+**語音與影像不走 duck-link 的 JSON 訊息**（例外只有[對話裡拍的單張照片](#對話裡拍一張2026-12-26不升版號)，還沒啟用）：語音串流走另外的媒體通道（沿用 AIOS 終端的即時語音路徑或之後決定的方式，見 [ADR-0003 §2.1](../docs/adr/ADR-0003-mobile-terminal-wake-and-find.md#21-終端軟體兩條路線先做可行性-spike)）；除了這個例外，原始影像不離開鴨子，只送臉部特徵（[ADR-0003 §6](../docs/adr/ADR-0003-mobile-terminal-wake-and-find.md#6-隱私)）。
 
 ## 設計原則
 
