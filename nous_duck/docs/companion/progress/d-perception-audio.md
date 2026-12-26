@@ -7,9 +7,10 @@
 **叫鴨子打開鏡頭、問它看到什麼**：鴨子端的鏡頭服務可以在對話裡拍一張（`camera_service --photo`，預設關），另有 [ADR-0039](../../adr/ADR-0039-look-and-tell-photo.md) 與[協定提案](../../../protocol/proposals/d-photo.md)。
 
 - 驗證層級：單元測試（合成畫面 mock、假 duckd）。沒有開過真的鏡頭。
-- duckd（[#479](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/479)）與 Nous（[AIOS #192](https://github.com/pcpcchen-coder/AIOS/pull/192)）也寫好了，都預設關，各自只有單元測試。
+- duckd（[#479](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/479)）與 Nous（[AIOS #192](https://github.com/pcpcchen-coder/AIOS/pull/192)）也寫好了，都預設關。
 - 另外在 Mac 上把 duckd 與拍照的程式接起來手動跑過一次（同一個行程、假身體、合成畫面；沒有真的插座，也沒有 Nous）：打開、拍兩張、關掉、再開、拍不到回原因都對。這次沒有放進自動測試。
-- **還不能用**：三邊沒有接在一起跑過，沒上 Pi。
+- 之後 B 線把三邊接起來測過：兩端真的行程在 Mac 上對接；鏡頭畫面、身體、青色環與看圖後端都是 mock（[紀錄](../../validation/photo-e2e-mac-2026-12-26.md)）。
+- **還不能用**：沒上 Pi，沒開過真的鏡頭，沒對真的雲端送過圖，沒試過語音。
 - 使用者決定：這種單張照片可以送給對話用的雲端模型看（ADR-0039 §3）。
 - 沒量過：鏡頭是彩色還是灰階、真實照片的大小、夜間一盞燈的畫面。
 

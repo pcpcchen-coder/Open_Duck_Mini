@@ -164,7 +164,7 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 | `go_to`、`return_home` | 啟動時給 `--voice-go-to`（加上 `--nav-map`、`--nav-python`）才打開（用說的出發，[ADR-0032](../../docs/adr/ADR-0032-voice-go-to-attended.md)，見下面「用說的出發」）；沒給回 `unsupported`（`data.code: navigation_off`） |
 | `mission_status`、`cancel_mission` | 語音任務進行中或結束過才有內容；否則 `no_mission` |
 | `move` | 用說的短距離移動，有 `--tracks` 與 duck-voice 通道才支援（往前、右轉與喊停實機試過，見下面「用說的短距離移動」） |
-| `photo` | `--photo` 才支援，**預設關**；只有單元測試（見下面「對話裡拍一張」） |
+| `photo` | `--photo` 才支援，**預設關**；只在 Mac 上用 mock 驗證過（見下面「對話裡拍一張」） |
 | `places` | 地圖上的地點 ID：`data.places` 是 `[{"id": …}]`，**只有 ID**，沒有座標、叫法或地圖路徑（合成地圖多帶 `mock: true`）。來源是背景跑的 `tapgo places`，結果快取到地圖檔變了為止。沒打開：`unsupported`、`cause: places_off`。讀不到：`internal`，`cause` 是 `map_unreadable`、`places_timeout` 或 `places_failed`，**不回空清單**。啟動時給 `--nav-places`（加上 `--nav-map`、`--nav-python`）才打開，**不會**打開 `go_to`。只有單元測試（合成地圖） |
 | `dock_power` | 支援：充電座插座的報告，任何模式都收，只拿來回報（只有單元測試，見下面「充電座插座」） |
 | `where`、`find_person`、`follow_me`、`wait_here` | `unsupported`（規劃中） |
@@ -195,7 +195,7 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 
 ## 對話裡拍一張（`photo`，ADR-0039）
 
-驗證層級：**只有單元測試**（假的鏡頭服務、隨機位元組當照片、MockBody、模擬匯流排）。沒上 Pi，沒開過真的鏡頭，Nous 那一端（[AIOS #192](https://github.com/pcpcchen-coder/AIOS/pull/192)）也只有單元測試，兩端沒有接在一起跑過。程式在 `duckd/voice_photo.py`；協定見 [`protocol/README.md`](../../protocol/README.md) 的「對話裡拍一張」，鴨子內部介面見[提案 §6](../../protocol/proposals/d-photo.md)。
+驗證層級：單元測試（假的鏡頭服務、隨機位元組當照片、MockBody、模擬匯流排），加上和 Nous 那一端（[AIOS #192](https://github.com/pcpcchen-coder/AIOS/pull/192)）的對接：**兩端真的行程在 Mac 上對接；鏡頭畫面、身體、青色環與看圖後端都是 mock**（[2026-12-26 紀錄](../../docs/validation/photo-e2e-mac-2026-12-26.md)）。沒上 Pi，沒開過真的鏡頭，沒對真的雲端送過圖，沒試過語音，**現在還不能用**。程式在 `duckd/voice_photo.py`；協定見 [`protocol/README.md`](../../protocol/README.md) 的「對話裡拍一張」，鴨子內部介面見[提案 §6](../../protocol/proposals/d-photo.md)。
 
 - **開關 `--photo` 預設關**：關著時不宣告 `hello.photo`，指令回 `unsupported`（`cause: photo_off`）。打開後照片會交給 Nous，所以要使用者同意才開；另外還要有加了 `--photo` 的鏡頭服務。**duckd 自己不開鏡頭。**
 - **什麼時候收**：鴨子喚醒詞開始、Nous 已接手、還在進行的對話；結束後 30 秒的尾巴不算。導航、委託單、用說的移動、控制台開車時不收（`cause` 是 `mission` 或 `moving`）；履帶停著但還沒關扭力時照收。是不是使用者開口要求的，由 Nous 判斷。
