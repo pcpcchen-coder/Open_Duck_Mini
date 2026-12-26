@@ -30,7 +30,7 @@ Pi 上的現況與怎麼照 repo 重建：[`pi4-audio-state-2026-11-29.md`](../.
 | `config/stop_phrases.json` | 停止句清單（一律「鴨子」開頭；同一個 KWS 模型，**未校準**） | 2026-12-21 |
 | `duck_audio/call_out.py`、`config/call_answers.json`、`config/call_out.json` | 叫人起床（[ADR-0035 §5～§7](../../docs/adr/ADR-0035-wake-errand-unattended.md)）：播本機句、聽回答的規則；回答的關鍵詞；音檔位置與兩級音量。**預設關、正式音檔還沒有** | 2026-12-25 |
 | `config/wake_keywords.candidates.json` | 喚醒詞**候選**（量測用；使用者還沒決定） | D7 |
-| `config/wake_trial.json`、`tools/wake_compare.py` | 現場比較幾種喚醒設定（同一段聲音同時給每一種聽；不存音訊）。**還沒在 Pi 上跑過**，duck-voice 不讀這個設定檔。[原因調查與流程](../../docs/validation/wake-word-diagnosis-2026-12-26.md) | D7 |
+| `config/wake_trial.json`、`tools/wake_compare.py` | 現場比較幾種喚醒設定（同一段聲音同時給每一種聽，另記人聲段數與音量；不存音訊）。**還沒在 Pi 上跑過**，duck-voice 不讀這個設定檔。[原因調查與流程](../../docs/validation/wake-word-diagnosis-2026-12-26.md) | D7 |
 | `fixtures/` | **合成語音 fixture**（MeloTTS，MIT；不是真人錄音）：變聲用的一句、喚醒詞用的 14 句、停止句 6 句與對照 2 句、叫人起床的佔位句 1 句、回答 6 句與對照 4 句、「我繼續走了」佔位句 1 句與對照 3 句 | D6、D7、2026-12-21 |
 | `tools/fetch_models.py` | 下載 KWS／TTS 模型並核對 SHA-256（不進版控） | D6、D7 |
 | `tools/make_speech_fixture.py` | 用 MeloTTS 產生 `fixtures/` | D6、D7 |

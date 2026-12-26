@@ -35,7 +35,7 @@ def test_every_variant_hears_the_same_audio_and_repeats_count_once():
     a, b = FakeEngine({1.0, 1.5, 4.0}), FakeEngine({4.0})
     c = wc.Compare({"now": a, "more": b})
     for _ in range(50):
-        c.feed(np.zeros(1600, np.float32), quiet=False)
+        c.feed(np.zeros((1600, 2), np.float32), quiet=False)
     assert a.heard == b.heard and len(a.heard) == 50
     s = c.summary("1 m", 2, 5.0)
     assert s["hits"] == {"now": 2, "more": 1} and s["groups"]["now"] == {"HEY_YAZI": 2} and s["reliable"] is True
@@ -44,14 +44,40 @@ def test_every_variant_hears_the_same_audio_and_repeats_count_once():
 def test_falling_behind_real_time_is_reported_as_unreliable(monkeypatch):
     monkeypatch.setattr(wc, "SLOW_MS", -1.0)
     c = wc.Compare({"now": FakeEngine(set())})
-    c.feed(np.zeros(1600, np.float32), quiet=True)
+    c.feed(np.zeros((1600, 2), np.float32), quiet=True)
     assert c.summary("x", 0, 0.1)["reliable"] is False
     assert wc.Compare({}).summary("x", 0, 0)["reliable"] is False  # 一塊都沒收到也不算
+
+
+def test_missed_calls_are_split_into_no_sound_and_not_recognised():
+    """說 3 次：第 1 次有中，第 2 次有聲音但沒中，第 3 次聲音沒進來。"""
+    c = wc.Compare({"now": FakeEngine({1.8}), "loose": FakeEngine({1.8})})
+    for i in range(500):  # 10 秒，每框 20 ms
+        t = i * 0.02
+        talking = 1.0 <= t < 1.7 or 4.0 <= t < 4.7
+        c.voices.frame(0.1 if talking else 0.001, 0.001, talking or 6.0 <= t < 6.1)  # 6.0 是短促的敲擊聲，不算
+        if i % 5 == 4:
+            c.feed(np.zeros((1600, 2), np.float32), quiet=not talking)
+    s = c.summary("x", 3, 10)
+    assert (s["voices"], s["voices_missed_by_all"], s["hits"]["now"]) == (2, 1, 1)
+    assert s["level_db"] == -20.0 and s["above_noise_db"] == 40.0
+
+
+def test_a_variant_can_listen_to_the_unprocessed_channel():
+    class Loudness(FakeEngine):
+        def accept(self, x, quiet=None):
+            self.heard.append(float(x.mean()))
+            return []
+
+    a, b = Loudness(()), Loudness(())
+    wc.Compare({"now": a, "raw": b}, channels={"raw": 1}).feed(np.tile(np.float32([0.25, 0.5]), (1600, 1)), quiet=False)
+    assert (a.heard, b.heard) == ([0.25], [0.5])
 
 
 def test_trial_starts_from_todays_setting_and_changes_nothing_in_the_service():
     v = dict((x["id"], c) for x, c in wc.load_variants(TRIAL, BASE, "YAZI_EN"))
     assert v["now"] == WakeConfig.load(BASE, only_group="YAZI_EN", threshold_scale=0.7) and v["now"].max_active_paths == 4
+    assert dict((x["id"], c) for x, c in wc.load_variants(TRIAL, BASE, "YAZI_EN", 0.5))["now"].entries[0]["threshold"] == 0.075
     assert v["most"].max_active_paths == 16 and len(v["most"].entries) > len(v["now"].entries)
     only = dict((x["id"], c) for x, c in wc.load_variants(TRIAL, BASE, "HEY_YAZI"))
     assert {e["group"] for e in only["more"].entries} == {"HEY_YAZI"}

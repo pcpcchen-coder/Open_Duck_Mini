@@ -2,12 +2,19 @@
 """現場比較幾種喚醒設定：同一段麥克風聲音同時給每一種設定聽，人只要說一輪。
 
 **會開麥克風**，在鴨子上跑之前要使用者當場同意。音訊只在記憶體裡經過引擎：不寫檔、不印、不送出；
-輸出只有「哪一種設定、第幾秒、哪一句」與次數。不出聲、不碰舵機、不送喚醒事件，所以不會開始對話。
+輸出只有「哪一種設定、第幾秒、哪一句」、次數，以及每次有人聲時的音量（dB）。不出聲、不碰舵機、不送喚醒事件，所以不會開始對話。
 
 duck-voice 同時在聽的話，說喚醒詞會真的把鴨子叫醒；比較前先在設定頁關掉「常駐喚醒聆聽」，結束後開回來。
 
     python tools/wake_compare.py --label "1 m Hey" --seconds 45 --said 10
     python tools/wake_compare.py --label "只聊天" --seconds 300 --said 0
+
+怎麼看原因（`voices` 是聽到幾段人聲）：
+
+- `voices` 比說的次數少很多：聲音沒進來或太小聲，看 `level_db`、`above_noise_db`。
+- 有人聲、`loose` 有中而 `now` 沒中：是引擎設定太窄。
+- 有人聲、連 `loose` 都沒中（`voices_missed_by_all`）：念法對不上，或聲音品質不好；`raw` 有中就是處理後的聲道有問題。
+- 這裡的 `now` 有中、duck-voice 同一時間沒反應：duck-voice 正在不偵測的時段，或沒用到設定頁的值。
 
 設定在 `config/wake_trial.json`。引擎、安靜判斷、每塊長度和 duck-voice 一樣。
 """
@@ -34,28 +41,65 @@ CHUNK_FRAMES = 5  # 5 × 20 ms，和 duck-voice 一樣
 SAME_CALL_S = 1.5
 #: 一塊（100 ms）處理超過這麼久就跟不上即時，結果不可信
 SLOW_MS = 90.0
+#: 人聲中間停頓不超過這麼久算同一段；短於 VOICE_MIN_S 的不算（敲擊聲、椅子聲）
+VOICE_GAP_S, VOICE_MIN_S = 0.5, 0.3
+#: 引擎通常在說完後 1 秒內回報
+REPORT_WAIT_S = 1.2
+FRAME_S = 0.02
 
 
-def load_variants(trial: Path, base: Path, preset: str) -> list[tuple[dict, WakeConfig]]:
+def load_variants(trial: Path, base: Path, preset: str, now_scale: float | None = None) -> list[tuple[dict, WakeConfig]]:
     d = json.loads(trial.read_text(encoding="utf-8"))
     raw = json.loads(base.read_text(encoding="utf-8"))
     wanted = set(raw.get("presets", {}).get(preset, [preset]))
     out = []
     for v in d["variants"]:
+        if v["id"] == "now" and now_scale is not None:
+            v = {**v, "threshold_scale": now_scale}
         cfg = WakeConfig.load(base, only_group=preset, threshold_scale=v["threshold_scale"])
         threshold = round(cfg.keywords_threshold * v["threshold_scale"], 4)
         more = tuple({**e, "threshold": threshold} for e in d["extra_entries"] if e["group"] in wanted) if v["extra"] else ()
-        out.append((v, dataclasses.replace(cfg, entries=cfg.entries + more, max_active_paths=int(v["max_active_paths"]))))
+        out.append((v, dataclasses.replace(cfg, entries=cfg.entries + more, max_active_paths=int(v["max_active_paths"]),
+                                            keywords_score=float(v.get("keywords_score", cfg.keywords_score)))))
     if not out or len({v["id"] for v, _ in out}) != len(out):
         raise ValueError("沒有設定可以比較，或 id 重複")
     return out
 
 
+def db(rms: float) -> float:
+    return round(20 * float(np.log10(max(rms, 1e-6))), 1)
+
+
+class Voices:
+    """把連續的人聲框併成一段一段。每段只留起訖時間與音量，不留音訊。"""
+
+    def __init__(self) -> None:
+        self.t = 0.0
+        self.done: list[dict] = []
+        self._now: dict | None = None
+
+    def frame(self, rms: float, floor: float, speech: bool) -> None:
+        self.t += FRAME_S
+        if speech:
+            if self._now is None:
+                self._now = {"start": self.t, "end": self.t, "peak": 0.0, "floor": floor}
+            self._now["end"] = self.t
+            self._now["peak"] = max(self._now["peak"], rms)
+        elif self._now is not None and self.t - self._now["end"] > VOICE_GAP_S:
+            self.close()
+
+    def close(self) -> None:
+        v, self._now = self._now, None
+        if v is not None and v["end"] - v["start"] >= VOICE_MIN_S:
+            self.done.append(v)
+
+
 class Compare:
     """把同一段聲音餵給每一種設定並計次。只留時間與次數，不留音訊。"""
 
-    def __init__(self, engines: dict[str, WakeEngine], pool=None) -> None:
-        self.engines, self.pool = engines, pool
+    def __init__(self, engines: dict[str, WakeEngine], pool=None, channels: dict[str, int] | None = None) -> None:
+        self.engines, self.pool, self.voices = engines, pool, Voices()
+        self.channels = [(channels or {}).get(k, 0) for k in engines]
         self.hits: dict[str, list[tuple[float, str]]] = {k: [] for k in engines}
         self.slow = self.chunks = 0
         self.max_ms = 0.0
@@ -63,7 +107,7 @@ class Compare:
     def feed(self, chunk: np.ndarray, quiet: bool) -> list[tuple[str, float, str]]:
         t0 = time.perf_counter()
         run = self.pool.map if self.pool is not None else map
-        found = list(run(lambda e: e.accept(chunk, quiet=quiet), self.engines.values()))
+        found = list(run(lambda e, ch: e.accept(chunk[:, ch], quiet=quiet), self.engines.values(), self.channels))
         ms = (time.perf_counter() - t0) * 1000
         self.chunks += 1
         self.slow += ms > SLOW_MS
@@ -78,10 +122,20 @@ class Compare:
                 new.append((k, *hit))
         return new
 
+    def heard(self) -> dict:
+        self.voices.close()
+        vs = self.voices.done
+        times = [t for v in self.hits.values() for t, _ in v]
+        missed = [v for v in vs if not any(v["start"] <= t <= v["end"] + REPORT_WAIT_S for t in times)]
+        mid = lambda xs: round(float(np.median(xs)), 1) if xs else None  # noqa: E731
+        return {"voices": len(vs), "voices_missed_by_all": len(missed), "level_db": mid([db(v["peak"]) for v in vs]),
+                "above_noise_db": mid([db(v["peak"]) - db(v["floor"]) for v in vs])}
+
     def summary(self, label: str, said: int, seconds: float) -> dict:
         return {"label": label, "said": said, "seconds": round(seconds, 1), "hits": {k: len(v) for k, v in self.hits.items()},
                 "groups": {k: {g: sum(x == g for _, x in v) for g in sorted({x for _, x in v})} for k, v in self.hits.items()},
                 "max_chunk_ms": round(self.max_ms, 1), "slow_chunks": self.slow, "chunks": self.chunks,
+                **self.heard(),
                 "reliable": self.chunks > 0 and self.slow <= self.chunks * 0.01}
 
 
@@ -90,6 +144,8 @@ def main() -> int:
     ap.add_argument("--label", required=True, help="這一段在測什麼，例如「1 m Hey」；不要寫人名")
     ap.add_argument("--seconds", type=float, default=45)
     ap.add_argument("--said", type=int, default=0, help="這一段預計說幾次；0＝不說喚醒詞，數誤觸發")
+    ap.add_argument("--now-scale", type=float, default=None, help="設定頁現在的喚醒門檻倍數；給了才是真的「現在的設定」")
+    ap.add_argument("--only", nargs="*", default=None, help="只比這幾種（例如 now more most）；跟不上即時的時候用")
     ap.add_argument("--preset", default="YAZI_EN")
     ap.add_argument("--trial", type=Path, default=ROOT / "config" / "wake_trial.json")
     ap.add_argument("--config", type=Path, default=ROOT / "config" / "wake_keywords.json")
@@ -98,20 +154,24 @@ def main() -> int:
     from duck_audio.capture import ArecordSource  # noqa: PLC0415
     from duck_audio.voice_service import EnergyVad  # noqa: PLC0415
 
-    variants = load_variants(a.trial, a.config, a.preset)
+    variants = [x for x in load_variants(a.trial, a.config, a.preset, a.now_scale) if not a.only or x[0]["id"] in a.only]
+    if not variants:
+        ap.error("--only 沒有對到任何一種設定")
     engines = {v["id"]: WakeEngine(cfg, build_spotter(cfg, a.models_dir)) for v, cfg in variants}
     for v, _ in variants:
-        print(f"  {v['id']}：{v['label']}", flush=True)
+        print(f"  {v['id']}：{v['label']}，倍數 {v['threshold_scale']}", flush=True)
     vad = EnergyVad()
     with ThreadPoolExecutor(len(engines)) as pool:
-        cmp = Compare(engines, pool)
+        cmp = Compare(engines, pool, {v["id"]: v.get("channel", 0) for v, _ in variants})
         src = ArecordSource()
         print(f"開始「{a.label}」，{a.seconds:g} 秒", flush=True)
         t0, block, speech = time.monotonic(), [], False
         try:
             while time.monotonic() - t0 < a.seconds:
-                frame = src.read()[:, 0]
-                speech = vad.update(frame)
+                frame = src.read()
+                ch0 = frame[:, 0]
+                speech = vad.update(ch0)
+                cmp.voices.frame(float(np.sqrt(np.mean(ch0 * ch0))), vad.floor, speech)
                 block.append(frame)
                 if len(block) == CHUNK_FRAMES:
                     for k, t, g in cmp.feed(np.concatenate(block), quiet=not speech):

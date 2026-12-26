@@ -46,7 +46,7 @@
   "variants": [
     {
       "id": "now",
-      "label": "現在的設定",
+      "label": "現在的設定（倍數用 --now-scale 給實際的值）",
       "threshold_scale": 0.7,
       "max_active_paths": 4,
       "extra": false
@@ -64,6 +64,22 @@
       "threshold_scale": 1.0,
       "max_active_paths": 16,
       "extra": true
+    },
+    {
+      "id": "loose",
+      "label": "放到最寬（只用來找原因，不是候選）",
+      "threshold_scale": 0.1,
+      "max_active_paths": 16,
+      "extra": true,
+      "keywords_score": 3.0
+    },
+    {
+      "id": "raw",
+      "label": "同 most，改聽沒有降噪的聲道（只用來找原因）",
+      "threshold_scale": 1.0,
+      "max_active_paths": 16,
+      "extra": true,
+      "channel": 1
     }
   ]
 }
