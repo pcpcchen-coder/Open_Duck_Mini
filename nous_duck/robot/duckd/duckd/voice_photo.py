@@ -51,6 +51,15 @@ REASONS = ("privacy", "busy", "mission", "eyes_down", "ring_not_shown", "no_came
 _PICTURE = ("jpeg_b64", "width", "height", "age_s", "luma", "chroma")
 
 
+def _numbers(body: dict) -> str:
+    """上機要看的數字（ADR-0039 §7 第 5 點）。**只有整張的統計值，沒有照片內容。**"""
+    b64 = body.get("jpeg_b64")
+    if b64 is None:
+        return ""
+    size = len(b64) * 3 // 4 - b64.count("=")
+    return f"，{body['width']}×{body['height']}、{size} bytes、亮度 {body['luma']:.1f}、色差 {body['chroma']:.1f}、拍到交出 {body['age_s']:.2f} 秒"
+
+
 class VoicePhotos:
     def __init__(self, core, clock=time.monotonic):
         self.core = core
@@ -188,7 +197,7 @@ class VoicePhotos:
             self.taken += p["want"] == "photo"
         else:
             self.stats["failed"][body["reason"]] = self.stats["failed"].get(body["reason"], 0) + 1
-        log.info("photo %s：%s", p["want"], "成功" if body["ok"] else body["reason"])
+        log.info("photo %s：%s，%.1f 秒%s", p["want"], "成功" if body["ok"] else body["reason"], self.clock() - p["t"], _numbers(body))
         msg = body if "type" in body else self.core.protocol.make(
             "photo", request_id=p["rid"], want=p["want"], mock=self._mock(), **body)
         if self.core.connected:
