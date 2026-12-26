@@ -10,9 +10,10 @@
 | — | 喚醒詞、`presence` 由測試送出，沒有語音 |
 
 ```bash
-AIOS=~/AIOS/prototype/ambient-shell PY_DUCKD=<裝好 duckd 依賴的 python> PY_CAM=<裝好 perception 依賴的 python> ./run.sh
+AIOS=<AIOS 開發用 checkout>/prototype/ambient-shell PY_DUCKD=<裝好 duckd 依賴的 python> PY_CAM=<裝好 perception 依賴的 python> ./run.sh
 ```
 
-- AIOS 要有 `node_modules`，版本要有 `server/duck/see/see.ts`（`7cf644c` 之後）。路徑請指向開發用的 checkout。
+- AIOS 要有 `node_modules`，版本要有 `server/duck/see/see.ts`（`7cf644c` 之後）。不要指向正式在用的 checkout。
 - 埠號都是隨機的，設定與家目錄都是暫存的，不會碰到正在跑的 Nous 或 `~/duck`。
+- **會存檔的只有合成資料**：`$SCR`（沒指定就是新的暫存資料夾）裡有一張合成照片 `shot.jpg`（fixture）與兩端的 log。`cam.py` 只接合成來源，接不到真的鏡頭；真的照片仍然不准寫檔（ADR-0039）。
 - 沒有放進 CI：需要另一個 repo。

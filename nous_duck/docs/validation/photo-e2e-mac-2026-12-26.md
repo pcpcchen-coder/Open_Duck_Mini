@@ -39,7 +39,9 @@
 - 真的鏡頭、青色環與眼睛心跳的真檢查（`uvc.py`）、照片在家裡 Wi-Fi 上的傳送。
 - 真的看圖模型：沒有送過任何圖片到 OpenAI。
 - 語音：模型會不會選對工具、會不會照實說。喚醒與對話狀態是測試程式送的。
-- 頭在動的時候拍、導航任務中拍、連拍到 20 張、超過 10 分鐘的對話。這些只有 duckd 的單元測試。
+- 這幾個原因代碼沒有在這次接線裡跑：`busy`、`ring_not_shown`、`too_large`、`mission`、`moving`、`photo_limit`、`conversation_too_long`。只有各自的單元測試。`cam.py` 有模擬 `ring_not_shown` 的分支，但 `e2e.ts` 沒有用到。
+- 鴨子沒有回 `ack`，以及 Nous 等滿 15 秒的 `unknown`。只有 Nous 端的單元測試；這次的 `unknown` 是斷線造成的。
+- 頭在動的時候拍。
 
 ## 接下來
 
