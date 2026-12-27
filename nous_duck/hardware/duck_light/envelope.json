@@ -37,6 +37,21 @@
   },
   "hot_to_mount_mm": 10.5,
   "hot_to_deck_mm": 4.0,
+  "below_keep_mm": {
+   "燈座": {
+    "plug": 9.0
+   },
+   "車_chassis": {
+    "board": 4.0,
+    "sink": 4.0,
+    "led": 8.0
+   },
+   "圓頂_belly": {
+    "board": 8.2,
+    "led": 5.2,
+    "plug": 2.0
+   }
+  },
   "dome_over_lamp_mm": 8.0
  },
  "shell_install_hits": {
@@ -114,6 +129,35 @@
    "off_lens_axis_deg": 15,
    "off_lamp_axis_deg": 71,
    "at_yaw": 0
+  }
+ },
+ "bulb_in_view_pct": {
+  "不裝外殼": {
+   "neutral": 0,
+   "talk": 0,
+   "look_up": 0,
+   "dock_look": 0,
+   "nav_look": 0,
+   "rest": 100,
+   "rest_limit": 100
+  },
+  "箱型外殼": {
+   "neutral": 0,
+   "talk": 0,
+   "look_up": 0,
+   "dock_look": 0,
+   "nav_look": 0,
+   "rest": 100,
+   "rest_limit": 100
+  },
+  "圓頂外殼": {
+   "neutral": 0,
+   "talk": 0,
+   "look_up": 0,
+   "dock_look": 0,
+   "nav_look": 0,
+   "rest": 0,
+   "rest_limit": 0
   }
  },
  "beam": {
@@ -194,7 +238,12 @@
    "tip_front_deg": 28.5,
    "tip_rear_deg": 30.1,
    "tip_side_deg_track_center": 31.3
-  }
+  },
+  "lamp_centroid": [
+   59.7,
+   6.8,
+   51.0
+  ]
  },
  "wiring": {
   "outside_mm": 250,
@@ -216,10 +265,14 @@
   "overlap_mm3": 0.0
  },
  "trapped_heat_dome": {
-  "heat_w": 0.74,
+  "heat_w": 0.8,
   "belly_area_m2": 0.0216,
-  "rise_c_if_no_vent": 6.9,
-  "u_assumed_w_m2k": 5.0
+  "rise_c_if_no_vent": 7.4,
+  "u_assumed_w_m2k": 5.0,
+  "board_c": 47.7,
+  "led_c": 61.4,
+  "worst_board_c": 57.6,
+  "worst_led_c": 73.3
  },
  "standoff_heat_board_10c_over_air": {
   "尼龍": {

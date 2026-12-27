@@ -60,56 +60,29 @@ def light(meshes) -> tuple[float, float]:
     return 100 * float((~hit).mean()), 100 * float((~hit & floor).mean())
 
 
-def led_in_view(cover=None) -> dict[str, float]:
-    """各姿勢下，畫面裡看得到幾成燈珠（%）。只算外殼的遮擋，沒有算機身。取左右轉與兩顆鏡頭中最多的。"""
+def sight_over_window(pts: np.ndarray, whole_frame: bool) -> float:
+    """休息姿勢時，燈到鏡頭的視線在前壁內面（x 90）比窗頂（z 107）高幾 mm，取最低的。
+
+    whole_frame：只算落在畫面內的視線（左右、上下都要，每邊加 5°）；否則只看左右，上下不排除。"""
     from head_cad.parts import lens_centers
 
-    H = hp()
+    H, head, low = hp(), BC.head_pose(), 999.0
     xl = H.FRONT_X + H.PANEL_T + H.CAM_LENS_PROTRUDE
     a = math.tan(math.radians(H.CAM_HFOV / 2 + H.FOV_MARGIN))
     b = math.tan(math.radians(H.CAM_VFOV / 2 + H.FOV_MARGIN))
-    pts = BC.sample(L.lamp()["led"], 1.0)
-    pts = pts[pts[:, 0] > L.led_point()[0] - 7.0]  # 只留會發光的燈珠，不含底座
-    tm, head, out = to_trimesh(cover) if cover is not None else None, BC.head_pose(), {}
-    for name, pose in BC.POSES.items():
-        best = 0.0
-        for yaw in BC.YAWS:
-            head.set(pose, yaw)
-            q = head.to_head(pts)
-            for y, z in lens_centers():
-                lens = np.array([xl, y, z])
-                v = q - lens
-                ok = (v[:, 0] > 0.5) & (np.abs(v[:, 1]) < a * v[:, 0]) & (np.abs(v[:, 2]) < b * v[:, 0])
-                if ok.any() and tm is not None:
-                    c = head.to_cart(lens[None])[0]
-                    i = np.flatnonzero(ok)
-                    # 從鏡頭往燈珠看，中間有沒有外殼
-                    ray = pts[i] - c
-                    far = np.linalg.norm(ray, axis=1)
-                    loc, idx, _ = tm.ray.intersects_location(np.repeat(c[None], len(i), 0), ray / far[:, None])
-                    blocked = np.unique(idx[np.linalg.norm(loc - c, axis=1) < far[idx] - 0.2]) if len(loc) else []
-                    ok[i[blocked]] = False
-                best = max(best, 100 * float(ok.mean()))
-        out[name] = best
-    return out
-
-
-def sight_height(wall_x: float = 90.0) -> float:
-    """休息姿勢時，燈珠到鏡頭的視線穿過前壁的最低高度。只算燈珠在畫面內的情況。"""
-    from head_cad.parts import lens_centers
-
-    H, head, o, low = hp(), BC.head_pose(), L.led_point(), 999.0
-    xl = H.FRONT_X + H.PANEL_T + H.CAM_LENS_PROTRUDE
-    half = math.radians(H.CAM_HFOV / 2 + H.FOV_MARGIN)
     for name in ("rest", "rest_limit"):
         for yaw in BC.YAWS:
             head.set(BC.POSES[name], yaw)
-            q = head.to_head(o[None])[0]
+            q = head.to_head(pts)
             for y, z in lens_centers():
-                if abs(math.atan2(q[1] - y, q[0] - xl)) < half:
-                    c = head.to_cart(np.array([[xl, y, z]]))[0]
-                    low = min(low, float(o[2] + (c[2] - o[2]) * (wall_x - o[0]) / (c[0] - o[0])))
-    return low
+                v = q - np.array([xl, y, z])
+                ok = (v[:, 0] > 0.5) & (np.abs(v[:, 1]) < a * v[:, 0])
+                if whole_frame:
+                    ok &= np.abs(v[:, 2]) < b * v[:, 0]
+                if ok.any():
+                    c, p = head.to_cart(np.array([[xl, y, z]]))[0], pts[ok]
+                    low = min(low, float((p[:, 2] + (c[2] - p[:, 2]) * (90.0 - p[:, 0]) / (c[0] - p[:, 0])).min()))
+    return low - 107.0
 
 
 def numbers() -> dict[str, float]:
@@ -117,7 +90,7 @@ def numbers() -> dict[str, float]:
 
     def add(key: str, cover, extra=()) -> None:
         n[f"{key}_out_pct"], n[f"{key}_floor_pct"] = light([*CAR, *extra, *([cover] if cover is not None else [])])
-        v = led_in_view(cover)
+        v = K.led_in_view(cover)
         n[f"{key}_view_moving_pct"] = max(x for k, x in v.items() if not k.startswith("rest"))
         n[f"{key}_view_rest_pct"], n[f"{key}_view_rest_limit_pct"] = v["rest"], v["rest_limit"]
 
@@ -130,7 +103,8 @@ def numbers() -> dict[str, float]:
     n["belly_overlap_mm3"] = sum((m ^ WINDOW).volume() for m in lamp)
     n["belly_gap_mm"] = min(m.min_gap(WINDOW, 60.0) for m in lamp)
     n["belly_plug_gap_mm"] = L.lamp()["plug"].min_gap(WINDOW, 60.0)
-    n["belly_sight_over_window_mm"] = sight_height() - 107.0  # 視線在前壁處比窗頂高多少
+    n["belly_sight_center_mm"] = sight_over_window(L.led_point()[None], whole_frame=False)
+    n["belly_sight_bulb_mm"] = sight_over_window(K.bulb_points(), whole_frame=True)
     n["belly_top_gap_mm"] = 125.0 - max(m.bounding_box()[5] for m in lamp)  # [I 線] 頂面內側 z 125
     n["pull_off_hits"] = sum((m ^ WINDOW.translate([d, 0, 0])).volume() > 0.5 for d in range(0, 101, 2) for m in lamp)
     n["box_gap_mm"] = min(m.min_gap(SKIRT, 60.0) for m in lamp)
@@ -144,9 +118,9 @@ def numbers() -> dict[str, float]:
 QUOTED: dict[str, float] = {
     "c_bare_floor_pct": 38, "c_box_floor_pct": 38, "c_dome_floor_pct": 38, "belly_floor_pct": 26, "tall_bare_floor_pct": 44, "tall_box_floor_pct": 44,
     "c_bare_view_moving_pct": 0, "c_box_view_moving_pct": 0, "c_dome_view_moving_pct": 0, "belly_view_moving_pct": 0, "tall_bare_view_moving_pct": 0, "tall_box_view_moving_pct": 0,
-    "c_bare_view_rest_pct": 100, "c_box_view_rest_pct": 100, "c_dome_view_rest_pct": 0, "c_dome_view_rest_limit_pct": 0,
-    "belly_view_rest_pct": 0, "belly_view_rest_limit_pct": 0, "tall_bare_view_rest_limit_pct": 100, "tall_box_view_rest_limit_pct": 100,
-    "belly_overlap_mm3": 0, "belly_gap_mm": 12.0, "belly_plug_gap_mm": 6.2, "belly_top_gap_mm": 15, "belly_sight_over_window_mm": 7.6,
+    "c_bare_view_rest_pct": 100, "c_bare_view_rest_limit_pct": 100, "c_box_view_rest_pct": 100, "c_box_view_rest_limit_pct": 100, "c_dome_view_rest_pct": 0, "c_dome_view_rest_limit_pct": 0,
+    "belly_view_rest_pct": 0, "belly_view_rest_limit_pct": 0, "tall_bare_view_rest_pct": 40, "tall_box_view_rest_pct": 40, "tall_bare_view_rest_limit_pct": 100, "tall_box_view_rest_limit_pct": 100,
+    "belly_overlap_mm3": 0, "belly_gap_mm": 12.0, "belly_plug_gap_mm": 6.2, "belly_top_gap_mm": 15, "belly_sight_center_mm": 7.6, "belly_sight_bulb_mm": 5.1,
     "pull_off_hits": 0, "box_gap_mm": 15.1, "box_overlap_mm3": 0, "tall_low_z": 82, "tall_high_z": 110,
 }
 

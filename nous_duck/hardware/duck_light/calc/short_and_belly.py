@@ -71,7 +71,7 @@ PTC_OHM = (0.41, 1.17)  # [網] 同上
 
 
 def ptc() -> dict[str, float]:
-    bad = E.with_resistor(E.R_SERIES, vs=5.1, vf=2.9, sw=0.05, h=E.H_LO, amb=35.0, sink=E.R_SINK_BAD, lm_full=180.0)
+    bad = E.with_resistor(E.R_SERIES, **E.BAD)
     return {
         "normal_a": E.with_resistor(E.R_SERIES)["a"],
         "normal_worst_a": bad["a"],
@@ -114,9 +114,8 @@ def air_rise(watts: float, vent_m2: float, amb: float) -> float:
 
 
 def belly(ohm: float, vents: float, bad: bool = False) -> dict[str, float]:
-    kw = dict(vs=5.1, vf=2.9, sw=0.05, h=E.H_LO, sink=E.R_SINK_BAD, lm_full=180.0) if bad else {}
-    amb = 35.0 if bad else E.AMBIENT
-    o = E.with_resistor(ohm, amb=amb, **kw)
+    kw = E.BAD if bad else {"amb": E.AMBIENT}
+    o, amb = E.with_resistor(ohm, **kw), kw["amb"]
     q = o["heat_w"] + o["lm"] / E.LED_LM_PER_W_LIGHT * (1 - light_out())
     d = air_rise(q, vents, amb)
     sink_over_air = o["sink_board_c"] - amb
@@ -177,7 +176,7 @@ QUOTED = {
     "belly_r5_open_top_pla_likely_c": 35, "belly_r5_open_top_pla_max_c": 45, "belly_r5_open_standoff_pla_c": 36,
     "belly_r5_open_bad_a": 0.43, "belly_r5_open_bad_air_c": 40, "belly_r5_open_bad_board_c": 54, "belly_r5_open_bad_led_c": 70,
     "belly_r5_open_bad_top_pla_likely_c": 41, "belly_r5_open_bad_top_pla_max_c": 54, "belly_r5_open_bad_standoff_pla_c": 42,
-    "belly_r5_film_led_c": 59.7, "belly_r5_sealed_board_c": 49, "belly_r5_sealed_led_c": 63, "belly_r5_top6_led_c": 57.9,
+    "belly_r5_film_led_c": 59.7, "belly_r5_sealed_board_c": 49, "belly_r5_sealed_led_c": 63, "belly_r5_sealed_bad_board_c": 59, "belly_r5_sealed_bad_led_c": 75, "belly_r5_top6_led_c": 57.9,
     "belly_r10_open_led_c": 45, "belly_r10_open_lm": 43, "light_out_pct": 59,
 }
 

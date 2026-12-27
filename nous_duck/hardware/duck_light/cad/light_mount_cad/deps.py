@@ -16,3 +16,6 @@ from box_shell_cad import parts as BX  # noqa: E402,F401
 from box_shell_cad import shape as BS  # noqa: E402,F401
 from box_shell_cad.deps import Manifold, box, cyl, hp, to_trimesh  # noqa: E402,F401
 from dome_shell_cad import parts as DX  # noqa: E402,F401
+
+sys.path.append(str(HARDWARE / "duck_light" / "calc"))
+import estimates as EST  # noqa: E402,F401  電流與發熱只有這一個來源

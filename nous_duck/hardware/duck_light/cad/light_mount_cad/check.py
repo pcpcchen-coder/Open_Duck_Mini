@@ -17,7 +17,7 @@ import trimesh
 
 from . import params as P
 from . import parts as L
-from .deps import BC, BS, DX, Manifold, box, hp, to_trimesh
+from .deps import BC, BS, DX, EST, Manifold, box, hp, to_trimesh
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT, STL = ROOT / "envelope.json", ROOT / "stl"
@@ -67,6 +67,13 @@ def clearance() -> dict:
     hot = Manifold.compose([lamp[k] for k in ("sink", "led")]) + lamp["board"]
     out["hot_to_mount_mm"] = round(float(hot.min_gap(L.mount(), 60.0)), 1)
     out["hot_to_deck_mm"] = round(float(hot.min_gap(chassis, 60.0)), 1)
+    # 設計目標是發熱的零件離列印件 10 mm（P.KEEP）。掃過燈座、車子、兩種外殼，列出沒達到的；README §6 說明原因
+    out["below_keep_mm"] = {}
+    for name, ms in {"燈座": [L.mount()], **surroundings()}.items():
+        for k in ("board", "sink", "led", "plug"):
+            g = round(min(float(lamp[k].min_gap(m, 60.0)) for m in ms), 1)
+            if g < P.KEEP:
+                out["below_keep_mm"].setdefault(name, {})[k] = g
     out["dome_over_lamp_mm"] = round(P.LAMP_Z0 + P.BOARD_W - belly.bounding_box()[2], 1)
     return out
 
@@ -160,6 +167,48 @@ def camera() -> dict:
     return out
 
 
+def led_in_view(cover: Manifold | None = None) -> dict[str, float]:
+    """各姿勢下，畫面裡看得到幾成燈珠（%）。只算外殼的遮擋，沒有算機身。取左右轉與兩顆鏡頭中最多的。"""
+    from head_cad.parts import lens_centers
+
+    H = hp()
+    xl = H.FRONT_X + H.PANEL_T + H.CAM_LENS_PROTRUDE
+    a = math.tan(math.radians(H.CAM_HFOV / 2 + H.FOV_MARGIN))
+    b = math.tan(math.radians(H.CAM_VFOV / 2 + H.FOV_MARGIN))
+    pts = bulb_points()
+    tm, head, out = to_trimesh(cover) if cover is not None else None, BC.head_pose(), {}
+    for name, pose in BC.POSES.items():
+        best = 0.0
+        for yaw in BC.YAWS:
+            head.set(pose, yaw)
+            q = head.to_head(pts)
+            for y, z in lens_centers():
+                lens = np.array([xl, y, z])
+                v = q - lens
+                ok = (v[:, 0] > 0.5) & (np.abs(v[:, 1]) < a * v[:, 0]) & (np.abs(v[:, 2]) < b * v[:, 0])
+                if ok.any() and tm is not None:
+                    c = head.to_cart(lens[None])[0]
+                    i = np.flatnonzero(ok)
+                    ray = pts[i] - c  # 從鏡頭往燈珠看，中間有沒有外殼
+                    far = np.linalg.norm(ray, axis=1)
+                    loc, idx, _ = tm.ray.intersects_location(np.repeat(c[None], len(i), 0), ray / far[:, None])
+                    if len(loc):
+                        ok[i[np.unique(idx[np.linalg.norm(loc - c, axis=1) < far[idx] - 0.2])]] = False
+                best = max(best, 100 * float(ok.mean()))
+        out[name] = round(best)
+    return out
+
+
+def bulb_points() -> np.ndarray:
+    """會發光的燈珠表面，不含鋁底座。"""
+    pts = BC.sample(L.lamp()["led"], 1.0)
+    return pts[pts[:, 0] > L.led_point()[0] - (P.LED_H - P.LED_BASE_H) - 0.5]
+
+
+def bulb_in_view() -> dict[str, dict[str, float]]:
+    return {"不裝外殼": led_in_view(), "箱型外殼": led_in_view(BS.body_parts()["front_skirt"]), "圓頂外殼": led_in_view(DX.placed()["belly"])}
+
+
 def beam() -> dict:
     """朝正前方的理想散射光：被外殼、燈座、頭擋掉多少，落在車前 1.5 m 內地面多少（%）。"""
     n, rng = LIGHT_SAMPLES, np.random.default_rng(0)
@@ -237,6 +286,14 @@ def mass() -> dict:
     return {"printed_g": g, "lamp_parts_g": P.G_LAMP, "on_deck_g": round(on_deck, 1)}
 
 
+def on_deck_centroid() -> np.ndarray:
+    """平台上多出來的東西（燈座、燈、散熱片、墊柱、膠帶）合起來的重心，車座標。"""
+    lamp = L.lamp()
+    solids = {"模組": lamp["board"] + lamp["led"], "散熱片": lamp["sink"], "尼龍柱與螺絲": lamp["standoffs"] + lamp["screws"], "膠帶": L.tape()}
+    items = [(BC.grams(L.mount()), L.mount())] + [(P.G_LAMP[k], m) for k, m in solids.items()]
+    return sum(g * BC.centroid(m) for g, m in items) / sum(g for g, _ in items)
+
+
 def stability() -> dict:
     """車頭多了燈之後的翻倒角（不裝外殼）。算法和箱型外殼相同。"""
     from tracks_cad import params as TP
@@ -250,10 +307,10 @@ def stability() -> dict:
     base, extra = DUCK_REAL_KG_PREV - d.removed_kg, DUCK_REAL_KG - DUCK_REAL_KG_PREV
     com = (base * (d.com + up) + extra * (d.head_com + up)) / (base + extra)  # 最壞：多秤到的都在頭上
     kg, add = DUCK_REAL_KG - d.removed_kg, mass()["on_deck_g"] / 1000
-    at = np.array([(P.PLATE_X0 + P.WING_X1) / 2, 0, P.LED_Y + P.LAMP_Z0])
+    at = on_deck_centroid()
     keys = ("total_kg", "tip_front_deg", "tip_rear_deg", "tip_side_deg_track_center")
     now, after = st(kg, com, cart_g, cart_com), st(kg + add, (kg * com + add * at) / (kg + add), cart_g, cart_com)
-    return {"now": {k: now[k] for k in keys}, "with_lamp": {k: after[k] for k in keys}}
+    return {"now": {k: now[k] for k in keys}, "with_lamp": {k: after[k] for k in keys}, "lamp_centroid": [round(float(x), 1) for x in at]}
 
 
 def wiring() -> dict:
@@ -281,11 +338,14 @@ def resistor_seat() -> dict:
 # ------------------------------------------------------------------ 熱（裝圓頂外殼時的上限）
 def trapped_heat() -> dict:
     """圓肚罩在燈上面，假設熱氣完全悶在圓肚裡、只能穿過殼散出去：空氣最多多熱幾度。"""
-    led_w = 0.32 * 3.2
-    heat = led_w - 85.0 / 300.0  # 85 lm，每瓦光 300 lm（和 README §1 同一組假設）
+    o = EST.with_resistor(EST.R_SERIES)  # 和 README §1 同一組算式，不另外寫一份
+    heat = o["heat_w"]
     belly = to_trimesh(DX.placed()["belly"])
     area = float(belly.area) / 2 / 1e6
-    return {"heat_w": round(heat, 2), "belly_area_m2": round(area, 4), "rise_c_if_no_vent": round(heat / (5.0 * area), 1), "u_assumed_w_m2k": 5.0}
+    rise = heat / (5.0 * area)
+    w = EST.with_resistor(EST.R_SERIES, **EST.BAD)  # 不利條件再加上完全悶住：兩個最壞疊在一起的上限
+    rise_w = w["heat_w"] / (5.0 * area)
+    return {"heat_w": round(heat, 2), "belly_area_m2": round(area, 4), "rise_c_if_no_vent": round(rise, 1), "u_assumed_w_m2k": 5.0, "board_c": round(o["sink_board_c"] + rise, 1), "led_c": round(o["sink_led_c"] + rise, 1), "worst_board_c": round(w["sink_board_c"] + rise_w, 1), "worst_led_c": round(w["sink_led_c"] + rise_w, 1)}
 
 
 def standoff_heat() -> dict:
@@ -318,6 +378,7 @@ def run() -> dict:
         "bumping": bumping(),
         "head_gap_mm": head_gap(),
         "camera": camera(),
+        "bulb_in_view_pct": bulb_in_view(),
         "beam": beam(),
         "further_back_mm": further_back(),
         "dock": dock(),
