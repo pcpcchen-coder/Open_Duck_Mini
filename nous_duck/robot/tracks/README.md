@@ -1,6 +1,11 @@
 # 履帶台架工具（duck_tracks）
 
-狀態：**單元測試＋模擬匯流排；實機只有架空**。2026-12-19 A 線在這台車上架空做了台架 T1～T4 與 T4b（`run` 中拔 USB），結果見[台架測試](../../hardware/tracks/bench-test.md)。**沒有落地**（T7 沒做），里程、轉角都是架空時的輪速積分，打滑沒量。
+狀態：**單元測試＋模擬匯流排；這支 CLI 在實機上只有架空的紀錄**。2026-12-19 A 線在這台車上架空做了台架 T1～T4 與 T4b（`run` 中拔 USB），結果見[台架測試](../../hardware/tracks/bench-test.md)。
+
+同一台車 2026-12-19 起在木地板上跑過，但用的是控制台、A 線的實驗腳本和 duckd，不是這支 CLI。控制台和 duckd 共用這裡的 `drive.py`、`heading.py` 等模組（`servo_console/track_core.py`）：
+- 四個方向、打滑、轉角：[ADR-0027](../../docs/adr/ADR-0027-tracks-heading-feedback.md) §1、§6。原地轉 0.5 rad/s 有效約 61 %。
+- 直線里程：[三趟](../../docs/validation/nav-firstrun-line-2026-12-20.md)，捲尺 ÷ 鏈輪里程 1.007～1.011（0.06 m/s）。
+- [台架測試](../../hardware/tracks/bench-test.md) T7 沒有照原定步驟做完，10 分鐘溫升沒有紀錄。地毯、門檻、斜坡、長時間運轉也沒測。
 
 用途：[履帶底盤評估](../../hardware/tracks/README.md)第一階段的台架測試。兩組 TPU 履帶，各由一顆 Feetech STS3215-C001（7.4 V、1:345）改成輪模式，直接帶驅動鏈輪。車上放配重（或讓鴨子坐上去），**用筆電透過 USB 舵機驅動板控制**。
 
@@ -157,7 +162,7 @@ python -m duck_tracks run   --sim --sim-state /tmp/sim.json --vx 0.1 --seconds 5
 - **改模式流程**：扭力關 → 解鎖 → 寫模式 → 上鎖 → 讀回，是保守做法。C001 是否一定要解鎖才能改位址 33、EEPROM 寫入次數上限，都沒查原廠文件。
 - **舵機自己的加速度（位址 41）**：沒有寫，會疊加在軟體斜坡上；`setup` 會印出目前值。
 - **設定快照的位址**（`wheel.py` 的 `SNAPSHOT_REGS`）：照記憶中的 Feetech STS 記憶體表。只有 P、D、I、模式、加速度、85 和 servo_bench 對得上，角度上下限、位置偏移、最大扭力、扭力限制等**沒有在實機核對**。輪模式會不會忽略角度上下限也沒查證：`calibrate` 時看位置能不能整圈繞回。
-- **`setid --allow-others`**：只在單元測試＋模擬匯流排跑過，**實機還沒做**。同樣的定址改 ID 做法（解鎖 → 寫 ID → 用新 ID 上鎖 → ping 新舊 ID）2026-12-10 用 `servo_console/tools/servo_swap_id.py` 在實機做過一次（13 ↔ 31，全部舵機都接著），但那是另一支工具，不能算 `setid` 已實機驗證。模擬匯流排沒有模擬兩顆同 ID 撞在一起的回應，那個情況靠「`--to` 已在線就拒絕」和「寫完舊 ID 還有回應就報錯」擋。
+- **`setid --allow-others`**：實機做過一次（2026-12-19，14 → 41、24 → 40，其他 8 顆在線；A 線回報、整合線轉述，見[台架測試](../../hardware/tracks/bench-test.md) T1）。各種拒絕條件只有單元測試＋模擬匯流排。同樣的定址改 ID 做法（解鎖 → 寫 ID → 用新 ID 上鎖 → ping 新舊 ID）2026-12-10 用 `servo_console/tools/servo_swap_id.py` 在實機做過一次（13 ↔ 31，全部舵機都接著），那是另一支工具。模擬匯流排沒有模擬兩顆同 ID 撞在一起的回應，那個情況靠「`--to` 已在線就拒絕」和「寫完舊 ID 還有回應就報錯」擋。
 - **一次讀 56–70（15 bytes）**：和 Feetech SDK 的回讀做法相同（記憶中）。2026-12-19 架空 T3、T4、T4b 實機都是這樣讀，讀得到、`calibrate` 的比值 1.00～1.01；偶有單筆跳動（見下）。
 - **SYNC_WRITE**：沒在實機上跑過，預設不用。
 - **溫度、電壓的單筆跳動**（2026-12-19 實機 T3，架空，平常 7.6～7.8 V）：±500 單邊那兩段，沒出力那一側的電壓單筆 6.9、7.3、7.5 V，正在轉那一側的溫度單筆 +1～+9 °C；兩邊 −1000 那段，右 41 單筆 42 °C（前後 29～31）、單筆 6.9 V（前後 7.6～7.7）；兩邊 +1000 那段沒有。累計單筆低電壓 3 次（6.9、7.3、6.9 V，兩次 6.9 V 都是右 41），單筆高溫最高 42 °C。都是下一筆就回原值，狀態位元都是 0，都沒越過停車門檻。
@@ -172,10 +177,9 @@ python -m duck_tracks run   --sim --sim-state /tmp/sim.json --vx 0.1 --seconds 5
 
 ## 尚未做的事
 
-- 沒有接進 duckd：鴨子身上的差速驅動後端、`walk` 指令從 `unsupported` 變成可用，是評估的第二階段。
-- 沒有 duck-link：不能從 Nous 控制，也不回報給 Nous。
-- 航向回饋（`turn`、`straight`）只在模擬測過；實機讀法照 A 線實驗腳本寫好，還沒在實機跑過。`track_core` 這邊接好了（2026-12-19，單元測試＋模擬；`BiasTracker` 靜止順便估零偏、`TurnSession` 轉到角度＋心跳）；duckd 接上歸 A 線；控制台「操控」頁只經 duckd 開車（J2 做了，單元測試＋假 duckd，ADR-0027 §2.5）。
-- 沒有傾角保護（快翻倒時停車），要等有 IMU。
+- 這支 CLI 自己不接 duckd、不接 Nous（設計如此）。鴨子身上開車由 [duckd](../duckd/README.md) 做，已經上過實機（[2026-12-20](../../docs/validation/nav-firstrun-line-2026-12-20.md)、[2026-12-25](../../docs/validation/voice-move-first-2026-12-25.md)）；給 Nous 的 `walk` 仍是 `unsupported`，短距離移動用 duck-link 的 `move`。
+- 這支 CLI 的航向回饋（`turn`、`straight`）只在模擬測過；實機讀法照 A 線實驗腳本寫好，還沒在實機跑過。`track_core` 這邊接好了（2026-12-19；`BiasTracker` 靜止順便估零偏、`TurnSession` 轉到角度＋心跳），經 duckd 上過實機（ADR-0027 §6）；控制台「操控」頁只經 duckd 開車（J2 做了，單元測試＋假 duckd，ADR-0027 §2.5）。
+- 這支 CLI 沒有傾角保護（快翻倒時停車）。duckd 有（2026-12-24，15° 門檻沒有在實機校準，[ADR-0026](../../docs/adr/ADR-0026-tracks-legless-main-locomotion.md) §2.5）。
 
 ## 測試
 
