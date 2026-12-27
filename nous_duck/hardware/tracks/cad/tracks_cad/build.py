@@ -177,7 +177,7 @@ def legless_summary(parts: list[Part]) -> dict:
     cart_g, cart_com = cart_mass_and_com(parts, "legless")
     left_axis = duck.hip_roll_axes[0][0]
     return {
-        "status": "設計 v0：拆掉髖 pitch 以下，骨盆架鎖在髖 roll 舵盤上；已印好裝上（使用者 2026-12-19 自述）、未實機測試",
+        "status": "設計 v0：拆掉髖 pitch 以下，骨盆架鎖在髖 roll 舵盤上；已印好裝上（使用者 2026-12-19 自述）；導輪、長槽填塊、舵機座與蓋子是現行版（使用者 2026-12-27 自述），其他件沒有逐件問；都沒有照片核對、沒有重新量測。2026-12-19 起在木地板短距離跑過（docs/adr/ADR-0027 §1、docs/validation/nav-firstrun-line-2026-12-20.md）；強度、溫升、磨損、實際重量沒有測",
         "lift_mm": P.LEGLESS_LIFT,
         "camera_raise_mm": P.LEGLESS_LIFT,
         "saddle_top_z_mm": round(saddle_top_z(legless=True), 1),
@@ -234,7 +234,7 @@ def build() -> BuildResult:
     summary = {
         "generated_by": "nous_duck/hardware/tracks/cad (python -m tracks_cad)",
         "frame": "車座標：x 前、y 左、z 上，mm；z = 0 地板，x = y = 0 鴨子軀幹位置。STL 是列印方向（置中、底面 z = 0）",
-        "status": "設計 v0：鴨子坐在車上（不拆腳）的履帶測試車；未列印、未實機。舵機與舵盤尺寸要等實物再量",
+        "status": "設計 v0：鴨子坐在車上（不拆腳）的履帶測試車；坐車版 2026-12-12 已放棄，沒有組起來、沒有實機。和拆腿版共用的零件現況見 legless.status。舵機與舵盤尺寸只用上游模型核對過，沒有量實物",
         "parts": entries,
         "layout": {
             "lift_mm": P.LIFT,
