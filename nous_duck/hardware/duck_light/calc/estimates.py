@@ -31,6 +31,9 @@ R_SINK, R_SINK_BAD = 20.0, 23.0  # [網] 25 × 25 × 10 mm 鋁散熱片公開規
 PLA_SOFT = 55.0
 R_SERIES = 5.0  # [設計] 降電流：兩顆 10 Ω 並聯（歐姆）
 R_SERIES_ALT = 10.0  # [設計] 量完太燙就拆掉一顆
+RES_N = 2  # 幾顆並聯
+RES_MM = (22.0, 8.0, 9.0)  # [網] iCShop 3 W 水泥電阻的外形
+BODY_AMBIENT = 40.0  # [估] 機身裡面比室溫熱，沒量過
 TARGET = 45.0  # [設計] 碰到 PLA 的地方的目標溫度
 
 # ---------------------------------------------------------------- 5 V 預算
@@ -112,6 +115,15 @@ def numbers() -> dict[str, float]:
     n["short_a"] = V5 / R_SERIES  # 電阻後面的線短路時的電流
     n["short_w"] = V5 * V5 / R_SERIES
     n["max_with_short_a"] = PI_PSU_A + n["short_a"]
+    # 電阻自己的表面溫度：外形六面散熱，忽略接腳導走的熱（偏保守）
+    a, b, c = RES_MM
+    area = 2 * (a * b + a * c + b * c) * 1e-6
+    n["res_area_cm2"] = area * 1e4
+    n["res_each_w"] = n["r5_resistor_w"] / RES_N
+    n["res_short_each_w"] = n["short_w"] / RES_N
+    for tag, w in (("res", n["res_each_w"]), ("res_short", n["res_short_each_w"])):
+        n[f"{tag}_lo_c"], n[f"{tag}_hi_c"] = AMBIENT + w / (H_HI * area), AMBIENT + w / (H_LO * area)
+    n["res_body_hi_c"] = BODY_AMBIENT + n["res_each_w"] / (H_LO * area)
     # 只靠散熱片、不降電流：要多大
     room = (TARGET - AMBIENT) / n["full_heat_w"]
     n["sink_needed_kw"] = 1 / (1 / room - 1 / r_bare((H_LO + H_HI) / 2))
@@ -139,11 +151,13 @@ def numbers() -> dict[str, float]:
 QUOTED = {
     "typ_a": 1.35, "usb_full_a": 2.55, "max_a": 3.75, "margin_a": 1.25, "pi_only_h": 10.2, "light_on_h": 4.5,
     "full_w": 3.75, "full_heat_w": 3.08, "full_lo_c": 122, "full_hi_c": 168, "sink_board_c": 70, "sink_led_c": 122,
-    "r5_a": 0.32, "r5_lm": 85, "r5_resistor_w": 0.51, "r5_sink_board_c": 40, "r5_sink_led_c": 54,
+    "r5_a": 0.32, "r5_lm": 85, "r5_sink_board_c": 40, "r5_sink_led_c": 54,
     "r5_bad_sink_board_c": 49, "r5_bad_sink_led_c": 65, "r10_a": 0.16, "r10_lm": 43, "r10_bare_c": 44,
     "r10_sink_board_c": 35, "r10_sink_led_c": 42, "short_a": 1.0, "short_w": 5, "max_with_short_a": 4.0,
     "sink_needed_kw": 5.6, "sink_needed_led_c": 97, "one_w_c": 57, "cob_bare_c": 58, "cob_plate_c": 39,
     "once20_c": 45, "cycle20_20_c": 89, "cycle20_60_c": 64, "cycle20_180_c": 50, "r_through": 17,
+    "res_area_cm2": 8.9, "res_each_w": 0.26, "res_lo_c": 49, "res_hi_c": 59, "res_body_hi_c": 69,
+    "res_short_each_w": 2.5, "res_short_lo_c": 217, "res_short_hi_c": 310,
     "lux_1m": 64, "lux_2m": 16, "s_ma_r100": 26, "s_ma_r330": 7.9, "s_ma_r1000": 2.6, "drop_1m_v": 0.13,
 }
 
