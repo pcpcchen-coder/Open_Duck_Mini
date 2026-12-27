@@ -88,3 +88,24 @@ def test_real_child_process_reports_the_switch(tmp_path):
         assert wait(False) and p.restarts == 0
     finally:
         p.stop()
+
+
+def test_low_fps_blinks_do_not_add_frames():
+    """真的跑渲染迴圈（5 fps、縮短眨眼間隔）：每次眨眼都有一幀畫到閉眼，幀數不超過 5 fps 該有的。"""
+    counts = {}
+    for on in (True, False):
+        e = EyesOutput(None, fps=5)
+        e._anim._blink_gap = lambda exp, a=e._anim: float(a.rng.uniform(0.3, 0.5))
+        e._anim._next_blink = 0.3
+        e.set_auto_blink(on)
+        uppers, real = [], e._anim.frame
+        e._anim.frame = lambda t, inp=None, real=real, uppers=uppers: (uppers.append(f := real(t, inp)), f)[1]
+        t0 = time.monotonic()
+        e.start()
+        time.sleep(3.0)
+        e.stop()
+        limit = (time.monotonic() - t0) * 5 + 1
+        closed = sum(f.left.upper >= 0.95 for f in uppers)
+        counts[on] = (len(uppers), closed)
+        assert 0 < len(uppers) <= limit
+    assert counts[True][1] >= 2 and counts[False][1] == 0
