@@ -413,13 +413,15 @@ v0 的重點：
 | `no_camera` | 找不到鏡頭或中途掉線 |
 | `timeout` | 時限內沒有結果 |
 | `too_large` | 壓到最小還是放不下 |
-| `cancelled` | 說了「關掉」、喊停，或對話結束 |
+| `cancelled` | 說了「關掉」、喊停、對話結束，或拍到一半拍照功能被關掉 |
 | `moving` | 鴨子開始移動，那一張放棄 |
 | `internal` | 程式出錯 |
 
 `reason` 是開放的字串：不認得的值當成「拍不到，原因不明」。
 
-指令被拒絕時：不是喚醒詞開始的對話回 `not_present`；其他用 `not_allowed` 加 `cause`：`photo_pending`（前一張還沒有結果）、`photo_limit`（一段對話最多 20 張）、`conversation_too_long`（對話超過 10 分鐘，請使用者再叫一次）。
+指令被拒絕時：不是喚醒詞開始的對話回 `not_present`；其他用 `not_allowed` 加 `cause`：`photo_pending`（前一張還沒有結果）、`photo_limit`（到了一段對話的張數上限，鴨子的設定頁可以改，預設 20 張）。`conversation_too_long`（對話超過 10 分鐘）**duckd 從 2026-12-28 起不再送**，代碼保留給舊版。
+
+拍照可以在鴨子的設定頁開關，不用重啟；開關變了 duckd 會重送 `hello`，關著時沒有 `photo`，指令回 `unsupported`、`cause: photo_off`。**拍到一半被關掉時，`reason` 可能是 `cancelled`（duckd 先看到）或 `privacy`（鏡頭服務先看到）**，Nous 兩種都要接得住；每個請求仍然只有一則 `photo`。
 
 - **時限**：duckd 最多 12 秒一定給結果（等頭停穩最多 3 秒，加拍照 8 秒）；Nous **從收到 `ack` 起算**等 15 秒，沒收到就是 `unknown`，**不能讓模型猜**；接著補送 `close`，晚到的照片丟掉。
 - **工具結果**：`ok: true` 是 `confirmed`；`timeout`、`too_large`、`internal` 是 `failed`（試了沒成功）；其他原因是 `refused`。`mock: true` 時要說是模擬畫面。
@@ -478,6 +480,7 @@ v0 之後的變更（都沒有升版號；規則見[版本規則](#版本規則�
 | 2026-12-25（提案） | `hello.errands.call_voice`、事件 `errand_call`、指令 `errand_call_voice`、單子的 `call`、`cause` 的 `errand_call_over`（兩端都還沒實作） | 忽略 `call_voice` 與 `call`；事件只送給帶了 `call_voice` 的 Nous，指令只用來回應那個事件 |
 | 2026-12-26 | `hello.photo`、指令 `photo`、訊息類型 `photo`、`cause` 的 `photo_pending`、`photo_limit`、`conversation_too_long`（ADR-0039；兩端都寫好、預設關；兩端真的行程在 Mac 上對接；鏡頭畫面、身體、青色環與看圖後端都是 mock） | 忽略 `hello.photo`；指令只送給帶了它的鴨子，舊的 duckd 回 `rejected invalid`；`photo` 訊息只回給送過指令的 Nous |
 | 2026-12-27 | `hello.light`、指令 `light`、`state.light`、`cause` 的 `light_disabled`、`light_closed`、`light_open_failed`、`light_write_failed`、`light_readback_mismatch`（鴨子端寫好、預設關，只有單元測試；Nous 端還沒做） | 忽略兩個新欄位；指令只送給帶了 `hello.light` 的鴨子，舊的 duckd 回 `rejected invalid` |
+| 2026-12-28（修訂） | 拍照改由鴨子的設定頁開關與調整張數；拍到一半被關掉時 `reason` 是 `cancelled` 或 `privacy`；duckd 不再送 `conversation_too_long`（鴨子端只有單元測試） | schema 不變；`cancelled` 與 `privacy` 本來就有 |
 
 ## 職責
 

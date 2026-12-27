@@ -414,13 +414,15 @@ When the user asks the duck to look at something in a conversation started by th
 | `no_camera` | No camera found, or it dropped out |
 | `timeout` | No result within the time limit |
 | `too_large` | Too large even at the strongest compression |
-| `cancelled` | The user said to close it or to stop, or the conversation ended |
+| `cancelled` | The user said to close it or to stop, the conversation ended, or the photo feature was switched off mid-shot |
 | `moving` | The duck started to move and gave up on this picture |
 | `internal` | Program error |
 
 `reason` is an open string: treat an unknown value as "no picture, reason unknown".
 
-When the command is rejected: `not_present` if the conversation was not started by the wake word; otherwise `not_allowed` with a `cause`: `photo_pending` (the previous one has no result yet), `photo_limit` (at most 20 per conversation), `conversation_too_long` (the conversation has lasted over 10 minutes; ask the user to wake the duck again).
+When the command is rejected: `not_present` if the conversation was not started by the wake word; otherwise `not_allowed` with a `cause`: `photo_pending` (the previous one has no result yet), `photo_limit` (the per-conversation limit was reached; it can be changed on the duck's settings page and defaults to 20). `conversation_too_long` (the conversation has lasted over 10 minutes) is **no longer sent by duckd as of 2026-12-28**; the code is kept for older versions.
+
+Photos can be switched on and off on the duck's settings page without a restart. When the switch changes, duckd sends `hello` again; while it is off there is no `photo` in it and the command is answered with `unsupported`, `cause: photo_off`. **If it is switched off mid-shot, the `reason` may be `cancelled` (duckd noticed first) or `privacy` (the camera service noticed first)**, and Nous must handle both; each request still gets only one `photo`.
 
 - **Time limits**: duckd always gives a result within 12 seconds (up to 3 for the head to settle, plus 8 for the picture). Nous waits 15 seconds, **counted from receiving the `ack`**; with nothing received the result is `unknown`, and **the model must not guess**. It then sends `close` and drops a picture that arrives late.
 - **Tool result**: `ok: true` is `confirmed`; `timeout`, `too_large` and `internal` are `failed` (tried without success); every other reason is `refused`. With `mock: true` Nous says that it is a simulated picture.
@@ -479,6 +481,7 @@ Changes since v0 (none bumped the version; see the [version rule](#version-rule-
 | 2026-12-25 (proposal) | `hello.errands.call_voice`, event `errand_call`, command `errand_call_voice`, `call` on an errand, cause `errand_call_over` (neither side has implemented it yet) | Ignores `call_voice` and `call`; the event is sent only to a Nous that lists `call_voice`, and the command is only used to answer that event |
 | 2026-12-26 | `hello.photo`, command `photo`, message type `photo`, causes `photo_pending`, `photo_limit`, `conversation_too_long` (ADR-0039; both sides written, off by default; the real processes of both ends were connected on a Mac; the camera picture, the body, the cyan ring and the vision backend were all mock) | Ignores `hello.photo`; the command goes only to a duck that lists it, and an old duckd answers `rejected invalid`; the `photo` message goes only to a Nous that sent the command |
 | 2026-12-27 | `hello.light`, command `light`, `state.light`, causes `light_disabled`, `light_closed`, `light_open_failed`, `light_write_failed`, `light_readback_mismatch` (duck side written, off by default, unit tests only; Nous side not written yet) | Ignores the two new fields; the command goes only to a duck that lists `hello.light`, and an old duckd answers `rejected invalid` |
+| 2026-12-28 (revised) | Photos are switched on and off, and their number set, on the duck's settings page; when switched off mid-shot the `reason` is `cancelled` or `privacy`; duckd no longer sends `conversation_too_long` (duck side has unit tests only) | Schema unchanged; `cancelled` and `privacy` already existed |
 
 ## Responsibility
 

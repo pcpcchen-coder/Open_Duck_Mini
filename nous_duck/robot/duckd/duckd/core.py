@@ -259,7 +259,7 @@ class Duckd:
         #: 用說的短距離移動（duck-link `move`，ADR-0034）：有 --tracks 與 duck-voice 通道才支援
         self.drive_moves = VoiceMoves(self)
         self.light = None  # 鴨子燈（light.py）；`--light` 才有。安全判斷不讀它
-        self.photos = VoicePhotos(self)  # 對話裡拍一張（ADR-0039）；`--photo` 才打開
+        self.photos = VoicePhotos(self)  # 對話裡拍一張（ADR-0039）；設定頁或 `--photo` 打開
         self._battery_next = -math.inf  # 下一次可以插播的時間
         self._battery_shown_level = "ok"  # 最近一次插播（並提示音效）時的等級：等級升高才再提示音效
         self.battery_alerts = 0  # 插播了幾次
@@ -1912,6 +1912,7 @@ class Duckd:
         值的範圍由 `duck_settings.schema` 檢查過；這裡只認得的 key 才用，其他忽略。安全上限不從這裡來。
         """
         with self.lock:
+            self.photos.configure(values.get("camera.photo"), values.get("camera.photo_per_talk"))  # 放最前面：後面出錯也關得掉
             for name in self.features:
                 v = values.get(f"features.{name}")
                 if isinstance(v, bool):
@@ -2005,6 +2006,8 @@ class Duckd:
             out["head.rest.head_pitch_deg"] = round(math.degrees(self.rest_pose["head_pitch"]), 1)
         out.update({
             SPEED_KEY: self.drive_moves.speed_cm_s,
+            "camera.photo": self.photos.enabled,
+            "camera.photo_per_talk": self.photos.limit,
             "head.presence_amplitude": self.presence_amplitude,
             "head.talk_pitch_deg": round(math.degrees(self.talk_pitch), 1),
             "head.look_hold_s": self.look_hold_s,
@@ -2063,6 +2066,9 @@ class Duckd:
                 out["features.low_battery_alert"] = "duckd 沒有開眼睛渲染：不會顯示"
             elif self.battery.last_reading_at is None or self.reading.voltage_v is None:
                 out["features.low_battery_alert"] = "現在讀不到舵機電壓（頭沒有出力或放開了匯流排）：這段時間不會新觸發警示"
+        why_photo = self.photos.inactive(self.photos.clock())
+        if why_photo:
+            out["camera.photo"] = why_photo
         why_ws = self.wake_silence_inactive()
         if why_ws:
             out["audio.wake_silence_s"] = why_ws

@@ -192,6 +192,12 @@ bash nous_duck/robot/deploy/pi4/deploy_settings.sh --start
 ssh duck-pi4 'sudo systemctl start duckd'                # 最後才啟動 duckd，讀到新的 schema
 ```
 
+**第一次裝上「duckd 讀拍照設定」的版本時**（2026-12-28 寫好，還沒做過；每一步都要使用者當場同意，頭會放下再抬起來）：
+
+1. 記下現在實際的拍照開關（duckd 與鏡頭服務的啟動參數有沒有 `--photo`）。
+2. 照上面的順序先更新設定頁，再更新並重啟 duckd；鏡頭服務同一次更新到同一版。只更新一邊的話，沒更新的那一邊還是照啟動參數。
+3. 在設定頁把「對話裡拍一張」存成第 1 步記下的值，再讀回 `~/duck/settings/settings.json`，並看 `applied/duckd.json` 與 `applied/duck-camera.json` 的 `camera.photo` 都是同一個值。這一步之後 `--photo` 就不再有作用。
+
 ### 家中導航 duck-nav（2026-12-19，A 線；ADR-0028 §5 第 5 項）
 
 [`deploy_nav.sh`](deploy_nav.sh) 把 [`navigation/duck_nav`](../../navigation/README.md) 複製到 `~/duck/nav/`，建獨立的 `~/duck/nav-venv`（numpy 鎖版本），放手動執行用的 `~/duck/nav/duck-nav`，並安裝 systemd 單元 `duck-nav`（`After=duckd.service`，**不 enable、不啟動**；第一階段用 SSH 手動跑）。
