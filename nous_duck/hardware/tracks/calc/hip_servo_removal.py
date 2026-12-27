@@ -6,7 +6,8 @@
     python nous_duck/hardware/tracks/calc/hip_servo_removal.py            # 印出數字
     python nous_duck/hardware/tracks/calc/hip_servo_removal.py --draw     # 另外重畫 ../images/hip_removal_*.png
 
-需要 numpy、mujoco；`--draw` 另外要 matplotlib。車座標：X 前、Y 左、Z 上，地板 z = 0。
+依賴用 `nous_duck/sim/requirements-dev.txt`（numpy、mujoco；`--draw` 的 matplotlib 是那份釘的 3.11.2，進版控的圖就是用它畫的）。
+車座標：X 前、Y 左、Z 上，地板 z = 0。
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ ROBOT = REPO / "mini_bdx/robots/open_duck_mini_v2/robot.xml"
 G = 9.81
 
 # 和 cad/tracks_cad/{params,build,duck}.py 相同的數字
-X_IDLER, X_DRIVE, BELT_Y1, TRACK_YC = 76.0, -140.0, 134.7, 117.2
+X_IDLER, X_DRIVE, WHEEL_Y1, TRACK_YC = 76.0, -140.0, 134.7, 117.2  # 134.7 是鏈輪外緣（履帶外緣 BELT_Y1 是 132.2）
 SERVO_G = 55.0
 SHELL_T, INFILL, PLA = 1.2, 0.15, 1.24
 HOME = {
@@ -95,7 +96,9 @@ def stability(items):
         "total_kg": round(m, 2), "com_mm": [round(float(v), 1) for v in c],
         "tip_front": round(deg(X_IDLER - c[0]), 1), "tip_rear": round(deg(c[0] - X_DRIVE), 1),
         "tip_side": round(deg(TRACK_YC - abs(c[1])), 1),
-        "a_front": G * (X_IDLER - c[0]) / c[2], "a_rear": G * (c[0] - X_DRIVE) / c[2], "a_side": G * (BELT_Y1 - abs(c[1])) / c[2],
+        "a_front": G * (X_IDLER - c[0]) / c[2], "a_rear": G * (c[0] - X_DRIVE) / c[2], "a_side": G * (WHEEL_Y1 - abs(c[1])) / c[2],
+        # ↑ 側向以鏈輪外緣為支點，得到約 7.0 m/s²，和 cad/README.md 骨盆架腳螺絲那張表同一個值，才能和「現在 53 N」比。
+        #   改用履帶外緣是 6.86（受力小約 1.9 %），用履帶中線約 6.1；都比較小，所以這裡偏保守。
     }
 
 
@@ -110,16 +113,17 @@ def compute(md: Model) -> dict:
     cart = (est["cart_g"] / 1000, np.array(est["cart_com_mm"]))
     roll_kg, roll_c = md.body("hip_roll_assembly")
     side = lambda p: [np.array([p[0], s * p[1], p[2]]) for s in (1, -1)]  # noqa: E731
-    yaw_c = np.array([-31.5, 35.0, 232.0])
-    bracket_c = np.array([-18.4, 63.0, 155.0])
+    yaw_c = np.array([-31.5, 35.0, 232.0])  # 髖 yaw 舵機外殼網格的外框中心（量到 z 232.6）
+    bracket_c = np.array([-18.4, 63.0, 155.0])  # stl/hip_bracket.stl 擺到車上後的形心，量到 (−18.4, 62.3, 153.5)，取整數
 
     rm_servo_only = [(-SERVO_G / 1000, p) for c in (yaw_c, roll_c) for p in side(c)]
     rm_hips = [(-SERVO_G / 1000, p) for p in side(yaw_c)] + [(-roll_kg, p) for p in side(roll_c)]
     # 上、下兩件列印件（roll_motor_top、roll_motor_bottom）按體積分 roll_kg 扣掉舵機後的重量；B 留用下面那件
     vt, vb = (abs(np.einsum("ij,ij->i", t[:, 0], np.cross(t[:, 1], t[:, 2])).sum()) for t in (md.mesh("roll_motor_top")[0], md.mesh("roll_motor_bottom")[0]))
     bottom_kg = (roll_kg - SERVO_G / 1000) * vb / (vt + vb)
+    # 位置是 roll_motor_bottom 網格的形心，量到 (−19.3, 35, 159.4)、外框中心 x −20.5
     keep_bottom = [(bottom_kg, p) for p in side((-20.5, 35.0, 158.0))]
-    rm_bracket = [(-0.026, p) for p in side(bracket_c)]
+    rm_bracket = [(-0.026, p) for p in side(bracket_c)]  # stl/parts.json：hip_bracket 每件估 26 g
 
     dummy = grams([(45.2, 24.7, 35.0)])
     upper, column = (45.2, 24.8, 36.0), (36.8, 24.8, 58.0)
@@ -129,6 +133,7 @@ def compute(md: Model) -> dict:
     plate = grams([(85.0, 72.0, 3.0), (85.0, 36.0, 8.0), (85.0, 36.0, 8.0)], 4 * 85 * 3)
     add = lambda g, p: [(g / 1000, q) for q in side(np.array(p, float))]  # noqa: E731
 
+    # 新零件的質心位置是照示意外形目測取的（沒有 CAD）；差 10 mm，整車質心只差約 0.2～0.4 mm
     options = {
         "現在": ([], []),
         "0 只拔線": ([], []),
@@ -161,7 +166,9 @@ def compute(md: Model) -> dict:
 def joint(md: Model, s, extra_kg):
     """D、E：頭與頸經 trunk_top 傳到 trunk_bottom，只剩 2 顆 M3 與榫頭。算到車子快翻倒的加速度為止（上限）。
 
-    每個方向給 [榫頭也出力, 榫頭完全鬆]，單位 N，是受力較大那顆 M3 的拉力。"""
+    每個方向給 [榫頭也出力, 榫頭完全鬆]，單位 N，是受力較大那顆 M3 的拉力；「榫頭」是榫頭也出力時它自己受的力。"""
+    # 後面兩項：頸 pitch 舵機（30，外殼網格的外框中心）；上板本身加驅動板、IMU、螺絲，估 90 g
+    # （trunk_top 用同一條列印重量式子約 73 g，其餘取整數；位置取上板形心與驅動板之間）
     names = ["neck_pitch_assembly", "head_pitch_to_yaw", "neck_yaw_assembly", "head_assembly", "left_antenna_holder", "right_antenna_holder"]
     items = [md.body(n) for n in names] + [(SERVO_G / 1000, np.array([1.0, 0, 244.0])), (0.09, np.array([-45.0, 0, 228.0]))]
     head_c = md.body("head_assembly")[1]
@@ -175,17 +182,22 @@ def joint(md: Model, s, extra_kg):
         rear = m * (s["a_rear"] * h - G * (c[0] - JOINT_X[0]))
         lat = m * (s["a_side"] * h - G * JOINT_HALF_Y)
         two = lambda mo, arms, hook: [round(max(0, tension(mo, arms, h))) for h in (hook, None)]  # noqa: E731
+        arms_f, arms_r, arms_l = ([JOINT_X[1] - x for x, _ in JOINT_SCREWS], [x - JOINT_X[0] for x, _ in JOINT_SCREWS], [JOINT_HALF_Y - y for _, y in JOINT_SCREWS])
+        tenon = lambda mo, arms, k: round(max(0, mo * k / (sum(a * a for a in arms) + k * k)))  # noqa: E731
         res[tag] = {
             "kg": round(m, 2), "com": [round(float(v), 1) for v in c],
-            "煞車往前": two(front, [JOINT_X[1] - x for x, _ in JOINT_SCREWS], JOINT_X[1] - HOOK_X),
-            "加速往後": two(rear, [x - JOINT_X[0] for x, _ in JOINT_SCREWS], HOOK_X - JOINT_X[0]),
-            "側向": two(lat, [JOINT_HALF_Y - y for _, y in JOINT_SCREWS], JOINT_HALF_Y),
+            "煞車往前": two(front, arms_f, JOINT_X[1] - HOOK_X),
+            "加速往後": two(rear, arms_r, HOOK_X - JOINT_X[0]),
+            "側向": two(lat, arms_l, JOINT_HALF_Y),
+            "榫頭": {"煞車往前": tenon(front, arms_f, JOINT_X[1] - HOOK_X), "加速往後": tenon(rear, arms_r, HOOK_X - JOINT_X[0]), "側向": tenon(lat, arms_l, JOINT_HALF_Y)},
         }
     return res
 
 
 def cables():
-    """兩端零件中心的直線距離；實際走線比較長。"""
+    """兩端零件中心的直線距離；實際走線比較長。
+
+    板＝`board` 網格形心；10、11、20、21、30＝舵機外殼網格的外框中心；40、41＝`cad/tracks_cad/parts.py` `servo_boxes()` 的方塊中心。"""
     p = {"板": (-84.5, 0, 226), "10": (-31.5, -35, 232), "11": (-19.5, -35, 179), "20": (-31.5, 35, 232), "21": (-19.5, 35, 179),
          "30": (1, 0, 244), "40": (-127.5, 77, 24), "41": (-127.5, -77, 24)}
     d = lambda a, b: round(math.dist(p[a], p[b]))  # noqa: E731
