@@ -1,8 +1,8 @@
 # 履帶台架工具（duck_tracks）
 
-狀態：**單元測試＋模擬匯流排；這支 CLI 在實機上只有架空的紀錄**。2026-12-19 A 線在這台車上架空做了台架 T1～T4 與 T4b（`run` 中拔 USB），結果見[台架測試](../../hardware/tracks/bench-test.md)。
+狀態：**單元測試＋模擬匯流排；這支 CLI 在實機上只有架空的逐項紀錄**。2026-12-19 A 線在這台車上架空做了台架 T1～T4 與 T4b（`run` 中拔 USB），結果見[台架測試](../../hardware/tracks/bench-test.md)。
 
-同一台車 2026-12-19 起在木地板上跑過，但用的是控制台、A 線的實驗腳本和 duckd，不是這支 CLI。控制台和 duckd 共用這裡的 `drive.py`、`heading.py` 等模組（`servo_console/track_core.py`）：
+同一台車 2026-12-19 起在木地板上跑過，用的是控制台、A 線的實驗腳本和 duckd。哪幾趟用了這支 CLI 沒有逐項紀錄（12-19 落地的兩段弧線可能是：ADR-0027 §1 寫弧線只能用台架 CLI）。控制台和 duckd 共用這裡的 `drive.py`、`heading.py` 等模組（`servo_console/track_core.py`）：
 - 四個方向、打滑、轉角：[ADR-0027](../../docs/adr/ADR-0027-tracks-heading-feedback.md) §1、§6。原地轉 0.5 rad/s 有效約 61 %。
 - 直線里程：[三趟](../../docs/validation/nav-firstrun-line-2026-12-20.md)，捲尺 ÷ 鏈輪里程 1.007～1.011（0.06 m/s）。
 - [台架測試](../../hardware/tracks/bench-test.md) T7 沒有照原定步驟做完，10 分鐘溫升沒有紀錄。地毯、門檻、斜坡、長時間運轉也沒測。
@@ -179,7 +179,7 @@ python -m duck_tracks run   --sim --sim-state /tmp/sim.json --vx 0.1 --seconds 5
 
 - 這支 CLI 自己不接 duckd、不接 Nous（設計如此）。鴨子身上開車由 [duckd](../duckd/README.md) 做，已經上過實機（[2026-12-20](../../docs/validation/nav-firstrun-line-2026-12-20.md)、[2026-12-25](../../docs/validation/voice-move-first-2026-12-25.md)）；給 Nous 的 `walk` 仍是 `unsupported`，短距離移動用 duck-link 的 `move`。
 - 這支 CLI 的航向回饋（`turn`、`straight`）只在模擬測過；實機讀法照 A 線實驗腳本寫好，還沒在實機跑過。`track_core` 這邊接好了（2026-12-19；`BiasTracker` 靜止順便估零偏、`TurnSession` 轉到角度＋心跳），經 duckd 上過實機（ADR-0027 §6）；控制台「操控」頁只經 duckd 開車（J2 做了，單元測試＋假 duckd，ADR-0027 §2.5）。
-- 這支 CLI 沒有傾角保護（快翻倒時停車）。duckd 有（2026-12-24，15° 門檻沒有在實機校準，[ADR-0026](../../docs/adr/ADR-0026-tracks-legless-main-locomotion.md) §2.5）。
+- 這支 CLI 沒有傾角保護（快翻倒時停車）。duckd 有（2026-12-24，15° 門檻沒有在實機校準，停車也沒有在實機觸發過，[ADR-0026](../../docs/adr/ADR-0026-tracks-legless-main-locomotion.md) §2.5）。
 
 ## 測試
 
