@@ -249,6 +249,8 @@ export interface ConsoleState {
   body?: { key: string; zh: string; removed_ids: number[] };
   /** 拆腿履帶版：驅動舵機 40／41 */
   tracks?: TracksState;
+  /** 三種移動速度的設定（公分／秒，2026-12-27）。舊版伺服器沒有這一塊 */
+  motion?: MotionState;
   /** 拆腿版「鴨子的家」的開關（2026-12-20）：只有開關，地圖內容只走 POST api/homebase。舊版伺服器、雙足沒有這一塊 */
   homebase?: { enabled: boolean; fixture: boolean; reason: string | null };
   /** 拆腿版「點地圖出發」（ADR-0030）：只有開關、在不在跑、階段，沒有座標 */
@@ -672,4 +674,10 @@ export interface AwakeAllDay {
   break_remaining_s: number | null;
   /** why 也可能是 max_engaged（連續出力上限，之後 veto 是 break） */
   last_rest: { at: number; why: string } | null;
+}
+
+export interface MotionState {
+  /** false＝鴨子設定讀不到：只有搖桿能改，而且沒有存 */
+  saved: boolean;
+  items: { key: string; label: string; value: number; default: number; min: number; max: number; writable: boolean; why: string }[];
 }

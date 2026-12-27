@@ -180,3 +180,18 @@ def test_cli_set_get_import(store, tmp_path, capsys):
     v = store.load().values
     assert (v["calibration.mic.front_angle_deg"], v["calibration.mic.calibrated"], v["calibration.mic.mount"]) == (176.9, True, "head")
     assert "sample_hz" in capsys.readouterr().out  # 沒有對應設定的欄位照實列出
+
+
+def test_two_processes_saving_at_once_do_not_lose_each_other(tmp_path):
+    """設定頁與控制台是兩個行程，都會寫同一個檔案：同時存不同項目，兩邊都要留著。"""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    code = ("import sys; from pathlib import Path; from duck_settings.store import Store; s = Store(Path(sys.argv[1]))\n"
+            "for i in range(40): s.apply({sys.argv[2]: int(sys.argv[3]) + i % 2}, 'web')")
+    jobs = [subprocess.Popen([sys.executable, "-c", code, str(tmp_path), key, base], cwd=Path(__file__).resolve().parents[1])
+            for key, base in (("motion.joystick_speed_cm_s", "7"), ("eyes.fps", "9"))]
+    assert [j.wait(timeout=60) for j in jobs] == [0, 0]
+    view = load(tmp_path)
+    assert (view["motion.joystick_speed_cm_s"], view["eyes.fps"], view.revision["preference"]) == (8, 10, 80)
