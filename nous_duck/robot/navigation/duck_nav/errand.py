@@ -11,8 +11,7 @@ import math
 from .geometry import point_in_rect
 from .planner import topo_route
 
-#: 無人模式固定的速度（ADR-0035 §4.1）：不能調快，也不能調慢（走慢不確定度長得更快）
-SPEED = 0.06
+#: 原地轉速度固定（ADR-0035 §4.1）；前進速度和其他導航任務一樣讀設定（`speed.read_speed`）
 TURN_RATE = 0.29
 #: 停在目的地房間的門口這麼近（m，離門中心）才在門口叫。門前站位 0.5 m，前面有箱子時會再退一點
 AT_DOOR_M = 0.95

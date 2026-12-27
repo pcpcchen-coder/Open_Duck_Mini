@@ -13,7 +13,7 @@ from duck_nav.navigator import Navigator
 from duck_nav.runner import load_chassis, stage1_navigator
 
 from conftest import MAP_PATH
-from test_tapgo_dock_align import World, homed, tl  # noqa: F401  fixture
+from test_tapgo_dock_align import BACK, World, homed, tl  # noqa: F401  fixture
 from test_tapgo_run import _place, _rig, _run
 
 
@@ -113,15 +113,35 @@ def test_cli_run_reads_setting_unless_given(tmp_path, monkeypatch, argv, want):
     assert got == [want]
 
 
-def test_errand_ignores_the_setting(tmp_path, monkeypatch, homed, tl):  # noqa: F811
-    """叫人起床無人在場，固定 0.06（ADR-0035 §4.1）；設定調快也能出發，不會變成 `errand_fixed_speed`。"""
+def test_whole_errand_follows_the_setting(homed, tmp_path, monkeypatch, capsys, tl):  # noqa: F811
+    """叫人起床也讀同一個設定（使用者 2026-12-27）：出座 → 去 → 回座，走路用 0.10，倒退進座仍不超過 0.06。"""
     w = World(homed, tmp_path, monkeypatch, tl)
+    _settings(w.state, 10)
+    seen = _watch(monkeypatch)
+    code, go, out, _ = w.run(capsys, "--place", "living_near", "--find-tags")
+    assert (code, go["errand"]["code"]) == (0, "arrived"), go
+    acc = next(o for o in out if o["type"] == "accepted")
+    assert acc["speed_mps"] == 0.10
+    w.rig.run_fake(90.0)
+    code, back, out, _ = w.run(capsys, *BACK)
+    assert (code, back["errand"]["code"]) == (0, "docked"), back
+    assert next(o for o in out if o["type"] == "accepted")["speed_mps"] == 0.10
+    assert max(v for ph, v, _ in seen if ph == "navigating") == 0.10
+    assert max(abs(v) for ph, v, _ in seen if ph != "navigating") <= 0.06
+
+
+@pytest.mark.parametrize("errand", [[], ["--errand", "--front-camera"]])
+def test_check_reads_the_same_setting_without_settings_dir(home, tmp_path, monkeypatch, capsys, errand):
+    """duckd 的 `check` 沒帶 `--settings-dir`：照預設的位置找，預估才會和 `run` 一致。"""
+    rig = _rig(home)
+    _place(rig, tmp_path)
     got = []
-    monkeypatch.setattr(T, "run_mission", lambda *a, **kw: got.append(kw["speed"]) or 0)
-    T.main(["run", "--map", str(w.path), "--state-dir", str(w.state), "--settings-dir", str(_settings(w.state, 10)), "--errand",
-            "--front-camera", "--origin", "voice", "--mission-id", "m-1", "--place", "living_near"],
-           request=w.rig.request, boot=None, stdin=io.StringIO(""), stdout=io.StringIO())
-    assert got == [0.06]
+    for v in (6, 10):
+        monkeypatch.setenv("DUCK_SETTINGS_DIR", str(_settings(tmp_path / str(v), v)))
+        assert T.main(["check", "--map", str(MAP_PATH), "--state-dir", str(tmp_path), "--place", "hallway", *errand],
+                      request=rig.request, boot=None) == 0
+        got.append(json.loads(capsys.readouterr().out.strip().splitlines()[-1])["predicted_time_s"])
+    assert got[1] < 0.85 * got[0]
 
 
 def test_serve_rereads_the_setting_for_each_click(home, tmp_path):

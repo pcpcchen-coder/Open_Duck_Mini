@@ -96,7 +96,7 @@ MESSAGES = {
     "errand_place_only": "叫人起床只能去地圖上的地點或回充電座",
     "errand_needs_front_camera": "叫人起床一定要開前方鏡頭，這次不出發",
     "errand_needs_stop_phrase": "叫人起床一定要能用停止句停下（origin voice），這次不出發",
-    "errand_fixed_speed": "叫人起床的速度是固定的，不能改",
+    "errand_fixed_turn_rate": "叫人起床的原地轉速度是固定的，不能改",
 }
 POSE_WHY = {
     "no_file": "還沒有記錄過位置",
@@ -721,7 +721,7 @@ class DockCfg:
         return dock_from_home(self.home, self.contact_m, self.staging_m)
 
 
-def errand_problem(target: dict, origin: str, speed: float, turn_rate: float, has_front: bool) -> str | None:
+def errand_problem(target: dict, origin: str, turn_rate: float, has_front: bool) -> str | None:
     """叫人起床的限制（ADR-0035 §4.1）：不符合就不出發，不自己改成別的值。"""
     if target["kind"] not in ("place", "return_home"):
         return "errand_place_only"
@@ -729,8 +729,8 @@ def errand_problem(target: dict, origin: str, speed: float, turn_rate: float, ha
         return "errand_needs_front_camera"
     if origin != "voice":
         return "errand_needs_stop_phrase"
-    if abs(speed - ER.SPEED) > 1e-9 or abs(turn_rate - ER.TURN_RATE) > 1e-9:
-        return "errand_fixed_speed"
+    if abs(turn_rate - ER.TURN_RATE) > 1e-9:
+        return "errand_fixed_turn_rate"
     return None
 
 
@@ -1008,7 +1008,7 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
         return result(False, code, message, **kw)
 
     if errand:
-        bad = errand_problem(target, origin, speed, turn_rate, front is not None)
+        bad = errand_problem(target, origin, turn_rate, front is not None)
         if bad is not None:
             return result(False, bad, _msg(bad))
     if "code" in target:  # 目的地本身不行（地點不存在、回充沒打開、沒有充電座）：不拿鎖、不動
@@ -1234,7 +1234,7 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
     ap.add_argument("--mission-id", help="run：任務 id（duckd 給的；任務心跳與事件的 request_id 都用它）")
     ap.add_argument("--state-dir", type=Path, default=DEFAULT_STATE_DIR, help="位姿檔與任務鎖的目錄（預設 ~/duck/nav/state）")
     ap.add_argument("--socket", default=default_socket())
-    ap.add_argument("--speed", type=float, help="巡航速度（m/s）；沒給就讀設定的導航速度，讀不到用 0.06；--errand 固定 0.06")
+    ap.add_argument("--speed", type=float, help="巡航速度（m/s）；沒給就讀設定的導航速度，讀不到用 0.06")
     ap.add_argument("--turn-rate", type=float, default=DEFAULT_TURN_RATE)
     ap.add_argument("--max-distance", type=float, default=DEFAULT_MAX_DISTANCE)
     ap.add_argument("--sigma-xy", type=float, default=SET_SIGMA_XY, help="pose set 的位置不確定度（m）")
@@ -1315,9 +1315,9 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
         out.setdefault("mock", duck_map.synthetic)
         _out(out, stdout)
         return code
-    target, follow = None, a.speed is None and not a.errand
+    target, follow = None, a.speed is None
     if a.speed is None:
-        a.speed = ER.SPEED if a.errand else read_speed(a.settings_dir)
+        a.speed = read_speed(a.settings_dir)
     try:
         if a.action in ("check", "run"):
             duck_map, target = resolve_target(duck_map, at=at, place=a.place, return_home=a.return_home,
@@ -1343,7 +1343,7 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
         from .dockalign import AlignConfig, dock_look_pose
 
         extra["dock_look_pose"] = dock_look_pose(duck_map, AlignConfig())
-    bad = errand_problem(target, "voice", a.speed, a.turn_rate, a.front_camera) if a.errand else None
+    bad = errand_problem(target, "voice", a.turn_rate, a.front_camera) if a.errand else None
     if bad is not None:
         _out({"ok": False, "code": bad, "message": _msg(bad), "target": target_json(target), "mock": duck_map.synthetic, **extra}, stdout)
         return 1
