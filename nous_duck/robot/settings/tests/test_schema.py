@@ -208,4 +208,5 @@ def test_motion_speeds_default_to_the_speed_that_was_hard_coded():
     speeds = [s for s in SETTINGS if s.section == "motion"]
     assert [s.key for s in speeds] == ["motion.joystick_speed_cm_s", "motion.voice_speed_cm_s", "motion.nav_speed_cm_s"]
     for s in speeds:
-        assert (s.type, s.default, s.min, s.max) == ("int", 6, 3, 11), s.key
+        assert (s.type, s.default) == ("int", 6), s.key
+    assert [(s.min, s.max) for s in speeds] == [(3, 11), (3, 11), (4, 10)]

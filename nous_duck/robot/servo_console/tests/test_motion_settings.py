@@ -5,12 +5,16 @@ from pathlib import Path
 
 import pytest
 
-from servo_console.controller import CommandError
-from servo_console.motion_settings import JOYSTICK, KEYS, MotionSettings, clamp_cm_s
-from test_operate_duckd import rig  # noqa: F401
-from test_controller import config_file, joints_file  # noqa: F401
+HERE = Path(__file__).resolve().parent
+for p in (HERE.parent, HERE, HERE.parents[1] / "settings"):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
 
-sys.path.append(str(Path(__file__).resolve().parents[2] / "settings"))
+from servo_console.controller import CommandError  # noqa: E402
+from servo_console.motion_settings import JOYSTICK, KEYS, MotionSettings, clamp_cm_s  # noqa: E402
+from test_controller import config_file, joints_file  # noqa: E402,F401
+from test_operate_duckd import rig  # noqa: E402,F401
+
 from duck_settings import schema  # noqa: E402
 from duck_settings.reader import Watcher  # noqa: E402
 from duck_settings.store import Store  # noqa: E402
