@@ -53,6 +53,15 @@ FULL_Z1 = 262.0
 FULL_WALL = 1.2
 HEAD_MOMENT_BUDGET = BP.HEAD_MOMENT_BUDGET  # 5% [箱型] 同一個預算；兩個外殼不會同時裝
 
+# ---------------------------------------------------------------- 檢查用的周邊外框（和箱型外殼 check.py 同一組數字）
+USB_HOLE_X = -106.0 - 19.0  # [CAD] 電池盒充電孔中心：battery_box 的 USBC_X 換到車座標
+BODY_BOX = (-172.0, 56.0, -55.0, 55.0, 131.7, 274.7)  # [CAD] 機身＋補強版肚子底殼的外框
+CHEST_BOX = (46.0, 56.0, -55.0, 55.0, 131.7, 274.7)
+STRONG_BELLY_BOX = (-114.0, 56.0, -55.0, 55.0, 131.7, 217.9)
+BATTERY_BOX = (-172.0, -114.0, -59.5, 59.5, 149.7, 274.7)
+#: 圓頂圈列印時超出下一層的面積上限（靠支撐）；倒過來印會超過這個值
+CROWN_UNSUPPORTED_MAX = 3400.0
+
 # ---------------------------------------------------------------- 檢查
 BED = BP.BED
 CLEAR_POSE, CLEAR_DOCK, DOCK_LATERAL = BP.CLEAR_POSE, BP.CLEAR_DOCK, BP.DOCK_LATERAL

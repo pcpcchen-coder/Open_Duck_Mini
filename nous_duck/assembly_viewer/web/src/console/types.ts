@@ -381,6 +381,16 @@ export interface DriveOwner {
   hold?: string | null;
 }
 
+/** 鴨子燈（duckd light.py）：on 是 duckd 回讀的腳位狀態，讀不到是 null；不是「按了什麼」。鴨子沒有感測器知道燈真的亮了 */
+export interface LightState {
+  ok: boolean;
+  reason: string | null;
+  on: boolean | null;
+  mock: boolean;
+  problem: string | null;
+  last: { requested: boolean; result: "confirmed" | "unconfirmed" | "refused" | "failed" | "unknown"; cause: string | null; text: string; t: number } | null;
+}
+
 export interface TracksState {
   /** "duckd"：經 duckd 操控（--tracks-via-duckd）；"service"：沒有經 duckd，只在調校模式讀履帶狀態 */
   via?: "duckd" | "service";
@@ -406,6 +416,8 @@ export interface TracksState {
   last_express?: ExpressResult | null;
   /** auto_engaged：這一次頭本來沒出力或停放，duckd 照對話的方式自動接手（A2b） */
   last_look?: { goal_deg: Record<string, number>; clamped: boolean; reach_s: number; hold_s: number; auto_engaged?: boolean | null } | null;
+  /** 沒有經 duckd 的控制台沒有這個欄位 */
+  light?: LightState;
   mock_duckd?: boolean;
   /** 現在誰在開車；null＝沒有人。owner_known＝false：舊版 duckd 沒有這個欄位，頁面不顯示 */
   owner?: DriveOwner | null;
@@ -668,11 +680,11 @@ export interface AwakeRestGuard {
 
 export interface AwakeAllDay {
   wants: boolean;
-  /** temperature／battery_warn／battery_critical／head_block:*／break；null＝沒有擋 */
+  /** temperature／battery_warn／battery_critical／head_block:*；null＝沒有擋 */
   veto: string | null;
   engaged_s: number | null;
+  /** 2026-12-27 起一律 null（沒有定時休息了），頁面不顯示 */
   break_remaining_s: number | null;
-  /** why 也可能是 max_engaged（連續出力上限，之後 veto 是 break） */
   last_rest: { at: number; why: string } | null;
 }
 

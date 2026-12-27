@@ -180,7 +180,7 @@ cd nous_duck/robot/servo_console && python3 -m servo_console --mock --bind 127.0
 機體設定 `legless`（上面的段落；`~/duck/body_profile.json` 或 `--body-profile legless`）時，控制台另外：
 - 頁面改用 `--html-legless`（`dist/duck_console_tracks.html`，`npm run build:console:tracks`）。雙足時頁面、API、行為和原本一樣。
 - 狀態多 `body`、`tracks` 欄位，沒有 `feet`（拆腿版沒有足底開關，也不開 GPIO）。動作多 `drive`、`drive_stop`、`drive_torque`、`drive_speed`、
-  `drive_turn {deg, turn_id}`、`drive_stop_mission`、`look {targets_deg}`、`express {name}`（雙足回 404）。
+  `drive_turn {deg, turn_id}`、`drive_stop_mission`、`look {targets_deg}`、`express {name}`、`light {on}`（雙足回 404）。
 
 **2026-12-19 使用者決定**（整合線轉述，原話）：「我要鴨子移動都要參考055(IMU) ，包含控制台．此外，對話的動作也都要可用！脖子的動作跟表情也要正常．不要再切開！」
 「我要鴨子整體可以一起控制，不要再分只控頭 或是只控輪子！通通一起控制！」頭頸和對話誰優先：選「最後指令優先」；「加表情按鈕」「要有音效」。
@@ -197,10 +197,11 @@ cd nous_duck/robot/servo_console && python3 -m servo_console --mock --bind 127.0
 | 轉到角度（±45°、±90°、180°、輸入框） | `drive-turn {deg, turn_id, duration 0.5}`，同一個 turn_id 每 0.15 s 重送當心跳；關分頁、切走、按停、動搖桿就停送，duckd 0.5 s 後停。結果：到了／取消／心跳斷／IMU 讀不到／安全停止／逾時。**轉向或按住搖桿時 3D 暫停重繪**（主執行緒留給心跳），轉完、放開再補畫 |
 | 頭頸四條滑桿（範圍用 duckd 回報的 `bounds_deg`） | 拖動時每 0.2 s 送 `look {targets_deg, hold_s 2}`；最後一個指令贏，放手 2 s 交還對話；Nous 的轉頭、動作可以蓋過。醒著時段（ADR-0031，A 線 #301）交還後頭會自己回到對話姿勢、每 20～40 s 東張西望一下，不停在拖到的角度。頭本來沒出力或停放時 duckd 照對話的方式自動接手（回 `auto_engaged`，頁面會寫）；「對話時讓頭出力」關著、緊急停止、跌倒、低電壓或過熱、頭正在放回休息姿勢時 duckd 拒絕，頁面照實顯示 |
 | 表情按鈕（只列 duckd `expressions` 裡 `nous_allowed` 的；有音效的標喇叭） | `express {name, duration_s 5, sound: true}`。眼睛和聲音分兩行：`played` true＝開始播了（第一段聲音已寫進播放裝置；沒有麥克風回讀）、false＝沒播＋原因、null＝不知道。原因代碼照 duck-voice 的 `REASON_ZH` 與 duckd 實際回的代碼翻成中文（`tests/test_sound_reasons.py` 核對兩邊一致），對不到的照原文顯示。等回覆時不拿鎖，不卡搖桿與心跳 |
+| 鴨子燈的「開燈」「關燈」 | `light {on}`。「現在：開／關」只用 duckd 回讀的腳位狀態（`status.light.on`，每 1 s；按完用回覆裡的回讀更新），不是「按了什麼」；讀不到寫「未確認」。鴨子沒有感測器知道燈真的亮了。duckd 沒加 `--light` 時按鈕停用，寫「這隻鴨子的燈還沒啟用」（2026-12-27 現在就是這樣，燈還沒裝）；`mock` 標「模擬」。緊急停止、調校模式都不影響燈 |
 | 履帶放鬆 | `drive-stop` |
 | 「導航任務進行中」的「停止導航」（duckd 回報開車的是導航時才出現） | `drive-stop {source: operator}`：車照減速斜坡停下後放鬆。導航下一筆指令會被擋，任務結束 |
 | 緊急停止／解除（頂端按鈕、Esc） | `estop`／`clear-estop`（履帶照斜坡停、頭也停） |
-| 醒著／休息（ADR-0031，A 線 #301） | 讀 `status.awake`：醒著（時段）、休息時段、休息（Pi 時鐘沒對時，當成休息）、功能關閉（`features.awake_head_up`）。醒著閒置時「頭」那一格寫「醒著閒置：對話姿勢＋東張西望（頭自己在動是正常的）」。醒著時段整天抬頭被擋時（`awake.all_day.veto`，A 線 #313；舊版 duckd 叫 `dock_all_day`，一樣讀得懂）寫「但閒置時頭放下休息」和原因：電池預警／危險、過熱（≥ 55 °C）、頭部保護、連續出力 2 小時後休息（寫剩幾分鐘）。電池預警放下後照實寫：頭不會自己再抬，要等下一次頭出力讀到電壓連續 30 秒回到「預警門檻＋0.15 V」以上（ADR-0031 第二版 §2.5），充一下電不會讓頭自己抬起來。門檻是設定頁的 `eyes.low_battery_warn_v`：duckd 的 `battery_alert.warn_v` 有帶就寫實際值，舊版沒帶就寫預設（7.2 V，也就是 7.35 V）。`docked_charging` 目前沒有量測（永遠 null），頁面寫「不知道有沒有在充電」，不寫成沒在充電或充電中。舊版 duckd 沒有 `awake` 就寫「這版 duckd 沒有醒著時段」 |
+| 醒著／休息（ADR-0031，A 線 #301） | 讀 `status.awake`：醒著（時段）、休息時段、休息（Pi 時鐘沒對時，當成休息）、功能關閉（`features.awake_head_up`）。醒著閒置時「頭」那一格寫「醒著閒置：對話姿勢＋東張西望（頭自己在動是正常的）」。醒著時段整天抬頭被擋時（`awake.all_day.veto`，A 線 #313；舊版 duckd 叫 `dock_all_day`，一樣讀得懂）寫「但閒置時頭放下休息」和原因：電池預警／危險、過熱（≥ 55 °C）、頭部保護。抬了多久不影響：「連續出力 2 小時休息 10 分鐘」2026-12-27 拿掉（ADR-0031 §2.5）。電池預警放下後照實寫：頭不會自己再抬，要等下一次頭出力讀到電壓連續 30 秒回到「預警門檻＋0.15 V」以上（ADR-0031 第二版 §2.5），充一下電不會讓頭自己抬起來。門檻是設定頁的 `eyes.low_battery_warn_v`：duckd 的 `battery_alert.warn_v` 有帶就寫實際值，舊版沒帶就寫預設（7.2 V，也就是 7.35 V）。`docked_charging` 目前沒有量測（永遠 null），頁面寫「不知道有沒有在充電」，不寫成沒在充電或充電中。舊版 duckd 沒有 `awake` 就寫「這版 duckd 沒有醒著時段」 |
 | 休息時段擋 Nous 動頭（ADR-0031 §2.7，A 線 #315） | 讀 `status.awake.rest_guard`：擋著（休息時段、不是本機喚醒的對話：Nous 不能讓頭出力、不能送 look／手勢／追蹤，頭已出力時也不做對話動作；控制台、`duckd-ctl`、導航看路不受影響）、不擋（醒著時段，或本機喚醒的對話中，對話結束 30 秒後恢復擋）；duckd 啟動後各種指令被擋的次數與最近一次。舊版 duckd 沒有就寫「這版 duckd 沒有這條規則」 |
 | 狀態 | `status`（每 1 s：頭的 owner、對話狀態、自動接手、表情來源、醒著時段）、`drive-status`（每 0.25 s：航向、零偏、要求的車身轉速、陀螺儀量到的車身轉速、給輪子的轉速、內迴路飽和、前進讓路、轉向進度）、`imu-status`（每 0.5 s）、`expressions`（連上時與每 30 s） |
 
@@ -241,6 +242,7 @@ duckd 回 `ok:false`（讀值過期，或 duckd 沒加 `--tracks`、沒持有 IM
 
 驗證層級：
 - 經 duckd 操控：**單元測試**（假的 duckd：[`fake_duckd.py`](servo_console/fake_duckd.py)＋`tests/test_operate_duckd.py`、`tests/test_tracks_duckd.py`），以及**本機內建瀏覽器手動預覽**（假 duckd；轉到角度、拖滑桿、按表情、舊版 duckd 的原因顯示、轉向時 3D 暫停、導航任務橫幅與人接手）。**沒有自動化的無頭瀏覽器測試**。
+- 鴨子燈（2026-12-27）：單元測試（含和真的 duckd 程式比對回覆欄位）與無頭瀏覽器對假 duckd（mock）。**燈還沒買、還沒裝，沒有上鴨子**。預覽時加 `--fake-light` 才會啟用。
 - 誰在開車（2026-12-20）：單元測試＋假 duckd（mock）＋本機預覽。假 duckd 的仲裁和 duckd 的 `TrackDrive` 用同一串指令比對（`tests/test_fake_duckd_matches_duckd.py`）；**沒有上實機，也還沒和真的導航執行器（duck-nav）一起跑過**。
 - 實機（整合線轉述）：A 線 2026-12-19 把 v2（含 A2a、A2b、這個頁面）部署到 Pi，陀螺儀比例係數 0.972 寫進校正檔，**左轉 90° 驗收一次通過**（陀螺儀 89.12°，使用者目視剛好 90°）；**右轉、搖桿、頁面動頭頸、表情音效還沒在實機驗**。3D 暫停重繪與自動降畫質只在本機預覽看過，沒有在慢的裝置上驗。
 - 假 duckd 是 **mock**：回覆欄位對齊 A2a #245、A2b #248 的實際格式（`imu-status` 放最上層、`look` 的 `auto_engaged`、`status.head` 的 null 與 `auto_engage`、`express` 的 `sound` 欄位、`expressions` 的目前表情），`drive-status` 也有 `odometry`、`last`、`limits`、`ids`、`torque_off`、開車擁有權 `owner`／`preempted_count`／`last_preempted`（給導航執行器的閉迴路測試用，ADR-0028 §5 第 6、7 項；`tests/test_fake_duckd_matches_duckd.py` 直接和真的 duckd 程式比對欄位名稱）。注意 `last.cmd` 和真 duckd 一樣是斜坡、內迴路之後給輪子的值，不是客戶端送的值。裡面跑真的 `track_core`，但航向來源是模擬陀螺儀（輪速 × 0.61＋固定零偏，常數，不是地面模型），頭照 30°/s 走，沒有眼睛、沒有聲音（有音效的表情 `played` 一律 null、原因「mock」），頁面會標「假 duckd：mock」。
@@ -276,7 +278,7 @@ cd nous_duck/assembly_viewer/web && npm ci && npm run build:console && npm run b
 cd nous_duck/robot/servo_console && python3 -m servo_console --mock --fake-duckd --bind 127.0.0.1 --port 8765 --html ../../assembly_viewer/dist/duck_console.html --html-legless ../../assembly_viewer/dist/duck_console_tracks.html --joints ../../assembly_viewer/dist/console_joints.json --config /tmp/duck_config.json --poses /tmp/duck_poses.json
 ```
 
-開 `http://127.0.0.1:8765/`，預設分頁是「操控」。加 `--fake-mission` 讓假 duckd 模擬「導航在開車」（mock，沒有地圖與路徑規劃：啟動 8 s 後用 `source: mission` 慢慢繞圈 30 s，結束或被人接手後 20 s 再來一次），看「導航任務進行中」橫幅與人接手；測試裡用 `fake-mission {action: start|stop}` 指令。加 `--fake-duckd-old` 看 A2a 之前的 duckd（A2a 部署到 Pi 之前的狀態）時頁面怎麼寫不能用的原因。假 duckd 預設是「醒著時段」（mock，不看時鐘）：頭出力而且閒置時會回到對話姿勢、每 30 s 換一個方向東張西望（真的 duckd 是 20～40 s 隨機、平滑）；對 socket 送 `{"cmd": "fake-awake", "period": "rest"}`、`{"reason": "clock_unsynced"}`、`{"enabled": false}`、`{"present": false}`（拿掉 `awake` 欄位，像 #301 之前的 duckd）看其他狀態；送 `{"cmd": "fake-awake", "veto": "battery_warn"}`（或 `battery_critical`、`temperature`、`head_block:<原因>`、`break` 加 `break_remaining_s`，`null` 解除）看整天抬頭被擋、頭放下休息時頁面怎麼寫（mock：不量電壓、溫度）；`{"cmd": "fake-power", "warn_v": 7.0}` 改電池預警門檻。休息時段擋 Nous 動頭：`{"cmd": "fake-awake", "period": "rest", "block": "look"}`（`block` 模擬一個被擋的指令，只計數）、`{"local_conversation": true}`（本機喚醒的對話中，不擋）。
+開 `http://127.0.0.1:8765/`，預設分頁是「操控」。加 `--fake-mission` 讓假 duckd 模擬「導航在開車」（mock，沒有地圖與路徑規劃：啟動 8 s 後用 `source: mission` 慢慢繞圈 30 s，結束或被人接手後 20 s 再來一次），看「導航任務進行中」橫幅與人接手；測試裡用 `fake-mission {action: start|stop}` 指令。加 `--fake-duckd-old` 看 A2a 之前的 duckd（A2a 部署到 Pi 之前的狀態）時頁面怎麼寫不能用的原因。假 duckd 預設是「醒著時段」（mock，不看時鐘）：頭出力而且閒置時會回到對話姿勢、每 30 s 換一個方向東張西望（真的 duckd 是 20～40 s 隨機、平滑）；對 socket 送 `{"cmd": "fake-awake", "period": "rest"}`、`{"reason": "clock_unsynced"}`、`{"enabled": false}`、`{"present": false}`（拿掉 `awake` 欄位，像 #301 之前的 duckd）看其他狀態；送 `{"cmd": "fake-awake", "veto": "battery_warn"}`（或 `battery_critical`、`temperature`、`head_block:<原因>`，`null` 解除）看整天抬頭被擋、頭放下休息時頁面怎麼寫（mock：不量電壓、溫度）；`{"cmd": "fake-power", "warn_v": 7.0}` 改電池預警門檻。休息時段擋 Nous 動頭：`{"cmd": "fake-awake", "period": "rest", "block": "look"}`（`block` 模擬一個被擋的指令，只計數）、`{"local_conversation": true}`（本機喚醒的對話中，不擋）。
 假 duckd 的表情清單從 `robot/eyes/duck_eyes` 產生（要能 import numpy）；匯入不了時表情區照實寫原因，其他功能照常。
 需要 Python 3.10 以上；`duck_tracks` 從 repo 的 `robot/tracks/` 自動找到，不用另外安裝。
 

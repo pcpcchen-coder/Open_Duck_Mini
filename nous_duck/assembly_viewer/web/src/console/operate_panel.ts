@@ -109,15 +109,11 @@ export function batteryRestNote(warnV: number | null | undefined): string {
 }
 
 /** 醒著時段整天抬頭被擋的原因（`awake.all_day.veto`，A 線 #313）→ 一句話 */
-export function awakeVetoText(veto: string, breakRemainingS: number | null | undefined, warnV?: number | null): string {
+export function awakeVetoText(veto: string, warnV?: number | null): string {
   if (veto === "battery_warn") return `電池預警。${batteryRestNote(warnV)}`;
   if (veto === "battery_critical") return `電池危險（快沒電）。${batteryRestNote(warnV)}`;
   if (veto === "temperature") return "頭部舵機過熱（≥ 55 °C）：至少休息 15 分鐘，再出力時仍高於 45 °C 就再休息";
   if (veto.startsWith("head_block:")) return `頭部保護（${veto.slice("head_block:".length)}）：保護解除才再抬`;
-  if (veto === "break") {
-    const left = breakRemainingS === null || breakRemainingS === undefined ? "" : `，還剩約 ${Math.max(1, Math.ceil(breakRemainingS / 60))} 分鐘`;
-    return `連續出力 2 小時，休息 10 分鐘${left}`;
-  }
   return veto;
 }
 
@@ -130,7 +126,7 @@ export function awakeText(a: AwakeState | null | undefined, warnV?: number | nul
   else if (a.period === "awake") {
     const allDay = a.all_day ?? a.dock_all_day; // dock_all_day：#313 之前的名字
     s = allDay?.veto
-      ? `醒著（時段 ${win}），但閒置時頭放下休息：${awakeVetoText(allDay.veto, allDay.break_remaining_s, warnV)}`
+      ? `醒著（時段 ${win}），但閒置時頭放下休息：${awakeVetoText(allDay.veto, warnV)}`
       : `醒著（時段 ${win}）：頭閒置時抬到對話姿勢、東張西望`;
   } else if (a.reason === "clock_unsynced") s = "休息：Pi 的時鐘還沒對時，不知道幾點，先當成休息";
   else s = `休息時段（醒著時段是 ${win}）`;
@@ -254,6 +250,11 @@ export class OperatePanel {
   private readonly exprNote = el("p", "small");
   private readonly exprGrid = el("div", "button-grid expr-grid");
   private readonly exprResult = el("div", "small");
+  private readonly lightState = el("p");
+  private readonly lightOn = el("button", "btn", "開燈");
+  private readonly lightOff = el("button", "btn", "關燈");
+  private readonly lightNote = el("div", "small");
+  private lightBusy = false;
   private readonly warn = el("div");
   private readonly table = el("div", "table-wrap");
   private readonly calib = el("div");
@@ -418,6 +419,18 @@ export class OperatePanel {
     expr.appendChild(this.exprGrid);
     expr.appendChild(this.exprResult);
     root.appendChild(expr);
+
+    // ---- 鴨子燈：開、關分成兩個按鈕，讀不到狀態時也知道按下去要的是什麼
+    const light = el("section", "op-section op-light");
+    light.appendChild(el("h3", undefined, "鴨子燈"));
+    const lightRow = el("div", "row-actions");
+    for (const [b, on] of [[this.lightOn, true], [this.lightOff, false]] as const) {
+      b.type = "button";
+      b.addEventListener("click", () => void this.setLight(on));
+      lightRow.appendChild(b);
+    }
+    light.append(this.lightState, lightRow, this.lightNote);
+    root.appendChild(light);
 
     // ---- 履帶舵機狀態
     const wheels = el("details", "op-section");
@@ -646,6 +659,39 @@ export class OperatePanel {
     }
   }
 
+  // ------------------------------------------------------------ 鴨子燈
+  private async setLight(on: boolean): Promise<void> {
+    if (this.lightBusy) return;
+    this.lightBusy = true;
+    if (this.t) this.renderLight(this.t);
+    try {
+      await this.send("light", { on }); // 結果與狀態都看下一次讀到的 tracks.light，不在這裡先改畫面
+    } finally {
+      this.lightBusy = false;
+      if (this.t) this.renderLight(this.t);
+    }
+  }
+
+  private renderLight(t: TracksState): void {
+    const li = t.light;
+    const ok = !!li?.ok;
+    this.lightState.textContent = !li
+      ? "不能控制燈：這個控制台沒有經 duckd 操控"
+      : !ok
+        ? li.reason ?? "原因不明"
+        : `現在：${li.on === null ? "未確認（讀不到燈的狀態）" : li.on ? "開" : "關"}${li.mock ? " · 模擬，沒有真的燈" : ""}`;
+    this.lightState.className = !ok ? "note note-warn" : "";
+    this.lightOn.disabled = this.lightOff.disabled = !ok || this.lightBusy;
+    const lines: string[] = [];
+    if (li?.last) lines.push(`上一次按「${li.last.requested ? "開燈" : "關燈"}」：${li.last.text}`);
+    if (ok && li?.problem) lines.push(`duckd 回報：${li.problem}`);
+    if (ok) {
+      lines.push("「開」是控制燈的腳位回讀到開。鴨子沒有感測器知道燈是不是真的亮了，要用眼睛看。");
+      if (!li?.mock) lines.push("緊急停止不會關燈。這盞燈還沒量過溫度，先不要長時間開著。");
+    }
+    this.lightNote.replaceChildren(...lines.map((x) => el("p", "muted", x)));
+  }
+
   private renderExprButtons(): void {
     const t = this.t;
     const list = t?.expressions ?? [];
@@ -785,6 +831,7 @@ export class OperatePanel {
 
     this.renderHead(t);
     this.renderExpr(t);
+    this.renderLight(t);
     this.renderWheels(t);
   }
 

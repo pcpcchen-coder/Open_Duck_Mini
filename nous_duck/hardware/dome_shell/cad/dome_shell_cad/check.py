@@ -18,7 +18,7 @@ import trimesh
 
 from . import params as P
 from . import shape as S
-from .deps import BC, BP, Manifold, box, from_trimesh, hp, to_trimesh
+from .deps import BC, BX, Manifold, box, from_trimesh, hp, to_trimesh
 
 OUT = Path(__file__).resolve().parents[2] / "envelope.json"
 STL = OUT.parent / "stl"
@@ -44,6 +44,7 @@ def sizes() -> dict:
     now += [h.to_cart(BC.head_points(False))]
     shell = [_verts(m) for m in S.body_parts().values()]
     lwh = lambda b: [round(float(v), 1) for v in b[1] - b[0]]  # noqa: E731
+    # BC._bbox 是箱型外殼的私有函式，這裡唯讀借用
     before = BC._bbox(now)
     sb = BC._bbox(shell)
     return {
@@ -51,6 +52,20 @@ def sizes() -> dict:
         "whole_after_lwh_mm": lwh(BC._bbox([before, *shell, h.to_cart(_verts(S.crown()))])),
         "body_cover_lwh_mm": lwh(sb),
         "body_cover_bounds_mm": sb.round(1).tolist(),
+        "whole_before_bounds_mm": before.round(1).tolist(),
+    }
+
+
+def front_reach() -> dict:
+    """圓肚往前伸到哪裡，和箱型外殼的前裙板、履帶前緣比。"""
+    x = lambda m: float(m.bounding_box()[3])  # noqa: E731
+    belly, skirt = x(S.body_parts()["belly"]), x(BX.placed()["front_skirt"])
+    belt = max(x(m) for m in BC.cart_solids()["track_belt"])
+    return {
+        "belly_front_x_mm": round(belly, 1),
+        "box_shell_skirt_front_x_mm": round(skirt, 1),
+        "further_forward_than_box_shell_mm": round(belly - skirt, 1),
+        "behind_track_front_mm": round(belt - belly, 1),
     }
 
 
@@ -284,7 +299,7 @@ def dock_check() -> dict:
         "gap_docked_mm": {k: round(float(env.min_gap(m, 80.0)), 1) for k, m in parts.items()},
         "hits_on_the_way_in": hit,
         "side_gap_cover_mm": round(DP.ARM_INNER_Y - P.RADIUS, 1),
-        "usb_hole_center_behind_cover_mm": round(P.SIDE_X0 - (-106.0 - 19.0), 1),  # 孔位見箱型外殼 check.dock_check
+        "usb_hole_center_behind_cover_mm": round(P.SIDE_X0 - P.USB_HOLE_X, 1),
     }
 
 
@@ -296,8 +311,8 @@ def own_clearance() -> dict:
     for p in BC.track_duck().parts:
         if p.name.startswith("body_"):
             others[p.name] = [from_trimesh(trimesh.Trimesh(p.vertices, p.faces))]
-    others["strong_belly_and_chest_box"] = [box(46, 56, -55, 55, 131.7, 274.7) + box(-114, 56, -55, 55, 131.7, 217.9)]
-    others["battery_box_outline"] = [box(-172, -114, -59.5, 59.5, 149.7, 274.7)]
+    others["strong_belly_and_chest_box"] = [box(*P.CHEST_BOX) + box(*P.STRONG_BELLY_BOX)]
+    others["battery_box_outline"] = [box(*P.BATTERY_BOX)]
     return {
         k: {"gap_mm": round(min(float(shell.min_gap(m, 60.0)) for m in v), 1), "overlap_mm3": round(sum(float((shell ^ m).volume()) for m in v), 1)}
         for k, v in others.items()
@@ -309,7 +324,7 @@ def assembly() -> dict:
     ms = S.body_parts()
     fixed = {k: list(v) for k, v in BC.cart_solids().items()}
     fixed["rail"] = [ms["rail_left"], ms["rail_right"]]
-    fixed["body"] = [box(-172, 56, -55, 55, 131.7, 274.7)]
+    fixed["body"] = [box(*P.BODY_BOX)]
     side, front = [], []
     for d in (0, 2, 5, 10, 15, 20, 25, 30, 40, 50, 60):
         a, b = ms["side_shell_left"].translate([0, d, 0]), ms["belly"].translate([d, 0, 0])
@@ -343,6 +358,7 @@ def run() -> dict:
         "generated_by": "nous_duck/hardware/dome_shell/cad (python -m dome_shell_cad.check)",
         "status": "設計 v0：未列印、未實機；重量與質心都是估計",
         "sizes": sizes(),
+        "front_reach": front_reach(),
         "mass": masses(),
         "stability": stability(),
         "neck": neck_moment(),
