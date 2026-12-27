@@ -141,7 +141,7 @@
   - 大電流的線要粗、要短，和 Pi 的線分開走；資料線兩端必須共地。
   - 開關要看**直流**額定，不是交流。
 - **用在哪裡**：【我們】WHEELTEC P05C 降壓板（5 V 5 A）供 Pi 4；[v2 接法](../hardware/wiring/pi-separate-power-v2.md)讓 Pi 用自己的電池。
-- **現況**：欠壓問題在實機發生過，換外接電源後消失（[紀錄 §3](validation/walk-turnR-2026-12-09-11.md)）。v2 接法是設計，文件寫還沒施工。
+- **現況**：欠壓問題在實機發生過，換外接電源後消失（[紀錄 §3](validation/walk-turnR-2026-12-09-11.md)）。v2 接法是設計；依文件（[ADR-0038](adr/ADR-0038-pd-15v-fast-charging.md)，2026-12-25）第二組電池還沒裝，現況未確認。
 - **深入**：[供電接線 v1](../hardware/wiring/README.md)（零件、線徑、推算）。
 
 ### 2.4 充電
@@ -156,11 +156,12 @@
 
   | 部分 | 層級 |
   |---|---|
-  | 背後觸點充電，5 V 直通 | 實機，使用中 |
+  | 充電座：背後觸點充電，5 V 直通 | 實機，使用中 |
+  | 鴨子上的充電板：2S 8.4 V 升壓板，2 A 版（輸入 3～6 V，充電約 1.1 A） | 使用中。文件只記規格，沒有記廠牌；4 A 版依文件（2026-12-25）已下訂，有沒有換上未確認（[零件表](../hardware/wiring/README.md)、[ADR-0038](adr/ADR-0038-pd-15v-fast-charging.md)） |
   | 用插座的耗電判斷有沒有在充電 | 實機（[紀錄](validation/voice-look-and-dock-plug-2026-12-25.md)） |
   | 偵測到鴨子才送電（XIAO RP2040、AO4407A、INA219、自恢復保險絲） | 設計，沒有做 |
   | USB-C PD 15 V 快充（STUSB4500 或 CH224K 取電） | 設計（[ADR-0038](adr/ADR-0038-pd-15v-fast-charging.md)） |
-  | IP2369 充電模組 | 候選，文件寫還沒買到（[設定重點](../hardware/wiring/ip2369-module.md)） |
+  | IP2369 模組，PD 快充用的充電板候選 | 依文件（2026-12-26）還沒買到、沒有實測，現況未確認（[設定重點](../hardware/wiring/ip2369-module.md)） |
 
 - **深入**：[充電座電路](../hardware/dock/wiring/README.md)、[15 V 版接線](../hardware/dock/wiring/pd15-v1.md)。
 
@@ -225,8 +226,8 @@
   - 程式當掉由 systemd 重開；停止時要先把硬體放到安全狀態。
   - 可以限制服務的權限，例如檔案系統唯讀、只准連本機。
   - 查問題先看 `systemctl status` 與 `journalctl`。
-- **用在哪裡**：【我們】`duckd`（身體主程式）、`duck-console`、`duck-settings`、`duck-voice`、`duck-doa`、`duck-terminal`。
-- **現況**：實機，開機常駐。用 CPU 核心與記憶體上限隔開各服務是設計，數字待量測。
+- **用在哪裡**：【我們】`duckd`（身體主程式）、`duck-console`、`duck-settings`、`duck-voice`、`duck-doa`、`duck-terminal`、`duck-camera`；導航服務 `duck-nav` 裝了但沒有啟用。
+- **現況**：實機，除了導航都設成開機啟動。用 CPU 核心與記憶體上限隔開各服務是設計，數字待量測。
 - **深入**：[部署說明](../robot/deploy/pi4/README.md)、[duckd](../robot/duckd/README.md)、[聲音服務盤點](validation/pi4-audio-state-2026-11-29.md)。
 
 ### 3.3 Python 環境與鎖版本
@@ -460,7 +461,7 @@
   - 縮小畫面可以大幅加快，代價是遠處的臉可能找不到。
   - 從像素換成角度要用相機內參；要讓頭跟著轉，還要平滑、選人，並處理一時跟丟。
 - **用在哪裡**：【我們】YuNet 模型（OpenCV `FaceDetectorYN`），縮到 320 像素寬；看著人的控制器在 `robot/behaviors/look_at.py`。
-- **現況**：偵測方位是實機，每張約 41 毫秒，偵測率沒量清楚。頭跟著臉轉只有單元測試與模擬，目前先不做。
+- **現況**：偵測方位是實機，每張約 41 毫秒，偵測率沒量清楚。頭跟著臉轉只有單元測試與模擬，使用者 2026-11-29 決定先不做。回報「有沒有看到臉」只有單元測試，功能關著，等鏡頭實機量測後才開。
 - **深入**：[鏡頭紀錄 §5～§6](validation/camera-ar0144-2026-11-29.md)、[看著人的模擬](validation/look-at-sim-2026-11-16.md)。
 
 ### 6.5 單張照片問答
@@ -605,7 +606,7 @@
   - 按鈕顯示的是回讀到的狀態，不是「按了什麼」。
   - 會讓機器動的操作採「按住才動、放開就停」，並持續送心跳。
 - **用在哪裡**：【我們】[設定頁](../robot/settings/README.md)（[ADR-0019](adr/ADR-0019-duck-settings-page.md)）與[控制台](../robot/servo_console/README.md)，伺服器都只用 Python 標準函式庫。
-- **現況**：實機使用中。履帶搖桿、表情按鈕與地圖點選沒有在實機點過。
+- **現況**：實機使用中。「履帶」分頁在 2026-12-19 架空試開過（[台架測試](../hardware/tracks/bench-test.md)）；12-26 更新後的版本，搖桿、表情與地圖點選沒有實機操作紀錄。
 - **深入**：[控制台更新紀錄](validation/console-update-2026-12-26.md)。
 
 ### 9.4 版本化的協定 duck-link
