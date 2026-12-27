@@ -31,7 +31,7 @@ This duck accepts the `photo` command and the feature switch is on. Nous sends i
 
 - The `ack` comes back at once and only means the **request was accepted**, not that a picture was taken. It does not wait because taking one can need several seconds.
 - Not a conversation started by the wake word: `rejected`, `not_present`.
-- Other rejections use `not_allowed` with a `cause`: `photo_pending`, `photo_limit`, `conversation_too_long`. The duck also rejects it during a spoken move, navigation or an errand, or while the tracks are moving.
+- Other rejections use `not_allowed` with a `cause`: `photo_pending`, `photo_limit`, `conversation_too_long` (no longer sent by duckd as of 2026-12-28). The duck also rejects it during a spoken move, navigation or an errand, or while the tracks are moving.
 - `close` gets only an `ack`, with no `photo` message afterwards.
 
 ### 2.3 New message type `photo` (duck → Nous)
@@ -143,5 +143,5 @@ This is not part of duck-link; it is here for line A to check. The camera servic
 
 ## 7. Replies from each line
 
-1. **Line A** (2026-12-26, passed on by the integration line): §6 works; one frame per picture preferred. The reasons, time limits, `cause` values and the still head above follow line A's conclusions. "At most 20 per conversation" and "no pictures after 10 minutes of conversation" were set by line A, not decided by the user.
+1. **Line A** (2026-12-26, passed on by the integration line): §6 works; one frame per picture preferred. The reasons, time limits, `cause` values and the still head above follow line A's conclusions. "At most 20 per conversation" and "no pictures after 10 minutes of conversation" were set by line A, not decided by the user. 2026-12-28: the number can now be set on the settings page (default 20), and the 10-minute rule was removed.
 2. **Line B** (2026-12-26, passed on by the integration line): the new message type works; agrees with line A's reasons, `cause` values and time limits. The table in §3 and the mapping in §4 follow line B's comments. The whole Nous tool has a 35-second limit, including 10 for looking at the picture.

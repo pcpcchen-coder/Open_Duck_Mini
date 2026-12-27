@@ -183,7 +183,7 @@ duck-link 一框上限 64 KiB（65,536 bytes），base64 會變成 4/3 倍，所
 | 部分 | 狀態 | 驗證層級 |
 |---|---|---|
 | 鏡頭服務的「拍一張」與「可以拍照」訊號（`--photo`，預設關） | 寫好了 | 單元測試（合成畫面 mock、假 duckd） |
-| duckd：指令、`status.photo`、收照片（`--photo`，預設關） | 寫好了（[#479](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/479)） | 單元測試（假的鏡頭服務、隨機位元組當照片、MockBody） |
+| duckd：指令、`status.photo`、收照片（`--photo`，預設關） | 寫好了（[#479](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/479)）；2026-12-28 起開關與張數讀設定頁（`camera.photo`、`camera.photo_per_talk`），沒寫才看 `--photo` | 單元測試（假的鏡頭服務、隨機位元組當照片、MockBody） |
 | duck-link schema | 寫好了（[協定 README](../../protocol/README.md#對話裡拍一張2026-12-26不升版號)），A、B 線都看過 | 單元測試（例子） |
 | Nous：工具、收照片、交給模型（`NOUS_DUCK_SEE`，預設關） | 寫好了（[AIOS #192](https://github.com/pcpcchen-coder/AIOS/pull/192)），8791 還沒更新 | 單元測試（mock 鴨子、假的看圖模型、合成位元組）；真的雲端[送過一張合成圖](../validation/photo-cloud-synthetic-2026-12-26.md)，看得懂 |
 | 三邊接在一起 | 在 Mac 上跑過，52 項通過（[2026-12-26 紀錄](../validation/photo-e2e-mac-2026-12-26.md)） | 兩端真的行程在 Mac 上對接；鏡頭畫面、身體、青色環與看圖後端都是 mock |

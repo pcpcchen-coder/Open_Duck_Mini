@@ -131,7 +131,7 @@ def check_errand_args(p, args) -> None:
 def build(args) -> tuple[Duckd, LinkRunner]:
     profile, profile_notes = load_profile(args)
     # 頭部限制：命令列有給就用命令列；否則用鴨子設定（ADR-0019）；都沒有就是 30°/s、不設視窗（原本的預設）
-    settings = SettingsInput(args.settings_dir) if getattr(args, "settings_dir", None) else None
+    settings = SettingsInput(args.settings_dir, photo_arg=getattr(args, "photo", False)) if getattr(args, "settings_dir", None) else None
     if settings is not None:
         if args.head_speed_deg is None:
             args.head_speed_deg = settings.startup["head.speed_deg_s"]
@@ -264,9 +264,8 @@ def build(args) -> tuple[Duckd, LinkRunner]:
             logging.warning("履帶驅動啟用（%s；duckd 的履帶驅動只有單元測試＋模擬匯流排驗證過）", cal.describe())
     apply_nav(core, args)
     core.light = light_from_args(args)
-    core.photos.enabled = bool(getattr(args, "photo", False))
-    if core.photos.enabled:
-        logging.warning("對話裡拍照：打開（照片會交給 Nous；在 Mac 上用模擬的鏡頭與身體對接過，實機還沒驗證）")
+    # 有設定來源時由 settings.poll 決定（沒寫才照 --photo）；`duck_settings` 匯入不了就不知道使用者有沒有關掉，當成關
+    core.photos.configure(enabled=settings is None and bool(getattr(args, "photo", False)))
     core.body_profile_notes = profile_notes
     if profile.legless:
         logging.warning("機體設定：拆腿版（%s）。不碰 ID 12～14、22～24；%s；雙足步態停用",
@@ -275,6 +274,8 @@ def build(args) -> tuple[Duckd, LinkRunner]:
     core.settings_status = settings.status() if settings is not None else None
     if settings is not None:
         settings.poll(core, force=True)
+    if core.photos.enabled:
+        logging.warning("對話裡拍照：打開（照片會交給 Nous）")
     if getattr(args, "settings_dir", None):
         from .moves import MovesSource  # noqa: PLC0415
 
@@ -348,7 +349,7 @@ def main() -> int:
     p.add_argument("--nav-front-camera", action="store_true", help="用說的出發：tapgo run 加 --front-camera")
     add_light_args(p)
     p.add_argument("--photo", action="store_true",
-                   help="對話裡叫鴨子看東西時拍一張，**照片會交給 Nous**（ADR-0039，預設關）。duckd 不開鏡頭，還要有加了 --photo 的鏡頭服務；使用者同意之前不要開")
+                   help="對話裡叫鴨子看東西時拍一張，**照片會交給 Nous**（ADR-0039，預設關）。設定頁有寫 camera.photo 時以設定為準。duckd 不開鏡頭，還要有加了 --photo 的鏡頭服務；使用者同意之前不要開")
     p.add_argument("--dock-installed", action="store_true",
                    help="充電座已裝好、實機回充驗過（ADR-0032 §2.4）。沒加：return_home 一律拒絕（dock_not_installed），車不動")
     p.add_argument("--pi-supply", choices=("unknown", "shared_servo_battery", "separate_unmetered"), default="unknown",

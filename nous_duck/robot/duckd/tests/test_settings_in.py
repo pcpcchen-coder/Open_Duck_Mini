@@ -54,7 +54,7 @@ def test_startup_values_come_from_settings_and_are_reported(tmp_path):
     assert si.poll(h.core, force=True)
     assert h.core.sound.cfg.settle_s == 1.4 and h.core.features["gestures"] is False
     report = json.loads((tmp_path / "applied" / "duckd.json").read_text())
-    duckd_keys = {s.key for s in schema.SETTINGS if s.consumer == "duckd"}
+    duckd_keys = {s.key for s in schema.SETTINGS if "duckd" in (s.consumer, *s.also)}
     # 每一項 duckd 的設定都有回報。語音移動速度先由 duckd 支援，設定頁打開它（consumer 變成 duckd）前後都要過
     assert set(report["values"]) == duckd_keys | {"motion.voice_speed_cm_s"}
     assert report["values"]["head.speed_deg_s"] == 45.0 and report["values"]["hearing.settle_s"] == 1.4
@@ -99,6 +99,59 @@ def test_main_build_uses_settings_unless_command_line_overrides(tmp_path):
     core, _ = build(args(settings_dir=None))  # 沒有設定來源：和以前一樣（30°/s、不設視窗）
     assert core.arbiter.limits.head_max_speed == pytest.approx(math.radians(30)) and core.arbiter.limits.head_window is None
     assert core.settings_status is None and core.features == {"track_sound": True, "ignore_behind_docked": True, "gestures": True, "presence_head_motion": True, "speaking_bob": True, "head_auto_engage": False, "awake_head_up": True, "low_battery_alert": True, "voice_move": True}
+
+
+def _photo_core(directory, photo, text=None):
+    from duckd.__main__ import build
+
+    if text is not None:
+        (directory / "settings.json").write_text(text, encoding="utf-8")
+    return build(argparse.Namespace(
+        settings_dir=directory, photo=photo, head_speed_deg=None, head_window_deg=None, body="mock", no_eyes=True, no_percept=True,
+        eyes_panel=None, eyes_fps=1.0, percept_port=0, schema=None, duck_id="duck1", hardware_profile="stock_head_direct_hold",
+        allow_unverified_gestures=False, url="ws://127.0.0.1:1/duck-link", serial="", duck_config=Path("/nonexistent")))[0]
+
+
+@pytest.mark.parametrize("text, arg, on", [
+    (None, True, True), (None, False, False), ('{"values": {}}', True, True),  # 沒寫：照啟動參數
+    ('{"values": {"camera.photo": true}}', False, True), ('{"values": {"camera.photo": false}}', True, False),
+    ('{"values": {"camera.photo": "yes"}}', True, False), ("{壞掉", True, False), ("[]", True, False)])  # 寫壞、整個檔不能用：關
+def test_photo_switch_file_beats_argument_and_broken_means_off(tmp_path, text, arg, on):
+    core = _photo_core(tmp_path, arg, text)
+    assert core.photos.enabled is on and core.photos.limit == 20
+    values = json.loads((tmp_path / "applied" / "duckd.json").read_text())["values"]
+    assert values["camera.photo"] is on and values["camera.photo_per_talk"] == 20  # 來自啟動參數的也回報
+
+
+def test_photo_settings_change_while_running(tmp_path):
+    core, store = _photo_core(tmp_path, True), Store(tmp_path)
+    store.apply({"camera.photo": False, "camera.photo_per_talk": 5}, "web")
+    assert core.settings_input.poll(core) and core.photos.enabled is False and core.photos.limit == 5
+    store.apply({"camera.photo": True}, "web")
+    assert core.settings_input.poll(core) and core.photos.enabled is True
+    (tmp_path / "settings.json").write_text("{", encoding="utf-8")
+    assert core.settings_input.poll(core) and core.photos.enabled is False and core.photos.limit == 20
+    (tmp_path / "settings.json").unlink()
+    assert core.settings_input.poll(core) and core.photos.enabled is True  # 檔案不在＝沒寫
+
+
+def test_photo_with_an_old_or_missing_duck_settings(tmp_path, monkeypatch):
+    import duckd.settings_in as mod
+    from duck_settings.reader import View
+
+    def unknown_key(self, key, from_args):
+        raise KeyError(key)
+
+    for arg in (True, False):
+        with monkeypatch.context() as m:
+            m.delattr(View, "pick")  # 舊版：沒有 pick
+            assert _photo_core(tmp_path, arg).photos.enabled is arg
+        with monkeypatch.context() as m:
+            m.setattr(View, "pick", unknown_key)  # 有 pick，但不認得這一項
+            assert _photo_core(tmp_path, arg).photos.enabled is arg
+    monkeypatch.setattr(mod, "ensure_sibling_packages", lambda: (_ for _ in ()).throw(ImportError("no duck_settings")))
+    assert _photo_core(tmp_path, True).photos.enabled is False  # 讀不到使用者有沒有關掉：當成關
+    assert _photo_core(None, True).photos.enabled is True  # 沒有給設定資料夾：只看啟動參數
 
 
 def test_track_sound_switch_refuses_and_ends_tracking():

@@ -190,7 +190,7 @@ msg = front_obstacles_message(r, seq, t_capture, mock)   # ADR-0029 §8.2 的 JS
 | `camera.photo_idle_s`、`camera.photo_open_max_s` | 拍完多久關、最多連續開多久 | 約 1 秒 |
 
 - `camera.photo`：設定檔有寫就用設定；沒寫才看啟動參數 `--photo`，所以更新後不會無聲打開或關掉。有寫但不合格，或整個檔壞掉，都當成關。
-- `camera.photo` 在設定頁上還是規劃中，等 duckd 也會讀才開放；那之前照啟動參數。看臉、找標籤、門口只看啟動參數，也是規劃中。
+- `camera.photo` 鏡頭服務與 duckd 都會讀（2026-12-28），設定頁已開放；兩邊各自約 1 秒看一次檔案，誰先看到都可能。看臉、找標籤、門口只看啟動參數，也是規劃中。
 - `~/duck/settings/applied/duck-camera.json`：實際在用的值，設定頁靠它判斷「已生效」，有變才寫。
 - `/run/duck-camera/status.json`：即時狀態，在記憶體裡，每 2 秒與有變時寫；`at`（UNIX 秒）太舊就是讀不到。服務停了檔案就消失。
 

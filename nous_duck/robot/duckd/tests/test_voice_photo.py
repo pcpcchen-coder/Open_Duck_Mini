@@ -219,15 +219,111 @@ def test_failed_photos_do_not_use_up_the_limit(r):
     assert r.ph.taken == 0
 
 
-def test_too_long_conversation_and_second_request(r):
+def test_long_conversation_is_fine_and_second_request_waits(r):
     r.ask()
     first = r.rid
     a = r.ask()
     assert (a["reason"], a["cause"]) == ("not_allowed", "photo_pending") and r.photos(first) == []
     r.give()
     r.run(0.04)
-    r.core._local_conv["started_at"] -= 601
-    assert r.ask()["cause"] == "conversation_too_long"
+    r.core._local_conv["started_at"] -= 3600  # 沒有「對話超過 10 分鐘不拍」了
+    assert r.ask()["status"] == "accepted"
+
+
+# ------------------------------------------------------------ 設定頁的開關與張數
+def _set(r, **kv):
+    r.core.apply_settings({f"camera.{k}": v for k, v in kv.items()})
+
+
+def test_switching_off_and_on_takes_effect_without_a_restart(r):
+    _set(r, photo=False)
+    r.run(1.1)
+    assert "photo" not in [m for m in r.h.sent if m["type"] == "hello"][-1]
+    assert r.core.capabilities()["camera"] == {"status": "unsupported", "reason": "photo on request is off"}
+    assert r.ph.ready({"ready": True, "mock": True}) == {"ok": False, "code": "photo_off"}
+    assert r.ask()["cause"] == "photo_off" and r.core.settings_applied()["camera.photo"] is False
+    _set(r, photo=True)
+    r.run(1.1)
+    assert [m for m in r.h.sent if m["type"] == "hello"][-1]["photo"] is True
+    assert r.core.capabilities()["camera"]["status"] == "mock" and r.ask()["status"] == "accepted"
+
+
+def test_on_without_a_camera_service_is_not_called_usable(r):
+    r.serving = False
+    r.run(5.2)
+    assert r.core.settings_applied()["camera.photo"] is True and "拍不了" in r.core.settings_inactive()["camera.photo"]
+    assert r.core.capabilities()["camera"]["status"] == "unsupported"
+    r.ph.ready({"ready": False, "mock": False, "reason": "privacy"})
+    assert "總開關" in r.core.settings_inactive()["camera.photo"]
+    r.ph.ready({"ready": True, "mock": False})
+    assert "camera.photo" not in r.core.settings_inactive()
+    _set(r, photo=False)
+    r.run(6)
+    assert "camera.photo" not in r.core.settings_inactive()  # 關著就是關著，不用再說拍不了
+
+
+@pytest.mark.parametrize("order, reason", [("duckd", "cancelled"), ("camera", "privacy"), ("camera_unsent", "cancelled"), ("photo_unsent", "cancelled")])
+def test_switched_off_mid_shot_gives_exactly_one_answer_whoever_notices_first(r, order, reason):
+    """兩個服務各自約 1 秒讀一次設定，誰先看到都可能。"""
+    r.ask()
+    s = {k: r.status()[k] for k in ("session", "req", "want")}
+    refuse = {**s, "ok": False, "reason": "privacy"}
+    late = {"ok": False, "code": "unmatched"}
+    if order == "duckd":
+        _set(r, photo=False)
+        assert r.status() is None and r.give(**refuse) == late
+    elif order == "camera":
+        assert r.give(**refuse) == {"ok": True}
+        r.run(0.04)
+        _set(r, photo=False)
+    else:  # 結果已經交來、還沒送出去就被關掉
+        assert (r.give() if order == "photo_unsent" else r.give(**refuse)) == {"ok": True}
+        _set(r, photo=False)
+    r.run(13)
+    assert r.answer()["reason"] == reason and "jpeg_b64" not in r.answer()
+    assert r.status() is None and SECRET[:40] not in repr(vars(r.ph))
+
+
+def test_real_camera_side_closes_when_switched_off_here(r, monkeypatch):
+    taker, src, turn = _real_taker(r, monkeypatch)
+    r.ask("open")
+    turn(), turn()
+    r.run(0.04)
+    assert r.answer()["ok"] is True and taker.source is src
+    _set(r, photo=False)
+    turn()
+    assert taker.source is None and src.closed == 1
+
+
+def test_limit_from_settings_counts_photos_already_taken(r):
+    def shoot():
+        assert r.ask()["status"] == "accepted"
+        r.give()
+        r.run(0.04)
+        assert r.answer()["ok"] is True
+
+    for _ in range(3):
+        shoot()
+    _set(r, photo_per_talk=2)
+    assert r.ask()["cause"] == "photo_limit" and r.core.settings_applied()["camera.photo_per_talk"] == 2
+    _set(r, photo_per_talk=4)
+    shoot()
+    assert r.ask()["cause"] == "photo_limit"
+    r.h.cmd("presence", {"state": "idle"})
+    r.run(0.1)
+    r.converse()
+    shoot()  # 下一段對話重新算
+
+
+def test_odd_values_do_not_change_anything(r):
+    for v in ("yes", 1, None):
+        _set(r, photo=v)
+        assert r.ph.enabled is True
+    for v in (True, 2.5, "9", None):
+        _set(r, photo_per_talk=v)
+        assert r.ph.limit == voice_photo.PHOTO_LIMIT
+    _set(r, photo_per_talk=0)
+    assert r.ph.limit == 1
 
 
 def test_moving_refuses_and_starting_to_move_gives_up(r):
@@ -440,7 +536,7 @@ def test_camera_capability_follows_the_service(r):
 
     assert cap()["status"] == "mock"
     r.ph.ready({"ready": True, "mock": False})
-    assert cap()["status"] == "degraded" and "not verified" in cap()["reason"]
+    assert cap()["status"] == "degraded" and "only a few times" in cap()["reason"]
     r.ph.ready({"ready": False, "mock": False, "reason": "privacy"})
     assert cap()["status"] == "unsupported" and "privacy" in cap()["reason"]
     r.serving = False
