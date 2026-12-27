@@ -36,8 +36,8 @@ A 線提案第 1、8 節）回覆，讓頁面不用真的鴨子就能開發與�
   `fake-awake {present, enabled, period: awake|rest, reason: schedule|clock_unsynced}` 改；`present: false` 拿掉這個欄位，
   模擬 #301 之前的 duckd。**時段不看時鐘**，預設「醒著」。
 - 整天抬頭被擋（A 線 #313，ADR-0031 第二版 §2.5；mock）：`fake-awake {veto: battery_warn|battery_critical|temperature|
-  head_block:<原因>|break|null, break_remaining_s}` 設 `awake.all_day.veto`。醒著閒置、頭出力時設了 veto，頭照 duckd 放到
-  休息姿勢並放鬆（`last_rest` 記原因），之後不再東張西望；`break` 預設剩 600 s，到了自己解除。**不量電壓、溫度**，只為了在
+  head_block:<原因>|null}` 設 `awake.all_day.veto`。醒著閒置、頭出力時設了 veto，頭照 duckd 放到
+  休息姿勢並放鬆（`last_rest` 記原因），之後不再東張西望。`break_remaining_s` 一律 null（duckd 2026-12-27 起沒有定時休息）。**不量電壓、溫度**，只為了在
   預覽示範頁面怎麼寫原因。
 - 休息時段擋 Nous 的頭部指令（A 線 #315，ADR-0031 §2.7；mock）：`awake.rest_guard` 的 `active` 是「休息時段而且不在本機喚醒的
   對話裡」。假 duckd 沒有喚醒詞、也不真的擋指令：`fake-awake {local_conversation: true|false}` 模擬本機喚醒的對話，
@@ -92,8 +92,7 @@ RISE_WAIT_S = 12.0
 AWAKE_WINDOW = ["06:00", "23:00"]
 GLANCE_PITCH_MAX_DEG, GLANCE_YAW_MAX_DEG = 5.0, 10.0
 GLANCE_EVERY_S = 30.0
-AWAKE_VETOES = frozenset({"battery_warn", "battery_critical", "temperature", "break"})  # 再加 head_block:<原因>（ADR-0031 §2.5）
-AWAKE_BREAK_S = 10 * 60.0  # 連續出力 2 小時後休息多久（duckd 的 AWAKE_BREAK_S）
+AWAKE_VETOES = frozenset({"battery_warn", "battery_critical", "temperature"})  # 再加 head_block:<原因>（ADR-0031 §2.5）
 BATTERY_WARN_DEFAULT_V = 7.2  # duckd battery_watch.WARN_DEFAULT_V（設定頁 eyes.low_battery_warn_v 可改）
 BATTERY_REFUSE_V = 6.6  # duckd limits.VOLT_REFUSE_V
 REST_GUARD_WHATS = ("auto_engage", "look", "gesture", "track", "presence_motion")
@@ -334,7 +333,7 @@ class FakeDuckd:
     def _awake_idle(self) -> bool:
         a = self.awake
         return ("fake-awake" in self.cmds and a["present"] and a["enabled"] and a["period"] == "awake"
-                and self.presence == "idle" and self._awake_veto_now(self.clock()) is None)
+                and self.presence == "idle" and self.awake.get("veto") is None)
 
     @staticmethod
     def _glance(now: float) -> tuple[float, float]:
@@ -391,26 +390,17 @@ class FakeDuckd:
                 return {"ok": False, "reason": "invalid", "error": f"veto 要是 {'／'.join(sorted(AWAKE_VETOES))}／head_block:<原因>／null"}
             idle_before = self._awake_idle()
             a["veto"] = v
-            a["break_until"] = now + float(req.get("break_remaining_s", AWAKE_BREAK_S)) if v == "break" else None
             if v is not None and idle_before and self.engaged and not self._nav_requested(now):
-                a["last_rest"] = {"at": round(now, 2), "why": "max_engaged" if v == "break" else v}
+                a["last_rest"] = {"at": round(now, 2), "why": v}
                 self._c_rest({}, now)  # 和 duckd 一樣：放到休息姿勢、放鬆（簡化：不走放下的過程）
         return {"ok": True, "mock": True, "awake": self._awake_status(now)}
-
-    def _awake_veto_now(self, now: float) -> str | None:
-        a = self.awake
-        if a.get("veto") == "break" and a.get("break_until") is not None and now >= a["break_until"]:
-            a["veto"] = None  # 休息時間到
-        return a.get("veto")
 
     def _awake_status(self, now: float) -> dict | None:
         """status 的 `awake`：`_awake_view` 再填上整天抬頭被擋的原因（fake-awake veto；mock）。"""
         view = self._awake_view(now)
         a = self.awake
         if view is not None and view.get("all_day") is not None:
-            bu = a.get("break_until")
-            view["all_day"].update(veto=self._awake_veto_now(now), last_rest=a.get("last_rest"),
-                                   break_remaining_s=None if bu is None else round(max(0.0, bu - now), 1))
+            view["all_day"].update(veto=a.get("veto"), last_rest=a.get("last_rest"))
         return view
 
     # ------------------------------------------------------------ 看路請求（A 線 #295 的規則，簡化；mock）
