@@ -1953,6 +1953,9 @@ class Duckd:
                     self.eyes.set_fps(float(fps))
                 if isinstance(fps_rest, (int, float)) and not isinstance(fps_rest, bool):
                     self.eyes.set_fps_rest(float(fps_rest))
+                blink = values.get("eyes.auto_blink")
+                if isinstance(blink, bool):  # 沒有這個 key、型別不對：維持原本的（預設開）
+                    self.eyes.set_auto_blink(blink)
                 ring = {f: values[k] for k, f in self.eyes.RING_KEYS.items() if k in values}
                 if ring:  # 鏡頭開著的提示不受這些影響（duck_eyes.status.ring_spec）
                     self.eyes.set_ring_style(**ring)
@@ -2000,6 +2003,7 @@ class Duckd:
             out["eyes.brightness"] = self.eyes.brightness
             out["eyes.fps"] = int(round(self.eyes.fps))
             out["eyes.fps_rest"] = int(round(self.eyes.fps_rest))
+            out["eyes.auto_blink"] = self.eyes.auto_blink
             out.update(self.eyes.ring_settings())
             out.update(self.eyes.refresh_settings())
         return out

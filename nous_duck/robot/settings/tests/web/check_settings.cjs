@@ -250,6 +250,15 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   await scrollTo(card(page, "eyes.fps_rest"));
   await page.screenshot({ path: path.join(outDir, "settings-desktop-eyes-fps.png") });
 
+  // 自動眨眼（2026-12-27）：關掉後 duckd 即時套用，status 帶出渲染端目前的值；再打開
+  const blinkOf = async () => { const r = await ctl({ cmd: "status" }); return JSON.stringify(r).match(/"auto_blink":(true|false)/)?.[1]; };
+  ok("自動眨眼預設開、可以改、寫明關掉後哪些還會動", (await card(page, "eyes.auto_blink").locator(SW).isChecked()) && !(await card(page, "eyes.auto_blink").locator(SW).isDisabled()) && /眨單眼/.test(await card(page, "eyes.auto_blink").innerText()));
+  for (const want of [false, true]) {
+    await card(page, "eyes.auto_blink").locator(SW).setChecked(want, { force: true });
+    await page.click("#save");
+    ok(`自動眨眼${want ? "打開" : "關掉"}，duckd 即時套用`, await until(async () => (await chip(page, "eyes.auto_blink")) === "已生效" && (await blinkOf()) === String(want), 8000), [await chip(page, "eyes.auto_blink"), await blinkOf()]);
+  }
+
   // 眼睛外環：外觀可以挑，duckd 即時套用；「鏡頭開著」的提示不能從這頁關掉
   ok("眼睛區寫明鏡頭開著的青色外環不能關", /鏡頭開著.*不能從這裡關掉/.test(await page.locator("#sec-eyes .sec-desc").first().innerText()));
   await card(page, "eyes.ring.palette").locator("select").selectOption("warm");

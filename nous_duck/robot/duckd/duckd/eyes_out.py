@@ -61,6 +61,7 @@ class EyesOutput:
         #: 休息時的目標幀率（設定頁 eyes.fps_rest，2026-12-24 使用者要求）；`set_resting(True)` 而且沒有插播時才用
         self.fps_rest = FPS_REST_DEFAULT
         self._resting = False  # duckd 判斷的「休息中」（core._eyes_resting）
+        self.auto_blink = True  # 自動眨眼（設定頁 eyes.auto_blink）；畫每一幀時交給 EyeAnimator
         self.brightness = 1.0  # 畫面亮度（軟體調暗；背光沒有 PWM）
         self.ring_style = duck_eyes.RingStyle()  # 設定頁挑的外環外觀（鏡頭開著時只用到寬度）
         self._shown_at: collections.deque = collections.deque(maxlen=64)  # 最近送出的時間，算實際幀率
@@ -221,6 +222,11 @@ class EyesOutput:
         with self._lock:
             self.fps_rest = min(hi, max(lo, float(value)))
 
+    def set_auto_blink(self, enabled: bool) -> None:
+        """自動眨眼開關；下一幀生效（`EyeAnimator.set_auto_blink`）。眨單眼這類動作型表情照常。"""
+        with self._lock:
+            self.auto_blink = bool(enabled)
+
     def set_resting(self, resting: bool) -> None:
         """duckd 告訴眼睛現在是不是「休息中」（休息時段、沒有對話也沒有任務）。"""
         with self._lock:
@@ -323,6 +329,8 @@ class EyesOutput:
             self.set_fps(snap["fps"])
         if "fps_rest" in snap:
             self.set_fps_rest(snap["fps_rest"])
+        if "auto_blink" in snap:
+            self.set_auto_blink(snap["auto_blink"])
         if "resting" in snap:  # 父行程已經算進警示與指定表情（rest_fps_active）；子行程這邊沒有插播，直接照用
             self.set_resting(snap["resting"])
         if "ring_style" in snap:
@@ -378,6 +386,7 @@ class EyesOutput:
         with self._lock:
             t = self._t()
             self._anim.set_expression(self._current(), t)
+            self._anim.set_auto_blink(self.auto_blink, t)
             frame = self._anim.frame(t, self._de.Inputs(gaze=self._gaze, audio_level=self._audio_level))
             device = self._device
             brightness = self.brightness
@@ -503,7 +512,7 @@ class EyesOutput:
         with self._lock:
             camera = bool(self._device.camera_streaming)
         out: dict = {"panel": self.panel_kind, "frames": self.frames, **self.expression_state(),
-                     "brightness": self.brightness, "fps_target": self.effective_fps(), "fps_normal": self.fps,
+                     "brightness": self.brightness, "auto_blink": self.auto_blink, "fps_target": self.effective_fps(), "fps_normal": self.fps,
                      "fps_rest": self.fps_rest, "fps_mode": "rest" if self.rest_fps_active() else "normal", "camera_streaming": camera, "ring": self.ring,
                      "ring_style": self.ring_settings()}
         recent = [t for t in self._shown_at if time.monotonic() - t <= 3.0]
