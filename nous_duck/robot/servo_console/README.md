@@ -180,7 +180,7 @@ cd nous_duck/robot/servo_console && python3 -m servo_console --mock --bind 127.0
 機體設定 `legless`（上面的段落；`~/duck/body_profile.json` 或 `--body-profile legless`）時，控制台另外：
 - 頁面改用 `--html-legless`（`dist/duck_console_tracks.html`，`npm run build:console:tracks`）。雙足時頁面、API、行為和原本一樣。
 - 狀態多 `body`、`tracks` 欄位，沒有 `feet`（拆腿版沒有足底開關，也不開 GPIO）。動作多 `drive`、`drive_stop`、`drive_torque`、`drive_speed`、
-  `drive_turn {deg, turn_id}`、`drive_stop_mission`、`look {targets_deg}`、`express {name}`（雙足回 404）。
+  `drive_turn {deg, turn_id}`、`drive_stop_mission`、`look {targets_deg}`、`express {name}`、`light {on}`（雙足回 404）。
 
 **2026-12-19 使用者決定**（整合線轉述，原話）：「我要鴨子移動都要參考055(IMU) ，包含控制台．此外，對話的動作也都要可用！脖子的動作跟表情也要正常．不要再切開！」
 「我要鴨子整體可以一起控制，不要再分只控頭 或是只控輪子！通通一起控制！」頭頸和對話誰優先：選「最後指令優先」；「加表情按鈕」「要有音效」。
@@ -197,6 +197,7 @@ cd nous_duck/robot/servo_console && python3 -m servo_console --mock --bind 127.0
 | 轉到角度（±45°、±90°、180°、輸入框） | `drive-turn {deg, turn_id, duration 0.5}`，同一個 turn_id 每 0.15 s 重送當心跳；關分頁、切走、按停、動搖桿就停送，duckd 0.5 s 後停。結果：到了／取消／心跳斷／IMU 讀不到／安全停止／逾時。**轉向或按住搖桿時 3D 暫停重繪**（主執行緒留給心跳），轉完、放開再補畫 |
 | 頭頸四條滑桿（範圍用 duckd 回報的 `bounds_deg`） | 拖動時每 0.2 s 送 `look {targets_deg, hold_s 2}`；最後一個指令贏，放手 2 s 交還對話；Nous 的轉頭、動作可以蓋過。醒著時段（ADR-0031，A 線 #301）交還後頭會自己回到對話姿勢、每 20～40 s 東張西望一下，不停在拖到的角度。頭本來沒出力或停放時 duckd 照對話的方式自動接手（回 `auto_engaged`，頁面會寫）；「對話時讓頭出力」關著、緊急停止、跌倒、低電壓或過熱、頭正在放回休息姿勢時 duckd 拒絕，頁面照實顯示 |
 | 表情按鈕（只列 duckd `expressions` 裡 `nous_allowed` 的；有音效的標喇叭） | `express {name, duration_s 5, sound: true}`。眼睛和聲音分兩行：`played` true＝開始播了（第一段聲音已寫進播放裝置；沒有麥克風回讀）、false＝沒播＋原因、null＝不知道。原因代碼照 duck-voice 的 `REASON_ZH` 與 duckd 實際回的代碼翻成中文（`tests/test_sound_reasons.py` 核對兩邊一致），對不到的照原文顯示。等回覆時不拿鎖，不卡搖桿與心跳 |
+| 鴨子燈的「開燈」「關燈」 | `light {on}`。「現在：開／關」只用 duckd 回讀的腳位狀態（`status.light.on`，每 1 s；按完用回覆裡的回讀更新），不是「按了什麼」；讀不到寫「未確認」。鴨子沒有感測器知道燈真的亮了。duckd 沒加 `--light` 時按鈕停用，寫「這隻鴨子的燈還沒啟用」（2026-12-27 現在就是這樣，燈還沒裝）；`mock` 標「模擬」。緊急停止、調校模式都不影響燈 |
 | 履帶放鬆 | `drive-stop` |
 | 「導航任務進行中」的「停止導航」（duckd 回報開車的是導航時才出現） | `drive-stop {source: operator}`：車照減速斜坡停下後放鬆。導航下一筆指令會被擋，任務結束 |
 | 緊急停止／解除（頂端按鈕、Esc） | `estop`／`clear-estop`（履帶照斜坡停、頭也停） |
@@ -241,6 +242,7 @@ duckd 回 `ok:false`（讀值過期，或 duckd 沒加 `--tracks`、沒持有 IM
 
 驗證層級：
 - 經 duckd 操控：**單元測試**（假的 duckd：[`fake_duckd.py`](servo_console/fake_duckd.py)＋`tests/test_operate_duckd.py`、`tests/test_tracks_duckd.py`），以及**本機內建瀏覽器手動預覽**（假 duckd；轉到角度、拖滑桿、按表情、舊版 duckd 的原因顯示、轉向時 3D 暫停、導航任務橫幅與人接手）。**沒有自動化的無頭瀏覽器測試**。
+- 鴨子燈（2026-12-27）：單元測試（含和真的 duckd 程式比對回覆欄位）與無頭瀏覽器對假 duckd（mock）。**燈還沒買、還沒裝，沒有上鴨子**。預覽時加 `--fake-light` 才會啟用。
 - 誰在開車（2026-12-20）：單元測試＋假 duckd（mock）＋本機預覽。假 duckd 的仲裁和 duckd 的 `TrackDrive` 用同一串指令比對（`tests/test_fake_duckd_matches_duckd.py`）；**沒有上實機，也還沒和真的導航執行器（duck-nav）一起跑過**。
 - 實機（整合線轉述）：A 線 2026-12-19 把 v2（含 A2a、A2b、這個頁面）部署到 Pi，陀螺儀比例係數 0.972 寫進校正檔，**左轉 90° 驗收一次通過**（陀螺儀 89.12°，使用者目視剛好 90°）；**右轉、搖桿、頁面動頭頸、表情音效還沒在實機驗**。3D 暫停重繪與自動降畫質只在本機預覽看過，沒有在慢的裝置上驗。
 - 假 duckd 是 **mock**：回覆欄位對齊 A2a #245、A2b #248 的實際格式（`imu-status` 放最上層、`look` 的 `auto_engaged`、`status.head` 的 null 與 `auto_engage`、`express` 的 `sound` 欄位、`expressions` 的目前表情），`drive-status` 也有 `odometry`、`last`、`limits`、`ids`、`torque_off`、開車擁有權 `owner`／`preempted_count`／`last_preempted`（給導航執行器的閉迴路測試用，ADR-0028 §5 第 6、7 項；`tests/test_fake_duckd_matches_duckd.py` 直接和真的 duckd 程式比對欄位名稱）。注意 `last.cmd` 和真 duckd 一樣是斜坡、內迴路之後給輪子的值，不是客戶端送的值。裡面跑真的 `track_core`，但航向來源是模擬陀螺儀（輪速 × 0.61＋固定零偏，常數，不是地面模型），頭照 30°/s 走，沒有眼睛、沒有聲音（有音效的表情 `played` 一律 null、原因「mock」），頁面會標「假 duckd：mock」。

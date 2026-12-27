@@ -55,6 +55,9 @@ A 線提案第 1、8 節）回覆，讓頁面不用真的鴨子就能開發與�
 - 行駛中低電壓停車（A 線 #288 的規則與欄位）：`fake-power {drive_v}` 調低之後，扭力開著時每 0.25 s 讀一次，
   連續兩筆 < 7.3 V 就停車；`drive-status.last_stop.cause` 是 `low_voltage`，10 s 內 drive-start／drive-cmd／新的 drive-turn
   回 `{ok:false, reason:"low_voltage", retry_after_s}`。**電壓是假的**，只為了在預覽示範頁面怎麼顯示。
+- 鴨子燈 `light {on?}`（duckd/light.py、localctl.light_command，2026-12-27）：和真的 duckd 一樣**預設沒有啟用**
+  （`status.light` 是 null、指令回 `light_disabled`）。`fake-light {enabled: true}` 或控制台加 `--fake-light` 打開；
+  **沒有燈，也沒有 GPIO**，狀態標 `mock: true`。`fake-light {fault: open|write|mismatch|null}` 模擬腳位打不開、寫不進去、回讀不同。
 
 `flags` 可以關掉某些指令，模擬「舊版 duckd」（回 `unknown cmd`），測頁面怎麼顯示不能用的原因。
 """
@@ -113,7 +116,7 @@ LOOP_S = 0.05
 ALL_CMDS = frozenset({"status", "engage", "release", "rest", "estop", "clear-estop", "lend_bus", "reclaim_bus",
                       "drive-start", "drive-cmd", "drive-stop", "drive-status", "drive-turn", "imu-status",
                       "look", "express", "expressions", "rise", "fake-presence", "fake-imu", "fake-mission",
-                      "fake-power", "fake-head", "head-look", "fake-awake"})
+                      "fake-power", "fake-head", "head-look", "fake-awake", "light", "fake-light"})
 #: A2a 之前的 duckd（#241 合併後、A2a 部署到 Pi 之前的版本）有的指令
 PRE_A2_CMDS = frozenset({"status", "engage", "release", "rest", "estop", "clear-estop", "lend_bus", "reclaim_bus",
                          "drive-start", "drive-cmd", "drive-stop", "drive-status", "look", "express"})
@@ -238,6 +241,7 @@ class FakeDuckd:
         self.charging: bool | None = None  # mock：True／False／None（不知道），`fake-power {charging}` 改
         self.throttled: int | None = 0
         self.drive_v = 8.0
+        self.light = {"enabled": False, "on": False, "fault": None, "problem": None}  # 鴨子燈（mock，fake-light 改）
         self.lowv = {"consecutive": 0, "hold_until": None, "last_trip": None, "next_read": 0.0}
         if expressions is None:
             expressions, self.expr_error = load_expressions()
@@ -715,6 +719,7 @@ class FakeDuckd:
                 **({"look": self._look_view(now)} if "head-look" in self.cmds else {}),
             } if "look" in self.cmds and "drive-turn" in self.cmds else None,
             "rise_last": self.rise_last,
+            **({"light": self._light_view()} if "light" in self.cmds else {}),
             "battery_alert": {"level": self._battery_level(), "warn_v": self.warn_v, "refuse_v": BATTERY_REFUSE_V,
                               "filtered_v": self.pack_v, "reading_age_s": 0.4, "alerts": 0, "mock": True},
             **({"awake": self._awake_status(now)} if self.awake["present"] and "fake-awake" in self.cmds else {}),
@@ -723,6 +728,45 @@ class FakeDuckd:
                          "expression_until_s": None if self.expr_until is None else round(max(0.0, self.expr_until - now), 2)}
                         if "expressions" in self.cmds else {})},
         }
+
+    def _light_view(self) -> dict | None:
+        """形狀同 duckd 的 Light.view()；沒啟用是 None。"""
+        li = self.light
+        if not li["enabled"]:
+            return None
+        on = None if li["fault"] in ("open", "write") and li["problem"] else li["on"]
+        return {"pin": 16, "on": on, "mock": True, "status": "unsupported" if on is None else "mock",
+                "reason": li["problem"] if on is None else "simulated output", "problem": li["problem"]}
+
+    def _c_light(self, req, now):
+        li, on = self.light, req.get("on")
+        if not li["enabled"]:
+            return {"ok": False, "cause": "light_disabled", "error": "duckd 沒有打開鴨子燈（要加 --light gpio）"}
+        if on is None:
+            return {"ok": True, "light": self._light_view()}
+        if not isinstance(on, bool):
+            return {"ok": False, "cause": "invalid", "error": "on 要是 true 或 false"}
+        if li["fault"]:
+            cause, li["problem"] = {
+                "open": ("light_open_failed", "GPIO 16 打不開（mock）"),
+                "write": ("light_write_failed", "GPIO 16 讀寫失敗（mock）"),
+                "mismatch": ("light_readback_mismatch", "GPIO 16 回讀和要求的不同（mock）"),
+            }[li["fault"]]
+            return {"ok": False, "cause": cause, "error": li["problem"], "light": self._light_view()}
+        li.update(on=on, problem=None)
+        return {"ok": True, "light": self._light_view()}
+
+    def _c_fake_light(self, req, now):
+        """mock：啟用／停用鴨子燈、模擬壞掉。"""
+        li = self.light
+        if "fault" in req:
+            if req["fault"] not in (None, "open", "write", "mismatch"):
+                return {"ok": False, "reason": "invalid", "error": "fault 要是 open／write／mismatch／null"}
+            li["fault"] = req["fault"]
+            li["problem"] = "GPIO 16 打不開（mock）" if req["fault"] == "open" else None
+        if "enabled" in req:
+            li.update(enabled=bool(req["enabled"]), on=False)
+        return {"ok": True, "light": self._light_view()}
 
     def _c_engage(self, req, now):
         self.engaged, self.parked = True, False

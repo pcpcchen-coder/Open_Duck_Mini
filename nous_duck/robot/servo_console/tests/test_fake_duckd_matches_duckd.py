@@ -20,6 +20,8 @@ for p in (ROBOT / "duckd", ROBOT / "servo_console", ROBOT / "tracks"):
 
 from duckd.dock_plug import DockPlug  # noqa: E402
 from duckd.imu import DuckdImu  # noqa: E402
+from duckd.light import Light, MockPin  # noqa: E402
+from duckd.localctl import light_command  # noqa: E402
 from duckd.tracks import TrackDrive  # noqa: E402
 from servo_console.bus import MockBus  # noqa: E402
 from servo_console.fake_duckd import IMU_STALE_S, MOCK_CAL, FakeDuckd  # noqa: E402
@@ -391,3 +393,43 @@ def test_battery_charging_fields_match_real_duckd():
     fake.handle({"cmd": "fake-power", "plug_w": 12.0})
     a, b = real.battery_fields(1.0), fake.handle({"cmd": "status"})["state"]["battery"]
     assert set(a) == set(b) and set(b["dock_power"]) - set(a["dock_power"]) == {"mock"} and set(a["dock_power"]) <= set(b["dock_power"])
+
+
+def test_light_replies_match():
+    """鴨子燈：同一串指令餵真的 `light_command`（duckd 的 MockPin）和假 duckd，回覆要一模一樣。"""
+    fake, _, _ = fake_rig()
+    reqs = [None, True, True, False, "on", None]
+
+    def ask(on):
+        return fake.handle({"cmd": "light", **({} if on is None else {"on": on})})
+    assert [ask(on) for on in reqs] == [light_command(None, on) for on in reqs]  # 沒啟用
+    assert fake.handle({"cmd": "status"})["light"] is None
+    real = Light(16, MockPin)
+    real.open()
+    fake.handle({"cmd": "fake-light", "enabled": True})
+    for on in reqs:
+        assert ask(on) == light_command(real, on), on
+    assert fake.handle({"cmd": "status"})["light"] == real.view()
+
+
+@pytest.mark.parametrize("fault", ["open", "write", "mismatch"])
+def test_light_faults_match(fault):
+    class Bad(MockPin):
+        def __init__(self, pin):
+            if fault == "open":
+                raise OSError("fixture")
+            super().__init__(pin)
+
+        def write(self, on):
+            if fault == "write":
+                raise OSError("fixture")
+
+    fake, _, _ = fake_rig()
+    fake.handle({"cmd": "fake-light", "enabled": True, "fault": fault})
+    real = Light(16, Bad)
+    real.open()
+    a, b = fake.handle({"cmd": "light", "on": True}), light_command(real, True)
+    assert set(a) == set(b) and (a["ok"], a["cause"]) == (b["ok"], b["cause"])
+    assert set(a["light"]) == set(b["light"])
+    for k in ("on", "mock", "status"):
+        assert a["light"][k] == b["light"][k], k
