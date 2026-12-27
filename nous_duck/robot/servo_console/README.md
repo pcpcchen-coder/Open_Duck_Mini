@@ -166,7 +166,7 @@ cd nous_duck/robot/servo_console && python3 -m servo_console --mock --bind 127.0
 
 ## API
 
-`GET /api/state`、`GET /api/history`（電力歷史）；`POST /api/<動作>`（JSON）：`connect`、`release`、`estop`、`reset_estop`、`torque {joints, on}`、`targets {targets_deg}`、`hold`、`speed {deg_s}`、`kp {joints, kp}`、`offset {joint, delta_deg}`、`offsets_save`、`offsets_reload`、`pose_apply {key}`、`pose_save {name}`、`pose_delete {name}`、`sound {name}`。拆腿版另有 `drive {vx, yaw}`、`drive_stop`、`drive_torque {on}`、`drive_speed {mps}`、`drive_turn {deg, turn_id}`、`drive_stop_mission`、`look {targets_deg}`、`express {name}`（見下面「拆腿版的頁面」）、`homebase {op: show|check|set, at: [x, y] 或 [x, y, yaw]}`（見「拆腿版「家」分頁」，預設關閉）、`navgo {op: check|pose|pose_home|pose_set|start|stop|status, at, confirm}`（見「點地圖出發」，預設關閉）。`joints` 是關節名稱清單或 `"all"`。指令不能執行時回 409 與中文原因。
+`GET /api/state`、`GET /api/history`（電力歷史）；`POST /api/<動作>`（JSON）：`connect`、`release`、`estop`、`reset_estop`、`torque {joints, on}`、`targets {targets_deg}`、`hold`、`speed {deg_s}`、`kp {joints, kp}`、`offset {joint, delta_deg}`、`offsets_save`、`offsets_reload`、`pose_apply {key}`、`pose_save {name}`、`pose_delete {name}`、`sound {name}`。拆腿版另有 `drive {vx, yaw}`、`drive_stop`、`drive_torque {on}`、`drive_speed {mps}`、`motion_speed {key, cm_s}`、`drive_turn {deg, turn_id}`、`drive_stop_mission`、`look {targets_deg}`、`express {name}`（見下面「拆腿版的頁面」）、`homebase {op: show|check|set, at: [x, y] 或 [x, y, yaw]}`（見「拆腿版「家」分頁」，預設關閉）、`navgo {op: check|pose|pose_home|pose_set|start|stop|status, at, confirm}`（見「點地圖出發」，預設關閉）。`joints` 是關節名稱清單或 `"all"`。指令不能執行時回 409 與中文原因。
 
 ## 還沒做
 
@@ -403,6 +403,17 @@ cd nous_duck/robot/servo_console && python3 -m servo_console --mock --fake-duckd
   - 本機無頭瀏覽器（C 線 #287 的 `tapgo run`＋合成地圖＋假 duckd，mock）：點目的地與拖方向、出發到達並對準方向、到不了、停止、任務中重新整理頁面、在地圖上指定位置；四種出發前失敗、歷史降頻提醒、行駛中低電壓停車都看過。
   - 頭（`--fake-nav-look`，假 duckd 模擬導航程式的看路請求，mock）：行進中「頭：低頭看路中」（頭 −38°）→ 到了「頭：已抬回對話姿勢待命」（頭 0°）；行駛中低電壓停車「頭：沒有抬回對話姿勢（行駛中低電壓停車…）」；關掉模擬時「頭：抬著（導航程式沒有送看路請求…）」、結束後「這趟導航程式沒有送看路請求」；在「操控」分頁的停止列也看得到頭的狀態，按停止後頭抬回。
   - 沒有在 Pi 上跑過；真的 duckd 的 `rise`（#289）、低電壓停車（#288）、看路請求（#295）只對過格式，沒有實機。
+
+## 三種移動速度（2026-12-27）
+
+使用者要求在控制頁面上分開設定搖桿、語音、導航的速度。「操控」頁的「移動速度」有三個選單，單位公分／秒，選了就存進鴨子設定的 `motion.*`（[`motion_settings.py`](servo_console/motion_settings.py)），和設定頁「移動」區是同一個值。
+
+- **搖桿**：3～11，每 1 公分一格，預設 6。馬上生效，轉向上限照比例跟著變。以前控制台重啟就回到 6，現在會記住。設定頁改了，這裡約 1 秒內跟上。
+- **用說的、導航**：看得到、還不能改，要等 duckd 與導航程式讀這兩項。範圍是用說的 3～11、導航 4～10。
+- 範圍寫死在 `tracks.py`，設定檔裡的值用之前會再夾一次。傾斜、低電壓、前方有東西時的停車都不受影響。
+- 鴨子設定讀不到或是舊版：搖桿照樣能改，但不會存，頁面會說明。
+- `--mock` 沒給 `--settings-dir` 時用暫存資料夾，不碰真的設定。
+- 驗證層級：單元測試，加上無頭瀏覽器對模擬的控制台與設定頁。沒有在 Pi 上跑過，也沒有用新的速度在實機開過。
 
 ## 鴨子設定頁的腿部上下限（2026-12-01）
 

@@ -118,11 +118,11 @@ class ErrandLoop:
         """一段（`go`／`return`）＝一次 `tapgo run --errand`。結束後 `self.start` 是下一段的起點（同位姿檔）。"""
         st, b = self.start, self.body
         home = name == "return"
-        gx, gy = T.home_dock_goal(self.map, ER.SPEED, ER.TURN_RATE)[:2] if home else goal
+        gx, gy = T.home_dock_goal(self.map, T.DEFAULT_SPEED, ER.TURN_RATE)[:2] if home else goal
         dcfg = T.DockCfg()
         from_ = replace(st, pose=T.undock_end(self.map.dock, dcfg.undock_m), maybe_on_dock=False) if st.maybe_on_dock else st
-        chk = T.Checker(self.map, speed=ER.SPEED, turn_rate=ER.TURN_RATE).check(from_, gx, gy, None, here_ok=home, suggest=False)
-        nav = stage1_navigator(self.map, speed=ER.SPEED, turn_rate=ER.TURN_RATE, dr_max_distance_m=T.DEFAULT_MAX_DISTANCE, front_vision=True, door_check=True,
+        chk = T.Checker(self.map, speed=T.DEFAULT_SPEED, turn_rate=ER.TURN_RATE).check(from_, gx, gy, None, here_ok=home, suggest=False)
+        nav = stage1_navigator(self.map, speed=T.DEFAULT_SPEED, turn_rate=ER.TURN_RATE, dr_max_distance_m=T.DEFAULT_MAX_DISTANCE, front_vision=True, door_check=True,
                                tag_localization=self.tags_on, dock_align=self.align, dock_confirm_origin="voice", mission_timeout_s=max_s, **self.nav_over)
         nav.mock = True
         nav.loc.set_pose(st.pose, st.sigma_xy, st.sigma_yaw)

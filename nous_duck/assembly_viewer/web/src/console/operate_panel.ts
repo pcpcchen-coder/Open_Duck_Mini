@@ -78,6 +78,13 @@ export function soundReasonText(reason: string | null | undefined): string {
 }
 const PRESENCE: Record<string, string> = { idle: "待機", listening: "聽", thinking: "想", speaking: "說話", working: "工作中", sleeping: "睡覺" };
 
+/** 每一種速度什麼時候生效 */
+const SPEED_WHEN: Record<string, string> = {
+  "motion.joystick_speed_cm_s": "馬上生效，轉向上限跟著變",
+  "motion.voice_speed_cm_s": "下一次移動才生效",
+  "motion.nav_speed_cm_s": "下一趟出發才生效",
+};
+
 type Send = (action: string, body?: Record<string, unknown>) => Promise<Record<string, unknown> | null>;
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -227,7 +234,11 @@ export class OperatePanel {
   private readonly statusBox = el("div", "op-status");
   private readonly featureBox = el("div");
   private readonly torqueBtn = el("button", "btn");
-  private readonly speed = el("select");
+  private readonly speedBox = el("div", "op-speeds");
+  private readonly speeds = new Map<string, { row: HTMLElement; select: HTMLSelectElement; note: HTMLElement }>();
+  private readonly speedNote = el("p", "small");
+  /** 正在存的那一項：存好之前不用舊的狀態蓋回去 */
+  private savingSpeed: string | null = null;
   private readonly canvas = el("canvas", "joystick");
   private readonly pad = el("div", "drive-pad drive-pad-small");
   private readonly padButtons = new Map<string, HTMLButtonElement>();
@@ -280,12 +291,9 @@ export class OperatePanel {
       if (on && !confirm("履帶出力？請確認前後沒有東西、人在旁邊。")) return;
       void this.send("drive_torque", { on });
     });
-    const speedLabel = el("label", "toggle", "速度上限 ");
-    this.speed.setAttribute("aria-label", "履帶速度上限");
-    this.speed.addEventListener("change", () => void this.send("drive_speed", { mps: Number(this.speed.value) }));
-    speedLabel.appendChild(this.speed);
-    row.append(this.torqueBtn, speedLabel);
+    row.append(this.torqueBtn);
     drive.appendChild(row);
+    drive.append(el("h4", undefined, "移動速度"), this.speedBox, this.speedNote);
 
     const sticks = el("div", "op-sticks");
     this.canvas.width = this.canvas.height = 180;
@@ -661,6 +669,50 @@ export class OperatePanel {
   }
 
   // ------------------------------------------------------------ 畫面
+  /** 三種移動速度：選了就存，和設定頁「移動」區是同一個值。 */
+  private renderSpeeds(s: ConsoleState): void {
+    const m = s.motion;
+    for (const it of m?.items ?? []) {
+      let r = this.speeds.get(it.key);
+      if (!r) {
+        const row = el("div", "op-speed");
+        const label = el("label", undefined, it.label);
+        const select = el("select");
+        select.id = `speed-${it.key}`;
+        label.htmlFor = select.id;
+        for (let v = it.min; v <= it.max; v++) select.add(new Option(`${v} 公分／秒${v === it.default ? "（預設）" : ""}`, String(v)));
+        select.addEventListener("change", () => void this.saveSpeed(it.key, Number(select.value)));
+        const note = el("span", "muted small");
+        row.append(label, select, note);
+        r = { row, select, note };
+        this.speeds.set(it.key, r);
+        this.speedBox.appendChild(row);
+      }
+      r.select.disabled = !it.writable || this.savingSpeed === it.key;
+      if (document.activeElement !== r.select && this.savingSpeed !== it.key) r.select.value = String(it.value);
+      r.note.textContent = it.writable ? SPEED_WHEN[it.key] ?? "" : `還不能設定：${it.why}`;
+    }
+    this.speedNote.textContent = !m
+      ? "這版控制台程式沒有速度設定。"
+      : (m.saved ? "選了就會存起來，設定頁「移動」區是同一個值。" : "鴨子設定讀不到或是舊版：搖桿速度改了會套用，但沒有存，控制台重啟就回到預設。") +
+        "越快，停下來之前走得越遠；這裡的速度不會改變傾斜、低電壓這些停車保護。";
+  }
+
+  private async saveSpeed(key: string, cm: number): Promise<void> {
+    this.savingSpeed = key;
+    const select = this.speeds.get(key)?.select;
+    if (select) select.disabled = true;
+    try {
+      const ok = await this.send("motion_speed", { key, cm_s: cm });
+      const it = this.s?.motion?.items.find((x) => x.key === key);
+      if (ok && it) it.value = cm; // 下一次輪詢之前先照剛存的值顯示
+    } finally {
+      this.savingSpeed = null;
+      select?.blur();
+      if (this.s) this.renderSpeeds(this.s); // 沒存成：回到伺服器上的值
+    }
+  }
+
   render(s: ConsoleState): void {
     const t = s.tracks;
     if (!t) return;
@@ -686,10 +738,7 @@ export class OperatePanel {
     const torque = this.torqueOn();
     this.torqueBtn.textContent = torque ? "履帶放鬆" : "履帶出力";
     this.torqueBtn.disabled = !driveF.ok || (!torque && (this.estopped() || (!!t.heading && !this.f("heading").ok)));
-    if (this.speed.options.length !== t.limits.speed_choices_mps.length) {
-      this.speed.replaceChildren(...t.limits.speed_choices_mps.map((v) => new Option(`${v.toFixed(2)} m/s`, String(v))));
-    }
-    if (document.activeElement !== this.speed) this.speed.value = String(t.limits.speed_mps);
+    this.renderSpeeds(s);
     const can = this.canDrive();
     this.canvas.classList.toggle("is-disabled", !can);
     this.canvas.setAttribute("aria-disabled", String(!can));
@@ -726,7 +775,7 @@ export class OperatePanel {
         "p",
         "muted small",
         t.yaw_max_body
-          ? `這個速度檔位：前進上限 ${t.limits.speed_mps.toFixed(2)} m/s、車身轉速上限 ${t.limits.yaw_max_rad_s.toFixed(2)} rad/s（最高檔 ${t.yaw_max_body.toFixed(2)} rad/s，按檔位比例縮）`
+          ? `搖桿現在的上限：前進 ${t.limits.speed_mps.toFixed(2)} m/s、車身轉速上限 ${t.limits.yaw_max_rad_s.toFixed(2)} rad/s（最高檔 ${t.yaw_max_body.toFixed(2)} rad/s，按檔位比例縮）`
           : `前進上限 ${t.limits.speed_mps.toFixed(2)} m/s、轉向上限 ${t.limits.yaw_max_rad_s.toFixed(2)} rad/s（運動學，沒有航向回饋）`,
       ),
       el("p", "muted small", `加速 ${t.limits.accel_mps2} m/s²、減速 ${t.limits.decel_mps2} m/s²`),
