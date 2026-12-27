@@ -4,7 +4,9 @@
 - duckd 啟動與結束時一律是關。被強制砍掉時由 systemd 的 `ExecStopPost`（`python -m duckd.light off …`）關：
   核心在程式結束後可能留著腳位最後的輸出，不能靠它自己回到低電位。
 - **回讀的是 GPIO 腳位的電位，不是燈光**：鴨子沒有感測器知道燈真的亮了。線鬆了、模組壞了、5 V 沒來，回讀一樣是「開」。
-- 沒有時段或時間限制。停止、緊急停止、低電壓都不動燈；燈打不開也不影響其他功能，安全判斷不讀這裡的任何值。
+- 沒有時段或時間限制。**這片小板沒有散熱片，還沒量過溫度**：量過之前不要在實機上長時間點亮。過熱優先用硬體解決
+  （散熱片、降功率），解決不了才加限時（整合線 2026-12-27）。
+- 停止、緊急停止、低電壓都不動燈；燈打不開也不影響其他功能，安全判斷不讀這裡的任何值。
 
 驗證層級：單元測試（假的 GPIO）。零件還沒到，沒有上 Pi、沒有實機。
 """
@@ -21,7 +23,8 @@ DEFAULT_PIN = 16
 #: 已經接了別的東西的腳，選到就不開：BNO055（2、3），眼睛螢幕（5、6、26 與 SPI0 的 7～11），HAT EEPROM（0、1）
 PINS_IN_USE = {0: "HAT EEPROM", 1: "HAT EEPROM", 2: "BNO055", 3: "BNO055", 5: "眼睛螢幕", 6: "眼睛螢幕", 7: "眼睛螢幕",
                8: "眼睛螢幕", 9: "眼睛螢幕的 SPI0", 10: "眼睛螢幕", 11: "眼睛螢幕", 26: "眼睛螢幕"}
-UNVERIFIED = "GPIO output only, no light sensor; not verified on hardware"
+#: duck-link 的 reason 最多 120 字元
+UNVERIFIED = "GPIO output only, no light sensor; temperature not measured, do not leave on for long; not verified on hardware"
 
 
 def pin_problem(pin: int) -> str | None:

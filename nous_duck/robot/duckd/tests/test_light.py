@@ -54,6 +54,10 @@ def test_starts_off_and_switches_with_readback(pin):
     assert len(pin.made) == 1
 
 
+def test_reason_warns_about_heat_and_fits_the_protocol():
+    assert "temperature not measured" in L.UNVERIFIED and len(L.UNVERIFIED) <= 120
+
+
 def test_close_turns_off_and_refuses_later_commands(pin):
     li = L.Light(backend=pin)
     li.set(True)
