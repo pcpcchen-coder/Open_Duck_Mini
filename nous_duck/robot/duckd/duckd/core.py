@@ -481,7 +481,7 @@ class Duckd:
             wake_silence_s=self.wake_silence_s,
             look_relative=True,
             dock_power=True,
-            **({"move_limits": limits_view()} if self.drive_moves.supported else {}),
+            **({"move_limits": limits_view(self.drive_moves.speed_mps)} if self.drive_moves.supported else {}),
             **({"errands": self.errand_link.hello()} if self.errand_link is not None else {}),
             **({"photo": True} if self.photos.enabled else {}),
             **self._voice_hello(),
@@ -609,7 +609,7 @@ class Duckd:
     # ================================================================ 連線
     def _hello_signature(self):
         return (tuple(self.listed_gestures()), repr(self.public_moves()), repr(self._voice_hello()), self.wake_silence_s,
-                self.drive_moves.supported, self.errand_link is not None, self.photos.enabled)
+                self.drive_moves.supported, self.drive_moves.speed_mps, self.errand_link is not None, self.photos.enabled)
 
     def _maybe_resend_hello(self, now: float) -> None:
         """動作清單、語音辨識詞或喚醒後等待秒數變了（對應表改了、頭接手或放開、功能開關、設定頁）→ 重送 hello

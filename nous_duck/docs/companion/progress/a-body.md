@@ -1,8 +1,14 @@
 # A 線（身體）進度
 
-分支：`claude/duck-a-body-8fca8a`（只有本機提交）。程式：[`robot/duckd/`](../../../robot/duckd/README.md)。驗證：[duckd-2026-11-25](../../validation/duckd-2026-11-25.md)。設計：[ADR-0014](../../adr/ADR-0014-duckd-head-direct-and-single-process.md)。最後更新：2026-12-26。
+分支：`claude/duck-a-body-8fca8a`（只有本機提交）。程式：[`robot/duckd/`](../../../robot/duckd/README.md)。驗證：[duckd-2026-11-25](../../validation/duckd-2026-11-25.md)。設計：[ADR-0014](../../adr/ADR-0014-duckd-head-direct-and-single-process.md)。最後更新：2026-12-27。
 
 > 先看下面「2026-12-26」「2026-12-25」兩段。再往下是 2026-11-26～27 的舊紀錄，保留當時的寫法；中間一個月的進度沒有寫在這裡，見[驗證紀錄索引](../../validation/README.md)與 duckd 的 README。
+
+## 2026-12-27
+
+- **語音移動的速度可以設**（使用者要求；只有單元測試，沒有上鴨子）：直行預設 0.06 m/s，可設 0.03～0.11；原地轉與距離上限不變。[速度上限盤點](../../validation/track-speed-limits-2026-12-27.md)。
+- **鏡頭服務設成開機自動啟動**（11:15，實機，使用者同意「可以，自動啟動」）：只改開機設定，服務沒有重啟、鏡頭沒有開。還沒有實際重開機驗證。
+- duckd 與設定頁由 E 線更新到 `3b3d8db3`（10:27，[紀錄](../../validation/auto-blink-on-duck-2026-12-27.md)），前一晚為重拍做的準備也一起上去了。「請鴨子看東西」的重拍還沒開始。
 
 ## 2026-12-26
 

@@ -125,6 +125,81 @@ def test_speed_is_capped_at_the_slow_speed_and_says_so(r):
     assert r.ack()["applied"]["speed_mps"] == 0.06 and r.ack()["clamped"] is True
 
 
+# ------------------------------------------------------------ 直行速度可以設（使用者 2026-12-27）
+@pytest.mark.parametrize("speed", [0.03, 0.06, 0.09, 0.11])
+@pytest.mark.parametrize("dist", [0.05, 0.5, -0.2])
+def test_straight_move_uses_the_set_speed_and_still_stops_at_the_distance(r, speed, dist):
+    r.core.drive_moves.set_speed(speed)
+    r.converse().go({"distance_m": dist})
+    assert r.ack()["applied"]["speed_mps"] == speed and "clamped" not in r.ack()
+    top = 0.0
+    for _ in range(round((abs(dist) / speed * 1.6 + 4) / 0.02)):
+        r.run(0.02)
+        top = max(top, abs(r.tracks.drive.left), abs(r.tracks.drive.right))
+    d = r.done()["data"]
+    assert d["result"] == "done" and d["actual"]["distance_m"] == pytest.approx(dist, abs=0.005)
+    assert top == pytest.approx(speed, abs=0.004)
+
+
+@pytest.mark.parametrize("asked, used", [(0.5, 0.11), (0.12, 0.11), (0.001, 0.03), (0, 0.03), (-1, 0.03)])
+def test_set_speed_is_clamped_to_the_hard_limits_in_duckd(r, asked, used):
+    r.core.drive_moves.set_speed(asked)
+    assert r.core.drive_moves.speed_mps == used
+
+
+@pytest.mark.parametrize("bad", [None, "0.09", True, float("nan"), float("inf")])
+def test_unusable_speed_keeps_the_current_one(r, bad):
+    r.core.drive_moves.set_speed(bad)
+    assert r.core.drive_moves.speed_mps == 0.06
+
+
+def test_speed_change_applies_to_the_next_move_only(r):
+    r.converse().go({"distance_m": 0.3})
+    r.core.drive_moves.set_speed(0.11)
+    r.run(0.5)
+    assert abs(r.tracks.drive.left) == pytest.approx(0.06, abs=0.002)
+    r.run(8)
+    r.go({"distance_m": 0.1}, "req_move_00002")
+    assert r.ack("req_move_00002")["applied"]["speed_mps"] == 0.11
+
+
+def test_nous_can_ask_for_slower_but_not_faster_than_the_set_speed(r):
+    r.core.drive_moves.set_speed(0.09)
+    r.converse().go({"distance_m": 0.05, "speed_mps": 0.05})
+    assert r.ack()["applied"]["speed_mps"] == 0.05 and "clamped" not in r.ack()
+    r.run(4)
+    r.go({"distance_m": 0.05, "speed_mps": 0.11}, "req_move_00002")
+    assert r.ack("req_move_00002")["applied"]["speed_mps"] == 0.09 and r.ack("req_move_00002")["clamped"] is True
+
+
+def test_set_speed_does_not_change_turning(r):
+    r.core.drive_moves.set_speed(0.03)
+    r.converse().go({"turn_deg": 90})
+    r.run(0.5)
+    assert r.tracks.core.turn.snapshot()["max_rate"] == 0.5
+
+
+def test_stop_phrase_at_the_top_speed_stops_within_two_centimetres(r):
+    """從 duckd 收到停止句算起（mock 匯流排）；從開口到辨識出來要多久不在這裡。"""
+    r.core.drive_moves.set_speed(0.11)
+    r.converse().go({"distance_m": 0.5})
+    r.run(1.5)
+    before = r.core.drive_moves._dist()
+    r.stop_phrase()
+    r.run(3)
+    assert r.done()["data"]["result"] == "stopped" and r.tracks.state == "off"
+    assert 0 < r.core.drive_moves._dist() - before < 0.02
+
+
+def test_hello_is_sent_again_with_the_new_speed(r):
+    r.run(1.2)
+    n = len([m for m in r.h.sent if m["type"] == "hello"])
+    r.core.drive_moves.set_speed(0.09)
+    r.run(1.2)
+    hellos = [m for m in r.h.sent if m["type"] == "hello"]
+    assert len(hellos) == n + 1 and hellos[-1]["move_limits"]["speed_mps"] == 0.09
+
+
 def test_locked_hip_servos_never_get_a_goal_speed_or_torque(r):
     r.bus.speed_writes.clear()
     r.converse().go({"distance_m": 0.1})
