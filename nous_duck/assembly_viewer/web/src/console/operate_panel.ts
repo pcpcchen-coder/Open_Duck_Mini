@@ -109,15 +109,11 @@ export function batteryRestNote(warnV: number | null | undefined): string {
 }
 
 /** 醒著時段整天抬頭被擋的原因（`awake.all_day.veto`，A 線 #313）→ 一句話 */
-export function awakeVetoText(veto: string, breakRemainingS: number | null | undefined, warnV?: number | null): string {
+export function awakeVetoText(veto: string, warnV?: number | null): string {
   if (veto === "battery_warn") return `電池預警。${batteryRestNote(warnV)}`;
   if (veto === "battery_critical") return `電池危險（快沒電）。${batteryRestNote(warnV)}`;
   if (veto === "temperature") return "頭部舵機過熱（≥ 55 °C）：至少休息 15 分鐘，再出力時仍高於 45 °C 就再休息";
   if (veto.startsWith("head_block:")) return `頭部保護（${veto.slice("head_block:".length)}）：保護解除才再抬`;
-  if (veto === "break") {
-    const left = breakRemainingS === null || breakRemainingS === undefined ? "" : `，還剩約 ${Math.max(1, Math.ceil(breakRemainingS / 60))} 分鐘`;
-    return `連續出力 2 小時，休息 10 分鐘${left}`;
-  }
   return veto;
 }
 
@@ -130,7 +126,7 @@ export function awakeText(a: AwakeState | null | undefined, warnV?: number | nul
   else if (a.period === "awake") {
     const allDay = a.all_day ?? a.dock_all_day; // dock_all_day：#313 之前的名字
     s = allDay?.veto
-      ? `醒著（時段 ${win}），但閒置時頭放下休息：${awakeVetoText(allDay.veto, allDay.break_remaining_s, warnV)}`
+      ? `醒著（時段 ${win}），但閒置時頭放下休息：${awakeVetoText(allDay.veto, warnV)}`
       : `醒著（時段 ${win}）：頭閒置時抬到對話姿勢、東張西望`;
   } else if (a.reason === "clock_unsynced") s = "休息：Pi 的時鐘還沒對時，不知道幾點，先當成休息";
   else s = `休息時段（醒著時段是 ${win}）`;

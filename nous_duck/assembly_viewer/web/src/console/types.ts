@@ -668,11 +668,11 @@ export interface AwakeRestGuard {
 
 export interface AwakeAllDay {
   wants: boolean;
-  /** temperature／battery_warn／battery_critical／head_block:*／break；null＝沒有擋 */
+  /** temperature／battery_warn／battery_critical／head_block:*；null＝沒有擋 */
   veto: string | null;
   engaged_s: number | null;
+  /** 2026-12-27 起一律 null（沒有定時休息了），頁面不顯示 */
   break_remaining_s: number | null;
-  /** why 也可能是 max_engaged（連續出力上限，之後 veto 是 break） */
   last_rest: { at: number; why: string } | null;
 }
 
