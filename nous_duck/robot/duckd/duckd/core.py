@@ -38,7 +38,7 @@ from .track import SoundTrackConfig, SoundTracker
 from .voice_mission import VoiceMissions, ack_reason
 from .dock_plug import DockPlug
 from .places import Places
-from .voice_move import VoiceMoves, limits_view
+from .voice_move import SPEED_KEY, VoiceMoves, limits_view
 from .voice_photo import VoicePhotos
 
 ensure_sibling_packages()
@@ -260,6 +260,7 @@ class Duckd:
         self.pi_supply = "unknown"
         #: 用說的短距離移動（duck-link `move`，ADR-0034）：有 --tracks 與 duck-voice 通道才支援
         self.drive_moves = VoiceMoves(self)
+        self.light = None  # 鴨子燈（light.py）；`--light` 才有。只由本機指令開關，安全判斷不讀它
         self.photos = VoicePhotos(self)  # 對話裡拍一張（ADR-0039）；`--photo` 才打開
         self._battery_next = -math.inf  # 下一次可以插播的時間
         self._battery_shown_level = "ok"  # 最近一次插播（並提示音效）時的等級：等級升高才再提示音效
@@ -481,7 +482,7 @@ class Duckd:
             wake_silence_s=self.wake_silence_s,
             look_relative=True,
             dock_power=True,
-            **({"move_limits": limits_view()} if self.drive_moves.supported else {}),
+            **({"move_limits": limits_view(self.drive_moves.speed_mps)} if self.drive_moves.supported else {}),
             **({"errands": self.errand_link.hello()} if self.errand_link is not None else {}),
             **({"photo": True} if self.photos.enabled else {}),
             **self._voice_hello(),
@@ -609,7 +610,7 @@ class Duckd:
     # ================================================================ 連線
     def _hello_signature(self):
         return (tuple(self.listed_gestures()), repr(self.public_moves()), repr(self._voice_hello()), self.wake_silence_s,
-                self.drive_moves.supported, self.errand_link is not None, self.photos.enabled)
+                self.drive_moves.supported, self.drive_moves.speed_mps, self.errand_link is not None, self.photos.enabled)
 
     def _maybe_resend_hello(self, now: float) -> None:
         """動作清單、語音辨識詞或喚醒後等待秒數變了（對應表改了、頭接手或放開、功能開關、設定頁）→ 重送 hello
@@ -1895,6 +1896,7 @@ class Duckd:
                 v = values.get(f"features.{name}")
                 if isinstance(v, bool):
                     self.features[name] = v
+            self.drive_moves.set_speed_cm_s(values.get(SPEED_KEY))  # 用說的前進、後退；沒有這個 key 就用預設
             neck, head = values.get("head.rest.neck_pitch_deg"), values.get("head.rest.head_pitch_deg")
             if all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in (neck, head)):
                 # 休息姿勢（設定頁「機體量測值」）：範圍由 schema 檢查過，這裡再夾一次到 rest_range
@@ -1982,6 +1984,7 @@ class Duckd:
             out["head.rest.neck_pitch_deg"] = round(math.degrees(self.rest_pose["neck_pitch"]), 1)
             out["head.rest.head_pitch_deg"] = round(math.degrees(self.rest_pose["head_pitch"]), 1)
         out.update({
+            SPEED_KEY: self.drive_moves.speed_cm_s,
             "head.presence_amplitude": self.presence_amplitude,
             "head.talk_pitch_deg": round(math.degrees(self.talk_pitch), 1),
             "head.look_hold_s": self.look_hold_s,

@@ -1215,6 +1215,20 @@ def test_outer_limit_follows_tapgo(make, limit):
     assert r.end(eid)[:2] == ("failed", "nav_timeout") and r.procs[0].stdin_closed
 
 
+@pytest.mark.parametrize("speed,kept", [(0.11, 0.11), (0.06, 0.06), (None, None), ("0.06", None), (True, None), (0, None), (float("nan"), None)])
+def test_run_records_the_navigation_speed(make, speed, kept):
+    r = make()
+    eid = r.depart()
+    r.procs[0].say(type="accepted", time_limit_s=100.0, speed_mps=speed)
+    r.beat()
+    r.run(0.1)
+    r.launcher.stop(eid, "cancelled")
+    r.go(2)
+    assert r.end(eid)[2].get("speed_mps") == kept
+    [run] = [x for x in r.svc.gate.store.doc["runs"] if x["id"] == eid]
+    assert run.get("speed_mps") == kept
+
+
 @pytest.mark.parametrize("bad", [None, "600", True, 0, -1, float("inf"), float("nan")])
 def test_bad_time_limit_is_ignored(make, bad):
     r = make()

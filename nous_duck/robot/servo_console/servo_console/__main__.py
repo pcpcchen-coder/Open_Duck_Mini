@@ -79,8 +79,9 @@ def main() -> None:
                    help="duckd 沒在跑時照舊直接連線（只在鴨子本機、確定 duckd 停著時用）。預設：連不上 duckd 就不連線")
     p.add_argument("--redirect-port", type=int, default=None,
                    help="從區網打開 / 時導到這個埠的設定頁（整合後的網址）；本機照舊給頁面（設定頁轉發用）")
-    p.add_argument("--settings-dir", type=Path, default=HOME / "duck" / "settings",
-                   help="鴨子設定的資料夾：讀「舵機」區的腿部上下限（只能收緊）。讀不到就照原本的範圍")
+    p.add_argument("--settings-dir", type=Path, default=None,
+                   help="鴨子設定的資料夾：讀「舵機」區的腿部上下限（只能收緊）、讀寫「移動」區的速度。預設 ~/duck/settings；"
+                        "--mock 沒給就用暫存資料夾，不碰真的設定")
     p.add_argument("--body-profile", choices=PROFILES, default=None,
                    help="機體設定：biped＝雙足、legless＝拆腿版（履帶）。沒給就讀 --body-profile-file；檔案也沒有就是雙足")
     p.add_argument("--body-profile-file", type=Path, default=BODY_PROFILE_PATH,
@@ -124,7 +125,14 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     profile = load_body_profile(args.body_profile_file, args.body_profile)  # 壞掉就丟例外、不啟動（不猜）
     joints = load_joints(args.joints)
-    joints = apply_duck_settings(joints, args.settings_dir)
+    if args.settings_dir is None:
+        args.settings_dir = HOME / "duck" / "settings"
+        if args.mock:  # 模擬的控制台也能存移動速度：不能改到真的設定
+            import tempfile  # noqa: PLC0415
+
+            args.settings_dir = Path(tempfile.mkdtemp(prefix="duck-settings-mock-"))
+            logging.warning("鴨子設定：模擬用的空設定（mock），在 %s", args.settings_dir)
+    joints, watcher, legs_used, legs_skipped = apply_duck_settings(joints, args.settings_dir)
     joints = filter_joints(joints, profile)
     if profile.legless:
         logging.warning("機體設定：拆腿版（%s）。不管 ID 12～14、22～24；ID 10、11、20、21 鎖定關扭力", profile.source)
@@ -230,6 +238,11 @@ def main() -> None:
     rest_voltage = RestVoltage(bus_factory, [j.servo_id for j in joints if 30 <= j.servo_id <= 33],
                                lambda: duckd_status_now(args.duckd_socket or DEFAULT_SOCKET),
                                (lambda: []) if args.mock else (lambda: scan_port_users([args.serial])))
+    motion = None
+    if tracks is not None:
+        from .motion_settings import MotionSettings  # noqa: PLC0415
+
+        motion = MotionSettings(controller, tracks, watcher, legs_used, legs_skipped)
     app = ConsoleApp(
         controller,
         Sensors(mock=args.mock, feet=not profile.legless),
@@ -245,6 +258,7 @@ def main() -> None:
         voltage_log=VoltageLog(voltage_dir, mock=args.mock),
         charge_log=ChargeLog(charge_dir, mock=args.mock),
         rest_voltage=rest_voltage,
+        motion=motion,
     )
     if args.connect:
         app.command("connect", {})  # 一樣先請 duckd 讓出
@@ -305,7 +319,9 @@ def start_fake_duckd(args):
 
 
 def apply_duck_settings(joints, settings_dir: Path):
-    """鴨子設定頁「舵機」區的腿部上下限（ADR-0019；只能收緊）。duck_settings 匯入不了或讀不到就照原本的範圍。"""
+    """鴨子設定頁「舵機」區的腿部上下限（ADR-0019；只能收緊）。duck_settings 匯入不了或讀不到就照原本的範圍。
+
+    回傳（關節, Watcher 或 None, 腿部實際在用的值, 沒採用的原因）；後三個給移動速度的設定接著用。"""
     import sys  # noqa: PLC0415
 
     from .joints import narrow_from_settings  # noqa: PLC0415
@@ -313,6 +329,7 @@ def apply_duck_settings(joints, settings_dir: Path):
     for cand in (Path(settings_dir) / "app", Path(__file__).resolve().parents[2] / "settings"):
         if (cand / "duck_settings").is_dir() and str(cand) not in sys.path:
             sys.path.append(str(cand))
+    w, used, skipped = None, {}, {}
     try:
         from duck_settings.reader import Watcher  # noqa: PLC0415
 
@@ -324,7 +341,7 @@ def apply_duck_settings(joints, settings_dir: Path):
         logging.info("鴨子設定（第 %s 版）：腿部上下限已套用 %d 項", w.view.revision, len(used))
     except Exception as exc:  # noqa: BLE001  設定壞了不能讓控制台起不來
         logging.warning("讀不到鴨子設定（%s）；腿部用原本的範圍", exc)
-    return joints
+    return joints, w, used, skipped
 
 
 if __name__ == "__main__":
