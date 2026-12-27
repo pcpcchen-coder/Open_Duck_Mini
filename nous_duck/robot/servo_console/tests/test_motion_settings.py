@@ -75,11 +75,16 @@ def test_only_the_three_speeds_can_be_written_here(rig, motion):  # noqa: F811
             rig.app.command("motion_speed", {"key": key, "cm_s": 6})
 
 
-def test_speeds_nobody_reads_yet_cannot_be_saved(rig, motion):  # noqa: F811
-    for key in (VOICE, NAV):
-        if not schema.BY_KEY[key].writable:
-            with pytest.raises(CommandError, match="規劃中"):
-                rig.app.command("motion_speed", {"key": key, "cm_s": 5})
+def test_voice_and_navigation_are_saved_without_touching_the_joystick(rig, motion):  # noqa: F811
+    rig.app.command("motion_speed", {"key": VOICE, "cm_s": 11})
+    rig.app.command("motion_speed", {"key": NAV, "cm_s": 10})
+    view = Store(motion.watcher.directory).load()
+    assert (view[VOICE], view[NAV], view[JOYSTICK]) == (11, 10, 6) and rig.t.speed_mps == 0.06
+    assert [i["value"] for i in motion.view()["items"]] == [6, 11, 10] and all(i["writable"] for i in motion.view()["items"])
+    assert VOICE not in applied(motion) and NAV not in applied(motion)  # 不是控制台在用，不替別人回報
+    for key, cm in ((NAV, 3), (NAV, 11), (VOICE, 2), (VOICE, 12)):
+        with pytest.raises(CommandError):
+            rig.app.command("motion_speed", {"key": key, "cm_s": cm})
 
 
 def test_hard_range_does_not_depend_on_the_settings_file(rig, motion):  # noqa: F811

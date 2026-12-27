@@ -238,6 +238,9 @@ def effects(view: View, directory: Path, services: dict[str, dict]) -> dict[str,
         if not s.consumer:
             out[s.key] = {"state": "none", "label": schema.STATUS_LABEL[s.status]}
             continue
+        if s.consumer == schema.NAV:  # 不是常駐服務，沒有回報可以核對：不寫「已生效」
+            out[s.key] = {"state": "next_run", "label": "導航下一趟出發時會讀"}
+            continue
         rep, alive = reports[s.consumer]
         active = services.get(s.consumer, {}).get("state") == "active"
         if not alive:
