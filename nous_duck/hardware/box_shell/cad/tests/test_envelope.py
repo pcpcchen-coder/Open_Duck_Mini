@@ -71,6 +71,10 @@ def test_camera_and_eyes_clear(r):
 def test_dock(r):
     d = r["dock"]
     assert d["hits_on_the_way_in"] == []
+    from dock_cad import params as DP
+
+    # V 形座可以上下調，三個高度都要掃到（之前鍵名寫錯，只掃了中間高度）
+    assert d["cradle_heights_scanned_mm"] == [-DP.CRADLE_ADJUST, 0, DP.CRADLE_ADJUST]
     assert min(d["gap_docked_mm"].values()) >= P.CLEAR_DOCK
     assert P.BOX_HALF_W + P.ARM_T < d["tracks_half_width_mm"]  # 連側飾都比履帶窄
 
