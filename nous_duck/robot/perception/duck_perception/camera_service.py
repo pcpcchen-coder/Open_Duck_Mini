@@ -193,7 +193,7 @@ class CameraService:
     #: 設定頁的鏡頭設定（`camera_settings`）；None＝不看設定，有 `photo` 就是開著（量測工具）
     settings: CameraSettings | None = None
     status_file: StatusFile | None = None
-    #: 校正檔：ok｜missing｜invalid｜mock
+    #: 校正檔：ok｜missing｜invalid
     calibration: str = "missing"
 
     def __post_init__(self) -> None:
@@ -302,7 +302,7 @@ class CameraService:
         try:
             self._values = v = self.settings.read()
         except Exception as exc:  # noqa: BLE001 設定出錯不能弄停鏡頭服務（前方障礙也在裡面）；拍照當成關
-            self._values = v = CameraValues(problems=(f"{type(exc).__name__}: {exc}"[:120],))
+            self._values = v = CameraValues(problems=(f"讀不到鏡頭設定，拍照已當成關：{type(exc).__name__}: {exc}"[:160],))
         if self.photo is not None:
             self.photo.idle_s, self.photo.open_max_s = v.photo_idle_s, v.photo_open_max_s
             if not v.photo:
@@ -507,7 +507,7 @@ def build_service(calib, calib_error: str | None, *, send_front: Callable[[dict]
 def calibration_state(path: Path, calib, error: str | None) -> str:
     if calib is None or error:
         return "invalid" if path.exists() else "missing"
-    return "mock" if calib.mock else "ok"
+    return "invalid" if calib.mock else "ok"  # 模擬用的校正檔不能當成真的
 
 
 def open_settings(directory: Path | None, photo_arg: bool, log: Callable[[str], None]) -> CameraSettings | None:

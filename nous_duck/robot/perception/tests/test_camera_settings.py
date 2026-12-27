@@ -9,24 +9,16 @@ import pytest
 
 from duck_perception import camera_service, camera_settings
 from duck_perception.camera_service import add_settings_path, calibration_state, read_privacy
-from duck_perception.camera_settings import IDLE_KEY, OPEN_MAX_KEY, PHOTO_KEY, PRIVACY_KEY, CameraSettings, StatusFile
+from duck_perception.camera_settings import IDLE_KEY, OPEN_MAX_KEY, PHOTO_KEY, PRIVACY_KEY, WHY_TEXT, CameraSettings, StatusFile
 
 from test_camera_service import BANNED, _strings
 from test_front_service import CALIB
 from test_photo import PhotoRig
 
 add_settings_path()
-from duck_settings import reader, schema  # noqa: E402
+from duck_settings import reader  # noqa: E402
 
 STATUS_KEYS = {"v", "at", "camera", "doing", "why", "calibration", "args_in_use"}
-
-
-@pytest.fixture(autouse=True)
-def registered(monkeypatch):
-    """設定套件還沒登記「鏡頭」分區時，補上假的登記（mock）；已經登記的照它的。"""
-    for key, kind, default, lo, hi in ((PHOTO_KEY, "bool", False, None, None), (IDLE_KEY, "int", 30, 10, 120), (OPEN_MAX_KEY, "int", 120, 30, 600)):
-        if key not in schema.BY_KEY:
-            monkeypatch.setitem(schema.BY_KEY, key, schema.Setting(key, "camera", key, kind, default, "mock", min=lo, max=hi, consumer="duck-camera"))
 
 
 def save(d, revision=1, **values):
@@ -67,12 +59,6 @@ def test_stored_setting_wins_and_bad_value_means_off(tmp_path, values, arg, want
     save(tmp_path, **values)
     v = CameraSettings(tmp_path, arg).read()
     assert v.photo is want and (v.from_args == (PHOTO_KEY,)) is from_args and bool(v.problems) is (values.get("camera__photo") == "yes")
-
-
-def test_settings_package_without_the_camera_section_uses_the_argument(tmp_path, monkeypatch):
-    monkeypatch.delitem(schema.BY_KEY, PHOTO_KEY)
-    save(tmp_path, camera__photo=False)
-    assert CameraSettings(tmp_path, True).read().photo is True
 
 
 def test_broken_file_turns_photo_off_and_missing_file_keeps_the_argument(tmp_path):
@@ -156,7 +142,7 @@ def test_camera_master_switch_closes_and_reopens(tmp_path):
     r.run_quiet(3.0)
     save(tmp_path, 2, camera__photo=True, privacy__camera=False)
     r.run_quiet(1.1)
-    assert not r.photo_open and live(tmp_path)["why"] == "privacy"
+    assert not r.photo_open and live(tmp_path)["why"] == WHY_TEXT["privacy"]
     save(tmp_path, 3, camera__photo=True, privacy__camera=True)
     r.want(req=2)
     r.run_quiet(4.0)
@@ -224,7 +210,7 @@ def test_report_says_why_photo_has_no_effect(tmp_path):
     r = rig(tmp_path)
     r.present = False
     r.run_quiet(0.5)
-    assert applied(tmp_path)["inactive"] == {PHOTO_KEY: "沒有接鏡頭"} and live(tmp_path)["why"] == "no_camera"
+    assert applied(tmp_path)["inactive"] == {PHOTO_KEY: "沒有接鏡頭"} and live(tmp_path)["why"] == WHY_TEXT["no_camera"]
     (tmp_path / "settings.json").write_text("{broken", encoding="utf-8")
     r.run_quiet(1.1)
     m = applied(tmp_path)
@@ -249,7 +235,7 @@ def test_status_follows_what_the_camera_is_doing(tmp_path):
     r = rig(tmp_path, calib=CALIB)
     r.run_quiet(0.2)
     m = live(tmp_path)
-    assert (m["camera"], m["doing"], m["why"], m["calibration"]) == ("off", "none", "idle", "missing")
+    assert (m["camera"], m["doing"], m["why"], m["calibration"]) == ("off", "none", "現在沒有事要用鏡頭", "missing")
     r.want("open")
     r.run_quiet(3.0)
     assert (live(tmp_path)["camera"], live(tmp_path)["doing"], live(tmp_path)["why"]) == ("on", "photo", None)
@@ -267,6 +253,22 @@ def test_status_tells_navigation_uses_apart(tmp_path, look, want):
     r.svc.tags = SimpleNamespace(look=look, requests=SimpleNamespace(allow_tags=True, allow_door=False))
     r.svc._write_status()
     assert live(tmp_path)["doing"] == want and live(tmp_path)["args_in_use"] == ["tags"]
+
+
+def test_settings_page_understands_the_status_and_the_report(tmp_path):
+    """真的設定頁程式讀真的鏡頭服務寫的檔（兩端都是這個 repo 的程式，鏡頭與 duckd 是假的）。"""
+    from duck_settings import status
+
+    save(tmp_path, camera__photo_idle_s=60)
+    r = rig(tmp_path, photo_arg=True)
+    r.run_quiet(1.5)
+    got = status.camera_live(tmp_path / "status.json", now=1000.0 + r.clock.t)
+    assert got["ok"] and got["camera"] == "off" and got["why"] == WHY_TEXT["idle"] and "不知道" not in (got["doing_label"], got["calibration_label"])
+    assert not status.camera_live(tmp_path / "status.json", now=1020.0 + r.clock.t)["ok"]
+    e = status.effects(reader.load(tmp_path), tmp_path, {"duck-camera": {"state": "active"}})
+    assert {e[k]["state"] for k in (PRIVACY_KEY, IDLE_KEY, OPEN_MAX_KEY)} == {"applied"}
+    save(tmp_path, 2, camera__photo_idle_s=90)
+    assert status.effects(reader.load(tmp_path), tmp_path, {"duck-camera": {"state": "active"}})[IDLE_KEY]["state"] == "pending"
 
 
 def test_status_time_keeps_moving_when_nothing_changes(tmp_path):
@@ -290,7 +292,8 @@ def test_calibration_state(tmp_path):
     assert calibration_state(f, None, "沒有這個檔") == "missing"
     f.write_text("{}", encoding="utf-8")
     assert calibration_state(f, None, "格式不對") == "invalid"
-    assert calibration_state(f, CALIB, None) == ("mock" if CALIB.mock else "ok")
+    assert calibration_state(f, CALIB, None) == ("invalid" if CALIB.mock else "ok")
+    assert calibration_state(f, SimpleNamespace(mock=False), None) == "ok"
 
 
 def test_output_never_claims_whether_anyone_is_there():

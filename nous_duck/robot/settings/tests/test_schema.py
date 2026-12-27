@@ -249,19 +249,21 @@ def test_camera_switch_matches_the_programs_it_describes():
     assert "front_blind_fail_s: float = 10.0" in nav and "10 秒" in s.description
 
 
-@pytest.mark.parametrize("state, says", [("active", "還不會回報"), ("inactive", "沒在跑"), ("unknown", "讀不到")])
+@pytest.mark.parametrize("state, says", [("active", "舊版"), ("inactive", "沒在跑"), ("unknown", "讀不到")])
 def test_camera_setting_never_claims_to_be_applied_without_a_report(tmp_path, state, says):
     from duck_settings import status
     from duck_settings.reader import load
 
     e = status.effects(load(tmp_path), tmp_path, {"duck-camera": {"state": state}})["privacy.camera"]
-    assert e["state"] == "no_report" and says in e["label"] and "舊版" not in e["label"]
+    assert e["state"] == "no_report" and says in e["label"]
 
 
 def test_camera_section_does_not_pretend_to_work_yet():
-    """還沒有程式讀的項目一律停用並說原因；接好的 PR 才打開（那時這個測試要跟著改）。"""
+    """還沒有程式讀的項目一律停用並說原因；接好的 PR 才打開（那時這個測試要跟著改）。兩個拍照秒數由鏡頭服務讀。"""
     cam = [s for s in SETTINGS if s.section == "camera"]
-    assert len(cam) == 13 and all(s.status == "planned" and s.blocked_by and s.basis for s in cam)
+    ready = {s.key for s in cam if s.writable}
+    assert ready == {"camera.photo_idle_s", "camera.photo_open_max_s"} and all(BY_KEY[k].consumer == "duck-camera" for k in ready)
+    assert len(cam) == 13 and all(s.basis and (s.writable or (s.status == "planned" and s.blocked_by)) for s in cam)
     # 沒寫時照啟動參數的只有開關類；寫壞了要當成關，所以預設一定是關
     assert {s.key for s in SETTINGS if s.args_fallback} == {f"camera.{k}" for k in ("photo", "tags", "door_view", "face", "face_resting")}
     assert all(s.type == "bool" and s.default is False for s in SETTINGS if s.args_fallback)

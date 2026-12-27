@@ -18,6 +18,7 @@
 #   4. systemd 單元 duck-camera：**只安裝，不 enable、不啟動**。已經在跑的服務不會重啟，要自己重啟才用新版。
 #
 # 服務單元預設不帶 --photo、--face、--tags、--door-view。沒有雙目校正檔也能啟動（只是不跑前方障礙）。
+# 各服務各帶一份 duck_settings：設定頁與 duckd 也要更新到同一版。舊版沒有「寫壞的開關存成關」的保護。
 # 設定頁有寫 camera.photo 時以設定為準，沒寫才看 --photo。
 # 要加參數就寫 ~/duck/camera/duck-camera.env 的 CAMERA_ARGS（這個腳本不寫那個檔）；打開任何一個都要使用者當場同意。
 #

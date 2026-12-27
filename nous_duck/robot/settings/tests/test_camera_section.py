@@ -166,7 +166,7 @@ def test_page_gets_the_reported_value(served, store, ready):
 
 
 def test_until_wired_nothing_can_be_written(store):
-    for key in [s.key for s in schema.SETTINGS if s.section == "camera"]:
+    for key in [s.key for s in schema.SETTINGS if s.section == "camera" and not s.consumer]:
         with pytest.raises(SaveError):
             store.apply({key: schema.BY_KEY[key].default}, "local_cli")
 

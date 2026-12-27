@@ -189,17 +189,17 @@ msg = front_obstacles_message(r, seq, t_capture, mock)   # ADR-0029 §8.2 的 JS
 | `camera.photo` | 對話裡拍一張；關掉時開著的鏡頭馬上關 | 約 1 秒（duckd 那一邊也要開） |
 | `camera.photo_idle_s`、`camera.photo_open_max_s` | 拍完多久關、最多連續開多久 | 約 1 秒 |
 
-- `camera.photo`：設定檔有寫就用設定；沒寫才看啟動參數 `--photo`，所以更新後不會無聲打開或關掉。有寫但不合格當成關。
-- 看臉、找標籤、門口還只看啟動參數，設定頁上是規劃中。
+- `camera.photo`：設定檔有寫就用設定；沒寫才看啟動參數 `--photo`，所以更新後不會無聲打開或關掉。有寫但不合格，或整個檔壞掉，都當成關。
+- `camera.photo` 在設定頁上還是規劃中，等 duckd 也會讀才開放；那之前照啟動參數。看臉、找標籤、門口只看啟動參數，也是規劃中。
 - `~/duck/settings/applied/duck-camera.json`：實際在用的值，設定頁靠它判斷「已生效」，有變才寫。
 - `/run/duck-camera/status.json`：即時狀態，在記憶體裡，每 2 秒與有變時寫；`at`（UNIX 秒）太舊就是讀不到。服務停了檔案就消失。
 
 ```json
-{"v":1,"camera":"off","doing":"none","why":"idle","calibration":"missing","args_in_use":["photo"],"at":1766840000.0}
+{"v":1,"camera":"off","doing":"none","why":"現在沒有事要用鏡頭","calibration":"missing","args_in_use":["photo"],"at":1766840000.0}
 ```
 
-  `camera` 是 `on`／`off`／`missing`／`busy`；`doing` 是 `none`／`front`／`tags`／`door`／`photo`／`face`；`calibration` 是 `ok`／`missing`／`invalid`／`mock`；
-  `why` 是關著的原因（`idle`＝沒有事要用，開放字串）；`args_in_use` 是靠啟動參數打開的功能。兩個檔都沒有影像，也沒有看到臉的時間或次數。
+  `camera` 是 `on`／`off`／`missing`／`busy`；`doing` 是 `none`／`front`／`tags`／`door`／`photo`／`face`；`calibration` 是 `ok`／`missing`／`invalid`（模擬用的校正檔也算 `invalid`）；
+  `why` 是關著的原因（給人看的中文，開著時是 null；不要拿來判斷）；`args_in_use` 是靠啟動參數打開的功能。兩個檔都沒有影像，也沒有看到臉的時間或次數。
 
 **限時量測**（每次都要使用者同意開鏡頭；只印數字、不存影像）
 

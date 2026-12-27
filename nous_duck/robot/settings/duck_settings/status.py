@@ -263,9 +263,9 @@ def _effect_of(s: schema.Setting, unit: str, wanted: Any, rep: dict | None, stat
     """一個服務對一項設定的狀態。`wanted` 是 None＝設定檔沒寫，照服務的啟動參數，沒有對錯可比。"""
     active, who = state == "active", _WHO.get(unit, unit)
     if rep is None:
-        if unit == schema.CAMERA:  # 這個服務會讀，但還不回報：不寫「已生效」，也不能說它是舊版
+        if unit == schema.CAMERA:  # 分得出「沒在跑」和「不知道有沒有在跑」
             return {"state": "no_report", "label": (
-                "鏡頭服務在跑，約每秒讀一次；它還不會回報有沒有套用" if active
+                "鏡頭服務在跑，但沒有回報它用的設定（還是舊版程式）" if active
                 else "讀不到鏡頭服務有沒有在跑" if state in (None, "unknown")
                 else "鏡頭服務沒在跑；下次啟動時會用這個值")}
         if active:

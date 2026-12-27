@@ -181,7 +181,7 @@ class Setting:
 
 
 DUCKD, DOA, VOICE, CONSOLE = "duckd", "duck-doa", "duck-voice", "duck-console"
-#: 鏡頭服務（`duck_perception.camera_service`）。每秒直接讀設定檔，但還不會回報套用了什麼（`status.effects`）。
+#: 鏡頭服務（`duck_perception.camera_service`）。每秒讀設定檔，回報在 `applied/duck-camera.json`。
 CAMERA = "duck-camera"
 #: 導航（`duck_nav`）不是常駐服務：每趟出發前自己讀設定檔，不會回報「已生效」（`status.effects`）。
 NAV = "duck-nav"
@@ -563,25 +563,24 @@ def _build() -> tuple[Setting, ...]:
                 blocked_by="在 Nous 端執行（ADR-0006 §4），鴨子上沒有這個開關可以接", tighten=(True, False)))
 
     # ------------------------------------------------------------ 鏡頭（2026-12-27 D 線盤點）
-    # 全部先登記成「規劃中」：還沒有程式讀這些項目。接好的那一個 PR 才把 `status`、`blocked_by` 換成
+    # 兩個拍照秒數接好了（2026-12-27）；其他還是「規劃中」。接好的那一個 PR 才把 `status`、`blocked_by` 換成
     # `consumer=CAMERA`（`camera.photo` 另加 `also=(DUCKD,)`，兩邊都會讀了才換；`camera.photo_per_talk` 是 `consumer=DUCKD`）。
     # 開關類都有 `args_fallback`：設定檔沒寫時照啟動參數，更新後不會無聲打開或關掉。
-    _CAM_WAIT = "鏡頭服務還不會讀這一項"
     _FACE_WAIT = "鏡頭服務還不會讀這一項；就算看到臉，duckd 也還不會收這個結果，打開沒有作用"
     _NAV_WAIT = "導航、duckd 和鏡頭服務還沒有照這一項做；鏡頭的校正檔也還沒量，沒有它就不會開鏡頭。現在打開沒有作用"
     add(Setting("camera.photo", "camera", "對話裡拍一張", "bool", False,
                 "開著：你在對話裡叫鴨子看東西時，它拍一張，經過 Mac 送到對話用的雲端模型。鴨子和 Mac 都不留副本，雲端那邊可能會保留或拿去訓練。"
                 "關著：說「看一下」時會照實回答拍不了。Mac 上的 Nous 另外有自己的開關，兩邊都開才拍得到。",
                 status="planned", args_fallback=True, tighten=(True, False),
-                blocked_by="鏡頭服務和 duckd 都還不會讀這一項。現在能不能拍，由鴨子上這兩個服務的啟動參數決定",
+                blocked_by="鏡頭服務會讀了，duckd 還不會。現在能不能拍，由鴨子上這兩個服務的啟動參數決定",
                 basis="ADR-0039；使用者 2026-12-26 決定照片可以送雲端；2026-12-26 在鴨子上拍過 3 次，都成功"))
     add(Setting("camera.photo_idle_s", "camera", "拍完多久關鏡頭", "int", 30,
                 "拍完後鏡頭先開著，等你再問下一句；超過這個時間就關。短一點鏡頭關得快，下一句要重開，多等約 1 秒。對話結束一律馬上關，不受這一項影響。",
-                min=10, max=120, step=5, unit=" 秒", status="planned", blocked_by=_CAM_WAIT + "，現在固定 30 秒",
+                min=10, max=120, step=5, unit=" 秒", consumer=CAMERA,
                 basis="30 秒是我們自己訂的預設（ADR-0039 §4.1），不是你的決定；在鴨子上看過 30 秒會自己關"))
     add(Setting("camera.photo_open_max_s", "camera", "拍照時最多連續開多久", "int", 120,
                 "一直追問時，鏡頭連續開到這個時間就先關一次；再開口會重開。",
-                min=30, max=600, step=30, unit=" 秒", status="planned", blocked_by=_CAM_WAIT + "，現在固定 120 秒",
+                min=30, max=600, step=30, unit=" 秒", consumer=CAMERA,
                 basis="120 秒是我們自己訂的預設，不是你的決定；只有單元測試"))
     add(Setting("camera.photo_per_talk", "camera", "一段對話最多拍幾張", "int", 20,
                 "到了這個張數，同一段對話裡再叫它看就會拒絕；下一段對話重新算。",
