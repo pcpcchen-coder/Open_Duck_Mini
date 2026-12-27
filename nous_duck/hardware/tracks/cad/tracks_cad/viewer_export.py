@@ -8,7 +8,8 @@
 - 舵機外殼是示意方塊（`servo_boxes`）。
 - 髖 roll 轉軸在車座標的位置：檢視器用它把車對到鴨子上（兩邊都要對得上，否則建置失敗）。
 
-這份資料是**設計 v0**，照 CAD 畫的，不是量實物。實車已經印好裝上（使用者 2026-12-19 自述），還沒有實機測試。檢視器要把車標成「設計 v0／示意」。
+這份資料是**設計 v0**，照 CAD 畫的，不是量實物。實車已經印好裝上（使用者 2026-12-19 自述，沒有重新量測），
+2026-12-19 起在木地板短距離跑過（ADR-0027 §1）；那是整車會不會動的驗證，不是這份擺放資料的尺寸驗證。檢視器要把車標成「設計 v0／示意」。
 
     python -m tracks_cad.viewer_export     # 也會由 python -m tracks_cad 一起產生
 """
@@ -133,7 +134,7 @@ def export(parts: list[Part] | None = None) -> dict:
     return {
         "schema": "nous-duck/tracks-legless-assembly@1",
         "generated_by": "nous_duck/hardware/tracks/cad (python -m tracks_cad.viewer_export)",
-        "status": "設計 v0／示意：拆腿版履帶底盤的 CAD（實車已印好裝上，使用者 2026-12-19 自述；未實機測試）。給舵機控制台的 3D 用，不能當成實物量測",
+        "status": "設計 v0／示意：拆腿版履帶底盤的 CAD（實車已印好裝上，使用者 2026-12-19 自述，沒有重新量測；2026-12-19 起在木地板短距離跑過，docs/adr/ADR-0027 §1）。給舵機控制台的 3D 用，不能當成實物量測",
         "frame": "車座標：x 前、y 左、z 上，mm；z = 0 地板，x = y = 0 鴨子軀幹位置",
         "matrix_layout": "row-major 4×4；把 stl 裡的點（列印方向，mm）換到車座標",
         "cut_bodies": list(LEGLESS_CUT_BODIES),
