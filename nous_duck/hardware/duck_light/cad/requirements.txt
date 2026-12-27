@@ -1,0 +1,2 @@
+# 鴨子燈固定座的執行依賴：和箱型外殼完全相同的鎖定版本，沒有新增套件
+-r ../../box_shell/cad/requirements.txt

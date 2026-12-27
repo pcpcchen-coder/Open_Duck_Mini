@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" style="color:#111318;background:#ffffff" viewBox="0 0 1400 830" role="img" aria-label="鴨子燈接線圖（規劃，還沒接）。燈的 5 V 和地線都從 P05C 降壓板的輸出端子分出來，不經過 Pi。5 V 那條中間建議加一顆緊貼電阻的 115 度溫度保險絲和兩顆並聯的 10 歐姆降電流電阻，都裝在 P05C 那一端。燈的 S 腳接 Pi 的 GPIO 16，也就是實體腳 36，中間預留串聯電阻，靠燈那一端在 S 和地線之間接 10 kΩ 下拉電阻。燈的地線不能接到舵機側；Pi 側和舵機側只有原本的 USB 線這一處共地。" font-family="Noto Sans TC, PingFang TC, Microsoft JhengHei, sans-serif" font-size="13">
+<svg xmlns="http://www.w3.org/2000/svg" style="color:#111318;background:#ffffff" viewBox="0 0 1400 830" role="img" aria-label="鴨子燈接線圖（規劃，還沒接）。燈的 5 V 和地線都從 P05C 降壓板的輸出端子分出來，不經過 Pi。5 V 那條中間有兩顆並聯的 10 歐姆降電流電阻，裝在 P05C 那一端，沒有保險絲。燈的 S 腳接 Pi 的 GPIO 16，也就是實體腳 36，中間預留串聯電阻，靠燈那一端在 S 和地線之間接 10 kΩ 下拉電阻。燈的地線不能接到舵機側；Pi 側和舵機側只有原本的 USB 線這一處共地。" font-family="Noto Sans TC, PingFang TC, Microsoft JhengHei, sans-serif" font-size="13">
 <rect x="0" y="0" width="1400" height="830" fill="#ffffff"/>
 <!-- 區域 -->
 <rect x="20" y="20" width="1330" height="570" fill="none" stroke="#c9cfdf" stroke-width="1.5"/>
@@ -14,8 +14,7 @@
   <path d="M490 120 H900" stroke="#c96a00"/>
   <path d="M490 190 H900" stroke="#151515"/>
   <!-- P05C 輸出 → 燈 -->
-  <path d="M560 120 V182 a8 8 0 0 1 0 16 V430 H622" stroke="#c96a00" stroke-dasharray="8 5"/>
-  <path d="M724 430 H738" stroke="#c96a00"/>
+  <path d="M560 120 V182 a8 8 0 0 1 0 16 V430 H738" stroke="#c96a00" stroke-dasharray="8 5"/>
   <path d="M826 430 H1040" stroke="#c96a00" stroke-dasharray="8 5"/>
   <path d="M600 190 V422 a8 8 0 0 1 0 16 V520 H1040" stroke="#151515" stroke-dasharray="8 5"/>
   <!-- GPIO 16 → S -->
@@ -47,7 +46,6 @@
 <!-- 方塊：要新增 -->
 <g fill="#fffdf2" stroke="#4a4f5c" stroke-width="1.6" stroke-dasharray="6 5">
   <rect x="1040" y="335" width="290" height="210"/>
-  <rect x="622" y="408" width="102" height="44"/>
   <rect x="738" y="408" width="88" height="44"/>
   <rect x="918" y="276" width="24" height="36"/>
   <rect x="918" y="382" width="24" height="32"/>
@@ -78,11 +76,9 @@
   <text x="908" y="396" text-anchor="end">10 kΩ 下拉</text>
   <text x="908" y="413" text-anchor="end" fill="#5a6070" font-size="12">焊在靠燈這端</text>
 
-  <text x="673" y="427" text-anchor="middle">溫度保險絲</text>
-  <text x="673" y="444" text-anchor="middle" fill="#5a6070" font-size="12">115 °C</text>
   <text x="782" y="427" text-anchor="middle">降電流電阻</text>
   <text x="782" y="444" text-anchor="middle" fill="#5a6070" font-size="12">10 Ω 3 W ×2</text>
-  <text x="622" y="474" fill="#5a6070" font-size="12">兩顆 10 Ω 並聯＝5 Ω，保險絲緊貼電阻；</text>
+  <text x="622" y="474" fill="#5a6070" font-size="12">兩顆 10 Ω 並聯＝5 Ω，沒有保險絲；</text>
   <text x="622" y="492" fill="#5a6070" font-size="12">都裝在 P05C 那一端，懸空，不碰 PLA</text>
   <text x="612" y="300" fill="#5a6070" font-size="12">從 P05C 輸出端子分線，</text>
   <text x="612" y="318" fill="#5a6070" font-size="12">不從 Pi 的排針或 USB 拿 5 V</text>

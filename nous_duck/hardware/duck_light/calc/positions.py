@@ -76,8 +76,6 @@ def in_camera(key: str) -> dict[str, int]:
     out = {}
     pts = lamp_points(key)
     for name, pose in C.POSES.items():
-        if name.startswith("rest"):
-            continue
         n = 0
         for yaw in C.YAWS:
             hp_.set(pose, yaw)
@@ -117,8 +115,6 @@ def stray(key: str) -> dict[str, tuple[int, int]]:
 
     hp_, xl, out = C.head_pose(), PANEL_X + H.CAM_LENS_PROTRUDE, {}
     for name, pose in C.POSES.items():
-        if name.startswith("rest"):
-            continue
         hp_.set(pose)
         led = led_point(key)[None]
         axis = led + np.array([[1.0, 0, 0]])

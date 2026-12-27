@@ -77,6 +77,10 @@ def with_resistor(r, vs=V5, vf=LED_VF, sw=SWITCH_V, h=(H_LO + H_HI) / 2, amb=AMB
     return {"a": i, "lm": lm, "heat_w": q, "resistor_w": i * i * r, "bare_c": amb + q * r_bare(h), "sink_board_c": board, "sink_led_c": board + q * R_THROUGH_PCB}
 
 
+#: 不利條件：室溫 35 °C、散熱差、LED 電壓低、供電 5.1 V、亮度取下限
+BAD = {"vs": 5.1, "vf": 2.9, "sw": 0.05, "h": H_LO, "amb": 35.0, "sink": R_SINK_BAD, "lm_full": 180.0}
+
+
 def cycle_peak(on: float, off: float, watts: float) -> float:
     """亮 on 秒、休 off 秒一直重複，裸板平均溫度的最高點。燈座會更高。"""
     r = r_bare((H_LO + H_HI) / 2)
@@ -106,11 +110,11 @@ def numbers() -> dict[str, float]:
     n["r_through"] = R_THROUGH_PCB
     n["sink_board_c"] = AMBIENT + n["full_heat_w"] * r_board
     n["sink_led_c"] = n["sink_board_c"] + n["full_heat_w"] * R_THROUGH_PCB
-    # 串電阻降電流，加或不加散熱片；_bad 是不利條件：35 °C、散熱差、LED 電壓低、5.1 V
+    # 串電阻降電流，加或不加散熱片；_bad 是不利條件（BAD）
     for tag, r in (("r5", R_SERIES), ("r10", R_SERIES_ALT)):
         o = with_resistor(r)
         n |= {f"{tag}_{k}": v for k, v in o.items()}
-        w = with_resistor(r, vs=5.1, vf=2.9, sw=0.05, h=H_LO, amb=35.0, sink=R_SINK_BAD, lm_full=180.0)
+        w = with_resistor(r, **BAD)
         n |= {f"{tag}_bad_{k}": w[k] for k in ("a", "sink_board_c", "sink_led_c")}
     n["short_a"] = V5 / R_SERIES  # 電阻後面的線短路時的電流
     n["short_w"] = V5 * V5 / R_SERIES
