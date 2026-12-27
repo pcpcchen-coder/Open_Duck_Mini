@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+from .body_profile import legs_present_message
 from .bus import BusError
 from .joints import STANCE, ZERO, JointInfo
 
@@ -124,11 +125,14 @@ class Controller:
         i2c_users: Callable[[], list[tuple[int, str]]] = lambda: [],
         mock: bool = False,
         torque_locked: frozenset[str] = frozenset(),
+        absent_ids: frozenset[int] = frozenset(),
         builtin_poses: dict[str, tuple[str, dict[str, float]]] | None = None,
     ):
         self.joints: dict[str, Joint] = {j.name: Joint(j) for j in joints}
         #: 拆腿版（body_profile.py）：這些關節一律關扭力——不能開扭力；連線時發現開著就關掉並讀回
         self.torque_locked: frozenset[str] = frozenset(n for n in torque_locked if n in self.joints)
+        #: 設定說沒接線的髖舵機 ID：連線時還有回應就拒絕（設定與實機不符）。空的就不查
+        self.absent_ids = frozenset(absent_ids)
         #: 內建姿勢（站姿、零位）；拆腿版沒有腿，傳空的（server 的 --body-profile legless）
         self.builtin_poses = BUILTIN_POSES if builtin_poses is None else builtin_poses
         self.ids = [j.servo_id for j in joints]
@@ -280,6 +284,9 @@ class Controller:
                 missing = [i for i in self.ids if i not in found]
                 if missing:
                     raise CommandError(f"沒有回應的舵機 ID：{missing}（舵機電源有開嗎？）")
+                back = bus.ping(sorted(self.absent_ids)) if self.absent_ids else []
+                if back:
+                    raise CommandError(legs_present_message(back))
                 positions = bus.read_positions(self.ids)
                 status = bus.read_status(self.ids)
                 kps = bus.read_kp(self.ids)

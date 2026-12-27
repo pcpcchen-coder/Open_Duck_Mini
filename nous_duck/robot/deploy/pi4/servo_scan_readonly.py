@@ -6,7 +6,7 @@
 電壓與溫度正常、目前角度。
 
 用法（在 Pi 上，runtime-venv）：
-    ~/duck/runtime-venv/bin/python servo_scan_readonly.py [--port /dev/ttyACM0] [--max-id 60]
+    ~/duck/runtime-venv/bin/python servo_scan_readonly.py [--port /dev/ttyACM0] [--max-id 60] [--expect 30,31,32,33,40,41]
 
 ID 對照取自上游 Open_Duck_Mini_Runtime（commit 376de65）的
 mini_bdx_runtime/rustypot_position_hwi.py 與 scripts/check_voltage.py。
@@ -34,6 +34,8 @@ EXPECTED = {
     32: "head_yaw",
     33: "head_roll",
 }
+#: 顯示用的名字：再加上拆腿版的履帶驅動
+NAMES = {**EXPECTED, 40: "track_left", 41: "track_right"}
 
 
 def read_one(io, motor_id, getter):
@@ -48,7 +50,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--port", default="/dev/ttyACM0")
     parser.add_argument("--max-id", type=int, default=60, help="掃描 ID 0 到這個值（預設 60）")
+    parser.add_argument("--expect", type=lambda t: {int(x) for x in t.split(",")}, default=set(EXPECTED),
+                        help="預期會回應的 ID，逗號分開（預設上游 14 顆）。髖沒接線的拆腿版是 30,31,32,33,40,41")
     args = parser.parse_args()
+    expected = args.expect
 
     io = FeetechSTS3215IO(args.port, baudrate=1000000, timeout=0.02)
     try:
@@ -62,7 +67,7 @@ def main():
         print()
         print(f"{'ID':>3}  {'關節':<16} {'電壓(V)':>7} {'溫度(°C)':>8} {'角度(°)':>8}  {'原始位置':>8}")
         for motor_id in found:
-            name = EXPECTED.get(motor_id, "（不在上游清單）")
+            name = NAMES.get(motor_id, "（不在上游清單）")
             volt_raw = read_one(io, motor_id, io.get_present_voltage)
             temp = read_one(io, motor_id, io.get_present_temperature)
             pos = read_one(io, motor_id, io.get_present_position)
@@ -71,14 +76,14 @@ def main():
             pos = round(pos, 1) if isinstance(pos, float) else pos
             print(f"{motor_id:>3}  {name:<16} {volt!s:>7} {temp!s:>8} {pos!s:>8}  {raw!s:>8}")
 
-        missing = sorted(set(EXPECTED) - set(found))
-        extra = sorted(set(found) - set(EXPECTED))
+        missing = sorted(expected - set(found))
+        extra = sorted(set(found) - expected)
         print()
-        print(f"上游清單 14 顆，找到 {len(set(found) & set(EXPECTED))} 顆")
+        print(f"預期 {len(expected)} 顆，找到 {len(set(found) & expected)} 顆")
         if missing:
-            print("缺少：" + "、".join(f"{i}（{EXPECTED[i]}）" for i in missing))
+            print("缺少：" + "、".join(f"{i}（{NAMES.get(i, '不明')}）" for i in missing))
         if extra:
-            print("多出（可能沒設定 ID，出廠預設是 1）：" + "、".join(str(i) for i in extra))
+            print("多出（不在預期清單；出廠沒設定 ID 的是 1）：" + "、".join(f"{i}（{NAMES.get(i, '不明')}）" for i in extra))
         return 0 if not missing and not extra else 2
     finally:
         io.close()

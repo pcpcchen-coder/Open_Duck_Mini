@@ -163,8 +163,6 @@ def build(args) -> tuple[Duckd, LinkRunner]:
         from .head_real import HeadBody
 
         leg_values = dict(settings.watcher.view.values) if settings is not None and settings.watcher is not None else None
-        from servo_console.body_profile import LEGLESS_REMOVED_IDS, LEGLESS_TORQUE_LOCKED_IDS  # noqa: PLC0415
-
         want_tracks = bool(getattr(args, "tracks", False))
         if want_tracks and not profile.legless:
             raise SystemExit("--tracks 只能在拆腿版（--body-profile legless 或設定檔）用：雙足時 ID 40、41 不該在匯流排上")
@@ -177,9 +175,9 @@ def build(args) -> tuple[Duckd, LinkRunner]:
 
         body = HeadBody.real(limits, args.serial, args.duck_config, legs=getattr(args, "legs", False),
                              restore_torque=args.release_torque == "restore", leg_settings=leg_values,
-                             torque_locked_ids=LEGLESS_TORQUE_LOCKED_IDS if profile.legless else frozenset(),
+                             torque_locked_ids=profile.torque_locked_ids,
                              drive_ids=drive_ids(tracks_cal) if tracks_cal else frozenset(),
-                             absent_ids=LEGLESS_REMOVED_IDS if profile.legless else frozenset())
+                             absent_ids=profile.absent_ids)
     eyes = None
     if not args.no_eyes:
         try:
@@ -258,7 +256,8 @@ def build(args) -> tuple[Duckd, LinkRunner]:
                                  imu_calibration=core.imu.calibration, heading_required=True,
                                  scale_source=core.imu.scale_source,
                                  low_voltage_stop_v=args.drive_low_voltage_stop_v,
-                                 tilt=core.imu.tilt, tilt_stop_deg=args.tracks_tilt_stop_deg)
+                                 tilt=core.imu.tilt, tilt_stop_deg=args.tracks_tilt_stop_deg,
+                                 removed_ids=profile.absent_ids)
         if cal.reason:
             logging.warning("履帶驅動啟用，但%s：drive-start 會拒絕", cal.reason)
         else:
@@ -270,7 +269,8 @@ def build(args) -> tuple[Duckd, LinkRunner]:
         logging.warning("對話裡拍照：打開（照片會交給 Nous；在 Mac 上用模擬的鏡頭與身體對接過，實機還沒驗證）")
     core.body_profile_notes = profile_notes
     if profile.legless:
-        logging.warning("機體設定：拆腿版（%s）。不碰 ID 12～14、22～24；ID 10、11、20、21 鎖定關扭力；雙足步態停用", profile.source)
+        logging.warning("機體設定：拆腿版（%s）。不碰 ID 12～14、22～24；%s；雙足步態停用",
+                        profile.source, profile.hips_zh)
     core.settings_input = settings
     core.settings_status = settings.status() if settings is not None else None
     if settings is not None:
@@ -299,9 +299,10 @@ def main() -> int:
     )
     p.add_argument("--body-profile", choices=["biped", "legless"], default=None,
                    help="機體設定：biped＝雙足、legless＝拆腿版（履帶；不碰 ID 12～14、22～24，ID 10、11、20、21 鎖定關扭力，"
-                   "雙足步態與接手腿都拒絕）。沒給就讀 --body-profile-file；檔案也沒有就是雙足")
+                   "雙足步態與接手腿都拒絕）。髖沒接線或拆掉時不要用這個參數，改在設定檔寫 hips。沒給就讀 --body-profile-file；檔案也沒有就是雙足")
     p.add_argument("--body-profile-file", type=Path, default=Path.home() / "duck" / "body_profile.json",
-                   help="機體設定檔（duckd、舵機控制台、步態 host 共用），內容 {\"body\": \"legless\"}")
+                   help="機體設定檔（duckd、舵機控制台、步態 host 共用），內容 {\"body\": \"legless\"}；"
+                   "髖舵機沒接線時加 \"hips\": \"unwired\"，拆掉時是 \"removed\"")
     p.add_argument("--tracks", action="store_true",
                    help="拆腿版的履帶驅動（輪模式；duckd-ctl drive-*）。只有拆腿版、--body head 才能用；"
                    "沒有實機驗證，人要在旁邊、手邊能切舵機電源")

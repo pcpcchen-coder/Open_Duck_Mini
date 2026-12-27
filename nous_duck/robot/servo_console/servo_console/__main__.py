@@ -138,7 +138,7 @@ def main() -> None:
     joints, watcher, legs_used, legs_skipped = apply_duck_settings(joints, args.settings_dir)
     joints = filter_joints(joints, profile)
     if profile.legless:
-        logging.warning("機體設定：拆腿版（%s）。不管 ID 12～14、22～24；ID 10、11、20、21 鎖定關扭力", profile.source)
+        logging.warning("機體設定：拆腿版（%s）。不管 ID 12～14、22～24；%s", profile.source, profile.hips_zh)
     if args.poses is None:
         args.poses = HOME / "duck" / ("console_poses_legless.json" if profile.legless else "console_poses.json")
     calibration = None
@@ -176,7 +176,7 @@ def main() -> None:
     else:
         handoff = DuckdHandoff(args.duckd_socket or DEFAULT_SOCKET, required=not args.no_duckd_handoff)
     controller = Controller(joints, bus_factory, args.config, args.poses, port_users=port_users, i2c_users=i2c_users, mock=args.mock,
-                            torque_locked=profile.torque_locked,
+                            torque_locked=profile.torque_locked, absent_ids=profile.absent_hip_ids,
                             builtin_poses={} if profile.legless else None)  # 拆腿版沒有站姿、零位（只有頭頸能動）
     tracks = None
     html = args.html
@@ -188,12 +188,12 @@ def main() -> None:
 
             # 調校（維修）模式裡用 local 只讀履帶狀態
             tracks = DuckdTrackDrive(controller, calibration, args.duckd_socket or DEFAULT_SOCKET,
-                                     local=TrackDrive(controller, calibration))
+                                     local=TrackDrive(controller, calibration, removed_ids=profile.absent_ids))
             logging.info("操控：經 duckd（%s），不借匯流排", args.duckd_socket or DEFAULT_SOCKET)
         else:
             from .tracks import TrackDrive  # noqa: PLC0415  雙足不載入 duck_tracks
 
-            tracks = TrackDrive(controller, calibration)
+            tracks = TrackDrive(controller, calibration, removed_ids=profile.absent_ids)
             logging.warning("拆腿版沒有加 --tracks-via-duckd：沒有「操控」功能，履帶只在調校模式讀狀態、不開車")
         if args.html_legless is not None:
             html = args.html_legless
