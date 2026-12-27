@@ -65,6 +65,7 @@ from typing import Callable
 from ._paths import ensure_sibling_packages
 
 ensure_sibling_packages()
+from servo_console.body_profile import LEGLESS_REMOVED_IDS  # noqa: E402
 from servo_console.track_core import (  # noqa: E402
     FAST_EVERY_S,
     W,
@@ -151,10 +152,11 @@ class TrackDrive:
                  heading_required: bool = False, scale_source: str | None = None,
                  low_voltage_stop_v: float = LOW_V_STOP_DEFAULT_V,
                  tilt: Callable[[], tuple[float, float] | None] | None = None,
-                 tilt_stop_deg: float = TILT_STOP_DEFAULT_DEG):
+                 tilt_stop_deg: float = TILT_STOP_DEFAULT_DEG,
+                 removed_ids=LEGLESS_REMOVED_IDS):
         self.io = io
         self.calibration = calibration
-        self.core = TrackCore(calibration, limits=limits)
+        self.core = TrackCore(calibration, limits=limits, removed_ids=removed_ids)
         if heading is not None or heading_required:
             # 單一路徑（ADR-0027 §2.5）：duckd 一律 required=True；heading 是 None 就是 IMU 打不開 → imu_unavailable
             self.core.set_heading(heading, calibration=imu_calibration, required=heading_required,

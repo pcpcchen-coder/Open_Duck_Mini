@@ -41,6 +41,8 @@
 
 **拆腿版（`body_profile=legless`，2026-12-11）**：`~/duck/body_profile.json` 寫 `{"body": "legless"}`（或 `--body-profile legless`）時，關節表拿掉 ID 12～14、22～24（不 ping、不讀、不寫，也不算「沒有回應的舵機」）；ID 10、11、20、21 **鎖定關扭力**：「全部出力」會略過它們、只對它們按出力會被拒絕；連線時與每次讀狀態時發現它們開著扭力就關掉並讀回，關不掉發停止等級的警報「請直接關舵機電源」。沒有內建的站姿、零位（只有頭頸能動），自訂姿勢存在另一個檔案。偏移存檔只改表上關節的值，拆掉關節的偏移留在 `duck_config.json` 裡，換回雙足時還在。設定檔和 duckd 共用，見 [`servo_console/body_profile.py`](servo_console/body_profile.py)。頁面、3D 與操控見下面「拆腿版的頁面」。驗證層級：單元測試＋模擬匯流排（`tests/test_body_profile.py`），沒有實機。
 
+**髖舵機沒接線或拆掉（`hips`，2026-12-27）**：設定檔加 `"hips": "unwired"`（沒接線）或 `"removed"`（拆掉）時，ID 10、11、20、21 也從關節表拿掉，調校模式只要頭頸 4 顆有回應就能進；它們要是還有回應就拒絕連線。狀態的 `body` 多 `hips`、`unwired_ids`。沒寫 `hips` 就和原本一樣。三種狀態與拔線順序見 [duckd README](../duckd/README.md)「髖舵機沒接線或拆掉」。**頁面上的說明文字還沒跟著改。** 驗證層級：單元測試＋模擬匯流排（`tests/test_hips_unwired.py`）。
+
 kp 寫的是 STS3215 的 P 係數暫存器（位址 21，在 EEPROM 區）。上游 `turn_on` 每次啟動也會寫；控制台只在按下時寫，不會在迴圈裡反覆寫。
 
 ## 安裝與使用

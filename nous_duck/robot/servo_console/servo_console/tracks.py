@@ -19,6 +19,7 @@ from __future__ import annotations
 import time
 from typing import Callable
 
+from .body_profile import LEGLESS_REMOVED_IDS
 from .track_core import DriveConfig, TrackCore
 from .track_core import W  # noqa: F401  （測試與舊程式用 tracks.W）
 from .track_core import CalibrationStatus, WHEEL_SIDES_ZH
@@ -49,10 +50,11 @@ NO_DRIVE_IN_SERVICE = ("調校（維修）模式不能開車：開車一律經 d
 
 class TrackDrive:
     def __init__(self, controller, calibration: CalibrationStatus,
-                 clock: Callable[[], float] | None = None, sleep: Callable[[float], None] = time.sleep):
+                 clock: Callable[[], float] | None = None, sleep: Callable[[float], None] = time.sleep,
+                 removed_ids=LEGLESS_REMOVED_IDS):
         self.controller = controller
         self.calibration = calibration
-        self.core = TrackCore(calibration, max_mps=DEFAULT_SPEED_MPS)
+        self.core = TrackCore(calibration, max_mps=DEFAULT_SPEED_MPS, removed_ids=removed_ids)
         self.left_id, self.right_id = self.core.left_id, self.core.right_id
         self.ids = self.core.ids
         self.log = controller.log

@@ -203,10 +203,9 @@ class ConsoleApp:
         data["auth"] = self.token is not None
         data["handoff"] = self.handoff.snapshot()
         if self.profile is not None and self.profile.legless:  # 雙足不加欄位（API 和原本一樣）
-            from .body_profile import LEGLESS_REMOVED_IDS  # noqa: PLC0415
-
             data["body"] = {"key": self.profile.name, "zh": "拆腿版（履帶）", "source": self.profile.source,
-                            "removed_ids": sorted(LEGLESS_REMOVED_IDS)}
+                            "removed_ids": sorted(self.profile.absent_ids - self.profile.unwired_ids),
+                            "hips": self.profile.hips, "unwired_ids": sorted(self.profile.unwired_ids)}
             data["homebase"] = self._home().view()  # 只有開關，沒有地圖內容
             data["navgo"] = (self.navgo.view() if self.navgo is not None
                              else {"enabled": False, "running": False, "phase": None})  # 沒有座標
