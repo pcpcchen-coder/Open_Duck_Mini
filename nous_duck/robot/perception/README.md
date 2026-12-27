@@ -42,6 +42,7 @@
 | `duck_perception/door_view.py` | 停在門口抬頭看：門口的東西是不是**確定不是**關著的門；預設關（只在合成畫面測過） | ADR-0035 |
 | `duck_perception/synthetic_tag.py` | **mock**：牆上標籤的合成畫面 | ADR-0037 |
 | `duck_perception/face_measure.py` | 看臉功能的限時量測（只印數字；使用者同意才跑） | ADR-0036 1b |
+| `duck_perception/camera_settings.py` | 鏡頭服務讀設定頁的值、回報實際在用的值、寫即時狀態（只有單元測試） | ADR-0019 |
 | `duck_perception/camera_service.py` | 鏡頭服務：唯一會開鏡頭的常駐程式；隱私設定、借用、導航任務、休息時段的優先順序；前方障礙與看臉同一時間只跑一種 | ADR-0036 1b |
 | `duck_perception/face_state.py` | 「最近有沒有看到臉、在鴨子的哪一邊」：方位換算成身體座標、防抖、給 duckd 的 `face_state` 訊息與格式檢查（純邏輯） | ADR-0036 1b |
 | `duck_perception/camera_lock.py` | 一支鏡頭同時只給一個程式用；手動工具可以向常駐服務借，程式結束或當掉時自動歸還 | ADR-0036 1b |
@@ -179,6 +180,26 @@ msg = front_obstacles_message(r, seq, t_capture, mock)   # ADR-0029 §8.2 的 JS
 2. `~/duck/settings/settings.json` 存在，而且跑服務的帳號讀得到；放在別的位置就加 `--settings-dir`。
 
 讀不到時，服務在原因改變時往 stderr 印一次「讀不到隱私設定，不開鏡頭：…」。
+
+**設定頁的鏡頭設定**（[`camera_settings.py`](duck_perception/camera_settings.py)；**只有單元測試，沒有上 Pi**）
+
+| 設定 | 作用 | 多久生效 |
+|---|---|---|
+| `privacy.camera` | 鏡頭總開關 | 約 1 秒 |
+| `camera.photo` | 對話裡拍一張；關掉時開著的鏡頭馬上關 | 約 1 秒（duckd 那一邊也要開） |
+| `camera.photo_idle_s`、`camera.photo_open_max_s` | 拍完多久關、最多連續開多久 | 約 1 秒 |
+
+- `camera.photo`：設定檔有寫就用設定；沒寫才看啟動參數 `--photo`，所以更新後不會無聲打開或關掉。有寫但不合格，或整個檔壞掉，都當成關。
+- `camera.photo` 在設定頁上還是規劃中，等 duckd 也會讀才開放；那之前照啟動參數。看臉、找標籤、門口只看啟動參數，也是規劃中。
+- `~/duck/settings/applied/duck-camera.json`：實際在用的值，設定頁靠它判斷「已生效」，有變才寫。
+- `/run/duck-camera/status.json`：即時狀態，在記憶體裡，每 2 秒與有變時寫；`at`（UNIX 秒）太舊就是讀不到。服務停了檔案就消失。
+
+```json
+{"v":1,"camera":"off","doing":"none","why":"現在沒有事要用鏡頭","calibration":"missing","args_in_use":["photo"],"at":1766840000.0}
+```
+
+  `camera` 是 `on`／`off`／`missing`／`busy`；`doing` 是 `none`／`front`／`tags`／`door`／`photo`／`face`；`calibration` 是 `ok`／`missing`／`invalid`（模擬用的校正檔也算 `invalid`）；
+  `why` 是關著的原因（給人看的中文，開著時是 null；不要拿來判斷）；`args_in_use` 是靠啟動參數打開的功能。兩個檔都沒有影像，也沒有看到臉的時間或次數。
 
 **限時量測**（每次都要使用者同意開鏡頭；只印數字、不存影像）
 

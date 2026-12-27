@@ -11,13 +11,15 @@
 # 設成自動啟動之後，Pi 開機時服務照 duck-camera.env 的參數起來（例如 --photo）；**鏡頭還是不會自己開**，要有人在對話裡開口。
 #
 # 做的事：
-#   1. 複製 duck_perception 與 duck_settings（只用它的讀取端看隱私設定）到 ~/duck/camera/。
+#   1. 複製 duck_perception 與 duck_settings（用它看隱私與鏡頭設定、回報實際在用的值）到 ~/duck/camera/。
 #      和手動量測工具的 ~/duck/d-line/ 分開；兩邊共用鎖檔目錄 ~/duck/run，所以工具照樣可以向服務借鏡頭。
 #   2. 檢查 ~/duck/perception-venv 裝好了、版本對（先跑過 setup_perception.sh；這裡不下載、不安裝）。
-#   3. 建鎖檔目錄 ~/duck/run（沒有才建）。
+#   3. 建鎖檔目錄 ~/duck/run 與設定的回報目錄 ~/duck/settings/applied（沒有才建；沒有的話服務單元會起不來）。
 #   4. systemd 單元 duck-camera：**只安裝，不 enable、不啟動**。已經在跑的服務不會重啟，要自己重啟才用新版。
 #
 # 服務單元預設不帶 --photo、--face、--tags、--door-view。沒有雙目校正檔也能啟動（只是不跑前方障礙）。
+# 各服務各帶一份 duck_settings：設定頁與 duckd 也要更新到同一版。舊版沒有「寫壞的開關存成關」的保護。
+# 設定頁有寫 camera.photo 時以設定為準，沒寫才看 --photo。
 # 要加參數就寫 ~/duck/camera/duck-camera.env 的 CAMERA_ARGS（這個腳本不寫那個檔）；打開任何一個都要使用者當場同意。
 #
 # 不做的事：不開鏡頭、不啟動服務、不碰舵機匯流排／I2C／GPIO、不動 duckd、其他服務與 ~/duck/d-line。
@@ -87,8 +89,8 @@ p = read_privacy()
 print("   隱私設定：", "讀得到" if not p.problem else f"讀不到（{p.problem}），服務不會開鏡頭")
 PYEOF'
 
-echo "== 3/4 鎖檔目錄 ~/duck/run"
-ssh "$HOST" 'mkdir -p ~/duck/run && test -w ~/duck/run && echo "   可以寫"'
+echo "== 3/4 鎖檔目錄 ~/duck/run、設定回報目錄 ~/duck/settings/applied"
+ssh "$HOST" 'mkdir -p ~/duck/run ~/duck/settings/applied && test -w ~/duck/run && test -w ~/duck/settings/applied && echo "   可以寫"'
 
 echo "== 4/4 systemd 單元 ${UNIT}（只安裝：不 enable、不啟動）"
 PI_USER="$(ssh "$HOST" 'id -un')"
@@ -116,8 +118,12 @@ Nice=5
 TimeoutStopSec=5
 # ---- 紅線再擋一層（ADR-0003 §6）：影像寫不進磁碟、送不出這片板子 ----
 ProtectSystem=strict
-# 只有鎖檔目錄可寫（空的鎖檔）。/run/duckd 不列：連 duckd 的插座不需要寫入權限，列了反而會在 duckd 重啟後指到舊的目錄
-ReadWritePaths=$PI_HOME/duck/run
+# 只有這兩個目錄可寫：空的鎖檔，以及 applied/duck-camera.json（實際在用的設定；先寫暫存檔再改名，所以放行整個目錄）。
+# 即時狀態寫 RuntimeDirectory（/run/duck-camera/status.json，在記憶體裡，服務停了就消失）。都沒有影像。
+# /run/duckd 不列：連 duckd 的插座不需要寫入權限，列了反而會在 duckd 重啟後指到舊的目錄
+ReadWritePaths=$PI_HOME/duck/run $PI_HOME/duck/settings/applied
+RuntimeDirectory=duck-camera
+RuntimeDirectoryMode=0700
 PrivateTmp=yes
 NoNewPrivileges=yes
 IPAddressDeny=any

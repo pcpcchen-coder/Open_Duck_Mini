@@ -95,7 +95,10 @@ def test_privacy_settings_declare_which_way_is_tighter():
     assert s.is_looser(False, True) and not s.is_looser(True, False) and not s.is_looser(True, True)
     m = BY_KEY["privacy.mode"]
     assert m.is_looser("full", "guest") and not m.is_looser("guest", "night")
-    assert not any(s.tighten for s in SETTINGS if s.section != "privacy")
+    # 鏡頭分區只有「鏡頭什麼時候會開、照片會不會離開鴨子」這三項算隱私，而且預設都是最嚴的
+    others = {s.key: s for s in SETTINGS if s.tighten and s.section != "privacy"}
+    assert set(others) == {"camera.photo", "camera.face", "camera.face_resting"}
+    assert all(s.default == s.tighten[-1] for s in others.values())
 
 
 def test_expression_lists_match_duck_eyes_and_duckd():
@@ -246,10 +249,36 @@ def test_camera_switch_matches_the_programs_it_describes():
     assert "front_blind_fail_s: float = 10.0" in nav and "10 秒" in s.description
 
 
-@pytest.mark.parametrize("state, says", [("active", "還不會回報"), ("inactive", "沒在跑"), ("unknown", "讀不到")])
+@pytest.mark.parametrize("state, says", [("active", "舊版"), ("inactive", "沒在跑"), ("unknown", "讀不到")])
 def test_camera_setting_never_claims_to_be_applied_without_a_report(tmp_path, state, says):
     from duck_settings import status
     from duck_settings.reader import load
 
     e = status.effects(load(tmp_path), tmp_path, {"duck-camera": {"state": state}})["privacy.camera"]
-    assert e["state"] == "no_report" and says in e["label"] and "舊版" not in e["label"]
+    assert e["state"] == "no_report" and says in e["label"]
+
+
+def test_camera_section_does_not_pretend_to_work_yet():
+    """還沒有程式讀的項目一律停用並說原因；接好的 PR 才打開（那時這個測試要跟著改）。兩個拍照秒數由鏡頭服務讀。"""
+    cam = [s for s in SETTINGS if s.section == "camera"]
+    ready = {s.key for s in cam if s.writable}
+    assert ready == {"camera.photo_idle_s", "camera.photo_open_max_s"} and all(BY_KEY[k].consumer == "duck-camera" for k in ready)
+    assert len(cam) == 13 and all(s.basis and (s.writable or (s.status == "planned" and s.blocked_by)) for s in cam)
+    # 沒寫時照啟動參數的只有開關類；寫壞了要當成關，所以預設一定是關
+    assert {s.key for s in SETTINGS if s.args_fallback} == {f"camera.{k}" for k in ("photo", "tags", "door_view", "face", "face_resting")}
+    assert all(s.type == "bool" and s.default is False for s in SETTINGS if s.args_fallback)
+    for key in ("photo_idle_s", "photo_open_max_s", "photo_per_talk"):
+        assert "不是你的決定" in BY_KEY["camera." + key].basis
+
+
+def test_camera_defaults_match_the_constants_in_the_programs():
+    def const(path, pattern):
+        return float(re.search(pattern, (ROBOT / path).read_text(encoding="utf-8"), re.M).group(1))
+    p = "perception/duck_perception/"
+    for key, path, pattern in (
+        ("photo_idle_s", p + "photo.py", r"^IDLE_S = ([\d.]+)"), ("photo_open_max_s", p + "photo.py", r"^OPEN_MAX_S = ([\d.]+)"),
+        ("photo_per_talk", "duckd/duckd/voice_photo.py", r"^PHOTO_LIMIT = (\d+)"), ("face_width", p + "uvc.py", r"^DETECT_WIDTH = (\d+)"),
+        ("face_hz", p + "camera_service.py", r"^    detect_hz: float = ([\d.]+)"), ("face_score", p + "face_detect.py", r"score_threshold: float = ([\d.]+)"),
+        ("face_miss_s", p + "face_state.py", r"^    miss_s: float = ([\d.]+)"), ("face_center_deg", p + "face_state.py", r"^    center_deg: float = ([\d.]+)"),
+    ):
+        assert float(BY_KEY["camera." + key].default) == const(path, pattern), key

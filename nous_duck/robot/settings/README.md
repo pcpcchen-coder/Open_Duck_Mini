@@ -26,12 +26,13 @@
 | 移動 | 搖桿、用說的、導航三種速度（公分／秒），只管前進、後退（搖桿的轉向上限會跟著變）。預設都是 6；搖桿、用說的 3～11，導航 4～10，導航套用到所有導航任務 | 搖桿接上 `duck-console`，即時；用說的接上 duckd，下一次移動生效；導航由 `duck_nav` 每趟出發前讀。控制台「操控」頁改的是同一個值。停車保護不在這裡。2026-12-27，只在模擬的服務上驗證過；用說的與導航沒有用比 6 快的速度實機試過 |
 | 眼睛表情 | 8 個 presence 狀態各用哪個表情、畫面亮度、每秒幀數、外環外觀（粗細、亮度、配色、對話時樣式、待機顯示）；25 個表情的預覽圖；在鴨子上預覽 | 20 項接上 duckd，即時。「快沒電預警電壓」（6.8～7.8 V，預設 7.2 V，2026-12-05）只是預警，6.6 V 安全門檻不能在這裡調。GC9A01 螢幕已在桌上點亮（duckd `--eyes-hw`），還沒裝上頭；亮度是軟體調暗（背光沒有 PWM，不省電）。「自動眨眼」（2026-12-27）預設開；關掉後眨單眼等表情照常 |
 | 隱私 | 讀取聲源方向、鏡頭、常駐喚醒聆聽；固定規則（沒有開關） | 3 項接上（`duck-doa`、`duck-voice`：關掉就不開麥克風；`duck-camera`：關掉後約 1 秒內關鏡頭，2026-12-27 開放，沒有在鴨子上用這個開關關過）；模式、臉部辨識停用。頁面上可以關也可以開，用說的只能關 |
+| 鏡頭 | 對話裡拍一張、拍完多久關、最多連續開多久、一段對話幾張；找標籤、看門；待機時看有沒有人（進階 5 項）；鏡頭現在的狀態（唯讀） | 2026-12-27 登記 13 項，兩個拍照秒數接上鏡頭服務（只有單元測試，還沒裝到鴨子上），**其他 11 項是「規劃中」**。接上的做法見下面「鏡頭分區」。即時狀態由鏡頭服務寫；鴨子上的服務更新前顯示「讀不到」 |
 | 機體量測值 | 麥克風裝在哪、正前方校正值、角度方向、是否校正過；休息姿勢（脖子、頭） | 麥克風 4 項接上 `duck-doa`；休息姿勢 2 項接上 `duckd`（即時生效，下一次放鬆時用，ADR-0014 §G）；要先勾確認才能改；回復預設不會動它 |
 | 語音動作 | 哪幾句話對應哪個動作：清單、新增／修改／刪除（內建 8 筆只能停用）、說法與步驟可增減、角度用滑桿＋數字、試播 | 存在 `moves.json`。角度範圍取自 duckd 回報的頭部上限，duckd 沒回報就只能看；**試播會讓頭動**。duckd 讀表、試播指令（A 線）與 Nous 端（B 線）還沒接，頁面目前只對假的 duckd（mock）測過 |
 | 舵機控制台 | 原本 8080 的控制台，用同源 iframe 嵌在這一頁（設定服務只轉發）。「進入調校模式」時 duckd 先讓出匯流排、「結束調校」後還給它；頂端的「緊急停止」在任何分區都按得到 | 2026-12-03，只在模擬匯流排與模擬身體的 duckd 上驗證過，**沒有實機**（ADR-0019 §2.9）。2026-12-11 起機體設定是拆腿版（`~/duck/body_profile.json` 寫 `legless`）時，控制台給拆腿版的頁面，這一區就嵌那一版，設定頁本身不用改（見 `servo_console/README.md`） |
 | 系統狀態（唯讀） | **頭部狀態**（頁面頂端也有：出力中／停放／正在放到休息姿勢／休息／沒出力，照 duckd 回報的 `hold_watch`；停放與休息附原因與休息姿勢）、六個服務（duckd、duck-doa、duck-voice、duck-console、duck-camera、duck-settings）有沒有在跑、duckd 狀態、各服務回報的警告（例如麥克風沒有聲音）、Pi 溫度與負載、設定檔版本與問題、還原上一版、不在這一頁的東西、最近的變更 | 只讀，不啟動也不停止任何東西 |
 
-共 112 項，其中 104 項可以設定（有程式在讀：duckd 56、duck-doa 10、duck-voice 15、duck-console 21、導航 1、鏡頭服務 1）、8 項顯示但停用（2026-12-27 數，`tests/test_schema.py` 會核對）。另外「語音動作」存在 `moves.json`，不算在這 112 項裡。
+共 125 項，其中 106 項可以設定（有程式在讀：duckd 56、duck-doa 10、duck-voice 15、duck-console 21、導航 1、鏡頭服務 3）、19 項顯示但停用（2026-12-27 數，`tests/test_schema.py` 會核對）。另外「語音動作」存在 `moves.json`，不算在這 125 項裡。
 
 每一項的生效狀態照各服務的回報顯示：「已生效」、「已讀到，但現在沒有效果」（例如頭沒有出力，所以頭部小動作不會動；Nous 還沒回報支援喚醒後等待時間；原因由服務回報）、「要重啟才生效」、「等服務套用」、「套用失敗：原因」、「沒在跑」、「還是舊版程式」。
 
@@ -85,11 +86,37 @@
 | 舵機零點偏移 | 上游 `~/duck_config.json` | duckd、舵機控制台 | — | 已實作 | **不上設定頁**（舵機控制台，要人在場） |
 | hub 位址、duck_id、感知輸入埠 | duckd 命令列 | duckd | 要重啟 | 已實作 | 沒接（部署參數，不是使用者設定） |
 
+## 鏡頭分區（給接程式的人）
+
+項目先登記、程式後接。接好哪一項，就在同一個 PR 把 `schema.py` 那一項的 `status="planned"`、`blocked_by` 換成 `consumer`：
+
+| 項目 | 接好後寫 |
+|---|---|
+| `camera.photo` | `consumer=CAMERA, also=(DUCKD,)`。**兩邊都會讀了才換**（鏡頭服務先接，由之後 duckd 的 PR 換）；兩邊都回報了才顯示「已生效」 |
+| `camera.photo_idle_s`、`camera.photo_open_max_s` | 已接好（鏡頭服務，2026-12-27） |
+| `camera.face*` | `consumer=CAMERA` |
+| `camera.photo_per_talk` | `consumer=DUCKD` |
+| `camera.tags`、`camera.door_view` | 等 A、C、D 三線都接好、校正檔也量好 |
+
+**讀值的規則**（有 `args_fallback` 的五個開關）：用 `view.pick(key, from_args)`，不要自己判斷。
+
+| 設定檔 | `view.source(key)` | 用哪個值 |
+|---|---|---|
+| 有寫、合格 | `file` | 設定檔的 |
+| 沒寫，或檔案不存在 | `unset` | 啟動參數 |
+| 有寫、不合格（`view.invalid`） | `invalid` | 關 |
+| 整個檔讀不到、最外層或 `values` 不是物件（`view.unreadable`）。`schema_version` 比較新但讀得到的不算 | `unreadable` | 關 |
+
+- 服務要一直用 `Watcher.report` 回報**實際在用的值**，就算來自啟動參數。設定檔沒寫時，頁面的「目前」顯示這個值；沒有回報或兩邊不一樣就顯示「不知道」，兩個方向都能選。
+- 存別的項目時，寫壞的開關會明確寫成「關」，這一版不認得的項目會照抄，所以不會變成「沒寫」而被啟動參數打開。**更新前的舊版 `duck_settings` 沒有這個保護**：各服務各帶一份，要一起更新。
+- 即時狀態放 `/run/duck-camera/status.json`，每 2 秒寫一次，超過 10 秒頁面就顯示「讀不到」。頁面只取 `at`、`camera`（on／off／missing／busy）、`doing`（none／front／tags／door／photo／face）、`why`、`calibration`（ok／missing／invalid），其他欄位不送出去。設定服務的帳號要讀得到這個檔。
+- `tests/camera_ready.py` 是接好之後的樣子（mock），`tests/test_camera_section.py` 與 `tests/web/check_camera.cjs` 用它檢查。
+
 ## 結構
 
 | 檔案 | 內容 |
 |---|---|
-| `duck_settings/schema.py` | 94 項設定的定義、驗證、跨項目規則、禁止上頁面的 key |
+| `duck_settings/schema.py` | 125 項設定的定義、驗證、跨項目規則、禁止上頁面的 key |
 | `duck_settings/reader.py` | 讀檔（壞掉就退回預設並說明）、`Watcher`（檔案有變才重讀、回報實際套用的值）。只用標準函式庫 |
 | `duck_settings/store.py` | 唯一的寫入入口：驗證、整批不寫、模型只能收緊隱私、原子寫入、上一版、變更紀錄 |
 | `duck_settings/status.py` | 系統狀態（唯讀）、每一項「生效了沒」的判斷 |
@@ -103,8 +130,9 @@
 | `duck_settings/walk.py` | 走路按鈕：三個方向換成速度、轉給 duckd 的本機介面（不續送）、每一次按記進變更紀錄 |
 | `duck_settings/errand.py` | 「叫人起床」：轉給 duckd 的 `errand-*` 指令、把代碼換成中文、打開總開關前先問過後果、寫變更紀錄。不存單子、不判斷能不能出發 |
 | `duck_settings/cli.py` | 本機命令列：`list`／`get`／`set`／`reset`／`import-doa` |
-| `tests/` | 單元測試、HTTP、對模擬聲源方位服務的端到端、語音動作對應表與 API、走路按鈕、頂端系統資訊、叫人起床（336 項，其中字元規則照 `protocol/examples/move-text.json` 的樣本） |
+| `tests/` | 單元測試、HTTP、對模擬聲源方位服務的端到端、語音動作對應表與 API、走路按鈕、頂端系統資訊、叫人起床、鏡頭分區（383 項，其中字元規則照 `protocol/examples/move-text.json` 的樣本） |
 | `tests/web/check_settings.cjs` | 無頭瀏覽器檢查與截圖（自己啟動設定頁＋模擬的 duckd 與聲源方位服務；語音動作區另外對假的 duckd） |
+| `tests/camera_ready.py`、`tests/web/check_camera.cjs` | 鏡頭項目接好之後的樣子（mock）與它的無頭瀏覽器檢查；`check_settings.cjs` 會一起跑 |
 | `tests/fake_duckd_moves.py` | 假的 duckd 本機控制介面（mock）：回報頭部上限與動作庫、試播、各種失敗情境；簡化的走路交接狀態機（不是步態 host） |
 | `tests/fake_errands.py`、`tests/web/check_errand.cjs` | 假的委託單服務（mock，格式照 A 線的 `errand_service.py`，由 `test_errand.py` 的契約測試比對）；預約頁的無頭瀏覽器檢查，`check_settings.cjs` 會一起跑，也可以單獨跑（約 30 秒） |
 | [`../deploy/pi4/deploy_settings.sh`](../deploy/pi4/deploy_settings.sh) | 部署到 Pi、systemd 服務 `duck-settings` |
@@ -311,7 +339,7 @@ ssh duck-pi4 '~/duck/settings/duck-settings set privacy.sound_direction true'
 - **在實機上看設定生效**：設定頁（啟動中、已設成開機自動啟動，還沒有經過一次重開機確認）與會讀設定的 duckd、duck-doa 都已在 Pi 上，但兩個服務還沒有啟動過；下次有人在場啟動時要補實機紀錄。
 - 頁面看不出 Pi 上裝的 duckd／duck-doa 是不是會讀設定的版本：服務沒在跑時一律說「下次啟動時會用這個值」（[驗證紀錄 §4.3](../../docs/validation/settings-2026-11-26.md)）。
 - 夜間音量上限與其他夜間行為：等夜間模式（夜間時段目前只用在表情音效）。變聲：路線 2 不適用。
-- 鏡頭服務回報實際套用的值：現在頁面只能說「會讀，但不回報」。拍照、看臉、找標籤這些鏡頭功能的開關還在鏡頭服務的啟動參數，不在頁面上。
+- 拍照、看臉、找標籤、看門的開關：還看啟動參數，頁面上是規劃中。鏡頭服務已經會讀拍照的開關，等 duckd 也會讀就開放。
 - 用說的改設定：鴨子這端做好了（[ADR-0021](../../docs/adr/ADR-0021-voice-settings.md)，見上面「語音辨識詞」），Nous／AIOS 端（B 線）還沒接，沒有實機語音測試。
 - presence 各狀態的個別角度、人臉追蹤的增益、聽聲轉頭的平滑視窗：還在程式裡。
 - 語音動作：duckd 讀表、試播與播放（A 線）、Nous 拿到名稱與說法（B 線）；都接上之後在實機上試播、補驗證紀錄。內建角度要使用者在場調。

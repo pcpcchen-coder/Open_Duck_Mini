@@ -63,7 +63,7 @@ def test_installs_without_enabling_or_starting(pi):
     assert verbs == {"daemon-reload", "is-enabled", "is-active"}
     assert (pi.home / "duck/camera/perception/duck_perception/camera_service.py").is_file()
     assert (pi.home / "duck/camera/settings/duck_settings/reader.py").is_file()
-    assert (pi.home / "duck/run").is_dir() and not (pi.home / "duck/camera/duck-camera.env").exists()
+    assert (pi.home / "duck/run").is_dir() and (pi.home / "duck/settings/applied").is_dir() and not (pi.home / "duck/camera/duck-camera.env").exists()
     assert "沒有（拍照、看臉、找標籤都關著）" in out.stdout
 
 
@@ -73,7 +73,8 @@ def test_unit_is_closed_by_default(pi):
     [start] = [l for l in lines if l.startswith("ExecStart=")]
     assert not any(flag in start for flag in ("--photo", "--face", "--tags", "--door-view")) and start.endswith(" $CAMERA_ARGS")
     home = pi.home
-    assert [l for l in lines if l.startswith("ReadWritePaths=")] == [f"ReadWritePaths={home}/duck/run"]
+    assert [l for l in lines if l.startswith("ReadWritePaths=")] == [f"ReadWritePaths={home}/duck/run {home}/duck/settings/applied"]
+    assert "RuntimeDirectory=duck-camera" in lines and "RuntimeDirectoryMode=0700" in lines
     for want in (f"Environment=DUCK_CAMERA_LOCK_DIR={home}/duck/run", f"EnvironmentFile=-{home}/duck/camera/duck-camera.env", "ProtectSystem=strict",
                  "IPAddressDeny=any", "IPAddressAllow=localhost", "SupplementaryGroups=video", "LimitCORE=0"):
         assert want in lines
@@ -104,7 +105,8 @@ def test_installed_copy_starts_without_calibration_and_stops_cleanly(pi, tmp_pat
     head = json.loads(err.read_text(encoding="utf-8").splitlines()[0])
     assert head["calib_error"] and head["photo"] is head["face"] is head["tags"] is head["door_view"] is False
     after = sorted(p for p in pi.home.rglob("*") if (pi.home / "duck/run") not in p.parents)
-    assert after == [p for p in before if (pi.home / "duck/run") not in p.parents]
+    report = pi.home / "duck/settings/applied/duck-camera.json"  # 只多這一個檔，暫存檔不留
+    assert after == sorted([p for p in before if (pi.home / "duck/run") not in p.parents] + [report])
 
 
 def test_redeploy_keeps_args_and_warns_when_running(pi):

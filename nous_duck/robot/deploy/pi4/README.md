@@ -211,6 +211,8 @@ bash nous_duck/robot/deploy/pi4/deploy_nav.sh --uninstall     # 拿掉單元與�
 [`deploy_camera.sh`](deploy_camera.sh) 把[鏡頭服務](../../perception/README.md)複製到 `~/duck/camera/`，並安裝 systemd 單元 `duck-camera`（**不 enable、不啟動、不重啟**）。先跑過 `setup_perception.sh`，這支腳本不安裝套件。
 
 - **預設全部關著**：不帶 `--photo`、`--face`、`--tags`、`--door-view`。要打開就在 `~/duck/camera/duck-camera.env` 寫 `CAMERA_ARGS=--photo`（腳本不寫、不刪那個檔）。打開任何一個、啟動服務，都要使用者當場同意。
+- **拍照以設定頁為準**：設定檔有寫 `camera.photo` 就用它，沒寫才看 `--photo`。服務可以寫 `~/duck/settings/applied/`（回報實際在用的值）與 `/run/duck-camera/`（即時狀態），都沒有影像。這一段只有單元測試，還沒裝到 Pi。
+- **`duck_settings` 要一起更新**：設定頁、duckd、語音、鏡頭等服務各帶一份。舊版存別的項目時，不會把寫壞的開關存成「關」，可能讓它變成「沒寫」而被啟動參數打開。所以裝這一版鏡頭服務時，設定頁和 duckd 也要更新到同一版。
 - **開機自動啟動**：預設不會。`--boot-on` 打開、`--boot-off` 取消，只改開機設定，不複製檔案，也不啟動、停止或重啟服務；要使用者當場同意才跑。打開後鏡頭仍不會自己開，要有人在對話裡開口。這兩個選項只在 Mac 上用假的 ssh 測過，**還沒套用到 Pi**。
   - 為什麼原本沒開：是 A 線審查部署腳本（[#477](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/477)）時要求的，**不是使用者的決定**。#477 沒有寫理由；當時這個服務還沒上過 Pi，權限與網路限制都沒驗過。這些在 2026-12-26 都驗過了，沒有查到其他不能打開的理由。
 - 沒有雙目校正檔也能啟動，只是不跑前方障礙。
