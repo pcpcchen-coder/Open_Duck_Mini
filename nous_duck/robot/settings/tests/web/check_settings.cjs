@@ -343,22 +343,29 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   ok("表情音效：沒有語音服務時「用鴨子喇叭播」照實說沒播", !!(await until(async () => /鴨子沒有播：.*duck-voice/.test(await page.locator("#toast").textContent()), 8000)),
     await page.locator("#toast").textContent());
 
-  // 隱私：收緊可以，之後這一頁打不開
-  page.once("dialog", (d) => d.accept());
+  // 隱私：關得掉，也能在同一頁再打開（使用者 2026-12-27「可以，都能開」）
+  ok("隱私區寫明沒有密碼、誰都能開關、用說的只能關", /沒有密碼，家裡 Wi-Fi 上的人都能開關/.test(await page.locator("#sec-privacy").innerText()) && /用說的只能關/.test(await page.locator("#sec-privacy").innerText()));
   await card(page, "privacy.sound_direction").locator(SW).uncheck({ force: true });
   await page.click("#save");
   ok("關掉「讀取聲源方向」後服務停止讀取", await until(async () => (await chip(page, "privacy.sound_direction")) === "已生效" && /目前 關/.test(await card(page, "privacy.sound_direction").innerText()), 8000));
-  ok("收緊後這一頁的開關鎖住，並告訴你怎麼放寬", (await card(page, "privacy.sound_direction").locator(SW).isDisabled()) && /duck-settings set privacy.sound_direction true/.test(await card(page, "privacy.sound_direction").innerText()));
-  const forced = await page.evaluate(async () => (await fetch("/api/save", { method: "POST", headers: { "Content-Type": "application/json", "X-Duck-Settings": "1" }, body: JSON.stringify({ changes: { "privacy.sound_direction": true } }) })).status);
-  ok("繞過頁面直接打 API 放寬也被拒絕", forced === 400);
-  // 鏡頭：同樣只能收緊。這裡沒有鏡頭服務（mock 環境），只驗頁面與設定檔
-  ok("關掉鏡頭之前就寫明關了要怎麼打開", /不能在這一頁再打開/.test(await card(page, "privacy.camera").innerText()) && /duck-settings set privacy.camera true/.test(await card(page, "privacy.camera").innerText()));
   await until(async () => (await page.locator("#save").isEnabled()));
-  page.once("dialog", (d) => d.accept());
+  await card(page, "privacy.sound_direction").locator(SW).check({ force: true });
+  await page.click("#save");
+  ok("同一頁再打開，服務恢復讀取", await until(async () => (await chip(page, "privacy.sound_direction")) === "已生效" && /目前 開/.test(await card(page, "privacy.sound_direction").innerText()), 8000));
+  // 鏡頭：這裡沒有鏡頭服務（mock 環境），只驗頁面與設定檔
+  const camStored = () => JSON.parse(fs.readFileSync(path.join(settingsDir, "settings.json"), "utf8")).values["privacy.camera"];
+  await until(async () => (await page.locator("#save").isEnabled()));
   await card(page, "privacy.camera").locator(SW).uncheck({ force: true });
   await page.click("#save");
-  ok("關掉「鏡頭」會存進設定檔", await until(async () => JSON.parse(fs.readFileSync(path.join(settingsDir, "settings.json"), "utf8")).values["privacy.camera"] === false, 8000));
-  ok("關掉鏡頭後開關鎖住，寫明怎麼打開，也不寫「已生效」", await until(async () => { const c = card(page, "privacy.camera"), t = await c.innerText(); return (await c.locator(SW).isDisabled()) && /目前 關/.test(t) && /duck-settings set privacy.camera true/.test(t) && !/已生效/.test(t); }, 8000));
+  ok("關掉「鏡頭」會存進設定檔，不寫「已生效」", await until(async () => { const t = await card(page, "privacy.camera").innerText(); return camStored() === false && /目前 關/.test(t) && !/已生效/.test(t); }, 8000));
+  let asked = "";
+  page.once("dialog", (d) => { asked = d.message(); d.dismiss(); });
+  await page.locator("#sec-privacy .sec-head button").click();
+  ok("這一區回復預設前，先說會重新打開什麼", /這會重新打開：鏡頭/.test(asked) && camStored() === false, asked);
+  await until(async () => (await page.locator("#save").isEnabled()));
+  await card(page, "privacy.camera").locator(SW).check({ force: true });
+  await page.click("#save");
+  ok("同一頁再打開「鏡頭」會存進設定檔", await until(async () => camStored() === true && /目前 開/.test(await card(page, "privacy.camera").innerText()), 8000));
   await scrollTo(card(page, "privacy.sound_direction"));
   await page.screenshot({ path: path.join(outDir, "settings-desktop-privacy.png") });
   await scrollTo(page.locator("#sec-eyes"));

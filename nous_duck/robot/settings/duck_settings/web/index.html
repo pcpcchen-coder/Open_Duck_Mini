@@ -256,24 +256,17 @@ function effectChip(s) {
   const label = e.label || "";
   return h("span", { class: "chip " + cls + (label.length > 16 ? " long" : ""), "data-effect": s.key }, label);
 }
-function lockedLoosen(s) {  // 隱私設定：這一頁不能往寬鬆的方向改
-  if (!s.privacy || !s.writable) return null;
-  const i = s.tighten.indexOf(s.value);
-  return i > 0 ? s.tighten.slice(0, i) : null;
-}
 function control(s) {
   const disabled = !s.writable || (s.kind === "measurement" && !confirmCal);
   const v = cur(s);
   if (s.type === "bool") {
-    const cannotLoosen = lockedLoosen(s) !== null && !(s.key in dirty);
     return h("label", { class: "switch", title: s.label },
-      h("input", { type: "checkbox", role: "switch", "aria-label": s.label, checked: !!v, disabled: disabled || cannotLoosen,
+      h("input", { type: "checkbox", role: "switch", "aria-label": s.label, checked: !!v, disabled,
         onchange: (ev) => setDirty(s, ev.target.checked) }), h("span"));
   }
   if (s.type === "enum") {
-    const locked = lockedLoosen(s) || [];
     return h("select", { "aria-label": s.label, disabled, onchange: (ev) => setDirty(s, ev.target.value) },
-      s.choices.map((c) => h("option", { value: c.value, selected: c.value === v, disabled: locked.includes(c.value) }, c.label)));
+      s.choices.map((c) => h("option", { value: c.value, selected: c.value === v }, c.label)));
   }
   if (s.type === "time") return h("input", { type: "time", "aria-label": s.label, value: v, disabled, onchange: (ev) => setDirty(s, ev.target.value) });
   const num = h("input", { type: "number", inputmode: "decimal", "aria-label": s.label, min: s.min, max: s.max, step: s.step || "any", value: v, disabled });
@@ -319,15 +312,11 @@ function card(s) {
     if (s.min != null) meta.append(h("span", { class: "chip" }, "範圍 " + fmt(s, s.min) + "～" + fmt(s, s.max)));
     meta.append(h("span", { class: "chip" }, applyText(s)), effectChip(s));
     if (s.last_change && s.last_change.source === "duck_link") meta.append(h("span", { class: "chip voiced", title: "最後一次是 Nous 照你說的話改的（變更紀錄的來源是 duck_link）" }, "🎙 上次用語音改・" + whenText(s.last_change.at)));
-    if (s.kind !== "measurement" && cur(s) !== s.default && !(s.privacy && s.tighten.indexOf(s.default) < s.tighten.indexOf(s.value)))
+    if (s.kind !== "measurement" && cur(s) !== s.default)
       meta.append(h("button", { class: "link", onclick: () => setDirty(s, s.default) }, "改回預設"));
   }
   el.append(meta);
   if (blocked) el.append(h("div", { class: "why" }, "還不能設定：" + s.blocked_by));
-  if (s.privacy && s.writable) el.append(h("div", { class: "why" }, lockedLoosen(s) !== null
-    ? ["已收緊。這一頁不能放寬；要放寬請登入鴨子執行 ", h("code", {}, "~/duck/settings/duck-settings set " + s.key + " " + JSON.stringify(s.tighten[0]))]
-    : s.type === "bool" ? ["隱私設定：在這一頁關掉之後，不能在這一頁再打開，要登入鴨子執行 ", h("code", {}, "~/duck/settings/duck-settings set " + s.key + " true")]
-    : "隱私設定：在這一頁只能收緊，收緊之後要登入鴨子本機才能放寬。"));
   if (s.basis && !blocked) el.append(h("div", { class: "why" }, "依據：" + s.basis));
   if (FPS_MODE[s.key]) el.append(fpsLive(s.key));
   if (errors[s.key]) el.append(h("div", { class: "err", role: "alert" }, errors[s.key]));
@@ -446,7 +435,7 @@ function sysBody() {
     h("tr", {}, h("th", {}, "設定檔"), h("td", {}, h("code", {}, state.directory), "・偏好第 " + state.revision.preference + " 版・量測值第 " + state.revision.measurement + " 版")),
     h("tr", {}, h("th", {}, "存取"), h("td", {}, "只接受家裡區網內的裝置・" + (state.access.token_required ? "要 token" : "不需要 token（同一個網路裡的人都能改這一頁）")))))));
   if ((state.problems || []).length) frag.append(h("div", { class: "banner bad" }, h("div", { class: "label" }, "設定檔有問題"), h("ul", { class: "plain" }, state.problems.map((p) => h("li", {}, p)))));
-  frag.append(h("div", { class: "card" }, h("div", { class: "row" }, h("div", {}, h("div", { class: "label" }, "還原上一版"), h("div", { class: "desc" }, "把使用者偏好改回上一次儲存之前的樣子。量測值不動；會放寬隱私的項目不會被還原。")),
+  frag.append(h("div", { class: "card" }, h("div", { class: "row" }, h("div", {}, h("div", { class: "label" }, "還原上一版"), h("div", { class: "desc" }, "把使用者偏好改回上一次儲存之前的樣子。量測值不動。隱私開關也會一起還原，可能把鏡頭或麥克風重新打開。")),
     h("button", { disabled: !state.has_previous, onclick: restorePrevious }, "還原"))));
   frag.append(h("div", { class: "card blocked" }, h("div", { class: "label" }, "不在這一頁的東西"), h("ul", { class: "plain" }, state.never_here.map((t) => h("li", {}, t)))));
   const ch = state.changes || [];
@@ -576,8 +565,6 @@ function showErrors(e) {
 async function save() {
   const bad = Object.keys(dirty).filter((k) => errors[k]);
   if (bad.length) { toast("有欄位不是數字，先改好再儲存", true); return; }
-  const tightening = state.settings.filter((s) => s.key in dirty && s.privacy && s.tighten.indexOf(dirty[s.key]) > s.tighten.indexOf(s.value));
-  if (tightening.length && !confirm("要收緊這些隱私設定嗎？\n\n" + tightening.map((s) => "・" + s.label + " → " + fmt(s, dirty[s.key])).join("\n") + "\n\n收緊之後，這一頁不能再放寬，要登入鴨子本機才能改回來。")) return;
   saving = true; refreshSavebar();
   const sent = { ...dirty };  // 送出的這一份；儲存途中又改的值不能被清掉
   try {
@@ -592,7 +579,8 @@ async function save() {
   saving = false; refreshSavebar();
 }
 async function resetSection(sec, items) {
-  if (!confirm("把「" + sec.label + "」這一區的設定都改回預設值嗎？")) return;
+  const opens = items.filter((s) => s.privacy && s.tighten.indexOf(s.default) < s.tighten.indexOf(s.value)).map((s) => s.label);
+  if (!confirm("把「" + sec.label + "」這一區的設定都改回預設值嗎？" + (opens.length ? "\n\n這會重新打開：" + opens.join("、") : ""))) return;
   try {
     const r = await api("/api/reset", { keys: items.map((s) => s.key), base_revision: state.revision });
     items.forEach((s) => { delete dirty[s.key]; delete errors[s.key]; });

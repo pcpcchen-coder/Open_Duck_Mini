@@ -53,12 +53,13 @@ def test_save_roundtrip_and_real_reasons_on_failure(served, store):
     status, r = c.call("/api/save", {"changes": {"privacy.sound_direction": False}})
     assert status == 200
     status, r = c.call("/api/save", {"changes": {"privacy.sound_direction": True}})
-    assert status == 400 and "只能把隱私設定收緊" in r["error"]
+    assert status == 200 and store.load().values["privacy.sound_direction"] is True  # 使用者 2026-12-27：設定頁可以再打開
+    assert c.call("/api/save", {"changes": {"privacy.sound_direction": False}})[0] == 200
     status, r = c.call("/api/save", {"changes": {"calibration.mic.front_angle_deg": 10}})
     assert status == 400
     assert c.call("/api/save", {"changes": {"calibration.mic.front_angle_deg": 10}, "confirm_measurements": True})[0] == 200
     status, r = c.call("/api/reset", {"keys": ["hearing.min_speech_energy", "privacy.sound_direction"]})
-    assert status == 200 and set(r["changed"]) == {"hearing.min_speech_energy"} and "privacy.sound_direction" in r["skipped"]
+    assert status == 200 and set(r["changed"]) == {"hearing.min_speech_energy", "privacy.sound_direction"} and not r["skipped"]
     status, r = c.call("/api/restore_previous", {})
     assert status == 200 and store.load().values["hearing.min_speech_energy"] == 350000.0
     st = c.call("/api/state")[1]

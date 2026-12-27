@@ -102,9 +102,8 @@ def test_page_save_reaches_running_doa_service_and_privacy_off_stops_reading(ser
         assert got and all(m == {"v": 1, "kind": "status", "source": "sound", "ok": False, "mock": False, "detail": "disabled in duck settings"} for m in got)
         assert effect(client, "privacy.sound_direction") == {"state": "applied", "label": "已生效", "running": False}
 
-        # 5. 頁面不能再打開；本機指令可以，打開後服務自己恢復
-        assert client.call("/api/save", {"changes": {"privacy.sound_direction": True}})[0] == 400
-        store.apply({"privacy.sound_direction": True}, "local_cli")
+        # 5. 頁面再打開，服務自己恢復
+        assert client.call("/api/save", {"changes": {"privacy.sound_direction": True}})[0] == 200
         got.clear()
         assert wait_for(lambda: any(m["kind"] == "sound" for m in got)) and CountingReader.opened == 2
     finally:
