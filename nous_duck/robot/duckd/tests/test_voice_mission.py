@@ -181,12 +181,28 @@ def test_local_wake_but_nous_never_sent_presence_is_not_present():
     assert r.ack()["detail"] == "not_present"
 
 
-def test_conversation_hard_cap_ten_minutes():
-    r = Rig()
-    r.converse()
-    for _ in range(int(vm.CONVERSATION_CAP_S // 60) + 1):
+def _talk_minutes(r, minutes: int) -> None:
+    for _ in range(minutes):
         r.h.cmd("presence", {"state": "listening"})
         r.run(60.0)
+
+
+def test_long_conversation_can_still_set_off():
+    """「對話超過 10 分鐘要再叫醒一次」2026-12-28 依使用者決定拿掉（ADR-0032 §1.4）。"""
+    r = Rig()
+    r.converse()
+    _talk_minutes(r, 12)
+    r.send("go_to", {"place": "kitchen"})
+    r.run(0.1)
+    assert r.ack()["status"] == "accepted"
+
+
+def test_long_conversation_that_ended_needs_a_new_wake():
+    r = Rig()
+    r.converse()
+    _talk_minutes(r, 12)
+    r.h.cmd("presence", {"state": "idle"})
+    r.run(35.0)  # 尾巴 30 s
     r.send("go_to", {"place": "kitchen"})
     assert r.ack()["detail"] == "not_present"
 

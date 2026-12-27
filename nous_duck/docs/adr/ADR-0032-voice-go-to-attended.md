@@ -32,7 +32,7 @@
 - 「4. 回家就直接回充電座」→ 第 10 題：**不要**「充電座到位前只到座前」的過渡版，`return_home` 就是回充（§2.4）。
 - 「5.做好了」→ 整合線的解讀：充電座的實體做好了。是不是履帶版適用、開上去會不會充電，整合線正在問使用者（§2.4.1）。後來使用者回答：是履帶版（12-21）、推進去會充電（12-24），都未量測（§2.4）。
 - 「6. 抬到電壓偏低才放下」→ 整合線問題單上的其他題，不在本文範圍。
-- 「其他依據你的建議」→ 第 7、8、9、11 題照 §5 列的建議（加 10 分鐘上限、加至少 3 s 空檔、停止句門檻照暫定值、第 11 題選 c）。
+- 「其他依據你的建議」→ 第 7、8、9、11 題照 §5 列的建議（加 10 分鐘上限〔2026-12-28 拿掉，§1.4〕、加至少 3 s 空檔、停止句門檻照暫定值、第 11 題選 c）。
 
 這些是設計決定，不是任何硬體動作的同意。
 
@@ -48,6 +48,18 @@
 - 導航任務只能在本機啟動：控制台點地圖（ADR-0030，每趟開一個 `tapgo run` 子行程），或 SSH 跑 `duck-nav … go`。
 - 控制台出發前要勾三條：有人看著、路上淨空、門開著（ADR-0028 §2.5、ADR-0030 §7）。用說的沒辦法勾，§3 說明「在場」改用什麼成立。
 - 任務中「低頭看路、到點抬頭」：導航送 `head-look`（A 線 #295 的介面，C 線 #298）。
+
+### 1.4 2026-12-28 修訂：拿掉「對話 10 分鐘」上限
+
+- 整合線的問題：「用說的出發「對話超過 10 分鐘要再叫醒一次」這條限制，要拿掉還是留著？」
+- 使用者的回答（整合線轉述）：「拿掉」
+
+第 7 題的 10 分鐘是我們建議的，使用者當時用「其他依據你的建議」接受；它不是實體限制，也沒有量測依據。改成：
+
+- duckd 不再看對話開始多久。§3.2 的其他在場條件都不變：本機喚醒詞開始、Nous 送過 presence、心跳租約正常、離開對話狀態 30 s 就結束。
+- 短距離移動（`move`，[ADR-0034](ADR-0034-voice-control-head-and-tracks.md)）與「現在去叫」（[ADR-0035](ADR-0035-wake-errand-unattended.md)）用同一個檢查，上限也一起沒有了。
+- 代價：這個上限原本是防 Nous 的對話狀態卡住（§3.2 殘餘風險第 1 點）。拿掉以後，如果 Nous 一直不回 idle、連線又正常，在場就一直成立，要靠複誦與停止句把關（`move` 沒有複誦，只剩停止句）。
+- 驗證層級：單元測試（mock）。這是設計決定，不是更新鴨子的同意。
 
 ## 2. 指令從哪裡進來、誰啟動任務
 
@@ -212,6 +224,7 @@
 
 **殘餘風險**（照實寫）：
 1. **presence 是 Nous 送的**。duckd 只能確定開頭的喚醒是本機的；「對話還在進行」要相信 Nous。Nous 的狀態卡住、一直不回 idle，在場就會一直成立。
+   - **2026-12-28 起沒有這個上限了**（[§1.4](#14-2026-12-28-修訂拿掉對話-10-分鐘上限)）。以下是原本的決定：
    - **第 7 題（決定：加）**：一段對話從本機 `wake_word` 起算最多 **10 分鐘**（`started_at` 起算，A 線判斷）。超過就當這段已結束，`go_to`／`return_home` 回 `not_present`，要再喚醒一次。已經在跑的任務不因為超過 10 分鐘被取消（任務有自己的時間上限，ADR-0030；這是 C 線的解讀，A 線實作時確認）。
 2. **方案一只證明出發前有人在旁邊**，不能證明那個人會一路看著。人沒跟著走、超出收音範圍，停止句就喊不到，只剩控制台、緊急停止與實體開關。
 3. **Nous 聽錯地點**：現在只剩複誦這一道。使用者要在複誦時聽出地點不對並叫停（§3.3 的空檔）。Nous 把「回房間」理解成另一個房間、把別人的話當成指令，都只能靠這一句複誦。
@@ -395,7 +408,7 @@ D 線提出三個缺口（經整合線轉給 A、C 線）。A 線提了合併格
 
 | # | 題目 | 決定 | 另外的選項 |
 |---|---|---|---|
-| 7 | 「整段對話」要不要加硬上限（防 Nous 的對話狀態卡住） | **加，本機喚醒後 10 分鐘**（照建議；§3.2） | 不加 |
+| 7 | 「整段對話」要不要加硬上限（防 Nous 的對話狀態卡住） | ~~加，本機喚醒後 10 分鐘~~（照建議；§3.2）→ **2026-12-28 使用者決定拿掉**（§1.4） | 不加 |
 | 8 | 複誦說完後要不要保證一段固定空檔才動 | **加，至少 3 s**，從複誦播完起算（照建議；§3.3） | 不加，靠自然空檔約 2～4 s（沒量過） |
 | 9 | 停止句的門檻（上實機的前提） | **行駛中 20 次最多漏聽 1 次、每次 ≤ 1.0 s 到 `drive-stop`，只量複誦說完到抵達**（照建議；§4.1） | 其他數字 |
 | 10 | 充電座到位前，`return_home` 只走到座前 | **不要過渡版**：「回家就直接回充電座」。`return_home` 就是回充；`dock_installed` 留著當保護，關著時照實拒絕（§2.4） | 照初稿只到座前；先不開放 |
@@ -406,7 +419,7 @@ D 線提出三個缺口（經整合線轉給 A、C 線）。A 線提了合併格
 | 線 | 內容 | 驗證層級 |
 |---|---|---|
 | C 線（導航） | 1. `tapgo check`／`run` 加 `--place <id>`（地圖上的地點）與 `--return-home`（回充：靠座流程接進執行器、充電座位姿取自控制台設的鴨子的家；沒有 `--dock-installed` 時拒絕 `dock_not_installed`，§2.4）。<br>2. 階段改變事件與節流（§4.3），含 `departing`。<br>3. `head-look`：#298。<br>4. §4.1.2：`tapgo run --origin voice --mission-id`、任務中送 `mission` 心跳、出發前讀 `mission_listen`（`voice_not_listening`）、收到 `stop_phrase`／`voice_not_listening` 停車時以 `cancelled` 結束。 | 單元測試＋假 duckd（mock），合成地圖 |
-| A 線（duckd） | 1. `go_to`、`return_home` 從 `unsupported` 改成：在場檢查（§3.2，記本機 `wake_word` 時間與 presence）→ `tapgo check` → 身體檢查 → ack → `announcing` → 等受理之後才開始的複誦播完（最多 10 s，逾時不出發、`announce_timeout`）→ 再等 3 s → 開 `tapgo run`。<br>2. 子行程管理、JSON 行轉 duck-link 事件。<br>3. `cancel_mission`、`stop`、`mission_status`、`where`、`places`。<br>4. 收 duck-voice 的 `stop_phrase`，用操作者身分停車。<br>5. 任務心跳（§4.1.2）：本機指令 `mission`（導航送）；語音任務從 ack 起自己送；轉成 UDP 8794 `kind: mission`（每 0.5 s、ttl 1 s）。不沿用 presence，因為 presence 歸 Nous 管、會帶動頭和眼睛，任務狀態歸 duckd 管。`PresenceRelay` 加 `mission()`。<br>5b. 收 8793 的 `mission_ack`，在 `status`／`drive-status` 回報 `mission_listen`；語音任務中約 1 s 沒收到 `listening:true` 就停車（`voice_not_listening`）。收 `stop_phrase` 停車、release 看路、發事件。<br>6. `dock_installed`（預設 false；false 時 `return_home` 回 `rejected`、`dock_not_installed`，true 時把 `--dock-installed` 傳給 `tapgo`）。<br>6b. 鴨子側充電量測接進 `status`（§2.4.1 第 3 項，等硬體）。<br>7. `capabilities.navigation` 照實回報。<br>8. §3.2 的對話追蹤（`started_by_local_wake`、`started_at`、`last_active_at`、Nous 送過 presence）與 `lease_ok` 檢查；本機喚醒後 10 分鐘上限（第 7 題）。<br>9. 複誦播完後等 3 s 才開 `tapgo run`（第 8 題）。 | duckd 單元測試（mock，用假的 `tapgo`），之後實機 |
+| A 線（duckd） | 1. `go_to`、`return_home` 從 `unsupported` 改成：在場檢查（§3.2，記本機 `wake_word` 時間與 presence）→ `tapgo check` → 身體檢查 → ack → `announcing` → 等受理之後才開始的複誦播完（最多 10 s，逾時不出發、`announce_timeout`）→ 再等 3 s → 開 `tapgo run`。<br>2. 子行程管理、JSON 行轉 duck-link 事件。<br>3. `cancel_mission`、`stop`、`mission_status`、`where`、`places`。<br>4. 收 duck-voice 的 `stop_phrase`，用操作者身分停車。<br>5. 任務心跳（§4.1.2）：本機指令 `mission`（導航送）；語音任務從 ack 起自己送；轉成 UDP 8794 `kind: mission`（每 0.5 s、ttl 1 s）。不沿用 presence，因為 presence 歸 Nous 管、會帶動頭和眼睛，任務狀態歸 duckd 管。`PresenceRelay` 加 `mission()`。<br>5b. 收 8793 的 `mission_ack`，在 `status`／`drive-status` 回報 `mission_listen`；語音任務中約 1 s 沒收到 `listening:true` 就停車（`voice_not_listening`）。收 `stop_phrase` 停車、release 看路、發事件。<br>6. `dock_installed`（預設 false；false 時 `return_home` 回 `rejected`、`dock_not_installed`，true 時把 `--dock-installed` 傳給 `tapgo`）。<br>6b. 鴨子側充電量測接進 `status`（§2.4.1 第 3 項，等硬體）。<br>7. `capabilities.navigation` 照實回報。<br>8. §3.2 的對話追蹤（`started_by_local_wake`、`started_at`、`last_active_at`、Nous 送過 presence）與 `lease_ok` 檢查；本機喚醒後 10 分鐘上限（第 7 題；2026-12-28 拿掉，§1.4）。<br>9. 複誦播完後等 3 s 才開 `tapgo run`（第 8 題）。 | duckd 單元測試（mock，用假的 `tapgo`），之後實機 |
 | duck-voice（整合線指派） | **停止句（前提）**：<br>• 停止句的偵測開關和喚醒詞分開（缺口 3）：有 `kind: mission`、`active:true` 的心跳（UDP 8794）就偵測，到任務結束為止；presence 不是 idle 時也要偵測。<br>• 每收到一次心跳回一次 `mission_ack`（`listening`、`reason`、`degraded`，§4.1.2）。<br>• 鴨子自己說話時不暫停（ADR-0010 §4）。但複誦那幾秒預期聽不清楚（§4.1.1，第 11 題）；履帶噪音也可能吃掉停止句，要實機量。<br>• 透過 UDP 8793 送給 duckd。<br>• 確認句**不做**（使用者第 1、2 題）。 | 單元測試（合成語音 fixture，**不是辨識率**）；實機量行駛中漏聽率（§4.1） |
 | B 線（AIOS，**C 線不動 AIOS**） | 在 `~/AIOS-duck-link` 的分支，`NOUS_DUCK` 旗標預設關：<br>1. 地點名稱 → id 的對照，只放 Nous 本機設定。<br>2. `go_to`、`return_home` 只在鴨子終端的對話提供。<br>3. 收到 `announcing` 讓鴨子說複誦句：只說要去哪；回家說「回充電座」。<br>4. ack 原因（§2.3.1 的對照表）與 `mission_failed` 原因的人話對照，以及 `dock_not_installed`、`no_dock`、`dock_failed` 的說法。<br>5. `confirmed` 的語意照 §3.3 的 b（整合線決定）。<br>6. 主動講任務結果（列為後續；在那之前語音任務不帶 `--no-fail-express`，§3.3）。<br>AIOS 的 PR 合不合，由使用者決定。 | AIOS 的 fixture 測試（mock 鴨子） |
 | J 線（控制台） | 顯示「語音任務進行中」與停止鈕；現在的停止鈕本來就有效。`navgo check` 撞鎖時回 `busy`，已經有。 | 單元測試＋假 duckd |

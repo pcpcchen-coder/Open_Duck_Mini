@@ -180,7 +180,7 @@ ssh duck-pi4 'sudo systemctl stop duckd'
   - `--voice-go-to`：打開 `go_to`、`return_home`，**鴨子會自己開車**。
 - 其他啟動參數：`--nav-dir`、`--nav-state-dir`、`--nav-odom-cal`、`--nav-front-camera`（同控制台）；`--dock-installed`（預設關：`return_home` 直接拒絕，`dock_not_installed`；實機回充驗過才加）。
 - 收到指令：
-  1. 在場檢查（§3.2）：本機喚醒詞開始的對話還沒結束、這段裡 Nous 送過 presence、心跳租約正常、本機喚醒後不超過 10 分鐘；
+  1. 在場檢查（§3.2）：本機喚醒詞開始的對話還沒結束、這段裡 Nous 送過 presence、心跳租約正常。**不限對話多久**：「本機喚醒後 10 分鐘」的上限 2026-12-28 依使用者決定拿掉（ADR-0032 §1.4）。短距離移動（`move`）與「現在去叫」用同一個檢查，也一起沒有這個上限；
   2. 身體檢查：頭出力、`filtered_v` ≥ 7.8 V 而且讀值新、throttled 目前位是 0；
   3. 背景跑 `tapgo check --place`／`--return-home`，**ack 等檢查完才送**（主迴圈不等）。
 - **TTL 與 ack 的時間**：`ttl_ms` 在 duckd **收到指令開始處理時**判斷一次（和其他指令一樣），不是等 `tapgo check` 跑完才判斷；過了 TTL 的指令回 `expired`，不會跑檢查。檢查通常 1～3 s（沒在 Pi 上量過），最久等到 `CHECK_TIMEOUT_S` 20 s，逾時回 `internal`（`detail: check_timeout`）。所以 Nous 等 `go_to`／`return_home` 的 ack 要等得比 `ttl_ms`（5 s）久，最長約 20 s。

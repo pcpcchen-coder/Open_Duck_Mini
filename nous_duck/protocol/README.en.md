@@ -100,7 +100,7 @@ New values:
 
 | `reason` | When | What the user hears | Exact codes (in `detail`) |
 |---|---|---|---|
-| `not_present` | Presence check failed: not a conversation started by the duck's own wake word, no presence in it, lease not OK, or more than 10 minutes since the wake | Call it with the wake word next to the duck and it will go | `not_present` |
+| `not_present` | Presence check failed: not a conversation started by the duck's own wake word, no presence in it, or lease not OK. (Older duckd versions also included "more than 10 minutes since the wake"; removed 2026-12-28) | Call it with the wake word next to the duck and it will go | `not_present` |
 | `voice_not_listening` | The stop phrase cannot be heard right now (duck-voice not listening). duckd does not check this at ack time today; it only appears after setting off, as `mission_failed`; the value stays available for acks | The duck cannot hear "stop" right now, so it will not set off | `voice_not_listening` |
 | `no_path` | Cannot get there, or cannot stand there | It cannot get there from here | `no_path`, `unknown_area`, `not_standable`, `outside_map`, `blocked_goal` |
 | `forbidden` | The destination is in or too close to a keep-out zone | That is a keep-out zone | `forbidden` |
@@ -481,6 +481,7 @@ Changes since v0 (none bumped the version; see the [version rule](#version-rule-
 | 2026-12-25 (proposal) | `hello.errands.call_voice`, event `errand_call`, command `errand_call_voice`, `call` on an errand, cause `errand_call_over` (neither side has implemented it yet) | Ignores `call_voice` and `call`; the event is sent only to a Nous that lists `call_voice`, and the command is only used to answer that event |
 | 2026-12-26 | `hello.photo`, command `photo`, message type `photo`, causes `photo_pending`, `photo_limit`, `conversation_too_long` (ADR-0039; both sides written, off by default; the real processes of both ends were connected on a Mac; the camera picture, the body, the cyan ring and the vision backend were all mock) | Ignores `hello.photo`; the command goes only to a duck that lists it, and an old duckd answers `rejected invalid`; the `photo` message goes only to a Nous that sent the command |
 | 2026-12-27 | `hello.light`, command `light`, `state.light`, causes `light_disabled`, `light_closed`, `light_open_failed`, `light_write_failed`, `light_readback_mismatch` (duck side written, off by default, unit tests only; Nous side not written yet) | Ignores the two new fields; the command goes only to a duck that lists `hello.light`, and an old duckd answers `rejected invalid` |
+| 2026-12-28 (revised) | `go_to`, `return_home`, `move` and "go and wake them now" are no longer limited to 10 minutes after the wake (user decision, ADR-0032 §1.4); exceeding it used to return `not_present`, not `conversation_too_long` (duck side has unit tests only) | Schema unchanged; `not_present` is otherwise the same |
 | 2026-12-28 (revised) | Photos are switched on and off, and their number set, on the duck's settings page; when switched off mid-shot the `reason` is `cancelled` or `privacy`; duckd no longer sends `conversation_too_long` (duck side has unit tests only) | Schema unchanged; `cancelled` and `privacy` already existed |
 
 ## Responsibility
