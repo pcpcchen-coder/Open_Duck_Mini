@@ -2,7 +2,7 @@
 
 「往前 10 公分」「右轉 90 度」：Nous 送 `move {distance_m | turn_deg}`，duckd 自己開履帶，做完送 `walk_done`。
 
-使用者 2026-12-24 的決定（整合線轉述）：前進最多 0.5 m、後退 0.2 m、原地轉 180°、慢速；只在用鴨子喚醒詞開始的對話裡
+使用者 2026-12-24 的決定（整合線轉述）：前進最多 0.5 m、後退 0.2 m、原地轉 180°、慢速（2026-12-27 起直行速度可以在設定頁改，見 `SPEED_CAP_MPS`）；只在用鴨子喚醒詞開始的對話裡
 接受；不複誦、受理後直接動；導航任務進行中拒絕；左右一律是鴨子自己的左右（`turn_deg` 正＝左＝逆時針）。
 
 流程：
@@ -14,9 +14,9 @@
    （打滑、跳齒量不到）。原地轉：`TrackDrive.turn`（BNO055 閉迴路）。
 4. 到了、被停、或出錯：照減速斜坡停，停穩後送一次 `walk_done`，`actual` 是停穩後量到的。
 
-**沒有防撞**：這裡不看前方鏡頭，前面有東西會撞上；後退本來就看不到。靠短距離、慢速、有人在場、停止句。
+**沒有防撞**：這裡不看前方鏡頭，前面有東西會撞上；後退本來就看不到。靠短距離、有人在場、停止句；速度設得越快，喊停後走得越遠。
 行駛中的電壓由 `TrackDrive` 管：驅動舵機低電壓、Pi 欠壓都停車（`failed`、`low_voltage`，`data.cause` 分得出是哪一種）。
-與 Nous 斷線時照走完（最多十幾秒；停止句是鴨子本機的，不受影響），`walk_done` 重連後補送。
+與 Nous 斷線時照走完（最多十幾秒，速度設到最慢時約 20 秒；停止句是鴨子本機的，不受影響），`walk_done` 重連後補送。
 
 只對校正檔裡的兩顆驅動舵機下指令（經 `TrackDrive`）；鎖住的髖部舵機（10、11、20、21）不在這條路上。
 
@@ -32,12 +32,19 @@ from .voice_mission import LISTEN_MAX_AGE_S, ack_reason
 
 log = logging.getLogger("duckd.voice_move")
 
-#: 每次的上限（使用者 2026-12-24）。速度和導航第一階段同一個慢速；同時是預設值與上限（使用者選的是「慢速」）
+#: 每次的上限（使用者 2026-12-24）
 FORWARD_MAX_M = 0.5
 BACKWARD_MAX_M = 0.2
 TURN_MAX_DEG = 180.0
+#: 直行速度的預設值（使用者 2026-12-24 選「慢速」，和導航第一階段相同）。2026-12-27 使用者要求可以自己設：
+#: 設定頁的值經 `VoiceMoves.set_speed` 進來，讀不到設定就用這個。原地轉不受影響（`heading.TURN_MAX_RATE`）。
 SPEED_MPS = 0.06
-SPEED_MIN_MPS = 0.03  # 再慢履帶可能轉不動，也會拖很久（沒量過）
+SPEED_MIN_MPS = 0.03  # 控制台 2026-12-19 實機走過 0.03；更慢沒試過
+#: 寫死的硬上限：設定頁、Nous 給再大都夾到這裡。0.11 是使用者 2026-12-19 訂的最高速（ADR-0027 §2.6），
+#: 低於履帶本機硬上限 0.1195 m/s，留一點給直行的航向修正。只有推算停得住，語音移動還沒有用這個速度實機跑過。
+SPEED_CAP_MPS = 0.11
+#: 設定頁的 key：整數公分／秒（除以 100 就是 m/s）。E 線與 A 線 2026-12-27 對齊
+SPEED_KEY = "motion.voice_speed_cm_s"
 #: 出發前的電壓（濾波後，頭出力中）至少要多少。使用者 2026-12-25：「把門檻降低到7.2V」（原本和導航同一個 7.8 V）。
 #: 只用在這裡；導航與委託單的出發門檻不變（voice_mission.START_MIN_V）。行駛中 `TrackDrive` 的低電壓停車（預設 7.3 V）
 #: 也不變，所以接近 7.2 V 時可能受理了、走沒幾步就停（`failed`、`low_voltage`）。
@@ -47,8 +54,10 @@ ARM_MAX_S = 1.0
 #: 直行：航向誤差 → 車身轉速
 HEADING_KP = 1.5
 HEADING_MAX_RATE = 0.2
-#: 直行離目標這麼近就開始停（0.06 m/s、減速 1.0 m/s² 的煞車距離約 2 mm，加一圈控制的延遲）
-STOP_LEAD_M = 0.003
+#: 直行提早多少開始停：煞車距離 v²/2a ＋ v × 這個延遲（讀位置、控制週期、舵機反應）。
+#: 原本固定提前 3 mm，只適合 0.06 m/s。現在 0.06 約 5 mm、0.11 約 12 mm。0.05 s 是照模擬匯流排挑的（mock），
+#: 實機的延遲可能更長：2026-12-25 實機 0.06 m/s 每次多走約 0.6 cm（鏈輪里程）。
+STOP_LAG_S = 0.05
 COMMAND_S = 0.3
 TURN_HEARTBEAT_S = 0.5
 #: 停車斜坡最多等多久才結算
@@ -61,8 +70,8 @@ _TURN = {"reached": ("done", None), "preempted": ("stopped", "operator"), "low_v
          "safety": ("failed", "hardware_fault"), "cancelled": ("stopped", "operator")}
 
 
-def limits_view() -> dict:
-    return {"forward_m": FORWARD_MAX_M, "backward_m": BACKWARD_MAX_M, "turn_deg": TURN_MAX_DEG, "speed_mps": SPEED_MPS}
+def limits_view(speed_mps: float = SPEED_MPS) -> dict:
+    return {"forward_m": FORWARD_MAX_M, "backward_m": BACKWARD_MAX_M, "turn_deg": TURN_MAX_DEG, "speed_mps": speed_mps}
 
 
 class VoiceMoves:
@@ -74,7 +83,23 @@ class VoiceMoves:
         self.next: dict | None = None  # 新的 move 等舊的停穩
         self.last: dict | None = None
         self._n = 0
+        self.speed_mps = SPEED_MPS  # 直行速度：預設值，也是 Nous 指定速度時的上限（設定頁）
         self.stats = {"requested": 0, "accepted": 0, "rejected": 0, "done": 0, "stopped": 0, "failed": 0}
+
+    def set_speed(self, mps) -> None:
+        """設定頁的直行速度（m/s），夾在 SPEED_MIN_MPS～SPEED_CAP_MPS。下一次移動生效，正在走的不變。
+        不是有限的數字就維持原本的值。"""
+        if isinstance(mps, (int, float)) and not isinstance(mps, bool) and math.isfinite(mps):
+            self.speed_mps = round(min(max(float(mps), SPEED_MIN_MPS), SPEED_CAP_MPS), 4)
+
+    def set_speed_cm_s(self, value) -> None:
+        """設定 `SPEED_KEY`。沒有這個 key（None）、型別不對、不是有限的數字：用預設的 6 公分／秒。"""
+        ok = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+        self.set_speed(round(value) / 100.0 if ok else SPEED_MPS)
+
+    @property
+    def speed_cm_s(self) -> int:
+        return round(self.speed_mps * 100)
 
     @property
     def available(self) -> bool:
@@ -105,8 +130,8 @@ class VoiceMoves:
             self.stats["rejected"] += 1
             log.info("move 拒絕：%s（%s）", d.reason, d.cause or "—")
             return d
-        want = float(params.get("speed_mps", SPEED_MPS))
-        speed = min(max(want, SPEED_MIN_MPS), SPEED_MPS)
+        want = float(params.get("speed_mps", self.speed_mps))
+        speed = min(max(want, SPEED_MIN_MPS), self.speed_mps)
         turn = "turn_deg" in params
         self._n += 1
         new = {"state": "arming", "rid": rid, "id": f"mv_{self._n:04d}_{int(now * 1000) % 1000000:06d}", "turn": turn,
@@ -129,7 +154,7 @@ class VoiceMoves:
         if not self.enabled:
             return Decision(False, "unsupported", "move: disabled in duck settings (features.voice_move)", cause="move_disabled")
         value = params.get("turn_deg", params.get("distance_m"))
-        if value is None or not math.isfinite(float(value)) or not math.isfinite(float(params.get("speed_mps", SPEED_MPS))):
+        if value is None or not math.isfinite(float(value)) or not math.isfinite(float(params.get("speed_mps", self.speed_mps))):
             return Decision(False, "invalid", "non-finite value")
         for key, cap, name in (("distance_m", FORWARD_MAX_M, "forward_m"), ("turn_deg", TURN_MAX_DEG, "turn_deg")):
             if key not in params:
@@ -272,6 +297,12 @@ class VoiceMoves:
         o = self.core.tracks.odom
         return (o.left_m + o.right_m) / 2.0
 
+    def _stop_lead(self) -> float:
+        """照現在送出的速度（斜坡後，不是目標速度），從下停止到停穩大約還會走多遠。"""
+        d = self.core.tracks.drive
+        v = abs(d.left + d.right) / 2.0
+        return v * v / (2.0 * d.cfg.decel) + v * STOP_LAG_S
+
     def _drive(self, m: dict, now: float) -> dict:
         yaw, y0 = self._yaw(), m["yaw0"]
         w = 0.0 if yaw is None or y0 is None else max(-HEADING_MAX_RATE, min(HEADING_MAX_RATE, HEADING_KP * (y0 - yaw)))
@@ -295,7 +326,7 @@ class VoiceMoves:
             if res.get("ok") and not res["turn"]["active"]:
                 return self._settle(m, now, *_TURN.get(res["turn"]["result"], ("failed", "hardware_fault")))
         else:
-            if (self._dist() - m["dist0"]) * math.copysign(1.0, m["target"]) >= abs(m["target"]) - STOP_LEAD_M:
+            if (self._dist() - m["dist0"]) * math.copysign(1.0, m["target"]) >= abs(m["target"]) - self._stop_lead():
                 return self._settle(m, now, "done", None)
             if now >= m["deadline"]:
                 return self._settle(m, now, "failed", "timeout")
@@ -356,6 +387,6 @@ class VoiceMoves:
 
     def view(self, now: float) -> dict:
         m = self.m
-        return {"supported": self.supported, "available": self.available, "enabled": self.enabled, "limits": limits_view(), "stats": dict(self.stats), "last": self.last,
+        return {"supported": self.supported, "available": self.available, "enabled": self.enabled, "limits": limits_view(self.speed_mps), "stats": dict(self.stats), "last": self.last,
                 "active": None if m is None else {"id": m["id"], "state": m["state"],
                                                   "turn_deg" if m["turn"] else "distance_m": m["target"]}}
