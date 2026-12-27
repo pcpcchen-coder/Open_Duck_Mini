@@ -23,7 +23,10 @@ from .track_core import DriveConfig, TrackCore
 from .track_core import W  # noqa: F401  （測試與舊程式用 tracks.W）
 from .track_core import CalibrationStatus, WHEEL_SIDES_ZH
 
-SPEED_CHOICES_MPS = (0.03, 0.06, 0.09, 0.11)  # 最高檔要低於 duck_tracks 的 3400 steps/s（約 0.1195 m/s）
+# 搖桿的速度上限：每 1 公分／秒一格。範圍寫死在這裡，設定檔裡的值超出也會被夾回來。
+# 最高檔要低於 duck_tracks 的 3400 steps/s（約 0.1195 m/s）
+SPEED_MIN_CM_S, SPEED_MAX_CM_S = 3, 11
+SPEED_CHOICES_MPS = tuple(n / 100 for n in range(SPEED_MIN_CM_S, SPEED_MAX_CM_S + 1))
 DEFAULT_SPEED_MPS = 0.06
 RELEASE_STOP_TIMEOUT_S = 1.5
 SIDES = WHEEL_SIDES_ZH

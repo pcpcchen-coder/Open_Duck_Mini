@@ -99,7 +99,7 @@ class World:
         with os.fdopen(r) as stdin:
             try:
                 code = T.main(["run", "--map", str(self.path), "--state-dir", str(self.state), "--settings-dir", str(self.state),
-                               "--errand", "--front-camera", "--origin", "voice", "--mission-id", f"m-{self.n}", "--speed", "0.06",
+                               "--errand", "--front-camera", "--origin", "voice", "--mission-id", f"m-{self.n}",
                                "--turn-rate", "0.29", *argv], request=self.rig.request, boot=None, stdin=stdin)
             finally:
                 os.close(w)

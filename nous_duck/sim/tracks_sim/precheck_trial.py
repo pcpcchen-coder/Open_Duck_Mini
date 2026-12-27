@@ -39,13 +39,13 @@ SIGMA_YAW_RANGE = (0.0, 0.5)
 class Trial:
     def __init__(self, layout: str):
         self.map = ErrandLoop(layout, 0).map
-        self.cfg = stage1_navigator(self.map, speed=ER.SPEED, turn_rate=ER.TURN_RATE).cfg
+        self.cfg = stage1_navigator(self.map, speed=T.DEFAULT_SPEED, turn_rate=ER.TURN_RATE).cfg
         self.cm = CostMap(self.map, self.cfg.planner)
         # 充電座上有標籤就當成有開座前對位：路上的抬頭時間要替它留（`tagpredict`）
         self.align = bool(dock_tags(self.map, AlignConfig()))
         self.cfg = replace(self.cfg, dock_align=self.align)
-        self.checker = T.Checker(self.map, speed=ER.SPEED, turn_rate=ER.TURN_RATE)
-        *goal, self.goal_yaw = T.home_dock_goal(self.map, ER.SPEED, ER.TURN_RATE)
+        self.checker = T.Checker(self.map, speed=T.DEFAULT_SPEED, turn_rate=ER.TURN_RATE)
+        *goal, self.goal_yaw = T.home_dock_goal(self.map, T.DEFAULT_SPEED, ER.TURN_RATE)
         self.goal = tuple(goal)
         dock = set(dock_tags(self.map, AlignConfig()))
         #: 一次拿掉一張（充電座上的整組一起拿）
@@ -56,7 +56,7 @@ class Trial:
         path = plan_path(self.cm, at, self.goal).points
 
         def odom(sy):
-            return T.predict(self.map, self.cfg.localizer, p, sigma, sy, path, ER.SPEED, ER.TURN_RATE).sigma_m
+            return T.predict(self.map, self.cfg.localizer, p, sigma, sy, path, T.DEFAULT_SPEED, ER.TURN_RATE).sigma_m
 
         lo, hi = SIGMA_YAW_RANGE
         for _ in range(12):
@@ -66,7 +66,7 @@ class Trial:
         old = self.checker.check(T.PoseState(p, sigma, sy, "trial"), *self.goal, None, here_ok=True, suggest=False)
 
         def worst(drop=frozenset()):
-            q = predict_tags(self.map, self.cfg, self.cm, p, sigma, sy, path, ER.SPEED, ER.TURN_RATE, missing=frozenset(drop))
+            q = predict_tags(self.map, self.cfg, self.cm, p, sigma, sy, path, T.DEFAULT_SPEED, ER.TURN_RATE, missing=frozenset(drop))
             return q.worst_m, q.end_m, len(q.used)
 
         w, end, n = worst()

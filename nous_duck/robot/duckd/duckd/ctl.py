@@ -9,6 +9,9 @@
     python -m duckd.ctl look --head-pitch 10 --hold 3   # 頭轉到指定角度（度）停 3 秒；要先接手，照樣夾限、限速
     python -m duckd.ctl eyes-reinit   # 眼睛螢幕黑掉（背光亮著）時：拉 RES、重新初始化、整幀重畫；不碰舵機
                                       # --soft：不拉 RES（不會黑一下）
+    python -m duckd.ctl light-on      # 開鴨子燈（duckd 要用 --light gpio 啟動；**沒有實機驗證**）。ok 只代表 GPIO 回讀正確
+    python -m duckd.ctl light-off     # 關鴨子燈
+    python -m duckd.ctl light-status  # 只看狀態
 
 腿（duckd 要用 --legs 啟動；ADR-0020 草案，**沒有實機驗證**，每次都要有人在旁邊扶著）：
 
@@ -80,7 +83,7 @@ def main() -> int:
     p.add_argument(
         "cmd",
         choices=["status", "engage", "release", "estop", "clear-estop", "reset-fallen", "engage-legs", "posture", "posture-stop",
-                 "look", "rise", "head-look", "eyes-reinit", "rest",
+                 "look", "rise", "head-look", "eyes-reinit", "rest", "light-on", "light-off", "light-status",
                  "walk-start", "walk-cmd", "walk-resume", "walk-pause", "walk-stop", "walk-status", "walk-hold", "walk-release", "walk-recover",
                  "drive-start", "drive-cmd", "drive-stop", "drive-status", "drive-turn", "imu-status", "expressions"],
     )
@@ -107,8 +110,12 @@ def main() -> int:
     p.add_argument("--max-yaw", type=float, default=None, help="drive-turn：最大轉速 rad/s（不給用預設）")
     p.add_argument("--socket", type=Path, default=None)
     args = p.parse_args()
-    fields = {}
-    if args.cmd == "posture":
+    fields, cmd = {}, args.cmd
+    if args.cmd.startswith("light-"):
+        cmd = "light"
+        if args.cmd != "light-status":
+            fields["on"] = args.cmd == "light-on"
+    elif args.cmd == "posture":
         if args.target is None:
             p.error("posture 要給 crouch 或 stand")
         fields["target"] = args.target
@@ -153,7 +160,7 @@ def main() -> int:
     if args.cmd != "posture" and args.target is not None:
         p.error(f"{args.cmd} 不接受 {args.target}")
     try:
-        reply = request(args.cmd, args.socket, **fields)
+        reply = request(cmd, args.socket, **fields)
     except OSError as exc:
         print(f"連不到 duckd（服務有在跑嗎？）：{exc}", file=sys.stderr)
         return 2

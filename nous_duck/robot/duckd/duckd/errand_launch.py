@@ -120,7 +120,8 @@ class LaunchConfig:
 
 
 def tapgo_args(cfg: LaunchConfig, action: str, leg: str, place: str, mission_id: str | None = None) -> list[str]:
-    """委託單的 tapgo 參數**只在這裡組**。`leg`：go／return。速度不給：`--errand` 自己固定。"""
+    """委託單的 tapgo 參數**只在這裡組**。`leg`：go／return。直行速度不從這裡給：導航自己讀設定頁的導航速度，
+    叫人起床沒有例外（使用者 2026-12-27）。"""
     nav = cfg.nav
     cmd = nav.base(action) + nav.target("return_home" if leg == "return" else "go_to", place) + ["--errand", "--front-camera"]
     if cfg.dock_align and leg == "return":
@@ -399,7 +400,10 @@ class ErrandLauncher:
         self._end(now, not stopped, (why or r["outcome"].get("return_reason")) if stopped else None)
 
     def accepted(self, now: float, out: dict) -> None:
-        """tapgo 的 `accepted` 行：外層的上限跟著它回的 `time_limit_s`。"""
+        """tapgo 的 `accepted` 行：外層的上限跟著它回的 `time_limit_s`；去程的巡航速度記下來，只是紀錄、不拿來判斷。"""
+        speed = out.get("speed_mps")
+        if self.r["leg"] == "go" and isinstance(speed, (int, float)) and not isinstance(speed, bool) and 0 < speed < 1:
+            self.r["outcome"]["speed_mps"] = round(float(speed), 3)
         limit = out.get("time_limit_s")
         if isinstance(limit, (int, float)) and not isinstance(limit, bool) and math.isfinite(limit) and limit > 0:
             self.r["m"]["deadline"] = now + limit + RUN_GRACE_S
