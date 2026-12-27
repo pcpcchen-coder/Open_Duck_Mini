@@ -19,6 +19,7 @@
 | [`duck_feet/`](duck_feet/README.md) | 鴨掌：套在原本腳掌外面的蹼（往前 38 mm、往外 14 mm，三根腳趾），**蹼比鞋底高 6 mm、只做外觀**（模擬：貼地會讓上游步態倒退、側移變差）；腳尖罩＋側板，用原本 foot_side 的兩個螺絲換 30 mm 長的鎖住 | **設計 v0**（2026-12-10）：PETG 版與 TPU 版 STL 已產生、幾何測試通過、模擬過；**未列印、未實機** |
 | [`box_shell/`](box_shell/README.md) | 箱型外殼：套在現有機身外、可以拆掉的罩子（左右側箱、鎖架、前裙板、頭的面罩框，側飾選配），不取代結構件；身體約加 328 g、頭約加 12 g（都是估計） | **設計 v0**（2026-12-26）：STL 已產生、幾何測試通過；未列印、未實機 |
 | [`dome_shell/`](dome_shell/README.md) | 圓頂外殼：第二種可替換的罩子（左右側殼、圓肚、頭頂圓頂圈），和箱型外殼共用鎖架與螺絲位置；身體約加 289 g、頭約加 14 g（都是估計） | **設計 v0**（2026-12-27）：使用者選了方案 B；STL 已產生、幾何測試通過（本機執行，CI 還沒接）；未列印、未實機 |
+| [`duck_light/`](duck_light/README.md) | 鴨子燈：一片 3 W 白光 LED 模組（KS0010），S 接 Pi 的 GPIO 16，5 V 從降壓板拿；零件清單、接線圖、發熱估算、三個候選位置。**直接接 5 V 連續亮估計會超過 100 °C**，建議串兩顆並聯的 10 Ω 電阻加小散熱片，估算上可以一直亮 | 文件與估算；零件還沒買，位置還沒選，固定座還沒畫 |
 
 **列印提醒（2026-11-13 更新）**：使用者回報原版 51 件已全部印完（[列印進度](../docs/build_log/print_status.md)）。背後充電觸點改用**外掛觸點板**貼在已印好的 `body_back` 上，不用重印（[`dock/`](dock/README.md#21-背後觸點板建議外掛在已印好的原版-body_back-上)）。以下是 2026-11-12 的原始提醒，保留作紀錄：`body_back` 確定要改（背後充電觸點），**不要印原版**；`head`（**確定要重新設計**：AR0144 裝頭上）、`body_middle_bottom`、`battery_pack_lid`（Pi 4 安裝與散熱）可能要改，**先暫緩**，等量完內部空間再決定。`left_cache`、`right_cache`、`body_front`、`head_bot_sheet`、`left_eye`、`right_eye`、`bulb`、`flash_light_module`、`flash_reflector_interface`、`speaker_interface`、`speaker_stand` 可以先印。
 

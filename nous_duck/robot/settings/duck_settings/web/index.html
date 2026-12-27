@@ -249,7 +249,7 @@ function refreshSavebar() {
   $("dirtycount").textContent = n + " 項還沒儲存";
   $("save").disabled = saving;
 }
-function applyText(s) { return s.apply === "restart" ? "改了要重啟 " + s.consumer : "約 1 秒內自動生效"; }
+function applyText(s) { return s.apply === "restart" ? "改了要重啟 " + s.consumer : s.apply === "next" ? "下一次出發才生效" : "約 1 秒內自動生效"; }
 function effectChip(s) {
   const e = s.effect || {};
   const cls = { applied: "ok", inactive: "warn", pending: "warn", restart_needed: "warn", service_down: "off", not_reading: "bad", failed: "bad" }[e.state] || "off";

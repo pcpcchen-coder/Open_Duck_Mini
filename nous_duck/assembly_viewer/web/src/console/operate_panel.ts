@@ -81,8 +81,8 @@ const PRESENCE: Record<string, string> = { idle: "待機", listening: "聽", thi
 /** 每一種速度什麼時候生效 */
 const SPEED_WHEN: Record<string, string> = {
   "motion.joystick_speed_cm_s": "馬上生效，轉向上限跟著變",
-  "motion.voice_speed_cm_s": "下一次移動才生效",
-  "motion.nav_speed_cm_s": "下一趟出發才生效",
+  "motion.voice_speed_cm_s": "下一次移動才生效。比 6 快的速度還沒有實機試過",
+  "motion.nav_speed_cm_s": "所有導航任務都用，下一趟出發才生效。實機只跑過 6",
 };
 
 type Send = (action: string, body?: Record<string, unknown>) => Promise<Record<string, unknown> | null>;

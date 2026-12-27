@@ -166,6 +166,7 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 | `mission_status`、`cancel_mission` | 語音任務進行中或結束過才有內容；否則 `no_mission` |
 | `move` | 用說的短距離移動，有 `--tracks` 與 duck-voice 通道才支援（往前、右轉與喊停實機試過，見下面「用說的短距離移動」） |
 | `photo` | `--photo` 才支援，**預設關**；2026-12-26 實機用說的拍過三張，看圖還不穩定（見下面「對話裡拍一張」） |
+| `light` | `--light` 才支援，**預設關**；只有單元測試，零件還沒到（見下面「鴨子燈」） |
 | `places` | 地圖上的地點 ID：`data.places` 是 `[{"id": …}]`，**只有 ID**，沒有座標、叫法或地圖路徑（合成地圖多帶 `mock: true`）。來源是背景跑的 `tapgo places`，結果快取到地圖檔變了為止。沒打開：`unsupported`、`cause: places_off`。讀不到：`internal`，`cause` 是 `map_unreadable`、`places_timeout` 或 `places_failed`，**不回空清單**。啟動時給 `--nav-places`（加上 `--nav-map`、`--nav-python`）才打開，**不會**打開 `go_to`。只有單元測試（合成地圖） |
 | `dock_power` | 支援：充電座插座的報告，任何模式都收，只拿來回報（只有單元測試，見下面「充電座插座」） |
 | `where`、`find_person`、`follow_me`、`wait_here` | `unsupported`（規劃中） |
@@ -483,7 +484,7 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
 
 ## 鴨子燈（`--light`，預設關）
 
-一片白光 LED 模組，鴨子自己開關。現在做到**腳位輸出與本機指令**。零件還沒到，驗證層級是**單元測試（假的 GPIO）**，沒有上 Pi、沒有實機。接線與零件由 `hardware/duck_light/` 負責（規劃中）。
+一片白光 LED 模組，鴨子自己開關。現在做到腳位輸出、本機指令，以及 [duck-link 的 `light` 指令與狀態](../../protocol/README.md#鴨子燈2026-12-27不升版號)。零件還沒到，驗證層級是**單元測試（假的 GPIO）**，沒有上 Pi、沒有實機。接線與零件由 `hardware/duck_light/` 負責（規劃中）。
 
 | 參數 | 意思 |
 |---|---|
@@ -502,7 +503,7 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
 - 沒有時段限制，也沒有「最多亮多久」。停止、緊急停止、低電壓、Nous 斷線都不動燈；燈打不開時其他功能照常，安全判斷不讀燈的狀態。
 - **還沒量過溫度，不要長時間點亮**：這片小板沒有散熱片，連續亮可能過熱。優先用硬體解決（散熱片、降功率、換低瓦數的燈），解決不了才加限時，連冷卻時間一起算。第一次點亮要量溫度，使用者在場並同意。
 - 為什麼選 16：鎖定版上游 runtime（`376de654`）、我們的服務與文件都沒有用到。25 是上游的投影燈腳，只有上游步態開了 `projector` 才會動它；17 預留給機身緊急停止鈕（ADR-0009）。
-- 還沒做：duck-link 的指令與狀態（協定草案等 B 線與整合線確認），所以 **Nous 現在不能開關它，用說的也不行**；控制台按鈕。
+- 還沒做：Nous 端的工具，所以**現在用說的還不能開關它**；控制台按鈕。
 
 ## 還沒做
 

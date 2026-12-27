@@ -15,6 +15,7 @@ import contextlib
 import io
 import json
 import math
+import random
 import select
 import shutil
 import socket
@@ -59,10 +60,26 @@ CLOSED_DOOR = (1.2, 3.97, 2.0, 4.03)
 PLACES = {"living_near": ("living_room", 1.4, 2.2), "brother_inside": ("brother_room", 1.6, 4.4), "brother_far": ("brother_room", 2.6, 4.8)}
 
 
-def _free_port():
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+#: 系統自動配號（綁 0、直接送封包）不會用到的範圍：Linux 預設從 32768 開始，macOS 從 49152 開始
+PORT_RANGE = (20000, 32000)
+
+
+def reserve_port():
+    """給子行程之後才綁的 UDP 埠：回 (埠號, 保留用的 socket)，保留到 socket 關掉為止。
+
+    不能「綁 0、記下號碼、放掉」：放掉之後到 tapgo 去綁之前，任何自動配號的 socket 都可能拿到同一個號碼，tapgo 就以
+    `front_camera_unavailable` 結束（2026-12-27 主線 CI 偶發失敗）。這裡佔住**同號的 TCP 埠**當記號：TCP 和 UDP 的埠號各自獨立，
+    不影響 tapgo 綁 UDP，但同時跑的另一個測試會看到號碼有人用、改挑別的。"""
+    for port in random.SystemRandom().sample(range(*PORT_RANGE), 200):
+        hold = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            hold.bind(("127.0.0.1", port))
+            _udp(port).close()  # UDP 那邊也要是空的
+        except OSError:
+            hold.close()
+            continue
+        return port, hold
+    raise RuntimeError("找不到可以用的埠")
 
 
 def _udp(port=0):
@@ -242,7 +259,8 @@ class World:
         self.ctl.start()
 
         # 感知端：請求與頭的判斷是真的 TagFinder，標籤用幾何算
-        self.ports = {p: _free_port() for p in PORTS}
+        held = {p: reserve_port() for p in PORTS}
+        self.ports, self.holds = {p: n for p, (n, _) in held.items()}, [s for _, s in held.values()]
         self.tx, self.rx = _udp(), _udp(self.ports[8797])
         walls = [(s.rect, 2.0) for s in m.structures if s.kind != "dock"] + ([(CLOSED_DOOR, 2.0)] if door_closed else [])
         self.walls = [r for r, _ in walls]
@@ -512,6 +530,6 @@ class World:
         self.voice.close()
         self.percept.stop()
         self.relay.close()
-        for s in (self.clock, self.rx, self.tx, *self.conns):
+        for s in (self.clock, self.rx, self.tx, *self.holds, *self.conns):
             s.close()
         shutil.rmtree(self.dir, ignore_errors=True)

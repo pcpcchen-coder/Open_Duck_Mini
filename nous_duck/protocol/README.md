@@ -20,7 +20,7 @@ v0 的重點：
 
 - **傳輸**：WebSocket 文字框，一框一則 JSON。鴨子是 client，連自己的 `127.0.0.1:<port>/duck-link`，由 SSH 通道接到 Mac 的 loopback（[ADR-0009](../docs/adr/ADR-0009-duck-link-transport-and-command-bridge.md) §2.1）。
 - **租約**：Nous 每 500 ms 送 `heartbeat`；鴨子 1.5 s 沒收到就停下動作、送 `link_lost`。
-- **指令**（`action`）：`settings_get`、`settings_change`（2026-12-04）、`status`、`stop`、`resume`、`walk`、`look`、`track`、`gesture`、`express`、`antennas`、`sound`、`presence`、`where`、`places`、`mission_status`、`go_to`、`find_person`、`return_home`、`follow_me`、`wait_here`、`cancel_mission`、`dock_power`（2026-12-24，ADR-0033 提議）、`move`（ADR-0034）、`errand_*`（ADR-0035，見[委託單](#叫人起床的委託單2026-12-24不升版號)）。
+- **指令**（`action`）：`settings_get`、`settings_change`（2026-12-04）、`status`、`stop`、`resume`、`walk`、`look`、`track`、`gesture`、`express`、`antennas`、`sound`、`presence`、`where`、`places`、`mission_status`、`go_to`、`find_person`、`return_home`、`follow_me`、`wait_here`、`cancel_mission`、`dock_power`（2026-12-24，ADR-0033 提議）、`move`（ADR-0034）、`errand_*`（ADR-0035，見[委託單](#叫人起床的委託單2026-12-24不升版號)）、`light`（2026-12-27，見[鴨子燈](#鴨子燈2026-12-27不升版號)）。
 - **`presence`**：Nous 語音工作階段的真實狀態（`idle`／`wake`／`listening`／`thinking`／`speaking`／`working`／`error`／`sleeping`），鴨子依此做眼睛、頭、天線的動作。
 - **`track`**：視覺或聲音連動的頭部（可選身體）跟隨，在鴨子本機計算；Nous 只開關。
 - **`capabilities`**：每項能力回報 `available`／`degraded`／`unsupported`／`mock`。硬體沒裝或沒驗證過，不能回 `available`。
@@ -430,6 +430,31 @@ v0 的重點：
 - **`capabilities.camera`**：開關關著、鏡頭服務不在或隱私不准是 `unsupported` 加原因；假鏡頭是 `mock`；可以用是 `degraded`，並註明實機驗證到哪裡。
 - **舊的一端**：舊的 Nous 忽略 `hello.photo`，也不會送指令，所以收不到 `photo` 訊息；舊的 duckd 對指令回 `rejected`、`invalid`。安全判斷不讀這些欄位。
 
+## 鴨子燈（2026-12-27，不升版號）
+
+鴨子身上一盞白光 LED，由 GPIO 控制，**只有開和關**。照[版本規則](#版本規則什麼時候可以不升版號2026-12-21-寫明)只新增，`protocol_version` 維持 `"0.1"`；內容經 A、B 線與整合線 2026-12-27 對過。鴨子端寫好了、預設關（[說明](../robot/duckd/README.md#鴨子燈--light預設關)），Nous 端還沒做。驗證層級：**單元測試，GPIO 是假的**；零件還沒到，沒有上 Pi。
+
+- **`hello.light`**（鴨子，可省略）`{status, reason?}`：有帶代表認得 `light` 指令，而且功能有打開；`status` 的意思和 `capabilities` 的一項相同。Nous **只送給帶了它的鴨子**。變了就重送 `hello`。`unsupported` 是腳位現在打不開或讀不到，指令還是可以送，鴨子會再試一次。
+- **指令 `light`** `{on}`：封閉物件，沒有亮度、時間或閃爍。重複送同一個狀態是合法的。
+- **`ack`**：`accepted` 一定帶 `applied.on`，是寫完之後**回讀到的 GPIO 輸出**，不是照抄指令。
+- **`state.light`**（可省略）`{on, mock}`，兩個欄位都必填。`on` 是當場讀的，讀不到是 `null`。從鴨子本機改了開關，下一則 `state`（約 1 秒內）會反映。
+- **鴨子沒有感測器知道燈真的亮了**：線鬆了、模組壞了、5 V 沒來，回讀一樣是「開」。可以說「我把燈打開了」，不能說「燈亮了」。
+
+指令沒做成時，要分清楚「沒動」和「不知道」：
+
+| `reason` | `cause` | 意思 | 燈的狀態 |
+|---|---|---|---|
+| `unsupported` | `light_disabled` | 功能沒有打開 | 沒動 |
+| `unsupported` | `light_closed` | duckd 正在結束 | 沒動（結束時會關燈） |
+| `hardware_fault` | `light_open_failed` | 腳位打不開 | 這次沒動 |
+| `hardware_fault` | `light_write_failed` | 寫入或回讀時出錯 | **不知道**，可能已經動了 |
+| `hardware_fault` | `light_readback_mismatch` | 回讀和要求的不同 | **不知道**，看之後的 `state.light` |
+
+- **工具結果**：`applied.on` 等於要求的值是 `confirmed`；`accepted` 但沒帶 `applied.on` 是 `unconfirmed`；沒動的是 `refused`；不知道的兩種是 `failed`，並說不確定燈現在的狀態；沒等到 `ack` 是 `unknown`。`hello.light.status` 或 `state.light.mock` 任一邊說是模擬，就當模擬的說。
+- **不受其他狀態影響**：不需要喚醒詞、不看時段；`stop`、緊急停止、低電壓、Nous 斷線都不動燈。重連後看 `state.light`，不沿用斷線前的值。duckd 啟動與結束時是關。
+- **以後可能加欄位**：`hello.light` 和 `state.light` 是開放物件，不認得的欄位要忽略。例如連續亮太久會不會過熱還在評估，需要限時的話會加在這裡。
+- **舊的一端**：舊的 Nous 忽略兩個新欄位，也不會送指令；舊的 duckd 對指令回 `rejected`、`invalid`，不會動。沒有放進 `capabilities`，因為它的項目名稱是封閉的，多一項會讓舊的 Nous 丟掉整則 `hello` 和 `state`。安全判斷不讀這些欄位。
+
 ## 變更紀錄
 
 v0 之後的變更（都沒有升版號；規則見[版本規則](#版本規則什麼時候可以不升版號2026-12-21-寫明)）：
@@ -452,6 +477,7 @@ v0 之後的變更（都沒有升版號；規則見[版本規則](#版本規則�
 | 2026-12-24（修訂） | 委託單的說明：duckd 存檔與協定的對照表、存檔與地點清單的拒絕代碼、取消執行中的單子不能說「已取消」、範例的原因換成 duckd 實際的代碼 | schema 不變；兩端都還沒實作 |
 | 2026-12-25（提案） | `hello.errands.call_voice`、事件 `errand_call`、指令 `errand_call_voice`、單子的 `call`、`cause` 的 `errand_call_over`（兩端都還沒實作） | 忽略 `call_voice` 與 `call`；事件只送給帶了 `call_voice` 的 Nous，指令只用來回應那個事件 |
 | 2026-12-26 | `hello.photo`、指令 `photo`、訊息類型 `photo`、`cause` 的 `photo_pending`、`photo_limit`、`conversation_too_long`（ADR-0039；兩端都寫好、預設關；兩端真的行程在 Mac 上對接；鏡頭畫面、身體、青色環與看圖後端都是 mock） | 忽略 `hello.photo`；指令只送給帶了它的鴨子，舊的 duckd 回 `rejected invalid`；`photo` 訊息只回給送過指令的 Nous |
+| 2026-12-27 | `hello.light`、指令 `light`、`state.light`、`cause` 的 `light_disabled`、`light_closed`、`light_open_failed`、`light_write_failed`、`light_readback_mismatch`（鴨子端寫好、預設關，只有單元測試；Nous 端還沒做） | 忽略兩個新欄位；指令只送給帶了 `hello.light` 的鴨子，舊的 duckd 回 `rejected invalid` |
 
 ## 職責
 

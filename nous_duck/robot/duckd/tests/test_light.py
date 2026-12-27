@@ -136,13 +136,84 @@ def test_stop_and_estop_leave_the_light_alone(pin):
     assert h.core.light.view()["on"] is True and pin.made[0].writes == [True]
 
 
-def test_light_is_not_in_messages_to_nous_yet(pin):
-    """協定還沒定：hello 與 state 都不能多出欄位（harness 會驗 schema）。"""
+def last(h, kind):
+    return [m for m in h.sent if m["type"] == kind][-1]
+
+
+def test_without_the_light_nothing_is_added_to_messages():
     h = make_harness()
-    h.core.light = L.Light(backend=pin)
     h.open()
     h.run(1.2)
-    assert h.sent and all("light" not in m and "light" not in m.get("capabilities", {}) for m in h.sent)
+    assert h.sent and all("light" not in m for m in h.sent)
+    a = h.cmd("light", {"on": True})
+    assert (a["status"], a["reason"], a["cause"]) == ("rejected", "unsupported", "light_disabled")
+
+
+def test_nous_switches_the_light(pin):
+    h = make_harness()
+    h.core.light = L.Light(backend=pin)
+    h.core.light.open()
+    h.open()
+    assert last(h, "hello")["light"] == {"status": "degraded", "reason": L.UNVERIFIED}
+    for on in (True, True, False):
+        a = h.cmd("light", {"on": on})
+        assert a["status"] == "accepted" and a["applied"] == {"on": on} and "cause" not in a
+        h.run(0.1)
+        assert last(h, "state")["light"] == {"on": on, "mock": False}
+    a = h.cmd("light", {"on": True, "duration_s": 5})
+    assert (a["status"], a["reason"]) == ("rejected", "invalid") and h.core.light.view()["on"] is False
+
+
+def test_local_switch_shows_in_the_next_state(pin):
+    h = make_harness()
+    h.core.light = L.Light(backend=pin)
+    h.core.light.open()
+    h.open()
+    h.run(0.1)
+    handle(h.core, None, {"cmd": "light", "on": True})
+    h.run(1.2)
+    assert last(h, "state")["light"]["on"] is True
+
+
+def test_failures_to_nous_are_not_success(pin):
+    h = make_harness()
+    h.core.light = L.Light(backend=pin)
+    h.core.light.open()
+    h.open()
+    pin.stuck = False
+    a = h.cmd("light", {"on": True})
+    assert (a["reason"], a["cause"]) == ("hardware_fault", "light_readback_mismatch") and "applied" not in a
+    pin.stuck, pin.fail_write = None, True
+    a = h.cmd("light", {"on": True})
+    assert (a["reason"], a["cause"]) == ("hardware_fault", "light_write_failed")
+    h.run(1.2)
+    assert last(h, "state")["light"] == {"on": None, "mock": False}  # 不知道就是 null
+    assert last(h, "hello")["light"]["status"] == "unsupported"  # 變了就重送 hello
+    pin.fail_open = True
+    assert h.cmd("light", {"on": True})["cause"] == "light_open_failed"
+    pin.fail_open = pin.fail_write = False
+    assert h.cmd("light", {"on": True})["applied"] == {"on": True}
+    h.run(1.2)
+    assert last(h, "hello")["light"]["status"] == "degraded"
+    h.core.light.close()
+    a = h.cmd("light", {"on": True})
+    assert (a["reason"], a["cause"]) == ("unsupported", "light_closed")
+
+
+def test_disconnect_keeps_the_light_and_mock_is_labelled():
+    h = make_harness()
+    h.core.light = L.Light(backend=L.MockPin)
+    h.core.light.open()
+    h.open()
+    assert last(h, "hello")["light"]["status"] == "mock"
+    h.cmd("light", {"on": True})
+    h.core.on_close(h.t)
+    h.heartbeats = False
+    h.run(3.0)
+    assert h.core.light.view()["on"] is True
+    h.open()
+    h.run(0.1)
+    assert last(h, "state")["light"] == {"on": True, "mock": True}
 
 
 @pytest.mark.parametrize("cmd,fields", [("light-on", {"on": True}), ("light-off", {"on": False}), ("light-status", {})])
@@ -165,7 +236,9 @@ def test_off_after_exit(pin, capsys):
 
 def test_service_unit_turns_the_light_off_after_exit():
     text = (REPO / "nous_duck/robot/deploy/pi4/deploy_duckd.sh").read_text()
-    assert re.search(r"^ExecStopPost=-\S+/python -m duckd\.light off \$EXTRA$", text, re.M)
+    assert re.search(r"^ExecStopPost=-\S+/python -m duckd\.light off \$EXTRA \\\$DUCKD_TEST_ARGS$", text, re.M)
+    start = re.search(r"^ExecStart=.*-m duckd (.*)$", text, re.M).group(1)
+    assert start.endswith(r"$EXTRA \$DUCKD_TEST_ARGS")  # 兩邊看到的燈參數要一樣
 
 
 def test_gpiod_backend_calls(monkeypatch):

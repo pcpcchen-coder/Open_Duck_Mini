@@ -193,7 +193,7 @@ def test_dock_power_only_adds_to_v0_1():
     assert SCHEMA["properties"]["protocol_version"] == {"const": "0.1"}
     assert tuple(SCHEMA["$defs"]["action"]["enum"]) == V0_1_ACTIONS + (
         "dock_power", "move", "errand_list", "errand_create", "errand_cancel", "errand_notice", "errand_unattended_off",
-        "errand_call_voice", "photo")
+        "errand_call_voice", "photo", "light")
     assert SCHEMA["$defs"]["hello"]["properties"]["dock_power"]["type"] == "boolean"
     assert "dock_power" not in SCHEMA["$defs"]["capabilities"]["propertyNames"]["enum"]
 
@@ -464,3 +464,26 @@ def test_validation_message_would_leak_the_picture():
     [error] = [e for e in VALIDATOR.iter_errors(_photo(jpeg_b64="A" * 58672)) for e in ([e] if not e.context else e.context) if "jpeg_b64" in e.absolute_path]
     assert "AAAA" in error.message
     assert (list(error.absolute_path), error.validator) == (["jpeg_b64"], "maxLength")
+
+
+# ------------------------------------------------------------ 鴨子燈（2026-12-27，不升版號）
+def test_light_is_additive_and_stays_open():
+    assert SCHEMA["properties"]["protocol_version"] == {"const": "0.1"}
+    hello, state = (SCHEMA["$defs"][k] for k in ("hello", "state"))
+    assert "light" not in hello["required"] and "light" not in state["required"]
+    # 不放進 capabilities：項目名稱是封閉的，多一項會讓舊的 Nous 丟掉整則 hello 與 state
+    assert "light" not in SCHEMA["$defs"]["capabilities"]["propertyNames"]["enum"]
+    # 兩個物件保持開放，以後加欄位不會讓舊的 Nous 丟掉整則；指令的欄位是封閉的
+    for spec in (hello["properties"]["light"], state["properties"]["light"]):
+        assert "additionalProperties" not in spec
+    assert SCHEMA["$defs"]["light_params"]["additionalProperties"] is False
+
+
+def test_light_causes_match_duckd_and_docs():
+    duckd = ROOT.parent / "robot" / "duckd" / "duckd"
+    source = "".join((duckd / n).read_text(encoding="utf-8") for n in ("light.py", "core.py"))
+    codes = set(re.findall(r'"(light_(?:disabled|closed|[a-z]+_failed|[a-z]+_mismatch))"', source))
+    assert codes == {"light_disabled", "light_closed", "light_open_failed", "light_write_failed", "light_readback_mismatch"}
+    for name in ("README.md", "README.en.md"):
+        text = (ROOT / name).read_text(encoding="utf-8")
+        assert all(f"| `{c}` |" in text for c in codes), name
