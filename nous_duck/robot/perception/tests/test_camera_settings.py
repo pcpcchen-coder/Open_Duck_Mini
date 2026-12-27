@@ -115,6 +115,29 @@ def test_turning_photo_off_closes_the_camera_within_a_second_and_on_works_again(
     assert r.answers[-1]["ok"] and "jpeg_b64" in r.answers[-1]
 
 
+def test_ready_keeps_coming_after_duckd_refuses_it(tmp_path, monkeypatch):
+    """duckd 那邊拍照關著時回 `photo_off`：照樣每 2 秒重報，之後從頁面打開不用重啟任何服務。"""
+    from duck_perception import eyes_gate
+    from duck_perception.photo import ReadySender
+
+    asked = []
+    monkeypatch.setattr(eyes_gate, "request_duckd", lambda msg, *a, **k: asked.append(msg) or {"ok": False, "error": "photo_off"})
+    save(tmp_path, camera__photo=False)
+    r = rig(tmp_path)
+    sender = ReadySender()
+
+    def send(msg):
+        sender(msg)
+        sender._thread.join(5)
+
+    r.svc.send_photo_ready = send
+    r.run_quiet(5.0)
+    assert asked == []  # 兩邊都關著
+    save(tmp_path, 2, camera__photo=True)
+    r.run_quiet(9.0)
+    assert 4 <= len(asked) <= 5 and all(m["cmd"] == "photo-ready" and m["ready"] for m in asked)
+
+
 def test_request_waiting_when_photo_is_turned_off_is_refused(tmp_path):
     save(tmp_path, camera__photo=True)
     r = rig(tmp_path)
