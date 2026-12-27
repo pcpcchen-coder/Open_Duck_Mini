@@ -246,7 +246,16 @@ export interface ConsoleState {
   /** 拆腿版：被車鎖住、要保持關扭力的關節（雙足是空的；舊版伺服器沒有這個欄位） */
   torque_locked?: string[];
   /** 拆腿履帶版：機體設定（雙足沒有這個欄位） */
-  body?: { key: string; zh: string; removed_ids: number[] };
+  body?: {
+    key: string;
+    zh: string;
+    /** 拆掉的 ID（髖也拆掉時包含 10、11、20、21） */
+    removed_ids: number[];
+    /** 四顆髖舵機的狀態（2026-12-27）；舊版伺服器沒有，等於 wired */
+    hips?: "wired" | "unwired" | "removed";
+    /** 還在身上、但沒有接線的 ID */
+    unwired_ids?: number[];
+  };
   /** 拆腿履帶版：驅動舵機 40／41 */
   tracks?: TracksState;
   /** 三種移動速度的設定（公分／秒，2026-12-27）。舊版伺服器沒有這一塊 */

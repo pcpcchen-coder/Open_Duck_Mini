@@ -168,3 +168,14 @@ def test_readonly_scan_expected_list(monkeypatch, capsys, args, code):
     monkeypatch.setattr(sys, "argv", ["scan", *args])
     assert m.main() == code
     assert ("缺少" in capsys.readouterr().out) == (code == 2)
+
+
+def test_page_text_follows_the_hips_setting():
+    """控制台上方的說明不能寫死「保持關扭力」：三種狀態各有一句，由 state 的 body.hips 決定。"""
+    from servo_console.body_profile import HIPS_STATES
+
+    web = Path(__file__).resolve().parents[3] / "assembly_viewer" / "web" / "src" / "console"
+    notice = (web / "index.html").read_text(encoding="utf-8").split('id="legless-notice"', 1)[1].split("</p>", 1)[0]
+    assert "保持關扭力" not in notice and 'id="legless-hips"' in notice
+    notes = (web / "main.ts").read_text(encoding="utf-8").split("const HIPS_NOTE", 1)[1].split("};", 1)[0]
+    assert [line.split(":")[0].strip() for line in notes.splitlines() if line.startswith("  ")] == list(HIPS_STATES)
