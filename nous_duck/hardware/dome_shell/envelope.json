@@ -28,7 +28,25 @@
     110.0,
     271.20001220703125
    ]
+  ],
+  "whole_before_bounds_mm": [
+   [
+    -164.2,
+    -134.7,
+    0.0
+   ],
+   [
+    107.2,
+    134.7,
+    443.8
+   ]
   ]
+ },
+ "front_reach": {
+  "belly_front_x_mm": 91.6,
+  "box_shell_skirt_front_x_mm": 44.0,
+  "further_forward_than_box_shell_mm": 47.6,
+  "behind_track_front_mm": 8.6
  },
  "mass": {
   "parts_g": {

@@ -4,11 +4,12 @@ import json
 
 import numpy as np
 import pytest
+import trimesh
 
 from dome_shell_cad import check as C
 from dome_shell_cad import params as P
 from dome_shell_cad import shape as S
-from dome_shell_cad.deps import BC, BP, BX, cyl, hp
+from dome_shell_cad.deps import BC, BP, BX, box, cyl, hp
 
 
 def test_not_bigger_than_the_whole_duck(r):
@@ -24,9 +25,18 @@ def test_parts_are_single_solid_pieces():
 def test_same_mounts_as_box_shell():
     """和箱型外殼能互換：同一對鎖架、同樣的側面與前面螺絲孔，兩邊都要通。"""
     ours, theirs = S.body_parts(), BX.placed()
+    # 用的就是箱型外殼 STL 檔裡的那一對鎖架
     for s in ("left", "right"):
-        assert (ours[f"rail_{s}"] - theirs[f"rail_{s}"]).volume() < 1e-3
-        assert (theirs[f"rail_{s}"] - ours[f"rail_{s}"]).volume() < 1e-3
+        part = next(p for p in BX.print_parts() if p.key == f"rail_{s}")
+        stl = trimesh.load(BC.STL / f"rail_{s}.stl")
+        assert ours[f"rail_{s}"].volume() == pytest.approx(stl.volume, rel=1e-3)
+        assert np.allclose(stl.extents, np.ptp(np.asarray(part.printable().bounding_box()).reshape(2, 3), axis=0), atol=0.05)
+    # 側殼真的坐在鎖架四個臂端上：往內推 0.2 mm，每個臂端都會壓到
+    pushed = ours["side_shell_left"].translate([0, -0.2, 0])
+    for x in BP.FOOT_X:
+        for z in BP.ARM_SCREW_Z:
+            end = pushed ^ ours["rail_left"] ^ box(x - 6, x + 6, 90, 110, z - 6, z + 6)
+            assert end.volume() > 0.2 * 50, (x, z)
     for x in BP.FOOT_X:
         for z in BP.ARM_SCREW_Z:
             pin = cyl("y", (x, 0, z), 1.5, BP.ARM_END_Y - BP.INSERT_DEPTH + 0.1, 112)
@@ -60,8 +70,6 @@ def test_simplified_envelope_covers_the_real_parts():
     ps = S.body_parts()
     real = ps["side_shell_left"] + ps["side_shell_right"] + ps["belly"]
     pts = np.asarray(real.to_mesh().vert_properties)[:, :3]
-    import trimesh
-
     tm = C.to_trimesh(env)
     _, d, _ = trimesh.proximity.closest_point(tm, pts)
     outside = d[~tm.contains(pts)]
@@ -104,6 +112,10 @@ def test_crown_uses_existing_screws():
         for s in (1, -1):
             pin = cyl("x", (0, s * y, z), 1.5, x - 6, x + 6)
             assert (pin ^ S.crown()).volume() < 0.01
+            # 鎖耳要真的在：貼著頭那一面，孔的外圈是實心的
+            a, b = sorted((x + np.sign(x) * 0.05, x + np.sign(x) * 0.25))
+            ring = cyl("x", (0, s * y, z), 4.2, a, b) - cyl("x", (0, s * y, z), 1.9, a - 1, b + 1)
+            assert (ring ^ S.crown()).volume() > 0.97 * ring.volume(), (x, s)
             assert all((pin ^ BC.head_solids()[k]).volume() < 0.01 for k in ("head_front_panel", "head_rear_hatch"))
 
 
@@ -133,13 +145,30 @@ def test_printable(r):
             assert v["bridged_mm2"] <= 420 and v["bridged_worst_layer_mm2"] <= 100, k
 
 
+def test_crown_print_direction(r):
+    """圓頂圈要支撐：懸空面積有上限，而且比反過來放少；內圈整圈貼著平台。"""
+    from dome_shell_cad.parts import print_parts, unsupported_mm2
+
+    m = next(p for p in print_parts() if p.key == "crown").printable()
+    flipped = m.rotate([180, 0, 0])
+    flipped = flipped.translate([0, 0, -flipped.bounding_box()[2]])
+    now = r["printing"]["crown"]["bridged_mm2"]
+    assert 0 < now <= P.CROWN_UNSUPPORTED_MAX < unsupported_mm2(flipped)[0]
+    # 第一層：至少有一整圈 0.8 mm 寬
+    assert m.slice(0.1).area() > 2 * np.pi * P.CROWN_R * 0.8
+
+
+def test_belly_stays_behind_the_tracks(r):
+    f = r["front_reach"]
+    assert f["behind_track_front_mm"] > 5
+    assert f["further_forward_than_box_shell_mm"] == pytest.approx(f["belly_front_x_mm"] - f["box_shell_skirt_front_x_mm"], abs=0.11)
+
+
 def test_json_matches_code(r):
     assert json.loads(C.OUT.read_text(encoding="utf-8")) == json.loads(json.dumps(r, ensure_ascii=False))
 
 
 def test_stl_matches_code():
-    import trimesh
-
     from dome_shell_cad.parts import print_parts
 
     want = {p.key: p for p in print_parts()}
