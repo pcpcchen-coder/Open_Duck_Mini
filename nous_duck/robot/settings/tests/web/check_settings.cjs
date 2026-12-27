@@ -139,7 +139,8 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   ok("「對話時讓頭出力」預設關", /目前 關/.test(await card(page, "features.head_auto_engage").innerText()) || (await card(page, "features.head_auto_engage").locator(SW).isChecked()) === false);
   const blocked = card(page, "audio.volume_cap_night");
   ok("規劃中的項目停用、標示原因", (await blocked.locator("input").first().isDisabled()) && /規劃中/.test(await blocked.innerText()) && /還不能設定/.test(await blocked.innerText()));
-  ok("硬體未到的項目停用", (await card(page, "privacy.camera").locator(SW).isDisabled()) && /硬體未到/.test(await card(page, "privacy.camera").innerText()));
+  ok("「看著說話的人」停用，不再說鏡頭還沒裝", (await card(page, "features.track_face").locator(SW).isDisabled()) && /規劃中/.test(await card(page, "features.track_face").innerText()) && !/還沒裝/.test(await card(page, "features.track_face").innerText()));
+  ok("鏡頭開關可以用；沒有服務回報時不寫「已生效」", (await card(page, "privacy.camera").locator(SW).isEnabled()) && !/已生效|硬體未到/.test(await card(page, "privacy.camera").innerText()));
   ok("量測值沒勾確認前不能改", await card(page, "calibration.mic.front_angle_deg").locator("input[type=number]").isDisabled());
   ok("休息姿勢（量測值）沒勾確認前也不能改", await card(page, "head.rest.neck_pitch_deg").locator("input[type=number]").isDisabled()
     && await card(page, "head.rest.head_pitch_deg").locator("input[type=number]").isDisabled());
@@ -350,6 +351,13 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   ok("收緊後這一頁的開關鎖住，並告訴你怎麼放寬", (await card(page, "privacy.sound_direction").locator(SW).isDisabled()) && /duck-settings set privacy.sound_direction true/.test(await card(page, "privacy.sound_direction").innerText()));
   const forced = await page.evaluate(async () => (await fetch("/api/save", { method: "POST", headers: { "Content-Type": "application/json", "X-Duck-Settings": "1" }, body: JSON.stringify({ changes: { "privacy.sound_direction": true } }) })).status);
   ok("繞過頁面直接打 API 放寬也被拒絕", forced === 400);
+  // 鏡頭：同樣只能收緊。這裡沒有鏡頭服務（mock 環境），只驗頁面與設定檔
+  await until(async () => (await page.locator("#save").isEnabled()));
+  page.once("dialog", (d) => d.accept());
+  await card(page, "privacy.camera").locator(SW).uncheck({ force: true });
+  await page.click("#save");
+  ok("關掉「鏡頭」會存進設定檔", await until(async () => JSON.parse(fs.readFileSync(path.join(settingsDir, "settings.json"), "utf8")).values["privacy.camera"] === false, 8000));
+  ok("關掉鏡頭後開關鎖住，寫明怎麼打開，也不寫「已生效」", await until(async () => { const c = card(page, "privacy.camera"), t = await c.innerText(); return (await c.locator(SW).isDisabled()) && /目前 關/.test(t) && /duck-settings set privacy.camera true/.test(t) && !/已生效/.test(t); }, 8000));
   await scrollTo(card(page, "privacy.sound_direction"));
   await page.screenshot({ path: path.join(outDir, "settings-desktop-privacy.png") });
   await scrollTo(page.locator("#sec-eyes"));

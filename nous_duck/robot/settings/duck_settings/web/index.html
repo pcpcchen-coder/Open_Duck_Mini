@@ -355,7 +355,7 @@ function sectionEl(sec) {
   if (sec.id === "eyes") el.append(exprVoiceCard(), reinitCard(), galleryEl());
   if (sec.id === "servos") el.append(restCard());
   if (sec.id === "privacy") el.append(h("div", { class: "card blocked" }, h("div", { class: "label" }, "固定規則（沒有開關）"),
-    h("ul", { class: "plain" }, ["原始影像與未喚醒的音訊不寫檔、不進紀錄、不傳出家裡。", "送到 Mac 的只有特徵與結果，不送原始影像或錄音。", "鏡頭開著時一定有看得見的提示。", "隱私設定不能讓鴨子做出不安全的動作。"].map((t) => h("li", {}, t)))));
+    h("ul", { class: "plain" }, ["原始影像與未喚醒的音訊不寫檔、不進紀錄、不傳出家裡。", "唯一的例外：你在對話裡開口要求拍的那一張照片，會經過 Mac 送到對話用的雲端模型。鴨子和 Mac 都不留副本；雲端那邊可能會保留或拿去訓練。", "鏡頭開著時一定有看得見的提示。", "隱私設定不能讓鴨子做出不安全的動作。"].map((t) => h("li", {}, t)))));
   return el;
 }
 function galleryEl() {

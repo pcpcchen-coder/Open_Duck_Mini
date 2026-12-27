@@ -170,6 +170,8 @@ class Setting:
 
 
 DUCKD, DOA, VOICE, CONSOLE = "duckd", "duck-doa", "duck-voice", "duck-console"
+#: 鏡頭服務（`duck_perception.camera_service`）。每秒直接讀設定檔，但還不會回報套用了什麼（`status.effects`）。
+CAMERA = "duck-camera"
 #: 導航（`duck_nav`）不是常駐服務：每趟出發前自己讀設定檔，不會回報「已生效」（`status.effects`）。
 NAV = "duck-nav"
 _VOICE_TEST = "2026-11-26 語音服務實機紀錄（docs/validation/voice-duck-side-2026-11-26.md）"
@@ -226,7 +228,9 @@ def _build() -> tuple[Setting, ...]:
                 "在地上、旁邊有人時才用。行駛噪音下說「停」會漏聽多少還沒量過。行駛中關掉會停車。關著：一律拒絕，頭的動作不受影響。",
                 consumer=DUCKD, basis="ADR-0034；使用者 2026-12-24 決定預設開（整合線轉述）；只有單元測試（mock），沒有實機"))
     add(Setting("features.track_face", "features", "看著說話的人", "bool", True,
-                "用鏡頭找到人臉，頭跟著轉。", status="hardware_missing", blocked_by="雙目鏡頭還沒裝；人臉追蹤只在合成資料上測過"))
+                "用鏡頭找到人臉，頭跟著轉。", status="planned",
+                blocked_by="鏡頭裝好了，但鏡頭服務目前只會送「有沒有看到臉、大概在哪一邊」，沒有送轉頭要用的角度；也沒有程式讀這個開關。"
+                           "頭跟著臉轉只用合成資料測過，沒有在鴨子上試過"))
     add(Setting("features.wake_word", "features", "喚醒詞", "bool", True,
                 "聽到喚醒詞才開始對話。關掉後語音服務不開麥克風，叫不醒鴨子。", consumer=VOICE, basis=_VOICE_TEST))
     add(Setting("features.sound_effects", "features", "對話提示音", "bool", True,
@@ -532,8 +536,15 @@ def _build() -> tuple[Setting, ...]:
                 blocked_by="隱私設定文件與兩端同步還沒做（protocol 的 privacy_policy 規劃中）",
                 choices=(("normal", "一般"), ("guest", "訪客"), ("night", "夜間"), ("full", "完全隱私")),
                 tighten=("normal", "guest", "night", "full")))
-    add(Setting("privacy.camera", "privacy", "鏡頭", "bool", True, "關掉後不能導航、找人、回充。", status="hardware_missing",
-                blocked_by="雙目鏡頭還沒裝", tighten=(True, False)))
+    add(Setting("privacy.camera", "privacy", "鏡頭", "bool", True,
+                "開著：准許鏡頭服務在需要時開鏡頭，例如對話裡叫它拍照、導航時看前面。關著：約 1 秒內關掉鏡頭，之後也不再開，導航途中也一樣。"
+                "關掉之後：叫它拍照會拿不到照片。有用前方鏡頭的導航還是會出發，但看不到前面就不往前走，累計 10 秒任務就失敗；原地轉和後退照常。"
+                "叫人起床一定要用前方鏡頭，所以會走不到。找牆上的標籤、進充電座前看標籤對準也不能用。"
+                "沒有用前方鏡頭的導航照走，和現在一樣不會自己避開東西。聽和說不受影響。"
+                "登入鴨子手動執行的鏡頭測試與校正工具，有些不看這個開關。",
+                consumer=CAMERA, tighten=(True, False),
+                basis="鏡頭服務 camera_service.py 每秒讀一次、第一優先檢查；導航 navigator.py 的 front_blind_fail_s（10 秒）。"
+                      "只有單元測試（合成畫面、假的服務）；沒有在鴨子上用這個開關關過鏡頭"))
     add(Setting("privacy.wake_listening", "privacy", "常駐喚醒聆聽（麥克風）", "bool", True,
                 "關掉後語音服務不開麥克風，叫不醒鴨子。喚醒前的聲音只在記憶體裡經過喚醒引擎，不存檔、不外傳。",
                 consumer=VOICE, tighten=(True, False), basis="ADR-0003 §6、ADR-0006 §4：規則在資料產生處執行"))
