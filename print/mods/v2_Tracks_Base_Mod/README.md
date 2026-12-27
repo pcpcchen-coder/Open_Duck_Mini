@@ -46,7 +46,7 @@ The files are in [`print/`](./print), already in the suggested print orientation
 | `idler_slot_fillers_set.stl` | 1 | PLA | Optional: fillers for the other tension positions (14 pieces), add a brim |
 | `track_belt.stl` | 2 | TPU 95A | Printed flat as a ring |
 
-Suggested settings. These are design recommendations, not a record of the settings used for the printed base:
+Suggested settings. The author confirmed on 2026-12-27 that the base was printed following this list:
 
 - Brackets, sprockets and servo pods: 4 walls, 40 % infill.
 - Saddle: 3 walls, 15 % infill. Three walls make its 3 mm ribs solid.
@@ -112,7 +112,7 @@ Use a gyro for turning. Turning in place slips a lot, so wheel odometry alone gi
 
 One base has been built, and mounted on one duck. By the author's own report it was printed and fitted by 2026-12-19.
 
-**Which revision was printed.** The `chassis.stl` here is the same file as the printed one. The other files are the current revision of the design, but it has **not been confirmed part by part** that the printed base uses that revision. This matters most for the parts that changed late: servo pods and caps (2026-12-16), idlers and idler spacers (2026-12-17) and slot fillers (2026-12-17).
+**Which revision was printed.** The `chassis.stl` here is the same file as the printed one. For the parts that changed late, the author confirmed on 2026-12-27 that the base uses the revision in this folder: servo pods and caps (changed 2026-12-16), idlers and idler spacers (changed 2026-12-17), and slot fillers (added 2026-12-17). This is the author's statement; the parts were not measured again. The saddle, hip brackets, drive sprockets and belts are the current revision of the design, but it has not been confirmed part by part that the printed ones match.
 
 **Measured on the real robot**
 
