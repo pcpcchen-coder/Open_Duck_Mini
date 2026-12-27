@@ -17,7 +17,7 @@ V5 = 5.0
 LED_A_MAX = 0.75  # [官] 700～750 mA 的上限
 LED_LM = 200.0  # [官] 180～210 lm
 LED_LM_PER_W_LIGHT = 300.0  # [估] 白光每瓦光的流明，用來扣掉變成光離開的那部分
-LED_VF_FULL, LED_VF_HALF = 3.4, 3.2  # [估] 白光 LED 在約 0.7 A、0.35 A 的順向電壓
+LED_VF = 3.2  # [估] 白光 LED 在約 0.3 A 的順向電壓
 SWITCH_V = 0.2  # [估] 板上電晶體導通時的壓降
 BOARD_MM = (40.0, 28.0)  # 整合線給的尺寸；官方頁沒寫，只有照片比例相符
 BOARD_G = 3.8  # [網] open-electronics 的同款 3 W 模組
@@ -27,9 +27,11 @@ AMBIENT = 30.0  # [估] 夏天室內
 H_LO, H_HI = 10.0, 15.0  # [估] W/m²K，自然對流加輻射
 CP = 1.0  # [估] J/gK，FR4 與鋁大約 0.9～1.1
 R_THROUGH_PCB = 1.6e-3 / (0.3 * math.pi * 0.010**2)  # [估] FR4 厚 1.6、0.3 W/mK、燈座 Ø20，沒有導熱孔
-R_SINK = 20.0  # [估] 25 × 25 × 10 mm 鋁散熱片，自然對流
+R_SINK, R_SINK_BAD = 20.0, 23.0  # [網] 25 × 25 × 10 mm 鋁散熱片公開規格 17.75～23.1 °C/W，取中間與最差
 PLA_SOFT = 55.0
-R_SERIES = 4.7  # [設計] 降電流用的串聯電阻（歐姆）
+R_SERIES = 5.0  # [設計] 降電流：兩顆 10 Ω 並聯（歐姆）
+R_SERIES_ALT = 10.0  # [設計] 量完太燙就拆掉一顆
+TARGET = 45.0  # [設計] 碰到 PLA 的地方的目標溫度
 
 # ---------------------------------------------------------------- 5 V 預算
 P05C_A = 5.0  # [repo] 商品規格，沒有規格書
@@ -63,6 +65,22 @@ def seconds_to(rise: float, watts: float, h: float, grams: float = BOARD_G) -> f
     return -r * grams * CP * math.log(1 - rise / (watts * r))
 
 
+def with_resistor(r, vs=V5, vf=LED_VF, sw=SWITCH_V, h=(H_LO + H_HI) / 2, amb=AMBIENT, sink=R_SINK, lm_full=LED_LM) -> dict[str, float]:
+    """V 線串 r 歐姆之後的電流、亮度、電阻發熱，以及裸板／加散熱片的溫度。"""
+    i = (vs - vf - sw) / r
+    lm = lm_full * i / LED_A_MAX
+    q = heat(i, vf + sw, lm)
+    board = amb + q * parallel(r_bare(h), sink)
+    return {"a": i, "lm": lm, "heat_w": q, "resistor_w": i * i * r, "bare_c": amb + q * r_bare(h), "sink_board_c": board, "sink_led_c": board + q * R_THROUGH_PCB}
+
+
+def cycle_peak(on: float, off: float, watts: float) -> float:
+    """亮 on 秒、休 off 秒一直重複，裸板平均溫度的最高點。燈座會更高。"""
+    r = r_bare((H_LO + H_HI) / 2)
+    tau = r * BOARD_G * CP
+    return AMBIENT + watts * r * (1 - math.exp(-on / tau)) / (1 - math.exp(-(on + off) / tau))
+
+
 def numbers() -> dict[str, float]:
     n: dict[str, float] = {}
     # 5 V
@@ -79,31 +97,39 @@ def numbers() -> dict[str, float]:
     n["full_heat_w"] = heat(LED_A_MAX, V5, LED_LM)
     n["full_lo_c"] = AMBIENT + n["full_heat_w"] * r_bare(H_HI)
     n["full_hi_c"] = AMBIENT + n["full_heat_w"] * r_bare(H_LO)
-    half_heat = heat(LED_A_MAX / 2, V5, LED_LM / 2)
-    n["half_lo_c"] = AMBIENT + half_heat * r_bare(H_HI)
-    n["half_hi_c"] = AMBIENT + half_heat * r_bare(H_LO)
     n["sec_to_50"] = seconds_to(50 - AMBIENT, n["full_heat_w"], (H_LO + H_HI) / 2)
-    n["q1_w_if_full"] = (V5 - LED_VF_FULL) * LED_A_MAX
     # 加散熱片（貼在板子背面，熱要先穿過 FR4）
     r_board = parallel(r_bare((H_LO + H_HI) / 2), R_SINK)
     n["r_through"] = R_THROUGH_PCB
     n["sink_board_c"] = AMBIENT + n["full_heat_w"] * r_board
     n["sink_led_c"] = n["sink_board_c"] + n["full_heat_w"] * R_THROUGH_PCB
-    # 串電阻降電流，再加散熱片
-    i = (V5 - LED_VF_HALF - SWITCH_V) / R_SERIES
-    lm = LED_LM * i / LED_A_MAX
-    q = heat(i, LED_VF_HALF + SWITCH_V, lm)
-    n["res_a"], n["res_lm"], n["res_heat_w"] = i, lm, q
-    n["res_resistor_w"] = i * i * R_SERIES
-    n["res_bare_c"] = AMBIENT + q * r_bare((H_LO + H_HI) / 2)
-    n["res_sink_board_c"] = AMBIENT + q * r_board
-    n["res_sink_led_c"] = n["res_sink_board_c"] + q * R_THROUGH_PCB
+    # 串電阻降電流，加或不加散熱片；_bad 是不利條件：35 °C、散熱差、LED 電壓低、5.1 V
+    for tag, r in (("r5", R_SERIES), ("r10", R_SERIES_ALT)):
+        o = with_resistor(r)
+        n |= {f"{tag}_{k}": v for k, v in o.items()}
+        w = with_resistor(r, vs=5.1, vf=2.9, sw=0.05, h=H_LO, amb=35.0, sink=R_SINK_BAD, lm_full=180.0)
+        n |= {f"{tag}_bad_{k}": w[k] for k in ("a", "sink_board_c", "sink_led_c")}
+    n["short_a"] = V5 / R_SERIES  # 電阻後面的線短路時的電流
+    n["short_w"] = V5 * V5 / R_SERIES
+    n["max_with_short_a"] = PI_PSU_A + n["short_a"]
+    # 只靠散熱片、不降電流：要多大
+    room = (TARGET - AMBIENT) / n["full_heat_w"]
+    n["sink_needed_kw"] = 1 / (1 / room - 1 / r_bare((H_LO + H_HI) / 2))
+    n["sink_needed_led_c"] = TARGET + n["full_heat_w"] * R_THROUGH_PCB
+    # 換燈：1 W 模組放在同樣大小的板子上；10 cm 的 5 V COB 燈條（8 W/m，8 mm 寬），裸條與貼 100 × 25 mm 鋁片
+    n["one_w_c"] = AMBIENT + 1.0 * 0.75 * r_bare((H_LO + H_HI) / 2)
+    n["cob_bare_c"] = AMBIENT + 0.8 * 0.7 / ((H_LO + H_HI) / 2 * 2 * 0.100 * 0.008)
+    n["cob_plate_c"] = AMBIENT + 0.8 * 0.7 / ((H_LO + H_HI) / 2 * 2 * 0.100 * 0.025)
+    # 直接接 5 V 時，每次亮 20 秒、中間休息 off 秒，反覆很多次之後的最高板溫
+    n["tau_s"] = r_bare((H_LO + H_HI) / 2) * BOARD_G * CP
+    for off in (20, 60, 180):
+        n[f"cycle20_{off}_c"] = cycle_peak(20, off, n["full_heat_w"])
+    n["once20_c"] = cycle_peak(20, math.inf, n["full_heat_w"])
     # 亮度：把 LED 當成朗伯光源
     n["lux_1m"], n["lux_2m"] = LED_LM / math.pi, LED_LM / math.pi / 4
     # S 腳：如果 Q1 是雙極電晶體，S 的電流由 R1 決定
     for r in (100, 330, 1000):
         n[f"s_ma_r{r}"] = (VOH - VBE) / r * 1000
-    n["s_series_clamp_ma"] = (V5 - VOH - 0.6) / 1000 * 1000  # S 誤碰 5 V、串 1 kΩ 時進 GPIO 的電流
     # 線
     n["drop_1m_v"] = 2 * 1.0 * AWG24_OHM_PER_M * LED_A_MAX
     return n
@@ -112,11 +138,13 @@ def numbers() -> dict[str, float]:
 #: README 引用的數字（四捨五入後要一致）
 QUOTED = {
     "typ_a": 1.35, "usb_full_a": 2.55, "max_a": 3.75, "margin_a": 1.25, "pi_only_h": 10.2, "light_on_h": 4.5,
-    "full_lo_c": 122, "full_hi_c": 168, "half_lo_c": 76, "half_hi_c": 99,
-    "sec_to_50": 27, "sink_board_c": 70, "sink_led_c": 122,
-    "res_a": 0.34, "res_lm": 91, "res_resistor_w": 0.54, "res_bare_c": 61,
-    "res_sink_board_c": 41, "res_sink_led_c": 55, "lux_1m": 64, "lux_2m": 16,
-    "s_ma_r100": 26, "s_ma_r330": 7.9, "s_ma_r1000": 2.6, "drop_1m_v": 0.13,
+    "full_w": 3.75, "full_heat_w": 3.08, "full_lo_c": 122, "full_hi_c": 168, "sink_board_c": 70, "sink_led_c": 122,
+    "r5_a": 0.32, "r5_lm": 85, "r5_resistor_w": 0.51, "r5_sink_board_c": 40, "r5_sink_led_c": 54,
+    "r5_bad_sink_board_c": 49, "r5_bad_sink_led_c": 65, "r10_a": 0.16, "r10_lm": 43, "r10_bare_c": 44,
+    "r10_sink_board_c": 35, "r10_sink_led_c": 42, "short_a": 1.0, "short_w": 5, "max_with_short_a": 4.0,
+    "sink_needed_kw": 5.6, "sink_needed_led_c": 97, "one_w_c": 57, "cob_bare_c": 58, "cob_plate_c": 39,
+    "once20_c": 45, "cycle20_20_c": 89, "cycle20_60_c": 64, "cycle20_180_c": 50, "r_through": 17,
+    "lux_1m": 64, "lux_2m": 16, "s_ma_r100": 26, "s_ma_r330": 7.9, "s_ma_r1000": 2.6, "drop_1m_v": 0.13,
 }
 
 
