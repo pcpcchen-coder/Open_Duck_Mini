@@ -117,6 +117,8 @@ scp nous_duck/robot/deploy/pi4/servo_scan_readonly.py duck-pi4:duck/
 ssh duck-pi4 '~/duck/runtime-venv/bin/python ~/duck/servo_scan_readonly.py'
 ```
 
+髖舵機拔線後的拆腿版加 `--expect 30,31,32,33,40,41`：剛好這 6 顆有回應才算符合（結束碼 0）。掃描前要先停掉 duckd，頭會放下。
+
 零點偏移可以用中文版 [`find_offsets_zh.py`](find_offsets_zh.py)（流程照上游 `find_soft_offsets.py`，提示改中文、顯示舵機 ID、可直接寫入 `~/duck_config.json` 並先備份；`--ids 23 24` 只校正指定的舵機）：
 
 ```bash
