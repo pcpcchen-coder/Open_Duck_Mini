@@ -716,3 +716,4 @@
 |---|---|---|
 | 2026-12-27 | 第一版：十個領域 | [#529](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/529) |
 | 2026-12-27 | 9.9 程式寄信與憑證保存（SMTP 加 TLS、應用程式密碼、macOS 鑰匙圈） | [#535](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/535) |
+| 2026-12-28 | 9.9 標成沒有採用：照片改成在 Mac 上存一份 | [#542](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/542) |
