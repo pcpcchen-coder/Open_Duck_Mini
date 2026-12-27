@@ -1,0 +1,4 @@
+-r requirements.txt
+pytest==9.2.0
+# 出圖（開發工具）
+matplotlib==3.10.8
