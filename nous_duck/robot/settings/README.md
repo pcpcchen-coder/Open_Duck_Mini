@@ -62,7 +62,7 @@
 | 眼睛螢幕自動恢復（軟／硬重新初始化的間隔） | duckd 啟動參數 `--eyes-refresh-s`／`--eyes-hard-refresh-s`（30／60 秒） | duckd | 原本要改服務設定、重啟；現在即時 | 已實作（單元測試；實機待部署後目視） | `eyes.panel.refresh_s`、`eyes.panel.hard_refresh_s`（0＝不做，5～600 秒；進階）。實體螢幕沒在用時頁面標「不會做」。同一區有「現在就重新初始化眼睛螢幕」的硬／軟按鈕（`POST /api/eyes_reinit`，轉給 `duckd-ctl eyes-reinit`；不碰舵機；螢幕沒有回讀，按完要人看） |
 | 「鏡頭開著」的青色外環 | `duck_eyes/status.py` | duckd | — | 已實作 | **不上設定頁**：不能關、不能調到看不見（青色實心、亮度 ≥ 0.55、寬度 ≥ 4 px），配色組合都避開青色系。要能關得先改 ADR-0006 §2.1 |
 | 夜間自動調暗 | `duck_eyes/status.py` 的常數 | — | — | 規劃中 | 沒接 |
-| 自動眨眼開關 | 沒有（一直會眨；2026-12-27 新增開關） | duckd | 即時；正在眨的那一下會眨完，打開後重新排下一次 | 已實作（單元測試、mock；**實機未驗證**） | `eyes.auto_blink`（預設開）。關掉後眨單眼、想睡與剛醒的眼皮動作照常 |
+| 自動眨眼開關 | 沒有（一直會眨；2026-12-27 新增開關） | duckd | 即時；正在眨的那一下會眨完，打開後重新排下一次 | 已實作（單元測試、mock；實機：使用者看過每秒 3 幀時開著會眨、關掉不眨，[2026-12-27 紀錄](../../docs/validation/auto-blink-on-duck-2026-12-27.md)） | `eyes.auto_blink`（預設開）。關掉後眨單眼、想睡與剛醒的眼皮動作照常 |
 | 眨眼間隔 | 各表情的定義（`duck_eyes/expressions.py`） | duck_eyes | 改程式 | 已實作 | 沒接 |
 | 麥克風裝在哪、正前方校正值、角度方向、是否校正 | Pi 的 `~/duck/doa/config/doa.json` | duck-doa | 原本要重啟；現在即時 | 已實作 | `calibration.mic.*` 4 項（量測值） |
 | 語音能量門檻、判斷語音的方式 | 同上 | duck-doa | 原本要重啟；現在即時 | 已實作 | `hearing.min_speech_energy`、`speech_source` |
