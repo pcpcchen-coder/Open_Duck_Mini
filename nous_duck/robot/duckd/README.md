@@ -214,9 +214,10 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 
 驗證層級：單元測試（mock），加上 2026-12-25 實機 6 趟（duckd `096e19cd`，出發門檻還是 7.8 V 的版本）：往前 10～20 公分、右轉 90° 走完，「往前 30 公分」中途喊「鴨子，停」停下，見[驗證紀錄](../../docs/validation/voice-move-first-2026-12-25.md)。**後退、左轉、7.2 V 的門檻沒有實機試過。** 程式在 `duckd/voice_move.py`；協定見 [`protocol/README.md`](../../protocol/README.md) 的「用說的短距離移動與相對轉頭」。上限與規則是使用者 2026-12-24 的決定（整合線轉述）。
 
-- **什麼時候支援**：duckd 用 `--tracks` 啟動，而且有和 duck-voice 的通道。支援時 `hello.move_limits` 是 `{forward_m: 0.5, backward_m: 0.2, turn_deg: 180, speed_mps: 0.06}`；不支援就不帶，指令回 `unsupported`（`cause`：關著是 `move_disabled`，沒有履帶或通道是 `move_not_available`）。而且設定 `features.voice_move` 開著（預設開）。
+- **什麼時候支援**：duckd 用 `--tracks` 啟動，而且有和 duck-voice 的通道。支援時 `hello.move_limits` 是 `{forward_m: 0.5, backward_m: 0.2, turn_deg: 180, speed_mps: 0.06}`（`speed_mps` 是現在設定的直行速度，改了會重送 hello）；不支援就不帶，指令回 `unsupported`（`cause`：關著是 `move_disabled`，沒有履帶或通道是 `move_not_available`）。而且設定 `features.voice_move` 開著（預設開）。
 - **開關 `features.voice_move` 預設開**（使用者 2026-12-24 決定）。**鴨子放在桌上時請先關掉**：沒有防撞、不會避開桌邊，行駛噪音下停止句的漏聽率也沒量過，聽錯一句就可能開下桌。在地上、旁邊有人時才用。改了立刻生效並重送 hello；行駛中關掉就停車（`walk_done` 是 `stopped`、`operator`）。開關在設定頁的「功能開關」；關掉之後不能用說的打開。
-- **上限**：超過一律拒絕（`out_of_range`），不夾限。只有 `speed_mps` 會夾到 0.03～0.06（ack `clamped: true`）。
+- **上限**：超過一律拒絕（`out_of_range`），不夾限。只有速度會夾。
+- **直行速度可以設**（使用者 2026-12-27 要求）：設定 `motion.voice_speed_cm_s`，整數公分／秒，預設 6，duckd 夾在 3～11；讀不到就用 6。只管前進、後退，下一次移動生效，正在走的不變。Nous 可以指定更慢，指定更快會夾到設定值（ack `clamped: true`）。原地轉不受影響，維持最多 0.5 rad/s。越快，喊停後走得越遠：推算 0.06 約 6 公分、0.11 約 12 公分（計算值，假設開口到停車指令 1 秒，沒量過）；電量低時也比較容易走沒幾步就因低電壓停車（`failed`、`low_voltage`，`data.cause` 寫哪一種）。0.06 以外的速度**只有單元測試，沒有在語音移動上實機試過**。算法與所有速度上限見[盤點](../../docs/validation/track-speed-limits-2026-12-27.md)。
 - **開始前的檢查**：在場（和用說的出發同一套）、急停、跌倒、`filtered_v` ≥ 7.2 V（使用者 2026-12-25 決定，原本 7.8 V；用說的出發與委託單仍是 7.8 V。行駛中的停車門檻仍是 7.3 V，所以接近 7.2 V 時可能受理了、走沒幾步就停）、throttled 是 0、沒有導航任務（`busy_mission`，語音或控制台開的都算）、控制台沒有在開車（`controller_active`）。不複誦。
 - **先確定停止句在聽才動**：送任務心跳給 duck-voice，收到 `listening: true` 才開履帶；1 s 內沒收到就拒絕（`voice_not_listening`）。ack 等這一步與開履帶都成功才送，所以 `accepted` 就是已經開始動；履帶開不起來是拒絕（`hardware_fault`、`cause: not_started`，`detail` 是細原因，例如 `imu_unavailable`）。
 - **怎麼動**：直行用陀螺儀維持出發時的方向，距離是鏈輪里程（打滑、跳齒量不到）；原地轉用 `drive-turn` 同一套（BNO055）。左右是鴨子自己的左右，`turn_deg` 正＝左。
