@@ -138,6 +138,8 @@ class PhotoTaker:
         self._seen = -math.inf  # 上次在 status 裡看到有效請求的時間
         self._ring_until = -math.inf
         self._since = self._opened = self._used = 0.0
+        #: 設定頁可以改（`camera_settings`），下一個週期就照新的算
+        self.idle_s, self.open_max_s = IDLE_S, OPEN_MAX_S
 
     # ---- 請求 ----
 
@@ -155,7 +157,7 @@ class PhotoTaker:
                 self._reset_picture()
         elif (isinstance(status, dict) and status.get("ok")) or now - self._seen > STATUS_GAP_S:
             self.close()
-        if self.source is not None and self._pending is None and (now - self._used >= IDLE_S or now - self._opened >= OPEN_MAX_S):
+        if self.source is not None and self._pending is None and (now - self._used >= self.idle_s or now - self._opened >= self.open_max_s):
             self._close_source()
         return self._pending is not None or self.source is not None
 

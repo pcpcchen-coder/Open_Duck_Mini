@@ -1,0 +1,274 @@
+"""鏡頭服務讀設定、回報與即時狀態：合成畫面（mock）、假 duckd、暫存資料夾裡的設定檔。沒有真的鏡頭、沒有上 Pi。"""
+
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from duck_perception import camera_service, camera_settings
+from duck_perception.camera_service import add_settings_path, calibration_state, read_privacy
+from duck_perception.camera_settings import IDLE_KEY, OPEN_MAX_KEY, PHOTO_KEY, PRIVACY_KEY, CameraSettings, StatusFile
+
+from test_camera_service import BANNED, _strings
+from test_front_service import CALIB
+from test_photo import PhotoRig
+
+add_settings_path()
+from duck_settings import reader, schema  # noqa: E402
+
+STATUS_KEYS = {"v", "at", "camera", "doing", "why", "calibration", "args_in_use"}
+
+
+@pytest.fixture(autouse=True)
+def registered(monkeypatch):
+    """設定套件還沒登記「鏡頭」分區時，補上假的登記（mock）；已經登記的照它的。"""
+    for key, kind, default, lo, hi in ((PHOTO_KEY, "bool", False, None, None), (IDLE_KEY, "int", 30, 10, 120), (OPEN_MAX_KEY, "int", 120, 30, 600)):
+        if key not in schema.BY_KEY:
+            monkeypatch.setitem(schema.BY_KEY, key, schema.Setting(key, "camera", key, kind, default, "mock", min=lo, max=hi, consumer="duck-camera"))
+
+
+def save(d, revision=1, **values):
+    doc = {"schema_version": 1, "revision": revision, "values": {k.replace("__", "."): v for k, v in values.items()}}
+    (d / "settings.json").write_text(json.dumps(doc), encoding="utf-8")
+
+
+def rig(d, photo_arg=False, **kw):
+    r = PhotoRig(**kw)
+    r.svc.privacy_fn = lambda: read_privacy(d)
+    r.svc.settings = CameraSettings(d, photo_arg)
+    r.svc.status_file = StatusFile(d / "status.json", r.clock, lambda: 1000.0 + r.clock.t)
+    r.svc.calibration = "missing"
+    return r
+
+
+def applied(d):
+    return json.loads((d / "applied/duck-camera.json").read_text(encoding="utf-8"))
+
+
+def live(d):
+    m = json.loads((d / "status.json").read_text(encoding="utf-8"))
+    assert set(m) == STATUS_KEYS
+    return m
+
+
+# ---- 設定與啟動參數誰優先 ----
+
+
+@pytest.mark.parametrize("values, arg, want, from_args", [
+    ({}, True, True, True),  # 沒寫：更新之後不會無聲關掉
+    ({}, False, False, True),  # 也不會無聲打開
+    ({"camera__photo": False}, True, False, False),
+    ({"camera__photo": True}, False, True, False),
+    ({"camera__photo": "yes"}, True, False, False),  # 不合格：當成關，不退回啟動參數
+])
+def test_stored_setting_wins_and_bad_value_means_off(tmp_path, values, arg, want, from_args):
+    save(tmp_path, **values)
+    v = CameraSettings(tmp_path, arg).read()
+    assert v.photo is want and (v.from_args == (PHOTO_KEY,)) is from_args and bool(v.problems) is (values.get("camera__photo") == "yes")
+
+
+def test_settings_package_without_the_camera_section_uses_the_argument(tmp_path, monkeypatch):
+    monkeypatch.delitem(schema.BY_KEY, PHOTO_KEY)
+    save(tmp_path, camera__photo=False)
+    assert CameraSettings(tmp_path, True).read().photo is True
+
+
+def test_broken_file_turns_photo_off_and_missing_file_keeps_the_argument(tmp_path):
+    s = CameraSettings(tmp_path, True)
+    assert s.read().photo is True  # 隱私設定那邊檔案不在就不准開鏡頭
+    (tmp_path / "settings.json").write_text("{broken", encoding="utf-8")
+    assert s.read().photo is False and s.read().problems
+
+
+def test_file_from_a_newer_version_does_not_silently_turn_photo_off(tmp_path):
+    (tmp_path / "settings.json").write_text(json.dumps({"schema_version": 99, "values": {}}), encoding="utf-8")
+    assert CameraSettings(tmp_path, True).read().photo is True
+
+
+def test_bad_seconds_fall_back_to_the_default(tmp_path):
+    save(tmp_path, camera__photo_idle_s=5000, camera__photo_open_max_s=60)
+    v = CameraSettings(tmp_path).read()
+    assert (v.photo_idle_s, v.photo_open_max_s) == (30.0, 60.0) and len(v.problems) == 1
+
+
+# ---- 執行中切換 ----
+
+
+def test_turning_photo_off_closes_the_camera_within_a_second_and_on_works_again(tmp_path):
+    save(tmp_path, camera__photo=True)
+    r = rig(tmp_path)
+    r.want("open")
+    r.run_quiet(3.0)
+    assert r.photo_open and r.answers[-1]["ok"]
+    save(tmp_path, 2, camera__photo=False)
+    r.run_quiet(1.1)
+    assert not r.photo_open
+    n, ready = len(r.answers), len(r.ready)
+    r.want(req=2)
+    r.run_quiet(4.0)
+    assert not r.photo_open and len(r.photo_sources) == 1 and (len(r.answers), len(r.ready)) == (n, ready)
+    save(tmp_path, 3, camera__photo=True)
+    r.want(req=3)
+    r.run_quiet(5.0)
+    assert r.answers[-1]["ok"] and "jpeg_b64" in r.answers[-1]
+
+
+def test_request_waiting_when_photo_is_turned_off_is_refused(tmp_path):
+    save(tmp_path, camera__photo=True)
+    r = rig(tmp_path)
+    r.ring_s = 99.0
+    r.want()
+    r.run_quiet(0.5)
+    save(tmp_path, 2, camera__photo=False)
+    r.run_quiet(1.0)
+    assert not r.photo_open and [(a["ok"], a["reason"]) for a in r.answers] == [(False, "privacy")]
+
+
+def test_camera_master_switch_closes_and_reopens(tmp_path):
+    save(tmp_path, camera__photo=True, privacy__camera=True)
+    r = rig(tmp_path)
+    r.want("open")
+    r.run_quiet(3.0)
+    save(tmp_path, 2, camera__photo=True, privacy__camera=False)
+    r.run_quiet(1.1)
+    assert not r.photo_open and live(tmp_path)["why"] == "privacy"
+    save(tmp_path, 3, camera__photo=True, privacy__camera=True)
+    r.want(req=2)
+    r.run_quiet(4.0)
+    assert r.answers[-1]["ok"]
+
+
+def test_idle_and_max_seconds_come_from_the_settings(tmp_path):
+    save(tmp_path, camera__photo=True, camera__photo_idle_s=10)
+    r = rig(tmp_path)
+    r.want("open")
+    r.run_quiet(9.0)
+    assert r.photo_open
+    r.run_quiet(4.0)
+    assert not r.photo_open
+    save(tmp_path, 2, camera__photo=True, camera__photo_idle_s=120, camera__photo_open_max_s=30)
+    r.want("open", req=2)
+    r.run_quiet(29.0)
+    assert r.photo_open
+    r.run_quiet(3.0)
+    assert not r.photo_open
+
+
+def test_settings_failure_does_not_stop_the_front_obstacles(tmp_path):
+    save(tmp_path)
+    r = rig(tmp_path, photo_arg=True)
+    r.svc.settings.read = lambda: 1 / 0
+    r.svc.settings.report = lambda *a: 1 / 0
+    r.requested = True
+    r.run_quiet(1.0, dt=0.1)
+    assert r.front_open
+
+
+# ---- 回報 ----
+
+
+def test_report_uses_the_shared_format_and_is_written_only_on_change(tmp_path):
+    save(tmp_path, 7, camera__photo=True)
+    r = rig(tmp_path)
+    r.run_quiet(1.5)
+    m = applied(tmp_path)
+    assert set(m) == {"service", "pid", "schema_version", "revision", "values", "note", "applied_at"}
+    assert m["service"] == "duck-camera" and m["revision"]["preference"] == 7
+    assert m["values"] == {PRIVACY_KEY: True, PHOTO_KEY: True, IDLE_KEY: 30.0, OPEN_MAX_KEY: 120.0}
+    assert reader.read_applied(tmp_path, "duck-camera") == m
+    r.want("open")  # 開關鏡頭不會重寫：SD 卡上不留下什麼時候開過
+    r.run_quiet(40.0)
+    assert len(r.photo_sources) == 1 and applied(tmp_path) == m
+    assert [p.name for p in (tmp_path / "applied").iterdir()] == ["duck-camera.json"]
+
+
+def test_report_shows_the_value_really_in_use(tmp_path):
+    save(tmp_path)
+    r = rig(tmp_path, photo_arg=True)
+    r.run_quiet(0.5)
+    m = applied(tmp_path)
+    assert m["values"][PHOTO_KEY] is True and PHOTO_KEY in m["note"]
+    assert live(tmp_path)["args_in_use"] == ["photo"]
+    save(tmp_path, 2, camera__photo=False)
+    r.run_quiet(1.1)
+    assert applied(tmp_path)["values"][PHOTO_KEY] is False and live(tmp_path)["args_in_use"] == []
+
+
+def test_report_says_why_photo_has_no_effect(tmp_path):
+    save(tmp_path, camera__photo=True)
+    r = rig(tmp_path)
+    r.present = False
+    r.run_quiet(0.5)
+    assert applied(tmp_path)["inactive"] == {PHOTO_KEY: "沒有接鏡頭"} and live(tmp_path)["why"] == "no_camera"
+    (tmp_path / "settings.json").write_text("{broken", encoding="utf-8")
+    r.run_quiet(1.1)
+    m = applied(tmp_path)
+    assert m["values"][PRIVACY_KEY] is False and m["values"][PHOTO_KEY] is False and m["alerts"]
+
+
+def test_unwritable_places_do_not_stop_the_service(tmp_path):
+    save(tmp_path, camera__photo=True)
+    (tmp_path / "applied").write_text("不是資料夾", encoding="utf-8")
+    r = rig(tmp_path)
+    r.svc.status_file = StatusFile(tmp_path / "沒有這個資料夾" / "status.json", r.clock)
+    r.want()
+    r.run_quiet(4.0)
+    assert r.answers[-1]["ok"]
+
+
+# ---- 即時狀態 ----
+
+
+def test_status_follows_what_the_camera_is_doing(tmp_path):
+    save(tmp_path, camera__photo=True)
+    r = rig(tmp_path, calib=CALIB)
+    r.run_quiet(0.2)
+    m = live(tmp_path)
+    assert (m["camera"], m["doing"], m["why"], m["calibration"]) == ("off", "none", "idle", "missing")
+    r.want("open")
+    r.run_quiet(3.0)
+    assert (live(tmp_path)["camera"], live(tmp_path)["doing"], live(tmp_path)["why"]) == ("on", "photo", None)
+    r.ask, r.requested = None, True
+    r.run_quiet(1.0, dt=0.1)
+    assert (live(tmp_path)["camera"], live(tmp_path)["doing"]) == ("on", "front")
+
+
+@pytest.mark.parametrize("look, want", [(None, "front"), (SimpleNamespace(door=None), "tags"), (SimpleNamespace(door=object()), "door")])
+def test_status_tells_navigation_uses_apart(tmp_path, look, want):
+    save(tmp_path)
+    r = rig(tmp_path)
+    r.requested = True
+    r.run_quiet(1.0, dt=0.1)
+    r.svc.tags = SimpleNamespace(look=look, requests=SimpleNamespace(allow_tags=True, allow_door=False))
+    r.svc._write_status()
+    assert live(tmp_path)["doing"] == want and live(tmp_path)["args_in_use"] == ["tags"]
+
+
+def test_status_time_keeps_moving_when_nothing_changes(tmp_path):
+    save(tmp_path)
+    r = rig(tmp_path)
+    r.run_quiet(0.2)
+    first = live(tmp_path)["at"]
+    r.run_quiet(5.0)
+    assert 3.0 <= live(tmp_path)["at"] - first <= 5.2
+
+
+def test_status_is_only_written_under_systemd(monkeypatch, tmp_path):
+    monkeypatch.delenv("RUNTIME_DIRECTORY", raising=False)
+    assert StatusFile.default_path() is None
+    monkeypatch.setenv("RUNTIME_DIRECTORY", str(tmp_path))
+    assert StatusFile.default_path() == tmp_path / "status.json"
+
+
+def test_calibration_state(tmp_path):
+    f = tmp_path / "c.json"
+    assert calibration_state(f, None, "沒有這個檔") == "missing"
+    f.write_text("{}", encoding="utf-8")
+    assert calibration_state(f, None, "格式不對") == "invalid"
+    assert calibration_state(f, CALIB, None) == ("mock" if CALIB.mock else "ok")
+
+
+def test_output_never_claims_whether_anyone_is_there():
+    assert [s for s in _strings(camera_settings) + _strings(camera_service) if BANNED.search(s)] == []
