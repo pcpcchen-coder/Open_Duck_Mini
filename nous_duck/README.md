@@ -125,6 +125,7 @@
 | [`hardware/`](hardware/README.md) | ⑥ 硬體改裝：履帶、充電座、頭殼、外殼、眼睛、感測器、接線 |
 | [`tools/`](tools/README.md) | 開發工具 |
 | [`docs/adr/`](docs/adr/README.md) | 架構決策紀錄，到 ADR-0039 |
+| [`docs/tech_background.md`](docs/tech_background.md) | 背景技術：做這隻鴨子要懂的十個領域、用在哪裡、驗證到哪裡 |
 | [`docs/validation/`](docs/validation/README.md) | 實機與測試紀錄，119 份 |
 | [`docs/requirements/`](docs/requirements/README.md) | 需求：行動夥伴、跟著我來、低電量回家 |
 | [`docs/companion/`](docs/companion/README.md) | 夥伴功能的設計與進度 |

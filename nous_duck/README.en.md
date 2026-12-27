@@ -127,6 +127,7 @@ See the [architecture](docs/architecture.md) and [ADR-0001](docs/adr/ADR-0001-du
 | [`hardware/`](hardware/README.md) | ⑥ Hardware modifications: tracks, dock, head shell, outer shells, eyes, sensors, wiring |
 | [`tools/`](tools/README.md) | Development tools |
 | [`docs/adr/`](docs/adr/README.md) | Architecture decision records, up to ADR-0039 |
+| [`docs/tech_background.md`](docs/tech_background.md) | Technical background (Traditional Chinese): ten areas to know for building this duck, where each is used, and how far it has been verified |
 | [`docs/validation/`](docs/validation/README.md) | Real-robot and test records, 119 of them |
 | [`docs/requirements/`](docs/requirements/README.md) | Requirements: mobile companion, follow me, low-battery return |
 | [`docs/companion/`](docs/companion/README.md) | Design and progress of the companion features |
