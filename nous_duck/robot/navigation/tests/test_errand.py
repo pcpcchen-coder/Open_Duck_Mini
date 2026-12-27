@@ -19,7 +19,7 @@ DOOR = (1.2, 3.97, 2.0, 4.03)  # 目的地房間的門板，剛好填滿門口
 WALLS = [(0.0, 3.95, 1.2, 4.05), (2.0, 3.95, 4.0, 4.05)]  # 門口兩側的牆：真的鏡頭也看得到
 OTHER_DOOR = (1.5, 2.97, 2.5, 3.03)  # 中間那道門（客廳 → 走廊）
 HALL = Pose2D(2.6, 3.5, math.pi)
-LIMITS = dict(speed=ER.SPEED, turn_rate=ER.TURN_RATE)
+LIMITS = dict(speed=T.DEFAULT_SPEED, turn_rate=ER.TURN_RATE)
 
 
 class ErrandRig(PlugRig):
@@ -336,7 +336,7 @@ def test_position_not_good_enough_to_leave(homed, tmp_path):
 
 @pytest.mark.parametrize("kw,code", [
     ({"front": None}, "errand_needs_front_camera"), ({"origin": "console"}, "errand_needs_stop_phrase"),
-    ({"speed": 0.05}, "errand_fixed_speed"), ({"turn_rate": 0.2}, "errand_fixed_speed"),
+    ({"turn_rate": 0.2}, "errand_fixed_turn_rate"),
     ({"installed": False, "home": True, "place": None}, "dock_not_installed"),
 ])
 def test_limits_refuse_before_moving(homed, tmp_path, kw, code):
@@ -347,7 +347,7 @@ def test_limits_refuse_before_moving(homed, tmp_path, kw, code):
 
 
 def test_point_target_is_refused(homed):
-    assert T.errand_problem({"kind": "point"}, "voice", 0.06, 0.29, True) == "errand_place_only"
+    assert T.errand_problem({"kind": "point"}, "voice", 0.29, True) == "errand_place_only"
 
 
 def test_off_by_default_no_errand_field_and_no_door_check(homed, tmp_path):
@@ -379,7 +379,7 @@ def test_check_accepts_errand_with_the_same_limits(homed, tmp_path, capsys):
     assert code == 0 and r["ok"], r
     assert r["look_pose"] == "look_up"  # duckd 用它算抬頭夠不夠高
     assert "look_pose" not in _cli_check(homed, tmp_path, capsys, "--place", "hallway")[1]
-    for extra, want in ((["--place", "hallway", "--errand"], "errand_needs_front_camera"), ([*ok, "--speed", "0.05"], "errand_fixed_speed"),
+    for extra, want in ((["--place", "hallway", "--errand"], "errand_needs_front_camera"), ([*ok, "--turn-rate", "0.2"], "errand_fixed_turn_rate"),
                         (["--at", "2.0,2.0", "--errand", "--front-camera"], "errand_place_only")):
         code, r = _cli_check(homed, tmp_path, capsys, *extra)
         assert code == 1 and r["code"] == want and r["look_pose"] == "look_up", r

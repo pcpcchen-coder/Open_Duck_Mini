@@ -60,6 +60,7 @@ from .geometry import Pose2D
 from .homebase import load_map_with_home
 from .mapfile import DuckMap, MapError
 from .navigator import Navigator
+from .speed import nav_speeds, read_speed
 from .types import SensorFrame
 
 DEG = math.pi / 180.0
@@ -992,6 +993,9 @@ def stage1_navigator(duck_map: DuckMap, chassis: str = "tracks_legless", speed: 
     累積得多，到「未定位」門檻的距離會比全速短。"""
     prof = load_chassis(chassis)
     gait = prof.gait()
+    cruise = nav_overrides.get("cruise_mps")
+    if cruise is not None and not 0.0 < cruise <= gait.FWD_CMD:
+        raise ValueError(f"cruise_mps 要在 0～{gait.FWD_CMD} m/s（設定檔的前進指令）之間，收到 {cruise}")
     if speed is not None:
         if not 0.0 < speed <= gait.FWD_CMD:
             raise ValueError(f"speed 要在 0～{gait.FWD_CMD} m/s（設定檔的前進指令）之間，收到 {speed}")
@@ -1022,7 +1026,7 @@ def main(argv=None) -> int:
     g.add_argument("--pose", help="人工指定起始姿態 x,y,yaw（m、m、rad）")
     ap.add_argument("--home", type=Path, help="鴨子的家覆蓋檔（預設：地圖旁的 <名稱>.home.json，有就套用；ADR-0028 §2.7）")
     ap.add_argument("--max-distance", type=float, default=8.0, help="純里程模式的距離上限（m）")
-    ap.add_argument("--speed", type=float, help="前進速度（m/s），只能比設定檔慢；沒給照設定檔（ADR-0028 §6 首跑用慢速）")
+    ap.add_argument("--speed", type=float, help="前進速度（m/s），上限是底盤設定檔的前進指令；沒給就讀設定的導航速度（讀不到用 0.06）")
     ap.add_argument("--turn-rate", type=float, help="原地轉的車身轉速（rad/s），只能比設定檔慢；邊走邊轉也不超過它")
     ap.add_argument("--odom-cal", type=Path, help="鏈輪里程比例的本機校正檔（duck-odom-cal；沒給＝k 1.0、未校正；ADR-0028 §2.9）")
     ap.add_argument("--front-camera", action="store_true",
@@ -1034,7 +1038,7 @@ def main(argv=None) -> int:
                     help="目的地是鴨子的家（start／home_spot）時，到了抬不抬頭：auto＝醒著時段（設定 head.awake_start／"
                          "awake_end，預設 06:00～23:00）抬、休息時段與 Pi 沒對時不抬（ADR-0031）。其他地點到了一律抬頭進入對話姿勢")
     ap.add_argument("--settings-dir", type=Path, default=None,
-                    help="設定資料夾（讀醒著時段 head.awake_start／awake_end；預設 $DUCK_SETTINGS_DIR 或 ~/duck/settings）")
+                    help="設定資料夾（讀導航速度與醒著時段 head.awake_start／awake_end；預設 $DUCK_SETTINGS_DIR 或 ~/duck/settings）")
     ap.add_argument("--no-fail-express", action="store_true",
                     help="失敗時不做頭暈表情與音效（ADR-0029 §8.8；由 Nous 下的任務用，讓 Nous 自己決定怎麼表現）")
     ap.add_argument("action", choices=["go"])
@@ -1057,13 +1061,14 @@ def main(argv=None) -> int:
         pose = _parse_pose(a.pose)
     try:
         k, k_cal = read_odom_cal(a.odom_cal)
-        nav = stage1_navigator(m, speed=a.speed, turn_rate=a.turn_rate, dr_max_distance_m=a.max_distance,
+        speed = read_speed(a.settings_dir) if a.speed is None else a.speed
+        nav = stage1_navigator(m, **nav_speeds(speed), turn_rate=a.turn_rate, dr_max_distance_m=a.max_distance,
                                odom_scale=k, odom_scale_calibrated=k_cal, front_vision=a.front_camera)
     except (OSError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
     g = nav.gait
-    print(f"前進 {g.FWD_CMD:.3f} m/s、原地轉 {g.TURN_CMD:.3f} rad/s、邊走邊轉上限 {nav.cfg.steer_yaw_max:.3f} rad/s、"
+    print(f"前進 {speed:.3f} m/s（最後 {100 * nav.cfg.cruise_slow_m:.0f} 公分 {g.FWD_CMD:.3f}）、原地轉 {g.TURN_CMD:.3f} rad/s、邊走邊轉上限 {nav.cfg.steer_yaw_max:.3f} rad/s、"
           f"距離上限 {a.max_distance:.1f} m、鏈輪里程比例 k {k:.4f}（{'校正檔 ' + a.odom_cal.name if k_cal else '未校正'}）",
           file=sys.stderr)
     from . import tapgo  # 延後 import：tapgo 也 import 這個模組

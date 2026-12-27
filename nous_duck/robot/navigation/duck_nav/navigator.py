@@ -70,6 +70,10 @@ class NavConfig:
     #: 但不低於這個值（太慢履帶可能轉不動；實機的最小可轉速未實測，暫定）。
     final_yaw_min_rate: float = 0.05
     lookahead_m: float = 0.35
+    #: 巡航速度（m/s）：**只有沿路徑往前走時**用它；最後 `cruise_slow_m` 公尺、出座、座前對位、進座、退出、原地轉
+    #: 都照 `gait` 的指令，不跟著變快。None＝沒有另外的巡航速度（整趟同一個前進指令）。
+    cruise_mps: float | None = None
+    cruise_slow_m: float = 0.30
     turn_enter: float = 0.70
     turn_exit: float = 0.22
     k_heading: float = 2.2
@@ -1362,6 +1366,13 @@ class Navigator:
         lim = cfg.steer_yaw_max
         return (g.FWD_CMD, 0.0, max(-lim, min(lim, cfg.k_heading * e)))
 
+    def _cruise(self, cmd, remaining: float):
+        """往前走的指令換成巡航速度；停車、原地轉不動。快到終點（或離開座前那一點）時回到慢速。"""
+        v = self.cfg.cruise_mps
+        if v is None or cmd[0] <= 0.0 or remaining <= self.cfg.cruise_slow_m:
+            return cmd
+        return (v, *cmd[1:])
+
     def _replan(self, why: str) -> None:
         """路被新看到的障礙擋住：重新規劃。
 
@@ -1433,8 +1444,8 @@ class Navigator:
             self._final = {"fixes": 0, "sign": 0.0}
             return stop
         if front:
-            return self._front_drive(frame, pose, target, can_see, in_zone)
-        cmd = self._steer(pose, target, allow_forward=not in_zone)
+            return self._cruise(self._front_drive(frame, pose, target, can_see, in_zone), remaining)
+        cmd = self._cruise(self._steer(pose, target, allow_forward=not in_zone), remaining)
         # 緊急停止區有東西：不前進（可以原地轉）；等太久就重新規劃。
         if in_zone and cmd[0] == 0.0 and cmd[2] == 0.0:
             if self._stopzone_since is None:

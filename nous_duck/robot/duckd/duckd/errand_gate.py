@@ -154,14 +154,16 @@ class Gate:
         return self.streak(place) >= SMOOTH_RUNS_NEEDED
 
     def record_run(self, run_id: str, place: str, completed: bool, attended: bool, now_ms: int, route: str | None,
-                   docked: bool | None = None, went: bool = True) -> None:
+                   docked: bool | None = None, went: bool = True, speed_mps: float | None = None) -> None:
         """一趟結束。`completed=False`（失敗、被叫停、傾角或欠壓停車）直接歸零，之後不能改成順利。
         `route` 是**出發當下**的指紋；同一個 ID 只記一次。`docked`：開著回程時，這趟有沒有確認接上充電座；None＝沒有要回座。
-        `went=False`：鴨子本來就在那裡，沒有走去程。這一趟不能按「順利」，不算進連續 5 趟（要從充電座走過去才算），也不歸零。"""
+        `went=False`：鴨子本來就在那裡，沒有走去程。這一趟不能按「順利」，不算進連續 5 趟（要從充電座走過去才算），也不歸零。
+        `speed_mps`：去程的導航速度，**純紀錄**：改了速度不用重走 5 趟（整合線 2026-12-27）。導航沒回報就不記。"""
         if any(r["id"] == run_id for r in self.store.doc["runs"]):
             return
         run = {"id": run_id, "place": place, "completed": bool(completed), "attended": bool(attended), "verdict": None,
-               "route": route, "ended_at_ms": now_ms, **({} if docked is None else {"docked": docked}), **({} if went else {"went": False})}
+               "route": route, "ended_at_ms": now_ms, **({} if docked is None else {"docked": docked}), **({} if went else {"went": False}),
+               **({} if speed_mps is None else {"speed_mps": speed_mps})}
 
         def change(d):
             runs = [*d["runs"], run]

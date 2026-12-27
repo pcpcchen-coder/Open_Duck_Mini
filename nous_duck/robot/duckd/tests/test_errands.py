@@ -567,6 +567,16 @@ def test_changed_at_always_differs(rig):
 
 
 # ------------------------------------------------------------------ 5 趟
+def test_speed_is_only_a_record(rig):
+    """換了導航速度不用重走 5 趟。"""
+    g = rig.gate
+    for i, v in enumerate((0.06, 0.06, 0.11, None, 0.03)):
+        g.record_run(f"v{i}", "room_a", True, True, rig.ms, rig.route, speed_mps=v)
+        g.set_verdict(f"v{i}", True)
+    assert g.streak("room_a") == 5 and g.room_ready("room_a")
+    assert [r.get("speed_mps") for r in g.store.doc["runs"]] == [0.06, 0.06, 0.11, None, 0.03]
+
+
 def test_five_runs_rules(rig):
     g = rig.gate
     rig.smooth(n=4)
