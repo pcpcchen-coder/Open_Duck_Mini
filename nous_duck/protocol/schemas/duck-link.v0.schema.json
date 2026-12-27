@@ -43,6 +43,15 @@
           "type": "boolean",
           "description": "Duck only (added 2026-12-26, optional, ADR-0039): true when the duck knows the photo command and its feature switch is on. Temporary obstacles (privacy, eyes not showing) do not clear it, so the duck can say why; the duck re-sends hello when the switch changes. Nous sends photo only to a duck whose hello carries photo: true. Peers that predate this field ignore it."
         },
+        "light": {
+          "type": "object",
+          "description": "Duck only (added 2026-12-27, optional): the duck knows the light command (one on-off lamp on a GPIO) and the feature is switched on. Nous sends light only to a duck whose hello carries this; the duck re-sends hello when it changes. Not listed in capabilities, whose item names are closed. Open object: receivers ignore fields they do not know.",
+          "required": ["status"],
+          "properties": {
+            "status": { "enum": ["available", "degraded", "unsupported", "mock"], "description": "Same meaning as in capabilities. unsupported: the GPIO cannot be opened or read now; the command is still accepted for another try." },
+            "reason": { "type": "string", "maxLength": 120 }
+          }
+        },
         "look_relative": { "const": true, "description": "Duck only (added 2026-12-24, optional): the duck accepts look.relative and knows the move command (added in the same version). Nous sends relative only to a duck that lists this (older ducks reject the field)." },
         "errands": { "type": "object", "description": "Added 2026-12-24, optional, both roles (ADR-0035). Duck: it keeps errands (planned wake-up trips) and accepts errand_list, errand_create, errand_cancel, errand_notice and errand_unattended_off; Nous sends those only to a duck that lists this. Nous: it understands errand_changed and errand_unattended_changed; the duck sends those events only to a Nous that lists this. Listing it does not mean an errand can set off now. Peers that predate this field ignore it.", "properties": { "max": { "type": "integer", "minimum": 1, "description": "Duck only, optional: how many errands that have not ended the duck keeps, e.g. 50. The duck's own limit, not a protocol constant." }, "call_voice": { "const": true, "description": "Nous only, added 2026-12-25, optional (proposal, not implemented on either side): Nous can say the wake-up sentence with the person's name through the duck, without opening a microphone. The duck sends errand_call only to a Nous that lists this; otherwise it plays its own clip. Peers that predate this field ignore it." } } }
       }
@@ -86,6 +95,7 @@
           "if": { "properties": { "action": { "const": "photo" } } },
           "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/photo_params" } } }
         },
+        { "if": { "properties": { "action": { "const": "light" } } }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/light_params" } } } },
         { "if": { "properties": { "action": { "const": "dock_power" } } }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/dock_power_params" } } } },
         { "if": { "properties": { "action": { "const": "errand_create" } } }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/errand_create_params" } } } },
         { "if": { "properties": { "action": { "enum": ["errand_cancel", "errand_notice"] } } }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/errand_ref_params" } } } },
@@ -105,7 +115,7 @@
         "dock_power",
         "move",
         "errand_list", "errand_create", "errand_cancel", "errand_notice", "errand_unattended_off",
-        "errand_call_voice", "photo"
+        "errand_call_voice", "photo", "light"
       ]
     },
     "walk_params": {
@@ -371,6 +381,15 @@
         "temperature_c": { "type": "object", "properties": { "servo_max": { "type": "number" }, "cpu": { "type": "number" } } },
         "pi_power": { "$ref": "#/$defs/pi_power" },
         "tilt_deg": { "type": ["number", "null"] },
+        "light": {
+          "type": "object",
+          "description": "Added 2026-12-27, optional; present when hello carries light. Open object: receivers ignore fields they do not know.",
+          "required": ["on", "mock"],
+          "properties": {
+            "on": { "type": ["boolean", "null"], "description": "GPIO output level read just now; null when it cannot be read. Not proof that the lamp gives light." },
+            "mock": { "type": "boolean", "description": "True when the output is simulated; must be true when hello.light.status is mock." }
+          }
+        },
         "mission": {
           "type": ["object", "null"],
           "properties": {
@@ -392,6 +411,13 @@
         "link": { "type": "object", "properties": { "lease_ok": { "type": "boolean" }, "rtt_ms": { "type": ["number", "null"] } } },
         "loop": { "type": "object", "properties": { "hz": { "type": "number" }, "overruns": { "type": "integer" } } }
       }
+    },
+    "light_params": {
+      "description": "Added 2026-12-27. Switch the duck's own lamp on or off; nothing else (no brightness, duration or blinking). An accepted ack carries applied.on, the GPIO output level read back after writing. The duck has no light sensor: this never proves that the lamp gives light.",
+      "type": "object",
+      "required": ["on"],
+      "properties": { "on": { "type": "boolean" } },
+      "additionalProperties": false
     },
     "photo_params": {
       "description": "Added 2026-12-26 (ADR-0039). open: only open the camera. photo: take a new picture, opening the camera first if needed. close: close it. The ack only means the request was accepted; the result of open and photo comes in a photo message.",

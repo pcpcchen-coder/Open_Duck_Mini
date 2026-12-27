@@ -136,3 +136,12 @@
 {"protocol_version":"0.1","type":"photo","sent_at_ms":1796800000000,"request_id":"req_photo_01","want":"photo","ok":false,"mock":true,"reason":"moving"}
 {"protocol_version":"0.1","type":"photo","sent_at_ms":1796800000000,"request_id":"req_photo_01","want":"open","ok":false,"mock":true,"reason":"ring_not_shown"}
 {"protocol_version":"0.1","type":"photo","sent_at_ms":1796800000000,"request_id":"req_photo_01","want":"photo","ok":false,"mock":true,"reason":"future_reason"}
+{"protocol_version":"0.1","type":"hello","sent_at_ms":1796900000000,"role":"duck","software":"duckd-mock","mock":true,"light":{"status":"mock","reason":"simulated output"}}
+{"protocol_version":"0.1","type":"hello","sent_at_ms":1796900000000,"role":"duck","software":"duckd-mock","mock":true,"light":{"status":"degraded","a_later_field":1}}
+{"protocol_version":"0.1","type":"command","sent_at_ms":1796900000000,"request_id":"req_light_01","action":"light","ttl_ms":5000,"params":{"on":true}}
+{"protocol_version":"0.1","type":"command","sent_at_ms":1796900000000,"request_id":"req_light_01","action":"light","ttl_ms":5000,"params":{"on":false}}
+{"protocol_version":"0.1","type":"ack","sent_at_ms":1796900000000,"request_id":"req_light_01","status":"accepted","applied":{"on":true}}
+{"protocol_version":"0.1","type":"ack","sent_at_ms":1796900000000,"request_id":"req_light_01","status":"rejected","reason":"hardware_fault","cause":"light_readback_mismatch","detail":"GPIO 16"}
+{"protocol_version":"0.1","type":"ack","sent_at_ms":1796900000000,"request_id":"req_light_01","status":"rejected","reason":"unsupported","cause":"light_disabled"}
+{"protocol_version":"0.1","type":"state","sent_at_ms":1796900000000,"mock":true,"mode":"limp","control_source":"none","capabilities":{},"faults":[],"light":{"on":true,"mock":true}}
+{"protocol_version":"0.1","type":"state","sent_at_ms":1796900000000,"mock":true,"mode":"limp","control_source":"none","capabilities":{},"faults":[],"light":{"on":null,"mock":false,"a_later_field":1}}
