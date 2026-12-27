@@ -468,14 +468,22 @@ def draw(md: Model, res: dict):
             wire([(5, 3.2), (8.8, 3.2), (8.8, 0.6)])
             wire([(5, 3.2), (5, 0.6), (1.4, 0.6)], ls="--")
             ax.set_title("現在（組裝文件的接法，實車怎麼接沒有回報過）：10 顆", fontsize=14, weight="bold")
+            for x, y, t in ((3.72, 3.2, "1"), (1.2, 3.72, "2"), (6.28, 3.2, "3"), (8.8, 2.68, "4")):  # 編號照 hip-cable-unplug.md 第三步
+                ax.add_patch(plt.Circle((x, y), 0.21, fc="#e03131", ec="white", lw=1.5, zorder=8))
+                ax.text(x, y, t, ha="center", va="center", color="white", fontsize=13, weight="bold", zorder=9)
+            ax.text(5, 4.25, "紅圈：從這一頭拔", fontsize=12, color="#e03131", ha="center", weight="bold", zorder=6)
             ax.text(5, 1.2, "41 接驅動板空埠，\n或串在 40 後面", fontsize=11, color="#555", ha="center", backgroundcolor="white", zorder=6)
         else:
             wire([(5, 3.2), (1.5, 3.2), (1.5, 5.4), (2.6, 5.4)])
             wire([(5, 3.2), (8.6, 3.2), (8.6, 0.6)])
             wire([(5, 3.2), (5, 0.6), (1.4, 0.6)], ls="--")
             c = res["cables_mm"]
-            ax.text(2.2, 3.75, f"頭：直線約 {c['板→30']} mm", fontsize=12, backgroundcolor="white", zorder=6)
+            ax.text(1.65, 4.75, f"頭：直線約 {c['板→30']} mm", fontsize=12, backgroundcolor="white", zorder=6)
             ax.text(6.4, 2.2, f"左履帶：直線約 {c['板→40']} mm\n實際走線要更長，先量", fontsize=12, backgroundcolor="white", zorder=6)
+            for x, t in ((3.72, "2"), (6.28, "4")):
+                ax.add_patch(plt.Circle((x, 3.2), 0.21, fc="#2b8a3e", ec="white", lw=1.5, zorder=8))
+                ax.text(x, 3.2, t, ha="center", va="center", color="white", fontsize=13, weight="bold", zorder=9)
+            ax.text(5, 4.25, "綠圈：2、4 改插到 1、3 空出來的埠", fontsize=12, color="#2b8a3e", ha="center", weight="bold", zorder=6)
             ax.text(5, 1.2, "41 維持現在的接法", fontsize=11, color="#555", ha="center", backgroundcolor="white", zorder=6)
             ax.set_title("拔掉 10、11、20、21 之後：6 顆", fontsize=14, weight="bold", color=NEW)
         ax.set_xlim(0, 10)
