@@ -27,7 +27,7 @@ def test_keys_are_unique_and_every_default_is_valid():
 def test_unimplemented_settings_say_why_and_have_no_consumer():
     for s in SETTINGS:
         if s.status == "implemented":
-            assert s.consumer in ("duckd", "duck-doa", "duck-voice", "duck-console", "duck-nav") and not s.blocked_by, s.key
+            assert s.consumer in ("duckd", "duck-doa", "duck-voice", "duck-console", "duck-nav", "duck-camera") and not s.blocked_by, s.key
         else:
             assert s.status in ("planned", "hardware_missing") and s.consumer is None and s.blocked_by and not s.writable, s.key
     assert sum(s.writable for s in SETTINGS) >= 20
@@ -155,8 +155,8 @@ def test_defaults_match_the_values_other_modules_ship_with():
 def test_public_view_has_what_the_page_needs():
     d = BY_KEY["head.speed_deg_s"].public()
     assert d["apply"] == "restart" and d["consumer"] == "duckd" and (d["min"], d["max"], d["default"]) == (5.0, 60.0, 30.0)
-    b = BY_KEY["privacy.camera"].public()
-    assert b["writable"] is False and b["status_label"] == "硬體未到" and b["blocked_by"]
+    b = BY_KEY["features.track_face"].public()
+    assert b["writable"] is False and b["status_label"] == "規劃中" and b["blocked_by"]
 
 
 def test_speaker_volume_is_read_by_the_voice_service():
@@ -176,7 +176,7 @@ def test_counts_match_readme():
     from pathlib import Path
     writable = [s for s in schema.SETTINGS if s.writable]
     by = Counter(s.consumer for s in writable)
-    line = f"共 {len(schema.SETTINGS)} 項，其中 {len(writable)} 項可以設定（有程式在讀：duckd {by['duckd']}、duck-doa {by['duck-doa']}、duck-voice {by['duck-voice']}、duck-console {by['duck-console']}、導航 {by['duck-nav']}）、{len(schema.SETTINGS) - len(writable)} 項顯示但停用"
+    line = f"共 {len(schema.SETTINGS)} 項，其中 {len(writable)} 項可以設定（有程式在讀：duckd {by['duckd']}、duck-doa {by['duck-doa']}、duck-voice {by['duck-voice']}、duck-console {by['duck-console']}、導航 {by['duck-nav']}、鏡頭服務 {by['duck-camera']}）、{len(schema.SETTINGS) - len(writable)} 項顯示但停用"
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
     assert line in readme, line
 
@@ -228,3 +228,28 @@ def test_navigation_speed_never_claims_to_be_applied(tmp_path):
     from duck_settings.reader import load
 
     assert status.effects(load(tmp_path), tmp_path, {})["motion.nav_speed_cm_s"]["state"] == "next_run"
+
+
+def test_nothing_claims_the_camera_is_missing():
+    """雙目鏡頭裝好了（2026-12-26 開過）：頁面不能再說還沒裝。"""
+    text = json.dumps([s.public() for s in SETTINGS], ensure_ascii=False)
+    assert "鏡頭還沒裝" not in text and not [s.key for s in SETTINGS if s.status == "hardware_missing"]
+
+
+def test_camera_switch_matches_the_programs_it_describes():
+    """說明裡的「約 1 秒」「10 秒」要和鏡頭服務、導航的數字一致；預設和更新前鏡頭服務自己補的值一樣（開）。"""
+    s = BY_KEY["privacy.camera"]
+    assert (s.consumer, s.apply, s.default, s.writable) == ("duck-camera", "live", True, True)
+    cam = (ROBOT / "perception" / "duck_perception" / "camera_service.py").read_text(encoding="utf-8")
+    assert '"privacy.camera"' in cam and "privacy_every_s: float = 1.0" in cam and "約 1 秒" in s.description
+    nav = (ROBOT / "navigation" / "duck_nav" / "navigator.py").read_text(encoding="utf-8")
+    assert "front_blind_fail_s: float = 10.0" in nav and "10 秒" in s.description
+
+
+@pytest.mark.parametrize("state, says", [("active", "還不會回報"), ("inactive", "沒在跑"), ("unknown", "讀不到")])
+def test_camera_setting_never_claims_to_be_applied_without_a_report(tmp_path, state, says):
+    from duck_settings import status
+    from duck_settings.reader import load
+
+    e = status.effects(load(tmp_path), tmp_path, {"duck-camera": {"state": state}})["privacy.camera"]
+    assert e["state"] == "no_report" and says in e["label"] and "舊版" not in e["label"]

@@ -1,4 +1,4 @@
-"""儲存：驗證、整批不寫、只收緊、量測值與偏好分開、上一版、手改壞掉的檔案。"""
+"""儲存：驗證、整批不寫、模型只能收緊隱私、量測值與偏好分開、上一版、手改壞掉的檔案。"""
 import json
 
 import pytest
@@ -38,7 +38,7 @@ def test_one_bad_value_rejects_the_whole_batch_with_reasons(store):
 
 def test_unimplemented_settings_cannot_be_written_by_anyone(store):
     for source in ("web", "duck_link", "local_cli"):
-        for key, value in (("audio.volume_cap_night", 0.1), ("privacy.camera", False), ("features.track_face", False)):
+        for key, value in (("audio.volume_cap_night", 0.1), ("privacy.face_recognition", False), ("features.track_face", False)):
             with pytest.raises(SaveError) as e:
                 store.apply({key: value}, source)
             assert "還不能設定" in e.value.errors[key]
@@ -54,39 +54,48 @@ def test_cross_rule_is_checked_against_the_merged_values(store):
         store.apply({"hearing.settle_s": 0.8}, "web")
 
 
-def test_privacy_can_only_be_tightened_from_web_and_model(store):
-    """ADR-0006 §3：收緊誰都可以；放寬不行（設定頁、模型），只有登入本機的人可以。"""
-    store.apply({"privacy.sound_direction": False}, "web")  # 收緊：可以
-    for source in ("web", "duck_link"):
+def test_only_people_can_loosen_privacy_not_the_model(store):
+    """使用者 2026-12-27「可以，都能開」：設定頁與本機可以放寬；模型（duck_link）照舊只能收緊。"""
+    for source in ("web", "local_cli"):
+        store.apply({"privacy.sound_direction": False}, "duck_link")  # 收緊：誰都可以
         with pytest.raises(SaveError) as e:
-            store.apply({"privacy.sound_direction": True}, source)
+            store.apply({"privacy.sound_direction": True}, "duck_link")
         assert "只能把隱私設定收緊" in e.value.errors["privacy.sound_direction"]
-        assert store.load().values["privacy.sound_direction"] is False
-    # 夾帶在其他合法變更裡也不行，而且整批不寫
-    with pytest.raises(SaveError):
-        store.apply({"features.gestures": False, "privacy.sound_direction": True}, "web")
-    assert store.load().values["features.gestures"] is True
-    r = store.apply({"privacy.sound_direction": True}, "local_cli")
-    assert r.changed and store.load().values["privacy.sound_direction"] is True
-    assert [c["source"] for c in store.changes()] == ["local_cli", "web"]
+        # 夾帶在其他合法變更裡也不行，而且整批不寫
+        with pytest.raises(SaveError):
+            store.apply({"features.gestures": False, "privacy.sound_direction": True}, "duck_link")
+        v = store.load().values
+        assert v["features.gestures"] is True and v["privacy.sound_direction"] is False
+        r = store.apply({"privacy.sound_direction": True}, source)
+        assert r.changed and store.load().values["privacy.sound_direction"] is True
+    log = store.changes()  # 誰打開的有紀錄
+    assert [c["source"] for c in log] == ["local_cli", "duck_link", "web", "duck_link"]
+    assert log[2]["changes"] == {"privacy.sound_direction": {"from": False, "to": True}}
 
 
-def test_reset_and_restore_never_loosen_privacy(store):
+def test_every_privacy_switch_can_be_reopened_from_the_page(store):
+    keys = [s.key for s in schema.SETTINGS if s.tighten and s.writable]
+    assert {"privacy.camera", "privacy.wake_listening", "privacy.sound_direction"} <= set(keys)
+    for key in keys:
+        store.apply({key: False}, "web")
+        store.apply({key: True}, "web")
+        assert store.load().values[key] is True
+
+
+@pytest.mark.parametrize("source, reopens", [("web", True), ("duck_link", False)])
+def test_reset_and_restore_loosen_privacy_only_for_people(store, source, reopens):
     store.apply({"hearing.recenter_s": 20}, "web")
     store.apply({"privacy.sound_direction": False, "hearing.deadzone_deg": 12}, "web")
-    r = store.reset(["privacy.sound_direction", "hearing.deadzone_deg", "hearing.recenter_s", "calibration.mic.mount"], "web")
-    assert set(r.changed) == {"hearing.deadzone_deg", "hearing.recenter_s"}
-    assert "放寬隱私" in r.skipped["privacy.sound_direction"] and "量測值" in r.skipped["calibration.mic.mount"]
+    r = store.reset(["privacy.sound_direction", "hearing.deadzone_deg", "hearing.recenter_s", "calibration.mic.mount"], source)
+    assert {"hearing.deadzone_deg", "hearing.recenter_s"} <= set(r.changed) and "量測值" in r.skipped["calibration.mic.mount"]
+    assert ("privacy.sound_direction" in r.changed) is reopens and ("privacy.sound_direction" in r.skipped) is not reopens
     v = store.load().values
-    assert v["privacy.sound_direction"] is False and v["hearing.deadzone_deg"] == 8.0
-    # 上一版裡隱私是「關」之前的版本嗎？還原也不能把它打開
-    store2_prev = store.previous()
-    assert store2_prev["values"]["privacy.sound_direction"] is False
+    assert v["privacy.sound_direction"] is reopens and v["hearing.deadzone_deg"] == 8.0
     store.apply({"privacy.sound_direction": True}, "local_cli")
     store.apply({"privacy.sound_direction": False, "hearing.recenter_s": 30}, "web")  # 上一版＝隱私開著
-    r = store.restore_previous("web")
-    assert "privacy.sound_direction" in r.skipped and set(r.changed) == {"hearing.recenter_s"}
-    assert store.load().values["privacy.sound_direction"] is False
+    r = store.restore_previous(source)
+    assert "hearing.recenter_s" in r.changed and ("privacy.sound_direction" in r.skipped) is not reopens
+    assert store.load().values["privacy.sound_direction"] is reopens
 
 
 def test_measurements_live_in_their_own_file_and_need_confirmation(store):

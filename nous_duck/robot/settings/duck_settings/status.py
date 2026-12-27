@@ -20,6 +20,7 @@ SERVICES = (
     ("duck-doa", "duck-doa（聲源方位）"),
     ("duck-voice", "duck-voice（喚醒詞、收音、喇叭回話）"),
     ("duck-console", "duck-console（舵機控制台）"),
+    ("duck-camera", "duck-camera（鏡頭）"),
     ("duck-settings", "duck-settings（這個設定頁）"),
 )
 DUCKD_SOCKETS = (Path("/run/duckd/duckd.sock"),)
@@ -31,7 +32,7 @@ NEVER_HERE = (
     "頭部與腿的安全上限本身（放寬）、角速度硬上限（90°/s）：寫在 duckd/limits.py 與舵機控制台；這一頁的「舵機」區只能在上限內收緊",
     "腿的扭力、kp、零點偏移：舵機控制台（要人在場）",
     "直接接手／釋放舵機匯流排：duckd-ctl engage／release。這一頁的「舵機控制台」分區只能經控制台的「進入／結束調校模式」交接（duckd 先讓出、之後收回）",
-    "隱私的固定規則（原始影像與未喚醒音訊不寫檔、不外傳；鏡頭開著一定有提示）：沒有開關",
+    "隱私的固定規則（原始影像與未喚醒音訊不寫檔、不外傳，唯一例外是你在對話裡開口要求的單張照片；鏡頭開著一定有提示）：沒有開關",
 )
 
 
@@ -242,7 +243,14 @@ def effects(view: View, directory: Path, services: dict[str, dict]) -> dict[str,
             out[s.key] = {"state": "next_run", "label": "導航下一趟出發時會讀"}
             continue
         rep, alive = reports[s.consumer]
-        active = services.get(s.consumer, {}).get("state") == "active"
+        state = services.get(s.consumer, {}).get("state")
+        active = state == "active"
+        if s.consumer == schema.CAMERA and not alive:  # 這個服務會讀，但還不回報：不寫「已生效」，也不能說它是舊版
+            out[s.key] = {"state": "no_report", "label": (
+                "鏡頭服務在跑，約每秒讀一次；它還不會回報有沒有套用" if active
+                else "讀不到鏡頭服務有沒有在跑" if state in (None, "unknown")
+                else "鏡頭服務沒在跑；下次啟動時會用這個值")}
+            continue
         if not alive:
             if active:
                 out[s.key] = {"state": "not_reading", "label": f"{s.consumer} 在跑，但沒有回報它用的設定（還是舊版程式）"}

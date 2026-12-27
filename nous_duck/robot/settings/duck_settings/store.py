@@ -1,12 +1,12 @@
-"""設定的儲存：驗證、只收緊規則、原子寫入、上一版、變更紀錄。
+"""設定的儲存：驗證、模型只能收緊隱私、原子寫入、上一版、變更紀錄。
 
 寫入只有這一個入口（`Store.apply`），設定頁、本機命令列、校正工具都走它。
 
-來源（`source`）決定能做什麼（ADR-0019 §2.5）：
+來源（`source`）決定能做什麼（ADR-0019 §2.5，2026-12-27 使用者決定設定頁可以放寬）：
 
 | 來源 | 誰 | 隱私設定 |
 |---|---|---|
-| `web` | 設定頁（區網內任何人） | 只能收緊 |
+| `web` | 設定頁（區網內任何人） | 可以放寬 |
 | `duck_link` | Nous／模型（**還沒有這條路**，只留規則） | 只能收緊；不能改機體量測值 |
 | `local_cli` | 登入鴨子本機的人（要 SSH 金鑰） | 可以放寬 |
 
@@ -28,7 +28,7 @@ from . import schema
 from .reader import CALIBRATION_FILE, FILE_FOR_KIND, SETTINGS_FILE, View, atomic_write_json, default_dir, load, read_file
 
 SOURCES = ("web", "duck_link", "local_cli")
-LOOSEN_SOURCES = frozenset({"local_cli"})
+LOOSEN_SOURCES = frozenset({"web", "local_cli"})
 HISTORY_DIR = "history"
 HISTORY_KEEP = 20
 CHANGES_FILE = "changes.jsonl"
@@ -113,8 +113,7 @@ class Store:
                     continue
                 if source not in LOOSEN_SOURCES and s.is_looser(view.values[key], value):
                     errors[key] = (
-                        f"{s.label}：這一頁只能把隱私設定收緊，不能放寬。"
-                        "要放寬請登入鴨子本機執行：~/duck/settings/duck-settings set " + f"{key} {json.dumps(value)}"
+                        f"{s.label}：用說的或模型只能把隱私設定收緊，不能放寬。要放寬請到鴨子設定頁改"
                     )
                     continue
                 new_values[key] = touched[key] = value
@@ -145,7 +144,7 @@ class Store:
             if s.kind == "measurement":
                 skipped[key] = "機體量測值不會被「回復預設」動到"
             elif source not in LOOSEN_SOURCES and s.is_looser(view.values[key], s.default):
-                skipped[key] = "回復預設會放寬隱私設定，這一頁不能做；要在鴨子本機用指令"
+                skipped[key] = "回復預設會放寬隱私設定，這個來源不能做；請到鴨子設定頁改"
             elif view.values[key] != s.default:
                 changes[key] = s.default
         if not changes:
@@ -174,7 +173,7 @@ class Store:
             if not s.writable or view.values[key] == value:
                 continue
             if source not in LOOSEN_SOURCES and s.is_looser(view.values[key], value):
-                skipped[key] = "還原會放寬隱私設定，這一頁不能做；這一項維持現在的值"
+                skipped[key] = "還原會放寬隱私設定，這個來源不能做；這一項維持現在的值"
             else:
                 changes[key] = value
         if not changes:

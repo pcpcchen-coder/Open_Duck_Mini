@@ -479,6 +479,25 @@ def test_read_privacy_never_loosens(tmp_path, content, want):
     assert bool(p.problem) is (want == (False, "full"))
 
 
+def test_settings_page_can_close_and_reopen_the_camera_but_the_model_cannot_reopen(tmp_path):
+    """設定頁關、開鏡頭 → 這裡讀同一個檔案就看到；用說的（模型）不能再打開。"""
+    from duck_perception.camera_service import add_settings_path
+
+    add_settings_path()
+    from duck_settings.store import SaveError, Store
+
+    store = Store(tmp_path)
+    store.apply({"eyes.brightness": 0.9}, "web")  # 讓設定檔存在（沒有檔案時一律不開）
+    assert read_privacy(tmp_path).camera is True
+    store.apply({"privacy.camera": False}, "web")
+    assert read_privacy(tmp_path).camera is False
+    with pytest.raises(SaveError):
+        store.apply({"privacy.camera": True}, "duck_link")
+    assert read_privacy(tmp_path).camera is False
+    store.apply({"privacy.camera": True}, "web")
+    assert read_privacy(tmp_path).camera is True
+
+
 # ---- 借鏡頭 ----
 
 
