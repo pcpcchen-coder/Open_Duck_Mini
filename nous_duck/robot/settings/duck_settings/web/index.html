@@ -109,6 +109,7 @@ body.console-mode #sec-console { display: block; margin: 0; padding: 6px 8px 0; 
 #sec-console .bar .banner { margin: 0; padding: 6px 10px; font-size: 13px; flex: 1 1 100%; }
 #console-frame { display: block; width: 100%; height: calc(100dvh - var(--hdr, 110px) - var(--cbar, 40px) - 14px); min-height: 480px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
 body.console-mode nav a[data-sec="console"] { background: var(--accent); color: var(--accent-ink); }
+.unknown { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: flex-end; }
 .confirm { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; }
 .confirm input { width: 22px; height: 22px; margin-top: 1px; accent-color: var(--accent); flex: none; }
 .mv-phrases { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
@@ -197,7 +198,7 @@ input[type=text] { font: inherit; color: var(--ink); background: var(--bg); bord
 "use strict";
 const $ = (id) => document.getElementById(id);
 const token = (location.hash.match(/[#&]t=([^&]+)/) || [])[1] || "";
-let state = null, dirty = {}, errors = {}, expressions = null, confirmCal = false, lastRev = "", saving = false, stale = false, needsRender = false;
+let state = null, dirty = {}, errors = {}, expressions = null, confirmCal = false, lastRev = "", lastReported = "", saving = false, stale = false, needsRender = false;
 let moveDrafts = {}, moveErrors = {}, tries = {}, moveBusy = false;
 let advOpen = new Set();  // 使用者打開的「進階」區（區的 id）：重畫時照舊打開，不會自己收起來
 let voiceDrafts = {}, voiceErrors = {}, voiceBusy = false;  // 語音辨識詞：編輯中的文字（key＝"<設定>.<方向>" 或 "expr.<表情>"）、錯誤  // 語音動作：編輯中的草稿（key＝id，新的是 "__new__"）、錯誤、試播狀態
@@ -238,8 +239,12 @@ function fmt(s, v) {
   return String(v);
 }
 const cur = (s) => (s.key in dirty ? dirty[s.key] : s.value);
+// 設定檔沒寫、服務照自己的啟動參數（args_fallback）：頁面的「目前」是服務回報的值，沒有回報就是不知道
+const fromArgs = (s) => s.args_fallback && s.source === "unset";
+// 檔案裡沒有能用的值：就算選的和現在一樣，也要能明確存進去
+const canPin = (s) => s.writable && s.value !== null && (fromArgs(s) || s.source === "invalid" || (s.args_fallback && s.source === "unreadable"));
 function setDirty(s, v) {
-  if (v === s.value) delete dirty[s.key]; else dirty[s.key] = v;
+  if (v === s.value && !(canPin(s) && s.source !== "unset")) delete dirty[s.key]; else dirty[s.key] = v;
   delete errors[s.key];
   refreshCard(s); refreshSavebar();
 }
@@ -259,6 +264,10 @@ function effectChip(s) {
 function control(s) {
   const disabled = !s.writable || (s.kind === "measurement" && !confirmCal);
   const v = cur(s);
+  if (s.type === "bool" && v === null) {  // 不知道現在是開是關：不畫成「關」，兩個方向都能選
+    return h("div", { class: "unknown", role: "group", "aria-label": s.label }, h("span", { class: "chip off" }, "不知道"),
+      disabled ? null : [h("button", { class: "small", onclick: () => setDirty(s, true) }, "設成開"), h("button", { class: "small", onclick: () => setDirty(s, false) }, "設成關")]);
+  }
   if (s.type === "bool") {
     return h("label", { class: "switch", title: s.label },
       h("input", { type: "checkbox", role: "switch", "aria-label": s.label, checked: !!v, disabled,
@@ -306,22 +315,34 @@ function card(s) {
   } else if (!isBool) el.append(h("div", { class: "control" }, control(s)));
   const meta = h("div", { class: "meta" });
   if (blocked) {
-    meta.append(h("span", { class: "chip status off" }, s.status_label), h("span", {}, "目前的值只是預設，沒有程式在讀"));
+    meta.append(h("span", { class: "chip status off" }, s.status_label), h("span", {}, s.args_fallback ? "還沒有程式讀這一項；現在是開是關，這一頁看不到" : "目前的值只是預設，沒有程式在讀"));
   } else {
-    meta.append(h("span", { class: "chip" }, "目前 " + fmt(s, s.value)), h("span", { class: "chip" }, "預設 " + fmt(s, s.default)));
+    meta.append(h("span", { class: "chip" }, "目前 " + (s.value === null ? "不知道" : fmt(s, s.value))), h("span", { class: "chip" }, "預設 " + fmt(s, s.default)));
     if (s.min != null) meta.append(h("span", { class: "chip" }, "範圍 " + fmt(s, s.min) + "～" + fmt(s, s.max)));
     meta.append(h("span", { class: "chip" }, applyText(s)), effectChip(s));
     if (s.last_change && s.last_change.source === "duck_link") meta.append(h("span", { class: "chip voiced", title: "最後一次是 Nous 照你說的話改的（變更紀錄的來源是 duck_link）" }, "🎙 上次用語音改・" + whenText(s.last_change.at)));
-    if (s.kind !== "measurement" && cur(s) !== s.default)
+    if (canPin(s) && !(s.key in dirty)) meta.append(h("button", { class: "link", onclick: () => { dirty[s.key] = s.value; refreshCard(s); refreshSavebar(); } }, "把現在的值存進設定"));
+    if (s.kind !== "measurement" && cur(s) !== null && cur(s) !== s.default)
       meta.append(h("button", { class: "link", onclick: () => setDirty(s, s.default) }, "改回預設"));
   }
   el.append(meta);
   if (blocked) el.append(h("div", { class: "why" }, "還不能設定：" + s.blocked_by));
-  if (s.basis && !blocked) el.append(h("div", { class: "why" }, "依據：" + s.basis));
+  if (!blocked && fromArgs(s)) el.append(h("div", { class: "why" }, s.value === null
+    ? "設定檔還沒寫這一項，服務照自己的啟動參數；現在沒有收到一致的回報，所以不知道是開是關。選一個並儲存之後，就以設定檔為準。"
+    : "設定檔還沒寫這一項；上面是服務回報的實際值，來自它的啟動參數。儲存之後就以設定檔為準。"));
+  if (!blocked && (s.source === "invalid" || (s.args_fallback && s.source === "unreadable"))) el.append(h("div", { class: "err" }, "設定檔裡" + (s.source === "invalid" ? "這一項的值不合格" : "的內容讀不出來") + "，現在當成「" + fmt(s, s.value) + "」。重新存一次就會改正。"));
+  if (s.basis) el.append(h("div", { class: "why" }, "依據：" + s.basis));
   if (FPS_MODE[s.key]) el.append(fpsLive(s.key));
   if (errors[s.key]) el.append(h("div", { class: "err", role: "alert" }, errors[s.key]));
   if (!blocked) el.append(voiceBox(s));
   return el;
+}
+function cameraLive() {  // 鏡頭服務每 2 秒寫一次的即時狀態；讀不到就說讀不到
+  const c = state.camera_live || { ok: false, why: "設定服務沒有給這一塊" };
+  return h("div", { class: "card", id: "camera-live" }, h("div", { class: "label" }, "鏡頭現在的狀態（唯讀）"),
+    h("div", { class: "meta" }, c.ok ? [h("span", { class: "chip " + (c.camera === "on" ? "ok" : "off") }, "鏡頭 " + c.camera_label), h("span", { class: "chip" }, "用途 " + c.doing_label), h("span", { class: "chip" }, "校正檔 " + c.calibration_label)]
+      : h("span", { class: "chip off" }, "讀不到")),
+    c.why ? h("div", { class: "why" }, (c.ok ? "原因：" : "") + c.why) : null);
 }
 function refreshCard(s, keepFocus) {
   const old = $("card-" + s.key);
@@ -339,6 +360,7 @@ function sectionEl(sec) {
   if (items.some((s) => s.kind === "measurement")) el.append(h("div", { class: "card" }, h("label", { class: "confirm" },
     h("input", { type: "checkbox", checked: confirmCal, onchange: (ev) => { confirmCal = ev.target.checked; render(); } }),
     h("span", {}, "我確定要改量測值。這些值應該用量的（校正工具），改錯了鴨子會轉向錯的方向。"))));
+  if (sec.id === "camera") el.append(cameraLive());
   const normal = items.filter((s) => !s.advanced), adv = items.filter((s) => s.advanced);
   normal.forEach((s) => el.append(card(s)));
   if (adv.length) el.append(h("details", { "data-adv": sec.id, open: advOpen.has(sec.id) || adv.some((s) => s.key in dirty || errors[s.key]) }, h("summary", {}, "進階（" + adv.length + " 項）"), adv.map(card)));
@@ -457,7 +479,7 @@ function eventText(c) {  // 試播與走路紀錄：誰（來源 IP）在什麼�
 }
 function changeText(k, v) {
   if (k.startsWith("voice.")) return "語音辨識詞 " + k.slice(6) + "：" + (v.to || []).join(" / ");
-  if (!k.startsWith("moves.")) return k + " " + JSON.stringify(v.from) + " → " + JSON.stringify(v.to);
+  if (!k.startsWith("moves.")) return k + " " + (v.from === null ? "（沒寫）" : JSON.stringify(v.from)) + " → " + JSON.stringify(v.to);
   const id = k.slice(6), name = ((v.to || v.from) || {}).label || id;
   return "語音動作「" + name + "」（" + id + "）" + (v.from == null ? "新增" : v.to == null ? "刪除" : "修改");
 }
@@ -500,9 +522,12 @@ function render() {
 function mergeState(next) {
   const rev = JSON.stringify([next.revision, next.moves && next.moves.revision, next.voice && next.voice.revision]);
   const changed = rev !== lastRev;
-  state = next; lastRev = rev;
+  // 沒寫進設定檔的項目，「目前」跟著服務的回報變，版本號不會變：要重畫，但不算「設定被別人改過」
+  const reported = JSON.stringify(next.settings.filter(fromArgs).map((s) => s.value));
+  const redraw = changed || reported !== lastReported;
+  state = next; lastRev = rev; lastReported = reported;
   if (changed && Object.keys(dirty).length) stale = true;
-  return changed;
+  return redraw;
 }
 // ---- 頂端系統資訊：伺服器整理好的一列（sysinfo.py）。超過 10 秒沒更新就變灰並寫出是幾秒前的資料
 let sysOpen = null, sysOkAt = 0;
@@ -541,6 +566,7 @@ async function load(full) {
       next.settings.forEach((s) => { const c = document.querySelector('[data-effect="' + s.key + '"]'); if (c) c.replaceWith(effectChip(s)); });
       Object.keys(FPS_MODE).forEach((k) => { const c = document.getElementById("fps-live-" + k); if (c) c.replaceWith(fpsLive(k)); });
       const mh = $("moves-head"); if (mh) mh.replaceWith(movesHead());
+      const cl = $("camera-live"); if (cl) cl.replaceWith(cameraLive());
       const rc = $("rest-card"); if (rc) rc.replaceWith(restCard());
       const body = $("sysbody"); body.textContent = ""; body.append(sysBody());
     }
@@ -1369,7 +1395,7 @@ function updateErrand() {
   q("errand-edit-cancel").hidden = !errandEdit;
   q("errand-err").textContent = errandErr;
   q("errand-note").textContent = errandNote;
-  q("errand-home").textContent = e.returns_to_dock ? "叫完會自己回充電座。" : "叫完會留在房間，要有人帶它回去。";
+  q("errand-home").textContent = e.returns_to_dock ? "叫完會自己回充電座。" : "現階段叫完會留在房間，要有人帶它回去；自己回充電座還沒接上。";
   erPart("errand-trips", [e.unanswered, e.places, errandBusy], () => [
     h("div", { class: "meta" }, e.places.map((x) => h("span", { class: "chip" }, x.id + "：連續順利 " + (x.streak === null ? "?" : x.streak) + "／" + (x.needed === null ? "?" : x.needed) + " 趟"))),
     ...e.unanswered.map((r) => tripEl({ ...r, completed: true, attended: true, verdict: null, can_smooth: true, latest: e.places.some((x) => x.last_run && x.last_run.id === r.id) })),

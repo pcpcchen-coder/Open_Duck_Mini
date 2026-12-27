@@ -66,6 +66,8 @@ SECTIONS = (
                        "不能從這裡關掉或調整。控制台的「操控」頁也能改，改的是同一個值。"),
     ("eyes", "眼睛", "兩片 GC9A01 圓形螢幕：各個對話狀態用哪個表情、外環的樣子、畫面亮度、每秒畫幾幀。"
                      "「鏡頭開著」的青色外環不能從這裡關掉或調到看不見（ADR-0006 §2.1、§4.2）。"),
+    ("camera", "鏡頭", "鏡頭可以用在哪些事。總開關在「隱私」分區的「鏡頭」，關掉它，這裡的功能全部停。"
+                       "鏡頭開著時眼睛一定有青色外環，沒有開關。"),
     ("privacy", "隱私", "這一頁沒有密碼，家裡 Wi-Fi 上的人都能開關這些項目（使用者 2026-12-27 決定）。用說的只能關，不能打開。"),
     ("calibration", "機體量測值", "跟這隻鴨子的組裝有關的量測結果，不是偏好。「回復預設」不會動到這一區。"),
 )
@@ -93,6 +95,10 @@ class Setting:
     step: float | None = None
     unit: str = ""
     choices: tuple[tuple[str, str], ...] = ()  # (值, 顯示名稱)
+    #: 除了 `consumer` 還有哪些服務要讀它。每一個都回報了才算「已生效」。
+    also: tuple[str, ...] = ()
+    #: 過渡期：設定檔**沒寫**時，服務照自己的啟動參數（`reader.View.pick`）。頁面顯示服務回報的實際值，不顯示預設。
+    args_fallback: bool = False
     #: 為什麼還不能用（`planned`／`hardware_missing` 必填）。
     blocked_by: str = ""
     #: 隱私設定：由寬到嚴的值。空的＝不是隱私設定。
@@ -101,6 +107,11 @@ class Setting:
     #: 預設值、範圍的依據（驗證紀錄或 ADR）。
     basis: str = ""
     extra: dict = field(default_factory=dict)
+
+    @property
+    def readers(self) -> tuple[str, ...]:
+        """要讀這一項的所有服務。"""
+        return ((self.consumer,) if self.consumer else ()) + self.also
 
     @property
     def writable(self) -> bool:
@@ -156,7 +167,7 @@ class Setting:
             "key": self.key, "section": self.section, "label": self.label, "type": self.type, "default": self.default,
             "description": self.description, "status": self.status, "status_label": STATUS_LABEL[self.status],
             "consumer": self.consumer, "apply": self.apply, "kind": self.kind, "unit": self.unit, "writable": self.writable,
-            "blocked_by": self.blocked_by, "privacy": bool(self.tighten), "advanced": self.advanced, "basis": self.basis,
+            "blocked_by": self.blocked_by, "privacy": bool(self.tighten), "args_fallback": self.args_fallback, "advanced": self.advanced, "basis": self.basis,
         }
         if self.type in ("number", "int"):
             d.update(min=self.min, max=self.max, step=self.step)
@@ -550,6 +561,63 @@ def _build() -> tuple[Setting, ...]:
                 consumer=VOICE, tighten=(True, False), basis="ADR-0003 §6、ADR-0006 §4：規則在資料產生處執行"))
     add(Setting("privacy.face_recognition", "privacy", "臉部辨識", "bool", True, "關掉後找人只靠聲音方向與聲紋。", status="planned",
                 blocked_by="在 Nous 端執行（ADR-0006 §4），鴨子上沒有這個開關可以接", tighten=(True, False)))
+
+    # ------------------------------------------------------------ 鏡頭（2026-12-27 D 線盤點）
+    # 全部先登記成「規劃中」：還沒有程式讀這些項目。接好的那一個 PR 才把 `status`、`blocked_by` 換成
+    # `consumer=CAMERA`（`camera.photo` 另加 `also=(DUCKD,)`，兩邊都會讀了才換；`camera.photo_per_talk` 是 `consumer=DUCKD`）。
+    # 開關類都有 `args_fallback`：設定檔沒寫時照啟動參數，更新後不會無聲打開或關掉。
+    _CAM_WAIT = "鏡頭服務還不會讀這一項"
+    _FACE_WAIT = "鏡頭服務還不會讀這一項；就算看到臉，duckd 也還不會收這個結果，打開沒有作用"
+    _NAV_WAIT = "導航、duckd 和鏡頭服務還沒有照這一項做；鏡頭的校正檔也還沒量，沒有它就不會開鏡頭。現在打開沒有作用"
+    add(Setting("camera.photo", "camera", "對話裡拍一張", "bool", False,
+                "開著：你在對話裡叫鴨子看東西時，它拍一張，經過 Mac 送到對話用的雲端模型。鴨子和 Mac 都不留副本，雲端那邊可能會保留或拿去訓練。"
+                "關著：說「看一下」時會照實回答拍不了。Mac 上的 Nous 另外有自己的開關，兩邊都開才拍得到。",
+                status="planned", args_fallback=True, tighten=(True, False),
+                blocked_by="鏡頭服務和 duckd 都還不會讀這一項。現在能不能拍，由鴨子上這兩個服務的啟動參數決定",
+                basis="ADR-0039；使用者 2026-12-26 決定照片可以送雲端；2026-12-26 在鴨子上拍過 3 次，都成功"))
+    add(Setting("camera.photo_idle_s", "camera", "拍完多久關鏡頭", "int", 30,
+                "拍完後鏡頭先開著，等你再問下一句；超過這個時間就關。短一點鏡頭關得快，下一句要重開，多等約 1 秒。對話結束一律馬上關，不受這一項影響。",
+                min=10, max=120, step=5, unit=" 秒", status="planned", blocked_by=_CAM_WAIT + "，現在固定 30 秒",
+                basis="30 秒是我們自己訂的預設（ADR-0039 §4.1），不是你的決定；在鴨子上看過 30 秒會自己關"))
+    add(Setting("camera.photo_open_max_s", "camera", "拍照時最多連續開多久", "int", 120,
+                "一直追問時，鏡頭連續開到這個時間就先關一次；再開口會重開。",
+                min=30, max=600, step=30, unit=" 秒", status="planned", blocked_by=_CAM_WAIT + "，現在固定 120 秒",
+                basis="120 秒是我們自己訂的預設，不是你的決定；只有單元測試"))
+    add(Setting("camera.photo_per_talk", "camera", "一段對話最多拍幾張", "int", 20,
+                "到了這個張數，同一段對話裡再叫它看就會拒絕；下一段對話重新算。",
+                min=1, max=100, step=1, unit=" 張", status="planned", blocked_by="duckd 還不會讀這一項，現在固定 20 張",
+                basis="20 張是我們自己訂的預設，不是你的決定；只有單元測試"))
+    add(Setting("camera.tags", "camera", "導航時找牆上的標籤", "bool", False,
+                "開著：導航停下來時抬頭找牆上和充電座上的標籤，用來修正自己在哪裡。關著：不靠標籤修正。",
+                status="planned", args_fallback=True, blocked_by=_NAV_WAIT, basis="ADR-0037；只用合成畫面測過"))
+    add(Setting("camera.door_view", "camera", "在門口抬頭看門", "bool", False,
+                "開著：叫人起床走到門口被擋住時，抬頭看是不是門關著。關著：不檢查。",
+                status="planned", args_fallback=True, blocked_by=_NAV_WAIT, basis="ADR-0035；只用合成畫面測過"))
+    add(Setting("camera.face", "camera", "待機時看有沒有人", "bool", False,
+                "開著：醒著的時段鏡頭會一直開，青色外環一直亮，只判斷有沒有臉、大概在哪一邊，不認是誰。關著：待機時不開鏡頭。"
+                "現在預設關是因為還沒接好；你決定過鏡頭平常可以開著，接好並在鴨子上看過之後，預設會再改。",
+                status="planned", args_fallback=True, tighten=(True, False), blocked_by=_FACE_WAIT,
+                basis="ADR-0013、ADR-0036；整個功能只有單元測試，偵測耗時在鴨子上量過"))
+    add(Setting("camera.face_resting", "camera", "休息時段也看有沒有人", "bool", False,
+                "開著：休息時段（預設 23:00～06:00）鏡頭也開著。只管看臉，拍照不受這一項限制。",
+                status="planned", args_fallback=True, tighten=(True, False), blocked_by=_FACE_WAIT,
+                basis="使用者 2026-12-24 決定先關；只有單元測試"))
+    add(Setting("camera.face_hz", "camera", "每秒看幾次臉", "int", 5,
+                "次數多反應快，但比較吃處理器。", min=4, max=10, step=1, unit=" 次", status="planned", advanced=True, blocked_by=_FACE_WAIT,
+                basis="低於 4 次可能湊不滿「1 秒內看到 3 次」；每秒 5 次約用掉一顆核心的 25%（鴨子上量的）"))
+    add(Setting("camera.face_width", "camera", "看臉用的畫面寬度", "enum", "320",
+                "寬一點，遠的臉可能比較看得到，但更吃處理器。", choices=(("320", "320（最省）"), ("480", "480"), ("640", "640")),
+                status="planned", advanced=True, blocked_by=_FACE_WAIT,
+                basis="每秒 5 次時一顆核心約 25%、48%、80%（鴨子上量的）；遠處看得到多少還沒量清楚"))
+    add(Setting("camera.face_score", "camera", "多像才算是臉", "number", 0.6,
+                "低：容易把別的東西當成臉。高：容易漏看。", min=0.3, max=0.9, step=0.05, status="planned", advanced=True, blocked_by=_FACE_WAIT,
+                basis="沿用範例附近的值，沒有校準"))
+    add(Setting("camera.face_miss_s", "camera", "多久沒看到臉算沒有人", "int", 10,
+                "短：人轉個頭就可能說沒有人。長：人走了還會說看到。", min=3, max=60, step=1, unit=" 秒",
+                status="planned", advanced=True, blocked_by=_FACE_WAIT, basis="只有單元測試"))
+    add(Setting("camera.face_center_deg", "camera", "左、中、右怎麼分", "int", 15,
+                "臉在正前方左右各多少度以內算「中間」。", min=10, max=30, step=1, unit="°",
+                status="planned", advanced=True, blocked_by=_FACE_WAIT, basis="下限 10 度是為了大於程式的換邊緩衝 5 度；只有單元測試，視角沒校準"))
 
     # ------------------------------------------------------------ 機體量測值
     _REST = ("2026-11-29 晚上使用者在實機找的：頭部扭力關掉、用手放到頭靠在機構上、不拉到眼睛線束的位置；"

@@ -123,6 +123,8 @@ class SettingsApp:
         self.service_runner = service_runner
         self.duckd_sockets = duckd_sockets
         self.allow_hosts = allow_hosts
+        #: 鏡頭服務的即時狀態檔；測試換成別的路徑
+        self.camera_live_path = status.CAMERA_LIVE
         self.display_name = display_name
         self.console = console if console is not None else ConsoleProxy(None)
         self._status_lock = threading.Lock()
@@ -157,14 +159,16 @@ class SettingsApp:
     def state(self) -> dict:
         view = self.store.load()
         services, duckd, pi = self._system()
-        eff = status.effects(view, self.store.directory, services)
+        reports = status.reports_of(self.store.directory)
+        eff = status.effects(view, self.store.directory, services, reports)
         settings = []
         last = vc.last_changes(self.store.changes(500))
         for s in schema.SETTINGS:
             d = s.public()
             if s.key in last:
                 d["last_change"] = last[s.key]
-            d["value"] = view.values[s.key]
+            d["value"] = status.shown_value(view, s, reports)
+            d["source"] = view.source(s.key)
             d["stored"] = s.key in view.stored
             d["effect"] = eff[s.key]
             settings.append(d)
@@ -179,6 +183,7 @@ class SettingsApp:
             "moves": self._moves_state(duckd),
             "voice": self._voice_state(duckd),
             "sysinfo": self._sysinfo,
+            "camera_live": status.camera_live(self.camera_live_path),
         }
 
     # ---------------------------------------------------------------- 語音辨識詞（ADR-0021）

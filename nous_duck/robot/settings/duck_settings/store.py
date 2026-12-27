@@ -124,8 +124,11 @@ class Store:
                 raise SaveError(errors)
             result = SaveResult()
             for key, value in touched.items():
-                if view.values[key] != value:
-                    result.changed[key] = {"from": view.values[key], "to": value}
+                was = view.values[key]
+                if schema.BY_KEY[key].args_fallback and view.source(key) == "unset":
+                    was = None  # 沒寫：實際的值由服務的啟動參數決定，這裡不知道，不能記成「從關改成關」而漏掉
+                if was != value or view.source(key) in ("invalid", "unreadable"):
+                    result.changed[key] = {"from": was, "to": value}
             self._write(view, touched, result, source, note, client)
             return result
 
@@ -145,8 +148,8 @@ class Store:
                 skipped[key] = "機體量測值不會被「回復預設」動到"
             elif source not in LOOSEN_SOURCES and s.is_looser(view.values[key], s.default):
                 skipped[key] = "回復預設會放寬隱私設定，這個來源不能做；請到鴨子設定頁改"
-            elif view.values[key] != s.default:
-                changes[key] = s.default
+            elif view.values[key] != s.default or key in view.invalid or (s.args_fallback and view.source(key) != "file"):
+                changes[key] = s.default  # 有啟動參數的項目沒寫時，實際的值可能不是預設：明確寫下預設才算回復
         if not changes:
             return SaveResult(skipped=skipped, revision=view.revision)
         result = self.apply(changes, source, base_revision=base_revision, note="reset", client=client)
@@ -171,6 +174,9 @@ class Store:
         for key, value in prev_values.items():
             s = schema.BY_KEY[key]
             if not s.writable or view.values[key] == value:
+                continue
+            if s.args_fallback and key not in (prev.get("values") or {}):
+                skipped[key] = f"{s.label}：上一版沒有寫這一項（當時照啟動參數），這一項維持現在的值"
                 continue
             if source not in LOOSEN_SOURCES and s.is_looser(view.values[key], value):
                 skipped[key] = "還原會放寬隱私設定，這個來源不能做；這一項維持現在的值"
@@ -215,6 +221,13 @@ class Store:
                     continue
                 path = self.directory / name
                 stored = {k: v for k, v in view.stored.items() if schema.BY_KEY[k].kind == kind}
+                # 寫壞的開關現在當成「關」。存別的項目時不能讓它消失，否則會變成「沒寫」而照啟動參數打開
+                for s in schema.SETTINGS:
+                    if s.args_fallback and s.kind == kind and view.source(s.key) in ("invalid", "unreadable"):
+                        stored[s.key] = s.default
+                # 這一版不認得的項目（別的服務比較新）照抄，不能因為舊程式存別的項目就不見
+                raw = read_file(path)[0].get("values") or {}
+                stored = {**{k: v for k, v in raw.items() if k not in schema.BY_KEY}, **stored}
                 if all(stored.get(k, object()) == v for k, v in mine.items()):
                     continue  # 檔案裡已經是這些值
                 if kind == "preference":

@@ -111,7 +111,7 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
 
   // ---------------------------------------------------------------- 桌面
   const page = await open({ width: 1280, height: 900 });
-  ok("走路、叫人起床、九個分區加系統狀態都在", (await page.locator("nav a").allInnerTexts()).join("|") === "走路|叫人起床|功能開關|語音與聲音|聽聲轉頭門檻|舵機|頭部動作|移動|眼睛|隱私|機體量測值|語音動作|系統狀態|舵機控制台");
+  ok("走路、叫人起床、十個分區加系統狀態都在", (await page.locator("nav a").allInnerTexts()).join("|") === "走路|叫人起床|功能開關|語音與聲音|聽聲轉頭門檻|舵機|頭部動作|移動|眼睛|鏡頭|隱私|機體量測值|語音動作|系統狀態|舵機控制台");
   // 2026-12-04 使用者回報寬螢幕上分區按鈕被截斷（最後一顆「舵機控制台」只露出一半）：桌面寬度要全部看得到、沒有被藏起來的
   for (const w of [1280, 1920]) {
     await page.setViewportSize({ width: w, height: 900 });
@@ -741,6 +741,11 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
 
   // ---------------------------------------------------------------- 叫人起床（ADR-0035；自己的設定頁＋假 duckd）
   await checkErrand({ browser, ok, until, run, freePort, work, outDir, robot, external, consoleErrors });
+
+  // ---------------------------------------------------------------- 鏡頭分區接好之後的樣子（mock；自己的行程與埠）
+  const cam = require("node:child_process").spawnSync(process.execPath, [path.join(__dirname, "check_camera.cjs"), outDir], { encoding: "utf8", timeout: 120000, env: { ...process.env, PYTHON: python, CAMERA_PORT: String(await freePort()) } });
+  process.stdout.write(cam.stdout || "");
+  ok("鏡頭分區（mock）全部通過", cam.status === 0, cam.stderr);
 
   // ---------------------------------------------------------------- 頂端系統資訊（sysinfo.py；對假 duckd）
   const setDuckState = (o) => fs.writeFileSync(sock2 + ".state", JSON.stringify(o));

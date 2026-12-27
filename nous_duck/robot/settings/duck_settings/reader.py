@@ -9,6 +9,10 @@
 
 讀檔永遠不丟例外：檔案不在、壞掉、某一項不合格，都退回**預設值**並把原因放在 `view.problems`
 （服務照常跑，設定頁會顯示問題）。不合格的值不會被拿來用。
+
+有啟動參數的開關（`schema.Setting.args_fallback`，例如 `camera.photo`）要分得出「沒寫」和「寫壞了」：
+
+    on = view.pick("camera.photo", from_args=args.photo)   # 沒寫 → 照啟動參數；寫壞或檔案讀不到 → 預設（關）
 """
 from __future__ import annotations
 
@@ -40,9 +44,22 @@ class View:
     revision: dict[str, int]  # {"preference": n, "measurement": n}
     problems: tuple[str, ...] = ()
     stored: dict[str, Any] = field(default_factory=dict)  # 檔案裡有寫（且合格）的 key
+    invalid: frozenset[str] = frozenset()  # 檔案裡有寫、但不合格的 key
+    #: 整個檔讀不到或格式壞掉的那一種（"preference"／"measurement"）。檔案不存在不算，那是「沒寫」
+    unreadable: frozenset[str] = frozenset()
 
     def __getitem__(self, key: str) -> Any:
         return self.values[key]
+
+    def source(self, key: str) -> str:
+        """這個值怎麼來的：`file`＝檔案裡寫的；`unset`＝沒寫；`invalid`＝有寫但不合格；`unreadable`＝整個檔不能用。"""
+        if schema.BY_KEY[key].kind in self.unreadable:
+            return "unreadable"
+        return "invalid" if key in self.invalid else "file" if key in self.stored else "unset"
+
+    def pick(self, key: str, from_args: Any) -> Any:
+        """有啟動參數的項目用哪個值：**只有沒寫時**才照啟動參數；寫壞了或檔案不能用就用預設（開關類的預設都是關）。"""
+        return from_args if self.source(key) == "unset" else self.values[key]
 
 
 def read_file(path: Path) -> tuple[dict, list[str]]:
@@ -51,7 +68,7 @@ def read_file(path: Path) -> tuple[dict, list[str]]:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return {}, []
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         return {}, [f"{path.name} 讀不到：{exc}"]
     try:
         doc = json.loads(text)
@@ -59,7 +76,10 @@ def read_file(path: Path) -> tuple[dict, list[str]]:
         return {}, [f"{path.name} 不是合法的 JSON（{exc}）；先用預設值"]
     if not isinstance(doc, dict) or not isinstance(doc.get("values", {}), dict):
         return {}, [f"{path.name} 的格式不對；先用預設值"]
-    if doc.get("schema_version", schema.SCHEMA_VERSION) > schema.SCHEMA_VERSION:
+    version = doc.get("schema_version", schema.SCHEMA_VERSION)
+    if not isinstance(version, int):
+        return {}, [f"{path.name} 的格式不對；先用預設值"]
+    if version > schema.SCHEMA_VERSION:
         return doc, [f"{path.name} 是比較新的格式（schema_version {doc.get('schema_version')}）；不認得的項目會被忽略"]
     return doc, []
 
@@ -69,10 +89,14 @@ def load(directory: Path | None = None) -> View:
     values = schema.defaults()
     stored: dict[str, Any] = {}
     problems: list[str] = []
+    invalid: set[str] = set()
+    unreadable: set[str] = set()
     revision: dict[str, int] = {}
     for kind, name in FILE_FOR_KIND.items():
         doc, probs = read_file(directory / name)
         problems += probs
+        if probs and not doc:
+            unreadable.add(kind)
         rev = doc.get("revision", 0)
         revision[kind] = rev if isinstance(rev, int) and not isinstance(rev, bool) else 0
         for key, raw in (doc.get("values") or {}).items():
@@ -82,14 +106,16 @@ def load(directory: Path | None = None) -> View:
             try:
                 values[key] = stored[key] = s.validate(raw)
             except schema.SettingError as exc:
+                invalid.add(key)
                 problems.append(f"{name}：{exc}；先用預設值 {s.default!r}")
     for err in schema.check_cross_rules(values):
         # 檔案被手改成互相矛盾：兩項都退回預設
         problems.append(f"{err}；兩項都先用預設值")
         for key in ("hearing.settle_s", "hearing.window_s"):
             values[key] = schema.BY_KEY[key].default
-            stored.pop(key, None)
-    return View(values, revision, tuple(problems), stored)
+            if stored.pop(key, None) is not None:
+                invalid.add(key)
+    return View(values, revision, tuple(problems), stored, frozenset(invalid), frozenset(unreadable))
 
 
 def _signature(directory: Path) -> tuple:

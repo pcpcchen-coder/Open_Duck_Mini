@@ -9,6 +9,7 @@ import os
 import shutil
 import socket
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
@@ -228,53 +229,117 @@ def alerts(directory: Path, services: dict[str, dict]) -> list[dict]:
     return out
 
 
-def effects(view: View, directory: Path, services: dict[str, dict]) -> dict[str, dict]:
-    """每一項設定「生效了沒」。依各服務自己回報的值判斷，不是用猜的。"""
-    reports: dict[str, tuple[dict | None, bool]] = {}
-    for unit in {s.consumer for s in schema.SETTINGS if s.consumer}:
+#: 要讀同一項設定的服務在畫面上怎麼稱呼
+_WHO = {schema.CAMERA: "鏡頭服務"}
+
+
+def reports_of(directory: Path) -> dict[str, dict | None]:
+    """每個服務回報的值；回報的行程已經不在就當作沒有。"""
+    out: dict[str, dict | None] = {}
+    for unit in {u for s in schema.SETTINGS for u in s.readers}:
         rep = read_applied(directory, unit)
-        reports[unit] = (rep, bool(rep) and pid_alive(rep.get("pid")))
+        out[unit] = rep if rep and pid_alive(rep.get("pid")) else None
+    return out
+
+
+def shown_value(view: View, s: schema.Setting, reports: dict[str, dict | None]) -> Any:
+    """頁面上「目前」的值。設定檔沒寫、而服務會照啟動參數時，用服務回報的實際值；沒有回報或各說各的就回 None（不知道）。"""
+    if not s.args_fallback or view.source(s.key) != "unset":
+        return view.values[s.key]
+    got = [(reports.get(u) or {"values": {}})["values"].get(s.key) for u in s.readers]
+    if not got or any(g != got[0] for g in got):
+        return None
+    try:
+        return s.validate(got[0])
+    except schema.SettingError:
+        return None
+
+
+def _say(v: Any) -> str:
+    return f"{v:g}" if isinstance(v, float) else "開" if v is True else "關" if v is False else str(v)
+
+
+def _effect_of(s: schema.Setting, unit: str, wanted: Any, rep: dict | None, state: str | None) -> dict:
+    """一個服務對一項設定的狀態。`wanted` 是 None＝設定檔沒寫，照服務的啟動參數，沒有對錯可比。"""
+    active, who = state == "active", _WHO.get(unit, unit)
+    if rep is None:
+        if unit == schema.CAMERA:  # 這個服務會讀，但還不回報：不寫「已生效」，也不能說它是舊版
+            return {"state": "no_report", "label": (
+                "鏡頭服務在跑，約每秒讀一次；它還不會回報有沒有套用" if active
+                else "讀不到鏡頭服務有沒有在跑" if state in (None, "unknown")
+                else "鏡頭服務沒在跑；下次啟動時會用這個值")}
+        if active:
+            return {"state": "not_reading", "label": f"{who} 在跑，但沒有回報它用的設定（還是舊版程式）"}
+        return {"state": "service_down", "label": f"{who} 沒在跑；下次啟動時會用這個值"}
+    if s.key not in rep["values"]:
+        return {"state": "not_reading", "label": f"{who} 沒有回報這一項（程式版本比較舊）"}
+    running = rep["values"][s.key]
+    if running is None:
+        # 服務在跑、有回報這一項，但套用失敗（例如找不到喇叭）：照實說原因，不寫「已生效」
+        return {"state": "failed", "label": f"{who} 套用失敗：{rep.get('note') or '沒有說明原因'}"[:200]}
+    if wanted is None or running == wanted:
+        why_idle = (rep.get("inactive") or {}).get(s.key) if isinstance(rep.get("inactive"), dict) else None
+        if why_idle:
+            # 值讀到了，但現在不會有效果（例如頭部沒有出力）：不寫「已生效」，照實說原因
+            return {"state": "inactive", "label": f"已讀到，但現在沒有效果：{why_idle}"[:200], "running": running}
+        return {"state": "applied", "label": "已生效", "running": running}
+    if s.apply == "restart":
+        return {"state": "restart_needed", "label": f"要重啟 {who} 才生效（現在用的是 {_say(running)}）", "running": running}
+    return {"state": "pending", "label": f"等 {who} 套用（現在用的是 {_say(running)}）", "running": running}
+
+
+def effects(view: View, directory: Path, services: dict[str, dict], reports: dict[str, dict | None] | None = None) -> dict[str, dict]:
+    """每一項設定「生效了沒」。依各服務自己回報的值判斷，不是用猜的。有好幾個服務要讀的，**每一個都套用了**才算。"""
+    reports = reports_of(directory) if reports is None else reports
     out: dict[str, dict] = {}
     for s in schema.SETTINGS:
-        if not s.consumer:
+        if not s.readers:
             out[s.key] = {"state": "none", "label": schema.STATUS_LABEL[s.status]}
             continue
         if s.consumer == schema.NAV:  # 不是常駐服務，沒有回報可以核對：不寫「已生效」
             out[s.key] = {"state": "next_run", "label": "導航下一趟出發時會讀"}
             continue
-        rep, alive = reports[s.consumer]
-        state = services.get(s.consumer, {}).get("state")
-        active = state == "active"
-        if s.consumer == schema.CAMERA and not alive:  # 這個服務會讀，但還不回報：不寫「已生效」，也不能說它是舊版
-            out[s.key] = {"state": "no_report", "label": (
-                "鏡頭服務在跑，約每秒讀一次；它還不會回報有沒有套用" if active
-                else "讀不到鏡頭服務有沒有在跑" if state in (None, "unknown")
-                else "鏡頭服務沒在跑；下次啟動時會用這個值")}
-            continue
-        if not alive:
-            if active:
-                out[s.key] = {"state": "not_reading", "label": f"{s.consumer} 在跑，但沒有回報它用的設定（還是舊版程式）"}
-            else:
-                out[s.key] = {"state": "service_down", "label": f"{s.consumer} 沒在跑；下次啟動時會用這個值"}
-            continue
-        if s.key not in rep["values"]:
-            out[s.key] = {"state": "not_reading", "label": f"{s.consumer} 沒有回報這一項（程式版本比較舊）"}
-            continue
-        running = rep["values"][s.key]
-        if running is None:
-            # 服務在跑、有回報這一項，但套用失敗（例如找不到喇叭）：照實說原因，不寫「已生效」
-            why = str(rep.get("note") or "沒有說明原因")
-            out[s.key] = {"state": "failed", "label": f"{s.consumer} 套用失敗：{why}"[:200]}
-            continue
-        shown = f"{running:g}" if isinstance(running, float) else ("開" if running is True else "關" if running is False else str(running))
-        why_idle = (rep.get("inactive") or {}).get(s.key) if isinstance(rep.get("inactive"), dict) else None
-        if running == view.values[s.key] and why_idle:
-            # 值讀到了，但現在不會有效果（例如頭部沒有出力）：不寫「已生效」，照實說原因
-            out[s.key] = {"state": "inactive", "label": f"已讀到，但現在沒有效果：{why_idle}"[:200], "running": running}
-        elif running == view.values[s.key]:
-            out[s.key] = {"state": "applied", "label": "已生效", "running": running}
-        elif s.apply == "restart":
-            out[s.key] = {"state": "restart_needed", "label": f"要重啟 {s.consumer} 才生效（現在用的是 {shown}）", "running": running}
-        else:
-            out[s.key] = {"state": "pending", "label": f"等 {s.consumer} 套用（現在用的是 {shown}）", "running": running}
+        unset = s.args_fallback and view.source(s.key) == "unset"
+        wanted = None if unset else view.values[s.key]
+        each = [_effect_of(s, u, wanted, reports.get(u), services.get(u, {}).get("state")) for u in s.readers]
+        worst = next((e for e in each if e["state"] not in ("applied", "inactive")), None) or next((e for e in each if e["state"] == "inactive"), each[0])
+        running = [e.get("running") for e in each]
+        if unset and all(r is not None for r in running) and any(r != running[0] for r in running):
+            worst = {"state": "pending", "label": "兩邊的啟動參數不一樣：" + "、".join(f"{_WHO.get(u, u)} 是 {_say(r)}" for u, r in zip(s.readers, running))}
+        elif unset and worst["state"] == "applied":
+            worst = {**worst, "label": "服務照啟動參數在用這個值"}
+        out[s.key] = worst
+    return out
+
+
+# ---------------------------------------------------------------- 鏡頭的即時狀態
+#: 鏡頭服務每 2 秒寫一次（放記憶體檔案系統，服務停了就消失）。和設定的回報分開，才不會一直寫 SD 卡。
+CAMERA_LIVE = Path("/run/duck-camera/status.json")
+CAMERA_LIVE_MAX_AGE_S = 10.0
+_CAM_STATE = {"on": "開著", "off": "關著", "missing": "沒有接上", "busy": "別的程式在用"}
+_CAM_DOING = {"none": "沒有在用", "front": "導航看前面", "tags": "找標籤", "door": "看門", "photo": "對話拍照", "face": "看有沒有人"}
+_CAM_CALIB = {"ok": "可以用", "missing": "沒有", "invalid": "不能用"}
+
+
+def camera_live(path: Path = CAMERA_LIVE, now: float | None = None) -> dict:
+    """鏡頭現在開或關。讀不到、太舊、格式不對都回 `{"ok": False, "why": ...}`，不拿舊的頂替。
+
+    只挑固定的欄位；其他的（尤其是跟人有關的）就算檔案裡有也不往外送。
+    """
+    try:
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {"ok": False, "why": "鏡頭服務沒有在寫即時狀態（沒在跑，或還是沒有這個功能的版本）"}
+    except (OSError, ValueError):
+        return {"ok": False, "why": "即時狀態的檔案讀不出來"}
+    at = doc.get("at") if isinstance(doc, dict) else None
+    if not isinstance(at, (int, float)) or isinstance(at, bool) or not isinstance(doc.get("camera"), str) or doc["camera"] not in _CAM_STATE:
+        return {"ok": False, "why": "即時狀態的格式不對"}
+    if not abs((time.time() if now is None else now) - at) <= CAMERA_LIVE_MAX_AGE_S:
+        return {"ok": False, "why": f"超過 {CAMERA_LIVE_MAX_AGE_S:g} 秒沒有更新"}
+    out = {"ok": True, "camera": doc["camera"], "camera_label": _CAM_STATE[doc["camera"]]}
+    for key, words in (("doing", _CAM_DOING), ("calibration", _CAM_CALIB)):
+        v = doc.get(key)
+        out[key + "_label"] = words.get(v, "不知道") if isinstance(v, str) else "不知道"
+    out["why"] = str(doc["why"])[:120] if isinstance(doc.get("why"), str) and doc["camera"] != "on" else ""
     return out
