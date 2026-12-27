@@ -14,7 +14,7 @@ from test_nav_look import _stub_tracks
 from duckd.awake import AwakeSchedule, Glance, in_window, parse_hhmm
 from duckd.body import MockBody
 from duckd.body import EngageError
-from duckd.core import AWAKE_BREAK_S, AWAKE_MAX_ENGAGED_S, AWAKE_TEMP_COOL_S, RISE_AGAIN_GAP_S, RISE_AGAIN_MAX, RISE_AGAIN_WAIT_S, RISE_EXTRA_S, RISE_RETRY_S
+from duckd.core import AWAKE_TEMP_COOL_S, RISE_AGAIN_GAP_S, RISE_AGAIN_MAX, RISE_AGAIN_WAIT_S, RISE_EXTRA_S, RISE_RETRY_S
 from duckd.limits import Limits
 
 
@@ -156,7 +156,7 @@ def test_docked_rests_when_hot_and_resumes_after_cooling():
     assert h.core.arbiter.head_enabled and not h.core._awake_temp_hot
 
 
-def test_docked_rests_on_battery_warn_and_break_after_max():
+def test_docked_rests_on_battery_warn_and_resumes():
     h, _ = _harness(engage=False)
     h.core.docked_charging = True
     h.run(10.0)
@@ -166,14 +166,23 @@ def test_docked_rests_on_battery_warn_and_break_after_max():
     h.core.battery._warn.on = False
     h.run(10.0)
     assert h.core.arbiter.head_enabled
-    h.core._awake_engaged_since = h.t - AWAKE_MAX_ENGAGED_S - 1
+
+
+@pytest.mark.parametrize("docked", [True, False])
+def test_awake_head_stays_up_however_long_but_protection_still_works(docked):
+    """抬了多久都不自己放下（2026-12-27 拿掉「連續 2 小時休 10 分鐘」）；過熱照舊放下。"""
+    h, body = _harness(engage=False)
+    h.core.docked_charging = docked
+    h.run(10.0)
+    assert h.core.arbiter.head_enabled
+    h.core._awake_engaged_since = h.t - 17 * 3600.0  # 整個醒著時段（06:00～23:00）
+    h.run(60.0)
+    day = h.core.awake_view(h.t)["all_day"]
+    assert h.core.arbiter.head_enabled and not h.core.parked and h.core.awake_last_rest is None
+    assert day["veto"] is None and day["engaged_s"] > 17 * 3600 and day["break_remaining_s"] is None
+    body.temp_c = 56
     h.run(15.0)
-    assert not h.core.arbiter.head_enabled and h.core.awake_last_rest["why"] == "max_engaged"
-    h.run(30.0)
-    assert not h.core.arbiter.head_enabled  # 休息 AWAKE_BREAK_S 內不抬
-    h.core._awake_break_until = h.t
-    h.run(15.0)
-    assert h.core.arbiter.head_enabled and AWAKE_BREAK_S == 600
+    assert not h.core.arbiter.head_enabled and h.core.awake_last_rest["why"] == "temperature"
 
 
 def test_docked_but_rest_period_does_not_engage():
@@ -435,7 +444,7 @@ def test_stop_estop_or_lent_bus_cancels_the_retry(how, forever):
      lambda h: setattr(h.core, "awake", AwakeSchedule(wall=wall_at(10), synced=lambda: True))),
     ("under_voltage", lambda h: setattr(h.core, "read_throttled", lambda: 0x1), lambda h: setattr(h.core, "read_throttled", lambda: 0x0)),
     # 保護擋著時平常會先放下頭；履帶在動時才會延後，這裡也不能抬
-    ("break", lambda h: (setattr(h.core, "_awake_veto", lambda now, r: "break"), setattr(h.core, "tracks_active", lambda: True)),
+    ("temperature", lambda h: (setattr(h.core, "_awake_veto", lambda now, r: "temperature"), setattr(h.core, "tracks_active", lambda: True)),
      lambda h: (setattr(h.core, "_awake_veto", lambda now, r: None), setattr(h.core, "tracks_active", lambda: False))),
     ("driving", lambda h: setattr(h.core, "tracks_active", lambda: True), lambda h: setattr(h.core, "tracks_active", lambda: False)),
     ("head_in_use", lambda h: setattr(h.core, "tracking", "sound"), lambda h: setattr(h.core, "tracking", "none")),

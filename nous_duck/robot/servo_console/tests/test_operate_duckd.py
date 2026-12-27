@@ -438,17 +438,12 @@ def test_awake_veto_rests_head_and_reaches_console(rig, veto):
     assert rig.app.state()["tracks"]["awake"]["idle_pose"] == "level"
 
 
-def test_awake_break_counts_down_and_clears(rig):
-    rig.fake.handle({"cmd": "engage"})
-    rig.run(3.0)
-    rig.fake.handle({"cmd": "fake-awake", "veto": "break", "break_remaining_s": 2.0})
+def test_no_timed_rest_any_more(rig):
+    """「連續出力 2 小時休息 10 分鐘」2026-12-27 拿掉（ADR-0031 §2.5）：沒有這個原因，倒數一律 null。"""
+    assert not rig.fake.handle({"cmd": "fake-awake", "veto": "break"})["ok"]
     rig.t.tick(force=True)
     d = rig.app.state()["tracks"]["awake"]["all_day"]
-    assert d["veto"] == "break" and d["last_rest"]["why"] == "max_engaged" and 0 < d["break_remaining_s"] <= 2.0
-    rig.run(2.5)
-    rig.t.tick(force=True)
-    d = rig.app.state()["tracks"]["awake"]["all_day"]
-    assert d["veto"] is None and d["break_remaining_s"] == 0.0
+    assert d["veto"] is None and d["break_remaining_s"] is None
 
 
 def test_awake_veto_invalid_is_rejected(rig):
