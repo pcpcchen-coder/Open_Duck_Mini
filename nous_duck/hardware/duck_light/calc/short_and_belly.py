@@ -1,7 +1,7 @@
 """兩個估算：①沒有保險絲時燈線短路會多熱、多快；②燈裝在圓頂外殼的圓肚裡會多熱。
 
     python short_and_belly.py           # 印出數字，只用標準函式庫
-    python short_and_belly.py --check   # 核對 README 引用的數字
+    python short_and_belly.py --check   # 核對 README §3 與 belly_option.md 引用的數字
 
 全部是**估算**，沒有量過。沿用 `estimates.py` 的假設。來源標記：
 [網] 商品頁　[I 線] 圓頂外殼 CAD 算出來的空間　[估] 自己的假設
@@ -165,7 +165,7 @@ def numbers() -> dict[str, float]:
     return n
 
 
-#: README 引用的數字（四捨五入後要一樣）
+#: README §3 與 belly_option.md 引用的數字（四捨五入後要一樣）
 QUOTED = {
     "now_each_w": 2.5, "now_lo_c": 227, "now_hi_c": 320,
     "now_lo_min_to_100": 1.6, "now_hi_min_to_100": 1.5, "now_lo_min_to_200": 8, "now_hi_min_to_200": 5,
@@ -173,6 +173,12 @@ QUOTED = {
     "big2_lo_c": 84, "big2_hi_c": 107, "big2_pla20_lo_c": 45, "big2_pla20_hi_c": 48, "big2_total_g": 54, "big2_stuffy_pla20_c": 58,
     "big4_lo_c": 62, "big4_hi_c": 73, "big4_pla20_lo_c": 42, "big4_pla20_hi_c": 44, "big4_total_g": 108, "big4_stuffy_pla20_c": 52,
     "body_air_rise_c": 9, "ptc_short_lo_a": 0.81, "ptc_short_hi_a": 0.92, "ptc_normal_worst_a": 0.43,
+    "belly_r5_open_a": 0.32, "belly_r5_open_air_c": 35, "belly_r5_open_board_c": 45, "belly_r5_open_led_c": 59,
+    "belly_r5_open_top_pla_likely_c": 35, "belly_r5_open_top_pla_max_c": 45, "belly_r5_open_standoff_pla_c": 36,
+    "belly_r5_open_bad_a": 0.43, "belly_r5_open_bad_air_c": 40, "belly_r5_open_bad_board_c": 54, "belly_r5_open_bad_led_c": 70,
+    "belly_r5_open_bad_top_pla_likely_c": 41, "belly_r5_open_bad_top_pla_max_c": 54, "belly_r5_open_bad_standoff_pla_c": 42,
+    "belly_r5_film_led_c": 59.7, "belly_r5_sealed_board_c": 49, "belly_r5_sealed_led_c": 63, "belly_r5_top6_led_c": 57.9,
+    "belly_r10_open_led_c": 45, "belly_r10_open_lm": 43, "light_out_pct": 59,
 }
 
 
@@ -184,7 +190,7 @@ def main() -> int:
             digits = len(str(q).split(".")[1]) if isinstance(q, float) else 0
             if round(n[k], digits) != q:
                 bad += 1
-                print(f"不一致：{k} 計算 {n[k]:.3f}，README 寫 {q}")
+                print(f"不一致：{k} 計算 {n[k]:.3f}，文件寫 {q}")
         print("一致" if not bad else f"{bad} 個不一致")
         return bool(bad)
     for k, v in n.items():
