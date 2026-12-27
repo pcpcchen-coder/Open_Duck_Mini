@@ -1,0 +1,43 @@
+{
+  "generated_by": "nous_duck/hardware/tracks/cad (python -m tracks_cad.hip_block)",
+  "status": "設計草案，未列印、未實機",
+  "decision": "使用者 2026-12-27：「先只拔線 ／等有空做假髖塊換上」（整合線轉述）",
+  "parts": [
+    {
+      "file": "hip_block.stl",
+      "material": "PLA",
+      "qty": 2,
+      "print_size_mm": [
+        55.3,
+        92.9,
+        24.4
+      ],
+      "solid_volume_cm3": 85.8,
+      "estimated_g_each": 37.0,
+      "orientation": "側面（平的那面）朝下，不用支撐；左右共用"
+    },
+    {
+      "file": "hip_block_pin.stl",
+      "material": "PLA",
+      "qty": 2,
+      "print_size_mm": [
+        24.0,
+        24.0,
+        16.3
+      ],
+      "solid_volume_cm3": 4.7,
+      "estimated_g_each": 3.0,
+      "orientation": "插銷朝下、凸肋朝上，不用支撐；左右共用；零件小，加 brim"
+    }
+  ],
+  "boss_face_x_mm": [
+    1.4,
+    -38.2
+  ],
+  "m3_grip_mm": 1.65,
+  "hardware": [
+    "M3 熱熔螺母 × 16（每邊 8；孔 Ø4.0、深 8.5）",
+    "M3 × 8 × 16（骨盆架鎖假髖塊）",
+    "舵機原來的自攻小螺絲 × 8（每邊上面 4；下面 2 顆選配，另加 4）"
+  ]
+}
