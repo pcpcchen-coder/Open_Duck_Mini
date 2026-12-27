@@ -21,8 +21,11 @@ def _mirror(m: Manifold) -> Manifold:
 
 
 @lru_cache(maxsize=None)
-def side_shell_left() -> Manifold:
-    """左側殼：四分之一多一點的圓筒加圓頂。前緣平面朝下印，後面敞開。"""
+def side_shell_left(plain: bool = False) -> Manifold:
+    """左側殼：四分之一多一點的圓筒加圓頂。前緣平面朝下印，後面敞開。
+
+    plain：不開斜孔、不加側面螺絲座，給投影機版再加工。
+    """
     left = box(-400, 400, 0, 400, 0, 400)
     keep = keepout()
     m = (cut_planes(outer(), rear=1) - cut_planes(outer(P.WALL), P.WALL, rear=10))
@@ -34,13 +37,13 @@ def side_shell_left() -> Manifold:
         a, b = P.WALL + i * step - 0.05, P.WALL + (i + 1) * step
         m += ((cut_planes(outer(a), a, rear=1) - cut_planes(outer(b), b, rear=10)) ^ near)
     m = ((m ^ left) - keep).trim_by_plane([1, 0, 0], P.SIDE_X0)  # 機身面與後緣各只切一次，STL 才會封閉
-    for x in P.SLOT_X:
+    for x in () if plain else P.SLOT_X:
         (za, zb), y = P.SLOT_Z, P.RADIUS
         m -= Manifold.batch_hull([cyl("y", (xe, 0, z), P.SLOT_W / 2, y - 25, y + 5, 24) for xe, z in ((x - 13, za), (x - 13 + zb - za, zb))])
     # `BX._csk_y` 是箱型外殼的私有函式，唯讀借用，沉頭才會一模一樣
     # 側面四顆：內側平台貼著鎖架的臂，外側銑平
     ya = BP.ARM_END_Y
-    for x in BP.FOOT_X:
+    for x in () if plain else BP.FOOT_X:
         for z in BP.ARM_SCREW_Z:
             pad = Manifold.batch_hull([cyl("y", (x, 0, z), 6.0, ya, ya + 1, 40), cyl("y", (x + 5, 0, z), 11.0, ya + 6, ya + 7, 40)])
             m += pad ^ cut_planes(outer(P.WALL - 0.1), P.WALL - 0.1)
