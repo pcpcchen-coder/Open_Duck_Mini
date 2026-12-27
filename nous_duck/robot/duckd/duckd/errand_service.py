@@ -332,7 +332,7 @@ class ErrandService:
         returned = (outcome or {}).get("returned")
         docked = returned == "docked" if self.launcher.returns_home and returned is not None else None
         run = (eid, e["place"], ok and stopped is None, bool(e.get("attended")), now_ms, self._routes.pop(eid, None), docked,
-               (outcome or {}).get("go") != HERE)
+               (outcome or {}).get("go") != HERE, (outcome or {}).get("speed_mps"))
         # 安全相關的先處理：寫檔失敗也不能漏掉關總開關
         auto_off = next((c for c in codes if c in AUTO_OFF_REASONS), None)
         try:
