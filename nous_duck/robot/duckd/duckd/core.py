@@ -260,6 +260,7 @@ class Duckd:
         self.pi_supply = "unknown"
         #: 用說的短距離移動（duck-link `move`，ADR-0034）：有 --tracks 與 duck-voice 通道才支援
         self.drive_moves = VoiceMoves(self)
+        self.light = None  # 鴨子燈（light.py）；`--light` 才有。只由本機指令開關，安全判斷不讀它
         self.photos = VoicePhotos(self)  # 對話裡拍一張（ADR-0039）；`--photo` 才打開
         self._battery_next = -math.inf  # 下一次可以插播的時間
         self._battery_shown_level = "ok"  # 最近一次插播（並提示音效）時的等級：等級升高才再提示音效
