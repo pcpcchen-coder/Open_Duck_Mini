@@ -2,7 +2,7 @@
 
 流程（ADR-0032 §3.3）：
 1. Nous 送 `go_to {place}`／`return_home`。duckd 先做在場檢查（§3.2）：本機喚醒詞開始的對話還沒結束、這段裡 Nous 送過
-   presence、心跳租約正常、本機喚醒後不超過 10 分鐘（第 7 題）。再做身體檢查（頭出力時 filtered_v ≥ 7.8 V、讀值新、
+   presence、心跳租約正常（不限對話多久：10 分鐘上限 2026-12-28 依使用者決定拿掉）。再做身體檢查（頭出力時 filtered_v ≥ 7.8 V、讀值新、
    throttled 目前位是 0）。`return_home` 在 duckd 啟動時沒加 `--dock-installed` 就拒絕（`dock_not_installed`）：
    使用者決定「回家就直接回充電座」，整合線 2026-12-21 確認不走「只走到座前」。
 2. 都過了，在背景跑一次 `tapgo check --place …`（或 `--return-home`）。**ack 等檢查完才送**（約 1～3 s，主迴圈不等）。
@@ -32,8 +32,6 @@ from typing import Callable
 
 log = logging.getLogger("duckd.voice_mission")
 
-#: 本機喚醒後一段對話最多多久還能下出發指令（ADR-0032 第 7 題）
-CONVERSATION_CAP_S = 600.0
 #: 出發前的身體檢查（同控制台，ADR-0030 §7）
 START_MIN_V = 7.8
 VOLTAGE_FRESH_S = 2.0
@@ -262,8 +260,6 @@ class VoiceMissions:
         if conv is None or not c.local_conversation(now):
             return "not_present"
         if not conv.get("nous_presence_seen"):
-            return "not_present"
-        if now - conv["started_at"] > CONVERSATION_CAP_S:
             return "not_present"
         if not c.arbiter.lease_ok:
             return "not_present"

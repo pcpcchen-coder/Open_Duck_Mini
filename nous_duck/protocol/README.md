@@ -100,7 +100,7 @@ v0 的重點：
 
 | `reason` | 什麼時候 | 使用者聽到的意思 | 精確代碼（放 `detail`） |
 |---|---|---|---|
-| `not_present` | 在場檢查沒過：不是本機喚醒詞開始的對話、這段沒收到 presence、租約不正常、喚醒超過 10 分鐘 | 要在鴨子旁邊用喚醒詞叫它才會出發 | `not_present` |
+| `not_present` | 在場檢查沒過：不是本機喚醒詞開始的對話、這段沒收到 presence、租約不正常。（舊版 duckd 還包含「喚醒超過 10 分鐘」，2026-12-28 拿掉） | 要在鴨子旁邊用喚醒詞叫它才會出發 | `not_present` |
 | `voice_not_listening` | 停止句現在聽不到（duck-voice 沒在聽）。目前 duckd 在 ack 時不判斷，只在出發後以 `mission_failed` 出現；值保留給 ack 用 | 鴨子現在聽不到「停」，先不出發 | `voice_not_listening` |
 | `no_path` | 走不到或那裡站不下 | 從這裡走不到那裡 | `no_path`、`unknown_area`、`not_standable`、`outside_map`、`blocked_goal` |
 | `forbidden` | 目的地在禁區或太靠近禁區 | 那裡是禁區 | `forbidden` |
@@ -480,6 +480,7 @@ v0 之後的變更（都沒有升版號；規則見[版本規則](#版本規則�
 | 2026-12-25（提案） | `hello.errands.call_voice`、事件 `errand_call`、指令 `errand_call_voice`、單子的 `call`、`cause` 的 `errand_call_over`（兩端都還沒實作） | 忽略 `call_voice` 與 `call`；事件只送給帶了 `call_voice` 的 Nous，指令只用來回應那個事件 |
 | 2026-12-26 | `hello.photo`、指令 `photo`、訊息類型 `photo`、`cause` 的 `photo_pending`、`photo_limit`、`conversation_too_long`（ADR-0039；兩端都寫好、預設關；兩端真的行程在 Mac 上對接；鏡頭畫面、身體、青色環與看圖後端都是 mock） | 忽略 `hello.photo`；指令只送給帶了它的鴨子，舊的 duckd 回 `rejected invalid`；`photo` 訊息只回給送過指令的 Nous |
 | 2026-12-27 | `hello.light`、指令 `light`、`state.light`、`cause` 的 `light_disabled`、`light_closed`、`light_open_failed`、`light_write_failed`、`light_readback_mismatch`（鴨子端寫好、預設關，只有單元測試；Nous 端還沒做） | 忽略兩個新欄位；指令只送給帶了 `hello.light` 的鴨子，舊的 duckd 回 `rejected invalid` |
+| 2026-12-28（修訂） | `go_to`、`return_home`、`move` 與「現在去叫」不再限制「喚醒後 10 分鐘內」（使用者決定，ADR-0032 §1.4）；原本超過時回的是 `not_present`，不是 `conversation_too_long`（鴨子端只有單元測試） | schema 不變；`not_present` 其他情況照舊 |
 | 2026-12-28（修訂） | 拍照改由鴨子的設定頁開關與調整張數；拍到一半被關掉時 `reason` 是 `cancelled` 或 `privacy`；duckd 不再送 `conversation_too_long`（鴨子端只有單元測試） | schema 不變；`cancelled` 與 `privacy` 本來就有 |
 
 ## 職責

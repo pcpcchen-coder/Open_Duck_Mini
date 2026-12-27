@@ -267,6 +267,15 @@ def test_needs_a_conversation_started_by_the_ducks_own_wake_word(r):
     assert r.ack()["reason"] == "not_present" and r.ack()["cause"] == "not_present"
 
 
+def test_long_conversation_can_still_move(r):
+    """和語音出發同一個在場檢查：沒有「喚醒後 10 分鐘內」的上限（2026-12-28 拿掉，ADR-0032 §1.4）。"""
+    r.converse()
+    r.core._local_conv["started_at"] -= 3600
+    r.send({"distance_m": 0.1})
+    r.run(0.5)
+    assert r.ack()["status"] == "accepted"
+
+
 @pytest.mark.parametrize("setup,reason,cause", [
     (lambda r: setattr(r.core, "read_throttled", lambda: 0x1), "hardware_fault", "throttled"),
     (lambda r: setattr(r.core.battery, "filtered_v", 7.19), "low_battery", "low_voltage"),
