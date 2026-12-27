@@ -31,6 +31,7 @@ duckd 不做語音、視覺、決策（那是 Nous 的事，[ADR-0001](../../doc
 | `duckd/percept.py` | 感知的本機輸入（UDP `127.0.0.1:8793`）：人臉／聲音方位、來源存活訊息、喚醒服務送來的 `wake_word` | T5 |
 | `duckd/voice_out.py` | 把目前的 presence 與表情音效的提示用 UDP 送給語音服務（`127.0.0.1:8794`） | 喚醒、表情音效 |
 | `duckd/voice_photo.py` | 對話裡拍一張（ADR-0039，`--photo`，預設關）：把請求交給鏡頭服務、把照片轉給 Nous；自己不開鏡頭 | — |
+| `duckd/light.py` | 鴨子燈：一支 GPIO 開和關（`--light gpio`，預設關），見[鴨子燈](#鴨子燈--light預設關) | 燈 |
 | `duckd/track.py` | 聽聲辨位轉頭的目標決定：死區、平滑、舵機自噪音迴避、逾時回正 | T5 |
 | [`tools/head_check.sh`](tools/head_check.sh) | 實機頭部檢查：前置檢查 → 接手 → 端到端與租約量測 → 釋放 | T1 |
 | `duckd/gait_host.py`、`duckd/gait_fakes.py` | 步態 host：以 importlib 載入上游步態腳本、把手把換成仲裁器；假硬體介面（mock） | A7 |
@@ -477,6 +478,28 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
 - `duckd-ctl status` 的 `eyes`：`refresh_s`、`hard_refresh_s`、`panel_reinits`（`auto`＝軟、`auto_hard`＝硬、`manual` 次數）、`last_reinit_age_s`、`reinit_ms_max`（最近 20 次裡最久的一次，不含之後那一幀整幀重送）。
 - 驗證層級：單元測試（假 SPI／GPIO 檢查送出的指令與腳位、真的子行程＋假螢幕）；實機見[驗證紀錄](../../docs/validation/eyes-panel-reinit-2026-11-29.md)。
 - 還是測不到：3.3 V 一直斷著、排線一直鬆著。重新初始化只救「控制器被重置後又有電」的情況。
+
+## 鴨子燈（`--light`，預設關）
+
+一片白光 LED 模組，鴨子自己開關。現在做到**腳位輸出與本機指令**。零件還沒到，驗證層級是**單元測試（假的 GPIO）**，沒有上 Pi、沒有實機。接線與零件由 `hardware/duck_light/` 負責（規劃中）。
+
+| 參數 | 意思 |
+|---|---|
+| `--light gpio` | 打開這個功能；`mock` 是模擬輸出，`off`（預設）是沒有這盞燈 |
+| `--light-pin 16` | GPIO 編號（BCM），預設 16（實體腳 36）。0～3、5～11、26 已經給別的零件用，選到就不開 |
+
+```
+~/duck/duckd/duckd-ctl light-on      # 開
+~/duck/duckd/duckd-ctl light-off     # 關
+~/duck/duckd/duckd-ctl light-status  # 只看狀態；duckd-ctl status 的 light 也有
+```
+
+- **`ok` 和 `on` 只代表 GPIO 腳位的電位回讀正確**。鴨子沒有感測器知道燈真的亮了：線鬆了、模組壞了、5 V 沒來，回讀一樣是「開」。
+- 回讀和要求的不同、寫不進去、腳位打不開，都回 `ok: false` 加 `cause`，下次開關會再試。
+- duckd 啟動與結束時都是關；開始結束就先關燈，再慢慢放頭。當掉或被強制砍掉時，由服務的 `ExecStopPost` 關。整片 Pi 當機時程式管不到，要靠接線的下拉與重新開機。
+- 沒有時段限制，也沒有「最多亮多久」。停止、緊急停止、低電壓、Nous 斷線都不動燈；燈打不開時其他功能照常，安全判斷不讀燈的狀態。
+- 為什麼選 16：鎖定版上游 runtime（`376de654`）、我們的服務與文件都沒有用到。25 是上游的投影燈腳，只有上游步態開了 `projector` 才會動它；17 預留給機身緊急停止鈕（ADR-0009）。
+- 還沒做：duck-link 的指令與狀態（協定草案等 B 線與整合線確認），所以 **Nous 現在不能開關它，用說的也不行**；控制台按鈕。
 
 ## 還沒做
 

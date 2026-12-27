@@ -112,6 +112,8 @@ RuntimeDirectoryMode=0700
 # 眼睛：送到兩片 GC9A01（要先在 config.txt 開 dtparam=spi=on）；打不開就只寫虛擬面板 /run/duckd/eyes.png，
 # capabilities.eyes 會回報原因。15 fps：桌上實測 20 MHz 約 16 fps 是上限，留一點給控制迴圈。
 ExecStart=$PI_HOME/duck/duckd-venv/bin/python -m duckd --body head --settings-dir $PI_HOME/duck/settings --ctl-socket /run/duckd/duckd.sock --eyes-hw --eyes-fps 15 --eyes-panel /run/duckd/eyes.png $EXTRA \$DUCKD_TEST_ARGS
+# 結束後（含當掉、被強制砍掉）把鴨子燈的腳位拉低；沒有 --light gpio 時什麼都不碰
+ExecStopPost=-$PI_HOME/duck/duckd-venv/bin/python -m duckd.light off $EXTRA
 Restart=on-failure
 RestartSec=3
 # DUCKD_TEST_ARGS：測試腳本（duckd/tools/head_check.sh）用 drop-in 臨時加參數；平常是空的
