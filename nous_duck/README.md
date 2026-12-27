@@ -39,7 +39,7 @@
 | **圓形螢幕眼睛** | 兩片 1.28 吋 GC9A01 螢幕、25 個程式畫的表情。會跟著對話狀態改變、自己眨眼；鏡頭開著時外環變青色。[說明](robot/eyes/README.md)、[硬體](hardware/expression_mods/gc9a01_eyes.md) | **實機**：使用者目視（[顯示](docs/validation/eyes-render-speed-2026-11-27.md)、[外環](docs/validation/eyes-ring-2026-11-29.md)、[眨眼](docs/validation/auto-blink-on-duck-2026-12-27.md)）。依說話情緒換眼睛、表情音效只有單元測試 |
 | **語音對話與喚醒詞** | 說「Hey 鴨子」開始對話，聲音從鴨子的喇叭出來。喚醒詞在 Pi 上辨識；對話要靠 Mac 上的 Nous 和雲端語音模型。[說明](robot/audio/README.md) | **實機**：[第一次對話](docs/validation/duck-first-voice-call-2026-11-27.md)。喚醒詞 40 次叫醒 24 次，開著電視時明顯變差（[紀錄](docs/validation/wake-word-live-2026-12-26.md)，只有一個人測） |
 | 聽聲轉頭 | 對話時頭轉向說話的人，方位來自麥克風陣列 | **實機**：±45° 時右邊 22 次全對、左邊 8 次對 5 次（[紀錄](docs/validation/duckd-voice-follow-2026-11-29.md)） |
-| 看臉 | 在 Pi 上偵測人臉方位。[說明](robot/perception/README.md) | 偵測方位：**實機**，但偵測率沒量清楚（[紀錄](docs/validation/camera-ar0144-2026-11-29.md)）。頭跟著臉轉：模擬（[紀錄](docs/validation/look-at-sim-2026-11-16.md)），目前先不做 |
+| 看臉 | 在 Pi 上偵測人臉方位。[說明](robot/perception/README.md) | 偵測方位：**實機**，但偵測率沒量清楚（[紀錄](docs/validation/camera-ar0144-2026-11-29.md)）。頭跟著臉轉：模擬（[紀錄](docs/validation/look-at-sim-2026-11-16.md)），11-29 決定先不做。回報有沒有看到臉：單元測試（[紀錄](docs/validation/camera-service-synthetic-2026-12-24.md)），功能關著，等鏡頭實機量測後才開 |
 | 單張照片問答 | 對話中開口要求時拍一張，交給雲端模型看。[ADR-0039](docs/adr/ADR-0039-look-and-tell-photo.md) | **實機，還不穩定**：3 張都拍成功也送到，看圖只成功 1 次，另外 2 次逾時（[紀錄](docs/validation/photo-on-duck-2026-12-26.md)） |
 
 ### 充電、操作與 Nous 端
@@ -48,7 +48,7 @@
 |---|---|---|
 | **充電座** | 椅子造型，鴨子背後的觸點充電，已經印好在用。目前是 5 V 直通，設計裡的偵測送電電路還沒做。[說明](hardware/dock/README.md) | **實機**：問鴨子有沒有在充電，答得出來（看充電座插座的耗電判斷，[紀錄](docs/validation/voice-look-and-dock-plug-2026-12-25.md)）；鏡頭認得到座上的標籤（[紀錄](docs/validation/dock-tag-onsite-2026-12-25.md)） |
 | 自動回充 | 自己倒車進充電座。[ADR-0004](docs/adr/ADR-0004-docking-and-charging.md)、[ADR-0037](docs/adr/ADR-0037-tag-localization-stop-and-look-up.md) | 模擬：40 趟來回有 32 趟接上（[紀錄](docs/validation/dock-paper-tags-sim-2026-12-25.md)）。**真的鴨子還沒有自己進座過** |
-| **設定頁與控制台** | 用手機或電腦的瀏覽器調設定、看電壓與溫度、動頭和履帶。[設定頁](robot/settings/README.md)、[控制台](robot/servo_console/README.md) | **實機**：連線、頭部小幅動作、電壓與充電紀錄（[11-25](docs/validation/servo-console-2026-11-25.md)、[12-26](docs/validation/console-update-2026-12-26.md)）。履帶搖桿、表情按鈕和「家」分頁沒有在實機點過 |
+| **設定頁與控制台** | 用手機或電腦的瀏覽器調設定、看電壓與溫度、動頭和履帶。[設定頁](robot/settings/README.md)、[控制台](robot/servo_console/README.md) | **實機**：連線、頭部小幅動作、電壓與充電紀錄（[11-25](docs/validation/servo-console-2026-11-25.md)、[12-26](docs/validation/console-update-2026-12-26.md)）；「履帶」分頁 12-19 架空試開過（[紀錄](hardware/tracks/bench-test.md)）。12-26 更新後的版本，搖桿、表情和「家」分頁沒有實機操作紀錄 |
 | **3D 組裝檢視器** | 單一 HTML，離線可開：138 個零件、14 顆舵機 ID、15 步組裝順序。[說明](assembly_viewer/README.md) | 單元測試、無頭瀏覽器（[紀錄](docs/validation/viewer-web-2026-11-15.md)）。還沒有人照著步驟實際組過 |
 | Nous 端的工具 | 19 個 `app.duck.*` 工具，經 [duck-link 協定](protocol/README.md)和鴨子溝通。[說明](nous_adapter/README.md) | 整合測試（對模擬的鴨子）；**實機**用過的有對話、轉頭、換表情、短距離移動、問充電、拍照 |
 | 記憶 | 沿用 Nous 的記憶層，鴨子不另外存一份。[ADR-0011](docs/adr/ADR-0011-duck-memory.md) | 程式在 AIOS；這個 repo 沒有在鴨子旁邊使用的實機紀錄 |
