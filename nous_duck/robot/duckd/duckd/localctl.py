@@ -3,6 +3,7 @@
 這些操作**刻意不在 duck-link 上**：接手／釋放硬體、緊急停止、解除緊急停止，以及腿：
 `engage-legs`、`posture`（`{"cmd": "posture", "target": "crouch"|"stand", "duration_s": 3}`）、`posture-stop`
 （ADR-0020 草案；只有 `--legs` 啟動時有效），以及 `eyes-reinit`（`{"cmd": "eyes-reinit", "hard": true}`，重新初始化眼睛螢幕）。
+鴨子燈是 `{"cmd": "light", "on": true}`（不給 `on` 只看狀態；light.py）。
 一行 JSON 請求、一行 JSON 回覆：`{"cmd": "engage"}` → `{"ok": true, ...}`。
 """
 from __future__ import annotations
@@ -16,6 +17,7 @@ import time
 from pathlib import Path
 
 from .body import EngageError
+from .light import LightError
 
 
 SYSTEM_SOCKET = Path("/run/duckd/duckd.sock")  # systemd 服務（RuntimeDirectory=duckd）用的位置
@@ -31,6 +33,21 @@ def default_socket_path() -> Path:
     return Path(base) / "duckd.sock"
 
 
+def light_command(light, on) -> dict:
+    """鴨子燈：`on` 是 true／false 就開關，沒給就只看狀態。`ok` 只代表腳位的電位回讀正確，不代表燈真的亮了。"""
+    if light is None:
+        return {"ok": False, "cause": "light_disabled", "error": "duckd 沒有打開鴨子燈（要加 --light gpio）"}
+    if on is None:
+        return {"ok": True, "light": light.view()}
+    if not isinstance(on, bool):
+        return {"ok": False, "cause": "invalid", "error": "on 要是 true 或 false"}
+    try:
+        light.set(on)
+    except LightError as exc:
+        return {"ok": False, "cause": exc.cause, "error": exc.detail, "light": light.view()}
+    return {"ok": True, "light": light.view()}
+
+
 def handle(core, link, request: dict, now: float | None = None) -> dict:
     """now 只給測試用（假時間）；實際執行時是 time.monotonic()，和控制迴圈同一個時鐘。"""
     cmd = request.get("cmd")
@@ -39,14 +56,18 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
         return core.photos.ready(request)
     if cmd == "photo-result":
         return core.photos.result(request)
+    if cmd == "light":  # 也不拿 core.lock：燈有自己的鎖
+        return light_command(getattr(core, "light", None), request.get("on"))
     if cmd == "status":
         with core.lock:
             s = core.state_fields()
             caps = s.pop("capabilities", None) or {}
             photo = core.photos.view() if hasattr(core, "photos") else None
+            light = getattr(core, "light", None)
             return {
                 "ok": True,
                 **({"photo": photo} if photo is not None else {}),
+                "light": light.view() if light is not None else None,
                 "capabilities": {k: caps[k] for k in ("camera",) if k in caps},  # 和送給 Nous 的 state 同一個值；其他項目不列
                 "connected": core.connected,
                 "connects": link.connects if link else None,

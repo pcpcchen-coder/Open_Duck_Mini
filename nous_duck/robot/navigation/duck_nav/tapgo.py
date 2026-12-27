@@ -47,13 +47,12 @@ from .localization import Localizer
 from .mapfile import Dock, DuckMap, MapError
 from .planner import CostMap, PlanError, plan_path
 from .runner import default_socket, stage1_navigator, unix_request
+from .speed import DEFAULT_SPEED, nav_speeds, read_speed
 from .tagpredict import WHY as TAG_WHY, judge
 
 POSE_FORMAT = "duck-pose"
 POSE_FORMAT_VERSION = 1
 DEFAULT_STATE_DIR = Path(os.environ.get("DUCK_NAV_STATE", str(Path.home() / "duck" / "nav" / "state")))
-#: 首跑決定的慢速（ADR-0028 §6 第 5 項）；頁面不給速度選項（ADR-0030 §7）
-DEFAULT_SPEED = 0.06
 DEFAULT_TURN_RATE = 0.29
 #: 距離上限（使用者 2026-12-20 選 10 m，ADR-0028 §6 第 3 項）
 DEFAULT_MAX_DISTANCE = 10.0
@@ -97,7 +96,7 @@ MESSAGES = {
     "errand_place_only": "叫人起床只能去地圖上的地點或回充電座",
     "errand_needs_front_camera": "叫人起床一定要開前方鏡頭，這次不出發",
     "errand_needs_stop_phrase": "叫人起床一定要能用停止句停下（origin voice），這次不出發",
-    "errand_fixed_speed": "叫人起床的速度是固定的，不能改",
+    "errand_fixed_turn_rate": "叫人起床的原地轉速度是固定的，不能改",
 }
 POSE_WHY = {
     "no_file": "還沒有記錄過位置",
@@ -722,7 +721,7 @@ class DockCfg:
         return dock_from_home(self.home, self.contact_m, self.staging_m)
 
 
-def errand_problem(target: dict, origin: str, speed: float, turn_rate: float, has_front: bool) -> str | None:
+def errand_problem(target: dict, origin: str, turn_rate: float, has_front: bool) -> str | None:
     """叫人起床的限制（ADR-0035 §4.1）：不符合就不出發，不自己改成別的值。"""
     if target["kind"] not in ("place", "return_home"):
         return "errand_place_only"
@@ -730,8 +729,8 @@ def errand_problem(target: dict, origin: str, speed: float, turn_rate: float, ha
         return "errand_needs_front_camera"
     if origin != "voice":
         return "errand_needs_stop_phrase"
-    if abs(speed - ER.SPEED) > 1e-9 or abs(turn_rate - ER.TURN_RATE) > 1e-9:
-        return "errand_fixed_speed"
+    if abs(turn_rate - ER.TURN_RATE) > 1e-9:
+        return "errand_fixed_turn_rate"
     return None
 
 
@@ -816,7 +815,8 @@ def _lines(stdin, idle_s: float | None):
         yield line
 
 
-def _serve(chk: Checker, state_dir: Path, request, boot, stdin=None, stdout=None, idle_s: float | None = SERVE_IDLE_S) -> int:
+def _serve(chk: Checker, state_dir: Path, request, boot, stdin=None, stdout=None, idle_s: float | None = SERVE_IDLE_S, speed=None) -> int:
+    """`speed`：每次點選時重讀巡航速度的函式，預估才會和接著出發的那一趟一致。"""
     for line in _lines(stdin or sys.stdin, idle_s):
         line = line.strip()
         if not line:
@@ -829,6 +829,8 @@ def _serve(chk: Checker, state_dir: Path, request, boot, stdin=None, stdout=None
             vals = [float(v) for v in at]
             if not all(math.isfinite(v) for v in vals):
                 raise ValueError("at 要是有限的數字")
+            if speed is not None:
+                chk.speed = speed()
             out = _check_one(chk, state_dir, request, boot, vals[0], vals[1], vals[2] if len(vals) == 3 else None)
             if "id" in req:
                 out["id"] = req["id"]
@@ -1006,7 +1008,7 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
         return result(False, code, message, **kw)
 
     if errand:
-        bad = errand_problem(target, origin, speed, turn_rate, front is not None)
+        bad = errand_problem(target, origin, turn_rate, front is not None)
         if bad is not None:
             return result(False, bad, _msg(bad))
     if "code" in target:  # 目的地本身不行（地點不存在、回充沒打開、沒有充電座）：不拿鎖、不動
@@ -1075,7 +1077,7 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
                            + (TAG_EXTRA_S / TIME_FACTOR if find_tags else 0.0)
                            + (DOOR_LOOK_EXTRA_S / TIME_FACTOR if door_look else 0.0)
                            + (ALIGN_EXTRA_S / TIME_FACTOR if dock_align else 0.0), **({"max_s": ALIGN_TIME_MAX_S} if dock_align else {}))
-        nav = stage1_navigator(duck_map, speed=speed, turn_rate=turn_rate, dr_max_distance_m=max_distance,
+        nav = stage1_navigator(duck_map, **nav_speeds(speed), turn_rate=turn_rate, dr_max_distance_m=max_distance,
                                mission_timeout_s=limit, odom_scale=odom_scale, odom_scale_calibrated=odom_cal,
                                front_vision=front is not None, door_check=errand, door_look=door_look, tag_localization=find_tags, undock_m=dcfg.undock_m,
                                undock_timeout_s=dcfg.undock_timeout_s, dock_confirm_origin=origin,
@@ -1094,7 +1096,7 @@ def run_mission(duck_map: DuckMap, x: float, y: float, yaw: float | None, state_
         if r.get("status") != "accepted":
             return pre_fail("rejected", f"導航沒有接受這個任務（{r.get('reason')}）")
         emit({"type": "accepted", **{k: c[k] for k in ("start", "goal", "path", "length_m", "doors", "predicted_sigma_m",
-                                                       "predicted_time_s")}, "time_limit_s": limit,
+                                                       "predicted_time_s")}, "time_limit_s": limit, "speed_mps": speed,
               "undock_first": dock is not None, "target": target_json(target), "origin": origin, "mission_id": runner.beat_id(), "mock": mock})
         period = 1.0 / runner.cfg.hz
         t0 = clock()
@@ -1232,7 +1234,7 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
     ap.add_argument("--mission-id", help="run：任務 id（duckd 給的；任務心跳與事件的 request_id 都用它）")
     ap.add_argument("--state-dir", type=Path, default=DEFAULT_STATE_DIR, help="位姿檔與任務鎖的目錄（預設 ~/duck/nav/state）")
     ap.add_argument("--socket", default=default_socket())
-    ap.add_argument("--speed", type=float, default=DEFAULT_SPEED)
+    ap.add_argument("--speed", type=float, help="巡航速度（m/s）；沒給就讀設定的導航速度，讀不到用 0.06")
     ap.add_argument("--turn-rate", type=float, default=DEFAULT_TURN_RATE)
     ap.add_argument("--max-distance", type=float, default=DEFAULT_MAX_DISTANCE)
     ap.add_argument("--sigma-xy", type=float, default=SET_SIGMA_XY, help="pose set 的位置不確定度（m）")
@@ -1254,7 +1256,7 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
     ap.add_argument("--rise-at-home", choices=["auto", "yes", "no"], default="auto",
                     help="run：目的地是鴨子的家時到了抬不抬頭（auto＝醒著時段抬、休息時段與 Pi 沒對時不抬，ADR-0031）；其他地點一律抬頭")
     ap.add_argument("--settings-dir", type=Path, default=None,
-                    help="run：設定資料夾（讀醒著時段 head.awake_start／awake_end；預設 $DUCK_SETTINGS_DIR 或 ~/duck/settings）")
+                    help="設定資料夾（讀導航速度；run 另外讀醒著時段 head.awake_start／awake_end；預設 $DUCK_SETTINGS_DIR 或 ~/duck/settings）")
     ap.add_argument("--no-fail-express", action="store_true",
                     help="run：看不清楚或繞不過失敗時不做頭暈表情與音效（ADR-0029 §8.8；Nous 下的任務用）")
     a = ap.parse_args(argv)
@@ -1313,7 +1315,9 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
         out.setdefault("mock", duck_map.synthetic)
         _out(out, stdout)
         return code
-    target = None
+    target, follow = None, a.speed is None
+    if a.speed is None:
+        a.speed = read_speed(a.settings_dir)
     try:
         if a.action in ("check", "run"):
             duck_map, target = resolve_target(duck_map, at=at, place=a.place, return_home=a.return_home,
@@ -1329,7 +1333,7 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
         _out(where_out(chk, st, why), stdout)
         return 0
     if a.action == "serve":
-        return _serve(chk, a.state_dir, request, boot, stdin, stdout)
+        return _serve(chk, a.state_dir, request, boot, stdin, stdout, speed=(lambda: read_speed(a.settings_dir)) if follow else None)
     if a.action == "run":
         return _run_cli(a, duck_map, target, request, boot, stdin, stdout, dcfg)
     # check 不聽停止句，也不開鏡頭的埠：這裡只查參數，和 run 同一套限制
@@ -1339,7 +1343,7 @@ def main(argv=None, request=None, boot: str | None | bool = False, stdin=None, s
         from .dockalign import AlignConfig, dock_look_pose
 
         extra["dock_look_pose"] = dock_look_pose(duck_map, AlignConfig())
-    bad = errand_problem(target, "voice", a.speed, a.turn_rate, a.front_camera) if a.errand else None
+    bad = errand_problem(target, "voice", a.turn_rate, a.front_camera) if a.errand else None
     if bad is not None:
         _out({"ok": False, "code": bad, "message": _msg(bad), "target": target_json(target), "mock": duck_map.synthetic, **extra}, stdout)
         return 1

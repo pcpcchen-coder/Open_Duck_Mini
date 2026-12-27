@@ -9,7 +9,7 @@
 
 機體設定（body_profile.py）：雙足（預設）時沒有任何改變。拆腿版（legless）多了 `tracks`（經 duckd 操控整隻鴨子：
 tracks_duckd.py；沒加 --tracks-via-duckd 時是 tracks.py，只在調校模式讀履帶狀態、不開車）與 `drive`、`drive_stop`、
-`drive_torque`、`drive_speed`、`drive_turn`、`drive_stop_mission`、`look`、`express`、`homebase` 動作；狀態多了 `body`、`tracks`、
+`drive_torque`、`drive_speed`、`motion_speed`、`drive_turn`、`drive_stop_mission`、`look`、`express`、`homebase` 動作；狀態多了 `body`、`tracks`、
 `homebase` 欄位，沒有 `feet`。
 
 「鴨子的家」（homebase.py，2026-12-20）：地圖內容只走 `POST /api/homebase`（body `{op: show|check|set, at: [x, y] 或 [x, y, yaw]}`）這一個端點，
@@ -44,6 +44,7 @@ from . import __version__
 from .charge_log import ChargeLog, charge_now
 from .controller import CommandError, Controller
 from .handoff import HandoffError, NoHandoff
+from .motion_settings import JOYSTICK
 from .rest_voltage import RestVoltage
 from .system import Sensors, SoundPlayer, pi_status
 from .voltage_log import RANGES, VoltageLog, charging_from_duckd, reading_from_duckd
@@ -60,7 +61,7 @@ class ConsoleApp:
     def __init__(self, controller: Controller, sensors: Sensors, sound: SoundPlayer, token: str | None, html: bytes,
                  handoff=None, redirect_port: int | None = None, profile=None, tracks=None, home=None, navgo=None,
                  voltage_log: VoltageLog | None = None, charge_log: ChargeLog | None = None,
-                 rest_voltage: RestVoltage | None = None):
+                 rest_voltage: RestVoltage | None = None, motion=None):
         self.controller = controller
         #: 機體設定（body_profile.BodyProfile）；None＝雙足（原本的行為）
         self.profile = profile
@@ -80,6 +81,8 @@ class ConsoleApp:
         self.rest_voltage = rest_voltage
         #: 充電座插座的功率與每一次充電；None＝沒有開
         self.charge_log = charge_log
+        #: 三種移動速度的設定（motion_settings.MotionSettings）；None＝這個控制台沒有
+        self.motion = motion
         self.redirect_port = redirect_port
         self.sensors = sensors
         self.sound = sound
@@ -102,6 +105,11 @@ class ConsoleApp:
                 self.sample()
             except Exception:  # noqa: BLE001
                 log.exception("監控執行緒錯誤")
+            if self.motion is not None:
+                try:
+                    self.motion.poll()  # 設定頁改了速度：約 1 秒內跟上
+                except Exception:  # noqa: BLE001
+                    log.exception("讀移動速度設定時出錯")
             self._stop.wait(1.0)
 
     def sample(self) -> None:
@@ -204,6 +212,8 @@ class ConsoleApp:
                              else {"enabled": False, "running": False, "phase": None})  # 沒有座標
         if self.tracks is not None:
             data["tracks"] = self.tracks.snapshot()
+            if self.motion is not None:
+                data["motion"] = self.motion.view()
             if getattr(self.tracks, "via", None) == "duckd":
                 data["charge"] = charge_now(self._duckd_status())
         if self._imu_via_duckd():
@@ -268,6 +278,13 @@ class ConsoleApp:
     def command(self, action: str, body: dict) -> dict:
         c = self.controller
         names = lambda: _names(c, body.get("joints"))  # noqa: E731
+        if action == "motion_speed":
+            if self.motion is None:
+                raise KeyError(action)
+            # 會寫 SD 卡，不能拿著 controller.lock 做（控制迴圈會卡住）
+            return self.motion.save(str(body.get("key")), _num(body.get("cm_s")))
+        if action == "drive_speed" and self.motion is not None:  # 舊的動作：一樣存進設定，不留兩個不同的值
+            return self.motion.save(JOYSTICK, round(_num(body.get("mps")) * 100, 6))
         if action in ("drive", "drive_stop", "drive_torque", "drive_speed", "drive_stop_mission"):
             return self._drive(action, body)
         if action in ("drive_turn", "look", "express"):

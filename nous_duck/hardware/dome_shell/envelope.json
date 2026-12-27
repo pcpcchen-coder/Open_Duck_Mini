@@ -1,0 +1,455 @@
+{
+ "generated_by": "nous_duck/hardware/dome_shell/cad (python -m dome_shell_cad.check)",
+ "status": "設計 v0：未列印、未實機；重量與質心都是估計",
+ "sizes": {
+  "whole_before_lwh_mm": [
+   271.4,
+   269.4,
+   443.8
+  ],
+  "whole_after_lwh_mm": [
+   271.4,
+   269.4,
+   443.8
+  ],
+  "body_cover_lwh_mm": [
+   189.6,
+   220.0,
+   207.2
+  ],
+  "body_cover_bounds_mm": [
+   [
+    -98.0,
+    -110.0,
+    64.0
+   ],
+   [
+    91.5999984741211,
+    110.0,
+    271.20001220703125
+   ]
+  ]
+ },
+ "mass": {
+  "parts_g": {
+   "side_shell_left": 86.3,
+   "side_shell_right": 86.3,
+   "rail_left": 27.9,
+   "rail_right": 27.9,
+   "belly": 44.5,
+   "crown": 12.7,
+   "full_dome": 68.6
+  },
+  "body_hardware_g": 16.0,
+  "body_total_g": 289.0,
+  "head_crown_g": 14.0,
+  "head_full_dome_g": 75.0
+ },
+ "stability": {
+  "main": {
+   "now": {
+    "total_kg": 3.14,
+    "com_mm": [
+     -31.2,
+     0.1,
+     189.0
+    ],
+    "tip_front_deg": 29.6,
+    "tip_rear_deg": 29.9,
+    "tip_side_deg_outer_edge": 35.0,
+    "tip_side_deg_track_center": 31.8,
+    "decel_to_tip_forward_m_s2": 5.6,
+    "accel_to_tip_backward_m_s2": 5.6
+   },
+   "body": {
+    "total_kg": 3.43,
+    "com_mm": [
+     -29.1,
+     0.0,
+     185.2
+    ],
+    "tip_front_deg": 29.6,
+    "tip_rear_deg": 30.9,
+    "tip_side_deg_outer_edge": 35.5,
+    "tip_side_deg_track_center": 32.3,
+    "decel_to_tip_forward_m_s2": 5.6,
+    "accel_to_tip_backward_m_s2": 5.9
+   },
+   "body_crown": {
+    "total_kg": 3.45,
+    "com_mm": [
+     -29.0,
+     0.0,
+     186.2
+    ],
+    "tip_front_deg": 29.4,
+    "tip_rear_deg": 30.8,
+    "tip_side_deg_outer_edge": 35.4,
+    "tip_side_deg_track_center": 32.2,
+    "decel_to_tip_forward_m_s2": 5.5,
+    "accel_to_tip_backward_m_s2": 5.9
+   },
+   "body_full_dome": {
+    "total_kg": 3.51,
+    "com_mm": [
+     -28.2,
+     0.0,
+     191.1
+    ],
+    "tip_front_deg": 28.6,
+    "tip_rear_deg": 30.3,
+    "tip_side_deg_outer_edge": 34.7,
+    "tip_side_deg_track_center": 31.5,
+    "decel_to_tip_forward_m_s2": 5.4,
+    "accel_to_tip_backward_m_s2": 5.7
+   }
+  },
+  "worst_extra_in_head": {
+   "now": {
+    "total_kg": 3.14,
+    "com_mm": [
+     -29.4,
+     0.1,
+     194.2
+    ],
+    "tip_front_deg": 28.5,
+    "tip_rear_deg": 29.7,
+    "tip_side_deg_outer_edge": 34.2,
+    "tip_side_deg_track_center": 31.1,
+    "decel_to_tip_forward_m_s2": 5.3,
+    "accel_to_tip_backward_m_s2": 5.6
+   },
+   "body": {
+    "total_kg": 3.43,
+    "com_mm": [
+     -27.4,
+     0.1,
+     190.0
+    ],
+    "tip_front_deg": 28.6,
+    "tip_rear_deg": 30.6,
+    "tip_side_deg_outer_edge": 34.8,
+    "tip_side_deg_track_center": 31.7,
+    "decel_to_tip_forward_m_s2": 5.3,
+    "accel_to_tip_backward_m_s2": 5.8
+   },
+   "body_crown": {
+    "total_kg": 3.45,
+    "com_mm": [
+     -27.3,
+     0.1,
+     190.9
+    ],
+    "tip_front_deg": 28.4,
+    "tip_rear_deg": 30.6,
+    "tip_side_deg_outer_edge": 34.7,
+    "tip_side_deg_track_center": 31.5,
+    "decel_to_tip_forward_m_s2": 5.3,
+    "accel_to_tip_backward_m_s2": 5.8
+   },
+   "body_full_dome": {
+    "total_kg": 3.51,
+    "com_mm": [
+     -26.6,
+     0.1,
+     195.8
+    ],
+    "tip_front_deg": 27.7,
+    "tip_rear_deg": 30.1,
+    "tip_side_deg_outer_edge": 34.0,
+    "tip_side_deg_track_center": 30.9,
+    "decel_to_tip_forward_m_s2": 5.1,
+    "accel_to_tip_backward_m_s2": 5.7
+   }
+  },
+  "body_cover_com_mm": [
+   -6.8,
+   -0.0,
+   144.3
+  ]
+ },
+ "neck": {
+  "head_now_g": 562.0,
+  "poses": {
+   "neutral": {
+    "neck_pitch": {
+     "now_nm": 0.044,
+     "crown": 0.046,
+     "full_dome": 0.053
+    },
+    "head_pitch": {
+     "now_nm": 0.044,
+     "crown": 0.046,
+     "full_dome": 0.053
+    }
+   },
+   "talk": {
+    "neck_pitch": {
+     "now_nm": 0.255,
+     "crown": 0.264,
+     "full_dome": 0.305
+    },
+    "head_pitch": {
+     "now_nm": 0.155,
+     "crown": 0.161,
+     "full_dome": 0.192
+    }
+   },
+   "look_up": {
+    "neck_pitch": {
+     "now_nm": 0.144,
+     "crown": 0.149,
+     "full_dome": 0.179
+    },
+    "head_pitch": {
+     "now_nm": 0.112,
+     "crown": 0.116,
+     "full_dome": 0.143
+    }
+   },
+   "dock_look": {
+    "neck_pitch": {
+     "now_nm": 0.114,
+     "crown": 0.119,
+     "full_dome": 0.141
+    },
+    "head_pitch": {
+     "now_nm": 0.114,
+     "crown": 0.119,
+     "full_dome": 0.141
+    }
+   },
+   "nav_look": {
+    "neck_pitch": {
+     "now_nm": 0.287,
+     "crown": 0.297,
+     "full_dome": 0.356
+    },
+    "head_pitch": {
+     "now_nm": 0.287,
+     "crown": 0.297,
+     "full_dome": 0.356
+    }
+   },
+   "rest": {
+    "neck_pitch": {
+     "now_nm": 0.73,
+     "crown": 0.752,
+     "full_dome": 0.874
+    },
+    "head_pitch": {
+     "now_nm": 0.397,
+     "crown": 0.411,
+     "full_dome": 0.496
+    }
+   }
+  },
+  "worst_held_pose": "nav_look",
+  "crown_increase_pct": 3.5,
+  "full_dome_increase_pct": 24.0,
+  "budget_pct": 5.0,
+  "crown_com_head_frame_mm": [
+   34.3,
+   0.0,
+   199.8
+  ],
+  "budget_g_at_crown_com": 18.7
+ },
+ "body_fixed_dome": {
+  "radius_mm": 233.0,
+  "width_mm": 465.0,
+  "dock_inner_width_mm": 330.0
+ },
+ "head_clearance": {
+  "neutral": {
+   "min_mm": 40.0,
+   "at_yaw": -45
+  },
+  "talk": {
+   "min_mm": 40.0,
+   "at_yaw": -45
+  },
+  "look_up": {
+   "min_mm": 40.0,
+   "at_yaw": -45
+  },
+  "dock_look": {
+   "min_mm": 40.0,
+   "at_yaw": -45
+  },
+  "nav_look": {
+   "min_mm": 40.0,
+   "at_yaw": -45
+  },
+  "rest": {
+   "min_mm": 11.7,
+   "at_yaw": 45
+  },
+  "rest_limit": {
+   "min_mm": 6.4,
+   "at_yaw": 45
+  },
+  "rest_to_awake_path": {
+   "min_mm": 21.7
+  }
+ },
+ "head_range_scan": {
+  "poses": 875,
+  "min_mm": 13.0,
+  "hits_cover": 0
+ },
+ "camera_view_points_blocked": {
+  "neutral": 0,
+  "talk": 0,
+  "look_up": 0,
+  "dock_look": 0,
+  "nav_look": 0,
+  "crown": 0
+ },
+ "mic_and_eyes": {
+  "mic_top_z": 212.2,
+  "crown_top_below_mic_top_mm": 2.7,
+  "crown_to_mic_gap_mm": 4.0,
+  "eye_to_tab_mm": 41.9,
+  "crown_head_overlap_mm3": 0.0
+ },
+ "dock": {
+  "gap_docked_mm": {
+   "dock_cradle": 22.0,
+   "dock_plinth": 76.1,
+   "dock_backrest_mid": 76.0,
+   "dock_backrest_upper": 79.5,
+   "dock_roof": 80.0,
+   "dock_arm_left": 54.7,
+   "dock_arm_right": 54.7,
+   "dock_rear_cover": 80.0
+  },
+  "hits_on_the_way_in": [],
+  "side_gap_cover_mm": 55.0,
+  "usb_hole_center_behind_cover_mm": 27.0
+ },
+ "own_clearance": {
+  "track_belt": {
+   "gap_mm": 15.7,
+   "overlap_mm3": 0.0
+  },
+  "drive_sprocket": {
+   "gap_mm": 48.0,
+   "overlap_mm3": 0.0
+  },
+  "idler_sprocket": {
+   "gap_mm": 34.6,
+   "overlap_mm3": 0.0
+  },
+  "idler_spacer": {
+   "gap_mm": 47.6,
+   "overlap_mm3": 0.0
+  },
+  "idler_mid_spacer": {
+   "gap_mm": 54.8,
+   "overlap_mm3": 0.0
+  },
+  "idler_slot_filler": {
+   "gap_mm": 45.6,
+   "overlap_mm3": 0.0
+  },
+  "servo_pod_left": {
+   "gap_mm": 22.1,
+   "overlap_mm3": 0.0
+  },
+  "servo_pod_right": {
+   "gap_mm": 22.1,
+   "overlap_mm3": 0.0
+  },
+  "servo_cap": {
+   "gap_mm": 22.6,
+   "overlap_mm3": 0.0
+  },
+  "chassis": {
+   "gap_mm": 24.0,
+   "overlap_mm3": 0.0
+  },
+  "saddle_legless": {
+   "gap_mm": 2.0,
+   "overlap_mm3": 0.0
+  },
+  "hip_bracket": {
+   "gap_mm": 16.6,
+   "overlap_mm3": 0.0
+  },
+  "body_front": {
+   "gap_mm": 2.5,
+   "overlap_mm3": 0.0
+  },
+  "body_back": {
+   "gap_mm": 16.2,
+   "overlap_mm3": 0.0
+  },
+  "body_middle_bottom": {
+   "gap_mm": 2.5,
+   "overlap_mm3": 0.0
+  },
+  "body_middle_top": {
+   "gap_mm": 2.5,
+   "overlap_mm3": 0.0
+  },
+  "strong_belly_and_chest_box": {
+   "gap_mm": 2.5,
+   "overlap_mm3": 0.0
+  },
+  "battery_box_outline": {
+   "gap_mm": 16.0,
+   "overlap_mm3": 0.0
+  }
+ },
+ "assembly": {
+  "side_slide_in_hits": [],
+  "belly_slide_in_hits": []
+ },
+ "printing": {
+  "side_shell_left": {
+   "size_mm": [
+    207.2,
+    52.5,
+    140.0
+   ],
+   "est_g": 86.3,
+   "bridged_mm2": 373.0,
+   "bridged_worst_layer_mm2": 39.0,
+   "orientation": "前緣平面朝下、後面開口朝上"
+  },
+  "side_shell_right": {
+   "size_mm": [
+    207.2,
+    52.5,
+    140.0
+   ],
+   "est_g": 86.3,
+   "bridged_mm2": 373.0,
+   "bridged_worst_layer_mm2": 39.0,
+   "orientation": "前緣平面朝下、後面開口朝上"
+  },
+  "belly": {
+   "size_mm": [
+    49.6,
+    183.9,
+    63.0
+   ],
+   "est_g": 44.5,
+   "bridged_mm2": 274.0,
+   "bridged_worst_layer_mm2": 96.0,
+   "orientation": "頂面朝下"
+  },
+  "crown": {
+   "size_mm": [
+    204.4,
+    197.2,
+    36.0
+   ],
+   "est_g": 12.7,
+   "bridged_mm2": 3010.0,
+   "bridged_worst_layer_mm2": 806.0,
+   "orientation": "內圈朝下、鎖耳朝上，要支撐"
+  }
+ }
+}

@@ -145,6 +145,8 @@ details ul { padding-left: 18px; margin: 6px 0; }
 .op-status .kv { margin: 4px 0; }
 .op-status .flag, .feature-list { color: var(--warn-ink, #7a5200); }
 .feature-list { margin: 4px 0; padding-left: 18px; }
+.op-speed { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 8px; margin: 6px 0; }
+.op-speed > span { grid-column: 1 / -1; }
 .op-sticks { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .joystick { width: 180px; height: 180px; touch-action: none; user-select: none; cursor: grab; border-radius: 50%; background: var(--soft); }
 .joystick.is-disabled { cursor: not-allowed; }
