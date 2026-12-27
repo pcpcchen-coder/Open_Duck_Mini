@@ -669,8 +669,8 @@
   - 照片當附件時用 MIME 組信，可以全部在記憶體裡做，不必先存檔。
   - Gmail 的應用程式密碼是給程式用的獨立密碼：帳號要先開兩步驟驗證，可以單獨撤銷，改 Google 密碼後會失效。它的權限比「只寄信」大。
   - macOS 鑰匙圈保存密碼，程式要用時才讀，不寫進設定檔或 repo。同一個 Mac 帳號的其他程式也可能讀得到。
-- **用在哪裡**：【我們】Nous 把送給看圖模型的照片，寄一份到使用者自己的信箱（[ADR-0039 §8](adr/ADR-0039-look-and-tell-photo.md#8-補記2026-12-27送給模型的照片寄一份到使用者自己的信箱)）。程式在 [AIOS #198](https://github.com/pcpcchen-coder/AIOS/pull/198)，只用 Node.js 內建的 TLS，沒有加套件。
-- **現況**：單元測試，對假的寄信伺服器。程式寫好、還沒合併，開關預設關；沒有真的寄過信，也沒有從鑰匙圈讀過密碼。
+- **用在哪裡**：**沒有採用**。原本要讓 Nous 把送給看圖模型的照片寄一份到使用者自己的信箱（[ADR-0039 §8](adr/ADR-0039-look-and-tell-photo.md#8-補記2026-12-27送給模型的照片寄一份到使用者自己的信箱)），程式在 [AIOS #198](https://github.com/pcpcchen-coder/AIOS/pull/198)。使用者 2026-12-28 改成在 Mac 上存一份（[ADR-0039 §9](adr/ADR-0039-look-and-tell-photo.md#9-補記2026-12-28改成在-mac-上存一份)），不需要寄信，也不需要這些憑證。
+- **現況**：寄信的程式只做過單元測試，沒有合併；沒有真的寄過信，也沒有從鑰匙圈讀過密碼。這一節留著，之後要寄信時可以參考。
 - **深入**：[Google 的應用程式密碼說明](https://support.google.com/accounts/answer/185833)。
 
 ---
@@ -716,3 +716,4 @@
 |---|---|---|
 | 2026-12-27 | 第一版：十個領域 | [#529](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/529) |
 | 2026-12-27 | 9.9 程式寄信與憑證保存（SMTP 加 TLS、應用程式密碼、macOS 鑰匙圈） | [#535](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/535) |
+| 2026-12-28 | 9.9 標成沒有採用：照片改成在 Mac 上存一份 | [#542](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/542) |
