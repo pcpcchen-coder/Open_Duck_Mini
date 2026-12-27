@@ -37,6 +37,12 @@ const sideOf = (name: string) => (name.startsWith("left_") ? "left" : name.start
 
 /** 拆腿版（機體設定 legless）：伺服器狀態有 body，或頁面是 build_console.mjs --variant tracks 建的（有履帶底盤資料）。 */
 let legless = false;
+/** 四顆髖舵機的說明，照機體設定的 hips（`body_profile.json`） */
+const HIPS_NOTE: Record<string, string> = {
+  wired: "髖 yaw／roll（ID 10、11、20、21）被骨盆架鎖在履帶底盤上，保持關扭力。",
+  unwired: "髖 yaw／roll（ID 10、11、20、21）還在身上當骨架，但沒有接線，不會連線也不算故障。",
+  removed: "髖 yaw／roll（ID 10、11、20、21）也已經拆掉，不會連線也不算故障。",
+};
 let operatePanel: OperatePanel | null = null;
 /** 拆腿版「家」分頁（鴨子的家）；雙足頁面沒有 */
 let homePanel: HomePanel | null = null;
@@ -680,6 +686,7 @@ function renderTop(s: ConsoleState): void {
 
 function render(s: ConsoleState): void {
   if (s.body?.key === "legless" && !legless) setupLegless(null);
+  if (s.body?.key === "legless") $("#legless-hips").textContent = HIPS_NOTE[s.body.hips ?? "wired"] ?? "髖 yaw／roll（ID 10、11、20、21）的狀態不認得，請更新頁面。";
   if (!rows.size) buildRows(s.joints);
   renderTop(s);
   updateRows(s);
