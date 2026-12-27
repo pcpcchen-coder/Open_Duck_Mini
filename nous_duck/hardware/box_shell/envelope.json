@@ -330,6 +330,11 @@
    "dock_rear_cover": 80.0
   },
   "hits_on_the_way_in": [],
+  "cradle_heights_scanned_mm": [
+   -15.0,
+   0,
+   15.0
+  ],
   "arm_inner_y_mm": 165.0,
   "side_gap_cover_mm": 61.0,
   "side_gap_tracks_mm": 30.3,

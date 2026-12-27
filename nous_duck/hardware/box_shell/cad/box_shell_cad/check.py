@@ -394,11 +394,12 @@ def dock_check() -> dict:
     gaps = {k: round(float(env.min_gap(m, 80.0)), 1) for k, m in parts.items()}
     # 倒退進座的路上（往前 0～240 mm）偏左右 34 mm、V 形座上下 ±15
     hit = []
+    lifts = {k: (-DP.CRADLE_ADJUST, 0, DP.CRADLE_ADJUST) if k == "dock_cradle" else (0,) for k in parts}
     for fwd in range(0, 241, 20):
         for dy in (-P.DOCK_LATERAL, 0.0, P.DOCK_LATERAL):
             e = env.translate([fwd, dy, 0])
             for k, m in parts.items():
-                for up in ((-DP.CRADLE_ADJUST, 0, DP.CRADLE_ADJUST) if k == "cradle" else (0,)):
+                for up in lifts[k]:
                     if (e ^ m.translate([0, 0, up])).volume() > 1.0:
                         hit.append([fwd, dy, k, up])
     # 電池盒 −y 側的 USB-C 孔中心：背殼列印座標 x -106（battery_box/cad 的 USBC_X），換到車座標減 19
@@ -407,6 +408,7 @@ def dock_check() -> dict:
     return {
         "gap_docked_mm": gaps,
         "hits_on_the_way_in": hit,
+        "cradle_heights_scanned_mm": list(lifts["dock_cradle"]),
         "arm_inner_y_mm": DP.ARM_INNER_Y,
         "side_gap_cover_mm": round(DP.ARM_INNER_Y - P.BOX_HALF_W, 1),
         "side_gap_tracks_mm": round(DP.ARM_INNER_Y - track_half, 1),
