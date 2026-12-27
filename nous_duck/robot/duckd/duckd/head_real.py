@@ -67,7 +67,7 @@ class HeadOnlyBus:
                  drive: frozenset[int] = frozenset(), probe: frozenset[int] = frozenset()):
         self._inner = inner
         self.allowed = frozenset(allowed)
-        #: 拆腿版拆掉的腿（ID 12～14、22～24）：只能 ping（確認它們真的不在），其他一律擋
+        #: 拆腿版不該在線上的 ID（拆掉的腿；設定說沒接線的髖也算）：只能 ping（確認它們真的不在），其他一律擋
         self.probe = frozenset(probe) - self.allowed
         #: 拆腿版的履帶驅動（ID 40、41，輪模式）：只能用輪模式的讀寫（read_mode、read_drive_fast、write_speeds）、
         #: 讀狀態、開關扭力；不能寫目標位置
@@ -204,7 +204,7 @@ class HeadBody:
         #: 拆腿版的履帶驅動（ID 40、41）：duckd/tracks.py 透過 drive_io() 用同一條匯流排；放開匯流排前關扭力（滑行）
         self.drive_ids = frozenset(drive_ids)
         self.last_drive_off: dict | None = None
-        #: 拆腿版拆掉的腿（ID 12～14、22～24）：接手時 ping，還在就拒絕（設定與實機不符，ADR-0026 §2.5）
+        #: 拆腿版拆掉的腿（ID 12～14、22～24），以及設定說沒接線或拆掉的髖（10、11、20、21）：接手時 ping，還在就拒絕（設定與實機不符，ADR-0026 §2.5）
         self.absent_ids = frozenset(absent_ids)
         if self.absent_ids and legs:
             raise ValueError("拆腿版（拆掉的腿）不能和 legs=True 一起用")

@@ -577,6 +577,28 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
 - 頭部功能（對話、表情、轉頭、休息姿勢）照舊。
 - 驗證層級：**單元測試＋模擬匯流排**（`tests/test_body_profile.py`、`servo_console/tests/test_body_profile.py`），沒有在拆腿的實機上跑過。
 
+### 髖舵機沒接線或拆掉（`hips`，2026-12-27）
+
+使用者 2026-12-27 決定：髖舵機 10、11、20、21「先只拔線」，之後有空再換成假髖塊。同一個 `~/duck/body_profile.json` 多一個可以不寫的欄位：
+
+| `hips` | 意思 | duckd 的行為 |
+|---|---|---|
+| `"wired"`（**預設**，沒寫就是這個） | 接在匯流排上 | 和上面一樣：接手時與每 2 秒讀一次，開著扭力就關掉 |
+| `"unwired"` | 留在身上當骨架，沒有接線 | 不讀、不寫；`hips_locked` 是 null，不再顯示讀取錯誤 |
+| `"removed"` | 已拆掉，換上假髖塊 | 同 `unwired`，只有文字不同 |
+
+例：`{"body": "legless", "hips": "unwired"}`。`"body"` 要維持 `"legless"`，部署腳本靠它決定開不開履帶。值不認得，或雙足配上 `unwired`／`removed`：拒絕啟動。
+
+- **設成沒接線，但這四個 ID 又有回應**：和腿部 ID 一樣當成設定與實機不符。duckd 不接手、`drive-start` 拒絕、控制台不進調校模式，訊息列出 ID 與處理方式。這時四個 ID 只准 ping，連關扭力都不送。
+- **更新和拔線可以分開做**：新程式配舊設定、線還接著，行為和現在一樣。設定檔只在啟動時讀，所以拔線當天才改：寫好 `hips` → 正常關機 → 關舵機電源 → 拔線改接 → 開舵機電源與 Pi。開機時設定與接線已經一致，頭不會無法接手。
+- 拔了線卻忘了改設定：頭和履帶照常，狀態會一直顯示讀不到髖，控制台進不了調校模式。
+- 改了設定卻沒拔線：下次啟動時頭不接手；把 `hips` 改回 `wired` 再重啟就恢復。
+- 退回舊版程式：舊版不認得 `hips`，會當成 `wired`，結果同「忘了改設定」。
+- 電壓、溫度：duckd 只看頭部 4 顆，不受影響。控制台從 8 顆變 4 顆，電壓仍取中位數，溫度仍取最高的一顆。
+- `duck_config.json` 裡這四顆的偏移不會動。
+- 命令列 `--body-profile legless` 不讀設定檔，一律當成 `wired`。
+- 驗證層級：**單元測試＋模擬匯流排**（`tests/test_hips_unwired.py`、`servo_console/tests/test_hips_unwired.py`）。沒有在實機上拔線試過。
+
 ## 履帶驅動（拆腿版 `--tracks`，2026-12-11）
 
 設計與限制寫在 [`duckd/tracks.py`](duckd/tracks.py) 開頭，摘要如下。驗證層級：**單元測試＋模擬匯流排**（`tests/test_tracks.py`；模擬匯流排的輪模式是假的動態），**沒有在實機上跑過**，速度單位、方向、左右安裝正負號都還沒核對。
