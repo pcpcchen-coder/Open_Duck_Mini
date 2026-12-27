@@ -122,7 +122,7 @@ def with_covers(path: Path) -> None:
 
 def seat(path: Path) -> None:
     r = L.resistors()
-    cols = {"perfboard": "#d9b45a", "resistors": "#f3efe4", "fuse": "#c0392b", "solder": "#999999"}
+    cols = {"perfboard": "#d9b45a", "resistors": "#f3efe4", "solder": "#999999"}
     items = [(tris(L.resistor_seat()), MOUNT)] + [(tris(m), cols[k]) for k, m in r.items()]
     fig, axs = plt.subplots(1, 3, figsize=(20, 7))
     show(axs[0], items, iso(-50, 28), (-60, 60, -38, 52), 7)
@@ -140,9 +140,8 @@ def seat(path: Path) -> None:
     show(ax, items, ((1, 0, 0), (0, 1, 0)), (-56, 56, -34, 40), 7)
     ax.set_title("從上面看", fontsize=13)
     note(ax, "10 Ω × 2", (6, 7), (-28, 32), "#555")
-    note(ax, "115 °C 溫度保險絲\n（待使用者確認）", (0, 0), (30, 32), "#c0392b")
     note(ax, "洞洞板 3 × 7 cm", (24, -9), (24, -28), "#8a6d00")
-    save(fig, path, "電阻座：放在 P05C 那一端", "綠＝要印的零件。兩顆電阻與保險絲焊在玻纖洞洞板上，不碰列印件。電阻與保險絲的外形是假設。")
+    save(fig, path, "電阻座：放在 P05C 那一端", "綠＝要印的零件。兩顆電阻焊在玻纖洞洞板上，不碰列印件。沒有保險絲：燈的線短路時電阻會超過 200 °C。")
 
 
 def main() -> None:

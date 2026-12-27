@@ -109,7 +109,7 @@ def resistor_seat() -> Manifold:
 
 @lru_cache(maxsize=1)
 def resistors() -> dict[str, Manifold]:
-    """洞洞板、兩顆電阻、溫度保險絲、焊點的示意外形（電阻座座標）。"""
+    """洞洞板、兩顆電阻、焊點的示意外形（電阻座座標）。"""
     zb = P.SEAT_BASE_T + P.SEAT_UNDER
     zr = zb + P.PERF[2] + P.RES_LIFT
     lx, wy, hz = P.RES
@@ -117,7 +117,6 @@ def resistors() -> dict[str, Manifold]:
     return {
         "perfboard": box(-P.PERF[0] / 2, P.PERF[0] / 2, -P.PERF[1] / 2, P.PERF[1] / 2, zb, zb + P.PERF[2]),
         "resistors": Manifold.compose([box(-lx / 2, lx / 2, *sorted((s * off, s * (off + wy))), zr, zr + hz) for s in (1, -1)]),
-        "fuse": cyl("x", (0, 0, zr + hz / 2), P.RES_GAP_Y / 2, -6.0, 6.0),
         "solder": Manifold.compose([cyl("z", (s * 15.0, t * (off + wy / 2), 0), 1.2, zb - P.SOLDER, zb) for s in (1, -1) for t in (1, -1)]),
     }
 

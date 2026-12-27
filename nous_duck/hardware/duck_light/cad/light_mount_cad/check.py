@@ -133,7 +133,7 @@ def head_gap() -> dict[str, float]:
 
 
 def camera() -> dict:
-    """燈、燈座、線有沒有進鏡頭視角；燈的光直接打到鏡頭的角度。"""
+    """燈、燈座、線有沒有進鏡頭視角；燈的光直接打到鏡頭的角度。沒有算機身與外殼的遮擋。"""
     from head_cad.parts import lens_centers
 
     H = hp()
@@ -143,8 +143,6 @@ def camera() -> dict:
     hp_, pts, led = BC.head_pose(), _points(), L.led_point()[None]
     out = {}
     for name, pose in BC.POSES.items():
-        if name.startswith("rest"):
-            continue
         seen, best = 0, (180.0, 180.0, 0)
         for yaw in BC.YAWS:
             hp_.set(pose, yaw)

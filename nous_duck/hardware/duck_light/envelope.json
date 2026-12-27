@@ -102,6 +102,18 @@
    "off_lens_axis_deg": 64,
    "off_lamp_axis_deg": 78,
    "at_yaw": 0
+  },
+  "rest": {
+   "points_in_view": 13938,
+   "off_lens_axis_deg": 18,
+   "off_lamp_axis_deg": 68,
+   "at_yaw": 0
+  },
+  "rest_limit": {
+   "points_in_view": 16067,
+   "off_lens_axis_deg": 15,
+   "off_lamp_axis_deg": 71,
+   "at_yaw": 0
   }
  },
  "beam": {

@@ -64,8 +64,11 @@ def test_lamp_sits_behind_track_deck_and_cheeks(r):
     assert b["led_behind_track_mm"] > 20 and b["led_behind_deck_mm"] > 10 and b["led_behind_cheek_mm"] > 5
 
 
-def test_camera_never_sees_lamp(r):
+def test_camera_sees_lamp_only_at_rest(r):
     for name, c in r["camera"].items():
+        if name.startswith("rest"):  # 已知的代價，README §6 有寫；不再跳過
+            assert c["points_in_view"] > 0 and 15 <= c["off_lens_axis_deg"] <= 18, name
+            continue
         assert c["points_in_view"] == 0, name
         assert c["off_lens_axis_deg"] > 45, name
 
