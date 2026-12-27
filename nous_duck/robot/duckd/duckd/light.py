@@ -96,7 +96,7 @@ class LightError(Exception):
 
 
 class Light:
-    """自己有鎖，不拿 core.lock：GPIO 卡住也不會拖到控制迴圈。"""
+    """自己有鎖：本機指令不用等 core.lock。讀寫腳位只是一次 ioctl，送狀態給 Nous 時會在 core.lock 裡讀一次。"""
 
     def __init__(self, pin: int = DEFAULT_PIN, backend=GpiodPin) -> None:
         self.pin, self.backend = pin, backend

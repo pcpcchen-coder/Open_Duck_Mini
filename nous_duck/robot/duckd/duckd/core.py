@@ -29,6 +29,7 @@ from .arbiter import Decision, SafetyArbiter
 from .battery_watch import BatteryNotifier, BatteryWatch
 from .body import BodyReading, EngageError
 from .gestures import GestureLibrary, GesturePlayer
+from .light import LightError
 from .moves import MoveCompileError, compile_move
 from .limits import HEAD_JOINTS, REST_POSE_DEFAULT, rest_range
 from .posture import PostureMotion
@@ -260,7 +261,7 @@ class Duckd:
         self.pi_supply = "unknown"
         #: 用說的短距離移動（duck-link `move`，ADR-0034）：有 --tracks 與 duck-voice 通道才支援
         self.drive_moves = VoiceMoves(self)
-        self.light = None  # 鴨子燈（light.py）；`--light` 才有。只由本機指令開關，安全判斷不讀它
+        self.light = None  # 鴨子燈（light.py）；`--light` 才有。安全判斷不讀它
         self.photos = VoicePhotos(self)  # 對話裡拍一張（ADR-0039）；`--photo` 才打開
         self._battery_next = -math.inf  # 下一次可以插播的時間
         self._battery_shown_level = "ok"  # 最近一次插播（並提示音效）時的等級：等級升高才再提示音效
@@ -485,6 +486,7 @@ class Duckd:
             **({"move_limits": limits_view(self.drive_moves.speed_mps)} if self.drive_moves.supported else {}),
             **({"errands": self.errand_link.hello()} if self.errand_link is not None else {}),
             **({"photo": True} if self.photos.enabled else {}),
+            **({"light": self._light_hello()} if self.light is not None else {}),
             **self._voice_hello(),
         )
 
@@ -530,6 +532,9 @@ class Duckd:
             "link": {"lease_ok": a.lease_ok, "rtt_ms": None},  # 往返時間由 Nous 端用心跳回聲量
             "loop": {"hz": round(self.loop_hz, 1), "overruns": self.overruns},
         }
+        if self.light is not None:
+            v = self.light.view()
+            fields["light"] = {"on": v["on"], "mock": v["mock"]}
         if self.eyes is not None:
             fields["expression"] = self.eyes.expression
         if r.head is not None:
@@ -610,7 +615,8 @@ class Duckd:
     # ================================================================ 連線
     def _hello_signature(self):
         return (tuple(self.listed_gestures()), repr(self.public_moves()), repr(self._voice_hello()), self.wake_silence_s,
-                self.drive_moves.supported, self.drive_moves.speed_mps, self.errand_link is not None, self.photos.enabled)
+                self.drive_moves.supported, self.drive_moves.speed_mps, self.errand_link is not None, self.photos.enabled,
+                repr(self._light_hello()))
 
     def _maybe_resend_hello(self, now: float) -> None:
         """動作清單、語音辨識詞或喚醒後等待秒數變了（對應表改了、頭接手或放開、功能開關、設定頁）→ 重送 hello
@@ -791,6 +797,23 @@ class Duckd:
 
     def _do_photo(self, params, ttl_ms, now, rid):
         return self.photos.request(params, rid, now)
+
+    def _light_hello(self) -> dict | None:
+        if self.light is None:
+            return None
+        v = self.light.view()
+        return {"status": v["status"], "reason": v["reason"][:120]}
+
+    def _do_light(self, params, ttl_ms, now, rid):
+        """開或關鴨子燈。`applied.on` 是回讀到的腳位電位，不代表燈真的亮了。不看時段、對話或頭的狀態。"""
+        if self.light is None:
+            return Decision(False, "unsupported", "light is not enabled (--light)", cause="light_disabled")
+        self._state_dirty = True  # 失敗也馬上回報現在的狀態
+        try:
+            return Decision(True, applied={"on": self.light.set(params["on"])})
+        except LightError as exc:
+            reason = "unsupported" if exc.cause == "light_closed" else "hardware_fault"
+            return Decision(False, reason, exc.detail[:200], cause=exc.cause)
 
     def _do_resume(self, params, ttl_ms, now, rid):
         return self.arbiter.resume(now)

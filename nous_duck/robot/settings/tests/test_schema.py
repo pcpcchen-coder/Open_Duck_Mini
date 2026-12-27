@@ -27,7 +27,7 @@ def test_keys_are_unique_and_every_default_is_valid():
 def test_unimplemented_settings_say_why_and_have_no_consumer():
     for s in SETTINGS:
         if s.status == "implemented":
-            assert s.consumer in ("duckd", "duck-doa", "duck-voice", "duck-console") and not s.blocked_by, s.key
+            assert s.consumer in ("duckd", "duck-doa", "duck-voice", "duck-console", "duck-nav") and not s.blocked_by, s.key
         else:
             assert s.status in ("planned", "hardware_missing") and s.consumer is None and s.blocked_by and not s.writable, s.key
     assert sum(s.writable for s in SETTINGS) >= 20
@@ -176,7 +176,7 @@ def test_counts_match_readme():
     from pathlib import Path
     writable = [s for s in schema.SETTINGS if s.writable]
     by = Counter(s.consumer for s in writable)
-    line = f"共 {len(schema.SETTINGS)} 項，其中 {len(writable)} 項可以設定（有程式在讀：duckd {by['duckd']}、duck-doa {by['duck-doa']}、duck-voice {by['duck-voice']}、duck-console {by['duck-console']}）、{len(schema.SETTINGS) - len(writable)} 項顯示但停用"
+    line = f"共 {len(schema.SETTINGS)} 項，其中 {len(writable)} 項可以設定（有程式在讀：duckd {by['duckd']}、duck-doa {by['duck-doa']}、duck-voice {by['duck-voice']}、duck-console {by['duck-console']}、導航 {by['duck-nav']}）、{len(schema.SETTINGS) - len(writable)} 項顯示但停用"
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
     assert line in readme, line
 
@@ -210,3 +210,21 @@ def test_motion_speeds_default_to_the_speed_that_was_hard_coded():
     for s in speeds:
         assert (s.type, s.default) == ("int", 6), s.key
     assert [(s.min, s.max) for s in speeds] == [(3, 11), (3, 11), (4, 10)]
+    assert [(s.consumer, s.apply, s.writable) for s in speeds] == [("duck-console", "live", True), ("duckd", "next", True), ("duck-nav", "next", True)]
+
+
+def test_motion_speed_ranges_match_the_programs_that_read_them():
+    """頁面能選的值，duckd 與導航都要照用，不能被它們默默夾掉。"""
+    nav = (ROBOT / "navigation" / "duck_nav" / "speed.py").read_text(encoding="utf-8")
+    assert 'SPEED_KEY = "motion.nav_speed_cm_s"' in nav and "DEFAULT_SPEED = 0.06" in nav and "SPEED_MIN, SPEED_MAX = 0.04, 0.10" in nav
+    voice = (ROBOT / "duckd" / "duckd" / "voice_move.py").read_text(encoding="utf-8")
+    assert 'SPEED_KEY = "motion.voice_speed_cm_s"' in voice
+    lo, hi = (round(100 * float(re.search(rf"^{n} = ([\d.]+)", voice, re.M).group(1))) for n in ("SPEED_MIN_MPS", "SPEED_CAP_MPS"))
+    assert (lo, hi) == (BY_KEY["motion.voice_speed_cm_s"].min, BY_KEY["motion.voice_speed_cm_s"].max)
+
+
+def test_navigation_speed_never_claims_to_be_applied(tmp_path):
+    from duck_settings import status
+    from duck_settings.reader import load
+
+    assert status.effects(load(tmp_path), tmp_path, {})["motion.nav_speed_cm_s"]["state"] == "next_run"
