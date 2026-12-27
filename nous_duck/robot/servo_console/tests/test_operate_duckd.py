@@ -619,3 +619,83 @@ def test_service_mode_state_does_not_hang_with_loop(rig):
     page.start(), ctl.start()
     page.join(5.0), ctl.join(5.0)
     assert not page.is_alive() and not ctl.is_alive(), "頁面讀狀態和控制迴圈互相卡死"
+
+
+# ---------------------------------------------------------------- 鴨子燈（duckd light.py，2026-12-27）
+def _light(rig):
+    rig.run(1.1)  # status 每 1 s 讀一次
+    return rig.app.state()["tracks"]["light"]
+
+
+def test_light_not_enabled_is_said_and_refused(rig):
+    li = _light(rig)
+    assert not li["ok"] and li["on"] is None and li["reason"] == "這隻鴨子的燈還沒啟用"
+    with pytest.raises(CommandError, match="還沒啟用"):
+        rig.app.command("light", {"on": True})
+    assert rig.app.state()["tracks"]["light"]["last"]["result"] == "refused"
+
+
+def test_light_shows_readback(rig):
+    rig.fake.handle({"cmd": "fake-light", "enabled": True})
+    li = _light(rig)
+    assert li["ok"] and li["on"] is False and li["mock"] is True
+    assert rig.app.command("light", {"on": True})["light"]["result"] == "confirmed"
+    assert rig.last("light") == {"cmd": "light", "on": True}
+    assert rig.app.state()["tracks"]["light"]["on"] is True  # 用回覆裡的回讀，不用等下一次輪詢
+    rig.fake.handle({"cmd": "light", "on": False})  # 別人關的（Nous、duckd-ctl）
+    assert _light(rig)["on"] is False
+    for bad in (None, 1, "true"):
+        with pytest.raises(CommandError):
+            rig.app.command("light", {"on": bad})
+
+
+@pytest.mark.parametrize("fault, cause, result, on", [
+    ("open", "light_open_failed", "refused", None),
+    ("write", "light_write_failed", "failed", None),
+    ("mismatch", "light_readback_mismatch", "failed", False),
+])
+def test_light_faults(rig, fault, cause, result, on):
+    rig.fake.handle({"cmd": "fake-light", "enabled": True, "fault": fault})
+    _light(rig)
+    with pytest.raises(CommandError):
+        rig.app.command("light", {"on": True})
+    li = _light(rig)
+    assert (li["last"]["cause"], li["last"]["result"], li["on"]) == (cause, result, on)
+    assert li["ok"] and li["problem"]  # 還可以再試，duckd 會重新要一次腳位
+
+
+@pytest.mark.parametrize("reply", [{"ok": True}, {"ok": True, "light": {"on": None, "mock": False}},
+                                   {"ok": True, "light": {"on": False, "mock": False}}])
+def test_light_without_matching_readback_is_unconfirmed(rig, reply):
+    rig.fake.handle({"cmd": "fake-light", "enabled": True})
+    _light(rig)
+    real = rig.t._request
+    rig.t._request = lambda p, req, t: reply if req["cmd"] == "light" else real(p, req, t)
+    assert rig.app.command("light", {"on": True})["light"]["result"] == "unconfirmed"
+    assert rig.app.state()["tracks"]["light"]["on"] is not True
+
+
+def test_light_no_reply_is_unknown(rig):
+    rig.fake.handle({"cmd": "fake-light", "enabled": True})
+    _light(rig)
+    rig.t._request = lambda p, req, t: None
+    with pytest.raises(CommandError, match="不確定"):
+        rig.app.command("light", {"on": True})
+    li = rig.app.state()["tracks"]["light"]
+    assert li["last"]["result"] == "unknown" and not li["ok"] and li["on"] is None  # 舊的回讀不再算數
+
+
+def test_light_works_during_estop_and_service(rig):
+    """燈不在匯流排上，也不參與安全判斷（duckd light.py）：緊急停止、調校模式都可以開關。"""
+    rig.fake.handle({"cmd": "fake-light", "enabled": True})
+    _light(rig)
+    rig.app.command("estop", {})
+    assert rig.app.command("light", {"on": True})["light"]["result"] == "confirmed"
+    rig.t.service = True
+    assert rig.app.command("light", {"on": False})["light"]["result"] == "confirmed"
+
+
+def test_light_old_duckd(joints_file, config_file, tmp_path):  # noqa: F811
+    r = Rig(joints_file, config_file, tmp_path, cmds=PRE_A2_CMDS)
+    li = _light(r)
+    assert not li["ok"] and "舊版" in li["reason"]

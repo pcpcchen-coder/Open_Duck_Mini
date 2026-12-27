@@ -9,7 +9,7 @@
 
 機體設定（body_profile.py）：雙足（預設）時沒有任何改變。拆腿版（legless）多了 `tracks`（經 duckd 操控整隻鴨子：
 tracks_duckd.py；沒加 --tracks-via-duckd 時是 tracks.py，只在調校模式讀履帶狀態、不開車）與 `drive`、`drive_stop`、
-`drive_torque`、`drive_speed`、`motion_speed`、`drive_turn`、`drive_stop_mission`、`look`、`express`、`homebase` 動作；狀態多了 `body`、`tracks`、
+`drive_torque`、`drive_speed`、`motion_speed`、`drive_turn`、`drive_stop_mission`、`look`、`express`、`light`、`homebase` 動作；狀態多了 `body`、`tracks`、
 `homebase` 欄位，沒有 `feet`。
 
 「鴨子的家」（homebase.py，2026-12-20）：地圖內容只走 `POST /api/homebase`（body `{op: show|check|set, at: [x, y] 或 [x, y, yaw]}`）這一個端點，
@@ -287,7 +287,7 @@ class ConsoleApp:
             return self.motion.save(JOYSTICK, round(_num(body.get("mps")) * 100, 6))
         if action in ("drive", "drive_stop", "drive_torque", "drive_speed", "drive_stop_mission"):
             return self._drive(action, body)
-        if action in ("drive_turn", "look", "express"):
+        if action in ("drive_turn", "look", "express", "light"):
             return self._operate(action, body)
         if action in ("voltage_history", "charge_history"):
             history = self.voltage_log if action == "voltage_history" else self.charge_log
@@ -378,7 +378,7 @@ class ConsoleApp:
             raise CommandError(str(exc)) from exc
 
     def _operate(self, action: str, body: dict) -> dict:
-        """「操控」頁經 duckd 的動作：轉到角度、頭頸、表情。不碰控制台的匯流排，所以不拿 `controller.lock`
+        """「操控」頁經 duckd 的動作：轉到角度、頭頸、表情、鴨子燈。不碰控制台的匯流排，所以不拿 `controller.lock`
         （表情要等 duck-voice 回報，不能卡住搖桿和轉向心跳）。"""
         from .tracks import TrackError  # noqa: PLC0415
 
@@ -397,6 +397,8 @@ class ConsoleApp:
                 if not isinstance(targets, dict):
                     raise CommandError("缺少 targets_deg")
                 return t.look({str(k): _num(v) for k, v in targets.items()})
+            if action == "light":  # 緊急停止、調校模式都不擋：燈不在匯流排上，也不參與安全判斷
+                return t.light(body.get("on"))
             return t.express(body.get("name"))
         except TrackError as exc:
             raise CommandError(str(exc)) from exc

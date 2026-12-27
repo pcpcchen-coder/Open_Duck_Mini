@@ -13,6 +13,7 @@
   範圍、限速、低電壓／過熱／緊急停止全部在 duckd 判斷，這裡不重做。
 - 表情按鈕 → `express {name, duration_s 5, sound: true}`（使用者「加表情按鈕」「要有音效」）。
   清單從 duckd 的 `expressions` 拿，只列 `nous_allowed`；音效回報 played true／false＋原因／null（不知道）照實轉給頁面。
+- 鴨子燈 → `light {on}`（duckd/light.py，2026-12-27）：狀態只用 duckd 回讀的 `on`，不記「按了什麼」。沒回讀到就寫未確認。
 - 履帶出力 → duckd 的頭沒有接手時先 `engage` 再 `release`（頭維持目前位置、停放），再 `drive-start`。
   A2a 之後 `drive-start` 會查 IMU：讀不到、零偏還沒估過、IMU 校正檔壞了就拒絕（錯誤碼 imu_*），照實顯示。
 - 緊急停止 → duckd `estop`（履帶照斜坡停、頭也停）；解除 → `clear-estop`。
@@ -56,6 +57,14 @@ IMU_EVERY_S = 0.5
 EXPR_EVERY_S = 30.0
 HEAD_JOINTS = ("neck_pitch", "head_pitch", "head_yaw", "head_roll")
 OLD = "執行中的 duckd 是舊版"
+#: duckd 開關燈失敗的 cause → （結果, 說明）。後兩種可能已經動了，不能說「沒有開」（protocol/README「鴨子燈」）
+LIGHT_FAILED = {
+    "light_disabled": ("refused", "這隻鴨子的燈還沒啟用"),
+    "light_closed": ("refused", "duckd 正在結束，沒有動燈"),
+    "light_open_failed": ("refused", "控制燈的腳位打不開，這次沒有動到燈"),
+    "light_write_failed": ("failed", "讀寫控制燈的腳位時出錯，不確定燈現在是開還是關"),
+    "light_readback_mismatch": ("failed", "回讀和要求的不同，不確定燈現在是開還是關"),
+}
 RISE_TIMEOUT_S = 15.0  # duckd 的 rise 最多等約 12 s
 
 
@@ -105,6 +114,7 @@ class DuckdTrackDrive:
         self._reachable = False
         self.last_express: dict | None = None
         self.last_look: dict | None = None
+        self.last_light: dict | None = None
         self.last_turn: dict | None = None
 
     # ------------------------------------------------------------ duckd
@@ -320,6 +330,52 @@ class DuckdTrackDrive:
         head = st.get("head")
         return head if isinstance(head, dict) else None
 
+    def light(self, on: bool) -> dict:
+        """開關鴨子燈。回讀等於要求的才算 confirmed；回了 ok 但沒有回讀是 unconfirmed；沒回覆是 unknown。
+
+        拿著鎖送：這樣送出之前開始的 `status` 輪詢不會晚一步把舊的狀態蓋回來。"""
+        if not isinstance(on, bool):
+            raise TrackError("on 要是 true 或 false")
+        with self.lock:
+            reply = self._request(self.path, {"cmd": "light", "on": on}, FAST_TIMEOUT_S)
+            view = (reply or {}).get("light")
+            cause = None
+            if reply is None:
+                result, text = "unknown", "沒有收到 duckd 的回覆，不確定燈有沒有動"
+            elif _unknown(reply):
+                result, text = "refused", f"{OLD}，還不會控制燈"
+            elif not reply.get("ok"):
+                cause = reply.get("cause")
+                result, text = LIGHT_FAILED.get(cause, ("failed", f"duckd light：{reply.get('error') or reply}"))
+            elif isinstance(view, dict) and view.get("on") is on:
+                result, text = "confirmed", f"已{'開' if on else '關'}，duckd 回讀確認"
+            else:
+                result, text = "unconfirmed", "未確認：duckd 收到了，但沒有回讀到燈的狀態"
+            if reply is None:
+                self._status = None  # 之前讀到的狀態不能再當成現在的
+            elif isinstance(view, dict) and self._status is not None:
+                self._status = {**self._status, "light": view}
+            self._next_status = 0.0
+            self.last_light = {"requested": on, "result": result, "cause": cause, "text": text, "t": round(time.time(), 1)}
+            if result not in ("confirmed", "unconfirmed"):
+                raise TrackError(f"鴨子燈：{text}")
+            return {"light": self.last_light}
+
+    def _light_snapshot(self, st: dict) -> dict:
+        """頁面用的燈：`ok` 是能不能按，`on` 是 duckd 回讀的腳位狀態（true／false／null 讀不到）。"""
+        v = st.get("light")
+        if self._status is None:
+            reason = f"連不上 duckd（{self.path}）"
+        elif "light" not in st:
+            reason = f"{OLD}，還不會控制燈"
+        elif not isinstance(v, dict):
+            reason = LIGHT_FAILED["light_disabled"][1]
+        else:
+            on = v.get("on")
+            return {"ok": True, "reason": None, "on": on if isinstance(on, bool) else None, "mock": bool(v.get("mock")),
+                    "problem": v.get("problem"), "last": self.last_light}
+        return {"ok": False, "reason": reason, "on": None, "mock": False, "problem": None, "last": self.last_light}
+
     def homebase_block(self) -> str | None:
         """「鴨子的家」存檔前**當下**問 duckd 誰在開車（不用快取的 drive-status）。None＝可以存；否則是不能存的原因。
         問不到、舊版 duckd 不回報 owner 時也不存：確認不了導航沒在開車，就不改它要用的地圖。"""
@@ -513,6 +569,7 @@ class DuckdTrackDrive:
             snap["expressions"] = [e for e in self._expr or [] if e.get("nous_allowed")]
             snap["last_express"] = self.last_express
             snap["last_look"] = self.last_look
+            snap["light"] = self._light_snapshot(st)
             snap["mock_duckd"] = bool(st.get("mock"))
             return snap
 
