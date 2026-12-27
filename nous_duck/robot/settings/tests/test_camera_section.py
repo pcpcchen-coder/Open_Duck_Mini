@@ -48,6 +48,15 @@ def test_a_broken_file_is_not_the_same_as_unset(tmp_path, raw):
     assert v.unreadable == {"preference"} and v.source("camera.photo") == "unreadable" and v.pick("camera.photo", True) is False and v.problems
 
 
+def test_a_newer_file_format_is_still_used(tmp_path):
+    """各服務版本不同步時，認得的項目照用；不能因此把拍照無聲關掉。"""
+    write(tmp_path, None, '{"schema_version": 99, "revision": 3, "values": {"camera.photo": true, "camera.from_the_future": 1}}')
+    v = load(tmp_path)
+    assert not v.unreadable and v.source("camera.photo") == "file" and v.pick("camera.photo", False) is True and v.problems
+    write(tmp_path, None, '{"schema_version": 99, "values": {}}')
+    assert load(tmp_path).source("camera.photo") == "unset" and load(tmp_path).pick("camera.photo", True) is True
+
+
 def test_missing_file_is_unset_and_bad_bytes_do_not_crash(tmp_path):
     assert load(tmp_path).source("camera.photo") == "unset" and not load(tmp_path).unreadable
     (tmp_path / "settings.json").write_bytes(b"\xff\xfe\x00")

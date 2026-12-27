@@ -13,6 +13,11 @@
 有啟動參數的開關（`schema.Setting.args_fallback`，例如 `camera.photo`）要分得出「沒寫」和「寫壞了」：
 
     on = view.pick("camera.photo", from_args=args.photo)   # 沒寫 → 照啟動參數；寫壞或檔案讀不到 → 預設（關）
+
+「檔案讀不到」（`View.unreadable`）的界線：
+- 算：開不起來、不是 UTF-8 或 JSON、最外層或 `values` 不是物件、`schema_version` 不是整數。
+- 不算：檔案不存在（那是「沒寫」）；`schema_version` 比這一版新但內容讀得到（照用認得的項目，
+  否則各服務版本不同步時，拍照會被無聲關掉）。
 """
 from __future__ import annotations
 

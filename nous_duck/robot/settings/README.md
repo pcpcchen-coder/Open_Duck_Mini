@@ -92,7 +92,7 @@
 
 | 項目 | 接好後寫 |
 |---|---|
-| `camera.photo` | `consumer=CAMERA, also=(DUCKD,)`。**兩邊都會讀了才換**；兩邊都回報了才顯示「已生效」 |
+| `camera.photo` | `consumer=CAMERA, also=(DUCKD,)`。**兩邊都會讀了才換**（鏡頭服務先接，由之後 duckd 的 PR 換）；兩邊都回報了才顯示「已生效」 |
 | `camera.photo_idle_s`、`camera.photo_open_max_s`、`camera.face*` | `consumer=CAMERA` |
 | `camera.photo_per_talk` | `consumer=DUCKD` |
 | `camera.tags`、`camera.door_view` | 等 A、C、D 三線都接好、校正檔也量好 |
@@ -104,7 +104,7 @@
 | 有寫、合格 | `file` | 設定檔的 |
 | 沒寫，或檔案不存在 | `unset` | 啟動參數 |
 | 有寫、不合格（`view.invalid`） | `invalid` | 關 |
-| 整個檔讀不到或格式壞掉（`view.unreadable`） | `unreadable` | 關 |
+| 整個檔讀不到、最外層或 `values` 不是物件（`view.unreadable`）。`schema_version` 比較新但讀得到的不算 | `unreadable` | 關 |
 
 - 服務要一直用 `Watcher.report` 回報**實際在用的值**，就算來自啟動參數。設定檔沒寫時，頁面的「目前」顯示這個值；沒有回報或兩邊不一樣就顯示「不知道」，兩個方向都能選。
 - 存別的項目時，寫壞的開關會明確寫成「關」，這一版不認得的項目會照抄，所以不會變成「沒寫」而被啟動參數打開。**更新前的舊版 `duck_settings` 沒有這個保護**：各服務各帶一份，要一起更新。
@@ -129,7 +129,7 @@
 | `duck_settings/walk.py` | 走路按鈕：三個方向換成速度、轉給 duckd 的本機介面（不續送）、每一次按記進變更紀錄 |
 | `duck_settings/errand.py` | 「叫人起床」：轉給 duckd 的 `errand-*` 指令、把代碼換成中文、打開總開關前先問過後果、寫變更紀錄。不存單子、不判斷能不能出發 |
 | `duck_settings/cli.py` | 本機命令列：`list`／`get`／`set`／`reset`／`import-doa` |
-| `tests/` | 單元測試、HTTP、對模擬聲源方位服務的端到端、語音動作對應表與 API、走路按鈕、頂端系統資訊、叫人起床、鏡頭分區（382 項，其中字元規則照 `protocol/examples/move-text.json` 的樣本） |
+| `tests/` | 單元測試、HTTP、對模擬聲源方位服務的端到端、語音動作對應表與 API、走路按鈕、頂端系統資訊、叫人起床、鏡頭分區（383 項，其中字元規則照 `protocol/examples/move-text.json` 的樣本） |
 | `tests/web/check_settings.cjs` | 無頭瀏覽器檢查與截圖（自己啟動設定頁＋模擬的 duckd 與聲源方位服務；語音動作區另外對假的 duckd） |
 | `tests/camera_ready.py`、`tests/web/check_camera.cjs` | 鏡頭項目接好之後的樣子（mock）與它的無頭瀏覽器檢查；`check_settings.cjs` 會一起跑 |
 | `tests/fake_duckd_moves.py` | 假的 duckd 本機控制介面（mock）：回報頭部上限與動作庫、試播、各種失敗情境；簡化的走路交接狀態機（不是步態 host） |
