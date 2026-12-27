@@ -3,8 +3,10 @@
 抓的是「各段自己的測試都過、接起來才會壞」的問題。哪些是真的程式、哪些是假的，見 `errand_world.py`。
 驗證層級：**模擬＋mock**（假匯流排、平面車身、合成的家、假鏡頭與標籤辨識、假麥克風與喇叭、合成音檔）。沒有出聲、沒有 Pi、沒有實機。
 """
+import socket
+
 import pytest
-from errand_world import World
+from errand_world import PORT_RANGE, World, _udp, reserve_port
 
 
 @pytest.fixture
@@ -130,3 +132,22 @@ def test_stop_phrase_while_calling_silences_and_does_not_return(world):
     w.realtime = False
     w.go(5.0)
     assert legs(w) == ["go"] and w.xy() == pytest.approx(there, abs=0.01)
+
+
+def test_reserved_ports_cannot_be_taken_before_tapgo_binds_them():
+    """以前記下號碼就放掉，別的 socket 可能先拿走，tapgo 就以 front_camera_unavailable 結束。"""
+    held = [reserve_port() for _ in range(30)]
+    try:
+        ports = [p for p, _ in held]
+        assert len(set(ports)) == 30 and all(PORT_RANGE[0] <= p < PORT_RANGE[1] for p in ports)
+        auto = [_udp() for _ in range(200)]  # 自動配號的不會落在這個範圍
+        assert not {s.getsockname()[1] for s in auto} & set(range(*PORT_RANGE))
+        for s in auto:
+            s.close()
+        for p in ports:
+            _udp(p).close()  # 保留中的埠，tapgo 還是綁得到
+        with pytest.raises(OSError):  # 同時跑的另一個測試會看到有人用
+            socket.socket(socket.AF_INET, socket.SOCK_STREAM).bind(("127.0.0.1", ports[0]))
+    finally:
+        for _, h in held:
+            h.close()

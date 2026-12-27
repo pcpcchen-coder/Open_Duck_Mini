@@ -236,7 +236,9 @@ def test_off_after_exit(pin, capsys):
 
 def test_service_unit_turns_the_light_off_after_exit():
     text = (REPO / "nous_duck/robot/deploy/pi4/deploy_duckd.sh").read_text()
-    assert re.search(r"^ExecStopPost=-\S+/python -m duckd\.light off \$EXTRA$", text, re.M)
+    assert re.search(r"^ExecStopPost=-\S+/python -m duckd\.light off \$EXTRA \\\$DUCKD_TEST_ARGS$", text, re.M)
+    start = re.search(r"^ExecStart=.*-m duckd (.*)$", text, re.M).group(1)
+    assert start.endswith(r"$EXTRA \$DUCKD_TEST_ARGS")  # 兩邊看到的燈參數要一樣
 
 
 def test_gpiod_backend_calls(monkeypatch):
