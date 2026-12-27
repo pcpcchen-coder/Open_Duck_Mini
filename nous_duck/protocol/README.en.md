@@ -20,7 +20,7 @@ Key points of v0:
 
 - **Transport**: WebSocket text frames, one JSON message per frame. The duck is the client and connects to its own `127.0.0.1:<port>/duck-link`, which an SSH tunnel carries to the Mac's loopback ([ADR-0009](../docs/adr/ADR-0009-duck-link-transport-and-command-bridge.md) §2.1).
 - **Lease**: Nous sends a `heartbeat` every 500 ms; after 1.5 s without one the duck stops moving and sends `link_lost`.
-- **Commands** (`action`): `settings_get`, `settings_change` (2026-12-04), `status`, `stop`, `resume`, `walk`, `look`, `track`, `gesture`, `express`, `antennas`, `sound`, `presence`, `where`, `places`, `mission_status`, `go_to`, `find_person`, `return_home`, `follow_me`, `wait_here`, `cancel_mission`, `dock_power` (2026-12-24, ADR-0033 proposed), `move` (ADR-0034), `errand_*` (ADR-0035, see [errands](#wake-up-errands-2026-12-24-no-version-bump)).
+- **Commands** (`action`): `settings_get`, `settings_change` (2026-12-04), `status`, `stop`, `resume`, `walk`, `look`, `track`, `gesture`, `express`, `antennas`, `sound`, `presence`, `where`, `places`, `mission_status`, `go_to`, `find_person`, `return_home`, `follow_me`, `wait_here`, `cancel_mission`, `dock_power` (2026-12-24, ADR-0033 proposed), `move` (ADR-0034), `errand_*` (ADR-0035, see [errands](#wake-up-errands-2026-12-24-no-version-bump)), `light` (2026-12-27, see [the duck's lamp](#the-ducks-lamp-2026-12-27-no-version-bump)).
 - **`presence`**: the real state of the Nous voice session (`idle` / `wake` / `listening` / `thinking` / `speaking` / `working` / `error` / `sleeping`); the duck acts it out with its eyes, head, and antennas.
 - **`track`**: vision- or sound-linked head (optionally body) following, computed on the duck; Nous only switches it on and off.
 - **`capabilities`**: each capability reports `available` / `degraded` / `unsupported` / `mock`. Hardware that is absent or unverified must not be reported as `available`.
@@ -431,6 +431,31 @@ When the command is rejected: `not_present` if the conversation was not started 
 - **`capabilities.camera`**: `unsupported` with a reason when the switch is off, the camera service is not running or privacy does not allow it; `mock` for a fake camera; `degraded` when usable, stating how far it has been verified on the real duck.
 - **Old ends**: an old Nous ignores `hello.photo` and never sends the command, so it receives no `photo` message; an old duckd answers the command with `rejected`, `invalid`. No safety decision reads these fields.
 
+## The duck's lamp (2026-12-27, no version bump)
+
+One white LED on the duck, driven by a GPIO, **on and off only**. It only adds, per the [version rule](#version-rule-when-a-change-may-skip-the-version-bump-written-down-2026-12-21); `protocol_version` stays `"0.1"`. Lines A and B and the integration line agreed on it on 2026-12-27. The duck side is written and off by default ([notes](../robot/duckd/README.md#鴨子燈--light預設關), Traditional Chinese only); the Nous side is not written yet. Verification level: **unit tests with a fake GPIO**; the part has not arrived and nothing has run on the Pi.
+
+- **`hello.light`** (duck, optional) `{status, reason?}`: present means that the duck knows the `light` command and the feature is switched on; `status` means the same as in a `capabilities` item. Nous sends the command **only to a duck that lists it**. The duck re-sends `hello` when it changes. `unsupported` means that the GPIO cannot be opened or read now; the command may still be sent and the duck tries again.
+- **Command `light`** `{on}`: a closed object with no brightness, duration or blinking. Sending the current state again is legal.
+- **`ack`**: an `accepted` ack always carries `applied.on`, the **GPIO output read back** after writing, not a copy of the command.
+- **`state.light`** (optional) `{on, mock}`, both required. `on` is read on the spot and is `null` when it cannot be read. After a switch made locally on the duck, the next `state` (within about 1 second) shows it.
+- **The duck has no sensor that tells whether the lamp gives light**: with a loose wire, a broken module or no 5 V, the read-back is still "on". Saying "I switched the light on" is fine; saying "the light is on" is not.
+
+When the command does not succeed, "did not change" and "not known" are different:
+
+| `reason` | `cause` | Meaning | The lamp |
+|---|---|---|---|
+| `unsupported` | `light_disabled` | The feature is not switched on | Not changed |
+| `unsupported` | `light_closed` | duckd is shutting down | Not changed (shutdown switches it off) |
+| `hardware_fault` | `light_open_failed` | The GPIO cannot be opened | Not changed this time |
+| `hardware_fault` | `light_write_failed` | Writing or reading back failed | **Not known**, it may have changed |
+| `hardware_fault` | `light_readback_mismatch` | The read-back differs from the request | **Not known**, see later `state.light` |
+
+- **Tool result**: `applied.on` equal to the request is `confirmed`; `accepted` without `applied.on` is `unconfirmed`; not changed is `refused`; the two "not known" causes are `failed`, saying that the state of the lamp is uncertain; no `ack` is `unknown`. If either `hello.light.status` or `state.light.mock` says simulated, Nous speaks of it as simulated.
+- **Independent of everything else**: no wake word needed, no time of day; `stop`, emergency stop, low voltage and losing Nous leave the lamp as it is. After reconnecting, Nous reads `state.light` and does not reuse the value from before. The lamp is off when duckd starts and when it ends.
+- **More fields may come**: `hello.light` and `state.light` are open objects, so unknown fields must be ignored. For example, whether the lamp overheats when it stays on is still being assessed; a time limit, if needed, would be added here.
+- **Old ends**: an old Nous ignores the two new fields and never sends the command; an old duckd answers it with `rejected`, `invalid` and does nothing. It is not in `capabilities` because the item names there are closed: one more would make an old Nous drop the whole `hello` and `state`. No safety decision reads these fields.
+
 ## Change log
 
 Changes since v0 (none bumped the version; see the [version rule](#version-rule-when-a-change-may-skip-the-version-bump-written-down-2026-12-21)):
@@ -453,6 +478,7 @@ Changes since v0 (none bumped the version; see the [version rule](#version-rule-
 | 2026-12-24 (revised) | Errand notes: how duckd's stored file maps to the protocol, refusal codes for the file and the place list, never saying "cancelled" for an errand still under way, and example reasons replaced with duckd's real codes | Schema unchanged; neither side has implemented it yet |
 | 2026-12-25 (proposal) | `hello.errands.call_voice`, event `errand_call`, command `errand_call_voice`, `call` on an errand, cause `errand_call_over` (neither side has implemented it yet) | Ignores `call_voice` and `call`; the event is sent only to a Nous that lists `call_voice`, and the command is only used to answer that event |
 | 2026-12-26 | `hello.photo`, command `photo`, message type `photo`, causes `photo_pending`, `photo_limit`, `conversation_too_long` (ADR-0039; both sides written, off by default; the real processes of both ends were connected on a Mac; the camera picture, the body, the cyan ring and the vision backend were all mock) | Ignores `hello.photo`; the command goes only to a duck that lists it, and an old duckd answers `rejected invalid`; the `photo` message goes only to a Nous that sent the command |
+| 2026-12-27 | `hello.light`, command `light`, `state.light`, causes `light_disabled`, `light_closed`, `light_open_failed`, `light_write_failed`, `light_readback_mismatch` (duck side written, off by default, unit tests only; Nous side not written yet) | Ignores the two new fields; the command goes only to a duck that lists `hello.light`, and an old duckd answers `rejected invalid` |
 
 ## Responsibility
 

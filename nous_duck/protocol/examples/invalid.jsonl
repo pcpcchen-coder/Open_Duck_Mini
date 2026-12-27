@@ -111,3 +111,12 @@
 {"protocol_version":"0.1","type":"photo","sent_at_ms":1796800000000,"request_id":"req_photo_01","want":"photo","ok":true,"mock":true,"jpeg_b64":"data:image/jpeg;base64,/9j/","width":640,"height":360,"age_s":0.05,"luma":141.2,"chroma":23.4}
 {"protocol_version":"0.1","type":"photo","sent_at_ms":1796800000000,"request_id":"req_photo_01","want":"photo","ok":true,"mock":true,"jpeg_b64":"","width":640,"height":360,"age_s":0.05,"luma":141.2,"chroma":23.4}
 {"protocol_version":"0.1","type":"photo","sent_at_ms":1796800000000,"request_id":"req_photo_01","want":"photo","ok":false,"mock":true,"reason":"Not A Name"}
+{"protocol_version":"0.1","type":"command","sent_at_ms":1796900000000,"request_id":"req_light_01","action":"light","ttl_ms":5000}
+{"protocol_version":"0.1","type":"command","sent_at_ms":1796900000000,"request_id":"req_light_01","action":"light","ttl_ms":5000,"params":{}}
+{"protocol_version":"0.1","type":"command","sent_at_ms":1796900000000,"request_id":"req_light_01","action":"light","ttl_ms":5000,"params":{"on":1}}
+{"protocol_version":"0.1","type":"command","sent_at_ms":1796900000000,"request_id":"req_light_01","action":"light","ttl_ms":5000,"params":{"on":true,"duration_s":5}}
+{"protocol_version":"0.1","type":"hello","sent_at_ms":1796900000000,"role":"duck","software":"duckd-mock","mock":true,"light":true}
+{"protocol_version":"0.1","type":"hello","sent_at_ms":1796900000000,"role":"duck","software":"duckd-mock","mock":true,"light":{"reason":"no status"}}
+{"protocol_version":"0.1","type":"state","sent_at_ms":1796900000000,"mock":true,"mode":"limp","control_source":"none","capabilities":{},"faults":[],"light":{"on":true}}
+{"protocol_version":"0.1","type":"state","sent_at_ms":1796900000000,"mock":true,"mode":"limp","control_source":"none","capabilities":{},"faults":[],"light":{"mock":true}}
+{"protocol_version":"0.1","type":"state","sent_at_ms":1796900000000,"mock":true,"mode":"limp","control_source":"none","capabilities":{},"faults":[],"light":{"on":"on","mock":true}}
