@@ -132,8 +132,6 @@ LOOK_UP_MAX_S = 60.0
 AWAKE_TEMP_REST_C = 55  # 頭部任一顆 ≥ 這個溫度：放到休息姿勢
 AWAKE_TEMP_RESUME_C = 45  # 降到這個溫度以下才再抬（遲滯）
 AWAKE_TEMP_COOL_S = 15 * 60.0  # 頭放鬆後匯流排關著、讀不到溫度：過熱休息至少這麼久才再試；再接手時仍 > 45 °C 就再休息
-AWAKE_MAX_ENGAGED_S = 2 * 3600.0  # 座上連續出力這麼久：休息一次
-AWAKE_BREAK_S = 10 * 60.0  # 休息多久才再抬
 #: 休息時段的本機強制（ADR-0031 §2.11，使用者 2026-12-21 第 7 題「照建議」，整合線轉述）：
 #: 只有本機喚醒詞開始的對話才讓頭出力；presence 離開對話狀態超過這麼久，這段對話就算結束（同 ADR-0032 的尾巴，暫定）
 LOCAL_CONV_TAIL_S = 30.0
@@ -242,7 +240,6 @@ class Duckd:
         self._awake_hot_since: float | None = None
         self._awake_temp_recheck = False
         self._awake_engaged_since: float | None = None
-        self._awake_break_until: float | None = None
         self.awake_last_rest: dict | None = None
         #: 本機喚醒開始的對話：{"started_at", "last_active_at"}；None＝沒有（或已結束）
         self._local_conv: dict | None = None
@@ -2264,12 +2261,12 @@ class Duckd:
 
     def _awake_hold_wants(self, now: float) -> bool:
         """醒著時段整天抬頭（使用者 2026-12-21「抬到電壓偏低才放下」，整合線轉述）：醒著時段、開關開著就自己接手、
-        閒置不放；在不在充電座上都一樣（不需要充電量測）。放下只靠 `_awake_veto`（電池預警、過熱、連續出力上限…）。"""
+        閒置不放；在不在充電座上都一樣（不需要充電量測）。放下只靠 `_awake_veto`（電池預警、過熱、頭部保護），不看抬了多久。"""
         return self.features["awake_head_up"] and self.awake.period(now)[0] == "awake"
 
     def _awake_veto(self, now: float, r: BodyReading) -> str | None:
-        """醒著時段整天抬頭的保護（安全保護一律保留）：過熱（55 °C 放下、45 °C 才再抬）、電池預警或危險、頭部保護、
-        連續出力上限後的休息時間。"""
+        """醒著時段整天抬頭的保護（安全保護一律保留）：過熱（55 °C 放下、45 °C 才再抬）、電池預警或危險、頭部保護。
+        沒有「出力多久就休息」：那是自訂的暫定值，2026-12-27 拿掉（ADR-0031 §2.5）。"""
         t = r.servo_temp_max_c if r.engaged else None  # 頭放鬆時匯流排關著，讀值不新
         if t is not None:
             if t >= AWAKE_TEMP_REST_C or (self._awake_temp_recheck and t > AWAKE_TEMP_RESUME_C):
@@ -2288,15 +2285,11 @@ class Duckd:
             return f"battery_{self.battery.level}"
         if r.block:
             return f"head_block:{r.block[0]}"
-        if self._awake_break_until is not None and now < self._awake_break_until:
-            return "break"
         return None
 
     def _awake_rest(self, now: float, why: str) -> None:
         self.awake_last_rest = {"at": round(now, 2), "why": why}
         self._awake_engaged_since = None
-        if why == "max_engaged":
-            self._awake_break_until = now + AWAKE_BREAK_S
         log.info("醒著時段整天抬頭：%s → 放到休息姿勢", why)
         self.begin_release(now, relax=True, why=f"awake: {why}")
 
@@ -2316,8 +2309,7 @@ class Duckd:
                 "all_day": {"wants": self._awake_hold_wants(now), "veto": veto,
                                  "engaged_s": None if self._awake_engaged_since is None
                                  else round(now - self._awake_engaged_since, 1),
-                                 "break_remaining_s": None if self._awake_break_until is None
-                                 else round(max(0.0, self._awake_break_until - now), 1),
+                                 "break_remaining_s": None,  # 沒有定時休息了；欄位留給還在讀它的控制台
                                  "last_rest": self.awake_last_rest}}
 
     # ---------------------------------------------------------------- 休息時段的本機強制（ADR-0031 §2.11）
@@ -2433,9 +2425,6 @@ class Duckd:
             veto = self._awake_veto(now, r)
             if self._awake_engaged_since is None:
                 self._awake_engaged_since = now
-            if veto is None and now - self._awake_engaged_since >= AWAKE_MAX_ENGAGED_S and not active \
-                    and not self._nav_requested(now) and not self.tracks_active():
-                veto = "max_engaged"
             if veto is not None and not active and not self._nav_requested(now) and not self.tracks_active():
                 self._awake_rest(now, veto)
                 st["releases"] += 1
