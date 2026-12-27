@@ -47,6 +47,7 @@ class EyeAnimator:
         self._action_t = 0.0
         self._next_blink = t0 + self._blink_gap(self._cur)
         self._blink_t: float | None = None
+        self._auto_blink = True
         self._wander_from = (0.0, 0.0)
         self._wander_to = (0.0, 0.0)
         self._wander_t = t0
@@ -70,6 +71,23 @@ class EyeAnimator:
         self._cur, self._t_set = exp, t
         self._pending_sound = exp.sound
         self._next_blink = t + self._blink_gap(exp)
+
+    @property
+    def auto_blink(self) -> bool:
+        return self._auto_blink
+
+    def set_auto_blink(self, enabled: bool, t: float) -> None:
+        """開關自動眨眼。每一幀都可以呼叫：值沒變就什麼都不做（不會重排下一次）。
+
+        關：不再開始新的一次；正在眨的那一下照常眨完（最多 `BLINK_S`），眼皮不會停在一半或瞬間彈開。
+        開：從 `t` 重新排下一次，不補眨關著時錯過的。
+        動作型表情（眨單眼）與表情自己的眼皮動作（想睡、剛醒）不受影響。"""
+        enabled = bool(enabled)
+        if enabled == self._auto_blink:
+            return
+        self._auto_blink = enabled
+        if enabled:
+            self._next_blink = t + self._blink_gap(self._cur)
 
     # ---- 內部 ----
     def _blink_gap(self, exp: Expression) -> float:
@@ -135,7 +153,7 @@ class EyeAnimator:
 
         # 自動眨眼（動作進行中不眨）
         if self._action is None and self._cur.blink is not None:
-            if self._blink_t is None and t >= self._next_blink:
+            if self._auto_blink and self._blink_t is None and t >= self._next_blink:
                 self._blink_t = t
             if self._blink_t is not None:
                 c = blink_closure(t - self._blink_t)

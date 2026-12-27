@@ -134,6 +134,7 @@ class EyesProcess(EyesOutput):
                 "fps": self.fps,
                 "fps_rest": self.fps_rest,
                 "resting": self._rest_fps_active(),
+                "auto_blink": self.auto_blink,
                 "ring_style": dict(vars(self.ring_style)),
                 "refresh_s": self.refresh_s,
                 "hard_refresh_s": self.hard_refresh_s,
