@@ -4,7 +4,8 @@
 
 - `status`：`implemented`＝有執行中的程式會讀這一項；`planned`＝還沒有程式讀（頁面顯示但停用）；
   `hardware_missing`＝硬體還沒到（頁面顯示但停用）。後兩種**任何來源都不能寫**，避免做出假開關。
-- `apply`：`live`＝服務約 1 秒內自己重新讀取；`restart`＝要重啟 `consumer` 那個服務才生效。
+- `apply`：`live`＝服務約 1 秒內自己重新讀取；`restart`＝要重啟 `consumer` 那個服務才生效；
+  `next`＝下一次移動或出發才用，正在走的那一次不變。
 - `kind`：`preference`＝使用者偏好（存 `settings.json`）；`measurement`＝機體量測值（存 `calibration.json`，
   「回復預設」不會動它）。
 - `tighten`：只有隱私設定有。由寬到嚴的值的順序；網頁與模型只能往後（更嚴）改（ADR-0006 §3）。
@@ -83,9 +84,9 @@ class Setting:
     default: Any
     description: str
     status: str = "implemented"
-    #: 哪個服務讀它（systemd 單元名稱）。`planned`／`hardware_missing` 的是 None。
+    #: 哪個服務讀它（systemd 單元名稱；導航是 `NAV`，不是服務）。`planned`／`hardware_missing` 的是 None。
     consumer: str | None = None
-    apply: str = "live"  # live | restart
+    apply: str = "live"  # live | restart | next
     kind: str = "preference"  # preference | measurement
     min: float | None = None
     max: float | None = None
@@ -169,6 +170,8 @@ class Setting:
 
 
 DUCKD, DOA, VOICE, CONSOLE = "duckd", "duck-doa", "duck-voice", "duck-console"
+#: 導航（`duck_nav`）不是常駐服務：每趟出發前自己讀設定檔，不會回報「已生效」（`status.effects`）。
+NAV = "duck-nav"
 _VOICE_TEST = "2026-11-26 語音服務實機紀錄（docs/validation/voice-duck-side-2026-11-26.md）"
 _HW_TEST = "2026-11-26 實機頭部與聽聲轉頭測試（docs/validation/duckd-head-hardware-2026-11-26.md）"
 
@@ -435,14 +438,14 @@ def _build() -> tuple[Setting, ...]:
                 "這種移動沒有防撞，往後走時也看不到後面。" + _speed_far +
                 "從開口喊停到停下，每秒 6 公分約再走 6 公分，11 公分約再走 12 公分（計算值，假設開口後 1 秒才開始停，沒有量過）。"
                 "比 6 快的速度還沒有在用說的移動上實機試過。",
-                status="planned", blocked_by="duckd 還沒有讀這一項，現在固定每秒 6 公分",
+                consumer=DUCKD, apply="next",
                 min=3, max=11, step=1, unit=" 公分／秒", basis=_speed_basis))
     add(Setting("motion.nav_speed_cm_s", "motion", "導航速度", "int", 6,
                 "鴨子自己走去某個地方時，每秒走幾公分。套用到所有導航任務：點地圖出發、用說的出發、回充電座、叫人起床與預約。"
                 "只管前進、後退，原地轉不變。下一趟出發才生效，走到一半不變。離開充電座、最後 30 公分、對準與進座維持慢速，"
                 "最快每秒 6 公分。只有開著前方鏡頭，前面有東西時才會自己停；沒開的話，任何速度都不會自動停。" + _speed_far +
                 "導航實機只跑過每秒 6 公分，其他速度只有推算與模擬。",
-                status="planned", blocked_by="導航程式還沒有讀這一項，現在固定每秒 6 公分",
+                consumer=NAV, apply="next",
                 min=4, max=10, step=1, unit=" 公分／秒",
                 basis="使用者 2026-12-27 要求可以設定、而且套用到所有導航任務。預設 6 是原本寫死的速度。上限 10：履帶極限約 12，"
                       "要留轉彎修正的餘裕；下限 4：導航的「履帶卡住」檢查要每秒 3 公分以上才有作用（C 線推算與模擬）"))
