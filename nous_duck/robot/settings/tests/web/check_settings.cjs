@@ -352,6 +352,7 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   const forced = await page.evaluate(async () => (await fetch("/api/save", { method: "POST", headers: { "Content-Type": "application/json", "X-Duck-Settings": "1" }, body: JSON.stringify({ changes: { "privacy.sound_direction": true } }) })).status);
   ok("繞過頁面直接打 API 放寬也被拒絕", forced === 400);
   // 鏡頭：同樣只能收緊。這裡沒有鏡頭服務（mock 環境），只驗頁面與設定檔
+  ok("關掉鏡頭之前就寫明關了要怎麼打開", /不能在這一頁再打開/.test(await card(page, "privacy.camera").innerText()) && /duck-settings set privacy.camera true/.test(await card(page, "privacy.camera").innerText()));
   await until(async () => (await page.locator("#save").isEnabled()));
   page.once("dialog", (d) => d.accept());
   await card(page, "privacy.camera").locator(SW).uncheck({ force: true });

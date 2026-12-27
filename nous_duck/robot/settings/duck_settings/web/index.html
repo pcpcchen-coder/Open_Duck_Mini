@@ -326,6 +326,7 @@ function card(s) {
   if (blocked) el.append(h("div", { class: "why" }, "還不能設定：" + s.blocked_by));
   if (s.privacy && s.writable) el.append(h("div", { class: "why" }, lockedLoosen(s) !== null
     ? ["已收緊。這一頁不能放寬；要放寬請登入鴨子執行 ", h("code", {}, "~/duck/settings/duck-settings set " + s.key + " " + JSON.stringify(s.tighten[0]))]
+    : s.type === "bool" ? ["隱私設定：在這一頁關掉之後，不能在這一頁再打開，要登入鴨子執行 ", h("code", {}, "~/duck/settings/duck-settings set " + s.key + " true")]
     : "隱私設定：在這一頁只能收緊，收緊之後要登入鴨子本機才能放寬。"));
   if (s.basis && !blocked) el.append(h("div", { class: "why" }, "依據：" + s.basis));
   if (FPS_MODE[s.key]) el.append(fpsLive(s.key));
