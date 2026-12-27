@@ -201,3 +201,11 @@ def test_page_text_has_no_markdown_bold():
     bad = [s.key for s in SETTINGS if "**" in json.dumps(asdict(s), ensure_ascii=False, default=str)]
     bad += [f"分區 {x}" for x in schema.SECTIONS if "**" in str(x)]
     assert not bad, bad
+
+
+def test_motion_speeds_default_to_the_speed_that_was_hard_coded():
+    """不改就和以前一樣快；範圍不超過使用者訂的最高速 0.11 m/s（ADR-0027 §1）。"""
+    speeds = [s for s in SETTINGS if s.section == "motion"]
+    assert [s.key for s in speeds] == ["motion.joystick_speed_cm_s", "motion.voice_speed_cm_s", "motion.nav_speed_cm_s"]
+    for s in speeds:
+        assert (s.type, s.default, s.min, s.max) == ("int", 6, 3, 11), s.key

@@ -14,9 +14,12 @@
 """
 from __future__ import annotations
 
+import fcntl
 import json
+import os
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -57,6 +60,23 @@ class Store:
     def load(self) -> View:
         return load(self.directory)
 
+    @contextmanager
+    def _exclusive(self):
+        """讀出、改、寫回要一口氣做完：設定頁、控制台、duckd、命令列是不同的行程，同時存會蓋掉對方剛改的項目。
+
+        鎖的是資料夾本身，不多放一個鎖檔。"""
+        with self._lock:
+            try:
+                self.directory.mkdir(parents=True, exist_ok=True)
+                fd = os.open(self.directory, os.O_RDONLY)
+            except OSError as exc:
+                raise SaveError({"_": f"寫不進設定檔：{exc}"}, code="io") from exc
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                yield
+            finally:
+                os.close(fd)  # 關掉就放鎖
+
     # ---------------------------------------------------------------- 寫入
     def apply(self, changes: dict[str, Any], source: str, *, base_revision: dict[str, int] | None = None,
               confirm_measurements: bool = False, note: str = "", client: str = "") -> SaveResult:
@@ -65,7 +85,7 @@ class Store:
             raise SaveError({"_": f"不認得的來源 {source!r}"})
         if not isinstance(changes, dict) or not changes:
             raise SaveError({"_": "沒有要改的項目"})
-        with self._lock:
+        with self._exclusive():
             view = self.load()
             if base_revision is not None and any(base_revision.get(k) != v for k, v in view.revision.items()):
                 raise SaveError({"_": "設定在你打開頁面之後被別人改過了。重新載入再改一次"}, code="conflict")
