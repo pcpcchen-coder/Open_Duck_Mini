@@ -37,6 +37,7 @@ def side_shell_left() -> Manifold:
     for x in P.SLOT_X:
         (za, zb), y = P.SLOT_Z, P.RADIUS
         m -= Manifold.batch_hull([cyl("y", (xe, 0, z), P.SLOT_W / 2, y - 25, y + 5, 24) for xe, z in ((x - 13, za), (x - 13 + zb - za, zb))])
+    # `BX._csk_y` 是箱型外殼的私有函式，唯讀借用，沉頭才會一模一樣
     # 側面四顆：內側平台貼著鎖架的臂，外側銑平
     ya = BP.ARM_END_Y
     for x in BP.FOOT_X:

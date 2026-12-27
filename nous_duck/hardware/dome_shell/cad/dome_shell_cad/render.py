@@ -50,16 +50,18 @@ def three_views(path: Path) -> None:
     ax = axs[0, 0]
     show(ax, it, BR.FRONT, (-190, 190, -60, 470))
     ax.set_title("前視", fontsize=13)
-    b = C.sizes()["body_cover_bounds_mm"]
+    sz = C.sizes()
+    b, w = sz["body_cover_bounds_mm"], sz["whole_before_bounds_mm"]
+    n = [f"{v:.0f}" for v in sz["whole_after_lwh_mm"]]
     dim(ax, (-P.RADIUS, 0), (P.RADIUS, 0), f"罩子寬 {2 * P.RADIUS:.0f}", (0, -22))
-    dim(ax, (-134.7, 0), (134.7, 0), "履帶外寬 269", (0, -46))
-    dim(ax, (165, 0), (165, 443.8), "全高 444（中立姿勢）")
+    dim(ax, (w[0][1], 0), (w[1][1], 0), f"履帶外寬 {n[1]}", (0, -46))
+    dim(ax, (165, 0), (165, w[1][2]), f"全高 {n[2]}（中立姿勢）")
     dim(ax, (-150, b[0][2]), (-150, b[1][2]), f"罩子高 {b[1][2] - b[0][2]:.0f}", (-14, 0))
     ax = axs[0, 1]
     show(ax, it, BR.LEFT, (-190, 230, -60, 470))
     ax.set_title("左側視（左邊是前方）", fontsize=13)
     dim(ax, (-b[1][0], 0), (-b[0][0], 0), f"罩子長 {b[1][0] - b[0][0]:.0f}", (0, -22))
-    dim(ax, (-107.2, 0), (164.2, 0), "全長 271", (0, -46))
+    dim(ax, (-w[1][0], 0), (-w[0][0], 0), f"全長 {n[0]}", (0, -46))
     ax.annotate("斜肩：讓頭低頭又側傾\n時碰不到", xy=(-15, 252), xytext=(-182, 262), fontsize=10, arrowprops=dict(arrowstyle="->"))
     ax.annotate("後面不蓋：電池、充電孔、\n觸點、舵機開關照舊", xy=(150, 215), xytext=(108, 318), fontsize=10, arrowprops=dict(arrowstyle="->"))
     ax = axs[1, 0]
@@ -78,7 +80,7 @@ def options(path: Path) -> None:
     for col, (kw, t) in enumerate((
         (dict(cover=False, crown=False), "現在\n"),
         (dict(crown=False), f"A：圓筒身體＋圓肩\n身體 +{m['body_total_g']:.0f} g，頭不動"),
-        (dict(), f"B：A ＋ 頭頂圓頂圈（建議）\n頭 +{m['head_crown_g']:.0f} g，脖子力矩 +{n['crown_increase_pct']}%"),
+        (dict(), f"B：A ＋ 頭頂圓頂圈（使用者選的）\n頭 +{m['head_crown_g']:.0f} g，脖子力矩 +{n['crown_increase_pct']}%"),
         (dict(crown=False, full=True), f"C：A ＋ 整顆圓頂（不建議）\n頭 +{m['head_full_dome_g']:.0f} g，力矩 +{n['full_dome_increase_pct']}%，蓋住麥克風"),
     )):
         it = scene(**kw)
