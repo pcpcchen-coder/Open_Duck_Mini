@@ -1,6 +1,6 @@
 # ADR-0035：去叫〈人名〉起床，以及沒人在場時自己走過去的規則
 
-- 狀態：**草案**。方向是使用者 2026-12-24 決定的（整合線轉述，§1.1）；§1.3 是同一天的第二輪回答；§1.4 是第三輪的三題；§1.5 是他之後要求拿掉訪客相關的限制；§1.6 是 12-25 的三項；§1.7 是 12-27 的速度。沒有待使用者回答的題目，還要各線確認分工（§11.3）。**只有文件：沒有程式、沒有模擬、沒有上 Pi、沒有上實機。**
+- 狀態：**草案**。方向是使用者 2026-12-24 決定的（整合線轉述，§1.1）；§1.3 是同一天的第二輪回答；§1.4 是第三輪的三題；§1.5 是他之後要求拿掉訪客相關的限制；§1.6 是 12-25 的三項；§1.7 是 12-27 的速度。沒有待使用者回答的題目，還要各線確認分工（§11.3）。**程式大多已合併並放上鴨子，開關都關著；叫人起床沒有在實機跑過。** 各部分做到哪裡見 [§0.1](#01-做到哪裡2026-12-27-整理)。
 - 日期：2026-12-24
 - 作者：C 線（模擬與導航）
 - 相關：
@@ -17,13 +17,37 @@
 1. **叫人起床是一張「委託單」**：預約在鴨子的設定頁面設（使用者決定），由 duckd **在本機存下來、到時間自己執行**。Nous 不能憑空叫車動。設定頁**設好就生效**（使用者決定），Mac 跳通知讓他知道，要改要取消都在設定頁；通知有沒有跳出來不影響出發（§3.3）。時間到了但連不上 Nous，就不出發。
 2. **沒人在場時比有人在場更嚴**：一定要開前方鏡頭、出錯就停在原地通知人，不自己重試（§4）。
 3. **到了以後**：說「〈人名〉，起床了」，每 30 秒一次，最多 3 次。回答用鴨子**本機的關鍵詞**聽，聲音不送出去。只說「有人回答」，不說「已經叫醒」（§5）。
-4. **現在還做不到**，缺的不只是「到了之後開口」（§2）：
+4. **寫本文時（2026-12-24）還做不到**，現在的進度見 §0.1。當時缺的不只是「到了之後開口」（§2）：
    - 只靠里程走不遠。合成地圖上，約 4 m 外的房間會因為位置不夠準而不出發，約 3 m 的地方到得了但回不來。
    - 履帶的傾角停車剛寫好（#345、#347）已合併，但沒校準、沒上實機。
    - 家裡太暗時，前方鏡頭看不清楚，鴨子不會走。
    - 使用者不在鴨子旁邊時，沒有任何管道通知他。
 5. **分兩階段**（使用者 2026-12-24 同意）：先有人在場跑，走順了才開放沒人在場。「走順了」＝硬前提都過，而且同一個房間看著它連續走 5 趟不用出手（§10.2）；條件過了也不會自動開放，要使用者說了才開。
 6. **叫完自己回充電座**（使用者決定）。前提沒過之前做不到：會留在房間並通知，設預約時就先說（§8）。
+
+### 0.1 做到哪裡（2026-12-27 整理）
+
+**程式大多寫好、也放上鴨子了，但開關都關著；鴨子一趟都沒有去叫過人。** 「放上鴨子」只代表檔案在上面，不代表驗證過。
+
+| 部分 | 程式（已合併） | 測到哪一層 | 放上鴨子 | 在鴨子上驗證過 |
+|---|---|---|---|---|
+| 協定 | [#390](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/390)、[#395](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/395) | schema 測試 | 不適用 | 沒有 |
+| duckd：預約、總開關、出發、叫人的次數與回程 | [#385](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/385)、[#399](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/399)、[#406](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/406)、[#409](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/409)、[#429](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/429)、[#436](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/436) | 單元測試；[整段串接 8 條](../../robot/duckd/README.md#出發流程--errand-launch預設關)（車身、鏡頭、麥克風、喇叭是假的） | 有，`6f699b25` | 沒有 |
+| 導航：去、回、門口判斷、座前對位 | [#396](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/396)、[#401](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/401)、[#427](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/427)、[#431](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/431)、[#441](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/441)、[#442](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/442)、[#453](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/453) | 單元測試、平面模擬（[來回](../validation/errand-round-trip-sim-2026-12-24.md)、[座前對位](../validation/dock-align-sim-2026-12-24.md)） | 有，`6f699b25` | 沒有；新版導航還沒有開過車 |
+| 走路速度跟著設定（§1.7） | [#508](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/508) | 單元測試、平面模擬 | 有，`6f699b25`，設定是每秒 6 公分 | 沒有 |
+| 走到一半有人講話就等（§1.6 第 3 項） | [#428](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/428)、[#430](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/430)、[#432](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/432) | 單元測試、合成語音 | 有，`6f699b25`；語音 `12dee435` | 沒有 |
+| 傾角停車（§4.2） | [#345](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/345)、[#347](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/347) | 單元測試 | 有，`6f699b25` | 沒有；實機未校正（§10.2） |
+| 感知：看門口、看標籤 | [#393](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/393)、[#446](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/446) | 單元測試、合成畫面 | 有，`2a7928c6`，手動工具 | **只有座上標籤**：1.25 m 與 0.72 m 都認得到，車沒有動（[紀錄](../validation/dock-tag-onsite-2026-12-25.md)）。看門口沒有 |
+| duck-voice：播「起床了」、聽回答 | [#407](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/407)、[#408](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/408) | 單元測試、[合成語音](../validation/call-out-synthetic-2026-12-25.md)（不是辨識率） | 有，`12dee435` | 沒有 |
+| 設定頁：預約、總開關、5 趟計數 | [#388](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/388)、[#400](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/400) | 單元測試、無頭瀏覽器（假 duckd） | 有，`6f699b25` | 沒有 |
+| Nous：用說的預約、Mac 通知 | [AIOS #185](https://github.com/pcpcchen-coder/AIOS/pull/185) | 對模擬鴨子的測試（mock） | 不在鴨子上（在 Mac） | 沒有；也沒有接真的 duckd 測過 |
+
+- **版本依據**：duckd、設定頁、導航見 [A 線 12-27 晚上的紀錄](../companion/progress/a-body.md)；感知見[更新清單](../pi-update-checklist-2026-12-25.md)。表裡的 PR 都用 git 核對過，包含在各自的版本裡。
+- **開關**：最近一次有寫明「叫人起床、回充電座的開關都沒有打開」的是 A 線 12-26 的紀錄；之後沒有打開的紀錄。
+
+**還沒寫的**：「現在去叫」的對外入口（duckd 裡面的函式有了，設定頁與 Nous 還不能用，所以 5 趟現在累計不起來）、由 Nous 說〈人名〉（協定已合併，[#425](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/425)，兩端還沒做）、每天重複的預約（§3.6，提案）。
+
+**開始實走之前還缺**：正式音檔、傾角停車的實機校正、雙目校正與紙箱停車測試、停止句門檻的實測（§10.2 甲）；自己回座另外看 §8.1。連續 5 趟目前是 0 趟。
 
 ## 1. 背景與使用者的話
 
@@ -109,7 +133,7 @@ A 線或整合線補的規則（**不是使用者逐條決定的**）：
 - 已經在房間的那一趟沒有走路，不算進 §10.2 的連續 5 趟。
 - 「我繼續走了」一張單子最多說 5 次（暫定）。
 
-現況：第 1、2 項的程式已合併（只有單元測試與模擬，沒有上 Pi、沒有實機）。第 3 項 duckd 那一半在 PR #430，導航那一半在 PR #428 還沒通過審查，**合併前不會等**；正式音檔也還沒錄。
+現況（2026-12-27）：三項的程式都已合併、放上鴨子，只有單元測試與模擬，沒有在實機驗證（§0.1）。「我繼續走了」的正式音檔還沒錄。
 
 同樣是設計決定，不是任何硬體動作的同意。
 
@@ -128,6 +152,8 @@ A 線或整合線補的規則（**不是使用者逐條決定的**）：
 同樣是設計決定，不是任何硬體動作的同意。
 
 ## 2. 現況與缺口（2026-12-24 查程式與文件，v2 `929b35be`）
+
+這張表是寫程式之前的盤點，保留當時的寫法；現在做到哪裡看 §0.1。
 
 | # | 要有的 | 現況 | 誰 |
 |---|---|---|---|
@@ -662,5 +688,5 @@ C 線與整合線建議過「刻意試過各種情況都處理對」才開放，
 
 ## 16. 驗證層級
 
-- 本文是設計。§2 是讀程式與文件的結果；第 1 項的數字來自合成地圖上的出發前檢查（起點誤差 0.02 m、0.05 rad）。
+- 本文是設計，各部分的程式驗證到哪一層見 §0.1。§2 是讀程式與文件的結果；第 1 項的數字來自合成地圖上的出發前檢查（起點誤差 0.02 m、0.05 rad）。
 - 其他數值（10 分鐘、50 張、30 天、5 秒、2 分鐘等）都是暫定，沒有量測依據。連續 5 趟是使用者定的，不是算出來的可靠度。
