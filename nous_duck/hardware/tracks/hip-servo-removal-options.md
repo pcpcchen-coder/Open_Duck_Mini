@@ -12,7 +12,7 @@
 
 > 「拆髖舵機的選項：先只拔線 ／等有空做假髖塊換上」
 
-- **現在做方案 0**：[拔線步驟](hip-cable-unplug.md)。程式要先更新到鴨子上（[PR 530](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/530)，還沒合併）。
+- **現在做方案 0**：[拔線步驟](hip-cable-unplug.md)。程式要先更新到鴨子上（[PR 530](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/530)，已合併、還沒更新到鴨子）。
 - **有空再換方案 B**：[假髖塊的零件、列印與換法](hip-block.md)。
 - D、E 不做。A、C 沒有被選，留作比較紀錄。
 
@@ -170,7 +170,7 @@
 - 電壓與溫度的判斷取「在線各顆」的中位數或最高值，少四顆不會壞。
 - `duck_config.json` 裡這四顆的偏移**留著不要刪**，裝回腿時還要用。
 
-**更新（2026-12-27）**：A 線已經照上表寫好，在 [PR 530](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/530)，還沒合併、還沒更新到鴨子上。以下依據是那個 PR 的設計，只有單元測試和模擬匯流排，沒有實機：
+**更新（2026-12-27）**：A 線已經照上表寫好，在 [PR 530](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/530)，已合併、還沒更新到鴨子上。上表的行號與「現在的行為」是那個 PR 之前的。以下依據是那個 PR 的設計，只有單元測試和模擬匯流排，沒有實機：
 
 - `body_profile.json` 多一個可以不寫的 `hips`：`wired`（預設，和現在一樣）、`unwired`（留在身上、沒接線）、`removed`（已拆掉）。
 - **更新程式和拔線不必同一次做**：新程式配舊設定、線還接著，頭照常能用。

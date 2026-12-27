@@ -49,7 +49,7 @@ STL 已經擺好方向，直接切片。建議設定（**沒有印過**，是照
 
 裝回後要重查，因為重新鎖過就可能差一點點：BNO055 的角度校正、充電座觸點有沒有對上、看標籤定位準不準、低頭看路的畫面。拆下來的四顆舵機貼上 ID，裝回腿時還要用。
 
-換好後請 A 線把 `~/duck/body_profile.json` 的 `hips` 從 `unwired` 改成 `removed`。兩個值的行為一樣，只有顯示的文字不同，所以不急（[PR 530](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/530) 的設計，還沒合併）。
+換好後請 A 線把 `~/duck/body_profile.json` 的 `hips` 從 `unwired` 改成 `removed`。兩個值的行為一樣，只有顯示的文字不同，所以不急（[PR 530](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/530) 的設計，已合併、還沒更新到鴨子）。
 
 ## 動手前要確認的（待確認）
 
