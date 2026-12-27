@@ -14,6 +14,8 @@ from .params import EyeParams, ease_in_out, lerp, with_
 
 TRANSITION_S = 0.22
 BLINK_S = 0.16
+BLINK_SEEN = 0.5  # 閉合到這個程度才算「看得到眨眼」
+BLINK_REOPEN_S = 0.08  # 眨眼曲線從這裡開始張開
 
 
 def blink_closure(dt: float) -> float:
@@ -47,6 +49,7 @@ class EyeAnimator:
         self._action_t = 0.0
         self._next_blink = t0 + self._blink_gap(self._cur)
         self._blink_t: float | None = None
+        self._blink_seen = True  # 這一次眨眼已經有一幀畫到閉眼（或不需要補）
         self._auto_blink = True
         self._wander_from = (0.0, 0.0)
         self._wander_to = (0.0, 0.0)
@@ -154,15 +157,22 @@ class EyeAnimator:
         # 自動眨眼（動作進行中不眨）
         if self._action is None and self._cur.blink is not None:
             if self._auto_blink and self._blink_t is None and t >= self._next_blink:
-                self._blink_t = t
+                self._blink_t, self._blink_seen = t, False
             if self._blink_t is not None:
                 c = blink_closure(t - self._blink_t)
+                # 幀距太長時（約 8 fps 以下），閉眼會整個落在兩幀之間：開始張開了還沒畫到過，這一幀就直接畫閉眼。
+                # 不多畫幀；代價是閉眼會停到下一幀（5 fps 是 0.2 秒、2 fps 是 0.5 秒）
+                if not self._blink_seen and c < BLINK_SEEN and t - self._blink_t >= BLINK_REOPEN_S:
+                    c = 1.0
+                self._blink_seen = self._blink_seen or c >= BLINK_SEEN
                 if t - self._blink_t > BLINK_S:
                     self._blink_t = None
                     self._next_blink = t + self._blink_gap(self._cur)
-                elif L.shape not in ("arc_up", "arc_down"):
+                if c > 0.0 and L.shape not in ("arc_up", "arc_down"):
                     L = with_(L, upper=max(L.upper, c), lower=max(L.lower, c * 0.3))
                     R = with_(R, upper=max(R.upper, c), lower=max(R.lower, c * 0.3))
+        else:
+            self._blink_seen = True  # 被動作或不眨眼的表情打斷：回來時不補
 
         sound, self._pending_sound = self._pending_sound, None
         return Frame(L, R, ov, self.expression, sound)

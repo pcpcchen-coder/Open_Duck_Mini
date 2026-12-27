@@ -1,5 +1,7 @@
 """動畫：眨眼、注視、過場、動作型表情、音效觸發、不假裝。"""
 
+import numpy as np
+
 from duck_eyes import EXPRESSIONS, EyeAnimator, Inputs
 from duck_eyes.animator import BLINK_S, blink_closure
 
@@ -133,15 +135,69 @@ def test_turning_off_mid_blink_finishes_that_blink_only():
     assert {u for _, u in _run(b, t + 0.3, t + 30)} == {base}
 
 
-def test_which_frame_rates_show_a_blink():
-    """現況（2026-12-27 計算）：眨眼從某一幀當下開始，下一幀在 1/fps 秒後；閉合 ≥ 0.5 只在第 0.03～0.12 秒。
-    所以幀距固定時 8 fps 以下一次都畫不到，9 fps 以上每次都畫得到。改了低幀率的畫法，這裡要跟著改。"""
+def _blinks(fps, name="neutral", seconds=300, catch_up=True):
+    """幀距固定地跑，回傳（每一幀的左眼, [(眨眼開始時間, 這一次閉合 ≥ 0.5 的幀數)]）。catch_up=False＝沒有補閉眼的原本畫法。"""
+    anim, frames, shown = EyeAnimator(name, seed=1), [], {}
+    if not catch_up:
+        anim._blink_seen = True
+    for k in range(seconds * fps):
+        if not catch_up:
+            anim._blink_seen = True
+        before = anim._blink_t
+        left = anim.frame(k / fps).left
+        frames.append(left)
+        start = anim._blink_t if anim._blink_t is not None else before
+        if start is not None:
+            shown[start] = shown.get(start, 0) + (left.upper >= 0.95 if fps <= 8 else left.upper >= 0.5)
+    return frames, sorted(shown.items())
+
+
+def test_every_frame_rate_shows_each_blink():
+    """眨眼從某一幀當下開始，閉合 ≥ 0.5 只在第 0.03～0.12 秒：8 fps 以下下一幀來得太晚，改成補一幀閉眼。"""
     for fps in range(2, 21):
-        anim, peaks, cur = EyeAnimator("neutral", seed=1), {}, None
-        for k in range(300 * fps):
-            anim.frame(k / fps)
-            cur = anim._blink_t
-            if cur is not None:
-                peaks[cur] = max(peaks.get(cur, 0.0), blink_closure(k / fps - cur))
-        seen = [p >= 0.5 for p in peaks.values()]
-        assert len(seen) > 30 and (all(seen) if fps >= 9 else not any(seen)), fps
+        _, blinks = _blinks(fps)
+        blinks = blinks[:-1]  # 最後一次可能還沒眨完
+        assert len(blinks) > 30 and all(n >= 1 for _, n in blinks), fps
+        if fps <= 8:
+            assert all(n == 1 for _, n in blinks), fps  # 只補一幀，下一幀就張開
+
+
+def test_low_fps_catch_up_changes_nothing_else():
+    """9 fps 以上逐幀和原本相同；8 fps 以下眨眼的時間表相同（不多眨），只有補的那一幀不同。"""
+    for fps in range(2, 21):
+        new, nb = _blinks(fps)
+        old, ob = _blinks(fps, catch_up=False)
+        assert [t for t, _ in nb] == [t for t, _ in ob] and len(new) == len(old), fps
+        diff = sum(a != b for a, b in zip(new, old))
+        assert diff == 0 if fps >= 9 else 0 <= len(nb) - diff <= 1, fps
+
+
+def test_irregular_frames_still_show_the_blink():
+    """幀距不固定（9 fps、每幀晚 0～40 ms）時也看得到，不是只看設定的幀率。"""
+    rng = np.random.default_rng(0)
+    anim, seen, cur = EyeAnimator("neutral", seed=1), {}, None
+    for k in range(9 * 300):
+        cur = anim._blink_t
+        up = anim.frame(k / 9 + float(rng.uniform(0, 0.04))).left.upper
+        start = anim._blink_t if anim._blink_t is not None else cur
+        if start is not None:
+            seen[start] = max(seen.get(start, 0.0), up)
+    assert len(seen) > 30 and all(u >= 0.5 for u in list(seen.values())[:-1])
+
+
+def test_no_late_blink_after_interruption():
+    """眨眼剛開始就被眨單眼或閉眼的表情打斷：回來時不補一個遲到的閉眼。"""
+    for name, back in (("wink", None), ("joy", "neutral")):
+        anim, k = EyeAnimator("neutral", seed=1), 0
+        while anim._blink_t is None:
+            anim.frame(k / 5)
+            k += 1
+        anim.set_expression(name, k / 5)
+        for _ in range(10):
+            anim.frame(k / 5)
+            k += 1
+        if back:
+            anim.set_expression(back, k / 5)
+            anim.frame(k / 5)
+            k += 2
+        assert anim.frame(k / 5).left.upper < 0.5, name
