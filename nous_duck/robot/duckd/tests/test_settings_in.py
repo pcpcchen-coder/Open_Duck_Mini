@@ -55,7 +55,8 @@ def test_startup_values_come_from_settings_and_are_reported(tmp_path):
     assert h.core.sound.cfg.settle_s == 1.4 and h.core.features["gestures"] is False
     report = json.loads((tmp_path / "applied" / "duckd.json").read_text())
     duckd_keys = {s.key for s in schema.SETTINGS if s.consumer == "duckd"}
-    assert set(report["values"]) == duckd_keys  # 每一項 duckd 的設定都有回報
+    # 每一項 duckd 的設定都有回報。語音移動速度先由 duckd 支援，設定頁打開它（consumer 變成 duckd）前後都要過
+    assert set(report["values"]) == duckd_keys | {"motion.voice_speed_cm_s"}
     assert report["values"]["head.speed_deg_s"] == 45.0 and report["values"]["hearing.settle_s"] == 1.4
     assert all(report["values"][k] == v for k, v in store.load().values.items() if k in duckd_keys)
     # 之後改了「要重啟」的項目：回報的仍是啟動時的值（設定頁才會顯示「要重啟」）

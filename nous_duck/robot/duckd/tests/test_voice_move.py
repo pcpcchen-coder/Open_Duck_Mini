@@ -10,6 +10,7 @@ import pytest
 from conftest import make_harness
 from test_tracks import DRIVE_IDS, steps_written
 from test_tracks_heading import rig as track_rig
+from test_tracks_low_voltage import feed_voltages
 from test_voice_mission import FakeVoice
 from test_wake import wake
 
@@ -151,6 +152,45 @@ def test_set_speed_is_clamped_to_the_hard_limits_in_duckd(r, asked, used):
 def test_unusable_speed_keeps_the_current_one(r, bad):
     r.core.drive_moves.set_speed(bad)
     assert r.core.drive_moves.speed_mps == 0.06
+
+
+KEY = "motion.voice_speed_cm_s"
+
+
+@pytest.mark.parametrize("value, cm, mps", [
+    (3, 3, 0.03), (6, 6, 0.06), (7, 7, 0.07), (11, 11, 0.11),
+    (12, 11, 0.11), (100, 11, 0.11), (0, 3, 0.03), (-5, 3, 0.03),
+    (8.0, 8, 0.08), (7.6, 8, 0.08), (7.4, 7, 0.07),
+    (None, 6, 0.06), ("9", 6, 0.06), (True, 6, 0.06), (float("nan"), 6, 0.06), (float("inf"), 6, 0.06), ([9], 6, 0.06),
+])
+def test_settings_page_speed_is_whole_centimetres_and_reports_what_is_used(r, value, cm, mps):
+    r.core.apply_settings({KEY: 9})  # 先換掉預設，才看得出不能用的值有沒有回到 6
+    applied = r.core.apply_settings({KEY: value})
+    assert applied[KEY] == cm and type(applied[KEY]) is int
+    assert r.core.drive_moves.speed_mps == mps
+    assert r.core._hello()["move_limits"]["speed_mps"] == mps
+
+
+def test_without_the_setting_the_speed_is_six_centimetres(r):
+    assert r.core.settings_applied()[KEY] == 6
+    r.core.apply_settings({KEY: 9})
+    assert r.core.apply_settings({})[KEY] == 6
+
+
+@pytest.mark.parametrize("kind", ["drive_servo", "pi_under_voltage"])
+def test_low_voltage_at_the_top_speed_is_reported_as_low_voltage(r, kind):
+    """電量低時高速比較容易欠壓停車：結果要寫真正的原因，不能只寫失敗。"""
+    r.core.apply_settings({KEY: 11})
+    r.converse().go({"distance_m": 0.5})
+    r.run(1)
+    if kind == "drive_servo":
+        feed_voltages(r.bus, [7.2] * 8)
+    else:
+        r.core.read_throttled = lambda: 0x1
+    r.run(3)
+    e = r.done()
+    assert (e["data"]["result"], e["reason"], e["data"]["cause"]) == ("failed", "low_voltage", kind)
+    assert 0 < e["data"]["actual"]["distance_m"] < 0.5 and r.tracks.state == "off"
 
 
 def test_speed_change_applies_to_the_next_move_only(r):

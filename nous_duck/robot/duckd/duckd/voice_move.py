@@ -43,6 +43,8 @@ SPEED_MIN_MPS = 0.03  # 控制台 2026-12-19 實機走過 0.03；更慢沒試過
 #: 寫死的硬上限：設定頁、Nous 給再大都夾到這裡。0.11 是使用者 2026-12-19 訂的最高速（ADR-0027 §2.6），
 #: 低於履帶本機硬上限 0.1195 m/s，留一點給直行的航向修正。只有推算停得住，語音移動還沒有用這個速度實機跑過。
 SPEED_CAP_MPS = 0.11
+#: 設定頁的 key：整數公分／秒（除以 100 就是 m/s）。E 線與 A 線 2026-12-27 對齊
+SPEED_KEY = "motion.voice_speed_cm_s"
 #: 出發前的電壓（濾波後，頭出力中）至少要多少。使用者 2026-12-25：「把門檻降低到7.2V」（原本和導航同一個 7.8 V）。
 #: 只用在這裡；導航與委託單的出發門檻不變（voice_mission.START_MIN_V）。行駛中 `TrackDrive` 的低電壓停車（預設 7.3 V）
 #: 也不變，所以接近 7.2 V 時可能受理了、走沒幾步就停（`failed`、`low_voltage`）。
@@ -89,6 +91,15 @@ class VoiceMoves:
         不是有限的數字就維持原本的值。"""
         if isinstance(mps, (int, float)) and not isinstance(mps, bool) and math.isfinite(mps):
             self.speed_mps = round(min(max(float(mps), SPEED_MIN_MPS), SPEED_CAP_MPS), 4)
+
+    def set_speed_cm_s(self, value) -> None:
+        """設定 `SPEED_KEY`。沒有這個 key（None）、型別不對、不是有限的數字：用預設的 6 公分／秒。"""
+        ok = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+        self.set_speed(round(value) / 100.0 if ok else SPEED_MPS)
+
+    @property
+    def speed_cm_s(self) -> int:
+        return round(self.speed_mps * 100)
 
     @property
     def available(self) -> bool:
