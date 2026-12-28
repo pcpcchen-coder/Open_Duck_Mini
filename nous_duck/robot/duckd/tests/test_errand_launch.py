@@ -430,7 +430,7 @@ def test_low_battery_after_calling_stays(make):
     r = make(return_home=True)
     eid = r.arrive()
     r.caller.end("answered")
-    r.core.missions._body_code = lambda now: "low_voltage"
+    r.core.missions._body_code = lambda now, *a: "low_voltage"
     r.go(el.PREPARE_MAX_S + 5)
     result, _, out = r.end(eid)
     assert result == "completed" and out["return_reason"] == "low_voltage" and len(r.procs) == 1

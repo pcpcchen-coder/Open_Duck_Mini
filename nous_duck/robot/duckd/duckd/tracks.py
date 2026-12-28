@@ -246,6 +246,14 @@ class TrackDrive:
                 "pi": {"throttled": self.pi_throttled, "monitored": self.pi_throttled is not None,
                        "unmonitored_s": round(self.pi_unmonitored_s, 1)}}
 
+    def start_blocked(self, now: float, source: str) -> str | None:
+        """現在送 `start` 會因為低電壓保留期或航向被拒絕的代碼；沒有就 None。只看快取，不碰匯流排、不改狀態（說明用）。
+        傾角看 `tilt_problem`；匯流排與校正要真的 `start` 才知道。"""
+        if self._low_v_hold(now, source) is not None:
+            return "low_voltage"
+        heading = self.core.heading_problem(now)
+        return None if heading is None else heading[0]
+
     def tilt_problem(self, now: float, source: str) -> tuple[str, str] | None:
         """傾角不讓這個來源開車的原因 (代碼, 給人看的話)。傾斜擋所有來源；讀不到只擋任務（旁邊不一定有人）。"""
         if self.tilt_source is None:
