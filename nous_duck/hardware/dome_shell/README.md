@@ -97,6 +97,8 @@
 
 **選配：左側投影機艙**。左側的側殼與鎖架換成另一版，外面多一個艙放小投影機，投影在前方地面。見 [`projector/`](projector/README.md)。
 
+**選配：開燈窗的圓肚**。取代 `belly.stl`，螺絲和外形一樣，前面多一個給鴨子燈用的窗。見 [`belly_window/`](belly_window/README.md)。
+
 ## 5. 列印
 
 印表機 Bambu Lab X1C，PLA，STL 在 [`stl/`](stl/)，已經轉成列印方向。
