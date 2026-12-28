@@ -16,7 +16,8 @@
   讀取執行緒讀到空值時才看操作模式：連續 `RESET_READS` 次、跨 `RESET_CONFIRM_S` 以上都不是 NDOF 才算重置
   （單次失敗、I2C 沒回應都不算），再重跑一次和開機一樣的初始化。之後連續 `SETTLE_S` 都有效才開始給航向，
   零點偏差由 `track_core` 重估，兩個都好之前履帶一律不能開；停掉的任務**不會**自動續走。
-  `REINIT_WINDOW_S` 內最多 `REINIT_MAX` 次，再重置就停止重試（要重啟 duckd）：那是接頭或供電的問題，不該一直蓋過去。
+  `REINIT_WINDOW_S` 內前 `REINIT_MAX` 次立刻做；再重置就和上一次隔滿 `REINIT_COOLDOWN_S` 才做，一直重複、不放棄
+  （2026-12-28；原本 3 次後停止重試，要重啟 duckd 才恢復，那是我們自訂的限制）。冷卻中沒有航向也沒有傾角，履帶照樣不能開。
 - 打不開（沒有函式庫、I2C 被占用、沒接）：照實記下原因，履帶一律 `imu_unavailable` 不能開；不自動重試
   （重開 duckd 才會再試）。
 
@@ -25,6 +26,7 @@ A 線的實驗腳本驗過（陀螺儀 z 軸、單位、正負號）。
 """
 from __future__ import annotations
 
+import datetime
 import logging
 import math
 import threading
@@ -52,13 +54,18 @@ STALE_S = 1.0
 CHECKED_VERSION = "5.4.13"
 
 
-#: 晶片重置的判斷與重新初始化（初始值，沒有在實機校準）
+#: 晶片重置的判斷與重新初始化（全部是自訂的初始值，沒有在實機校準）
 NDOF_MODE = 0x0C
 RESET_READS = 3
 RESET_CONFIRM_S = 0.5
 SETTLE_S = 5.0
 REINIT_MAX = 3
 REINIT_WINDOW_S = 600.0
+#: `REINIT_WINDOW_S` 內滿 `REINIT_MAX` 次之後，每次重新初始化至少隔這麼久。固定不拉長：重試只占用讀取執行緒約 0.8 s，
+#: 那時本來就沒有讀值；拉長只會讓接頭好了之後等更久
+REINIT_COOLDOWN_S = 30.0
+#: 一直救不回來時，每幾次重新初始化記一次 WARNING（其他記 DEBUG），免得洗版
+REINIT_LOG_EVERY = 20
 
 
 class ImuOpenError(Exception):
@@ -128,8 +135,10 @@ class DuckdImu:
     """duckd 的 BNO055：航向來源（`gyro`，給 track_core）＋畫面用的讀值（`status`，給 imu-status）。"""
 
     def __init__(self, *, opener: Callable = open_bno055, reinit: Callable = reinit_bno055, calibration_path=None,
-                 clock: Callable[[], float] = time.monotonic, start_thread: bool = True):
+                 clock: Callable[[], float] = time.monotonic, start_thread: bool = True,
+                 today: Callable[[], datetime.date] = datetime.date.today):
         self.clock = clock
+        self._today = today
         self.calibration: ImuCalibrationStatus = load_imu_calibration(calibration_path)
         self.gyro: BackgroundGyro | None = None
         self.error: str | None = None
@@ -150,7 +159,11 @@ class DuckdImu:
         self._settling = False  # 重新初始化之後，還沒連續有效滿 SETTLE_S
         self._settle_t0: float | None = None
         self._settle_skips = 0  # 等穩定時故意不給航向的筆數（不算讀取錯誤）
-        self.reinit = {"count": 0, "failed": 0, "last_t": None, "last_state": None, "gave_up": False}
+        self._retry_at: float | None = None  # 冷卻到什麼時候；None＝沒有在冷卻
+        self._down = False  # 重置過、還沒恢復（連續有效滿 SETTLE_S 才算恢復）
+        self._resets_day: tuple[datetime.date, int] | None = None  # (日期, 那天重置幾次)
+        # count＝重新初始化幾次；resets＝重置幾次（從重置到恢復算一次）。都從 duckd 啟動算起
+        self.reinit = {"count": 0, "failed": 0, "last_t": None, "last_state": None, "resets": 0}
         try:
             self._dev, self._close, self.note = opener()
         except ImuOpenError as exc:
@@ -208,13 +221,14 @@ class DuckdImu:
             if now - self._settle_t0 < SETTLE_S:
                 self._settle_skips += 1
                 return None
-            self._settling = False
+            self._settling = self._down = False
+            self._retry_at = None
             log.warning("IMU：重新初始化後連續 %g s 有效，恢復給航向（零點偏差要靜止重估才能開車）", SETTLE_S)
         return float(g[2])
 
     def _check_reset(self) -> bool:
         """讀到空值時呼叫（讀取執行緒）：是不是晶片重置了；是就重新初始化。回傳這一筆是不是拿去做初始化了。"""
-        if self.reinit["gave_up"]:
+        if self._retry_at is not None and self.clock() < self._retry_at:
             return False
         state = chip_state(self._dev)
         now = self.clock()
@@ -229,19 +243,31 @@ class DuckdImu:
         self._bad_t0, self._bad_n = None, 0
         regs = "操作模式 0x{mode:02X}、系統狀態 0x{sys_status:02X}、系統錯誤 0x{sys_error:02X}".format(**state)
         self._attempts = [t for t in self._attempts if now - t < REINIT_WINDOW_S]
+        fresh = not self._down  # 這是新的一次重置，不是上一次還沒救回來
         with self._lock:
             self.reinit["last_state"] = state
-        if len(self._attempts) >= REINIT_MAX:
-            with self._lock:
-                self.reinit["gave_up"] = True
-            log.error("IMU：晶片又重置（%s），%g 分鐘內已經重新初始化 %d 次，不再重試；接頭或供電可能不穩，"
-                      "履帶不能開，處理好後重啟 duckd", regs, REINIT_WINDOW_S / 60, len(self._attempts))
+            if fresh:
+                self._down = True
+                self.reinit["resets"] += 1
+                day = self._today()
+                self._resets_day = (day, 1 + (self._resets_day[1] if self._resets_day and self._resets_day[0] == day else 0))
+        if len(self._attempts) >= REINIT_MAX and now - self._attempts[-1] < REINIT_COOLDOWN_S:
+            # 冷卻中也算「還沒恢復」：萬一晶片自己回來，照樣要連續有效滿 SETTLE_S、零點偏差重估
+            self._settling, self._settle_t0 = True, None
+            self._retry_at = self._attempts[-1] + REINIT_COOLDOWN_S
+            self.gyro.new_epoch()
+            log.log(logging.WARNING if fresh or len(self._attempts) == REINIT_MAX else logging.DEBUG,
+                    "IMU：晶片又重置（%s），%g 分鐘內已經重新初始化 %d 次，冷卻 %.0f s 後再試；這段時間履帶不能開",
+                    regs, REINIT_WINDOW_S / 60, len(self._attempts), self._retry_at - now)
             return False
+        self._retry_at = None
         self._attempts.append(now)
         with self._lock:
             self.reinit["count"] += 1
             self.reinit["last_t"] = now
-        log.warning("IMU：晶片重置過（%s），重新初始化第 %d 次；接頭或供電可能不穩", regs, self.reinit["count"])
+        loud = fresh or len(self._attempts) <= REINIT_MAX or self.reinit["count"] % REINIT_LOG_EVERY == 0
+        level = logging.WARNING if loud else logging.DEBUG
+        log.log(level, "IMU：晶片重置過（%s），重新初始化第 %d 次；接頭或供電可能不穩", regs, self.reinit["count"])
         self._settling, self._settle_t0 = True, None
         self.gyro.new_epoch()
         try:
@@ -249,7 +275,7 @@ class DuckdImu:
         except Exception as exc:  # noqa: BLE001 失敗就等下一輪判斷，次數照算
             with self._lock:
                 self.reinit["failed"] += 1
-            log.warning("IMU：重新初始化失敗：%s: %s", type(exc).__name__, exc)
+            log.log(level, "IMU：重新初始化失敗：%s: %s", type(exc).__name__, exc)
         return True
 
     def tilt(self) -> tuple[float, float] | None:
@@ -257,6 +283,32 @@ class DuckdImu:
         with self._lock:
             got = self._tilt
         return None if got is None or self.clock() - got[1] > TILT_STALE_S else got
+
+    def reinit_view(self, now: float | None = None) -> dict:
+        """重置與重新初始化的現況（`imu-status` 的 `reinit`、`status` 的 `imu`）。
+
+        `state`：`normal`＝沒有在處理重置（不代表有讀值，讀值看 `ok`）；`settling`＝剛重新初始化，等連續有效；
+        `cooldown`＝等 `retry_in_s` 秒後再試。`resets_today` 是今天、而且這次 duckd 啟動以來的次數。"""
+        now = self.clock() if now is None else now
+        with self._lock:
+            out = dict(self.reinit)
+            day = self._resets_day
+        last_t, retry_at, settling = out.pop("last_t"), self._retry_at, self._settling
+        # 冷卻時間到了、還在確認是不是重置（約 0.5 s）：照樣是 cooldown、0 秒
+        out.update(state="cooldown" if retry_at is not None else "settling" if settling else "normal",
+                   retry_in_s=None if retry_at is None else round(max(0.0, retry_at - now), 1),
+                   resets_today=day[1] if day is not None and day[0] == self._today() else 0,
+                   settling=settling and retry_at is None,
+                   last_age_s=None if last_t is None else round(now - last_t, 1))
+        return out
+
+    def summary(self, now: float | None = None) -> dict:
+        """給 `duckd-ctl status` 的簡短版：有沒有讀值、重置處理到哪裡。"""
+        now = self.clock() if now is None else now
+        with self._lock:
+            valid_t = self._gyro_valid_t
+        return {"ok": valid_t is not None and now - valid_t <= STALE_S and not self._settling,
+                "error": self.error, "reinit": self.reinit_view(now)}
 
     def status(self, now: float | None = None, heading: dict | None = None) -> dict:
         """imu-status：J 線計畫 §3 的欄位。`heading` 是 track_core 的 heading_snapshot（有的話補 bias_ready）。"""
@@ -272,10 +324,7 @@ class DuckdImu:
             g3 = self._gyro3
             valid_t = self._gyro_valid_t
             extra = dict(self._extra)
-            reinit = dict(self.reinit)
-        settling = self._settling and not reinit["gave_up"]
-        last_t = reinit.pop("last_t")
-        reinit.update(settling=settling, last_age_s=None if last_t is None else round(now - last_t, 1))
+        reinit = self.reinit_view(now)
 
         def field(name, nd):
             got = extra.get(name)
@@ -310,11 +359,10 @@ class DuckdImu:
             **base,
         }
         if not fresh:
-            if reinit["gave_up"]:
-                out["error"] = (f"IMU 一直重置，{REINIT_WINDOW_S / 60:g} 分鐘內重新初始化 {REINIT_MAX} 次後停止重試："
-                                "檢查接頭與供電，再重啟 duckd")
-            elif settling:
-                out["error"] = f"IMU 重置過（累計 {reinit['count']} 次），重新初始化後等連續 {SETTLE_S:g} s 有效"
+            if reinit["state"] == "cooldown":
+                out["error"] = f"IMU 一直重置（累計 {reinit['resets']} 次），冷卻中，{reinit['retry_in_s']:.0f} 秒後再試"
+            elif reinit["settling"]:
+                out["error"] = f"IMU 重置過（累計 {reinit['resets']} 次），重新初始化後等連續 {SETTLE_S:g} s 有效"
             elif g3 is not None and now - g3[0] <= STALE_S:
                 out["error"] = "IMU 有回應但沒有有效的值（可能斷電重置過）"
             else:

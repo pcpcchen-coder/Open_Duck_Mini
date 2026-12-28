@@ -11,6 +11,7 @@
 - drive-status 有 heading、applied、turn；里程轉角用陀螺儀。
 - imu-status：同一條讀取執行緒輪流讀 euler／accel／校正／溫度；打不開照實回報。
 """
+import datetime
 import json
 
 from conftest import make_harness
@@ -443,7 +444,7 @@ def test_imu_reset_is_reinitialised_and_waits_until_stable(tmp_path, caplog):
     run_for(4.0)
     st = imu.status(clock.t)
     assert not st["ok"] and "重新初始化後等" in st["error"] and imu.gyro.read(clock.t) is None
-    assert st["reinit"]["settling"] and st["reinit"]["count"] == 1 and not st["reinit"]["gave_up"]
+    assert st["reinit"]["settling"] and st["reinit"]["count"] == 1 and st["reinit"]["state"] == "settling"
     errors = st["read_errors"]
     run_for(1.2)
     st = imu.status(clock.t)
@@ -475,23 +476,80 @@ def test_imu_dropout_while_settling_restarts_the_wait(tmp_path):
     assert imu.gyro.read(clock.t) is not None and len(calls) == 1
 
 
-def test_imu_gives_up_after_repeated_resets(tmp_path, caplog):
+def test_imu_cools_down_then_retries_by_itself(tmp_path, caplog):
+    """2026-12-28：以前 10 分鐘內 3 次後就停止重試，要重啟 duckd。現在隔滿 30 秒自動再試；沒恢復前照樣沒有航向與傾角。"""
+    imu, dev, clock, calls, run_for = resettable(tmp_path)
+    assert imu.reinit_view(clock.t)["state"] == "normal"
+    for _ in range(3):
+        dev._mode = 0x00
+        run_for(6.0)
+    assert len(calls) == 3 and imu.summary(clock.t)["ok"]  # 前三次立刻救
+    dev._mode = 0x00
+    run_for(1.0)
+    st = imu.status(clock.t)
+    assert len(calls) == 3 and st["reinit"]["state"] == "cooldown" and 20 < st["reinit"]["retry_in_s"] < 30
+    assert not st["ok"] and "冷卻中" in st["error"] and not imu.summary(clock.t)["ok"]
+    assert imu.gyro.read(clock.t) is None and imu.tilt() is None
+    epoch = imu.gyro.epoch
+    run_for(st["reinit"]["retry_in_s"] - 0.1)
+    assert len(calls) == 3 and imu.gyro.read(clock.t) is None  # 冷卻完之前不碰晶片
+    run_for(1.0)
+    assert len(calls) == 4 and imu.gyro.read(clock.t) is None  # 救回來也要先等連續有效 5 秒
+    assert imu.reinit_view(clock.t)["state"] == "settling" and imu.gyro.epoch > epoch
+    run_for(5.2)
+    st = imu.status(clock.t)
+    assert st["ok"] and imu.gyro.read(clock.t) is not None and imu.tilt() is not None
+    assert st["reinit"]["state"] == "normal" and st["reinit"]["retry_in_s"] is None
+    assert st["reinit"]["resets"] == st["reinit"]["resets_today"] == 4 and st["reinit"]["count"] == 4
+    assert sum("後再試" in m for m in caplog.messages) == 1
+
+
+def test_imu_quick_retries_come_back_after_the_window(tmp_path):
+    imu, dev, clock, calls, run_for = resettable(tmp_path)
+    for _ in range(3):
+        dev._mode = 0x00
+        run_for(6.0)
+    run_for(600.0)
+    dev._mode = 0x00
+    run_for(0.7)
+    assert len(calls) == 4 and imu.reinit_view(clock.t)["state"] == "settling"
+
+
+def test_imu_coming_back_during_cooldown_still_has_to_settle(tmp_path):
     imu, dev, clock, calls, run_for = resettable(tmp_path)
     for _ in range(4):
         dev._mode = 0x00
         run_for(6.0)
-    st = imu.status(clock.t)
-    assert len(calls) == 3 and st["reinit"]["gave_up"] and st["reinit"]["count"] == 3
-    assert not st["ok"] and "停止重試" in st["error"] and imu.gyro.read(clock.t) is None
-    assert sum("不再重試" in m for m in caplog.messages) == 1  # 只記一次
+    assert imu.reinit_view(clock.t)["state"] == "cooldown"
+    dev._mode = 0x0C  # 晶片自己回來，沒有經過重新初始化
+    run_for(4.0)
+    assert imu.gyro.read(clock.t) is None and not imu.summary(clock.t)["ok"]
+    run_for(1.2)
+    assert imu.gyro.read(clock.t) is not None and imu.reinit_view(clock.t)["state"] == "normal" and len(calls) == 3
 
 
-def test_imu_failed_reinit_counts_as_an_attempt(tmp_path):
+def test_imu_never_stops_retrying_and_does_not_flood_the_log(tmp_path, caplog):
     imu, dev, clock, calls, run_for = resettable(tmp_path, fail=True)
     dev._mode = 0x00
-    run_for(10.0)
-    st = imu.status(clock.t)
-    assert len(calls) == 3 and st["reinit"]["failed"] == 3 and st["reinit"]["gave_up"]
+    run_for(1800.0)
+    r = imu.reinit_view(clock.t)
+    assert 55 <= len(calls) <= 62 and r["failed"] == r["count"] == len(calls)  # 每 30 秒左右一次，不放棄
+    assert r["resets"] == 1 and imu.gyro.read(clock.t) is None and imu.tilt() is None  # 同一次重置，沒恢復過
+    assert sum(m.levelno >= 30 for m in caplog.records) < 20
+
+
+def test_imu_resets_today_starts_over_at_midnight(tmp_path):
+    imu, dev, clock, calls, run_for = resettable(tmp_path)
+    day = [datetime.date(2026, 12, 28)]
+    imu._today = lambda: day[0]
+    dev._mode = 0x00
+    run_for(6.0)
+    assert imu.reinit_view(clock.t)["resets_today"] == 1
+    day[0] = datetime.date(2026, 12, 29)
+    assert imu.reinit_view(clock.t)["resets_today"] == 0
+    dev._mode = 0x00
+    run_for(6.0)
+    assert imu.reinit_view(clock.t)["resets_today"] == 1 and imu.reinit_view(clock.t)["resets"] == 2
 
 
 def test_new_heading_epoch_voids_bias_and_running_turn(tmp_path):
@@ -538,6 +596,10 @@ def test_local_imu_status(tmp_path):
     h.core.imu = imu
     r = handle(h.core, None, {"cmd": "imu-status"}, now=clock.t)
     assert r["ok"] and r["gyro"][2] == 0.5 and r["bias_ready"] is None
+    st = handle(h.core, None, {"cmd": "status"}, now=h.t)["imu"]  # duckd-ctl status 看得出重置處理到哪裡
+    assert st["ok"] and st["reinit"]["state"] == "normal" and st["reinit"]["resets_today"] == 0
+    h.core.imu = None
+    assert handle(h.core, None, {"cmd": "status"}, now=h.t)["imu"] is None
 
 
 def test_odometry_read_time_and_age(tmp_path):
