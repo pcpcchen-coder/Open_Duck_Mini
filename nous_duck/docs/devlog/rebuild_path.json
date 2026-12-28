@@ -93,7 +93,8 @@
         "nous_duck/docs/architecture.md",
         "nous_duck/docs/roadmap.md",
         "nous_duck/docs/adr/ADR-0001-duck-role-in-nous.md",
-        "nous_duck/docs/handoff/handoff_summary.md"
+        "nous_duck/docs/handoff/handoff_summary.md",
+        "nous_duck/docs/tech_background.md"
       ],
       "paths": [
         "CLAUDE.md",
