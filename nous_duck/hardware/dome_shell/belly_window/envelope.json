@@ -1,0 +1,27 @@
+{
+ "window_mm": {
+  "width": 32.0,
+  "height": 22.0,
+  "center_z": 96.0,
+  "corner": 6.0
+ },
+ "weight_g": {
+  "belly": 44.5,
+  "belly_window": 43.9
+ },
+ "outside_original_outline_mm3": 0.0,
+ "lamp_overlap_mm3": 0.0,
+ "lamp_gap_mm": {
+  "led": 13.9,
+  "board": 12.0,
+  "sink": 15.3,
+  "plug": 6.2
+ },
+ "pull_off_hits_mm": [],
+ "print_size_mm": [
+  49.6,
+  183.9,
+  63.0
+ ],
+ "bridge_mm": 20.0
+}

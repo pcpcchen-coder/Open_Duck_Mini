@@ -58,8 +58,8 @@ def side_shell_left(plain: bool = False) -> Manifold:
 
 
 @lru_cache(maxsize=None)
-def belly() -> Manifold:
-    """圓肚：接在側殼前面，用箱型外殼前裙板同樣的 4 顆螺絲。頂面朝下印。"""
+def belly(slot_y: tuple[float, ...] = P.BELLY_SLOT_Y) -> Manifold:
+    """圓肚：接在側殼前面，用箱型外殼前裙板同樣的 4 顆螺絲。頂面朝下印。開燈窗的版本見 `belly_window.py`。"""
     x0 = P.SIDE_X1
     inner = belly_solid(P.WALL)
     m = belly_solid() - inner - inner.translate([0, 0, -P.WALL - 0.02])  # 底下敞開
@@ -75,7 +75,7 @@ def belly() -> Manifold:
             m -= cyl("x", (0, s * y, z), BP.M3_CLEAR / 2, x0 - 1, 200, 32)
             m -= csk_x(s * y, z, x0 + P.BELLY_SEAT_T)
     za, zb = P.BELLY_SLOT_Z
-    for y in P.BELLY_SLOT_Y:
+    for y in slot_y:
         for s in (1, -1):
             m -= Manifold.batch_hull([cyl("x", (0, s * (y + d), z), P.SLOT_W / 2, x0 + 20, 200, 24) for d, z in ((0, za), (zb - za, zb))])
     return m
