@@ -98,7 +98,9 @@ RISE_H = 0.033  # 底部開口 z 64 到上面開口中心約 z 97
 
 
 def light_out(n: int = 40000) -> float:
-    """理想散射光從窗出去的比例；其餘留在圓肚裡變成熱。"""
+    """理想散射光從窗出去的比例；其餘留在圓肚裡變成熱。
+
+    前壁當成沒有厚度的平面。用實際零件算的是 belly_position.py 的 belly_out_pct，比這裡少約 3 個百分點。"""
     rng, ok = random.Random(0), 0
     for _ in range(n):
         u, p = rng.random(), 2 * math.pi * rng.random()
@@ -130,12 +132,12 @@ def window_edge_light(lm: float) -> float:
     return lm / E.LED_LM_PER_W_LIGHT * d * d / (math.pi * (d * d + z * z) ** 2)
 
 
-def belly(ohm: float, vents: float, bad: bool = False, cover: float = 0.0) -> dict[str, float]:
-    """cover：散熱片有幾成完全不散熱（悲觀地看燈座的遮擋）。"""
+def belly(ohm: float, vents: float, bad: bool = False, cover: float = 0.0, out: float | None = None) -> dict[str, float]:
+    """cover：散熱片有幾成完全不散熱（悲觀地看燈座的遮擋）。out：從窗出去的光，不給就用 light_out()。"""
     kw = dict(E.BAD) if bad else {"amb": E.AMBIENT, "sink": E.R_SINK}
     kw["sink"] /= 1 - cover
     o, amb = E.with_resistor(ohm, **kw), kw["amb"]
-    q = o["heat_w"] + o["lm"] / E.LED_LM_PER_W_LIGHT * (1 - light_out())
+    q = o["heat_w"] + o["lm"] / E.LED_LM_PER_W_LIGHT * (1 - (light_out() if out is None else out))
     d = air_rise(q, vents, amb)
     sink_over_air = o["sink_board_c"] - amb
     top_air = d + sink_over_air  # 上升熱氣最熱也不會超過散熱片表面

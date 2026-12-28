@@ -144,13 +144,17 @@ def numbers() -> dict[str, float]:
     n["pull_off_hits"] = sum(sum((m ^ WINDOW.translate([d, 0, 0])).volume() for m in lamp.values()) > 0.5 for d in range(0, 61, 2))
     n["tall_low_z"] = min(lamp[k].bounding_box()[2] for k in ("sink", "board", "led"))
     n["tall_high_z"] = max(lamp[k].bounding_box()[5] for k in ("sink", "board", "led"))
+    # 溫度估算的出光比例改用實際零件的，每一項最多再熱幾度
+    vents = T.WINDOW_M2 + T.SLOTS_LEFT * T.SLOT_M2
+    a, b = (T.belly(5.0, vents, bad=True, out=x) for x in (None, n["belly_out_pct"] / 100))
+    n["real_out_extra_c"] = max(b[k] - a[k] for k in a if k.endswith("_c"))
     n |= copied_sizes()
     return n
 
 
 #: belly_option.md 引用的數字
 QUOTED: dict[str, float] = {
-    "c_bare_floor_pct": 38, "c_box_floor_pct": 38, "c_dome_floor_pct": 38, "belly_floor_pct": 23.5, "belly_out_pct": 54, "tall_bare_floor_pct": 44, "tall_box_floor_pct": 44,
+    "c_bare_floor_pct": 38, "c_box_floor_pct": 38, "c_dome_floor_pct": 38, "belly_floor_pct": 23.5, "belly_out_pct": 54, "real_out_extra_c": 0.04, "tall_bare_floor_pct": 44, "tall_box_floor_pct": 44,
     "c_bare_view_moving_pct": 0, "c_box_view_moving_pct": 0, "c_dome_view_moving_pct": 0, "belly_view_moving_pct": 0, "tall_bare_view_moving_pct": 0, "tall_box_view_moving_pct": 0,
     "c_bare_view_rest_pct": 100, "c_bare_view_rest_limit_pct": 100, "c_box_view_rest_pct": 100, "c_box_view_rest_limit_pct": 100, "c_dome_view_rest_pct": 0, "c_dome_view_rest_limit_pct": 0,
     "c_window_view_rest_pct": 99, "c_window_view_rest_limit_pct": 62,
@@ -223,7 +227,7 @@ def main() -> int:
         return 0
     n = numbers()
     if "--check" in sys.argv:
-        wrong = {k: (n[k], q) for k, q in quoted().items() if round(n[k], 1 if isinstance(q, float) else 0) != q}
+        wrong = {k: (n[k], q) for k, q in quoted().items() if round(n[k], len(str(q).split(".")[1]) if isinstance(q, float) else 0) != q}
         for k, (got, q) in wrong.items():
             print(f"不一致：{k} 計算 {got:.2f}，文件寫 {q}")
         print("一致" if not wrong else f"{len(wrong)} 個不一致")
