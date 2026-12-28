@@ -92,6 +92,8 @@ td.d{white-space:nowrap;font-variant-numeric:tabular-nums}
 .lv{display:flex;height:28px;border-radius:6px;overflow:hidden;margin:6px 0 4px}
 .lv div{height:100%}
 .lvk{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:14px;margin-bottom:16px}
+#v-tech h3{margin:12px 0 4px}
+#td{padding-left:1.7em}
 .daily article{border-top:2px solid var(--ink);padding:10px 0 20px;max-width:80ch}
 .daily h2{font-size:24px}
 .daily h3{font-size:18px;margin:16px 0 6px}
@@ -99,7 +101,7 @@ td.d{white-space:nowrap;font-variant-numeric:tabular-nums}
 .empty{color:var(--mute);padding:20px 0}
 footer{border-top:1px solid var(--line);padding:20px max(4vw,16px) 40px;font-size:14px;color:var(--mute)}
 @media (prefers-reduced-motion:no-preference){.blk{animation:rise .5s ease-out both}@keyframes rise{from{transform:scaleY(0);transform-origin:bottom}to{transform:none}}}
-@media(max-width:600px){.strip{height:170px}.axis span:not(.k){visibility:hidden}.stage{grid-template-columns:1fr;gap:4px}.stage .n b{display:inline;font-size:22px;margin-right:6px}table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:8px}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:2px 0}.stack td::before{content:attr(data-l);color:var(--mute);flex:none}}
+@media(max-width:600px){.strip{height:170px}nav a{padding-inline:8px}.axis span:not(.k){visibility:hidden}.stage{grid-template-columns:1fr;gap:4px}.stage .n b{display:inline;font-size:22px;margin-right:6px}table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:8px}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:2px 0}.stack td::before{content:attr(data-l);color:var(--mute);flex:none}}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
@@ -114,7 +116,7 @@ footer{border-top:1px solid var(--line);padding:20px max(4vw,16px) 40px;font-siz
   <div class="miles" id="miles" aria-label="里程碑"></div>
 </div></div>
 <nav><div class="wrap">
-  <a href="#timeline">時間軸</a><a href="#rebuild">重建路徑</a><a href="#validation">驗證紀錄</a><a href="#adr">決策紀錄</a><a href="#daily">每日觀察</a>
+  <a href="#timeline">時間軸</a><a href="#rebuild">重建路徑</a><a href="#tech">背景技術</a><a href="#validation">驗證紀錄</a><a href="#adr">決策紀錄</a><a href="#daily">每日觀察</a>
   <span class="sp"></span>
   <label for="linkmode">檔案連結</label><select id="linkmode"><option value="gh">GitHub</option><option value="local">本機 clone</option></select>
 </div></nav>
@@ -134,6 +136,13 @@ footer{border-top:1px solid var(--line);padding:20px max(4vw,16px) 40px;font-siz
   <h2>學生重建路徑</h2>
   <p class="note">依相依順序排。每一步列出要讀的文件（含文件自己寫的「狀態」）、驗收方式，以及這一步實際經過的 PR。狀態寫「規劃中」「模擬」「未實機」的，照文件理解，不要當成已完成。</p>
   <div id="rb"></div>
+</section>
+<section id="v-tech" hidden>
+  <h2>這隻鴨子用到的背景技術</h2>
+  <p class="note">自己做一隻，或看懂某個模組之前，要先懂哪些東西。文件裡每一項寫了觀念、用在哪裡、驗證到哪一層。下面的領域與更新紀錄直接從文件讀出來。</p>
+  <p><a id="tdoc">打開完整文件</a></p>
+  <div class="cols"><div><h3 id="tdh">領域</h3><ol id="td"></ol></div>
+  <div><h3>更新紀錄</h3><table class="stack"><thead><tr><th>日期</th><th>補了什麼</th><th>PR</th></tr></thead><tbody id="tu"></tbody></table></div></div>
 </section>
 <section id="v-validation" hidden>
   <h2>驗證紀錄</h2>
@@ -248,16 +257,23 @@ function renderVal(){
 }
 $('#vq').addEventListener('input',renderVal);
 function renderADR(){$('#at').innerHTML=D.adrs.map(a=>`<tr><td class="d">${esc(a.id)}</td><td><a href="${esc(href(a.path))}">${esc(a.title.replace(/^ADR-\d+[：:]\s*/,''))}</a></td><td>${esc(a.status)}</td><td class="d">${esc(a.date)}</td></tr>`).join('')}
+function renderTech(){
+  const T=D.tech;
+  $('#tdoc').href=href(T.path);
+  $('#tdh').textContent=`${T.domains.length} 個領域`;
+  $('#td').innerHTML=T.domains.map(d=>`<li value="${d.n}"><a href="${esc(href(T.path+'#'+d.anchor))}">${esc(d.title)}</a></li>`).join('')||'<li class="empty">讀不到領域標題，請直接看文件。</li>';
+  $('#tu').innerHTML=T.updates.map(u=>`<tr><td class="d">${esc(u.date)}</td><td>${esc(u.what)}</td><td class="d">${u.prs.map(n=>`<a href="${prUrl(n)}">#${n}</a>`).join(' ')||esc(u.pr||'（文件沒寫）')}</td></tr>`).join('')||'<tr><td colspan=3 class="empty">讀不到更新紀錄，請直接看文件。</td></tr>';
+}
 function renderDaily(){
   $('#dl').innerHTML=D.daily.length?D.daily.map(d=>`<article id="n-${esc(d.date)}"><p class="note"><a href="${esc(href(d.path))}">${esc(d.path)}</a></p>${d.html}</article>`).join(''):'<p class="empty">還沒有每日觀察。</p>';
   for(const a of document.querySelectorAll('#dl a[href^="repo:"]')){a.dataset.p=a.getAttribute('href').slice(5);}
   for(const a of document.querySelectorAll('#dl a[data-p]'))a.href=href(a.dataset.p);
 }
 $('#tl').addEventListener('click',ev=>{const a=ev.target.closest('[data-daily]');if(a){ev.preventDefault();location.hash='daily';setTimeout(()=>{const el=document.getElementById('n-'+a.dataset.daily);el&&el.scrollIntoView()},0)}});
-const views=['timeline','rebuild','validation','adr','daily'];
+const views=['timeline','rebuild','tech','validation','adr','daily'];
 function route(){const v=views.includes(location.hash.slice(1))?location.hash.slice(1):'timeline';for(const k of views)$('#v-'+k).hidden=k!==v;for(const a of document.querySelectorAll('nav a')){if(a.getAttribute('href')==='#'+v)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}}
 addEventListener('hashchange',route);
-function renderAll(){renderTL();renderRB();renderVal();renderADR();renderDaily()}
+function renderAll(){renderTL();renderRB();renderTech();renderVal();renderADR();renderDaily()}
 $('#linkmode').value=mode;
 $('#linkmode').addEventListener('input',ev=>{mode=ev.target.value;try{localStorage.setItem('devlog-linkmode',mode)}catch(e){}renderAll()});
 $('#foot').innerHTML=`由 <code>nous_duck/tools/devlog/build_devlog.py</code> 從 <code>${esc(D.ref)}</code> @ <a href="${cmUrl(D.head)}"><code>${esc(D.head)}</code></a>（${esc(D.headDate)}）產生。資料只取 commit 標題、日期、分支與檔案路徑，不含作者資訊。重新產生：<code>python3 nous_duck/tools/devlog/build_devlog.py</code>。「本機 clone」連結假設這個檔案在 repo 的 nous_duck/docs/devlog/ 裡開啟。`;
