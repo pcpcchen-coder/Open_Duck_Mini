@@ -120,3 +120,7 @@
 {"protocol_version":"0.1","type":"state","sent_at_ms":1796900000000,"mock":true,"mode":"limp","control_source":"none","capabilities":{},"faults":[],"light":{"on":true}}
 {"protocol_version":"0.1","type":"state","sent_at_ms":1796900000000,"mock":true,"mode":"limp","control_source":"none","capabilities":{},"faults":[],"light":{"mock":true}}
 {"protocol_version":"0.1","type":"state","sent_at_ms":1796900000000,"mock":true,"mode":"limp","control_source":"none","capabilities":{},"faults":[],"light":{"on":"on","mock":true}}
+{"protocol_version":"0.1","type":"state","sent_at_ms":1798400000000,"mock":true,"mode":"holding","control_source":"none","capabilities":{},"faults":[],"move":{"ready":false}}
+{"protocol_version":"0.1","type":"state","sent_at_ms":1798400000000,"mock":true,"mode":"holding","control_source":"none","capabilities":{},"faults":[],"move":{"reason":"tilt_unknown"}}
+{"protocol_version":"0.1","type":"state","sent_at_ms":1798400000000,"mock":true,"mode":"holding","control_source":"none","capabilities":{},"faults":[],"move":{"ready":"no","reason":"tilt_unknown"}}
+{"protocol_version":"0.1","type":"state","sent_at_ms":1798400000000,"mock":true,"mode":"holding","control_source":"none","capabilities":{},"faults":[],"move":{"ready":false,"reason":"讀不到傾角"}}

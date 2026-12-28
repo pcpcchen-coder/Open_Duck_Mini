@@ -194,9 +194,26 @@ Existing values reused (same meaning):
     - Note: `data.cause` on mission events is the navigation failure or cancel cause, not the same set of values as this `walk_done` field.
     - Tilt (`tilt`, `tilt_unknown`) only appears from duckd's tilt stop (PR 345 in this repository) onwards. When it blocks a start, the ack is `fallen` (tilted) or `hardware_fault` (no tilt reading), with the exact code in `cause` for `move` or in `detail` for `go_to` and `return_home`. When the exact code is `tilt`, Nous should not say the duck has fallen.
     - A rejection before starting uses the ack `reason`; there is no `walk_done`.
-- **`hello.move_limits`** (duck only, optional): `{forward_m, backward_m, turn_deg, speed_mps}`; the user chose 0.5, 0.2, 180, slow. **Listing it means the duck can move now**; Nous refuses beyond the caps itself, saying the cap.
+- **`hello.move_limits`** (duck only, optional): `{forward_m, backward_m, turn_deg, speed_mps}`; the user chose 0.5, 0.2, 180, slow. **Listing it means the duck has this function and it is switched on** (whether it can move at this moment is `state.move`, below); Nous refuses beyond the caps itself, saying the cap.
   - A duck with `hello.look_relative: true` knows `move` (both were added in the same version). When such a duck does not list `move_limits`, Nous still sends the command, without checking caps, and lets the duck's ack decide: `unsupported` with `cause: move_disabled` means the switch on the settings page is not turned on yet; `cause: move_not_available` means the tracks or the stop-phrase channel are not running. That is how Nous can say the real cause.
   - To a duck that lists neither field, Nous sends nothing and says it is not supported yet.
+- **`state.move`** (added 2026-12-28, optional) `{ready, reason}`: whether a `move` could start now, so that Nous can say in advance why not, e.g. "the direction sensor has no reading for the moment".
+  - **It only lets Nous explain the cause; whether the duck moves is still decided by duckd when it receives the command**. `ready: true` does not promise a move. With `ready: false`, when the user asks for a move, Nous still sends `move` and goes by the `ack` (this `state` can be about 1 second old, and at the start of a conversation the head may just be engaging).
+  - `ready` is required; `reason` is required when `ready` is `false` and is the first thing in the way; it is left out when `ready` is `true`. No `move` at all means unknown (an older duck), not unable to move.
+  - `reason` is a name string, not an enum; for a value it does not know, Nous says "I can't move right now" and does not guess why. Current values:
+
+    | `reason` | Meaning |
+    |---|---|
+    | `move_not_available`, `move_disabled` | The tracks or the stop-phrase channel are not running; the switch on the settings page is off |
+    | `estop_latched`, `fallen` | The emergency stop has not been cleared; the duck has fallen |
+    | `low_battery`, `overheat`, `hardware_fault` | Blocked by duckd's local protection (battery too low, too hot, hardware fault) |
+    | `head_not_engaged`, `voltage_unknown` | The head has no torque or is being put down; no servo voltage reading |
+    | `low_voltage`, `throttled` | Voltage below the start threshold, or the hold after a low-voltage stop while driving; the Pi is under-voltage or throttled, or its flags cannot be read |
+    | `tilt`, `tilt_unknown` | The body is tilted; the direction sensor gives no tilt reading |
+    | `imu_unavailable`, `imu_bias_not_ready`, `imu_calibration_invalid` | The direction sensor gives no heading; its zero offset has not been estimated yet (needs about 1 second at rest); the calibration file is broken |
+
+  - Relation to `ack`: when `ack.cause` is present it is the same code; otherwise see `ack.reason`. The three `imu_*` codes are the exception: the `ack` has `cause` `not_started`, with the exact code in `detail`.
+  - **Not covered**, because it is only known per command: beyond the caps, presence (`not_present`), busy (`busy_mission`, `controller_active`), and whether the stop phrase is being listened for.
 - **`look.relative`** (optional): when `true` each joint value is an offset (radians) from the duck's current head target, not an absolute angle. Send only to a duck with `hello.look_relative: true`: older duckd rejects it (`look` params take no extra fields).
 - **look `ack.applied`**: always absolute targets (also for `relative`), and optionally `hold_s` (seconds the head stays after arriving before the duck's own head choreography takes over; the user chose 10 s with no turning to the speaker meanwhile, which is a duckd setting, not protocol). With `clamped: true` Nous says plainly "this is as far as it goes".
 - **`ack.cause`** (optional, rejected only): a cause finer than `reason`, name format, so Nous can say the real cause instead of "no such capability". E.g. `reason: unsupported` with `cause` `head_not_engaged` (head has no torque), `head_engaging` (auto engage in progress; very short, Nous waits briefly and resends; within 30 s after a failed engage the cause is `head_not_engaged`), `head_releasing` (being put down), `rest_period` (rest hours, not a local-wake conversation). Illustrative; ack is an open object, so older Nous ignores it.
@@ -483,6 +500,7 @@ Changes since v0 (none bumped the version; see the [version rule](#version-rule-
 | 2026-12-27 | `hello.light`, command `light`, `state.light`, causes `light_disabled`, `light_closed`, `light_open_failed`, `light_write_failed`, `light_readback_mismatch` (duck side written, off by default, unit tests only; Nous side not written yet) | Ignores the two new fields; the command goes only to a duck that lists `hello.light`, and an old duckd answers `rejected invalid` |
 | 2026-12-28 (revised) | `go_to`, `return_home`, `move` and "go and wake them now" are no longer limited to 10 minutes after the wake (user decision, ADR-0032 §1.4); exceeding it used to return `not_present`, not `conversation_too_long` (duck side has unit tests only) | Schema unchanged; `not_present` is otherwise the same |
 | 2026-12-28 (revised) | Photos are switched on and off, and their number set, on the duck's settings page; when switched off mid-shot the `reason` is `cancelled` or `privacy`; duckd no longer sends `conversation_too_long` (duck side has unit tests only) | Schema unchanged; `cancelled` and `privacy` already existed |
+| 2026-12-28 | `state.move` `{ready, reason}`: whether a short move could start now, for explaining the cause only; the description of `hello.move_limits` is also clarified (the function exists and is switched on, not a guarantee for this moment; when the duck sends it is unchanged) (duck side unit tests only; Nous side not written yet) | Ignores the new field (`state` is open); an older duck does not send it, and a newer Nous treats that as unknown, still sends `move` and goes by the `ack` |
 
 ## Responsibility
 

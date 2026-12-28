@@ -194,9 +194,26 @@ v0 的重點：
     - 注意：任務事件的 `data.cause` 是導航失敗或取消的原因，和 `walk_done` 的這個欄位不是同一組值。
     - 傾斜（`tilt`、`tilt_unknown`）從 duckd 的傾角停車（本 repo PR 345）開始才會出現。出發前就被擋下時，ack 是 `fallen`（傾斜中）或 `hardware_fault`（讀不到傾角），精確代碼在 `move` 的 `cause` 或 `go_to`、`return_home` 的 `detail`。Nous 看到精確代碼是 `tilt` 時不要說成「跌倒了」。
     - 開始前就被拒絕的走 ack 的 `reason`，不會有 `walk_done`。
-- **`hello.move_limits`**（鴨子才有、可省略）：`{forward_m, backward_m, turn_deg, speed_mps}`，使用者決定的是 0.5、0.2、180，慢速。**有帶才代表現在可以動**，超過上限在 Nous 端就拒絕並說出上限。
+- **`hello.move_limits`**（鴨子才有、可省略）：`{forward_m, backward_m, turn_deg, speed_mps}`，使用者決定的是 0.5、0.2、180，慢速。**有帶才代表有這個功能而且打開了**（這一刻能不能動看下面的 `state.move`），超過上限在 Nous 端就拒絕並說出上限。
   - `hello.look_relative: true` 的鴨子認得 `move`（兩者同一版加入）。這種鴨子沒帶 `move_limits` 時，Nous 照送、不查上限，由鴨子的 ack 決定：`unsupported` 加 `cause: move_disabled` 是設定頁的開關還沒打開，`cause: move_not_available` 是履帶或停止句的通道沒有開。Nous 因此說得出真正的原因。
   - 兩個欄位都沒有的鴨子不送，說還不支援。
+- **`state.move`**（2026-12-28 加，可省略）`{ready, reason}`：現在能不能開始一次 `move`，讓 Nous 事先說得出「方向感測器暫時沒讀到」這種原因。
+  - **只供 Nous 說明原因；能不能動仍然由 duckd 收到指令時判斷**。`ready: true` 不保證會動；`ready: false` 時，使用者要求移動，Nous 照樣送 `move`，以 `ack` 為準（這則 `state` 最多約 1 秒舊，對話剛開始時頭也可能正在接手）。
+  - `ready` 必填；`ready: false` 時 `reason` 必填，是第一個擋住的原因；`ready: true` 時不帶。整個 `move` 沒帶＝不知道（舊的鴨子），不是不能動。
+  - `reason` 是 name 字串，不是列舉；不認得的值就說「現在暫時不能移動」，不要猜原因。目前的值：
+
+    | `reason` | 意思 |
+    |---|---|
+    | `move_not_available`、`move_disabled` | 履帶或停止句的通道沒有開；設定頁的開關關著 |
+    | `estop_latched`、`fallen` | 緊急停止還沒解除；跌倒 |
+    | `low_battery`、`overheat`、`hardware_fault` | duckd 本機保護擋住（電量太低、過熱、硬體故障） |
+    | `head_not_engaged`、`voltage_unknown` | 頭沒出力或正在放下；讀不到舵機電壓 |
+    | `low_voltage`、`throttled` | 電壓低於出發門檻，或行駛中低電壓停車後的保留期；Pi 欠壓、降頻，或讀不到旗標 |
+    | `tilt`、`tilt_unknown` | 車身傾斜；方向感測器沒讀到傾角 |
+    | `imu_unavailable`、`imu_bias_not_ready`、`imu_calibration_invalid` | 方向感測器讀不到航向；零點偏差還沒估好（要靜止約 1 秒）；校正檔壞了 |
+
+  - 和 `ack` 的對應：`ack.cause` 有帶時是同一個代碼，沒帶時看 `ack.reason`。例外是 `imu_*` 三個：`ack` 的 `cause` 是 `not_started`，精確代碼在 `detail`。
+  - **不含**每次指令才知道的：超過上限、在場（`not_present`）、忙碌（`busy_mission`、`controller_active`）、停止句有沒有在聽。
 - **`look.relative`**（可省略）：`true` 時各軸的值是相對鴨子目前頭部目標的位移（弧度），不是絕對角度。只送給 `hello.look_relative: true` 的鴨子：舊的 duckd 會拒收（`look` 的 params 不收多的欄位）。
 - **look 的 `ack.applied`**：一律是絕對目標（`relative` 也一樣），另外可帶 `hold_s`（到位後停幾秒才交還給鴨子自己的頭部編排；使用者決定 10 s，停留中不跟說話的人轉，這部分是 duckd 設定，不在協定）。`clamped: true` 時 Nous 照實說「只能轉到這裡」。
 - **`ack.cause`**（可省略，只在 rejected）：比 `reason` 細的原因，name 格式，讓 Nous 說得出真正的原因，不要說成「沒有這項能力」。例如 `reason: unsupported` 加上 `cause`：`head_not_engaged`（頭沒出力）、`head_engaging`（正在自動接手，很短，Nous 稍等再送；接手失敗後的 30 s 內回 `head_not_engaged`）、`head_releasing`（正在放回）、`rest_period`（休息時段，不是本機喚醒開始的對話）。舉例；ack 是開放物件，舊的 Nous 忽略它。
@@ -482,6 +499,7 @@ v0 之後的變更（都沒有升版號；規則見[版本規則](#版本規則�
 | 2026-12-27 | `hello.light`、指令 `light`、`state.light`、`cause` 的 `light_disabled`、`light_closed`、`light_open_failed`、`light_write_failed`、`light_readback_mismatch`（鴨子端寫好、預設關，只有單元測試；Nous 端還沒做） | 忽略兩個新欄位；指令只送給帶了 `hello.light` 的鴨子，舊的 duckd 回 `rejected invalid` |
 | 2026-12-28（修訂） | `go_to`、`return_home`、`move` 與「現在去叫」不再限制「喚醒後 10 分鐘內」（使用者決定，ADR-0032 §1.4）；原本超過時回的是 `not_present`，不是 `conversation_too_long`（鴨子端只有單元測試） | schema 不變；`not_present` 其他情況照舊 |
 | 2026-12-28（修訂） | 拍照改由鴨子的設定頁開關與調整張數；拍到一半被關掉時 `reason` 是 `cancelled` 或 `privacy`；duckd 不再送 `conversation_too_long`（鴨子端只有單元測試） | schema 不變；`cancelled` 與 `privacy` 本來就有 |
+| 2026-12-28 | `state.move` `{ready, reason}`：現在能不能開始短距離移動，只供說明原因；同時把 `hello.move_limits` 的說明改清楚（有這個功能而且打開了，不是這一刻一定能動；鴨子送的時機沒變）（鴨子端只有單元測試；Nous 端還沒做） | 忽略新欄位（`state` 是開放的）；舊的鴨子不送，新的 Nous 當成不知道，照樣送 `move`、以 `ack` 為準 |
 
 ## 職責
 

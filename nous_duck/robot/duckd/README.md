@@ -237,7 +237,7 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 - **停**：停止句、Nous 的 `stop`、控制台（搖桿或停止鈕，一定蓋過）、停止句約 1 s 沒在聽、低電壓停車、急停、跌倒、IMU 讀不到。新的 `move` 會先停下舊的再開始；被拒絕的新 `move` 不影響正在跑的。這時新 `move` 的 ack 要等舊的停穩（最多 2 s）再等停止句（最多 1 s），可能比一般的 1 s 久；超過指令的 `ttl_ms` 就回 `expired`、不動。行駛中受理了 `go_to` 或控制台開始導航，`move` 就停。
 - **結果**：停穩後送一次 `walk_done`（`data.kind: "move"`、`result`、`requested`、`actual {distance_m, turn_deg}`、`duration_s`，原因在 `event.reason`）。與 Nous 斷線時照走完，重連後補送。
 - **限制**：**沒有防撞**，不看前方鏡頭，前面有東西會撞上，後退看不到。行駛中的電壓監看見「履帶驅動」的低電壓停車與 Pi 欠壓停車；`walk_done` 的 `data.cause` 是 `drive_servo` 或 `pi_under_voltage`。停止句在行駛噪音下的漏聽率還沒量。
-- `duckd-ctl status` 的 `voice_move` 看得到上限、進行中的與上一次結果。
+- `duckd-ctl status` 的 `voice_move` 看得到上限、進行中的與上一次結果；`state.move` 是現在能不能開始移動與第一個擋住的原因（2026-12-28，和送給 Nous 的一樣；只供說明，受理與否仍在收到指令時判斷。欄位見[協定](../../protocol/README.md#用說的短距離移動與相對轉頭2026-12-24不升版號)）。
 - **相對轉頭**：`look` 帶 `relative: true` 時，各軸是相對「目前頭部目標」的位移；ack 的 `applied` 一律是絕對目標，一樣受上下限與視窗限制。`hello.look_relative: true`。
 - **`ack.cause`**：`look`／`gesture`／`track` 被拒絕時多帶細原因：`head_not_engaged`、`head_engaging`（對話中正要自動接手，稍後再送）、`head_releasing`、`rest_period`。`move` 的 `cause` 是檢查沒過的那一項（例如 `throttled`、`voltage_unknown`）。
 

@@ -529,6 +529,7 @@ class Duckd:
             "link": {"lease_ok": a.lease_ok, "rtt_ms": None},  # 往返時間由 Nous 端用心跳回聲量
             "loop": {"hz": round(self.loop_hz, 1), "overruns": self.overruns},
         }
+        fields["move"] = self.drive_moves.ready_view(self._last_tick or 0.0)
         if self.light is not None:
             v = self.light.view()
             fields["light"] = {"on": v["on"], "mock": v["mock"]}
