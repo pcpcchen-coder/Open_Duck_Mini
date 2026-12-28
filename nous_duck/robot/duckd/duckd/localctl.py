@@ -86,6 +86,7 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
                 "voice_move": core.drive_moves.view(now) if getattr(core, "drive_moves", None) is not None else None,
                 "voice_mission": core.missions.view(now) if getattr(core, "missions", None) is not None else None,
                 "posture": core.posture_status() if hasattr(core, "posture_status") else None,
+                "imu": core.imu.summary() if getattr(core, "imu", None) is not None else None,
                 "tracks": core.tracks.snapshot(now) if getattr(core, "tracks", None) is not None else None,
                 "body_profile": {**core.body_profile.snapshot(), **dict(getattr(core, "body_profile_notes", {})),
                                  "hips_locked": getattr(core.body, "locked_report", None)} if hasattr(core, "body_profile") else None,
