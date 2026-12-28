@@ -1,0 +1,39 @@
+{
+ "window_mm": {
+  "width": 32.0,
+  "height": 22.0,
+  "center_z": 96.0,
+  "corner": 6.0
+ },
+ "weight_g": {
+  "belly": 44.5,
+  "belly_lamp": 47.4,
+  "lamp_seat": 6.6
+ },
+ "outside_original_outline_mm3": 0.0,
+ "overlap_mm3": 0.0,
+ "hot_gap_mm": {
+  "led_to_belly": 13.9,
+  "led_to_seat": 21.6,
+  "board_to_belly": 11.0,
+  "board_to_seat": 20.0,
+  "sink_to_belly": 11.6,
+  "sink_to_seat": 10.7,
+  "plug_to_belly": 6.2,
+  "plug_to_seat": 22.3
+ },
+ "slide_in_hits": [],
+ "print_size_mm": {
+  "belly_lamp": [
+   49.6,
+   183.9,
+   63.0
+  ],
+  "lamp_seat": [
+   54.0,
+   74.0,
+   4.0
+  ]
+ },
+ "bridge_mm": 20.0
+}

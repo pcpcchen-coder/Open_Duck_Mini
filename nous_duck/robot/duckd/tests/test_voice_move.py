@@ -291,6 +291,57 @@ def test_body_checks_refuse(r, setup, reason, cause, caplog):
     assert r.ack()["reason"] == reason and r.ack().get("cause") == cause
 
 
+def move_state(r):
+    """最新一則送給 Nous 的 state.move（每秒至少一則；harness 會照 schema 檢查送出的訊息）。"""
+    r.run(1.1)
+    return [m for m in r.h.sent if m["type"] == "state"][-1]["move"]
+
+
+def test_state_says_ready_before_any_move_even_without_a_conversation(r):
+    assert move_state(r) == {"ready": True}  # 在場、忙碌要看當次指令，不算進來
+    r.converse().go({"distance_m": 0.1})
+    r.run(4)
+    assert r.done()["data"]["result"] == "done" and move_state(r) == {"ready": True}
+
+
+@pytest.mark.parametrize("setup", [
+    lambda r: setattr(r.core, "read_throttled", lambda: 0x1),
+    lambda r: setattr(r.core, "read_throttled", lambda: None),
+    lambda r: r.core.features.update(voice_move=False),
+    lambda r: r.core.arbiter.estop("test", r.h.t),
+    lambda r: setattr(r.core.arbiter, "fallen", True),
+    lambda r: setattr(r.tracks, "tilt_source", lambda: None),
+    lambda r: setattr(r.tracks, "tilt_source", lambda: (40.0, r.h.t)),
+    lambda r: setattr(r.tracks, "_low_v_hold_until", r.h.t + 10),
+    lambda r: setattr(r.gyro, "dead", True),
+], ids=["throttled", "throttled_unknown", "disabled", "estop", "fallen", "tilt_unknown", "tilt", "low_v_hold", "imu"])
+def test_state_reason_is_the_code_the_refusal_gives(r, setup):
+    """事先說的原因要和真的拒絕時同一個代碼；`ready` 不影響判斷，指令照樣走原本的檢查。"""
+    r.converse()
+    setup(r)
+    got = move_state(r)
+    r.send({"distance_m": 0.1})
+    r.run(0.3)
+    a = r.ack()
+    assert a["status"] == "rejected" and got["ready"] is False
+    precise = a["detail"] if a.get("cause") == "not_started" else a.get("cause") or a["reason"]
+    assert got["reason"] == precise
+
+
+def test_state_ready_comes_back_after_the_sensor_recovers(r):
+    r.gyro.dead = True
+    assert move_state(r) == {"ready": False, "reason": "imu_unavailable"}
+    r.gyro.dead = False
+    r.run(1.5)
+    assert move_state(r) == {"ready": True}
+
+
+def test_state_reports_move_not_available_without_tracks():
+    h = make_harness()
+    h.run(1.1)
+    assert [m for m in h.sent if m["type"] == "state"][-1]["move"] == {"ready": False, "reason": "move_not_available"}
+
+
 def test_refused_while_a_navigation_mission_is_running(r):
     r.converse()
     assert r.core.missions.nav_heartbeat(r.h.t, "nav_1", "console", "moving", 1.0, False)["ok"]

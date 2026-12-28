@@ -237,7 +237,7 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 - **停**：停止句、Nous 的 `stop`、控制台（搖桿或停止鈕，一定蓋過）、停止句約 1 s 沒在聽、低電壓停車、急停、跌倒、IMU 讀不到。新的 `move` 會先停下舊的再開始；被拒絕的新 `move` 不影響正在跑的。這時新 `move` 的 ack 要等舊的停穩（最多 2 s）再等停止句（最多 1 s），可能比一般的 1 s 久；超過指令的 `ttl_ms` 就回 `expired`、不動。行駛中受理了 `go_to` 或控制台開始導航，`move` 就停。
 - **結果**：停穩後送一次 `walk_done`（`data.kind: "move"`、`result`、`requested`、`actual {distance_m, turn_deg}`、`duration_s`，原因在 `event.reason`）。與 Nous 斷線時照走完，重連後補送。
 - **限制**：**沒有防撞**，不看前方鏡頭，前面有東西會撞上，後退看不到。行駛中的電壓監看見「履帶驅動」的低電壓停車與 Pi 欠壓停車；`walk_done` 的 `data.cause` 是 `drive_servo` 或 `pi_under_voltage`。停止句在行駛噪音下的漏聽率還沒量。
-- `duckd-ctl status` 的 `voice_move` 看得到上限、進行中的與上一次結果。
+- `duckd-ctl status` 的 `voice_move` 看得到上限、進行中的與上一次結果；`state.move` 是現在能不能開始移動與第一個擋住的原因（2026-12-28，和送給 Nous 的一樣；只供說明，受理與否仍在收到指令時判斷。欄位見[協定](../../protocol/README.md#用說的短距離移動與相對轉頭2026-12-24不升版號)）。
 - **相對轉頭**：`look` 帶 `relative: true` 時，各軸是相對「目前頭部目標」的位移；ack 的 `applied` 一律是絕對目標，一樣受上下限與視窗限制。`hello.look_relative: true`。
 - **`ack.cause`**：`look`／`gesture`／`track` 被拒絕時多帶細原因：`head_not_engaged`、`head_engaging`（對話中正要自動接手，稍後再送）、`head_releasing`、`rest_period`。`move` 的 `cause` 是檢查沒過的那一項（例如 `throttled`、`voltage_unknown`）。
 
@@ -627,7 +627,7 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
   - 一條讀取執行緒（`duck_tracks.heading.BackgroundGyro`，每 0.02 s）讀 gyro（z 軸給航向），每 2 次順便輪流讀 euler、accel、校正狀態、溫度（各約 5 Hz）。
   - 比例係數讀 `~/duck/imu_calibration.json`（`--imu-calibration` 可指到別的檔），只在讀取那一層套一次。沒有檔＝未校正（1.0）；壞檔＝履帶拒絕開車。
   - **移動一律參考 BNO055**：IMU 打不開、讀不到超過 0.3 s、開機後零點偏差還沒估過（要靜止 1 s）、校正檔壞了 → `drive-start` 拒絕，`reason` 是 `imu_unavailable`／`imu_bias_not_ready`／`imu_calibration_invalid`；開車中讀不到就照斜坡停並鎖住。
-  - **晶片重置後自動重新初始化**（2026-12-24；實機上接頭不穩，BNO055 停在有回應但沒有值的狀態）：連續 3 次、跨 0.5 s 以上讀到操作模式不是 NDOF 才算重置（I2C 沒回應只算斷線），由讀取執行緒重跑一次開機的初始化。之後連續 5 s 有效、零點偏差靜止重估好才能再開車；正在走的任務照舊失敗，**不會自動續走**，舊的轉向起點作廢（`drive-status` 的 `heading.epoch` 加 1，`yaw_deg` 的數字不歸零）。比例係數照用。10 分鐘內最多 3 次，再重置就停止重試，要重啟 duckd。每次都記 WARNING（含操作模式與系統狀態暫存器），`imu-status` 的 `reinit` 有次數、上一次多久前、`settling`、`gave_up`。它不會修好接頭。驗證層級：單元測試＋假 BNO055（mock）；**重置後暫存器的實際值未在實機確認**，判斷條件與秒數都是初始值。
+  - **晶片重置後自動重新初始化**（2026-12-24；實機上接頭不穩，BNO055 停在有回應但沒有值的狀態）：連續 3 次、跨 0.5 s 以上讀到操作模式不是 NDOF 才算重置（I2C 沒回應只算斷線），由讀取執行緒重跑一次開機的初始化。之後連續 5 s 有效、零點偏差靜止重估好才能再開車；正在走的任務照舊失敗，**不會自動續走**，舊的轉向起點作廢（`drive-status` 的 `heading.epoch` 加 1，`yaw_deg` 的數字不歸零）。比例係數照用。10 分鐘內前 3 次立刻做；再重置就和上一次隔滿 30 s 才做，一直重複、不放棄，**不用重啟 duckd**（2026-12-28 起；原本 3 次後就停止重試）。冷卻中沒有航向與傾角，履帶照樣不能開；晶片自己回來也要先連續 5 s 有效、零點偏差重估。30 s 是自訂的，不是量測值。每次新的重置都記 WARNING（含操作模式與系統狀態暫存器），一直救不回來時每 20 次才記一次。`imu-status` 的 `reinit` 與 `status` 的 `imu.reinit` 有 `state`（`normal`／`settling`／`cooldown`；`normal` 只表示沒有在處理重置，有沒有讀值看 `ok`）、`retry_in_s`（冷卻還有幾秒）、`resets_today`（今天重置幾次，duckd 重啟會歸零；恢復之前再重置算同一次）、`resets`、`count`（重新初始化幾次）、上一次多久前。它不會修好接頭。驗證層級：單元測試＋假 BNO055（mock）；**重置後暫存器的實際值未在實機確認**，判斷條件與秒數都是初始值。
   - `drive-cmd` 的 `yaw` 是**車身真的轉速**（內迴路用陀螺儀追，上限 `yaw_max_body`）。
   - `drive-turn --deg N`：轉到角度（相對開始時的航向，正值左轉，|deg| ≤ 720），本機指令 `{deg, turn_id, duration:0.5, max_yaw?}`；同一個 `turn_id` 重送是心跳，0.5 s 沒心跳照斜坡停；`drive-cmd`、`drive-stop` 會取消。`duckd-ctl drive-turn` 自己每 0.15 s 送心跳到轉完，Ctrl-C 送 `drive-stop`。
   - `drive-status` 多了 `heading`、`applied`（ADR-0027 §2.4 D）、`turn`、`yaw_max_body`、`rate_saturated`、`vx_yielded`、`vx_requested`；里程轉角改用陀螺儀（`yaw_source: gyro`）。

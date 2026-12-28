@@ -479,6 +479,30 @@ def test_light_is_additive_and_stays_open():
     assert SCHEMA["$defs"]["light_params"]["additionalProperties"] is False
 
 
+def test_state_move_is_additive_open_and_explains_only():
+    state = SCHEMA["$defs"]["state"]
+    spec = state["properties"]["move"]
+    assert "move" not in state["required"] and "additionalProperties" not in state and "additionalProperties" not in spec
+    assert "always decided by the duck" in spec["description"]
+    # 不是列舉：以後多一個原因，舊的 Nous 不會因此丟掉整則 state
+    assert spec["properties"]["reason"]["$ref"] == "#/$defs/name"
+
+
+def test_state_move_reasons_are_documented_in_both_languages():
+    root = ROOT.parent
+    zh, en = ((ROOT / n).read_text(encoding="utf-8") for n in ("README.md", "README.en.md"))
+    src = (root / "robot/duckd/duckd/voice_move.py").read_text(encoding="utf-8")
+    body = src.split("def _blocked_code")[1].split("def _busy_code")[0]
+    codes = set(re.findall(r'return "([a-z_]+)"', body))
+    assert codes == {"move_not_available", "move_disabled", "estop_latched", "fallen", "head_not_engaged"}
+    # 其餘來自 _body_code、傾角、開履帶的檢查與本機保護
+    codes |= {"low_voltage", "voltage_unknown", "throttled", "tilt", "tilt_unknown", "imu_unavailable", "imu_bias_not_ready",
+              "imu_calibration_invalid", "low_battery", "overheat", "hardware_fault"}
+    tables = [{c for l in t.split("**`state.move`**")[1].splitlines()[:25] if l.startswith("    | `")
+               for c in re.findall(r"`([a-z_]+)`", l.split("|")[1])} - {"reason"} for t in (zh, en)]
+    assert tables[0] == tables[1] == codes
+
+
 def test_light_causes_match_duckd_and_docs():
     duckd = ROOT.parent / "robot" / "duckd" / "duckd"
     source = "".join((duckd / n).read_text(encoding="utf-8") for n in ("light.py", "core.py"))

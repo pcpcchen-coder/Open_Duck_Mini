@@ -175,6 +175,32 @@ class VoiceMoves:
             return Decision(False, ack_reason(code), code, cause=code)
         return None
 
+    def ready_view(self, now: float) -> dict:
+        """`state.move`：不看指令內容，現在能不能開始一次 move。**只給 Nous 說明原因**，受理與否一律由 `_refuse` 與
+        `_arm_step` 判斷。順序和它們一樣，所以代碼和拒絕時一致。在場、忙碌、上限、停止句在不在聽要看當次指令，不放。"""
+        code = self._blocked_code(now)
+        return {"ready": True} if code is None else {"ready": False, "reason": code}
+
+    def _blocked_code(self, now: float) -> str | None:
+        c, a, t = self.core, self.core.arbiter, self.core.tracks
+        if not self.available:
+            return "move_not_available"
+        if not self.enabled:
+            return "move_disabled"
+        if a.estop_reason:
+            return "estop_latched"
+        if a.fallen:
+            return "fallen"
+        if a.block:
+            return a.block[0]
+        if c._releasing_until is not None:
+            return "head_not_engaged"
+        code = c.missions._body_code(now, START_MIN_V)
+        if code is not None:
+            return code
+        # 開履帶時才查的（`_arm_step`）：航向的 imu_* 會以 not_started 拒絕，detail 是這個代碼
+        return t.start_blocked(now, "mission")
+
     def _busy_code(self, now: float) -> str | None:
         """導航任務（語音或控制台開的）→ busy；人正在用控制台開車 → operator_driving。自己正在跑的 move 不算。"""
         c, ms = self.core, self.core.missions
