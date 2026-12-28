@@ -214,13 +214,13 @@ def test_readme_quotes_current_numbers(r):
         f"燈板下緣離平台只有 {r['clearance']['hot_to_deck_mm']:.0f} mm",
         f"離列印件 {r['resistor_seat']['resistor_to_print_mm']} mm，底下的焊點離 {r['resistor_seat']['solder_to_print_mm']} mm",
         f"線離履帶約 {r['wiring']['gap_to_track_mm']:.0f} mm",
-        f"最多再熱約 {r['trapped_heat_dome']['rise_c_if_no_vent']:.0f} °C：板子約 {r['trapped_heat_dome']['board_c']:.0f} °C，燈座約 {r['trapped_heat_dome']['led_c']:.0f} °C",
+        f"最多再熱約 {r['trapped_heat_dome']['rise_c_if_no_vent']:.0f} °C：板子約 {r['trapped_heat_dome']['board_c']:.0f} °C，燈珠底座約 {r['trapped_heat_dome']['led_c']:.0f} °C",
         f"| 燈板、散熱片的下緣 | 車頭平台 | {e['車_chassis']['board']} mm |",
         f"| 燈珠的鋁底座 | 車頭平台 | {e['車_chassis']['led']} mm |",
         f"| 燈珠 | 圓肚 | {e['圓頂_belly']['led']} mm |",
         f"| 燈板 | 圓肚 | {e['圓頂_belly']['board']} mm |",
         f"| 線的焊接處 | 圓肚 | {e['圓頂_belly']['plug']} mm |",
         f"| 線的焊接處 | 燈座的列印件 | {e['燈座']['plug']} mm |",
-        f"燈板約 {r['trapped_heat_dome']['worst_board_c']:.0f} °C、燈座約 {r['trapped_heat_dome']['worst_led_c']:.0f} °C",
+        f"燈板約 {r['trapped_heat_dome']['worst_board_c']:.0f} °C、燈珠底座約 {r['trapped_heat_dome']['worst_led_c']:.0f} °C",
     ):
         assert s in text, s
