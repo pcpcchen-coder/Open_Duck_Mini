@@ -44,19 +44,53 @@ def test_screws_unchanged():
             assert ((a ^ zone) - (b ^ zone)).volume() + ((b ^ zone) - (a ^ zone)).volume() < 0.01
 
 
-def test_lamp_fits_and_belly_pulls_off():
+def test_nothing_overlaps_and_slides_in():
     r = W.run()
-    assert r["lamp_overlap_mm3"] == 0 and r["pull_off_hits_mm"] == []
-    assert r["lamp_gap_mm"]["led"] >= 10 and r["lamp_gap_mm"]["board"] >= 10
+    assert r["overlap_mm3"] == 0 and r["slide_in_hits"] == []
+    g = r["hot_gap_mm"]
+    assert min(v for k, v in g.items() if not k.startswith("plug")) >= 10  # 發熱的東西離 PLA
+    assert g["plug_to_belly"] >= 6
     hull = Manifold.batch_hull([W.lamp()["led"], W.lamp()["led"].translate([60, 0, 0])])
     assert (hull ^ W.belly()).volume() < 0.01  # 正前方的光沒有被擋
 
 
+def test_overlap_check_can_fail(monkeypatch):
+    """柱子往中間移到散熱片旁，檢查要抓得到。"""
+    monkeypatch.setattr(W, "POST_Y", 8.0)
+    monkeypatch.setattr(W, "POST_Z0", 95.0)
+    monkeypatch.setattr(W, "POST_D", 14.0)
+    assert sum((x ^ W.posts()).volume() for x in W.lamp().values()) > 1
+
+
+def test_seat_screws_line_up():
+    """M3 沉頭 × 8 從後面鎖：平板是通孔、柱子的螺母孔對得上、孔外圈與孔底有料。"""
+    belly, seat = W.belly(), W.seat()
+    x0 = W.SEAT_X1 - W.SEAT_T
+    for s in (1, -1):
+        y, z = s * W.POST_Y, W.POST_SCREW_Z
+        assert (cyl("x", (0, y, z), 1.5, x0 - 1, x0 + 8) ^ (belly + seat)).volume() < 0.01
+        ring = cyl("x", (0, y, z), 4.5, W.SEAT_X1 + 0.1, W.SEAT_X1 + 6) - cyl("x", (0, y, z), 2.1, 0, 200)
+        assert (ring ^ belly).volume() > 0.95 * ring.volume()
+        floor = cyl("x", (0, y, z), 2.0, W.SEAT_X1 + 6.2, W.SEAT_X1 + W.POST_D - 0.1)
+        assert (floor ^ belly).volume() > 0.99 * floor.volume()
+
+
+def test_lamp_holes_are_adjustable():
+    """燈的螺絲孔左右各可調，孔位估錯幾 mm 還鎖得上。"""
+    for z in W.HOLE_Z:
+        for d in (-W.SLOT_Y_ADJ, 0, W.SLOT_Y_ADJ):
+            pin = cyl("x", (0, W.HOLE_Y + d, z), 1.5, W.SEAT_X1 - W.SEAT_T - 1, W.SEAT_X1 + 1)
+            assert (pin ^ W.seat()).volume() < 0.01
+
+
 def test_files_match_code():
-    stl = trimesh.load(W.OUT / "stl" / "belly_window.stl")
-    m = W.print_part().printable()
-    b = m.bounding_box()
-    assert stl.is_watertight and stl.volume == pytest.approx(m.volume(), rel=1e-3)
-    assert stl.extents == pytest.approx([b[i + 3] - b[i] for i in range(3)], abs=0.05)
-    assert stl.bounds[0][2] == pytest.approx(0, abs=0.01)
+    assert {f.stem for f in (W.OUT / "stl").glob("*.stl")} == {p.key for p in W.print_parts()}
+    for p in W.print_parts():
+        stl = trimesh.load(W.OUT / "stl" / f"{p.key}.stl")
+        m = p.printable()
+        b = m.bounding_box()
+        assert len(m.decompose()) == 1
+        assert stl.is_watertight and stl.volume == pytest.approx(m.volume(), rel=1e-3)
+        assert stl.extents == pytest.approx([b[i + 3] - b[i] for i in range(3)], abs=0.05)
+        assert stl.bounds[0][2] == pytest.approx(0, abs=0.01)
     assert json.loads((W.OUT / "envelope.json").read_text(encoding="utf-8")) == W.run()

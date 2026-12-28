@@ -97,7 +97,7 @@
 
 **選配：左側投影機艙**。左側的側殼與鎖架換成另一版，外面多一個艙放小投影機，投影在前方地面。見 [`projector/`](projector/README.md)。
 
-**選配：開燈窗的圓肚**。取代 `belly.stl`，螺絲和外形一樣，前面多一個給鴨子燈用的窗。見 [`belly_window/`](belly_window/README.md)。
+**選配：裝燈的圓肚**（使用者 2026-12-28 選燈「裝進圓肚」）。取代 `belly.stl`，螺絲和外形一樣，前面開窗、裡面有固定燈座的柱子，另有一片可拆的燈座。燈如果留在車頭平台的低位置，要用原本的 `belly.stl`。見 [`belly_window/`](belly_window/README.md) 與 [`duck_light/belly_option.md`](../duck_light/belly_option.md)。
 
 ## 5. 列印
 
