@@ -7,6 +7,7 @@
 - nous_duck/docs/adr/ADR-*.md：決策紀錄（標題、狀態）
 - nous_duck/docs/devlog/daily/*.md：每日觀察（手寫）
 - nous_duck/docs/devlog/rebuild_path.json：學生重建路徑（手寫）
+- nous_duck/docs/tech_background.md：背景技術文件（領域標題、更新紀錄）
 
 只用標準函式庫。不輸出作者姓名或 email。
 
@@ -34,6 +35,7 @@ HERE = Path(__file__).resolve().parent
 TEMPLATE = HERE / "template.html"
 DEVLOG_DIR = "nous_duck/docs/devlog"
 OUTPUT = f"{DEVLOG_DIR}/index.html"
+TECH_DOC = "nous_duck/docs/tech_background.md"
 FORK_START = "2026-11-12"  # 第一個 nous_duck commit 的日期（CLAUDE.md 建立日期）
 MAX_FILES_PER_PR = 40
 
@@ -472,6 +474,59 @@ def collect_daily(repo: Path) -> list[dict]:
     return out
 
 
+_TECH_DOMAIN = re.compile(r"^##\s+((\d+)\.\s+(.+?))\s*$")
+
+
+def heading_anchor(heading: str) -> str:
+    """GitHub 給標題的錨點：小寫、拿掉標點、空白換成 -。"""
+    return re.sub(r"[^\w\- ]", "", strip_md(heading).lower()).replace(" ", "-")
+
+
+def collect_tech(repo: Path) -> tuple[dict, list[str]]:
+    """背景技術文件的領域標題（## 1. …）與「## 更新紀錄」表格的每一列，新的在上面。
+    表格格式：| 日期 | 補了什麼 | PR |。文件不存在、讀不到領域或更新紀錄、
+    某一列讀不懂，都放進回傳的問題清單，不當成沒事。"""
+    tech: dict = {"path": TECH_DOC, "domains": [], "updates": []}
+    doc = repo / TECH_DOC
+    if not doc.exists():
+        return tech, [TECH_DOC]
+    problems: list[str] = []
+    rows: list[dict] = []
+    inside = False
+    for no, ln in enumerate(doc.read_text(encoding="utf-8").splitlines(), 1):
+        if ln.startswith("## "):
+            inside = ln[3:].strip() == "更新紀錄"
+            if m := _TECH_DOMAIN.match(ln):
+                tech["domains"].append(
+                    {"n": int(m.group(2)), "title": strip_md(m.group(3)), "anchor": heading_anchor(m.group(1))}
+                )
+            continue
+        if not inside or not ln.startswith("|"):
+            continue
+        cells = [c.strip() for c in ln.strip().strip("|").split("|")]
+        if cells[0] == "日期" or all(re.fullmatch(r":?-{2,}:?", c) for c in cells):
+            continue
+        if len(cells) != 3 or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", cells[0]) or not cells[1]:
+            problems.append(f"{TECH_DOC} 第 {no} 行：更新紀錄這一列讀不懂（要有日期、補了什麼、PR 三欄）")
+            continue
+        pr = strip_md(cells[2])
+        rows.append(
+            {
+                "date": cells[0],
+                "what": strip_md(cells[1]),
+                "prs": [int(n) for n in re.findall(r"#(\d+)", pr)],
+                "pr": pr,
+            }
+        )
+    # 文件是往下加，同一天的也是越下面越新
+    tech["updates"] = sorted(reversed(rows), key=lambda r: r["date"], reverse=True)
+    if not rows and not problems:
+        problems.append(f"{TECH_DOC}：讀不到「## 更新紀錄」的表格")
+    if not tech["domains"]:
+        problems.append(f"{TECH_DOC}：讀不到領域標題（## 1. …）")
+    return tech, problems
+
+
 def default_ref(repo: Path) -> str:
     probe = subprocess.run(
         ["git", "rev-parse", "--verify", "--quiet", "origin/v2"], cwd=repo, capture_output=True
@@ -514,6 +569,8 @@ def build_data(repo: Path, ref: str) -> tuple[dict, list[str]]:
     rebuild, missing = collect_rebuild(repo, entries)
     daily = collect_daily(repo)
     missing += broken_links(repo, daily)
+    tech, tech_problems = collect_tech(repo)
+    missing += tech_problems
     head = git(repo, "rev-parse", "--short", ref).strip()
     head_date = git(repo, "log", "-1", "--date=format:%Y-%m-%d %H:%M", "--format=%cd", ref).strip()
     all_commits = int(
@@ -535,6 +592,7 @@ def build_data(repo: Path, ref: str) -> tuple[dict, list[str]]:
         "daily": daily,
         "social": collect_social(repo),
         "rebuild": rebuild,
+        "tech": tech,
     }
     return data, missing
 
@@ -557,14 +615,15 @@ def main(argv: list[str] | None = None) -> int:
     ref = args.ref or default_ref(repo)
     data, missing = build_data(repo, ref)
     if missing:
-        print("重建路徑、里程碑或每日觀察引用的檔案不存在：", file=sys.stderr)
+        print("重建路徑、里程碑、每日觀察引用的檔案不存在，或背景技術文件讀不到：", file=sys.stderr)
         for m in missing:
             print(f"  - {m}", file=sys.stderr)
         return 1
     n_pr = sum(1 for e in data["entries"] if e["kind"] == "pr")
     summary = (
         f"{n_pr} 個 PR、{data['commitCount']} 個 commit、{len(data['validation'])} 份驗證紀錄、"
-        f"{len(data['adrs'])} 份 ADR、{len(data['daily'])} 篇每日觀察、{len(data['social'])} 則 FB 發文"
+        f"{len(data['adrs'])} 份 ADR、{len(data['daily'])} 篇每日觀察、{len(data['social'])} 則 FB 發文、"
+        f"背景技術 {len(data['tech']['domains'])} 個領域與 {len(data['tech']['updates'])} 列更新"
         f"（{data['ref']} @ {data['head']}）"
     )
     if args.check:

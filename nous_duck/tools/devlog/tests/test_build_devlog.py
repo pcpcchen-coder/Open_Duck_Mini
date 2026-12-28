@@ -127,3 +127,91 @@ def test_collect_social_reads_fb_tables(tmp_path):
         ("2026-11-27", "09:23", "開始連接測試", "發文"),
         ("2026-12-05", "11:35", "目標走路", "影片"),
     ]
+
+
+TECH_MD = """# 這隻鴨子用到的背景技術
+
+## 更新規則
+
+| 日期 | 補了什麼 | PR |
+|---|---|---|
+| 2026-01-01 | 不是更新紀錄的表格 | [#1](https://example.com/1) |
+
+## 1. 機構與製造
+
+### 1.1 FDM 3D 列印
+
+## 8. AI 與 LLM 應用
+
+## 更新紀錄
+
+| 日期 | 補了什麼 | PR |
+|---|---|---|
+| 2026-12-27 | 第一版 | [#529](https://example.com/529) |
+| 2026-12-28 | 9.9 改成 `keychain`，見 [說明](x.md) | [#540](https://example.com/540)、[#541](https://example.com/541) |
+| 2026-12-28 | 同一天比較晚加的 | 待補 |
+"""
+
+
+def write_tech(repo: Path, text: str) -> None:
+    doc = repo / b.TECH_DOC
+    doc.parent.mkdir(parents=True, exist_ok=True)
+    doc.write_text(text, encoding="utf-8")
+
+
+def test_collect_tech_reads_domains_and_updates_newest_first(tmp_path):
+    write_tech(tmp_path, TECH_MD)
+    tech, problems = b.collect_tech(tmp_path)
+    assert problems == []
+    assert tech["domains"] == [
+        {"n": 1, "title": "機構與製造", "anchor": "1-機構與製造"},
+        {"n": 8, "title": "AI 與 LLM 應用", "anchor": "8-ai-與-llm-應用"},
+    ]
+    assert [(u["date"], u["what"], u["prs"], u["pr"]) for u in tech["updates"]] == [
+        ("2026-12-28", "同一天比較晚加的", [], "待補"),
+        ("2026-12-28", "9.9 改成 keychain，見 說明", [540, 541], "#540、#541"),
+        ("2026-12-27", "第一版", [529], "#529"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        (None, b.TECH_DOC),
+        (TECH_MD.replace("## 更新紀錄", "## 改版"), "讀不到「## 更新紀錄」的表格"),
+        (TECH_MD.replace("## 1. ", "## 一、").replace("## 8. ", "## 八、"), "讀不到領域標題"),
+        (TECH_MD.replace("| 2026-12-27 |", "| 12-27 |"), "第 19 行：更新紀錄這一列讀不懂"),
+        (TECH_MD.replace("| 第一版 |", "| 第一版 | 多一欄 |"), "第 19 行：更新紀錄這一列讀不懂"),
+    ],
+    ids=["沒有文件", "沒有更新紀錄", "沒有領域", "日期不完整", "欄數不對"],
+)
+def test_collect_tech_reports_what_it_cannot_read(tmp_path, text, expected):
+    if text is not None:
+        write_tech(tmp_path, text)
+    _tech, problems = b.collect_tech(tmp_path)
+    assert len(problems) == 1
+    assert expected in problems[0]
+
+
+def test_tech_from_repo_matches_document():
+    """真的文件：領域的錨點和文件自己目錄用的一樣，更新紀錄每一列都有讀到。"""
+    text = (REPO / b.TECH_DOC).read_text(encoding="utf-8")
+    tech, problems = b.collect_tech(REPO)
+    assert problems == []
+    assert [d["n"] for d in tech["domains"]] == list(range(1, len(tech["domains"]) + 1))
+    for d in tech["domains"]:
+        assert f"| [{d['n']}. {d['title']}](#{d['anchor']}) |" in text
+    log = text.split("## 更新紀錄", 1)[1]
+    assert len(tech["updates"]) == sum(ln.startswith("| 20") for ln in log.splitlines())
+    dates = [u["date"] for u in tech["updates"]]
+    assert dates == sorted(dates, reverse=True)
+
+
+def test_main_fails_without_writing_when_tech_unreadable(tmp_path, monkeypatch, capsys):
+    """讀不到更新紀錄時結束碼是 1，不寫出頁面。"""
+    problem = f"{b.TECH_DOC}：讀不到「## 更新紀錄」的表格"
+    monkeypatch.setattr(b, "build_data", lambda repo, ref: ({}, [problem]))
+    out = tmp_path / "index.html"
+    assert b.main(["--repo", str(tmp_path), "--ref", "HEAD", "--out", str(out)]) == 1
+    assert problem in capsys.readouterr().err
+    assert not out.exists()
