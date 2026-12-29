@@ -148,3 +148,5 @@
 {"protocol_version":"0.1","type":"state","sent_at_ms":1798400000000,"mock":true,"mode":"holding","control_source":"none","capabilities":{},"faults":[],"move":{"ready":true}}
 {"protocol_version":"0.1","type":"state","sent_at_ms":1798400000000,"mock":true,"mode":"holding","control_source":"none","capabilities":{},"faults":[],"move":{"ready":false,"reason":"tilt_unknown"}}
 {"protocol_version":"0.1","type":"state","sent_at_ms":1798400000000,"mock":true,"mode":"holding","control_source":"none","capabilities":{},"faults":[],"move":{"ready":false,"reason":"a_later_reason","a_later_field":1}}
+{"protocol_version":"0.1","type":"hello","sent_at_ms":1798500000000,"role":"duck","software":"duckd 0.1.0","mock":true,"max_call_s":600}
+{"protocol_version":"0.1","type":"hello","sent_at_ms":1798500000000,"role":"nous","software":"duck-link-hub 0.1.0","mock":true,"max_call_s":3600}

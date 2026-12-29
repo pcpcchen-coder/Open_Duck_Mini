@@ -284,3 +284,16 @@ def test_camera_defaults_match_the_constants_in_the_programs():
         ("face_miss_s", p + "face_state.py", r"^    miss_s: float = ([\d.]+)"), ("face_center_deg", p + "face_state.py", r"^    center_deg: float = ([\d.]+)"),
     ):
         assert float(BY_KEY["camera." + key].default) == const(path, pattern), key
+
+
+def test_max_call_is_whole_minutes_and_does_not_promise_an_hour():
+    s = BY_KEY["audio.max_call_min"]
+    assert (s.type, s.default, s.min, s.max, s.step, s.consumer, s.apply) == ("int", 10, 10, 60, 5, "duckd", "next")
+    assert s.validate(10) == 10 and s.validate(60) == 60
+    for bad in (9, 61, 12.5, "30", True):
+        with pytest.raises(SettingError):
+            s.validate(bad)
+    for said in ("連上算起", "一直講話也不會延長", "下一次對話", "超過 30 分鐘還沒有實測過", "不保證", "沒說話自動結束是另一個設定"):
+        assert said in s.description, said
+    core = (ROBOT / "duckd/duckd/core.py").read_text(encoding="utf-8")  # duckd 的預設與範圍要和這裡一致
+    assert re.search(r"^MAX_CALL_DEFAULT_MIN = 10$", core, re.M) and re.search(r"^MAX_CALL_RANGE_MIN = \(10, 60\)$", core, re.M)

@@ -174,6 +174,17 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   const applied = JSON.parse(fs.readFileSync(path.join(settingsDir, "applied", "duck-doa.json"), "utf8"));
   ok("服務回報的值就是新的值", applied.values["hearing.min_speech_energy"] === 300000);
 
+  // 每次對話最長多久：計時的是 Nous。模擬的 duckd 沒有連 Nous，所以值存得進去、duckd 讀到了，但不能寫「已生效」
+  const maxCall = card(page, "audio.max_call_min");
+  const maxCallInput = maxCall.locator("input[type=number]");
+  ok("每次對話最長多久：10～60 分鐘、每格 5，寫明超過 30 分鐘沒實測", (await maxCallInput.getAttribute("min")) === "10" && (await maxCallInput.getAttribute("max")) === "60"
+    && (await maxCallInput.getAttribute("step")) === "5" && /超過 30 分鐘還沒有實測過/.test(await maxCall.innerText()) && /下一次對話才生效/.test(await maxCall.innerText()), await maxCall.innerText());
+  await maxCallInput.fill("30");
+  await maxCallInput.blur();
+  await page.click("#save");
+  ok("每次對話最長多久：Nous 沒回報前照實說沒有效果與原因", await until(async () => /^已讀到，但現在沒有效果：Nous 沒有連上：連上時會送出 30 分鐘/.test(await chip(page, "audio.max_call_min")) && /目前 30 分鐘/.test(await maxCall.innerText()), 8000), await maxCall.innerText());
+  await shot(maxCall, { path: path.join(outDir, "settings-max-call.png") });
+
   // 要重啟的項目：照實說還沒生效
   const speed = card(page, "head.speed_deg_s").locator("input[type=number]");
   await speed.fill("45");

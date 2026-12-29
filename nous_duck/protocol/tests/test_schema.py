@@ -150,6 +150,21 @@ def test_wake_silence_is_additive_integer_10_to_60():
             assert list(VALIDATOR.iter_errors({**base, "role": role, "wake_silence_s": bad})), bad
 
 
+# ------------------------------------------------------------ 每次對話最長多久（2026-12-29）
+def test_max_call_is_additive_whole_minutes_from_10_to_60():
+    assert SCHEMA["properties"]["protocol_version"] == {"const": "0.1"}
+    hello = SCHEMA["$defs"]["hello"]
+    prop = hello["properties"]["max_call_s"]
+    assert (prop["type"], prop["minimum"], prop["maximum"], prop["multipleOf"]) == ("integer", 600, 3600, 60)
+    assert "max_call_s" not in hello["required"] and "additionalProperties" not in hello
+    base = {"protocol_version": "0.1", "type": "hello", "sent_at_ms": 1, "software": "t"}
+    for role in ("duck", "nous"):
+        for good in (600, 660, 1800, 3600):
+            assert not list(VALIDATOR.iter_errors({**base, "role": role, "max_call_s": good})), good
+        for bad in (0, 599, 601, 630, 3601, 3660, 600.5, "600", True, None):
+            assert list(VALIDATOR.iter_errors({**base, "role": role, "max_call_s": bad})), bad
+
+
 # ADR-0032「用說的叫鴨子去家裡某處（在場版）」的 ack 原因（2026-12-21，不升版號，見 README「版本規則」）。
 VOICE_GO_TO_REASONS = ("not_present", "voice_not_listening", "no_path", "forbidden", "too_far_distance",
                        "too_far_uncertain", "dock_not_installed", "no_dock", "already_there", "cancelled")

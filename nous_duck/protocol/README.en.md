@@ -90,6 +90,18 @@ The user sets "how long the duck waits for you to start speaking after it wakes"
 - **When it counts as applied**: the settings page shows "applied" only when the value Nous reports equals the value the duck sent. When Nous is not connected, does not report the field (older version), or reports a different value, the page shows that reason instead.
 - **Privacy cost**: the longer the wait, the longer microphone audio from a false wake is sent to Nous; the settings page description says so.
 
+## Longest conversation (2026-12-29, no version bump)
+
+The user sets "how long one conversation may last" on the duck settings page (`audio.max_call_min`, 10–60 minutes in steps of 5, default 10). **Nous does the timing and ends the call**: it counts from when the call connects and ends it when the time is up, even if someone keeps talking; the duck only passes the value on. Per the [version rule](#version-rule-when-a-change-may-skip-the-version-bump-written-down-2026-12-21), only an optional field that **older peers ignore** is added and `protocol_version` stays `"0.1"`:
+
+- **`hello.max_call_s`** (either side, optional, integer seconds, 600–3600, a multiple of 60):
+  - **From the duck**: the minutes the user set × 60. When it changes on the settings page, duckd re-sends `hello` within about 1 s; it is also sent on every reconnect. Absent from the duck: Nous uses its own setting, as before.
+  - **From Nous**: the value it is **actually using now for calls from the duck terminal** (read-back). After a duck `hello` with a different value, Nous uses it from the **next call** (a call in progress keeps its limit) and re-sends its own `hello`. Absent from Nous: this version does not support it.
+  - Out of range, not an integer, or not a multiple of 60: the schema rejects it; it is not used and not clamped to the nearest limit.
+- **When it counts as applied**: the settings page shows "applied" only when the value Nous reports equals the value the duck sent; otherwise it shows the reason.
+- **Not a promise that a call lasts this long**: calls over 30 minutes have not been tested, and the upstream voice service may end a call earlier.
+- **Different from the other times**: ending a call when nobody speaks is another setting and is not covered here; `hello.wake_silence_s` is the wait for someone to start speaking after a wake.
+
 ## Sending the duck somewhere at home by voice: ack reasons (2026-12-21, no version bump)
 
 [ADR-0032](../docs/adr/ADR-0032-voice-go-to-attended.md): the user, next to the duck, says the wake word and tells it "go to <place>" or "go home". When `go_to` / `return_home` is rejected, the user needs to hear **why**, and the old `ack.reason` enum cannot tell the cases apart. Following the [version rule](#version-rule-when-a-change-may-skip-the-version-bump-written-down-2026-12-21) above, 10 values are only **added** to `$defs/reason`; `protocol_version` stays `"0.1"`.
@@ -501,6 +513,7 @@ Changes since v0 (none bumped the version; see the [version rule](#version-rule-
 | 2026-12-28 (revised) | `go_to`, `return_home`, `move` and "go and wake them now" are no longer limited to 10 minutes after the wake (user decision, ADR-0032 §1.4); exceeding it used to return `not_present`, not `conversation_too_long` (duck side has unit tests only) | Schema unchanged; `not_present` is otherwise the same |
 | 2026-12-28 (revised) | Photos are switched on and off, and their number set, on the duck's settings page; when switched off mid-shot the `reason` is `cancelled` or `privacy`; duckd no longer sends `conversation_too_long` (duck side has unit tests only) | Schema unchanged; `cancelled` and `privacy` already existed |
 | 2026-12-28 | `state.move` `{ready, reason}`: whether a short move could start now, for explaining the cause only; the description of `hello.move_limits` is also clarified (the function exists and is switched on, not a guarantee for this moment; when the duck sends it is unchanged) (duck side unit tests only; Nous side not written yet) | Ignores the new field (`state` is open); an older duck does not send it, and a newer Nous treats that as unknown, still sends `move` and goes by the `ack` |
+| 2026-12-29 | `hello.max_call_s`: the longest one conversation may last (duck side unit tests only; line B does the Nous side separately) | Ignores it; an older Nous does not report it, so the settings page does not show it as applied |
 
 ## Responsibility
 

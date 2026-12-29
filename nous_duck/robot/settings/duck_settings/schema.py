@@ -5,7 +5,7 @@
 - `status`：`implemented`＝有執行中的程式會讀這一項；`planned`＝還沒有程式讀（頁面顯示但停用）；
   `hardware_missing`＝硬體還沒到（頁面顯示但停用）。後兩種**任何來源都不能寫**，避免做出假開關。
 - `apply`：`live`＝服務約 1 秒內自己重新讀取；`restart`＝要重啟 `consumer` 那個服務才生效；
-  `next`＝下一次移動或出發才用，正在走的那一次不變。
+  `next`＝下一次移動、出發或對話才用，進行中的那一次不變。
 - `kind`：`preference`＝使用者偏好（存 `settings.json`）；`measurement`＝機體量測值（存 `calibration.json`，
   「回復預設」不會動它）。
 - `tighten`：只有隱私設定有。由寬到嚴的值的順序；模型（用說的）只能往後（更嚴）改，設定頁兩個方向都可以（ADR-0006 §3 補記）。
@@ -318,6 +318,14 @@ def _build() -> tuple[Setting, ...]:
                 "Nous 在自己的 hello 回報它在用的秒數才算「已生效」，舊版 Nous 不認得這一項，照它自己的預設（10 秒）。",
                 consumer=DUCKD, min=10, max=60, step=1, unit=" 秒",
                 basis="使用者 2026-12-04 要求放到設定頁、可調 10～60 秒；原本 Nous 寫死 5 秒，叫醒抬頭約 4 秒會把時間吃掉"))
+    add(Setting("audio.max_call_min", "audio", "每次對話最長多久", "int", 10,
+                "一次對話從連上算起，到這個時間就結束，一直講話也不會延長；要再聊就重新叫醒。"
+                "超過 30 分鐘還沒有實測過，上游的語音服務可能更早結束通話，所以不保證能講滿。"
+                "沒說話自動結束是另一個設定，不在這裡。"
+                "計時的是 Nous：改了約 1 秒內告訴 Nous，從下一次對話開始用，正在進行的對話不變；"
+                "Nous 回報同一個值才算「已生效」，舊版 Nous 不認得這一項，照它自己的上限。",
+                consumer=DUCKD, apply="next", extra={"next_when": "下一次對話"}, min=10, max=60, step=5, unit=" 分鐘",
+                basis="使用者 2026-12-29 要求在設定頁可以調 10～60 分鐘；預設 10 分鐘是沿用開發版 Nous 現在的 600 秒，部署後行為不變"))
     add(Setting("features.voice_terminal", "features", "語音終端（鴨子上的 Nous 頁面）", "bool", True,
                 "讓鴨子自己的麥克風與喇叭和 Nous 對話。", status="planned",
                 blocked_by="Pi 上無螢幕的 Chromium 已確認拿得到麥克風，但還沒有真的連 Nous、出聲測過（要你在場）；啟動它的服務也還沒做"))

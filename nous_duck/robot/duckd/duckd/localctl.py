@@ -118,6 +118,8 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
                 "battery_alert": {**core.battery.status(now), "alerts": getattr(core, "battery_alerts", None)} if hasattr(core, "battery") else None,
                 "wake_silence_s": {"sent": getattr(core, "wake_silence_s", None),
                                    "nous": (getattr(core, "peer", None) or {}).get("wake_silence_s")},
+                "max_call_s": {"sent": core.max_call_min * 60 if hasattr(core, "max_call_min") else None,
+                               "nous": (getattr(core, "peer", None) or {}).get("max_call_s")},
                 "settings_inactive": core.settings_inactive() if hasattr(core, "settings_inactive") else None,
             }
     if isinstance(cmd, str) and cmd.startswith("errand-"):

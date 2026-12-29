@@ -90,6 +90,12 @@ export interface HelloMessage extends Base {
    * Nous 送：它現在在用的值（回讀）；收到不同值後從下一次喚醒開始用，並重送自己的 hello。沒帶＝Nous 不支援。
    */
   wake_silence_s?: number;
+  /**
+   * 每次對話最長多久（整數秒，600～3600、60 的倍數，2026-12-29）。從通話連上算起，計時與結束都是 Nous 做的。
+   * 鴨子送：使用者在設定頁設的值（改了約 1 秒內重送 hello）；沒帶＝Nous 照自己的設定。
+   * Nous 送：它現在對鴨子終端的通話實際採用的值（回讀）；收到不同值後從下一通開始用，並重送自己的 hello。沒帶＝Nous 不支援。
+   */
+  max_call_s?: number;
 }
 
 export interface HeartbeatMessage extends Base {
