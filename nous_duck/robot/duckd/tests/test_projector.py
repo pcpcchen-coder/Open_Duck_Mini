@@ -5,6 +5,7 @@
 import argparse
 import threading
 import time
+from dataclasses import replace
 
 import pytest
 
@@ -299,7 +300,7 @@ def test_reasons_cover_every_cause_in_the_protocol():
 
     text = (REPO / "nous_duck/protocol/README.md").read_text(encoding="utf-8")
     rows = [r.split("`") for r in text.split("把畫面投影在地面上（2026")[1].split("**事件**")[0].splitlines() if r.startswith("| `")]
-    table = {r[3]: r[1] for r in rows if r[1] in ("unsupported", "hardware_fault", "invalid")}
+    table = {r[3]: r[1] for r in rows if r[1] in ("unsupported", "low_battery", "hardware_fault", "invalid")}
     assert {k: v for k, v in table.items() if v != "invalid"} == P.REASONS
     assert set(P.REASONS) <= set(P.WHY)
 
@@ -342,3 +343,29 @@ def test_flag_picks_the_sender():
     for kind, cls, other in (("mock", ir.MockSender, MockPower), ("fb", ir.LircSender, NoPower)):
         power = P.from_args(p.parse_args(["--projector", kind]), core).projector.power
         assert isinstance(power.sender, cls) and type(power.other) is other and power.settings.power == "none"
+
+
+def test_low_battery_from_the_control_loop_turns_it_off():
+    """從舵機電壓一路走到投影關掉：7.0 V 低於預警線（7.2 V）連續 30 秒。"""
+    r = Rig(power=MockPower())
+    body = r.h.core.body
+    read, volts = body.read, [8.0]
+    body.read = lambda *a, **k: replace(read(*a, **k), voltage_v=volts[0])
+    r.h.run(15)
+    r.go("show", CARD)
+    assert r.svc.view()["phase"] == "showing"
+    volts[0] = 7.0
+    r.h.run(20)
+    r.turn(2)
+    assert r.svc.view()["on"], "還沒連續 30 秒，瞬間壓降不關"
+    n = len(r.h.sent)
+    r.h.run(25)
+    r.turn(2)
+    r.h.run(0.06)
+    assert not r.svc.view()["on"] and not r.power.on
+    assert pick(r.h.sent[n:], "event", event="show_ended")[0]["reason"] == "low_battery"
+    ack = pick(r.go("show", CARD, "req_projector2"), "ack")[0]
+    assert (ack["status"], ack["reason"], ack["cause"]) == ("rejected", "low_battery", "low_battery")
+    volts[0] = 8.0
+    r.h.run(45)
+    assert pick(r.go("show", CARD, "req_projector3"), "ack")[0]["status"] == "accepted"

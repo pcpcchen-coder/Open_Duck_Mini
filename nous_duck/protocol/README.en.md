@@ -505,6 +505,7 @@ A projector is plugged into the Pi's HDMI port and the duck shows a card, a pict
 |---|---|---|
 | `unsupported` | `projector_disabled` | the feature is switched off |
 | `unsupported` | `projector_closed` | duckd is shutting down |
+| `low_battery` | `low_battery` | the battery voltage is low; no projecting until it recovers |
 | `unsupported` | `renderer_missing` | the drawing package is not installed on the duck |
 | `unsupported` | `font_missing` | the duck has no usable Chinese font |
 | `hardware_fault` | `hdmi_disconnected` | no device detected on HDMI |
@@ -529,6 +530,7 @@ A projector is plugged into the Pi's HDMI port and the duck shows a card, a pict
 | `screen_unavailable` | the screen output could not be opened |
 | `screen_write_failed` | writing failed or the readback differed |
 | `hdmi_disconnected` | no device on HDMI |
+| `low_battery` | the battery voltage got low before it was shown |
 | `timeout` | drawing took too long, or the longest on-time was reached |
 
 - **`show_ended`**: one when a picture that was shown goes off; `request_id` is **the last one that was shown successfully**. If the power could not be switched off, it carries `data.power_off_failed: true`.
@@ -541,6 +543,7 @@ A projector is plugged into the Pi's HDMI port and the duck shows a card, a pict
 | `max_on` | the longest on-time was reached |
 | `hdmi_disconnected` | HDMI was unplugged |
 | `disabled` | the feature was switched off |
+| `low_battery` | the battery voltage is low; the duck switched it off by itself |
 | `screen_failed` | replacing the picture failed, so everything went off |
 | `shutdown` | duckd is shutting down |
 
@@ -560,7 +563,8 @@ A projector is plugged into the Pi's HDMI port and the duck shows a card, a pict
 **Other**
 
 - **Do not leak the content**: neither end writes `title`, `lines` or `jpeg_b64` to a file, log or trace. A failed format check may record only field names and rules, never values.
-- `stop`, emergency stop, low battery, moving and a lost link to Nous do not touch the projection, and safety decisions do not read these fields. Whether a low battery should switch it off is for the user to decide.
+- `stop`, emergency stop, moving and a lost link to Nous do not touch the projection, and safety decisions do not read these fields.
+- **A low battery switches it off** (decided by the user on 2026-12-30): while `state.battery.alert_level` is `warn` or `critical`, a running projection goes off and a new one gets `low_battery`, until the level is `ok` again. The level does not change while the servo voltage cannot be read.
 - **Old ends**: an old Nous ignores `hello.projector` and `state.projector`, sends no command and so never gets the two new events. An old duckd answers both commands with `rejected`, `invalid`. Not listed in `capabilities`, for the same reason as the lamp.
 
 ## Change log
@@ -589,6 +593,7 @@ Changes since v0 (none bumped the version; see the [version rule](#version-rule-
 | 2026-12-28 (revised) | `go_to`, `return_home`, `move` and "go and wake them now" are no longer limited to 10 minutes after the wake (user decision, ADR-0032 §1.4); exceeding it used to return `not_present`, not `conversation_too_long` (duck side has unit tests only) | Schema unchanged; `not_present` is otherwise the same |
 | 2026-12-28 (revised) | Photos are switched on and off, and their number set, on the duck's settings page; when switched off mid-shot the `reason` is `cancelled` or `privacy`; duckd no longer sends `conversation_too_long` (duck side has unit tests only) | Schema unchanged; `cancelled` and `privacy` already existed |
 | 2026-12-28 | `state.move` `{ready, reason}`: whether a short move could start now, for explaining the cause only; the description of `hello.move_limits` is also clarified (the function exists and is switched on, not a guarantee for this moment; when the duck sends it is unchanged) (duck side unit tests only; Nous side not written yet) | Ignores the new field (`state` is open); an older duck does not send it, and a newer Nous treats that as unknown, still sends `move` and goes by the `ack` |
+| 2026-12-30 (revised) | `low_battery` for projecting: `reason` and `cause` of `show`, `reason` of `show_result` and `show_ended`, `state.projector.reason` (unit tests) | `reason` is an existing value; `cause` and the event `reason` are open, an unknown one is reported as an unknown cause |
 | 2026-12-30 | `hello.projector`, commands `show` and `show_off`, events `show_result` and `show_ended`, `state.projector` and the related `cause` values (ADR-0040; unit tests only; the duckd side is off by default, the Nous side is not done) | Ignores the two new fields; the commands go only to a duck whose `hello` has `projector`, and an old duckd answers `rejected invalid`; the events come only after a `show` |
 
 ## Responsibility

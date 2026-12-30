@@ -504,6 +504,7 @@ v0 的重點：
 |---|---|---|
 | `unsupported` | `projector_disabled` | 功能關著 |
 | `unsupported` | `projector_closed` | duckd 正在結束 |
+| `low_battery` | `low_battery` | 電池電壓偏低，恢復之前不投 |
 | `unsupported` | `renderer_missing` | 鴨子沒有裝畫圖套件 |
 | `unsupported` | `font_missing` | 鴨子沒有可以用的中文字型 |
 | `hardware_fault` | `hdmi_disconnected` | HDMI 沒有偵測到裝置 |
@@ -528,6 +529,7 @@ v0 的重點：
 | `screen_unavailable` | 畫面輸出打不開 |
 | `screen_write_failed` | 寫不進去，或讀回來不一樣 |
 | `hdmi_disconnected` | HDMI 沒有裝置 |
+| `low_battery` | 還沒顯示，電池電壓就偏低了 |
 | `timeout` | 太久沒畫好，或到了最長連續開的時間 |
 
 - **`show_ended`**：顯示過的畫面關掉時一則，`request_id` 是**最後顯示成功的那一個**。電源關不掉時帶 `data.power_off_failed: true`。
@@ -540,6 +542,7 @@ v0 的重點：
 | `max_on` | 到了最長連續開的時間 |
 | `hdmi_disconnected` | HDMI 斷線 |
 | `disabled` | 功能被關掉 |
+| `low_battery` | 電池電壓偏低，鴨子自己關的 |
 | `screen_failed` | 換畫面失敗，整個關掉 |
 | `shutdown` | duckd 結束（這時多半已經斷線，不一定收得到） |
 
@@ -559,7 +562,8 @@ v0 的重點：
 **其他**
 
 - **不能洩漏內容**：兩端都不把 `title`、`lines`、`jpeg_b64` 寫進檔案、log 或 trace。格式驗證失敗只能記欄位名稱與規則，不能帶值。
-- `stop`、緊急停止、低電壓、移動與 Nous 斷線都不動投影；安全判斷也不讀這些欄位。低電壓要不要自動關，等使用者決定。
+- `stop`、緊急停止、移動與 Nous 斷線都不動投影；安全判斷也不讀這些欄位。
+- **電池電壓偏低會自動關**（使用者 2026-12-30 決定）：`state.battery.alert_level` 是 `warn` 或 `critical` 時，正在投的關掉，新的回 `low_battery`，回到 `ok` 才能再投。讀不到舵機電壓時等級不會變。
 - **舊的一端**：舊的 Nous 忽略 `hello.projector` 與 `state.projector`，不會送指令，也就收不到兩個新事件。舊的 duckd 對兩個指令回 `rejected`、`invalid`。沒有放進 `capabilities`，理由和鴨子燈相同。
 
 ## 變更紀錄
@@ -588,6 +592,7 @@ v0 之後的變更（都沒有升版號；規則見[版本規則](#版本規則�
 | 2026-12-28（修訂） | `go_to`、`return_home`、`move` 與「現在去叫」不再限制「喚醒後 10 分鐘內」（使用者決定，ADR-0032 §1.4）；原本超過時回的是 `not_present`，不是 `conversation_too_long`（鴨子端只有單元測試） | schema 不變；`not_present` 其他情況照舊 |
 | 2026-12-28（修訂） | 拍照改由鴨子的設定頁開關與調整張數；拍到一半被關掉時 `reason` 是 `cancelled` 或 `privacy`；duckd 不再送 `conversation_too_long`（鴨子端只有單元測試） | schema 不變；`cancelled` 與 `privacy` 本來就有 |
 | 2026-12-28 | `state.move` `{ready, reason}`：現在能不能開始短距離移動，只供說明原因；同時把 `hello.move_limits` 的說明改清楚（有這個功能而且打開了，不是這一刻一定能動；鴨子送的時機沒變）（鴨子端只有單元測試；Nous 端還沒做） | 忽略新欄位（`state` 是開放的）；舊的鴨子不送，新的 Nous 當成不知道，照樣送 `move`、以 `ack` 為準 |
+| 2026-12-30（修訂） | 投影的 `low_battery`：`show` 的 `reason` 與 `cause`、`show_result` 與 `show_ended` 的 `reason`、`state.projector.reason`（單元測試） | `reason` 沿用現有的值；`cause` 與事件的 `reason` 是開放的，不認得就說原因不明 |
 | 2026-12-30 | `hello.projector`、指令 `show`、`show_off`、事件 `show_result`、`show_ended`、`state.projector` 與對應的 `cause`（ADR-0040；只有單元測試；duckd 端預設關，Nous 端還沒做） | 忽略兩個新欄位；指令只送給帶了 `hello.projector` 的鴨子，舊的 duckd 回 `rejected invalid`；事件只在送過 `show` 後才有 |
 
 ## 職責

@@ -537,7 +537,7 @@ def test_projector_codes_match_the_module_and_both_readmes():
     """模組會送出的代號、中英文件的表格，三邊要一樣。"""
     content, control = ((PROJECTOR / n).read_text(encoding="utf-8") for n in ("content.py", "controller.py"))
     src = content + control + "".join((PROJECTOR / n).read_text(encoding="utf-8") for n in ("render.py", "output.py", "stage.py"))
-    causes = set(re.findall(r'ContentError\("([a-z_]+)"', src)) | {"projector_disabled", "projector_closed", "renderer_missing", "font_missing", "hdmi_disconnected", "hdmi_unknown", "screen_unavailable"}
+    causes = set(re.findall(r'ContentError\("([a-z_]+)"', src)) | {"projector_disabled", "projector_closed", "low_battery", "renderer_missing", "font_missing", "hdmi_disconnected", "hdmi_unknown", "screen_unavailable"}
     for name, key in (("README.md", "把畫面投影在地面上"), ("README.en.md", "Projecting a picture on the floor")):
         text = (ROOT / name).read_text(encoding="utf-8").split(f"## {key}")[1].split("\n## ")[0]
         ack, result, ended = (re.findall(r"^\| `([a-z_]+)` \|(?: `([a-z_]+)` \|)?", part, re.M) for part in
@@ -550,8 +550,8 @@ def test_projector_codes_match_the_module_and_both_readmes():
             assert reason in SCHEMA["$defs"]["reason"]["enum"]
         for code, _ in (*result, *ended):
             assert f'"{code}"' in src or code in ("requested", "local"), (name, code)
-        assert {c for c, _ in result} == {"superseded", "cancelled", "power_failed", "render_failed", "screen_unavailable", "screen_write_failed", "hdmi_disconnected", "timeout"}
-        assert {c for c, _ in ended} == {"hold", "requested", "local", "max_on", "hdmi_disconnected", "disabled", "screen_failed", "shutdown"}
+        assert {c for c, _ in result} == {"superseded", "cancelled", "power_failed", "render_failed", "screen_unavailable", "screen_write_failed", "hdmi_disconnected", "timeout", "low_battery"}
+        assert {c for c, _ in ended} == {"hold", "requested", "local", "max_on", "hdmi_disconnected", "disabled", "screen_failed", "shutdown", "low_battery"}
 
 
 def test_show_image_limit_is_the_photo_limit_and_fits_one_frame():

@@ -4,7 +4,8 @@
 - `ack` 由這條執行緒做完才送（`core.late_ack`）；超過 `ttl_ms` 還沒輪到就回 `expired`，不動作。
 - 事件只送 Nous 要求的。本機（設定頁、`duckd-ctl`）投的測試圖不送。
 - log 只記代號，不記標題、內文、圖片；例外只記種類，因為訊息可能帶內容。
-- 停止、緊急停止、低電壓、移動都不動投影，安全判斷也不讀這裡的值。
+- 電池電壓偏低（和眼睛的「快沒電預警」同一條線）會關掉投影，恢復之前不接新的。停止、緊急停止、移動都不動投影。
+- 安全判斷不讀這裡的值。
 
 驗證層級：單元測試（假的畫面與 HDMI）。沒有上 Pi，沒有接過投影機；也沒有接過紅外線發射器。
 """
@@ -27,11 +28,11 @@ LOCAL_WAIT_S = 12.0
 #: 拒絕的 cause → duck-link 的 reason（protocol/README.md「把畫面投影在地面上」）；不在表裡的是內容不對
 REASONS = {
     "projector_disabled": "unsupported", "projector_closed": "unsupported", "renderer_missing": "unsupported", "font_missing": "unsupported",
-    "hdmi_disconnected": "hardware_fault", "hdmi_unknown": "hardware_fault", "screen_unavailable": "hardware_fault",
+    "low_battery": "low_battery", "hdmi_disconnected": "hardware_fault", "hdmi_unknown": "hardware_fault", "screen_unavailable": "hardware_fault",
 }
 #: 給人看的說明（設定頁、`duckd-ctl`）
 WHY = {
-    "projector_disabled": "投影沒有打開", "projector_closed": "duckd 正在結束", "renderer_missing": "鴨子沒有裝畫圖套件（Pillow）",
+    "projector_disabled": "投影沒有打開", "projector_closed": "duckd 正在結束", "low_battery": "電池電壓偏低", "renderer_missing": "鴨子沒有裝畫圖套件（Pillow）",
     "font_missing": "鴨子沒有可以用的中文字型", "hdmi_disconnected": "HDMI 沒有偵測到投影機", "hdmi_unknown": "讀不到 HDMI 的狀態",
     "screen_unavailable": "畫面輸出打不開", "screen_write_failed": "畫面寫不進去，或讀回來不一樣", "render_failed": "畫面畫不出來",
     "ir_disabled": "「怎麼開關投影機」不是紅外線遙控", "ir_missing": "找不到紅外線發射器", "ir_denied": "沒有權限用紅外線發射器",
@@ -51,6 +52,7 @@ class ProjectorService:
         self.settings = projector.settings  # 最後一次套用的（設定頁回報用）
         self._jobs: queue.Queue = queue.Queue()
         self._pending: set[str] = set()  # 還沒 ack 的 request_id（core.lock 保護）
+        self._low_battery = False
         self._closing = threading.Event()
         self._thread: threading.Thread | None = None
         self._refresh()
@@ -79,6 +81,12 @@ class ProjectorService:
         if s != self.settings:
             self.settings = s
             self._jobs.put(lambda: self.projector.configure(s))
+
+    def battery(self, low: bool) -> None:
+        """控制迴圈每一拍叫：電池電壓是不是偏低。變了才排工作。"""
+        if low != self._low_battery:
+            self._low_battery = low
+            self._jobs.put(lambda: self.projector.set_low_battery(low))
 
     def request(self, action: str, params: dict, ttl_ms: int, rid: str) -> Decision | None:
         """Nous 的 `show`、`show_off`（拿著 core.lock 時叫）。None＝之後由這條執行緒送 ack。"""

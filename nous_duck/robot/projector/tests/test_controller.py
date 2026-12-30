@@ -387,3 +387,16 @@ def test_picture_goes_away_when_the_parent_is_killed(fb_file, tmp_path):
     while lit(dev) and time.monotonic() < end:
         time.sleep(0.05)
     assert not lit(dev)
+
+
+def test_low_battery_turns_off_and_refuses_until_it_recovers():
+    r = Rig()
+    r.p.show(CARD, "r1")
+    r.run(12)
+    r.p.set_low_battery(True)
+    assert not r.power.on and not r.screen.on and r.names()[-1] == ("show_ended", "r1", "low_battery")
+    assert r.p.show(CARD, "r2").cause == "low_battery" and r.p.view()["reason"] == "low_battery"
+    r.p.set_low_battery(False)
+    assert r.p.show(CARD, "r3").ok
+    r.p.set_low_battery(True)  # 暖機中：從沒顯示過，只有 show_result
+    assert r.names()[-1] == ("show_result", "r3", "low_battery") and not r.power.on
