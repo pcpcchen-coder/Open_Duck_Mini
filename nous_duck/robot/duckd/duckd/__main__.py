@@ -25,6 +25,7 @@ from .body import EngageError, MockBody
 from .core import Duckd
 from .gestures import GestureLibrary
 from .light import add_args as add_light_args, from_args as light_from_args
+from .projector import add_args as add_projector_args, from_args as projector_from_args
 from .limits import Limits
 from .link import DEFAULT_URL, LinkRunner
 from .localctl import LocalControl
@@ -264,6 +265,7 @@ def build(args) -> tuple[Duckd, LinkRunner]:
             logging.warning("履帶驅動啟用（%s；duckd 的履帶驅動只有單元測試＋模擬匯流排驗證過）", cal.describe())
     apply_nav(core, args)
     core.light = light_from_args(args)
+    core.projector = projector_from_args(args, core)  # 要在套用設定之前
     # 有設定來源時由 settings.poll 決定（沒寫才照 --photo）；`duck_settings` 匯入不了就不知道使用者有沒有關掉，當成關
     core.photos.configure(enabled=settings is None and bool(getattr(args, "photo", False)))
     core.body_profile_notes = profile_notes
@@ -348,6 +350,7 @@ def main() -> int:
     p.add_argument("--nav-odom-cal", type=Path, default=None, help="用說的出發：鏈輪里程比例的校正檔（同控制台）")
     p.add_argument("--nav-front-camera", action="store_true", help="用說的出發：tapgo run 加 --front-camera")
     add_light_args(p)
+    add_projector_args(p)
     p.add_argument("--photo", action="store_true",
                    help="對話裡叫鴨子看東西時拍一張，**照片會交給 Nous**（ADR-0039，預設關）。設定頁有寫 camera.photo 時以設定為準。duckd 不開鏡頭，還要有加了 --photo 的鏡頭服務；使用者同意之前不要開")
     p.add_argument("--dock-installed", action="store_true",
@@ -406,6 +409,8 @@ def main() -> int:
     core.pi_power.start()
     if core.light is not None:
         core.light.open()  # 一開始就是關；打不開只記原因，其他功能照常
+    if core.projector is not None:
+        core.projector.start()
     ctl = LocalControl(core, link, args.ctl_socket)
     ctl.start()
     if core.posture is not None and not args.body == "mock":
@@ -470,6 +475,8 @@ def main() -> int:
                 logging.info("已套用新的鴨子設定（第 %s 版）", core.settings_status.get("revision"))
     if core.light is not None:
         core.light.close()  # 先關燈：後面放頭最多要十幾秒，中途被強制結束也不會留著亮
+    if core.projector is not None:
+        core.projector.begin_close()  # 和放頭同時進行，最後再等它
     link_thread.join(timeout=3.0)
     if core.errands is not None:
         core.errands.stop()
@@ -496,6 +503,8 @@ def main() -> int:
         core.percept.stop()
     if core.voice:
         core.voice.close()
+    if core.projector is not None:
+        core.projector.close()
     core.pi_power.stop()
     ctl.stop()
     logging.info("duckd 結束")

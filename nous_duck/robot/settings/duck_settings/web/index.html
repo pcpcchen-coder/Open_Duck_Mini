@@ -366,6 +366,7 @@ function sectionEl(sec) {
   if (adv.length) el.append(h("details", { "data-adv": sec.id, open: advOpen.has(sec.id) || adv.some((s) => s.key in dirty || errors[s.key]) }, h("summary", {}, "進階（" + adv.length + " 項）"), adv.map(card)));
   if (sec.id === "eyes") el.append(exprVoiceCard(), reinitCard(), galleryEl());
   if (sec.id === "servos") el.append(restCard());
+  if (sec.id === "projector") el.append(projectorCard());
   if (sec.id === "privacy") el.append(h("div", { class: "card blocked" }, h("div", { class: "label" }, "固定規則（沒有開關）"),
     h("ul", { class: "plain" }, ["原始影像與未喚醒的音訊不寫檔、不進紀錄、不傳出家裡。", "唯一的例外：你在對話裡開口要求拍的那一張照片，會經過 Mac 送到對話用的雲端模型。鴨子和 Mac 都不留副本；雲端那邊可能會保留或拿去訓練。", "鏡頭開著時一定有看得見的提示。", "隱私設定不能讓鴨子做出不安全的動作。"].map((t) => h("li", {}, t)))));
   return el;
@@ -415,6 +416,29 @@ async function reinitEyes(hard) {
   try { const r = await api("/api/eyes_reinit", { hard }); toast(r.message); }
   catch (e) { toast("沒有重新初始化：" + (e.error || "原因不明"), true); }
   finally { reinitBusy = false; await load(false); }
+}
+let projectorBusy = false;
+function projectorCard() {  // 現在的狀態、投測試圖、關掉；不碰舵機
+  const d = state.duckd || {}, p = d.projector || {};
+  const usable = d.reachable && p.supported && p.enabled_in_duckd;
+  const why = !d.reachable ? "duckd 沒在跑，不能用。" : !p.supported ? "執行中的 duckd 沒有這個功能（舊版）。"
+    : !p.enabled_in_duckd ? "duckd 沒有打開投影功能（--projector）。" : p.why ? "現在不能投：" + p.why + "。" : "";
+  const chips = usable ? [h("span", { class: "chip " + (p.on ? "ok" : "off") }, p.phase_label + (p.on && p.kind_label ? "：" + p.kind_label : "")),
+    h("span", { class: "chip" }, "HDMI " + p.hdmi_label), p.mock ? h("span", { class: "chip" }, "模擬輸出") : null] : [h("span", { class: "chip off" }, "不能用")];
+  return h("div", { class: "card", id: "projector-card" }, h("div", { class: "row" },
+    h("div", {}, h("div", { class: "label" }, "投影現在的狀態與測試圖"), h("div", { class: "meta" }, chips),
+      h("div", { class: "desc" }, "先存檔再投；測試圖投著時改上面的設定，存檔後畫面會跟著變。鴨子只知道畫面送出去了，不知道光有沒有照到地上。鴨子還不會開關投影機的電源，要你自己開。"),
+      why ? h("div", { class: "why" }, why) : null,
+      usable && p.last_error ? h("div", { class: "why" }, "上一次沒有成功：" + p.last_error) : null),
+    h("div", { style: "display:flex;flex-direction:column;gap:8px;white-space:nowrap" },
+      h("button", { id: "projector-test", disabled: !usable || !p.ready || projectorBusy, onclick: () => projectorDo("test") }, projectorBusy ? "處理中…" : "投測試圖"),
+      h("button", { id: "projector-off", disabled: !usable || !p.on || projectorBusy, onclick: () => projectorDo("off") }, "關掉投影"))));
+}
+async function projectorDo(action) {
+  projectorBusy = true; const old = $("projector-card"); if (old) old.replaceWith(projectorCard());
+  try { const r = await api("/api/projector", { action }); toast(r.message); }
+  catch (e) { toast((action === "test" ? "沒有投：" : "沒有關掉：") + (e.error || "原因不明"), true); }
+  finally { projectorBusy = false; await load(false); }
 }
 const PREVIEW_NOTE = "，顯示 5 秒。";
 const HOLD_WORD = { active: "duckd 在控制頭部（扭力開）", parked: "停放：頭停在原位、扭力保持，duckd 在看電壓與溫度；一段時間沒有對話會自己放到休息姿勢",
@@ -568,6 +592,7 @@ async function load(full) {
       const mh = $("moves-head"); if (mh) mh.replaceWith(movesHead());
       const cl = $("camera-live"); if (cl) cl.replaceWith(cameraLive());
       const rc = $("rest-card"); if (rc) rc.replaceWith(restCard());
+      const pc = $("projector-card"); if (pc) pc.replaceWith(projectorCard());
       const body = $("sysbody"); body.textContent = ""; body.append(sysBody());
     }
   } catch (e) {

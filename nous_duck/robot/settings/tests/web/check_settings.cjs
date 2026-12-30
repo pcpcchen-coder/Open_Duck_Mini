@@ -84,7 +84,7 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
     "--poses", path.join(work, "poses.json"), "--settings-dir", settingsDir], {});
   run("doa", path.join(robot, "audio"), ["-m", "duck_audio.doa", "--run", "--mock-angle", "30", "--settings-dir", settingsDir, "--port", String(udp)], {});
   run("duckd", path.join(robot, "duckd"), ["-m", "duckd", "--body", "mock", "--settings-dir", settingsDir, "--ctl-socket", sock, "--percept-port", String(udp),
-    "--url", "ws://127.0.0.1:9/duck-link", "--eyes-panel", path.join(work, "eyes.png"), "--eyes-fps", "2"], {});
+    "--url", "ws://127.0.0.1:9/duck-link", "--projector", "mock", "--eyes-panel", path.join(work, "eyes.png"), "--eyes-fps", "2"], {});
   const api = async (p) => (await fetch(base + p)).json();
   ok("設定頁伺服器起來了", await until(async () => await fetchOk(base + "/healthz")));
   ok("模擬的 duckd 與聲源方位服務都回報了實際在用的設定", await until(async () => {
@@ -111,7 +111,7 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
 
   // ---------------------------------------------------------------- 桌面
   const page = await open({ width: 1280, height: 900 });
-  ok("走路、叫人起床、十個分區加系統狀態都在", (await page.locator("nav a").allInnerTexts()).join("|") === "走路|叫人起床|功能開關|語音與聲音|聽聲轉頭門檻|舵機|頭部動作|移動|眼睛|鏡頭|隱私|機體量測值|語音動作|系統狀態|舵機控制台");
+  ok("走路、叫人起床、十一個分區加系統狀態都在", (await page.locator("nav a").allInnerTexts()).join("|") === "走路|叫人起床|功能開關|語音與聲音|聽聲轉頭門檻|舵機|頭部動作|移動|眼睛|鏡頭|投影|隱私|機體量測值|語音動作|系統狀態|舵機控制台");
   // 2026-12-04 使用者回報寬螢幕上分區按鈕被截斷（最後一顆「舵機控制台」只露出一半）：桌面寬度要全部看得到、沒有被藏起來的
   for (const w of [1280, 1920]) {
     await page.setViewportSize({ width: w, height: 900 });
@@ -270,6 +270,37 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   }
   await scrollTo(card(page, "eyes.festive"));
   await page.screenshot({ path: path.join(outDir, "settings-desktop-eyes-festive.png") });
+
+  // 投影（2026-12-30）：總開關預設關；打開後能不能投看有沒有 Pillow 與中文字型（CI 沒有裝），兩種都要照實顯示
+  const proj = page.locator("#projector-card");
+  const projOf = async () => (await ctl({ cmd: "status" })).projector;
+  ok("投影總開關預設關，測試圖與關掉都不能按", !(await card(page, "projector.enabled").locator(SW).isChecked()) && (await page.locator("#projector-test").isDisabled()) && (await page.locator("#projector-off").isDisabled()) && /投影沒有打開/.test(await proj.innerText()), await proj.innerText());
+  await card(page, "projector.enabled").locator(SW).setChecked(true, { force: true });
+  await card(page, "projector.rotation").locator("select").selectOption("90");
+  await card(page, "projector.warmup_s").locator('input[type="number"]').fill("0");
+  await card(page, "projector.warmup_s").locator('input[type="number"]').blur();
+  await page.click("#save");
+  ok("投影設定 duckd 即時套用", await until(async () => (await projOf()).enabled === true && (await chip(page, "projector.rotation")) === "已生效", 8000), [await projOf(), await chip(page, "projector.rotation")]);
+  const canProject = (await projOf()).ready;
+  console.log("  （投影：" + (canProject ? "這台可以畫，測試圖會真的畫到模擬輸出" : "這台不能畫：" + (await projOf()).why) + "）");
+  if (canProject) {
+    ok("能投時總開關寫「已生效」", await until(async () => (await chip(page, "projector.enabled")) === "已生效", 8000), await chip(page, "projector.enabled"));
+    await until(async () => page.locator("#projector-test").isEnabled(), 8000);
+    await page.click("#projector-test");
+    ok("投測試圖：狀態變成顯示中，寫明是模擬輸出", await until(async () => /顯示中：測試圖[\s\S]*模擬輸出/.test(await proj.innerText()), 30000), await proj.innerText());
+    await scrollTo(proj);
+    await page.screenshot({ path: path.join(outDir, "settings-desktop-projector.png") });
+    await page.click("#projector-off");
+    ok("關掉投影", await until(async () => /關著/.test(await proj.innerText()) && (await projOf()).on === false, 15000), await proj.innerText());
+  } else {
+    ok("不能投時照實寫原因，不寫「已生效」，按鈕不能按", await until(async () => /現在不能投影：/.test(await chip(page, "projector.enabled")) && /現在不能投：/.test(await proj.innerText()) && (await page.locator("#projector-test").isDisabled()), 8000), [await chip(page, "projector.enabled"), await proj.innerText()]);
+    await scrollTo(proj);
+    await page.screenshot({ path: path.join(outDir, "settings-desktop-projector.png") });
+  }
+  ok("投影區寫明還不會開關電源、不知道光有沒有照到", /還不會開關投影機的電源/.test(await proj.innerText()) && /不知道光有沒有照到地上/.test(await proj.innerText()));
+  await card(page, "projector.enabled").locator(SW).setChecked(false, { force: true });
+  await page.click("#save");
+  ok("關掉總開關", await until(async () => (await projOf()).enabled === false, 8000), await projOf());
 
   // 眼睛外環：外觀可以挑，duckd 即時套用；「鏡頭開著」的提示不能從這頁關掉
   ok("眼睛區寫明鏡頭開著的青色外環不能關", /鏡頭開著.*不能從這裡關掉/.test(await page.locator("#sec-eyes .sec-desc").first().innerText()));

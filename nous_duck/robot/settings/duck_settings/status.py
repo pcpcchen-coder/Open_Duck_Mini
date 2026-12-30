@@ -111,6 +111,8 @@ def duckd_summary(sockets=None) -> dict:
         "hold_watch": reply.get("hold_watch") if isinstance(reply.get("hold_watch"), dict) else None,
         "parked": reply.get("parked"), "rest_pose_deg": reply.get("rest_pose_deg"),
         "eyes_panel": _eyes_panel(reply.get("eyes")),
+        # 地面投影：duckd 沒有開 --projector 是 None；舊版 duckd 連這個欄位都沒有
+        "projector": _projector(reply["projector"]) if "projector" in reply else {"supported": False},
         # 舵機讀值（頂端系統資訊）：duckd 沒接手匯流排時它本來就不給（None），這裡不補舊值
         "servo_voltage_v": _num((st.get("battery") or {}).get("voltage_v")),
         "servo_temp_max_c": _num((st.get("temperature_c") or {}).get("servo_max")),
@@ -131,6 +133,22 @@ def _eyes_panel(eyes) -> dict | None:
             # 幀率（設定頁的「平時／休息時每秒畫幾幀」旁邊顯示）：duckd 回報的目標、實際（最近 3 秒，有送出才有）、用的是哪一個
             "fps_target": _num(eyes.get("fps_target")), "fps_actual": _num(eyes.get("fps_actual")),
             "fps_mode": eyes.get("fps_mode") if eyes.get("fps_mode") in ("normal", "rest") else None}
+
+
+_PROJ_PHASE = {"off": "關著", "warming": "暖機中", "drawing": "正在畫", "showing": "顯示中"}
+_PROJ_KIND = {"card": "字卡", "image": "圖片", "test": "測試圖"}
+_PROJ_HDMI = {"connected": "有裝置", "disconnected": "沒有裝置"}
+
+
+def _projector(v) -> dict:
+    """設定頁「投影現在的狀態」。只挑固定的欄位；duckd 本來就不給畫面內容。"""
+    if not isinstance(v, dict):
+        return {"supported": True, "enabled_in_duckd": False}
+    text = lambda k: str(v[k])[:120] if isinstance(v.get(k), str) else None  # noqa: E731
+    return {"supported": True, "enabled_in_duckd": True, "ready": v.get("ready") is True, "on": v.get("on") is True, "mock": v.get("mock") is True,
+            "phase_label": _PROJ_PHASE.get(v.get("phase"), "不知道"), "kind_label": _PROJ_KIND.get(v.get("kind")),
+            "hdmi_label": _PROJ_HDMI.get(v.get("hdmi"), "不知道"), "why": text("why"), "last_error": text("last_error_text"),
+            "power_off_failed": v.get("power_off_failed") is True}
 
 
 #: duckd 的 hold_watch.state → 給人看的話（ADR-0014 §G；A 線 PR #110）

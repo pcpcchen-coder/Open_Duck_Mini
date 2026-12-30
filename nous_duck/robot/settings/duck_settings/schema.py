@@ -68,6 +68,8 @@ SECTIONS = (
                      "「鏡頭開著」的青色外環不能從這裡關掉或調到看不見（ADR-0006 §2.1、§4.2）。"),
     ("camera", "鏡頭", "鏡頭可以用在哪些事。總開關在「隱私」分區的「鏡頭」，關掉它，這裡的功能全部停。"
                        "鏡頭開著時眼睛一定有青色外環，沒有開關。"),
+    ("projector", "投影", "鴨子用接在 HDMI 的投影機，把畫面投在地面上。第一次用：打開總開關、存檔，在這一區最下面投測試圖，"
+                          "再把方向、梯形、比例調到圖是正的、圓是圓的。測試圖投著時，每次存檔畫面會跟著變。還沒接過真的投影機。"),
     ("privacy", "隱私", "這一頁沒有密碼，家裡 Wi-Fi 上的人都能開關這些項目（使用者 2026-12-27 決定）。用說的只能關，不能打開。"),
     ("calibration", "機體量測值", "跟這隻鴨子的組裝有關的量測結果，不是偏好。「回復預設」不會動到這一區。"),
 )
@@ -623,6 +625,40 @@ def _build() -> tuple[Setting, ...]:
     add(Setting("camera.face_center_deg", "camera", "左、中、右怎麼分", "int", 15,
                 "臉在正前方左右各多少度以內算「中間」。", min=10, max=30, step=1, unit="°",
                 status="planned", advanced=True, blocked_by=_FACE_WAIT, basis="下限 10 度是為了大於程式的換邊緩衝 5 度；只有單元測試，視角沒校準"))
+
+    # ------------------------------------------------------------ 投影（ADR-0040；範圍與預設和 duck_projector.settings 相同，測試會核對）
+    _PROJ = "預設與範圍是我們自己訂的起始值，沒有用真的投影機量過（ADR-0040 §7）"
+    add(Setting("projector.enabled", "projector", "投影總開關", "bool", False,
+                "開著：你在對話裡要求時，鴨子可以把字卡或圖片投在地面上。關著：不投，正在投的馬上關掉。"
+                "Nous 那一端還沒做，所以現在用說的還不能投，只能投測試圖。",
+                consumer=DUCKD, basis="ADR-0040；只有單元測試和模擬"))
+    add(Setting("projector.rotation", "projector", "畫面方向", "enum", "0", "畫面順時針轉幾度，讓站在你平常位置的人看是正的。",
+                choices=(("0", "不轉"), ("90", "90°"), ("180", "180°"), ("270", "270°")), consumer=DUCKD, basis=_PROJ))
+    add(Setting("projector.keystone_v", "projector", "上下梯形修正", "number", 0.0,
+                "投影機斜著照，地上的圖會一頭寬一頭窄。正的把畫面上緣縮窄，負的把下緣縮窄，調到兩邊平行。",
+                min=-80, max=80, step=1, unit=" %", consumer=DUCKD, basis=_PROJ))
+    add(Setting("projector.keystone_h", "projector", "左右梯形修正", "number", 0.0,
+                "左右兩邊不一樣高時用。正的把右緣縮短，負的把左緣縮短。",
+                min=-80, max=80, step=1, unit=" %", consumer=DUCKD, basis=_PROJ))
+    add(Setting("projector.aspect", "projector", "長寬比例", "number", 1.0,
+                "調到測試圖裡的圓在地上看起來是圓的。",
+                min=0.2, max=6.0, step=0.05, unit=" 倍", consumer=DUCKD, basis=_PROJ))
+    add(Setting("projector.scale", "projector", "畫面大小", "number", 100.0, "占投影機能照到的範圍多少。",
+                min=20, max=100, step=1, unit=" %", consumer=DUCKD, basis=_PROJ))
+    add(Setting("projector.shift_x", "projector", "左右位置", "number", 0.0, "正的往投影機畫面的右邊移。", min=-50, max=50, step=1, unit=" %",
+                consumer=DUCKD, basis=_PROJ))
+    add(Setting("projector.shift_y", "projector", "上下位置", "number", 0.0, "正的往投影機畫面的下面移。", min=-50, max=50, step=1, unit=" %",
+                consumer=DUCKD, basis=_PROJ))
+    add(Setting("projector.theme", "projector", "底色", "enum", "dark", "暗底亮字，或亮底暗字。亮底比較亮，也會照亮周圍的地板。",
+                choices=(("dark", "暗底亮字"), ("light", "亮底暗字")), consumer=DUCKD, basis=_PROJ))
+    add(Setting("projector.warmup_s", "projector", "暖機要等幾秒", "int", 10,
+                "投影機開機到有畫面要多久。鴨子等完才送畫面、才開始算停留時間。",
+                min=0, max=120, step=1, unit=" 秒", consumer=DUCKD, basis=_PROJ))
+    add(Setting("projector.hold_s", "projector", "畫面停留多久", "int", 60, "到時間自己關掉。0＝不自動關，要你叫它關。測試圖也照這一項。",
+                min=0, max=3600, step=10, unit=" 秒", consumer=DUCKD, basis=_PROJ))
+    add(Setting("projector.max_on_s", "projector", "最多連續開多久", "int", 0,
+                "一直換畫面時，連續開到這個時間就關掉。0＝不限。投影機會熱的話再設。",
+                min=0, max=14400, step=60, unit=" 秒", consumer=DUCKD, advanced=True, basis="我們自己訂的保護，不是投影機的規格；預設不限"))
 
     # ------------------------------------------------------------ 機體量測值
     _REST = ("2026-11-29 晚上使用者在實機找的：頭部扭力關掉、用手放到頭靠在機構上、不拉到眼睛線束的位置；"

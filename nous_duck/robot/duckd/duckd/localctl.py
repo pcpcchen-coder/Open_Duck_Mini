@@ -4,6 +4,7 @@
 `engage-legs`、`posture`（`{"cmd": "posture", "target": "crouch"|"stand", "duration_s": 3}`）、`posture-stop`
 （ADR-0020 草案；只有 `--legs` 啟動時有效），以及 `eyes-reinit`（`{"cmd": "eyes-reinit", "hard": true}`，重新初始化眼睛螢幕）。
 鴨子燈是 `{"cmd": "light", "on": true}`（不給 `on` 只看狀態；light.py）。
+地面投影是 `{"cmd": "projector", "action": "test"|"off"}`（不給 `action` 只看狀態；projector.py）。
 一行 JSON 請求、一行 JSON 回覆：`{"cmd": "engage"}` → `{"ok": true, ...}`。
 """
 from __future__ import annotations
@@ -48,6 +49,17 @@ def light_command(light, on) -> dict:
     return {"ok": True, "light": light.view()}
 
 
+def projector_command(projector, action) -> dict:
+    """地面投影：`test` 投測試圖，`off` 關掉，沒給只看狀態。`test` 的 `ok` 只代表開始做，有沒有顯示看狀態。"""
+    if projector is None:
+        return {"ok": False, "cause": "projector_disabled", "error": "duckd 沒有打開投影功能（要加 --projector fb）"}
+    if action is None:
+        return {"ok": True, "projector": projector.view()}
+    if action not in ("test", "off"):
+        return {"ok": False, "cause": "invalid", "error": "action 要是 test 或 off"}
+    return projector.local(action)
+
+
 def handle(core, link, request: dict, now: float | None = None) -> dict:
     """now 只給測試用（假時間）；實際執行時是 time.monotonic()，和控制迴圈同一個時鐘。"""
     cmd = request.get("cmd")
@@ -58,16 +70,19 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
         return core.photos.result(request)
     if cmd == "light":  # 也不拿 core.lock：燈有自己的鎖
         return light_command(getattr(core, "light", None), request.get("on"))
+    if cmd == "projector":  # 會等投影的執行緒，不能拿著 core.lock
+        return projector_command(getattr(core, "projector", None), request.get("action"))
     if cmd == "status":
         with core.lock:
             s = core.state_fields()
             caps = s.pop("capabilities", None) or {}
             photo = core.photos.view() if hasattr(core, "photos") else None
-            light = getattr(core, "light", None)
+            light, projector = getattr(core, "light", None), getattr(core, "projector", None)
             return {
                 "ok": True,
                 **({"photo": photo} if photo is not None else {}),
                 "light": light.view() if light is not None else None,
+                "projector": projector.view() if projector is not None else None,
                 "capabilities": {k: caps[k] for k in ("camera",) if k in caps},  # 和送給 Nous 的 state 同一個值；其他項目不列
                 "connected": core.connected,
                 "connects": link.connects if link else None,

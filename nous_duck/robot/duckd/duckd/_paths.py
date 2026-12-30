@@ -1,4 +1,4 @@
-"""找到同一個 repo（或 Pi 上的部署目錄）裡的 `servo_console`、`duck_eyes`、`duck_tracks` 套件與 duck-link schema。
+"""找到同一個 repo（或 Pi 上的部署目錄）裡的 `servo_console`、`duck_eyes`、`duck_tracks`、`duck_projector` 套件與 duck-link schema。
 
 兩種擺法：
 
@@ -31,6 +31,7 @@ def ensure_sibling_packages() -> None:
     _add(robot / "eyes")
     _add(robot / "settings")  # duck_settings（ADR-0019）；Pi 上由 deploy_settings.sh 用 .pth 接進 duckd-venv
     _add(robot / "tracks")  # duck_tracks（履帶驅動的運動學、斜坡、安全、里程；拆腿版的 duckd/tracks.py 重用）
+    _add(robot / "projector")  # duck_projector（地面投影，`--projector` 才用；ADR-0040）
 
 
 def find_schema() -> Path:

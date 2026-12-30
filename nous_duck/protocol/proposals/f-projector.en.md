@@ -2,7 +2,7 @@
 
 # Protocol proposal (line F): `show`, `show_off` — projecting a picture on the floor
 
-Status: **the fields are now in the schema and the [README](../README.en.md#projecting-a-picture-on-the-floor-2026-12-30-no-version-bump), which is authoritative**; only the interface for the Nous side stays here. Not connected to duckd yet; the Nous side is not done. Date: 2026-12-30. For the design and the reasons, see [ADR-0040](../../docs/adr/ADR-0040-floor-projector.md) (Chinese).
+Status: **the fields are now in the schema and the [README](../README.en.md#projecting-a-picture-on-the-floor-2026-12-30-no-version-bump), which is authoritative**; only the interface for the Nous side stays here. The duckd side is in place (off by default, unit tests only); the Nous side is not done. Date: 2026-12-30. For the design and the reasons, see [ADR-0040](../../docs/adr/ADR-0040-floor-projector.md) (Chinese).
 
 It only adds, per the [version rule](../README.en.md#version-rule-when-a-change-may-skip-the-version-bump-written-down-2026-12-21); `protocol_version` stays `"0.1"`.
 

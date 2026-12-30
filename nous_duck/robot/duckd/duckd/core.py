@@ -30,6 +30,7 @@ from .battery_watch import BatteryNotifier, BatteryWatch
 from .body import BodyReading, EngageError
 from .gestures import GestureLibrary, GesturePlayer
 from .light import LightError
+from .projector import DISABLED as PROJECTOR_DISABLED, why_text as projector_why
 from .moves import MoveCompileError, compile_move
 from .limits import HEAD_JOINTS, REST_POSE_DEFAULT, rest_range
 from .posture import PostureMotion
@@ -261,6 +262,8 @@ class Duckd:
         #: 用說的短距離移動（duck-link `move`，ADR-0034）：有 --tracks 與 duck-voice 通道才支援
         self.drive_moves = VoiceMoves(self)
         self.light = None  # 鴨子燈（light.py）；`--light` 才有。安全判斷不讀它
+        self.projector = None  # 地面投影（projector.py 的 ProjectorService）；`--projector` 才有。安全判斷不讀它
+        self._projector_unused: dict = {}  # 沒有 `--projector` 時設定頁的值：照樣回報，但寫明沒有效果
         self.photos = VoicePhotos(self)  # 對話裡拍一張（ADR-0039）；設定頁或 `--photo` 打開
         self._battery_next = -math.inf  # 下一次可以插播的時間
         self._battery_shown_level = "ok"  # 最近一次插播（並提示音效）時的等級：等級升高才再提示音效
@@ -486,6 +489,7 @@ class Duckd:
             **({"errands": self.errand_link.hello()} if self.errand_link is not None else {}),
             **({"photo": True} if self.photos.enabled else {}),
             **({"light": self._light_hello()} if self.light is not None else {}),
+            **({"projector": p} if (p := self._projector_hello()) is not None else {}),
             **self._voice_hello(),
         )
 
@@ -535,6 +539,8 @@ class Duckd:
         if self.light is not None:
             v = self.light.view()
             fields["light"] = {"on": v["on"], "mock": v["mock"]}
+        if self.projector is not None and (shown := self.projector.state()) is not None:
+            fields["projector"] = shown
         if self.eyes is not None:
             fields["expression"] = self.eyes.expression
         if r.head is not None:
@@ -616,7 +622,7 @@ class Duckd:
     def _hello_signature(self):
         return (tuple(self.listed_gestures()), repr(self.public_moves()), repr(self._voice_hello()), self.wake_silence_s,
                 self.drive_moves.supported, self.drive_moves.speed_mps, self.errand_link is not None, self.photos.enabled,
-                repr(self._light_hello()))
+                repr(self._light_hello()), repr(self._projector_hello()))
 
     def _maybe_resend_hello(self, now: float) -> None:
         """動作清單、語音辨識詞或喚醒後等待秒數變了（對應表改了、頭接手或放開、功能開關、設定頁）→ 重送 hello
@@ -814,6 +820,33 @@ class Duckd:
         except LightError as exc:
             reason = "unsupported" if exc.cause == "light_closed" else "hardware_fault"
             return Decision(False, reason, exc.detail[:200], cause=exc.cause)
+
+    # ---------------------------------------------------------------- 地面投影（ADR-0040，projector.py）
+    def _projector_hello(self) -> dict | None:
+        return self.projector.hello() if self.projector is not None else None
+
+    def _do_show(self, params, ttl_ms, now, rid):
+        return self._projector_request("show", params, ttl_ms, rid)
+
+    def _do_show_off(self, params, ttl_ms, now, rid):
+        return self._projector_request("show_off", params, ttl_ms, rid)
+
+    def _projector_request(self, action: str, params, ttl_ms, rid):
+        if self.projector is None:
+            return PROJECTOR_DISABLED
+        d = self.projector.request(action, params, ttl_ms, rid)
+        return DEFER if d is None else d
+
+    def projector_changed(self) -> None:
+        """投影的執行緒：狀態變了，馬上送一次 `state`。"""
+        with self.lock:
+            self._state_dirty = True
+
+    def projector_event(self, name: str, rid: str | None, reason: str | None, data: dict) -> None:
+        """投影的執行緒：Nous 要求的畫面有結果了。斷線時不排隊，重連後 Nous 看 `state.projector.request_id`。"""
+        with self.lock:
+            if self.connected:
+                self._event(name, request_id=rid, reason=reason, data=data or None)
 
     def _do_resume(self, params, ttl_ms, now, rid):
         return self.arbiter.resume(now)
@@ -1992,6 +2025,10 @@ class Duckd:
                     v = values.get(key)
                     if isinstance(v, (int, float)) and not isinstance(v, bool):
                         getattr(self.eyes, setter)(float(v))
+            if self.projector is not None:
+                self.projector.configure(values)
+            else:
+                self._projector_unused = {k: v for k, v in values.items() if k.startswith("projector.")}
             for state in self.expression_map:
                 name = values.get(f"eyes.presence.{state}")
                 if isinstance(name, str) and (self.eyes is None or self.eyes.known(name)):
@@ -2039,7 +2076,12 @@ class Duckd:
             out["eyes.festive"] = self.festive.enabled
             out.update(self.eyes.ring_settings())
             out.update(self.eyes.refresh_settings())
+        out.update(self._projector_settings())
         return out
+
+    def _projector_settings(self) -> dict:
+        """沒有 `--projector` 也回報收到的值，設定頁才說得出為什麼沒有效果，不會說成程式太舊。"""
+        return self.projector.settings.to_values() if self.projector is not None else self._projector_unused
 
     def settings_inactive(self) -> dict[str, str]:
         """設定讀到了、但現在不會有效果的項目與原因（設定頁顯示用；誠實規則：不要讓「已生效」誤導）。"""
@@ -2073,6 +2115,11 @@ class Duckd:
                 out["features.low_battery_alert"] = "duckd 沒有開眼睛渲染：不會顯示"
             elif self.battery.last_reading_at is None or self.reading.voltage_v is None:
                 out["features.low_battery_alert"] = "現在讀不到舵機電壓（頭沒有出力或放開了匯流排）：這段時間不會新觸發警示"
+        if self.projector is not None and self.projector.settings.enabled:
+            why = self.projector.view()["why"]
+            if why:
+                out["projector.enabled"] = "現在不能投影：" + why
+        out.update({k: "duckd 沒有打開投影功能（--projector）" for k in self._projector_unused})
         why_photo = self.photos.inactive(self.photos.clock())
         if why_photo:
             out["camera.photo"] = why_photo

@@ -2,7 +2,7 @@
 
 設計與理由見 [ADR-0040](../../docs/adr/ADR-0040-floor-projector.md)，協定見 [protocol/README](../../protocol/README.md#把畫面投影在地面上2026-12-30不升版號)。
 
-**目前狀態：獨立模組，還沒接進 duckd，鴨子不會投影。**
+**目前狀態：接進 [duckd](../duckd/README.md#地面投影--projector預設關) 了，預設關；沒有上過 Pi，鴨子還不會投影。**
 
 | 部分 | 驗證層級 |
 |---|---|
@@ -57,7 +57,7 @@ python -m duck_projector.preview --out docs/img   # 重新產生預覽圖
 | `settings.py` | 設定值、預設與範圍 |
 | `floor_sim.py`、`preview.py` | 地面模擬與預覽圖 |
 
-## 接進 duckd 時要知道的
+## 使用這個模組時要知道的
 
 - `Projector` 的方法要都在同一個專用執行緒叫，不能放在 50 Hz 迴圈：關掉時會等子行程，最久約 10 秒。`step()` 每 0.1～0.5 秒叫一次。
 - 子行程自己結束、被砍掉，或 duckd 整個被強制結束，畫面都會變黑（單元測試，畫面是檔案）。投影機的**電源**不在這個保證裡：duckd 被強制結束時不會有人去關它，真的電源後端要自己處理。

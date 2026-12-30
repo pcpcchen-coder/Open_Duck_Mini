@@ -83,6 +83,7 @@ class FakeDuckd:
         self.walk = {"state": "idle", "t": 0.0, "paused": True, "estop": None, "suspended": False, "owner": None, "owner_at": 0.0,
                      "vel": [0.0, 0.0, 0.0], "until": 0.0, "rejected": 0, "last_reject": None, "events": []}
         self.walk_hold_s: list[float] = []
+        self.projector: dict = {}  # `projector` 這個 key 有放才回報；`reply` 是對 projector 指令的回覆
         self.errands = FakeErrands()  # 「叫人起床」的預約（mock，fake_errands.py）
         self.state_extra: dict = {}  # 頂端系統資訊的讀值（battery、temperature_c…）；也可以寫 <socket>.state 檔（JSON）
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -244,10 +245,14 @@ class FakeDuckd:
                 r["try_move"] = self._progress()
                 r["hold_watch"] = {"state": "parked", "reason": "", "since": 0, "relaxes": 0, "last_relax_reason": None}
                 r["parked"], r["rest_pose_deg"] = True, {"neck_pitch": -66.2, "head_pitch": -33.0, "head_yaw": 0.0, "head_roll": 0.0}
+            if "projector" in self.projector:
+                r["projector"] = self.projector["projector"]
             if mode in ("eyes_hw", "eyes_virtual"):
                 r["eyes"] = ({"panel": "gc9a01", "refresh_s": 30.0, "panel_reinits": dict(self.eyes_reinits), "last_reinit_age_s": 12.0}
                              if mode == "eyes_hw" else {"panel": "virtual_png", "frames": 5})
             return r
+        if cmd == "projector" and "reply" in self.projector:
+            return self.projector["reply"]
         if cmd == "eyes-reinit" and mode == "eyes_hw":
             self.eyes_reinits["manual"] += 1
             return {"ok": True, "status": "confirmed", "hard": req.get("hard"), "note": "sent to SPI; the panel has no readback, check the screen"}

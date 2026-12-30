@@ -476,7 +476,7 @@ v0 的重點：
 
 ## 把畫面投影在地面上（2026-12-30，不升版號）
 
-投影機插在 Pi 的 HDMI，鴨子把卡片、圖片或測試圖投在地上（[ADR-0040](../docs/adr/ADR-0040-floor-projector.md)）。照[版本規則](#版本規則什麼時候可以不升版號2026-12-21-寫明)只新增，`protocol_version` 維持 `"0.1"`。給 Nous 的工具介面見[提案 §6](proposals/f-projector.md#6-給-b-線的工具介面)。驗證層級：**schema 與單元測試**。畫面模組寫好了，還沒接進 duckd；Nous 端還沒做；沒有接過投影機。
+投影機插在 Pi 的 HDMI，鴨子把卡片、圖片或測試圖投在地上（[ADR-0040](../docs/adr/ADR-0040-floor-projector.md)）。照[版本規則](#版本規則什麼時候可以不升版號2026-12-21-寫明)只新增，`protocol_version` 維持 `"0.1"`。給 Nous 的工具介面見[提案 §6](proposals/f-projector.md#6-給-b-線的工具介面)。驗證層級：**schema 與單元測試**。duckd 端接好了，**預設關**（要 `--projector`，加上設定頁的總開關），沒有上過鴨子；Nous 端還沒做；沒有接過投影機。
 
 - **`hello.projector`**（鴨子，可省略）：有帶代表認得 `show`、`show_off`，而且功能開著。Nous **只送給帶了它的鴨子**；變了就重送 `hello`。`kinds`、`icons`、`card` 是能用的種類、圖示與字數上限，以鴨子回報的為準。
 - **指令 `show`**：`params` 是封閉物件，依 `kind` 三選一。投影中再送，直接換畫面。
@@ -541,7 +541,7 @@ v0 的重點：
 | `hdmi_disconnected` | HDMI 斷線 |
 | `disabled` | 功能被關掉 |
 | `screen_failed` | 換畫面失敗，整個關掉 |
-| `shutdown` | duckd 結束 |
+| `shutdown` | duckd 結束（這時多半已經斷線，不一定收得到） |
 
 **兩個容易弄錯的情況**
 
@@ -588,7 +588,7 @@ v0 之後的變更（都沒有升版號；規則見[版本規則](#版本規則�
 | 2026-12-28（修訂） | `go_to`、`return_home`、`move` 與「現在去叫」不再限制「喚醒後 10 分鐘內」（使用者決定，ADR-0032 §1.4）；原本超過時回的是 `not_present`，不是 `conversation_too_long`（鴨子端只有單元測試） | schema 不變；`not_present` 其他情況照舊 |
 | 2026-12-28（修訂） | 拍照改由鴨子的設定頁開關與調整張數；拍到一半被關掉時 `reason` 是 `cancelled` 或 `privacy`；duckd 不再送 `conversation_too_long`（鴨子端只有單元測試） | schema 不變；`cancelled` 與 `privacy` 本來就有 |
 | 2026-12-28 | `state.move` `{ready, reason}`：現在能不能開始短距離移動，只供說明原因；同時把 `hello.move_limits` 的說明改清楚（有這個功能而且打開了，不是這一刻一定能動；鴨子送的時機沒變）（鴨子端只有單元測試；Nous 端還沒做） | 忽略新欄位（`state` 是開放的）；舊的鴨子不送，新的 Nous 當成不知道，照樣送 `move`、以 `ack` 為準 |
-| 2026-12-30 | `hello.projector`、指令 `show`、`show_off`、事件 `show_result`、`show_ended`、`state.projector` 與對應的 `cause`（ADR-0040；只有 schema 與單元測試，還沒接進 duckd，Nous 端還沒做） | 忽略兩個新欄位；指令只送給帶了 `hello.projector` 的鴨子，舊的 duckd 回 `rejected invalid`；事件只在送過 `show` 後才有 |
+| 2026-12-30 | `hello.projector`、指令 `show`、`show_off`、事件 `show_result`、`show_ended`、`state.projector` 與對應的 `cause`（ADR-0040；只有單元測試；duckd 端預設關，Nous 端還沒做） | 忽略兩個新欄位；指令只送給帶了 `hello.projector` 的鴨子，舊的 duckd 回 `rejected invalid`；事件只在送過 `show` 後才有 |
 
 ## 職責
 

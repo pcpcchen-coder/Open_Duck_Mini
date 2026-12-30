@@ -2,7 +2,7 @@
 
 # 協定提案（F 線）：`show`、`show_off`——把畫面投影在地面上
 
-狀態：**欄位已寫進 schema 與 [README](../README.md#把畫面投影在地面上2026-12-30不升版號)，以 README 為準**；這裡只留給 Nous 端的介面。還沒接進 duckd，Nous 端還沒做。日期：2026-12-30。設計與理由見 [ADR-0040](../../docs/adr/ADR-0040-floor-projector.md)。
+狀態：**欄位已寫進 schema 與 [README](../README.md#把畫面投影在地面上2026-12-30不升版號)，以 README 為準**；這裡只留給 Nous 端的介面。duckd 端接好了（預設關，只有單元測試），Nous 端還沒做。日期：2026-12-30。設計與理由見 [ADR-0040](../../docs/adr/ADR-0040-floor-projector.md)。
 
 照[版本規則](../README.md#版本規則什麼時候可以不升版號2026-12-21-寫明)只新增，`protocol_version` 維持 `"0.1"`。
 
