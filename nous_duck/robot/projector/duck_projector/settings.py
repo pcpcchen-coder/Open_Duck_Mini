@@ -8,8 +8,9 @@ PREFIX = "projector."
 RANGES = {
     "keystone_v": (-80, 80), "keystone_h": (-80, 80), "aspect": (0.2, 6.0), "scale": (20, 100),
     "shift_x": (-50, 50), "shift_y": (-50, 50), "warmup_s": (0, 120), "hold_s": (0, 3600), "max_on_s": (0, 14400),
+    "ir_off_presses": (1, 2), "ir_boot_s": (2, 15),
 }
-CHOICES = {"rotation": (0, 90, 180, 270), "theme": ("dark", "light")}
+CHOICES = {"rotation": (0, 90, 180, 270), "theme": ("dark", "light"), "power": ("none", "ir"), "ir_code": ("a8", "1d")}
 #: 改了要重畫的項目
 PICTURE_KEYS = ("rotation", "keystone_v", "keystone_h", "aspect", "scale", "shift_x", "shift_y", "theme")
 
@@ -28,10 +29,16 @@ class Settings:
     warmup_s: float = 10.0
     hold_s: float = 60.0  # 0＝不自動關
     max_on_s: float = 0.0  # 0＝不限。自訂的保護，不是投影機的規格
+    power: str = "none"  # 鴨子怎麼開關投影機：none＝不管、ir＝紅外線遙控
+    ir_code: str = "a8"  # 哪一組遙控碼（ir.CODES）
+    ir_off_presses: int = 1  # 關機要按幾次電源鍵。YG300 有的 1 次，有的 2 次
+    ir_hdmi_keys: bool = False  # 開機後再送「訊號源、上、OK」
+    ir_boot_s: float = 8.0  # 開或關之後，幾秒內投影機收不到鍵
 
     def __post_init__(self) -> None:
-        if not isinstance(self.enabled, bool):
-            raise ValueError("enabled 要是開或關")
+        for name in ("enabled", "ir_hdmi_keys"):
+            if not isinstance(getattr(self, name), bool):
+                raise ValueError(f"{name} 要是開或關")
         for name, (lo, hi) in RANGES.items():
             v = getattr(self, name)
             if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:

@@ -498,7 +498,7 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
 
 ## 地面投影（`--projector`，預設關）
 
-用接在 Pi HDMI 的投影機把字卡、圖片或測試圖投在地上（[ADR-0040](../../docs/adr/ADR-0040-floor-projector.md)，畫面由 [`robot/projector`](../projector/README.md) 畫）。驗證層級是**單元測試**（假的畫面與 HDMI）；沒有上 Pi，沒有接過投影機，**不會開關投影機的電源**。
+用接在 Pi HDMI 的投影機把字卡、圖片或測試圖投在地上（[ADR-0040](../../docs/adr/ADR-0040-floor-projector.md)，畫面由 [`robot/projector`](../projector/README.md) 畫）。驗證層級是**單元測試**（假的畫面與 HDMI）；沒有上 Pi，沒有接過投影機。設定頁可以選用紅外線開關投影機（預設不用），也沒有接過發射器。
 
 | 參數 | 意思 |
 |---|---|
@@ -509,16 +509,18 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
 ```
 ~/duck/duckd/duckd-ctl projector-test    # 投測試圖
 ~/duck/duckd/duckd-ctl projector-off     # 關掉
+~/duck/duckd/duckd-ctl projector-ir-power  # 只送一次遙控器的電源鍵（要先選「紅外線遙控」）
 ~/duck/duckd/duckd-ctl projector-status  # 只看狀態；duckd-ctl status 的 projector 也有
 ```
 
 - **`projector-test` 的 `ok` 只代表開始做**，有沒有顯示看狀態的 `phase` 與 `last_error`。光有沒有照到地上，鴨子讀不到。
 - 所有操作都在一條專用執行緒做，畫圖在子行程。控制迴圈與 `core.lock` 只讀它留下的快照，所以關畫面等幾秒也不會卡住。`ack` 由這條執行緒晚一點送。
 - 設定頁改了就即時套用；測試圖投著時存檔，畫面會跟著變。
+- 紅外線是單向的：送出成功不代表投影機收到，`power` 一律是 `unknown`。
 - 停止、緊急停止、低電壓、移動、Nous 斷線都不動投影，安全判斷不讀投影的狀態。
-- duckd 結束時一邊關投影一邊放頭。當掉時子行程會自己把畫面變黑，但投影機的電源沒有人關。
+- duckd 結束時一邊關投影一邊放頭；用紅外線時最多多等 10 秒把關機鍵送完。當掉時子行程會自己把畫面變黑，但投影機的電源沒有人關。
 - log 不記標題、內文與圖片。
-- 上鴨子前要做：duckd 的環境裝 Pillow（部署腳本還沒加，沒裝時狀態會寫「沒有裝畫圖套件」）、確認中文字型與 `/dev/fb0` 的權限、量控制迴圈的時間有沒有受影響。
+- 上鴨子前要做：duckd 的環境裝 Pillow（部署腳本還沒加，沒裝時狀態會寫「沒有裝畫圖套件」）、確認中文字型與 `/dev/fb0` 的權限、量控制迴圈的時間有沒有受影響（**送紅外線時也要量**，ADR-0040 §5.3）。
 
 ## 鴨子燈（`--light`，預設關）
 

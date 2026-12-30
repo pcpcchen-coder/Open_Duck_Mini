@@ -659,6 +659,22 @@ def _build() -> tuple[Setting, ...]:
     add(Setting("projector.max_on_s", "projector", "最多連續開多久", "int", 0,
                 "一直換畫面時，連續開到這個時間就關掉。0＝不限。投影機會熱的話再設。",
                 min=0, max=14400, step=60, unit=" 秒", consumer=DUCKD, advanced=True, basis="我們自己訂的保護，不是投影機的規格；預設不限"))
+    _IR = "網路上別人的 YG300 查到的，沒有用你的投影機試過（ADR-0040 §5）；沒有接過紅外線發射器"
+    add(Setting("projector.power", "projector", "怎麼開關投影機", "enum", "none",
+                "「紅外線遙控」要在鴨子上接紅外線發射器。遙控器的開和關是同一個鍵，鴨子也讀不到投影機有沒有開，"
+                "所以漏收一次就會反過來；那時按這一區最下面的「送一次電源鍵」，或用原本的遙控器按一次。",
+                choices=(("none", "你自己開關"), ("ir", "紅外線遙控")), consumer=DUCKD, basis=_IR))
+    add(Setting("projector.ir_code", "projector", "遙控碼", "enum", "a8",
+                "YG300 有兩種遙控碼。先用 A，按「送一次電源鍵」投影機沒反應，再換 B。只在「紅外線遙控」時有用。",
+                choices=(("a8", "A（電源鍵 0xA8）"), ("1d", "B（電源鍵 0x1D）")), consumer=DUCKD, basis=_IR))
+    add(Setting("projector.ir_off_presses", "projector", "關機要按幾次電源鍵", "int", 1,
+                "有的 YG300 按一次就關，有的第一次會問你要不要關，要按第二次。只在「紅外線遙控」時有用。",
+                min=1, max=2, step=1, unit=" 次", consumer=DUCKD, basis=_IR))
+    add(Setting("projector.ir_hdmi_keys", "projector", "開機後切到 HDMI", "bool", False,
+                "投影機開機後不會自己切到 HDMI 才打開：會多送「訊號源、上、OK」三個鍵，約多等 11 秒。會自己切的打開反而會切走。",
+                consumer=DUCKD, basis=_IR))
+    add(Setting("projector.ir_boot_s", "projector", "開關機後多久才收得到鍵", "int", 8,
+                "開或關之後等這麼久，才送下一個鍵。太短會漏收。", min=2, max=15, step=1, unit=" 秒", consumer=DUCKD, advanced=True, basis=_IR))
 
     # ------------------------------------------------------------ 機體量測值
     _REST = ("2026-11-29 晚上使用者在實機找的：頭部扭力關掉、用手放到頭靠在機構上、不拉到眼睛線束的位置；"

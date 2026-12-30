@@ -13,7 +13,7 @@ from duckd import projector as P
 from duckd.localctl import handle
 
 P.ensure_sibling_packages()
-from duck_projector import controller  # noqa: E402
+from duck_projector import controller, ir  # noqa: E402
 from duck_projector.output import CONNECTED, DISCONNECTED, MockHdmi  # noqa: E402
 from duck_projector.power import MockPower, NoPower  # noqa: E402
 
@@ -314,4 +314,31 @@ def test_args(monkeypatch):
     assert parse("--projector", "mock").view()["mock"] is True
     v = parse("--projector", "fb")
     assert v.view()["mock"] is False and v.view()["enabled"] is False
-    assert isinstance(v.projector.power, NoPower)
+    assert v.projector.power.controls is False  # 預設不管電源
+
+
+# ---------------------------------------------------------------- 紅外線遙控（duck_projector/ir.py；時間與失敗在那邊測）
+def test_ir_power_button_and_settings():
+    sender = ir.MockSender()
+    r = Rig(power=ir.IrPower(sender, controller.Settings()))
+    ask = lambda: handle(r.h.core, None, {"cmd": "projector", "action": "ir-power"})  # noqa: E731
+    r.svc.start()
+    try:
+        out = ask()
+        assert out["cause"] == "ir_disabled" and out["projector"]["ir"] is False
+        r.h.core.apply_settings({**ON, "projector.power": "ir", "projector.ir_code": "1d"})
+        out = ask()
+        assert out["ok"] and sender.sent == [(0x02, 0x1D)] and out["projector"]["ir"] and out["projector"]["on"] is False
+        out = ask()
+        assert out["cause"] == "ir_busy" and "等幾秒" in out["error"] and len(sender.sent) == 1
+    finally:
+        r.svc.close()
+
+
+def test_flag_picks_the_sender():
+    p = argparse.ArgumentParser()
+    P.add_args(p)
+    core = make_harness(connect=False).core
+    for kind, cls, other in (("mock", ir.MockSender, MockPower), ("fb", ir.LircSender, NoPower)):
+        power = P.from_args(p.parse_args(["--projector", kind]), core).projector.power
+        assert isinstance(power.sender, cls) and type(power.other) is other and power.settings.power == "none"

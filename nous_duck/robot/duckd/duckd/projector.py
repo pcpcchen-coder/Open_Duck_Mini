@@ -6,7 +6,7 @@
 - log 只記代號，不記標題、內文、圖片；例外只記種類，因為訊息可能帶內容。
 - 停止、緊急停止、低電壓、移動都不動投影，安全判斷也不讀這裡的值。
 
-驗證層級：單元測試（假的畫面與 HDMI）。沒有上 Pi，沒有接過投影機；現在也不會開關投影機的電源。
+驗證層級：單元測試（假的畫面與 HDMI）。沒有上 Pi，沒有接過投影機；也沒有接過紅外線發射器。
 """
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from .arbiter import Decision
 log = logging.getLogger("duckd.projector")
 
 STEP_S = 0.2
-CLOSE_S = 12.0  # 子行程正常結束最多 5 秒，被強制結束再加 5 秒
+CLOSE_S = 21.0  # 子行程正常結束最多 5 秒，被強制結束再加 5 秒，紅外線關機鍵最多再等 10 秒；systemd 給 25 秒
 LOCAL_WAIT_S = 12.0
 #: 拒絕的 cause → duck-link 的 reason（protocol/README.md「把畫面投影在地面上」）；不在表裡的是內容不對
 REASONS = {
@@ -34,6 +34,8 @@ WHY = {
     "projector_disabled": "投影沒有打開", "projector_closed": "duckd 正在結束", "renderer_missing": "鴨子沒有裝畫圖套件（Pillow）",
     "font_missing": "鴨子沒有可以用的中文字型", "hdmi_disconnected": "HDMI 沒有偵測到投影機", "hdmi_unknown": "讀不到 HDMI 的狀態",
     "screen_unavailable": "畫面輸出打不開", "screen_write_failed": "畫面寫不進去，或讀回來不一樣", "render_failed": "畫面畫不出來",
+    "ir_disabled": "「怎麼開關投影機」不是紅外線遙控", "ir_missing": "找不到紅外線發射器", "ir_denied": "沒有權限用紅外線發射器",
+    "ir_send_failed": "紅外線送不出去", "ir_busy": "剛送過，或還有鍵在排隊，等幾秒再按",
     "timeout": "太久沒有畫好", "power_failed": "投影機的電源打不開", "power_off_failed": "投影機的電源關不掉", "internal": "投影出錯了，看 duckd 的 log",
 }
 DISABLED = Decision(False, "unsupported", "projector is not enabled", cause="projector_disabled")
@@ -64,7 +66,7 @@ class ProjectorService:
     def view(self) -> dict:
         """設定頁與 `duckd-ctl` 用：不管功能開不開都有。"""
         v, err = self._view, self._last_error
-        return {**v, "enabled": self.settings.enabled, "phase": self._phase, "last_error": err,
+        return {**v, "enabled": self.settings.enabled, "ir": self.settings.enabled and self.settings.power == "ir", "phase": self._phase, "last_error": err,
                 "why": why_text(v.get("reason")), "last_error_text": why_text(err)}
 
     def configure(self, values: dict) -> None:
@@ -89,7 +91,7 @@ class ProjectorService:
         return None
 
     def local(self, action: str, timeout: float = LOCAL_WAIT_S) -> dict:
-        """本機的 `test`（投測試圖）、`off`（關掉）。會等結果，不要拿著 core.lock 叫。"""
+        """本機的 `test`（投測試圖）、`off`（關掉）、`ir-power`（只送一次遙控器的電源鍵）。會等結果，不要拿著 core.lock 叫。"""
         out: dict = {}
         done, cancelled = threading.Event(), threading.Event()
 
@@ -190,6 +192,9 @@ class ProjectorService:
             r = self.projector.show({"kind": "test"}, None, "local")
             self._refresh()
             return {"ok": True, "expect_s": r.expect_s} if r.ok else {"ok": False, "cause": r.cause}
+        if action == "ir-power":
+            cause = self.projector.press_power()
+            return {"ok": True} if cause is None else {"ok": False, "cause": cause}
         was_on = self.projector.off("local")
         self._refresh()
         if was_on and self.projector.power_off_failed:
@@ -215,7 +220,7 @@ def _refused(r) -> Decision:
 def add_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--projector", choices=["off", "fb", "mock"], default="off",
                    help="把畫面投影在地面上（ADR-0040）：fb＝Pi 的 HDMI 畫面記憶體、mock＝模擬輸出；預設 off（沒有這個功能）。"
-                        "打開後設定頁的總開關還是預設關。沒有上過 Pi、沒有接過投影機，不會開關投影機的電源")
+                        "打開後設定頁的總開關還是預設關。沒有上過 Pi、沒有接過投影機；怎麼開關投影機在設定頁選")
 
 
 def from_args(args, core) -> ProjectorService | None:
@@ -224,12 +229,14 @@ def from_args(args, core) -> ProjectorService | None:
         return None
     try:
         ensure_sibling_packages()
-        from duck_projector import controller, output, power, stage  # noqa: PLC0415
+        from duck_projector import controller, ir, output, power, settings, stage  # noqa: PLC0415
     except ImportError as exc:
         log.warning("投影不能用（其他功能照常）：找不到 duck_projector（%s）", exc)
         return None
     if kind == "mock":
-        parts = stage.ProcessStage(output.MockScreen), output.MockHdmi(), power.MockPower()
+        parts = stage.ProcessStage(output.MockScreen), output.MockHdmi()
+        remote, other = ir.MockSender(), power.MockPower()
     else:
-        parts = stage.ProcessStage(output.FbScreen), output.SysfsHdmi(), power.NoPower()
-    return ProjectorService(controller.Projector(*parts), core)
+        parts = stage.ProcessStage(output.FbScreen), output.SysfsHdmi()
+        remote, other = ir.LircSender(), power.NoPower()
+    return ProjectorService(controller.Projector(*parts, ir.IrPower(remote, settings.Settings(), other)), core)

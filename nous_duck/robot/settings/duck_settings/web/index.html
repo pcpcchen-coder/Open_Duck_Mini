@@ -427,17 +427,18 @@ function projectorCard() {  // 現在的狀態、投測試圖、關掉；不碰�
     h("span", { class: "chip" }, "HDMI " + p.hdmi_label), p.mock ? h("span", { class: "chip" }, "模擬輸出") : null] : [h("span", { class: "chip off" }, "不能用")];
   return h("div", { class: "card", id: "projector-card" }, h("div", { class: "row" },
     h("div", {}, h("div", { class: "label" }, "投影現在的狀態與測試圖"), h("div", { class: "meta" }, chips),
-      h("div", { class: "desc" }, "先存檔再投；測試圖投著時改上面的設定，存檔後畫面會跟著變。鴨子只知道畫面送出去了，不知道光有沒有照到地上。鴨子還不會開關投影機的電源，要你自己開。"),
+      h("div", { class: "desc" }, "先存檔再投；測試圖投著時改上面的設定，存檔後畫面會跟著變。鴨子只知道畫面送出去了，不知道光有沒有照到地上。開關投影機的方式在上面選；用紅外線時，鴨子讀不到投影機有沒有開。"),
       why ? h("div", { class: "why" }, why) : null,
       usable && p.last_error ? h("div", { class: "why" }, "上一次沒有成功：" + p.last_error) : null),
     h("div", { style: "display:flex;flex-direction:column;gap:8px;white-space:nowrap" },
       h("button", { id: "projector-test", disabled: !usable || !p.ready || projectorBusy, onclick: () => projectorDo("test") }, projectorBusy ? "處理中…" : "投測試圖"),
-      h("button", { id: "projector-off", disabled: !usable || !p.on || projectorBusy, onclick: () => projectorDo("off") }, "關掉投影"))));
+      h("button", { id: "projector-off", disabled: !usable || !p.on || projectorBusy, onclick: () => projectorDo("off") }, "關掉投影"),
+      usable && p.ir ? h("button", { id: "projector-ir-power", disabled: projectorBusy, onclick: () => projectorDo("ir-power") }, "送一次電源鍵") : null)));
 }
 async function projectorDo(action) {
   projectorBusy = true; const old = $("projector-card"); if (old) old.replaceWith(projectorCard());
   try { const r = await api("/api/projector", { action }); toast(r.message); }
-  catch (e) { toast((action === "test" ? "沒有投：" : "沒有關掉：") + (e.error || "原因不明"), true); }
+  catch (e) { toast(({ test: "沒有投：", off: "沒有關掉：" }[action] || "沒有送：") + (e.error || "原因不明"), true); }
   finally { projectorBusy = false; await load(false); }
 }
 const PREVIEW_NOTE = "，顯示 5 秒。";
