@@ -2153,6 +2153,8 @@ class Duckd:
         進入低電壓）提示表情音效，播不播照 ADR-0024 的規則（總開關、靜音、對話中、夜間、battery_low 自己的冷卻）。"""
         fault = "low_voltage" in (r.faults or ())
         level = self.battery.update(now, r.voltage_v, fault)
+        if self.projector is not None:
+            self.projector.battery(level != "ok")
         worse = self.battery_notifier.step(now, self.battery, level)
         if worse is not None and self.connected:  # 斷線時不留著補送：Nous 連上後看 state.battery.alert_level
             self._event("battery_low", data=self._battery_low_data(now, worse, r.voltage_v if fault else self.battery.filtered_v))

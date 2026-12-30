@@ -52,6 +52,7 @@ class Projector:
         self.state = OFF
         self.last_error: str | None = None
         self.power_off_failed = False  # 到下一次電源操作成功才清掉
+        self.low_battery = False
         self._closed = False
         self._reset()
 
@@ -75,6 +76,8 @@ class Projector:
             return "projector_closed"
         if not self.settings.enabled:
             return "projector_disabled"
+        if self.low_battery:
+            return "low_battery"
         if not self.stage.available():
             return "screen_unavailable"
         why = font_problem()
@@ -130,6 +133,12 @@ class Projector:
             self.off("disabled")
         elif self.state in (DRAWING, SHOWING) and old.picture() != settings.picture():
             self._redraw = True  # 邊調邊看
+
+    def set_low_battery(self, low: bool) -> None:
+        """電池電壓偏低（使用者 2026-12-30：「電壓偏低要自動關!」）：正在投就關掉，恢復之前不接新的。"""
+        self.low_battery = low
+        if low and self.state != OFF:
+            self._end("low_battery", "low_battery")
 
     def step(self) -> None:
         """每 0.1～0.5 秒叫一次。關著也要叫：紅外線的關機鍵可能還沒送完。"""
