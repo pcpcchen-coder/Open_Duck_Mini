@@ -14,6 +14,7 @@
 - POST /api/moves_enable      {id, enabled, base_revision}  啟用或停用
 - POST /api/moves_restore_previous {}
 - POST /api/voice_save        {voice: {settings, expressions}, base_revision}  語音辨識詞（`voice.json`，ADR-0021）
+- POST /api/projector         {action}                      請 duckd 投測試圖（test）或關掉投影（off）；不碰舵機
 - POST /api/try_move          {id} 或 {move}                請 duckd 試播（**頭會動**；duckd 決定能不能接手）
 - POST /api/try_move_stop     {}
 - POST /api/rest_head         {}                            請 duckd 把頭慢慢放到休息姿勢再放鬆（**頭會動**；ADR-0014 §G）
@@ -386,6 +387,8 @@ class SettingsApp:
             return self._rest_head(client)
         elif action == "eyes_reinit":
             return self._eyes_reinit(body.get("hard", True))
+        elif action == "projector":
+            return self._projector(body.get("action"))
         elif action == "try_move_stop":
             reply = status.duckd_request({"cmd": "try_move_stop"}, self.duckd_sockets)
             if reply is None:
@@ -444,6 +447,26 @@ class SettingsApp:
         return {"hard": hard, "status": reply.get("status"),
                 "message": ("已拉重置腳並重新初始化兩片眼睛（會黑一下）" if hard else "已重送兩片眼睛的初始化指令")
                 + "。螢幕沒有回讀，畫面有沒有回來請看鴨子。"}
+
+    def _projector(self, action) -> dict:
+        """投測試圖或關掉。`test` 的成功只代表開始做；光有沒有照到地上，鴨子讀不到。"""
+        if action not in ("test", "off"):
+            raise SaveError({"_": "action 要是 test 或 off"})
+        reply = status.duckd_request({"cmd": "projector", "action": action}, self.duckd_sockets, timeout=15.0)
+        with self._status_lock:
+            self._status = None
+        if reply is None:
+            raise SaveError({"_": "duckd 沒在跑（或連不上它的本機控制介面），沒有動作"}, code="unavailable")
+        err = str(reply.get("error", ""))
+        if not reply.get("ok") and "unknown cmd" in err:
+            raise SaveError({"_": "執行中的 duckd 還沒有投影的功能（舊版）"}, code="unavailable")
+        if not reply.get("ok"):
+            raise SaveError({"_": err[:200] or "沒有說明原因"}, code="unavailable" if reply.get("cause") == "projector_disabled" else "try_failed")
+        log.info("投影：%s", "投測試圖" if action == "test" else "關掉")
+        if action == "off":
+            return {"message": "投影關掉了。" if reply.get("was_on") else "投影本來就關著。"}
+        wait = reply.get("expect_s")
+        return {"message": "開始投測試圖" + (f"，最多約 {wait:.0f} 秒" if isinstance(wait, (int, float)) else "") + "。鴨子不知道光有沒有照到地上，請看地面。"}
 
     def _preview(self, name) -> dict:
         if name not in schema.EXPRESSIONS:
@@ -633,7 +656,7 @@ def make_handler(app: SettingsApp):
                 log.exception("%s 失敗", action)
                 self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": f"伺服器錯誤：{exc}"})
                 return
-            if action not in ("preview_expression", "sound_preview", "try_move", "try_move_stop", "eyes_reinit", "estop_all", *wk.ACTIONS, *er.ACTIONS):
+            if action not in ("preview_expression", "sound_preview", "try_move", "try_move_stop", "eyes_reinit", "projector", "estop_all", *wk.ACTIONS, *er.ACTIONS):
                 log.info("%s：改了 %s", action, sorted(result.get("changed", {})))
             self._json(HTTPStatus.OK, {"ok": True, **result})
 

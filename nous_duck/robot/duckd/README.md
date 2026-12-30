@@ -32,6 +32,7 @@ duckd 不做語音、視覺、決策（那是 Nous 的事，[ADR-0001](../../doc
 | `duckd/voice_out.py` | 把目前的 presence 與表情音效的提示用 UDP 送給語音服務（`127.0.0.1:8794`） | 喚醒、表情音效 |
 | `duckd/voice_photo.py` | 對話裡拍一張（ADR-0039，`camera.photo`／`--photo`，預設關）：把請求交給鏡頭服務、把照片轉給 Nous；自己不開鏡頭 | — |
 | `duckd/light.py` | 鴨子燈：一支 GPIO 開和關（`--light gpio`，預設關），見[鴨子燈](#鴨子燈--light預設關) | 燈 |
+| `duckd/projector.py` | 地面投影：一條專用執行緒包住 `duck_projector`（`--projector`，預設關），見[地面投影](#地面投影--projector預設關) | 地面投影 |
 | `duckd/track.py` | 聽聲辨位轉頭的目標決定：死區、平滑、舵機自噪音迴避、逾時回正 | T5 |
 | [`tools/head_check.sh`](tools/head_check.sh) | 實機頭部檢查：前置檢查 → 接手 → 端到端與租約量測 → 釋放 | T1 |
 | `duckd/gait_host.py`、`duckd/gait_fakes.py` | 步態 host：以 importlib 載入上游步態腳本、把手把換成仲裁器；假硬體介面（mock） | A7 |
@@ -167,6 +168,7 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 | `move` | 用說的短距離移動，有 `--tracks` 與 duck-voice 通道才支援（往前、右轉與喊停實機試過，見下面「用說的短距離移動」） |
 | `photo` | 設定頁「對話裡拍一張」打開才支援，**預設關**（設定檔沒寫時照 `--photo`）；2026-12-26 實機用說的拍過三張，看圖還不穩定（見下面「對話裡拍一張」） |
 | `light` | `--light` 才支援，**預設關**；只有單元測試，零件還沒到（見下面「鴨子燈」） |
+| `show`、`show_off` | `--projector` 加上設定頁的總開關才支援，**兩個都預設關**；只有單元測試，沒有接過投影機（見下面「地面投影」） |
 | `places` | 地圖上的地點 ID：`data.places` 是 `[{"id": …}]`，**只有 ID**，沒有座標、叫法或地圖路徑（合成地圖多帶 `mock: true`）。來源是背景跑的 `tapgo places`，結果快取到地圖檔變了為止。沒打開：`unsupported`、`cause: places_off`。讀不到：`internal`，`cause` 是 `map_unreadable`、`places_timeout` 或 `places_failed`，**不回空清單**。啟動時給 `--nav-places`（加上 `--nav-map`、`--nav-python`）才打開，**不會**打開 `go_to`。只有單元測試（合成地圖） |
 | `dock_power` | 支援：充電座插座的報告，任何模式都收，只拿來回報（只有單元測試，見下面「充電座插座」） |
 | `where`、`find_person`、`follow_me`、`wait_here` | `unsupported`（規劃中） |
@@ -493,6 +495,30 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
 - `duckd-ctl status` 的 `eyes`：`refresh_s`、`hard_refresh_s`、`panel_reinits`（`auto`＝軟、`auto_hard`＝硬、`manual` 次數）、`last_reinit_age_s`、`reinit_ms_max`（最近 20 次裡最久的一次，不含之後那一幀整幀重送）。
 - 驗證層級：單元測試（假 SPI／GPIO 檢查送出的指令與腳位、真的子行程＋假螢幕）；實機見[驗證紀錄](../../docs/validation/eyes-panel-reinit-2026-11-29.md)。
 - 還是測不到：3.3 V 一直斷著、排線一直鬆著。重新初始化只救「控制器被重置後又有電」的情況。
+
+## 地面投影（`--projector`，預設關）
+
+用接在 Pi HDMI 的投影機把字卡、圖片或測試圖投在地上（[ADR-0040](../../docs/adr/ADR-0040-floor-projector.md)，畫面由 [`robot/projector`](../projector/README.md) 畫）。驗證層級是**單元測試**（假的畫面與 HDMI）；沒有上 Pi，沒有接過投影機，**不會開關投影機的電源**。
+
+| 參數 | 意思 |
+|---|---|
+| `--projector fb` | 打開這個功能，輸出到 Pi 的畫面記憶體；`mock` 是模擬輸出，`off`（預設）是沒有這個功能 |
+
+打開之後，設定頁「投影」的總開關還是預設關，兩個都開才會投。
+
+```
+~/duck/duckd/duckd-ctl projector-test    # 投測試圖
+~/duck/duckd/duckd-ctl projector-off     # 關掉
+~/duck/duckd/duckd-ctl projector-status  # 只看狀態；duckd-ctl status 的 projector 也有
+```
+
+- **`projector-test` 的 `ok` 只代表開始做**，有沒有顯示看狀態的 `phase` 與 `last_error`。光有沒有照到地上，鴨子讀不到。
+- 所有操作都在一條專用執行緒做，畫圖在子行程。控制迴圈與 `core.lock` 只讀它留下的快照，所以關畫面等幾秒也不會卡住。`ack` 由這條執行緒晚一點送。
+- 設定頁改了就即時套用；測試圖投著時存檔，畫面會跟著變。
+- 停止、緊急停止、低電壓、移動、Nous 斷線都不動投影，安全判斷不讀投影的狀態。
+- duckd 結束時一邊關投影一邊放頭。當掉時子行程會自己把畫面變黑，但投影機的電源沒有人關。
+- log 不記標題、內文與圖片。
+- 上鴨子前要做：duckd 的環境裝 Pillow（部署腳本還沒加，沒裝時狀態會寫「沒有裝畫圖套件」）、確認中文字型與 `/dev/fb0` 的權限、量控制迴圈的時間有沒有受影響。
 
 ## 鴨子燈（`--light`，預設關）
 

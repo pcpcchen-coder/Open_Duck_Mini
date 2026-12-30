@@ -84,6 +84,7 @@ def main() -> int:
         "cmd",
         choices=["status", "engage", "release", "estop", "clear-estop", "reset-fallen", "engage-legs", "posture", "posture-stop",
                  "look", "rise", "head-look", "eyes-reinit", "rest", "light-on", "light-off", "light-status",
+                 "projector-test", "projector-off", "projector-status",
                  "walk-start", "walk-cmd", "walk-resume", "walk-pause", "walk-stop", "walk-status", "walk-hold", "walk-release", "walk-recover",
                  "drive-start", "drive-cmd", "drive-stop", "drive-status", "drive-turn", "imu-status", "expressions"],
     )
@@ -115,6 +116,10 @@ def main() -> int:
         cmd = "light"
         if args.cmd != "light-status":
             fields["on"] = args.cmd == "light-on"
+    elif args.cmd.startswith("projector-"):
+        cmd = "projector"
+        if args.cmd != "projector-status":
+            fields["action"] = args.cmd.removeprefix("projector-")
     elif args.cmd == "posture":
         if args.target is None:
             p.error("posture 要給 crouch 或 stand")

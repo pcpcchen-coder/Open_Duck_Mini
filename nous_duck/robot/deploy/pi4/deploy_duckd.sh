@@ -52,7 +52,7 @@ if ssh "$HOST" "systemctl is-active --quiet $UNIT"; then
   echo "duckd 服務正在跑：先停掉（頭會先慢慢放到休息姿勢再放鬆，ADR-0014 §G）"
   ssh "$HOST" "sudo systemctl stop $UNIT"
 fi
-ssh "$HOST" 'mkdir -p ~/duck/duckd && rm -rf ~/duck/duckd/duckd ~/duck/duckd/tests ~/duck/duckd/tools ~/duck/duckd/servo_console ~/duck/duckd/duck_eyes ~/duck/duckd/duck_tracks'
+ssh "$HOST" 'mkdir -p ~/duck/duckd && rm -rf ~/duck/duckd/duckd ~/duck/duckd/tests ~/duck/duckd/tools ~/duck/duckd/servo_console ~/duck/duckd/duck_eyes ~/duck/duckd/duck_tracks ~/duck/duckd/duck_projector'
 TAR_OPTS=()
 [ "$(uname)" = Darwin ] && TAR_OPTS=(--no-xattrs --no-mac-metadata)
 copy() { COPYFILE_DISABLE=1 tar "${TAR_OPTS[@]}" -C "$1" --exclude '__pycache__' --exclude '.pytest_cache' -cf - "${@:2}" | ssh "$HOST" 'tar -C ~/duck/duckd -xf -'; }
@@ -60,6 +60,7 @@ copy "$ROBOT/duckd" duckd tests tools requirements.txt requirements-dev.txt
 copy "$ROBOT/servo_console" servo_console
 copy "$ROBOT/eyes" duck_eyes
 copy "$ROBOT/tracks" duck_tracks  # 履帶驅動的運動學、斜坡、安全、里程（拆腿版 duckd --tracks 重用）
+copy "$ROBOT/projector" duck_projector  # 地面投影；--projector 才用，另外要裝 Pillow（還沒加，ADR-0040）
 scp -q "$REPO/nous_duck/protocol/schemas/duck-link.v0.schema.json" "$HOST:duck/duckd/"
 ssh "$HOST" 'cat > ~/duck/duckd/duckd-ctl && chmod +x ~/duck/duckd/duckd-ctl' <<'CTL'
 #!/bin/bash

@@ -44,7 +44,15 @@ class Settings:
     def from_values(cls, values: dict) -> "Settings":
         """從設定頁的扁平鍵（`projector.*`）組出來；沒有的用預設，其他鍵忽略。"""
         known = {f.name for f in fields(cls)}
-        return cls(**{k[len(PREFIX):]: v for k, v in values.items() if k.startswith(PREFIX) and k[len(PREFIX):] in known})
+        kw = {k[len(PREFIX):]: v for k, v in values.items() if k.startswith(PREFIX) and k[len(PREFIX):] in known}
+        if isinstance(kw.get("rotation"), str):  # 設定頁的選項一律是字串
+            kw["rotation"] = int(kw["rotation"])
+        return cls(**kw)
+
+    def to_values(self) -> dict:
+        """`from_values` 的反向，給 duckd 回報「實際在用的值」。"""
+        out = {PREFIX + f.name: getattr(self, f.name) for f in fields(self)}
+        return {**out, PREFIX + "rotation": str(self.rotation)}
 
     def picture(self) -> tuple:
         return tuple(getattr(self, k) for k in PICTURE_KEYS)
