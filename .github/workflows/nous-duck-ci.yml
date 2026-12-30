@@ -355,17 +355,27 @@ jobs:
     # Python 3.11：投影由 duckd 執行，和 duckd 的 job 同版本。
     name: 投影模組單元測試（畫面、HDMI、電源都是模擬；沒有投影機）
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # 快取命中時很快；沒有快取又遇到套件站慢，留時間給它抓完
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      # 字型套件 61 MB；套件站慢的時候 10 分鐘抓不完（2026-12-30 實際發生），所以存進快取，抓過一次就不再下載
+      - uses: actions/cache@v4
+        with:
+          path: ~/fonts-noto-cjk
+          key: fonts-noto-cjk-deb-v1
       - name: 安裝中文字型（Noto Sans CJK；沒有字型時 12 項會略過）
         run: |
-          echo "安裝前的 CJK 字型：$(fc-list | grep -ci cjk || true) 個"
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          mkdir -p ~/fonts-noto-cjk && cd ~/fonts-noto-cjk
+          if ! ls ./*.deb >/dev/null 2>&1; then
+            sudo apt-get update
+            apt-get download -o Acquire::Retries=3 -o Acquire::http::Timeout=60 fonts-noto-cjk
+          fi
+          ls -l
+          sudo dpkg -i ./*.deb
       - name: 安裝依賴
         run: pip install -r nous_duck/robot/projector/requirements-dev.txt
       - name: 確認測試會用到 Noto Sans CJK（找不到就失敗，不讓測試悄悄略過）
