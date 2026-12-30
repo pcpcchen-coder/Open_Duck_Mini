@@ -20,7 +20,7 @@ Key points of v0:
 
 - **Transport**: WebSocket text frames, one JSON message per frame. The duck is the client and connects to its own `127.0.0.1:<port>/duck-link`, which an SSH tunnel carries to the Mac's loopback ([ADR-0009](../docs/adr/ADR-0009-duck-link-transport-and-command-bridge.md) §2.1).
 - **Lease**: Nous sends a `heartbeat` every 500 ms; after 1.5 s without one the duck stops moving and sends `link_lost`.
-- **Commands** (`action`): `settings_get`, `settings_change` (2026-12-04), `status`, `stop`, `resume`, `walk`, `look`, `track`, `gesture`, `express`, `antennas`, `sound`, `presence`, `where`, `places`, `mission_status`, `go_to`, `find_person`, `return_home`, `follow_me`, `wait_here`, `cancel_mission`, `dock_power` (2026-12-24, ADR-0033 proposed), `move` (ADR-0034), `errand_*` (ADR-0035, see [errands](#wake-up-errands-2026-12-24-no-version-bump)), `light` (2026-12-27, see [the duck's lamp](#the-ducks-lamp-2026-12-27-no-version-bump)).
+- **Commands** (`action`): `settings_get`, `settings_change` (2026-12-04), `status`, `stop`, `resume`, `walk`, `look`, `track`, `gesture`, `express`, `antennas`, `sound`, `presence`, `where`, `places`, `mission_status`, `go_to`, `find_person`, `return_home`, `follow_me`, `wait_here`, `cancel_mission`, `dock_power` (2026-12-24, ADR-0033 proposed), `move` (ADR-0034), `errand_*` (ADR-0035, see [errands](#wake-up-errands-2026-12-24-no-version-bump)), `light` (2026-12-27, see [the duck's lamp](#the-ducks-lamp-2026-12-27-no-version-bump)), `show`, `show_off` (2026-12-30, see [projecting](#projecting-a-picture-on-the-floor-2026-12-30-no-version-bump)).
 - **`presence`**: the real state of the Nous voice session (`idle` / `wake` / `listening` / `thinking` / `speaking` / `working` / `error` / `sleeping`); the duck acts it out with its eyes, head, and antennas.
 - **`track`**: vision- or sound-linked head (optionally body) following, computed on the duck; Nous only switches it on and off.
 - **`capabilities`**: each capability reports `available` / `degraded` / `unsupported` / `mock`. Hardware that is absent or unverified must not be reported as `available`.
@@ -475,6 +475,94 @@ When the command does not succeed, "did not change" and "not known" are differen
 - **More fields may come**: `hello.light` and `state.light` are open objects, so unknown fields must be ignored. For example, whether the lamp overheats when it stays on is still being assessed; a time limit, if needed, would be added here.
 - **Old ends**: an old Nous ignores the two new fields and never sends the command; an old duckd answers it with `rejected`, `invalid` and does nothing. It is not in `capabilities` because the item names there are closed: one more would make an old Nous drop the whole `hello` and `state`. No safety decision reads these fields.
 
+## Projecting a picture on the floor (2026-12-30, no version bump)
+
+A projector is plugged into the Pi's HDMI port and the duck shows a card, a picture or a test picture on the floor ([ADR-0040](../docs/adr/ADR-0040-floor-projector.md), Chinese). Additions only, per the [version rule](#version-rule-when-a-change-may-skip-the-version-bump-written-down-2026-12-21); `protocol_version` stays `"0.1"`. For the tool interface for Nous, see [proposal §6](proposals/f-projector.en.md#6-tool-interface-for-line-b). Verification level: **schema and unit tests**. The picture module is written but not connected to duckd yet; the Nous side is not done; no projector has been connected.
+
+- **`hello.projector`** (duck, optional): present means that the duck knows `show` and `show_off` and the feature is switched on. Nous sends them **only to a duck that lists it**; the duck re-sends `hello` when it changes. `kinds`, `icons` and `card` give the usable kinds, icons and text limits; the duck's values are authoritative.
+- **Command `show`**: `params` is a closed object, one of three by `kind`. A `show` during projection replaces the picture directly.
+
+| `kind` | Other fields |
+|---|---|
+| `card` | At least one of `title` and `lines` (array of strings); `icon` is optional |
+| `image` | `jpeg_b64`, at most 44,000 bytes (58,668 characters), the same as `photo` |
+| `test` | None |
+
+- **Command `show_off`**: no parameters.
+- How long it stays, the rotation and the light or dark background are settings on the duck and are **not in the command**.
+- **Text length**: the number of Unicode code points in the text as received, before any whitespace is tidied. Both ends must run the [shared samples](examples/show-text.json). JavaScript's `length` counts differently; use `[...text].length`.
+- **Characters that cannot be drawn**: the duck refuses them; it does not drop them or draw boxes. For a symbol use `icon`, not emoji.
+
+**`ack`**
+
+- For `show`, `accepted` only means that the duck **has started**. It carries `applied.expect_s`: the result comes within this many seconds, warm-up included. The warm-up can be set to as much as 120 seconds, so this may be longer than Nous is willing to wait.
+- `show_off`: if it was already off, the ack carries `applied.on: false`. If it was on, the ack **has no** `on`, and the duck sends a `state` as soon as it is off.
+- While the duck is still switching off the previous picture, the `ack` may be a few seconds late; past `ttl_ms` it is `expired` and nothing was done.
+- `detail` holds only fixed sentences and field names, **never the title, text or picture, nor which character it was**.
+- Reasons for a rejection (`cause` is open; for an unknown one, say that projecting failed for an unknown reason):
+
+| `reason` | `cause` | Meaning |
+|---|---|---|
+| `unsupported` | `projector_disabled` | the feature is switched off |
+| `unsupported` | `projector_closed` | duckd is shutting down |
+| `unsupported` | `renderer_missing` | the drawing package is not installed on the duck |
+| `unsupported` | `font_missing` | the duck has no usable Chinese font |
+| `hardware_fault` | `hdmi_disconnected` | no device detected on HDMI |
+| `hardware_fault` | `hdmi_unknown` | the HDMI status cannot be read |
+| `hardware_fault` | `screen_unavailable` | the screen output cannot be opened |
+| `invalid` | `too_long` | text, lines or picture over the limit; never cut off silently |
+| `invalid` | `unsupported_char` | a character the duck's font cannot draw (emoji, for example) |
+| `invalid` | `unknown_icon` | there is no such icon |
+| `invalid` | `bad_image` | the picture cannot be decoded |
+| `invalid` | `bad_content` | wrong kind or field, or an empty card |
+
+**Events**: only for what Nous asked for; a test picture started on the duck sends none. Not re-sent after a disconnect.
+
+- **`show_result`**: **exactly one** per `accepted` `show`, with the same `request_id`. `data.ok: true` means that the frame memory read back the same and HDMI still has a device; it **does not mean that light reached the floor**. `ok: false` always has a `reason`:
+
+| `reason` | Meaning |
+|---|---|
+| `superseded` | replaced by a newer one before it was shown |
+| `cancelled` | switched off before it was shown |
+| `power_failed` | the power could not be switched on |
+| `render_failed` | the picture could not be drawn |
+| `screen_unavailable` | the screen output could not be opened |
+| `screen_write_failed` | writing failed or the readback differed |
+| `hdmi_disconnected` | no device on HDMI |
+| `timeout` | drawing took too long, or the longest on-time was reached |
+
+- **`show_ended`**: one when a picture that was shown goes off; `request_id` is **the last one that was shown successfully**. If the power could not be switched off, it carries `data.power_off_failed: true`.
+
+| `reason` | Meaning |
+|---|---|
+| `hold` | the display time is over |
+| `requested` | Nous asked for it |
+| `local` | switched off on the duck |
+| `max_on` | the longest on-time was reached |
+| `hdmi_disconnected` | HDMI was unplugged |
+| `disabled` | the feature was switched off |
+| `screen_failed` | replacing the picture failed, so everything went off |
+| `shutdown` | duckd is shutting down |
+
+**Two cases that are easy to get wrong**
+
+- **Switched off during warm-up**: only that `show`'s `show_result` (`cancelled`). Nothing was shown, so there is no `show_ended`; confirm with `state` that it is off.
+- **Replacing the picture fails**: everything goes off and the old picture does not stay. The new one gets a failed `show_result`, the old one gets `show_ended` (`screen_failed`).
+
+**`state.projector`** (optional; only when `hello` lists `projector`)
+
+- `ready`: whether it could project now. `false` always has a `reason`, with the same values as `cause` above. For explaining only; the `ack` decides.
+- `on`: the duck is projecting or getting ready to, warm-up included.
+- `kind`, `request_id`: what is **showing now**. `null` when nothing has been shown yet or it is off; during a replacement they change only when the new one is on. After a reconnect, `request_id` tells whether the last picture was shown. It is `null` for one started on the duck.
+- `power`: `unknown` means that the duck does not control the power or cannot read it.
+- `power_off_failed`: the picture is off but the projector could not be switched off. Clears after the next power operation that works.
+
+**Other**
+
+- **Do not leak the content**: neither end writes `title`, `lines` or `jpeg_b64` to a file, log or trace. A failed format check may record only field names and rules, never values.
+- `stop`, emergency stop, low battery, moving and a lost link to Nous do not touch the projection, and safety decisions do not read these fields. Whether a low battery should switch it off is for the user to decide.
+- **Old ends**: an old Nous ignores `hello.projector` and `state.projector`, sends no command and so never gets the two new events. An old duckd answers both commands with `rejected`, `invalid`. Not listed in `capabilities`, for the same reason as the lamp.
+
 ## Change log
 
 Changes since v0 (none bumped the version; see the [version rule](#version-rule-when-a-change-may-skip-the-version-bump-written-down-2026-12-21)):
@@ -501,6 +589,7 @@ Changes since v0 (none bumped the version; see the [version rule](#version-rule-
 | 2026-12-28 (revised) | `go_to`, `return_home`, `move` and "go and wake them now" are no longer limited to 10 minutes after the wake (user decision, ADR-0032 §1.4); exceeding it used to return `not_present`, not `conversation_too_long` (duck side has unit tests only) | Schema unchanged; `not_present` is otherwise the same |
 | 2026-12-28 (revised) | Photos are switched on and off, and their number set, on the duck's settings page; when switched off mid-shot the `reason` is `cancelled` or `privacy`; duckd no longer sends `conversation_too_long` (duck side has unit tests only) | Schema unchanged; `cancelled` and `privacy` already existed |
 | 2026-12-28 | `state.move` `{ready, reason}`: whether a short move could start now, for explaining the cause only; the description of `hello.move_limits` is also clarified (the function exists and is switched on, not a guarantee for this moment; when the duck sends it is unchanged) (duck side unit tests only; Nous side not written yet) | Ignores the new field (`state` is open); an older duck does not send it, and a newer Nous treats that as unknown, still sends `move` and goes by the `ack` |
+| 2026-12-30 | `hello.projector`, commands `show` and `show_off`, events `show_result` and `show_ended`, `state.projector` and the related `cause` values (ADR-0040; schema and unit tests only, not connected to duckd yet, Nous side not done) | Ignores the two new fields; the commands go only to a duck whose `hello` has `projector`, and an old duckd answers `rejected invalid`; the events come only after a `show` |
 
 ## Responsibility
 

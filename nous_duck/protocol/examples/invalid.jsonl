@@ -124,3 +124,27 @@
 {"protocol_version":"0.1","type":"state","sent_at_ms":1798400000000,"mock":true,"mode":"holding","control_source":"none","capabilities":{},"faults":[],"move":{"reason":"tilt_unknown"}}
 {"protocol_version":"0.1","type":"state","sent_at_ms":1798400000000,"mock":true,"mode":"holding","control_source":"none","capabilities":{},"faults":[],"move":{"ready":"no","reason":"tilt_unknown"}}
 {"protocol_version":"0.1","type":"state","sent_at_ms":1798400000000,"mock":true,"mode":"holding","control_source":"none","capabilities":{},"faults":[],"move":{"ready":false,"reason":"讀不到傾角"}}
+{"protocol_version":"0.1","sent_at_ms":1798600000000,"type":"hello","role":"duck","software":"duckd-mock","mock":true,"projector":true}
+{"protocol_version":"0.1","sent_at_ms":1798600000000,"type":"hello","role":"duck","software":"duckd-mock","mock":true,"projector":{"status":"mock","reason":"simulated output","kinds":["card","image","test"],"icons":["info","clock"]}}
+{"protocol_version":"0.1","sent_at_ms":1798600000000,"type":"hello","role":"duck","software":"duckd-mock","mock":true,"projector":{"status":"on","reason":"simulated output","kinds":["card","image","test"],"icons":["info","clock"],"card":{"title_chars":16,"lines":4,"line_chars":24}}}
+{"protocol_version":"0.1","sent_at_ms":1798600000000,"type":"command","request_id":"req_show_0001","action":"show","ttl_ms":5000}
+{"protocol_version":"0.1","sent_at_ms":1798600000000,"type":"command","request_id":"req_show_0001","action":"show","ttl_ms":5000,"params":{}}
+{"protocol_version":"0.1","sent_at_ms":1798600000000,"type":"command","request_id":"req_show_0001","action":"show","ttl_ms":5000,"params":{"kind":"video"}}
+{"protocol_version":"0.1","sent_at_ms":1798600000000,"type":"command","request_id":"req_show_0001","action":"show","ttl_ms":5000,"params":{"kind":"card"}}
+{"protocol_version":"0.1","sent_at_ms":1798600000000,"type":"command","request_id":"req_show_0001","action":"show","ttl_ms":5000,"params":{"kind":"card","icon":"clock"}}
+{"protocol_version":"0.1","sent_at_ms":1798600000000,"type":"command","request_id":"req_show_0001","action":"show","ttl_ms":5000,"params":{"kind":"card","title":"晚餐","hold_s":60}}
+{"protocol_version":"0.1","sent_at_ms":1798600000000,"type":"command","request_id":"req_show_0001","action":"show","ttl_ms":5000,"params":{"kind":"card","lines":"六點半"}}
+{"protocol_version":"0.1","sent_at_ms":1798600000000,"type":"command","request_id":"req_show_0001","action":"show","ttl_ms":5000,"params":{"kind":"card","title":"晚餐","jpeg_b64":"/9j/"}}
+{"protocol_version":"0.1","sent_at_ms":1798600000000,"type":"command","request_id":"req_show_0001","action":"show","ttl_ms":5000,"params":{"kind":"image"}}
+{"protocol_version":"0.1","sent_at_ms":1798600000000,"type":"command","request_id":"req_show_0001","action":"show","ttl_ms":5000,"params":{"kind":"image","jpeg_b64":"data:image/jpeg;base64,/9j/"}}
+{"protocol_version":"0.1","sent_at_ms":1798600000000,"type":"command","request_id":"req_show_0001","action":"show","ttl_ms":5000,"params":{"kind":"test","title":"晚餐"}}
+{"protocol_version":"0.1","sent_at_ms":1798600000000,"type":"command","request_id":"req_show_0001","action":"show_off","ttl_ms":5000,"params":{"now":true}}
+{"protocol_version":"0.1","sent_at_ms":1798600000000,"type":"event","event":"show_result","event_id":"e_show_1","data":{"ok":true,"kind":"card","mock":true,"hdmi":"connected","power":"on"}}
+{"protocol_version":"0.1","sent_at_ms":1798600000000,"type":"event","event":"show_result","event_id":"e_show_1","request_id":"req_show_0001"}
+{"protocol_version":"0.1","sent_at_ms":1798600000000,"type":"event","event":"show_result","event_id":"e_show_1","request_id":"req_show_0001","data":{"ok":false,"kind":"card","mock":true,"hdmi":"connected","power":"on"}}
+{"protocol_version":"0.1","sent_at_ms":1798600000000,"type":"event","event":"show_result","event_id":"e_show_1","request_id":"req_show_0001","reason":"timeout","data":{"ok":true,"kind":"card","mock":true,"hdmi":"connected","power":"on"}}
+{"protocol_version":"0.1","sent_at_ms":1798600000000,"type":"event","event":"show_ended","event_id":"e_show_1","reason":"hold"}
+{"protocol_version":"0.1","sent_at_ms":1798600000000,"type":"event","event":"show_ended","event_id":"e_show_1","request_id":"req_show_0001"}
+{"protocol_version":"0.1","sent_at_ms":1798600000000,"type":"state","mock":true,"mode":"limp","control_source":"none","capabilities":{},"faults":[],"projector":{"ready":false,"on":true,"kind":"card","request_id":"req_show_0001","hdmi":"connected","power":"unknown","power_off_failed":false,"mock":true}}
+{"protocol_version":"0.1","sent_at_ms":1798600000000,"type":"state","mock":true,"mode":"limp","control_source":"none","capabilities":{},"faults":[],"projector":{"ready":true,"on":true,"kind":"card","hdmi":"connected","power":"unknown","power_off_failed":false,"mock":true}}
+{"protocol_version":"0.1","sent_at_ms":1798600000000,"type":"state","mock":true,"mode":"limp","control_source":"none","capabilities":{},"faults":[],"projector":{"ready":true,"on":true,"kind":"card","request_id":"req_show_0001","hdmi":"connected","power":"maybe","power_off_failed":false,"mock":true}}

@@ -52,6 +52,23 @@
             "reason": { "type": "string", "maxLength": 120 }
           }
         },
+        "projector": {
+          "type": "object",
+          "description": "Duck only (added 2026-12-30, optional, ADR-0040): the duck knows show and show_off (project a picture on the floor) and the feature is switched on. Nous sends them only to a duck whose hello carries this; the duck re-sends hello when it changes. Not listed in capabilities, whose item names are closed. Open object: receivers ignore fields they do not know.",
+          "required": ["status", "kinds", "icons", "card"],
+          "properties": {
+            "status": { "enum": ["available", "degraded", "unsupported", "mock"], "description": "Same meaning as in capabilities. unsupported: it cannot project now (reason says why); a command may still be sent and the ack decides." },
+            "reason": { "type": "string", "maxLength": 120 },
+            "kinds": { "type": "array", "items": { "$ref": "#/$defs/name" }, "description": "What show accepts. Known values: card, image, test." },
+            "icons": { "type": "array", "items": { "$ref": "#/$defs/name" }, "description": "Icon names a card may use." },
+            "card": {
+              "type": "object",
+              "description": "The duck's own limits, in Unicode code points of the text as received (see examples/show-text.json).",
+              "required": ["title_chars", "lines", "line_chars"],
+              "properties": { "title_chars": { "type": "integer", "minimum": 1 }, "lines": { "type": "integer", "minimum": 1 }, "line_chars": { "type": "integer", "minimum": 1 } }
+            }
+          }
+        },
         "look_relative": { "const": true, "description": "Duck only (added 2026-12-24, optional): the duck accepts look.relative and knows the move command (added in the same version). Nous sends relative only to a duck that lists this (older ducks reject the field)." },
         "errands": { "type": "object", "description": "Added 2026-12-24, optional, both roles (ADR-0035). Duck: it keeps errands (planned wake-up trips) and accepts errand_list, errand_create, errand_cancel, errand_notice and errand_unattended_off; Nous sends those only to a duck that lists this. Nous: it understands errand_changed and errand_unattended_changed; the duck sends those events only to a Nous that lists this. Listing it does not mean an errand can set off now. Peers that predate this field ignore it.", "properties": { "max": { "type": "integer", "minimum": 1, "description": "Duck only, optional: how many errands that have not ended the duck keeps, e.g. 50. The duck's own limit, not a protocol constant." }, "call_voice": { "const": true, "description": "Nous only, added 2026-12-25, optional (proposal, not implemented on either side): Nous can say the wake-up sentence with the person's name through the duck, without opening a microphone. The duck sends errand_call only to a Nous that lists this; otherwise it plays its own clip. Peers that predate this field ignore it." } } }
       }
@@ -96,12 +113,13 @@
           "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/photo_params" } } }
         },
         { "if": { "properties": { "action": { "const": "light" } } }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/light_params" } } } },
+        { "if": { "properties": { "action": { "const": "show" } } }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/show_params" } } } },
         { "if": { "properties": { "action": { "const": "dock_power" } } }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/dock_power_params" } } } },
         { "if": { "properties": { "action": { "const": "errand_create" } } }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/errand_create_params" } } } },
         { "if": { "properties": { "action": { "enum": ["errand_cancel", "errand_notice"] } } }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/errand_ref_params" } } } },
         { "if": { "properties": { "action": { "const": "errand_call_voice" } } }, "then": { "required": ["params"], "properties": { "params": { "$ref": "#/$defs/errand_call_voice_params" } } } },
         { "if": { "properties": { "action": { "enum": ["cancel_mission", "mission_status"] } } }, "then": { "properties": { "params": { "type": "object", "properties": { "mission_id": { "type": "string", "maxLength": 64 } }, "additionalProperties": false } } } },
-        { "if": { "properties": { "action": { "enum": ["status", "stop", "resume", "where", "places", "return_home", "errand_list", "errand_unattended_off"] } } }, "then": { "properties": { "params": { "type": "object", "maxProperties": 0 } } } }
+        { "if": { "properties": { "action": { "enum": ["status", "stop", "resume", "where", "places", "return_home", "errand_list", "errand_unattended_off", "show_off"] } } }, "then": { "properties": { "params": { "type": "object", "maxProperties": 0 } } } }
       ]
     },
     "action": {
@@ -115,7 +133,7 @@
         "dock_power",
         "move",
         "errand_list", "errand_create", "errand_cancel", "errand_notice", "errand_unattended_off",
-        "errand_call_voice", "photo", "light"
+        "errand_call_voice", "photo", "light", "show", "show_off"
       ]
     },
     "walk_params": {
@@ -392,6 +410,24 @@
           "if": { "properties": { "ready": { "const": false } } },
           "then": { "required": ["reason"] }
         },
+        "projector": {
+          "type": "object",
+          "description": "Added 2026-12-30, optional; present when hello carries projector. Events are not re-sent after a disconnect: request_id tells what is showing now. Open object: receivers ignore fields they do not know.",
+          "required": ["ready", "on", "kind", "request_id", "hdmi", "power", "mock"],
+          "properties": {
+            "ready": { "type": "boolean", "description": "Whether a show would be taken now. Only for explaining; the ack decides." },
+            "reason": { "$ref": "#/$defs/name", "description": "Required when ready is false; same values as cause in the ack." },
+            "on": { "type": "boolean", "description": "The duck is projecting or getting ready to (warm-up included)." },
+            "kind": { "anyOf": [{ "$ref": "#/$defs/name" }, { "type": "null" }], "description": "What is showing now; null when nothing has been shown yet or it is off. Stays the old one until a replacement is on." },
+            "request_id": { "type": ["string", "null"], "maxLength": 64, "description": "The show command that is showing now; null when nothing is, or when it was started on the duck." },
+            "hdmi": { "enum": ["connected", "disconnected", "unknown"] },
+            "power": { "enum": ["on", "off", "unknown"], "description": "unknown: the duck does not control the projector's power or cannot read it." },
+            "power_off_failed": { "type": "boolean", "description": "True: the picture is off but switching the projector off failed. Clears after the next power operation that works." },
+            "mock": { "type": "boolean", "description": "True when the screen, HDMI or power is simulated." }
+          },
+          "if": { "properties": { "ready": { "const": false } } },
+          "then": { "required": ["reason"] }
+        },
         "light": {
           "type": "object",
           "description": "Added 2026-12-27, optional; present when hello carries light. Open object: receivers ignore fields they do not know.",
@@ -421,6 +457,45 @@
         },
         "link": { "type": "object", "properties": { "lease_ok": { "type": "boolean" }, "rtt_ms": { "type": ["number", "null"] } } },
         "loop": { "type": "object", "properties": { "hz": { "type": "number" }, "overruns": { "type": "integer" } } }
+      }
+    },
+    "show_params": {
+      "description": "Added 2026-12-30 (ADR-0040). Put one picture on the floor. No duration, direction or brightness: those are the duck's settings. The lengths here are only an upper bound for the message; the real limits are hello.projector.card. A validation error must not quote field values.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["kind"],
+          "properties": {
+            "kind": { "const": "card" },
+            "title": { "type": "string", "maxLength": 200 },
+            "lines": { "type": "array", "maxItems": 20, "items": { "type": "string", "maxLength": 200 } },
+            "icon": { "$ref": "#/$defs/name" }
+          },
+          "anyOf": [{ "required": ["title"] }, { "required": ["lines"] }],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["kind", "jpeg_b64"],
+          "properties": {
+            "kind": { "const": "image" },
+            "jpeg_b64": { "type": "string", "minLength": 4, "maxLength": 58668, "pattern": "^[A-Za-z0-9+/]+={0,2}$", "description": "One JPEG of at most 44000 bytes, base64. The whole message must fit one 64 KiB frame." }
+          },
+          "additionalProperties": false
+        },
+        { "type": "object", "required": ["kind"], "properties": { "kind": { "const": "test" } }, "additionalProperties": false }
+      ]
+    },
+    "show_result": {
+      "description": "data of the event show_result (added 2026-12-30): exactly one per accepted show. ok true: the frame memory was read back and matches, and HDMI still has a device. It never proves that light reached the floor. Open object.",
+      "type": "object",
+      "required": ["ok", "kind", "mock", "hdmi", "power"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "kind": { "$ref": "#/$defs/name" },
+        "mock": { "type": "boolean" },
+        "hdmi": { "enum": ["connected", "disconnected", "unknown"] },
+        "power": { "enum": ["on", "off", "unknown"] }
       }
     },
     "light_params": {
@@ -482,7 +557,8 @@
             "wake_word", "docked", "undocked", "charging_started", "charging_stopped",
             "privacy_switch", "capability_changed",
             "errand_changed", "errand_unattended_changed",
-            "errand_call"
+            "errand_call",
+            "show_result", "show_ended"
           ]
         },
         "request_id": { "type": "string", "description": "Command this event belongs to, if any." },
@@ -493,7 +569,18 @@
       "allOf": [
         { "if": { "properties": { "event": { "const": "errand_changed" } }, "required": ["event"] }, "then": { "required": ["data"], "properties": { "data": { "$ref": "#/$defs/errand" } } } },
         { "if": { "properties": { "event": { "const": "errand_unattended_changed" } }, "required": ["event"] }, "then": { "required": ["data"], "properties": { "data": { "$ref": "#/$defs/errand_unattended" } } } },
-        { "if": { "properties": { "event": { "const": "errand_call" } }, "required": ["event"] }, "then": { "required": ["data"], "properties": { "data": { "$ref": "#/$defs/errand_call" } } } }
+        { "if": { "properties": { "event": { "const": "errand_call" } }, "required": ["event"] }, "then": { "required": ["data"], "properties": { "data": { "$ref": "#/$defs/errand_call" } } } },
+        {
+          "if": { "properties": { "event": { "const": "show_result" } }, "required": ["event"] },
+          "then": {
+            "required": ["request_id", "data"],
+            "properties": { "data": { "$ref": "#/$defs/show_result" } },
+            "if": { "properties": { "data": { "properties": { "ok": { "const": false } } } } },
+            "then": { "required": ["reason"] },
+            "else": { "not": { "required": ["reason"] } }
+          }
+        },
+        { "if": { "properties": { "event": { "const": "show_ended" } }, "required": ["event"] }, "then": { "required": ["request_id", "reason"] } }
       ]
     },
     "capabilities": {

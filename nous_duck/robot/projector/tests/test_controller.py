@@ -21,7 +21,8 @@ ON = Settings(enabled=True)
 def no_drawing(monkeypatch):
     """狀態機的測試不需要真的畫，也不需要字型。"""
     monkeypatch.setattr("duck_projector.stage.compose", lambda c, s, size: (c.kind, s.rotation))
-    monkeypatch.setattr(C, "find_font", lambda: "font")
+    monkeypatch.setattr(C, "font_problem", lambda: None)
+    monkeypatch.setattr(C, "check_text", lambda c: None)
 
 
 class Slow(InlineStage):
@@ -56,7 +57,8 @@ def test_normal_flow_waits_for_warmup_then_holds_then_turns_off():
     r = Rig()
     reply = r.p.show(CARD, "r1")
     assert reply.ok and reply.expect_s == 40 and r.power.on and r.screen.on and r.screen.shown == 0
-    assert r.p.view() == {"ready": True, "on": True, "kind": None, "hdmi": "connected", "power": "on", "mock": True}
+    assert r.p.view() == {"ready": True, "on": True, "kind": None, "request_id": None, "power_off_failed": False,
+                          "hdmi": "connected", "power": "on", "mock": True}
     r.run(9)
     assert r.screen.shown == 0 and not r.events
     r.run(2)
@@ -128,9 +130,9 @@ def test_refusals_say_the_real_reason(monkeypatch):
         assert r.p.show(TEST).cause == cause == r.p.view()["reason"] and r.p.hello()["status"] == "unsupported"
     r.hdmi.state = "connected"
     assert r.p.show({"kind": "card"}).cause == "bad_content"
-    monkeypatch.setattr(C, "find_font", lambda: None)
+    monkeypatch.setattr(C, "font_problem", lambda: "font_missing")
     assert r.p.show(TEST).cause == "font_missing"
-    monkeypatch.setattr(C, "find_font", lambda: "font")
+    monkeypatch.setattr(C, "font_problem", lambda: None)
     monkeypatch.setattr(r.screen, "available", lambda: False)
     assert r.p.show(TEST).cause == "screen_unavailable"
     r.p.close()
@@ -183,6 +185,10 @@ def test_power_failures():
     r.power.fail = True
     r.p.off()
     assert r.events[-1][4] == {"power_off_failed": True} and r.p.last_error == "power_off_failed"
+    assert r.p.view()["power_off_failed"] and not r.p.view()["on"]
+    r.power.fail = False
+    r.p.show(TEST, "r2")
+    assert not r.p.view()["power_off_failed"]
 
 
 def test_screen_failures(monkeypatch):
@@ -199,6 +205,31 @@ def test_screen_failures(monkeypatch):
     r.p.show(TEST, "r1")
     r.p.step()
     assert r.names() == [("show_result", "r1", "screen_write_failed")] and not r.power.on
+
+
+def test_failed_replacement_turns_everything_off(monkeypatch):
+    r = Rig()
+    r.p.show(CARD, "r1")
+    r.run(12)
+    r.p.show(TEST, "r2")
+    v = r.p.view()
+    assert (v["kind"], v["request_id"]) == ("card", "r1")  # 新的還沒好，正在顯示的還是舊的
+
+    def boom(*a):
+        raise ScreenError("screen_write_failed", "x")
+
+    monkeypatch.setattr(r.screen, "show", boom)
+    r.run(2)
+    assert r.names()[1:] == [("show_result", "r2", "screen_write_failed"), ("show_ended", "r1", "screen_failed")]
+    v = r.p.view()
+    assert (v["on"], v["kind"], v["request_id"]) == (False, None, None)
+
+
+def test_off_says_whether_there_was_anything_to_turn_off():
+    r = Rig()
+    assert r.p.off() is False
+    r.p.show(TEST, "r1")
+    assert r.p.off() is True and r.p.off() is False
 
 
 def test_drawing_too_long_times_out():

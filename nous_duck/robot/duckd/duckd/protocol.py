@@ -21,6 +21,18 @@ def _field_rules(e: jsonschema.ValidationError) -> list[str]:
     return [here, *dict.fromkeys(r for sub in e.context or () for r in _field_rules(sub) if r != here)][:12]
 
 
+#: 照片（ADR-0039）與投影內容（ADR-0040）的欄位：值不能出現在錯誤、log 或 `ack.detail`
+PRIVATE_FIELDS = frozenset({"jpeg_b64", "title", "lines"})
+
+
+def _private(msg: object) -> bool:
+    if not isinstance(msg, dict):
+        return False
+    params = msg.get("params")
+    return (msg.get("type") == "photo" or msg.get("action") == "show" or not PRIVATE_FIELDS.isdisjoint(msg)
+            or isinstance(params, dict) and not PRIVATE_FIELDS.isdisjoint(params))
+
+
 class Protocol:
     def __init__(self, schema_path: Path | None = None):
         self.schema_path = Path(schema_path) if schema_path else find_schema()
@@ -34,8 +46,7 @@ class Protocol:
 
     def errors(self, msg: object) -> list[str]:
         errs = self._validator.iter_errors(msg)
-        if isinstance(msg, dict) and (msg.get("type") == "photo" or "jpeg_b64" in msg):
-            # 照片（ADR-0039）：jsonschema 的 message 會引用欄位內容，這裡只留欄位名稱與規則
+        if _private(msg):  # jsonschema 的 message 會引用欄位內容，這裡只留欄位名稱與規則
             return [r for e in errs for r in _field_rules(e)]
         return [e.message[:160] for e in errs]
 

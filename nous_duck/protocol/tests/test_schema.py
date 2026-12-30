@@ -193,7 +193,7 @@ def test_dock_power_only_adds_to_v0_1():
     assert SCHEMA["properties"]["protocol_version"] == {"const": "0.1"}
     assert tuple(SCHEMA["$defs"]["action"]["enum"]) == V0_1_ACTIONS + (
         "dock_power", "move", "errand_list", "errand_create", "errand_cancel", "errand_notice", "errand_unattended_off",
-        "errand_call_voice", "photo", "light")
+        "errand_call_voice", "photo", "light", "show", "show_off")
     assert SCHEMA["$defs"]["hello"]["properties"]["dock_power"]["type"] == "boolean"
     assert "dock_power" not in SCHEMA["$defs"]["capabilities"]["propertyNames"]["enum"]
 
@@ -511,3 +511,63 @@ def test_light_causes_match_duckd_and_docs():
     for name in ("README.md", "README.en.md"):
         text = (ROOT / name).read_text(encoding="utf-8")
         assert all(f"| `{c}` |" in text for c in codes), name
+
+
+# ------------------------------------------------------------ 投影在地面上（2026-12-30，不升版號，ADR-0040）
+PROJECTOR = ROOT.parent / "robot" / "projector" / "duck_projector"
+
+
+def _show(**params):
+    return {"protocol_version": "0.1", "type": "command", "sent_at_ms": 1, "request_id": "req_show_0001", "action": "show", "ttl_ms": 5000, "params": params}
+
+
+def test_projector_is_additive_and_stays_open():
+    assert SCHEMA["properties"]["protocol_version"] == {"const": "0.1"}
+    hello, state = (SCHEMA["$defs"][k] for k in ("hello", "state"))
+    assert "projector" not in hello["required"] and "projector" not in state["required"]
+    assert "projector" not in SCHEMA["$defs"]["capabilities"]["propertyNames"]["enum"]
+    for spec in (hello["properties"]["projector"], state["properties"]["projector"], SCHEMA["$defs"]["show_result"]):
+        assert "additionalProperties" not in spec
+    # 停留、方向、亮度是鴨子的設定，不在指令裡
+    assert [set(v["properties"]) for v in SCHEMA["$defs"]["show_params"]["oneOf"]] == [{"kind", "title", "lines", "icon"}, {"kind", "jpeg_b64"}, {"kind"}]
+    assert all(v["additionalProperties"] is False for v in SCHEMA["$defs"]["show_params"]["oneOf"])
+
+
+def test_projector_codes_match_the_module_and_both_readmes():
+    """模組會送出的代號、中英文件的表格，三邊要一樣。"""
+    content, control = ((PROJECTOR / n).read_text(encoding="utf-8") for n in ("content.py", "controller.py"))
+    src = content + control + "".join((PROJECTOR / n).read_text(encoding="utf-8") for n in ("render.py", "output.py", "stage.py"))
+    causes = set(re.findall(r'ContentError\("([a-z_]+)"', src)) | {"projector_disabled", "projector_closed", "renderer_missing", "font_missing", "hdmi_disconnected", "hdmi_unknown", "screen_unavailable"}
+    for name, key in (("README.md", "把畫面投影在地面上"), ("README.en.md", "Projecting a picture on the floor")):
+        text = (ROOT / name).read_text(encoding="utf-8").split(f"## {key}")[1].split("\n## ")[0]
+        ack, result, ended = (re.findall(r"^\| `([a-z_]+)` \|(?: `([a-z_]+)` \|)?", part, re.M) for part in
+                              (text.split("**`ack`**")[1].split("- **`show_result`**")[0], text.split("- **`show_result`**")[1].split("- **`show_ended`**")[0],
+                               text.split("- **`show_ended`**")[1].split("**`state.projector`**")[0]))
+        ack = [row for row in ack if row[0] != "reason"]  # 表頭
+        result, ended = ([row for row in t if row[0] != "reason"] for t in (result, ended))
+        assert {c for _, c in ack} == causes, name
+        for reason, _ in ack:
+            assert reason in SCHEMA["$defs"]["reason"]["enum"]
+        for code, _ in (*result, *ended):
+            assert f'"{code}"' in src or code in ("requested", "local"), (name, code)
+        assert {c for c, _ in result} == {"superseded", "cancelled", "power_failed", "render_failed", "screen_unavailable", "screen_write_failed", "hdmi_disconnected", "timeout"}
+        assert {c for c, _ in ended} == {"hold", "requested", "local", "max_on", "hdmi_disconnected", "disabled", "screen_failed", "shutdown"}
+
+
+def test_show_image_limit_is_the_photo_limit_and_fits_one_frame():
+    limit = SCHEMA["$defs"]["show_params"]["oneOf"][1]["properties"]["jpeg_b64"]["maxLength"]
+    assert limit == SCHEMA["$defs"]["photo"]["properties"]["jpeg_b64"]["maxLength"]
+    assert int(re.search(r"^JPEG_BYTES = ([0-9_]+)", (PROJECTOR / "content.py").read_text(encoding="utf-8"), re.M).group(1)) == limit // 4 * 3 - 1
+    assert not list(VALIDATOR.iter_errors(_show(kind="image", jpeg_b64="A" * limit)))
+    assert len(json.dumps(_show(kind="image", jpeg_b64="A" * limit)).encode()) < 64 * 1024
+
+
+def test_show_text_samples_count_code_points():
+    data = json.loads((ROOT / "examples" / "show-text.json").read_text(encoding="utf-8"))["samples"]
+    assert all(len(s["text"]) == s["code_points"] for s in data)  # Python 的 len 就是 code point
+    assert any(len(s["text"].encode("utf-16-le")) // 2 != s["code_points"] for s in data)  # 至少一個會抓到 JavaScript 的 length
+    # schema 的長度只是訊息的上限，比鴨子的限制寬；真正的限制在 hello.projector.card
+    card = SCHEMA["$defs"]["show_params"]["oneOf"][0]["properties"]
+    src = (PROJECTOR / "content.py").read_text(encoding="utf-8")
+    title, lines, line = map(int, re.search(r"^TITLE_CHARS, LINES, LINE_CHARS = (\d+), (\d+), (\d+)", src, re.M).groups())
+    assert card["title"]["maxLength"] > title and card["lines"]["maxItems"] > lines and card["lines"]["items"]["maxLength"] > line

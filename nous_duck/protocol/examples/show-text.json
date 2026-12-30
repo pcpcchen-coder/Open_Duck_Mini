@@ -1,0 +1,60 @@
+{
+  "description": "`show` 的字數算法（2026-12-30，ADR-0040）：收到的原文有幾個 Unicode code point。Nous 與 duckd 的測試都要跑這份。這裡只管字數，畫不出來的字（例如 emoji）鴨子會另外回 `unsupported_char`。How text length is counted for `show`: Unicode code points of the text as received. Both ends must run these samples. This is only about length; characters the duck cannot draw (emoji, for example) are refused with `unsupported_char`.",
+  "samples": [
+    {
+      "text": "晚餐",
+      "code_points": 2,
+      "why": "中文，一字一個"
+    },
+    {
+      "text": "abc 12",
+      "code_points": 6,
+      "why": "英數與空格"
+    },
+    {
+      "text": " a ",
+      "code_points": 3,
+      "why": "前後空白也算"
+    },
+    {
+      "text": "晚\n餐",
+      "code_points": 3,
+      "why": "換行也算"
+    },
+    {
+      "text": "𠮷",
+      "code_points": 1,
+      "why": "擴充漢字（JavaScript 的 length 是 2）"
+    },
+    {
+      "text": "😀",
+      "code_points": 1,
+      "why": "一般 emoji（JavaScript 的 length 是 2）"
+    },
+    {
+      "text": "❤️",
+      "code_points": 2,
+      "why": "愛心加變體選擇"
+    },
+    {
+      "text": "👨‍👩‍👧",
+      "code_points": 5,
+      "why": "組合 emoji，看起來是一個"
+    },
+    {
+      "text": "café",
+      "code_points": 4,
+      "why": "合成的重音"
+    },
+    {
+      "text": "café",
+      "code_points": 5,
+      "why": "分開的重音"
+    },
+    {
+      "text": "，。！",
+      "code_points": 3,
+      "why": "全形標點"
+    }
+  ]
+}

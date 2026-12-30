@@ -20,7 +20,7 @@ v0 的重點：
 
 - **傳輸**：WebSocket 文字框，一框一則 JSON。鴨子是 client，連自己的 `127.0.0.1:<port>/duck-link`，由 SSH 通道接到 Mac 的 loopback（[ADR-0009](../docs/adr/ADR-0009-duck-link-transport-and-command-bridge.md) §2.1）。
 - **租約**：Nous 每 500 ms 送 `heartbeat`；鴨子 1.5 s 沒收到就停下動作、送 `link_lost`。
-- **指令**（`action`）：`settings_get`、`settings_change`（2026-12-04）、`status`、`stop`、`resume`、`walk`、`look`、`track`、`gesture`、`express`、`antennas`、`sound`、`presence`、`where`、`places`、`mission_status`、`go_to`、`find_person`、`return_home`、`follow_me`、`wait_here`、`cancel_mission`、`dock_power`（2026-12-24，ADR-0033 提議）、`move`（ADR-0034）、`errand_*`（ADR-0035，見[委託單](#叫人起床的委託單2026-12-24不升版號)）、`light`（2026-12-27，見[鴨子燈](#鴨子燈2026-12-27不升版號)）。
+- **指令**（`action`）：`settings_get`、`settings_change`（2026-12-04）、`status`、`stop`、`resume`、`walk`、`look`、`track`、`gesture`、`express`、`antennas`、`sound`、`presence`、`where`、`places`、`mission_status`、`go_to`、`find_person`、`return_home`、`follow_me`、`wait_here`、`cancel_mission`、`dock_power`（2026-12-24，ADR-0033 提議）、`move`（ADR-0034）、`errand_*`（ADR-0035，見[委託單](#叫人起床的委託單2026-12-24不升版號)）、`light`（2026-12-27，見[鴨子燈](#鴨子燈2026-12-27不升版號)）、`show`、`show_off`（2026-12-30，見[投影](#把畫面投影在地面上2026-12-30不升版號)）。
 - **`presence`**：Nous 語音工作階段的真實狀態（`idle`／`wake`／`listening`／`thinking`／`speaking`／`working`／`error`／`sleeping`），鴨子依此做眼睛、頭、天線的動作。
 - **`track`**：視覺或聲音連動的頭部（可選身體）跟隨，在鴨子本機計算；Nous 只開關。
 - **`capabilities`**：每項能力回報 `available`／`degraded`／`unsupported`／`mock`。硬體沒裝或沒驗證過，不能回 `available`。
@@ -474,6 +474,94 @@ v0 的重點：
 - **以後可能加欄位**：`hello.light` 和 `state.light` 是開放物件，不認得的欄位要忽略。例如連續亮太久會不會過熱還在評估，需要限時的話會加在這裡。
 - **舊的一端**：舊的 Nous 忽略兩個新欄位，也不會送指令；舊的 duckd 對指令回 `rejected`、`invalid`，不會動。沒有放進 `capabilities`，因為它的項目名稱是封閉的，多一項會讓舊的 Nous 丟掉整則 `hello` 和 `state`。安全判斷不讀這些欄位。
 
+## 把畫面投影在地面上（2026-12-30，不升版號）
+
+投影機插在 Pi 的 HDMI，鴨子把卡片、圖片或測試圖投在地上（[ADR-0040](../docs/adr/ADR-0040-floor-projector.md)）。照[版本規則](#版本規則什麼時候可以不升版號2026-12-21-寫明)只新增，`protocol_version` 維持 `"0.1"`。給 Nous 的工具介面見[提案 §6](proposals/f-projector.md#6-給-b-線的工具介面)。驗證層級：**schema 與單元測試**。畫面模組寫好了，還沒接進 duckd；Nous 端還沒做；沒有接過投影機。
+
+- **`hello.projector`**（鴨子，可省略）：有帶代表認得 `show`、`show_off`，而且功能開著。Nous **只送給帶了它的鴨子**；變了就重送 `hello`。`kinds`、`icons`、`card` 是能用的種類、圖示與字數上限，以鴨子回報的為準。
+- **指令 `show`**：`params` 是封閉物件，依 `kind` 三選一。投影中再送，直接換畫面。
+
+| `kind` | 其他欄位 |
+|---|---|
+| `card` | `title`、`lines`（字串陣列）至少一個；`icon` 可省略 |
+| `image` | `jpeg_b64`，最多 44,000 bytes（58,668 字元），和 `photo` 相同 |
+| `test` | 沒有 |
+
+- **指令 `show_off`**：沒有參數。
+- 停留多久、方向、亮底暗底是鴨子的設定，**不在指令裡**。
+- **字數**：收到的原文有幾個 Unicode code point，不先整理空白。兩端都要跑[共用範例](examples/show-text.json)。JavaScript 的 `length` 算的不一樣，要用 `[...text].length`。
+- **畫不出來的字**：鴨子拒收，不刪字、不畫成方框。要圖案請用 `icon`，不要用 emoji。
+
+**`ack`**
+
+- `show` 的 `accepted` 只代表**開始做**，帶 `applied.expect_s`：最多幾秒內會有結果，包含暖機。暖機最長可以設到 120 秒，所以它可能大於 Nous 願意等的時間。
+- `show_off`：本來就關著，帶 `applied.on: false`。原本開著就**不帶** `on`，關完後馬上送一次 `state`。
+- 鴨子正在關上一個畫面時，`ack` 可能晚幾秒；超過 `ttl_ms` 就回 `expired`，沒有動。
+- `detail` 只有固定的句子與欄位名稱，**不帶標題、內文、圖片，也不帶是哪個字**。
+- 拒絕的原因（`cause` 是開放的，不認得就說「投影不了，原因不明」）：
+
+| `reason` | `cause` | 意思 |
+|---|---|---|
+| `unsupported` | `projector_disabled` | 功能關著 |
+| `unsupported` | `projector_closed` | duckd 正在結束 |
+| `unsupported` | `renderer_missing` | 鴨子沒有裝畫圖套件 |
+| `unsupported` | `font_missing` | 鴨子沒有可以用的中文字型 |
+| `hardware_fault` | `hdmi_disconnected` | HDMI 沒有偵測到裝置 |
+| `hardware_fault` | `hdmi_unknown` | 讀不到 HDMI 狀態 |
+| `hardware_fault` | `screen_unavailable` | 畫面輸出打不開 |
+| `invalid` | `too_long` | 字數、行數或圖片超過上限；不會自動截斷 |
+| `invalid` | `unsupported_char` | 有鴨子的字型畫不出來的字（例如 emoji） |
+| `invalid` | `unknown_icon` | 沒有這個圖示 |
+| `invalid` | `bad_image` | 圖片解不開 |
+| `invalid` | `bad_content` | 種類或欄位不對，或卡片是空的 |
+
+**事件**：只送 Nous 要求的；在鴨子上投的測試圖不送。斷線時不補送。
+
+- **`show_result`**：每個 `accepted` 的 `show` **剛好一則**，帶同一個 `request_id`。`data.ok: true` 代表畫面記憶體讀回來一樣，而且 HDMI 仍有裝置，**不代表光照到地上了**。`ok: false` 必帶 `reason`：
+
+| `reason` | 意思 |
+|---|---|
+| `superseded` | 還沒顯示就被新的取代 |
+| `cancelled` | 還沒顯示就被叫關或功能被關掉 |
+| `power_failed` | 電源打不開 |
+| `render_failed` | 畫不出來 |
+| `screen_unavailable` | 畫面輸出打不開 |
+| `screen_write_failed` | 寫不進去，或讀回來不一樣 |
+| `hdmi_disconnected` | HDMI 沒有裝置 |
+| `timeout` | 太久沒畫好，或到了最長連續開的時間 |
+
+- **`show_ended`**：顯示過的畫面關掉時一則，`request_id` 是**最後顯示成功的那一個**。電源關不掉時帶 `data.power_off_failed: true`。
+
+| `reason` | 意思 |
+|---|---|
+| `hold` | 停留時間到 |
+| `requested` | Nous 叫關 |
+| `local` | 在鴨子上關的 |
+| `max_on` | 到了最長連續開的時間 |
+| `hdmi_disconnected` | HDMI 斷線 |
+| `disabled` | 功能被關掉 |
+| `screen_failed` | 換畫面失敗，整個關掉 |
+| `shutdown` | duckd 結束 |
+
+**兩個容易弄錯的情況**
+
+- **暖機中就叫關**：只有那個 `show` 的 `show_result`（`cancelled`）。從沒顯示過，所以沒有 `show_ended`；用 `state` 確認已關。
+- **換畫面失敗**：整個關掉，舊畫面不會留著。新的收到失敗的 `show_result`，舊的收到 `show_ended`（`screen_failed`）。
+
+**`state.projector`**（可省略；`hello` 帶了 `projector` 才有）
+
+- `ready`：現在能不能投。`false` 必帶 `reason`，值和上面的 `cause` 相同。只供說明原因，以 `ack` 為準。
+- `on`：鴨子在投影或準備中，包含暖機。
+- `kind`、`request_id`：**正在顯示的**那一個。還沒顯示過或關著是 `null`；換畫面時，新的好了才變。重連後靠 `request_id` 知道剛才那張有沒有顯示。在鴨子上投的，`request_id` 是 `null`。
+- `power`：`unknown` 代表鴨子不管電源，或讀不到。
+- `power_off_failed`：畫面關了，但投影機的電源關不掉。下次電源操作成功才清掉。
+
+**其他**
+
+- **不能洩漏內容**：兩端都不把 `title`、`lines`、`jpeg_b64` 寫進檔案、log 或 trace。格式驗證失敗只能記欄位名稱與規則，不能帶值。
+- `stop`、緊急停止、低電壓、移動與 Nous 斷線都不動投影；安全判斷也不讀這些欄位。低電壓要不要自動關，等使用者決定。
+- **舊的一端**：舊的 Nous 忽略 `hello.projector` 與 `state.projector`，不會送指令，也就收不到兩個新事件。舊的 duckd 對兩個指令回 `rejected`、`invalid`。沒有放進 `capabilities`，理由和鴨子燈相同。
+
 ## 變更紀錄
 
 v0 之後的變更（都沒有升版號；規則見[版本規則](#版本規則什麼時候可以不升版號2026-12-21-寫明)）：
@@ -500,6 +588,7 @@ v0 之後的變更（都沒有升版號；規則見[版本規則](#版本規則�
 | 2026-12-28（修訂） | `go_to`、`return_home`、`move` 與「現在去叫」不再限制「喚醒後 10 分鐘內」（使用者決定，ADR-0032 §1.4）；原本超過時回的是 `not_present`，不是 `conversation_too_long`（鴨子端只有單元測試） | schema 不變；`not_present` 其他情況照舊 |
 | 2026-12-28（修訂） | 拍照改由鴨子的設定頁開關與調整張數；拍到一半被關掉時 `reason` 是 `cancelled` 或 `privacy`；duckd 不再送 `conversation_too_long`（鴨子端只有單元測試） | schema 不變；`cancelled` 與 `privacy` 本來就有 |
 | 2026-12-28 | `state.move` `{ready, reason}`：現在能不能開始短距離移動，只供說明原因；同時把 `hello.move_limits` 的說明改清楚（有這個功能而且打開了，不是這一刻一定能動；鴨子送的時機沒變）（鴨子端只有單元測試；Nous 端還沒做） | 忽略新欄位（`state` 是開放的）；舊的鴨子不送，新的 Nous 當成不知道，照樣送 `move`、以 `ack` 為準 |
+| 2026-12-30 | `hello.projector`、指令 `show`、`show_off`、事件 `show_result`、`show_ended`、`state.projector` 與對應的 `cause`（ADR-0040；只有 schema 與單元測試，還沒接進 duckd，Nous 端還沒做） | 忽略兩個新欄位；指令只送給帶了 `hello.projector` 的鴨子，舊的 duckd 回 `rejected invalid`；事件只在送過 `show` 後才有 |
 
 ## 職責
 
