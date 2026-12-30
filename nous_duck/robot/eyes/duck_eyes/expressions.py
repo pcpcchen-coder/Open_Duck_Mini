@@ -10,6 +10,7 @@ import math
 from dataclasses import dataclass
 from typing import Callable
 
+from .festive import FESTIVALS, icon_of
 from .params import (
     EMBER_IN,
     EMBER_RIM,
@@ -250,3 +251,15 @@ def _build() -> dict[str, Expression]:
 
 
 EXPRESSIONS: dict[str, Expression] = _build()
+
+
+def _anim_festive(L, R, ov, t, inp):
+    return with_(L, shape_rot=t), with_(R, shape_rot=t), ov
+
+
+#: 節慶圖示（使用者 2026-12-30 要求）：待機時由鴨子本機照日期插播，兩眼同一個圖。不放進 EXPRESSIONS：
+#: Nous 與設定頁的表情對應都選不到，也不代表鴨子的狀態。什麼時候顯示由 duckd 決定（`duckd/festive_eyes.py`）
+FESTIVE: dict[str, Expression] = {
+    icon_of(f): Expression(icon_of(f), name, *_pair(EyeParams(shape=icon_of(f))), blink=None, wander=False, follow_gaze=False, animate=_anim_festive)
+    for f, name in FESTIVALS.items()
+}

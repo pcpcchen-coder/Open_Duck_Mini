@@ -5,13 +5,17 @@
 """
 
 from .animator import EyeAnimator, Frame
-from .expressions import EXPRESSIONS, SOUND_CUES, Inputs
+from .expressions import EXPRESSIONS, FESTIVE, SOUND_CUES, Inputs
+from .festive import festival_on, icon_of
 from .policy import NOUS_ALLOWED, SPEECH_EMOTIONS, nous_can_request, resting_expression, speech_emotion_ok
 from .render import EyeRenderer, compose, render_expression_layer
 from .status import DEFAULT_STYLE, PALETTES, DeviceState, RingStyle, ring_spec
 
 __all__ = [
     "EXPRESSIONS",
+    "FESTIVE",
+    "festival_on",
+    "icon_of",
     "SOUND_CUES",
     "DeviceState",
     "EyeAnimator",

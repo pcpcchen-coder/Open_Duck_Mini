@@ -77,6 +77,7 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
                 "tick_ms_max": round(link.tick_ms_max, 2) if link else None,
                 "motion_latency_ms": list(getattr(core, "motion_latency_ms", [])),
                 "eyes": core.eyes.stats() if core.eyes else None,
+                "festive": core.festive.view() if hasattr(core, "festive") else None,
                 "gestures_rejected": core.library.rejected,
                 "can_express": core.eyes is not None,
                 "settings": getattr(core, "settings_status", None),

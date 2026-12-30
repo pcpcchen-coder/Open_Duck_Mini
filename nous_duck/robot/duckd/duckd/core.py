@@ -38,6 +38,7 @@ from .protocol import PROTOCOL_VERSION, Protocol
 from .track import SoundTrackConfig, SoundTracker
 from .voice_mission import VoiceMissions, ack_reason
 from .dock_plug import DockPlug
+from .festive_eyes import FestiveEyes
 from .places import Places
 from .voice_move import SPEED_KEY, VoiceMoves, limits_view
 from .voice_photo import VoicePhotos
@@ -183,6 +184,7 @@ class Duckd:
         self.arbiter = arbiter
         self.library = library
         self.eyes = eyes
+        self.festive = FestiveEyes()  # 節日前兩天起，待機時不定時插播節慶圖示
         self.percept = percept
         self.voice = voice  # 把 presence 送回喚醒服務（voice_out.PresenceRelay）；None＝不送
         self.duck_id = duck_id
@@ -1980,6 +1982,9 @@ class Duckd:
                 blink = values.get("eyes.auto_blink")
                 if isinstance(blink, bool):  # 沒有這個 key、型別不對：維持原本的（預設開）
                     self.eyes.set_auto_blink(blink)
+                festive = values.get("eyes.festive")
+                if isinstance(festive, bool):
+                    self.festive.enabled = festive
                 ring = {f: values[k] for k, f in self.eyes.RING_KEYS.items() if k in values}
                 if ring:  # 鏡頭開著的提示不受這些影響（duck_eyes.status.ring_spec）
                     self.eyes.set_ring_style(**ring)
@@ -2031,6 +2036,7 @@ class Duckd:
             out["eyes.fps"] = int(round(self.eyes.fps))
             out["eyes.fps_rest"] = int(round(self.eyes.fps_rest))
             out["eyes.auto_blink"] = self.eyes.auto_blink
+            out["eyes.festive"] = self.festive.enabled
             out.update(self.eyes.ring_settings())
             out.update(self.eyes.refresh_settings())
         return out
@@ -2666,6 +2672,24 @@ class Duckd:
         level = self.presence.level(now)
         self.eyes.set_inputs(level if self.presence.state == "speaking" else None, None)
         self.eyes.set_resting(self._eyes_resting(now))
+        self.eyes.set_festive(self.festive.step(now, self.eyes.festival_on(self.awake.today()), self._festive_idle(now)))
+
+    def _festive_idle(self, now: float) -> bool:
+        """可以插播節慶圖示的待機：醒著時段（沒對時算休息，日期也就不會用錯）、沒有對話、沒有任務、沒有警示、
+        頭沒有在做動作、沒有別人指定的表情。任何一項不成立，那一圈就讓開。
+        充電中照樣顯示（整合線 2026-12-30 裁定）：待機多半就在座上，充電也還沒有自己的眼睛畫面。"""
+        if self.awake.period(now)[0] != "awake" or self.presence.state != "idle" or self.local_conversation(now):
+            return False
+        if self.arbiter.estop_reason or self.arbiter.fallen or self.battery.level != "ok" or (self.reading and self.reading.faults):
+            return False
+        if self.player.active or self._on_task(now):
+            return False
+        return self.eyes.base_showing()
+
+    def _on_task(self, now: float) -> bool:
+        """有任務：用說的出發、履帶在開、走路中、看路請求。"""
+        walking = self.walk is not None and getattr(self.walk, "state", "idle") != "idle"
+        return bool(self.missions.active() or self.tracks_active() or walking or self._nav_requested(now))
 
     def _eyes_resting(self, now: float) -> bool:
         """眼睛用休息幀率（eyes.fps_rest）的條件：休息時段（含 Pi 沒對時），而且沒有對話也沒有任務。
@@ -2676,8 +2700,7 @@ class Duckd:
             return False
         if self.presence.state in ACTIVE_STATES or self.local_conversation(now):
             return False
-        walking = self.walk is not None and getattr(self.walk, "state", "idle") != "idle"
-        return not (self.missions.active() or self.tracks_active() or walking or self._nav_requested(now))
+        return not self._on_task(now)
 
     def _track_step(self, now: float) -> dict[str, float] | None:
         if now >= self._track_until:

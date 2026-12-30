@@ -175,13 +175,35 @@
 3. **對話**：`listening`、`thinking`、`speaking`。
 4. **任務**：`focused`、`curious`（找標籤）、`proud`／`sorry`（結果）。
 5. **Nous 要求的社交表情**：只能用 [`policy.py`](../robot/eyes/duck_eyes/policy.py) 的 `NOUS_ALLOWED` 清單，而且不能蓋過 1～3。
-6. **閒置與休息**：`neutral`、`charging`、`sleepy`、`sleeping`（`sleeping` 只在鏡頭關著時）。
+6. **節慶圖示**：只在醒著待機時插播，上面任何一項一來就讓開（[§6.1](#61-節慶圖示)）。
+7. **閒置與休息**：`neutral`、`charging`、`sleepy`、`sleeping`（`sleeping` 只在鏡頭關著時）。
 
 固定規則（程式與測試都有檢查）：
 
 - 狀態環只看裝置狀態，表情與 Nous 都改不到（`status.ring_spec` 沒有表情參數；測試比對每個表情下的狀態環像素）。
 - 代表真實狀態的表情（`worried`、`low_battery`、`charging`、`listening`、`speaking`、`dizzy`、`focused`、`scared`、`sleeping`、`waking`）**Nous 叫不出來**，只能由鴨子本機的真實事件觸發。
 - 鏡頭在串流時，休息的樣子是 `sleepy` 或 `neutral`，不是閉眼的 `sleeping`（`policy.resting_expression`）。
+
+### 6.1 節慶圖示
+
+使用者 2026-12-30 要求：「在節日前兩天，鴨子待機時，眼睛會不定時呈現對應圖示，例如聖誕節就是聖誕樹」。
+
+![節慶圖示](validation/media/eyes-festive-2026-12-30.png)
+
+| 節日 | 圖示 | 日期 |
+|---|---|---|
+| 元旦 | 煙火 | 1 月 1 日 |
+| 春節 | 紅包 | 農曆正月初一 |
+| 元宵 | 燈籠 | 農曆正月十五 |
+| 端午 | 粽子 | 農曆五月初五 |
+| 中秋 | 滿月與兔子 | 農曆八月十五 |
+| 萬聖節 | 南瓜燈 | 10 月 31 日 |
+| 聖誕節 | 聖誕樹（使用者指定） | 12 月 25 日 |
+
+- 前兩天到當天，共三天。每隔 1～3 分鐘（隨機）一次，每次約 5 秒。只有圖，不出聲、不動。充電中照樣顯示。
+- 圖示是裝飾，不代表鴨子的狀態，所以不在 §3 的表情清單裡，Nous 叫不出來。
+- 節日清單、間隔、長度、休息時段不顯示，是我們自己訂的，不是使用者的決定。
+- 驗證層級：單元測試＋預覽圖，沒有上鴨子（[紀錄](validation/festive-eyes-2026-12-30.md)）。
 
 ## 7. 預覽與驗證
 

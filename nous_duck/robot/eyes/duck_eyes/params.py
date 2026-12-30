@@ -55,9 +55,9 @@ class EyeParams:
     upper_bow: float = -14.0  # 眼皮邊緣中間的彎曲（px）；負＝中間往上拱
     lower_bow: float = 8.0
     highlight: float = 1.0
-    shape: str = "iris"  # iris | arc_up | arc_down | heart | star | spiral
+    shape: str = "iris"  # iris | arc_up | arc_down | heart | star | spiral | festive_*（festive_icons.ICONS）
     shape_scale: float = 1.0
-    shape_rot: float = 0.0  # 度（星星）或圈數（螺旋）
+    shape_rot: float = 0.0  # 度（星星）、圈數（螺旋）或動畫秒數（節慶圖示）
     off_x: float = 0.0  # 整顆眼睛的額外位移（px），給顫抖、彈跳用
     off_y: float = 0.0
 

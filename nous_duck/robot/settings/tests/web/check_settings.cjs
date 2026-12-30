@@ -260,6 +260,17 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
     ok(`自動眨眼${want ? "打開" : "關掉"}，duckd 即時套用`, await until(async () => (await chip(page, "eyes.auto_blink")) === "已生效" && (await blinkOf()) === String(want), 8000), [await chip(page, "eyes.auto_blink"), await blinkOf()]);
   }
 
+  // 節慶圖示（2026-12-30）：預設開；關掉、再打開，duckd 即時套用
+  const festiveOf = async () => (await ctl({ cmd: "status" })).festive?.enabled;
+  ok("節慶圖示預設開、寫明什麼時候不會出現", (await card(page, "eyes.festive").locator(SW).isChecked()) && !(await card(page, "eyes.festive").locator(SW).isDisabled()) && /聖誕樹[\s\S]*對話、做事、快沒電[\s\S]*充電中照樣顯示/.test(await card(page, "eyes.festive").innerText()));
+  for (const want of [false, true]) {
+    await card(page, "eyes.festive").locator(SW).setChecked(want, { force: true });
+    await page.click("#save");
+    ok(`節慶圖示${want ? "打開" : "關掉"}，duckd 即時套用`, await until(async () => (await chip(page, "eyes.festive")) === "已生效" && (await festiveOf()) === want, 8000), [await chip(page, "eyes.festive"), await festiveOf()]);
+  }
+  await scrollTo(card(page, "eyes.festive"));
+  await page.screenshot({ path: path.join(outDir, "settings-desktop-eyes-festive.png") });
+
   // 眼睛外環：外觀可以挑，duckd 即時套用；「鏡頭開著」的提示不能從這頁關掉
   ok("眼睛區寫明鏡頭開著的青色外環不能關", /鏡頭開著.*不能從這裡關掉/.test(await page.locator("#sec-eyes .sec-desc").first().innerText()));
   await card(page, "eyes.ring.palette").locator("select").selectOption("warm");

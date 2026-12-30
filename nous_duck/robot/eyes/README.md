@@ -17,6 +17,8 @@
 | `duck_eyes/sdf.py` | 2D 有號距離場形狀（圓、橢圓、弧、多邊形、愛心、螺旋、水滴），numpy 向量化 |
 | `duck_eyes/params.py` | 單眼參數 `EyeParams`、調色盤（青色保留）、插值 |
 | `duck_eyes/expressions.py` | 25 個表情與音效代號 |
+| `duck_eyes/festive.py` | 節日表：國曆固定日期＋預先算好的農曆日期（2026～2035），判斷今天在不在節日前兩天到當天；超出表的年份沒有農曆節日，不猜 |
+| `duck_eyes/festive_icons.py` | 七個節慶圖示的畫法（原創、只用基本形狀；兩眼參數在 `expressions.FESTIVE`，不在 `EXPRESSIONS` 裡，Nous 叫不出來） |
 | `duck_eyes/animator.py` | 過場、自動眨眼（`set_auto_blink` 可以關；關掉時正在眨的那一下會眨完，打開後重新排下一次；約 8 fps 以下閉眼會落在兩幀之間，改成有一幀直接畫閉眼，不多畫幀）、眼睛飄動、動作型表情（眨單眼） |
 | `duck_eyes/status.py` | 狀態環：依實際裝置狀態決定顏色（ADR-0006 §4.2）；整體調暗時「鏡頭開著」不低於 `CAMERA_MIN_LEVEL` |
 | `duck_eyes/render.py` | 畫出表情層，再疊上狀態環（最上層）；每個形狀只算自己的範圍、`EyeRenderer` 沿用沒變的表情層 |
