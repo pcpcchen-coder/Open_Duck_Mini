@@ -15,6 +15,7 @@
 | `behaviors/look_at.py` | 說話時看著對方：人臉位置（只有位置，不含影像與身分）＋說話者方向 → 頭部 4 維指令與轉身角速度。**在感知服務執行**（需要影像結果；ADR-0008 單板下仍和步態＋安全服務分開），輸出送步態＋安全服務，由 safety 再夾限 | 控制器完成；單元測試＋[模擬](../docs/validation/look-at-sim-2026-11-16.md)，未實機；人臉偵測器與兩個服務之間的介面未做 |
 | `safety/` | **最後一道關卡**：速度與角度上限、指令 TTL（deadman）、跌倒、過熱、低電壓、斷線處理、緊急停止；坐在充電座上的頭頸範圍夾限與觸點監控（ADR-0018） | 規劃中 |
 | [`eyes/`](eyes/README.md) | （感知板）眼睛渲染：25 個表情、狀態環（實際鏡頭狀態）、過場與眨眼；表情與音效設計見 [`docs/eye_expressions.md`](../docs/eye_expressions.md) | **可用（單元測試＋預覽圖）**；SPI 驅動未寫、未實機 |
+| [`projector/`](projector/README.md) | 把畫面投影在地面上：大字卡片、單張圖片、測試圖、方向與梯形修正、HDMI 與電源的介面（[ADR-0040](../docs/adr/ADR-0040-floor-projector.md)） | **單元測試＋預覽圖**；還沒接進 duckd、沒有上 Pi、電源開關未寫 |
 | `config/` | 鴨子設定（對應上游 `example_config.json` 的 `expression_features`、`joints_offsets`）、safety 上限 | 規劃中 |
 | `deploy/` | 安裝與部署：pip 從 git 安裝上游 runtime 並鎖 commit、systemd 服務；[`deploy/pi4/`](deploy/pi4/README.md) Pi 4 的 SD 卡燒錄、首次開機、開機後檢查、上游 runtime 安裝 | 規劃中；`pi4/` 燒錄與 runtime 安裝實機通過（[開機](../docs/validation/pi4-firstboot-2026-11-22.md)、[runtime](../docs/validation/pi4-runtime-2026-11-22.md)）；systemd 服務未做 |
 | `navigation/` | （感知板）定位融合（VIO＋AprilTag，**不用步數**）、拓撲與柵格路徑規劃、避障、回充對位（[ADR-0002](../docs/adr/ADR-0002-indoor-localization-and-navigation.md)、[ADR-0004](../docs/adr/ADR-0004-docking-and-charging.md)）；跟隨任務與原地等待（[ADR-0007](../docs/adr/ADR-0007-follow-me-and-wait-here.md)） | 規劃中 |
