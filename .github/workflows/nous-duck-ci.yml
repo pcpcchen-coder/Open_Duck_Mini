@@ -351,6 +351,30 @@ jobs:
           path: eyes-preview/
           if-no-files-found: ignore
 
+  robot-projector:
+    # Python 3.11：投影由 duckd 執行，和 duckd 的 job 同版本。
+    name: 投影模組單元測試（畫面、HDMI、電源都是模擬；沒有投影機）
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: 安裝中文字型（Noto Sans CJK；沒有字型時 12 項會略過）
+        run: |
+          echo "安裝前的 CJK 字型：$(fc-list | grep -ci cjk || true) 個"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+      - name: 安裝依賴
+        run: pip install -r nous_duck/robot/projector/requirements-dev.txt
+      - name: 確認測試會用到 Noto Sans CJK（找不到就失敗，不讓測試悄悄略過）
+        working-directory: nous_duck/robot/projector
+        run: python -c "from duck_projector.render import find_font, font_problem; f = find_font(); print(f, font_problem()); assert f and 'NotoSansCJK' in f and font_problem() is None"
+      - name: 執行測試（大字卡片、單張圖片、方向與梯形修正、暖機與停留、失敗與關掉）
+        working-directory: nous_duck/robot/projector
+        run: python -m pytest tests -v -rs
+
   robot-audio:
     name: 鴨子音訊（音效合成與重現、播放閘門、表情音效、語音服務；沒有喇叭與麥克風）
     runs-on: ubuntu-latest
