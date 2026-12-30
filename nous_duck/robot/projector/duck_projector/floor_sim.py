@@ -14,7 +14,7 @@ from .warp import apply, inverse, mul, scale
 
 @dataclass(frozen=True)
 class Floor:
-    lens_h: float = 0.191  # 鏡頭離地（m）
+    lens_h: float = 0.1913  # 鏡頭離地（m），取自 dome_shell/projector/envelope.json
     tilt_deg: float = 35.0
     throw: float = 1.4  # 距離 ÷ 長邊
     short: float = 0.75  # 短邊 ÷ 長邊

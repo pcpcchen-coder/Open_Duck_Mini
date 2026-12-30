@@ -23,7 +23,7 @@ SWEEP_W = (5.0, 10.0, 15.0, 20.0)
 LOW_V = 6.6  # duckd 拒絕新動作的電壓
 RES = (0.05, 0.10, 0.20)  # [假設] 電池＋保護板＋線的總電阻，沒量過
 
-LENS_H, TILT_DEG, THROW, SHORT = 0.191, 35.0, 1.4, 0.75  # 鏡頭離地、俯角、投射比（長邊）、短邊÷長邊，都是估計
+LENS_H, TILT_DEG, THROW, SHORT = 0.1913, 35.0, 1.4, 0.75  # 鏡頭離地、俯角、投射比（長邊）、短邊÷長邊，都是估計
 
 
 def battery_w(load_w: float) -> float:
