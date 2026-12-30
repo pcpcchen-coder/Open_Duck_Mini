@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 745" font-family="PingFang TC, Noto Sans CJK TC, Heiti TC, sans-serif" font-size="15">
+<title>投影流程（設計，未實作）</title>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="#444"/></marker></defs>
+<rect width="980" height="745" fill="#fff"/>
+<rect x="15" y="46" width="150" height="36" rx="6" fill="#eef3f8" stroke="#5b7a99"/><text x="90" y="69" text-anchor="middle" fill="#1d3347">使用者</text>
+<line x1="90" y1="82" x2="90" y2="735" stroke="#b8c4cf" stroke-dasharray="4 5"/>
+<rect x="255" y="46" width="150" height="36" rx="6" fill="#eef3f8" stroke="#5b7a99"/><text x="330" y="69" text-anchor="middle" fill="#1d3347">Nous（Mac）</text>
+<line x1="330" y1="82" x2="330" y2="735" stroke="#b8c4cf" stroke-dasharray="4 5"/>
+<rect x="535" y="46" width="150" height="36" rx="6" fill="#eef3f8" stroke="#5b7a99"/><text x="610" y="69" text-anchor="middle" fill="#1d3347">鴨子（duckd）</text>
+<line x1="610" y1="82" x2="610" y2="735" stroke="#b8c4cf" stroke-dasharray="4 5"/>
+<rect x="805" y="46" width="150" height="36" rx="6" fill="#eef3f8" stroke="#5b7a99"/><text x="880" y="69" text-anchor="middle" fill="#1d3347">投影機</text>
+<line x1="880" y1="82" x2="880" y2="735" stroke="#b8c4cf" stroke-dasharray="4 5"/>
+<text x="20" y="28" font-size="17" fill="#111">投影流程（設計，未實作、未實機）</text>
+<line x1="90" y1="115" x2="330" y2="115" stroke="#444" stroke-width="1.6" marker-end="url(#a)"/><text x="210.0" y="108" text-anchor="middle" fill="#222">「把〇〇投影出來」</text>
+<line x1="330" y1="150" x2="610" y2="150" stroke="#444" stroke-width="1.6" marker-end="url(#a)"/><text x="470.0" y="143" text-anchor="middle" fill="#222">show（卡片、圖片、測試圖）</text>
+<rect x="495.0" y="162" width="230" height="54" rx="6" fill="#fff8e6" stroke="#c49a3a"/>
+<text x="610" y="184" text-anchor="middle" fill="#222">檢查：功能開著、</text>
+<text x="610" y="204" text-anchor="middle" fill="#222">HDMI 有裝置、畫面輸出打得開</text>
+<line x1="610" y1="248" x2="330" y2="248" stroke="#444" stroke-width="1.6" marker-end="url(#a)" stroke-dasharray="6 4"/><text x="470.0" y="241" text-anchor="middle" fill="#222">不行：拒絕，附真正的原因</text>
+<line x1="610" y1="283" x2="330" y2="283" stroke="#444" stroke-width="1.6" marker-end="url(#a)"/><text x="470.0" y="276" text-anchor="middle" fill="#222">可以：ack（只代表開始做）</text>
+<line x1="610" y1="318" x2="880" y2="318" stroke="#444" stroke-width="1.6" marker-end="url(#a)"/><text x="745.0" y="311" text-anchor="middle" fill="#222">開電源（後端可換）</text>
+<rect x="495.0" y="330" width="230" height="34" rx="6" fill="#fff8e6" stroke="#c49a3a"/>
+<text x="610" y="352" text-anchor="middle" fill="#222">等暖機（預設 10 秒）</text>
+<line x1="610" y1="395" x2="880" y2="395" stroke="#444" stroke-width="1.6" marker-end="url(#a)"/><text x="745.0" y="388" text-anchor="middle" fill="#222">HDMI 送出畫面</text>
+<rect x="495.0" y="407" width="230" height="34" rx="6" fill="#fff8e6" stroke="#c49a3a"/>
+<text x="610" y="429" text-anchor="middle" fill="#222">核對畫面記憶體的內容</text>
+<line x1="610" y1="472" x2="330" y2="472" stroke="#444" stroke-width="1.6" marker-end="url(#a)"/><text x="470.0" y="465" text-anchor="middle" fill="#222">show_result：畫面已送出</text>
+<line x1="330" y1="507" x2="90" y2="507" stroke="#444" stroke-width="1.6" marker-end="url(#a)"/><text x="210.0" y="500" text-anchor="middle" fill="#222">「我把畫面送到投影機了」</text>
+<rect x="800.0" y="425" width="160" height="54" rx="6" fill="#fdecec" stroke="#c0504d"/>
+<text x="880" y="447" text-anchor="middle" fill="#222">光有沒有照到地上：</text>
+<text x="880" y="467" text-anchor="middle" fill="#222">讀不回來</text>
+<rect x="495.0" y="520" width="230" height="54" rx="6" fill="#fff8e6" stroke="#c49a3a"/>
+<text x="610" y="542" text-anchor="middle" fill="#222">停留（預設 60 秒）</text>
+<text x="610" y="562" text-anchor="middle" fill="#222">新的 show 直接換畫面</text>
+<line x1="330" y1="608" x2="610" y2="608" stroke="#444" stroke-width="1.6" marker-end="url(#a)" stroke-dasharray="6 4"/><text x="470.0" y="601" text-anchor="middle" fill="#222">show_off（使用者說關掉）</text>
+<rect x="495.0" y="620" width="230" height="34" rx="6" fill="#fff8e6" stroke="#c49a3a"/>
+<text x="610" y="642" text-anchor="middle" fill="#222">時間到、被叫關、HDMI 斷線</text>
+<line x1="610" y1="683" x2="880" y2="683" stroke="#444" stroke-width="1.6" marker-end="url(#a)"/><text x="745.0" y="676" text-anchor="middle" fill="#222">畫面變黑、停訊號、關電源</text>
+<line x1="610" y1="718" x2="330" y2="718" stroke="#444" stroke-width="1.6" marker-end="url(#a)"/><text x="470.0" y="711" text-anchor="middle" fill="#222">show_ended：結束的原因</text>
+</svg>
