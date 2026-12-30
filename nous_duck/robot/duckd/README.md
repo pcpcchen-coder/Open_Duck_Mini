@@ -460,6 +460,7 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
 - 設定頁的畫面亮度（`eyes.brightness`，最低 0.1）會調暗表情與外環，但**青色環不低於 0.55**（`duck_eyes.status.CAMERA_MIN_LEVEL`，夜間也一樣）。
 - 設定頁可以挑外環的外觀（`eyes.ring.*`：粗細 7～15 px（超過 10 px 會蓋住表情外緣，外環在最上層）、鏡頭沒開時的亮度、三組配色、對話時呼吸或常亮、待機外環顯示或不顯示），duckd 即時套用、`eyes.ring_style` 回報在用的值。這些都**改不到「鏡頭開著」**：仍是青色實心、亮度 ≥ 0.55、寬度 ≥ 7 px；配色組合都避開青色系（測試逐組檢查）。
 - 設定頁的「自動眨眼」（`eyes.auto_blink`，預設開）即時套用，`duckd-ctl status` 的 `eyes.auto_blink` 是渲染端目前的值。關掉後正在眨的那一下會眨完，眨單眼、想睡與剛醒的眼皮動作照常；設定檔沒有這個 key 時一直會眨。驗證層級：單元測試（含真的子行程、mock 身體）；實機由使用者看過每秒 3 幀時的開與關（[2026-12-27 紀錄](../../docs/validation/auto-blink-on-duck-2026-12-27.md)），休息時每秒 2 幀沒看過。
+- 節慶圖示（`eyes.festive`，預設開，即時套用）：節日前兩天到當天、醒著待機時，每隔 1～3 分鐘（隨機）顯示約 5 秒。時機在 `festive_eyes.py`，待機條件在 `core._festive_idle`，節日表在 [`duck_eyes/festive.py`](../eyes/README.md)。對話、任務、警示、電池預警、指定的表情一來就讓開，充電中照樣顯示；Pi 沒對時或休息時段不顯示。`duckd-ctl status` 的 `festive` 是今天的節日與現在有沒有在顯示，`eyes.festive_icon` 是渲染端正在畫的圖示。送給 Nous 的 `expression` 仍是底下的表情，協定沒有改。驗證層級：單元測試＋預覽圖，**沒有上鴨子**（[紀錄](../../docs/validation/festive-eyes-2026-12-30.md)）。
 - `duckd-ctl status` 的 `eyes.camera_streaming`（duckd 判斷的鏡頭狀態）與 `eyes.ring`（最近一幀實際畫的外環，例如 `camera_on`、`conversation`、`standby`）可以拿來核對。
 - 限制：鏡頭有沒有開，duckd 只知道感知**說的**（#84 起感知不加 `--send` 也每秒送狀態）。
 - 驗證層級：單元測試；**實機** 2026-11-29（使用者目視鏡頭開著外環變青色、關掉後回來；設定頁外環選項都對），見[驗證紀錄](../../docs/validation/eyes-ring-2026-11-29.md)。

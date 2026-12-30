@@ -75,6 +75,9 @@ class EyesOutput:
         self._override_source = "nous"
         #: 本機警示（例如快沒電）：（表情, 到期時間）。蓋過 presence 與 express，到期自己消失（不永久蓋掉其他表情）
         self._alert: tuple[str, float] | None = None
+        #: 節慶圖示（"festive_*"，duckd 決定時機）：只蓋過 presence 的表情，警示與指定表情都在它上面
+        self._festive: str | None = None
+        self._festival_day: tuple = (None, None)  # （日期, 節日）
         self._speech_started = False  # "speech" 的：鴨子已經進入過 speaking（之後一離開 speaking 就結束）
         self._device = duck_eyes.DeviceState(camera_streaming=False)
         self._audio_level: float | None = None
@@ -165,6 +168,23 @@ class EyesOutput:
             if self._alert and self._t() >= self._alert[1]:
                 self._alert = None
             return self._alert[0] if self._alert else None
+
+    def festival_on(self, today) -> str | None:
+        """`today`（date）在哪個節日的範圍；每圈都會問，同一天只算一次。"""
+        if self._festival_day[0] != today:
+            self._festival_day = (today, self._de.festival_on(today))
+        return self._festival_day[1]
+
+    def set_festive(self, festival: str | None) -> None:
+        """待機時插播的節慶圖示（節日代號；None＝不顯示）。每圈都可以呼叫。"""
+        with self._lock:
+            self._festive = None if festival is None else self._de.icon_of(festival)
+
+    def base_showing(self) -> bool:
+        """現在沒有警示、也沒有指定表情（節慶圖示的待機條件）。"""
+        with self._lock:
+            self._current()  # 過期的先清掉
+            return self._alert is None and self._override is None
 
     def clear_express(self) -> None:
         with self._lock:
@@ -321,6 +341,7 @@ class EyesOutput:
         """眼睛子行程用：照父行程（duckd）送來的快照畫。表情已經由父行程決定（含 express 到期），這裡不再判斷。"""
         with self._lock:
             self._base, self._override, self._override_kind = snap["expression"], None, None
+            self._festive = snap.get("festive")
             self._device = snap["device"]
             self._audio_level, self._gaze = snap.get("audio_level"), snap.get("gaze")
         if "brightness" in snap:
@@ -347,8 +368,13 @@ class EyesOutput:
 
     @property
     def expression(self) -> str:
+        """現在的表情代號（會送給 Nous）。節慶圖示不是表情：顯示時這裡仍是底下的表情，圖示看 `stats()["festive_icon"]`。"""
         with self._lock:
             return self._current()
+
+    def _festive_now(self) -> str | None:  # 呼叫端持有 _lock
+        self._current()  # 過期的警示與指定表情先清掉
+        return self._festive if self._alert is None and self._override is None else None
 
     def expression_state(self) -> dict:
         """現在的表情、誰決定的（alert／local／nous／speech／presence）、還剩幾秒（沒有時限是 null）。"""
@@ -385,7 +411,7 @@ class EyesOutput:
         """畫一幀，回傳（左眼, 右眼）兩張 240×240 RGB。"""
         with self._lock:
             t = self._t()
-            self._anim.set_expression(self._current(), t)
+            self._anim.set_expression(self._festive_now() or self._current(), t)
             self._anim.set_auto_blink(self.auto_blink, t)
             frame = self._anim.frame(t, self._de.Inputs(gaze=self._gaze, audio_level=self._audio_level))
             device = self._device
@@ -511,7 +537,8 @@ class EyesOutput:
     def stats(self) -> dict:
         with self._lock:
             camera = bool(self._device.camera_streaming)
-        out: dict = {"panel": self.panel_kind, "frames": self.frames, **self.expression_state(),
+            festive = self._festive_now()
+        out: dict = {"panel": self.panel_kind, "frames": self.frames, **self.expression_state(), "festive_icon": festive,
                      "brightness": self.brightness, "auto_blink": self.auto_blink, "fps_target": self.effective_fps(), "fps_normal": self.fps,
                      "fps_rest": self.fps_rest, "fps_mode": "rest" if self.rest_fps_active() else "normal", "camera_streaming": camera, "ring": self.ring,
                      "ring_style": self.ring_settings()}

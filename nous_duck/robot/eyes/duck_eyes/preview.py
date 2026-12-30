@@ -1,10 +1,10 @@
 """產生預覽：所有表情的總覽圖（PNG）、狀態環總覽、輪播動畫（GIF），以及渲染速度量測。
 
-    python -m duck_eyes.preview --out <資料夾>            # 總覽圖＋狀態環＋輪播 GIF
+    python -m duck_eyes.preview --out <資料夾>            # 總覽圖＋狀態環＋節慶圖示＋輪播 GIF
     python -m duck_eyes.preview --out <資料夾> --bench    # 另外量每幀渲染時間
 
 需要 Pillow（只有預覽用，機上渲染不需要）。找得到中文字型就用中文標籤，否則用英文代號。
-預覽一律畫「鏡頭開著」的青色狀態環：2026-11-18 起鏡頭預設常開（ADR-0013）。
+預覽畫「鏡頭開著」的青色狀態環（ADR-0013）；節慶圖示只在待機時出現，那張畫待機外環。
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ import numpy as np
 
 from . import render_frame
 from .animator import EyeAnimator
-from .expressions import EXPRESSIONS, Inputs
+from .expressions import EXPRESSIONS, FESTIVE, Inputs
 from .status import DeviceState
 
 BG = (24, 24, 28)
@@ -52,7 +52,7 @@ def _pair_image(left: np.ndarray, right: np.ndarray, gap: int = 40, pad: int = 1
 
 
 def snapshot(expr_id: str, t: float | None = None, device: DeviceState | None = None, inputs: Inputs | None = None):
-    e = EXPRESSIONS[expr_id]
+    e = FESTIVE.get(expr_id) or EXPRESSIONS[expr_id]
     tt = e.preview_t if t is None else t
     anim = EyeAnimator(expr_id, seed=1)
     anim._next_blink = float("inf")  # 預覽圖不要剛好拍到眨眼
@@ -66,14 +66,14 @@ def snapshot(expr_id: str, t: float | None = None, device: DeviceState | None = 
     return render_frame(fr, dev, tt)
 
 
-def contact_sheet(path: Path, cols: int = 4, scale: float = 0.5) -> None:
+def contact_sheet(path: Path, cols: int = 4, scale: float = 0.5, table=EXPRESSIONS, device: DeviceState | None = None) -> None:
     from PIL import Image, ImageDraw
 
     font, cjk = _font(22)
     tiles = []
-    for eid, e in EXPRESSIONS.items():
+    for eid, e in table.items():
         inp = Inputs(audio_level=0.8) if eid == "speaking" else None
-        pair = _pair_image(*snapshot(eid, inputs=inp))
+        pair = _pair_image(*snapshot(eid, inputs=inp, device=device))
         pair = pair.resize((int(pair.width * scale), int(pair.height * scale)), Image.LANCZOS)
         label = f"{e.name_zh}  {eid}" if cjk else eid
         tiles.append((pair, label))
@@ -170,6 +170,7 @@ def main() -> None:
     a.out.mkdir(parents=True, exist_ok=True)
     contact_sheet(a.out / "eyes_expressions.png")
     status_sheet(a.out / "eyes_status_ring.png")
+    contact_sheet(a.out / "eyes_festive.png", cols=2, scale=0.75, table=FESTIVE, device=DeviceState(camera_streaming=False))
     if not a.no_gif:
         n = showreel(a.out / "eyes_showreel.gif")
         print(f"showreel: {n} frames")

@@ -537,6 +537,13 @@ def _build() -> tuple[Setting, ...]:
                 "每秒畫 8 幀以下時（休息時預設 5），眨眼會畫成停一整幀的閉眼，看起來比較慢：5 幀是 0.2 秒、2 幀是 0.5 秒。不會為了眨眼多畫幀。",
                 consumer=DUCKD,
                 basis="間隔與時間：duck_eyes/expressions.py、animator.py；8 幀是照程式計算的，沒有在鴨子上看過"))
+    add(Setting("eyes.festive", "eyes", "節慶圖示", "bool", True, "節日前兩天到節日當天，鴨子醒著待機時，眼睛會不定時換成節慶圖示幾秒，例如聖誕節是聖誕樹。"
+                "有元旦、春節、元宵、端午、中秋、萬聖節、聖誕節。大約隔 1～3 分鐘出現一次，每次約 5 秒；不會出聲，也不會動。"
+                "對話、做事、快沒電或有其他警示時不會出現，正在顯示的會馬上收起來。休息時段也不顯示；充電中照樣顯示。鏡頭開著的青色外環照常看得到。"
+                "農曆節日的日期存到 2035 年，之後要更新程式才會有。",
+                consumer=DUCKD,
+                basis="使用者 2026-12-30 要求節日前兩天開始、待機時顯示；節日清單、間隔、長度與休息時段不顯示是我們自己訂的。"
+                      "只有單元測試和預覽圖，沒有在鴨子上看過"))
 
     # ------------------------------------------------------------ 隱私（ADR-0006）
     add(Setting("privacy.sound_direction", "privacy", "讀取聲源方向", "bool", True,
@@ -593,7 +600,7 @@ def _build() -> tuple[Setting, ...]:
                 status="planned", args_fallback=True, blocked_by=_NAV_WAIT, basis="ADR-0035；只用合成畫面測過"))
     add(Setting("camera.face", "camera", "待機時看有沒有人", "bool", False,
                 "開著：醒著的時段鏡頭會一直開，青色外環一直亮，只判斷有沒有臉、大概在哪一邊，不認是誰。關著：待機時不開鏡頭。"
-                "現在預設關是因為還沒接好；你決定過鏡頭平常可以開著，接好並在鴨子上看過之後，預設會再改。",
+                "現在預設關是因為還沒接好；你決定過鏡頭平常可以開著，接好並在鴨子上看過之後，預設要不要改再問你。",
                 status="planned", args_fallback=True, tighten=(True, False), blocked_by=_FACE_WAIT,
                 basis="ADR-0013、ADR-0036；整個功能只有單元測試，偵測耗時在鴨子上量過"))
     add(Setting("camera.face_resting", "camera", "休息時段也看有沒有人", "bool", False,

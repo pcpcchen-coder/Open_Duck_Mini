@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from . import sdf
+from .festive_icons import ICONS, Pen
 from .params import (
     ALERT_RED,
     GOLD,
@@ -249,6 +250,8 @@ def _shape(cv: _Canvas, p: EyeParams, cx: float, cy: float) -> None:
         rm = 86 * s
         cv.paint(_win(cx - rm, cy - rm, cx + rm, cy + rm), lambda X, Y: sdf.spiral(X, Y, cx, cy, 20 * s, 4.5 * s, p.shape_rot, rm), p.color_in)
         cv.paint(_win(cx - 7 * s, cy - 7 * s, cx + 7 * s, cy + 7 * s), lambda X, Y: sdf.circle(X, Y, cx, cy, 7 * s), p.color_in)
+    elif p.shape in ICONS:
+        ICONS[p.shape](Pen(cv, _win, cx, cy, s), p.shape_rot)
     else:
         raise ValueError(f"unknown shape {p.shape!r}")
 
@@ -349,7 +352,7 @@ def _draw(p: EyeParams, overlays, side: float) -> _Canvas:
     cx = p.look_x * LOOK_X_PX + p.off_x
     cy = p.look_y * LOOK_Y_PX + p.off_y
     _shape(cv, p, cx, cy)
-    if p.shape not in ("arc_up", "arc_down"):
+    if p.shape not in ("arc_up", "arc_down") and p.shape not in ICONS:  # 閉眼的弧線與節慶圖示不畫眼皮
         inner_sign = -side  # 畫面左眼的內側在 +x
         _lids(cv, p, inner_sign)
     for o in overlays:

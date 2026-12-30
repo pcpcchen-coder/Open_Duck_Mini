@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .expressions import EXPRESSIONS, Expression, Inputs
+from .expressions import EXPRESSIONS, FESTIVE, Expression, Inputs
 from .params import EyeParams, ease_in_out, lerp, with_
 
 TRANSITION_S = 0.22
@@ -29,6 +29,10 @@ def blink_closure(dt: float) -> float:
     return 1.0 - ease_in_out((dt - 0.08) / 0.08)
 
 
+def _lookup(name: str) -> Expression:
+    return FESTIVE[name] if name in FESTIVE else EXPRESSIONS[name]
+
+
 @dataclass
 class Frame:
     left: EyeParams
@@ -41,7 +45,7 @@ class Frame:
 class EyeAnimator:
     def __init__(self, expression: str = "neutral", seed: int = 0, t0: float = 0.0):
         self.rng = np.random.default_rng(seed)
-        self._cur = EXPRESSIONS[expression]
+        self._cur = _lookup(expression)
         self._prev: Expression | None = None
         self._t_set = t0
         self._prev_t_set = t0
@@ -63,7 +67,7 @@ class EyeAnimator:
         return (self._action or self._cur).id
 
     def set_expression(self, name: str, t: float) -> None:
-        exp = EXPRESSIONS[name]
+        exp = _lookup(name)
         if exp.action_s is not None:
             self._action, self._action_t = exp, t
             self._pending_sound = exp.sound

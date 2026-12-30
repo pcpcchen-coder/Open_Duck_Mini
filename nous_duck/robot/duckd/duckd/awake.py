@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import datetime
 import math
 import os
 import random
@@ -89,6 +90,10 @@ class AwakeSchedule:
             return "rest", "clock_unsynced"
         lt = time.localtime(self._wall())
         return ("awake" if in_window(lt.tm_hour * 60 + lt.tm_min, self.start, self.end) else "rest"), "schedule"
+
+    def today(self) -> datetime.date:
+        """Pi 的本地日期。沒對時的時候不能信，呼叫端先看 `period`。"""
+        return datetime.date.fromtimestamp(self._wall())
 
     def window_text(self) -> list[str]:
         return [f"{self.start // 60:02d}:{self.start % 60:02d}", f"{self.end // 60:02d}:{self.end % 60:02d}"]

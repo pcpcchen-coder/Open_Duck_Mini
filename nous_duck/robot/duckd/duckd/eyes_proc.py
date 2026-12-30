@@ -127,6 +127,7 @@ class EyesProcess(EyesOutput):
         with self._lock:
             return {
                 "expression": self._current(),
+                "festive": self._festive_now(),
                 "device": self._device,
                 "audio_level": self._audio_level,
                 "gaze": self._gaze,
