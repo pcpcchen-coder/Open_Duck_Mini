@@ -14,7 +14,7 @@ from .content import KINDS, LINE_CHARS, LINES, TITLE_CHARS, Content, ContentErro
 from .icons import ICONS
 from .output import CONNECTED, DISCONNECTED, ScreenError
 from .power import PowerError
-from .render import find_font
+from .render import check_text, font_problem
 from .settings import Settings
 
 log = logging.getLogger("duck_projector")
@@ -30,6 +30,7 @@ class Reply:
 
     ok: bool
     cause: str | None = None
+    where: str = ""  # 哪個欄位；不帶內容
     expect_s: float | None = None
 
 
@@ -49,6 +50,7 @@ class Projector:
         self.settings, self.emit, self.clock = settings, emit, clock
         self.state = OFF
         self.last_error: str | None = None
+        self.power_off_failed = False  # 到下一次電源操作成功才清掉
         self._closed = False
         self._reset()
 
@@ -74,8 +76,9 @@ class Projector:
             return "projector_disabled"
         if not self.stage.available():
             return "screen_unavailable"
-        if find_font() is None:
-            return "font_missing"
+        why = font_problem()
+        if why:
+            return why
         if self.state in (OFF, WARMING) and self.power.controls:
             return None  # 還沒給電或正在開機的投影機可能偵測不到，等暖機完再看
         hdmi = self.hdmi.status()
@@ -87,9 +90,10 @@ class Projector:
             return Reply(False, why)
         try:
             content = parse(params)
+            check_text(content)
         except ContentError as exc:
             log.warning("投影的內容不收：%s", exc)
-            return Reply(False, exc.cause)
+            return Reply(False, exc.cause, exc.where)
         now = self.clock()
         self._result(False, "superseded")
         self._job = _Job(content, request_id, origin)
@@ -100,6 +104,7 @@ class Projector:
             self.state = WARMING
             try:
                 self.power.set(True)
+                self.power_off_failed = False
                 self.stage.start()
             except PowerError:
                 self._broken = "power_failed"  # 下一次 step 才回報，`ack` 才會排在結果前面
@@ -109,10 +114,12 @@ class Projector:
             self._redraw = True
         return Reply(True, expect_s=round(max(0.0, self._ready_at - now) + 2 * DRAW_S, 1))
 
-    def off(self, reason: str = "requested") -> None:
-        """關掉；已經關著就沒事。"""
-        if self.state != OFF:
-            self._end(reason, "cancelled")
+    def off(self, reason: str = "requested") -> bool:
+        """關掉。本來就關著回 False，什麼都不做。"""
+        if self.state == OFF:
+            return False
+        self._end(reason, "cancelled")
+        return True
 
     def configure(self, settings: Settings) -> None:
         old, self.settings = self.settings, settings
@@ -174,7 +181,8 @@ class Projector:
     def view(self) -> dict:
         """`state.projector`，也給設定頁用。"""
         why = self.blocked()
-        out = {"ready": why is None, "on": self.state != OFF, "kind": self._shown.content.kind if self.state != OFF and self._shown else None,
+        out = {"ready": why is None, "on": self.state != OFF, "kind": self._shown.content.kind if self._shown else None,
+               "request_id": self._shown.request_id if self._shown else None, "power_off_failed": self.power_off_failed,
                "hdmi": self.hdmi.status(), "power": self._power(), "mock": self.mock}
         return {**out, "reason": why} if why else out
 
@@ -214,9 +222,10 @@ class Projector:
         data = {}
         try:
             self.power.set(False)
+            self.power_off_failed = False
         except PowerError:
             data["power_off_failed"] = True
-            self.last_error = "power_off_failed"
+            self.power_off_failed, self.last_error = True, "power_off_failed"
             log.error("投影機的電源關不掉")
         shown, on_s = self._shown, self.clock() - self._on_at
         self.state = OFF

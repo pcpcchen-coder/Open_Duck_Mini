@@ -1,6 +1,6 @@
 # projector：把畫面投影在地面上
 
-設計與理由見 [ADR-0040](../../docs/adr/ADR-0040-floor-projector.md)，協定見 [提案](../../protocol/proposals/f-projector.md)。
+設計與理由見 [ADR-0040](../../docs/adr/ADR-0040-floor-projector.md)，協定見 [protocol/README](../../protocol/README.md#把畫面投影在地面上2026-12-30不升版號)。
 
 **目前狀態：獨立模組，還沒接進 duckd，鴨子不會投影。**
 
@@ -35,6 +35,14 @@ python -m duck_projector.preview --out docs/img   # 重新產生預覽圖
 
 需要中文字型：依序找 Noto Sans CJK、文泉驛、macOS 內建的字型，也可以用 `DUCK_PROJECTOR_FONT` 指定。找不到時 `show` 會回 `font_missing`，不用缺字的字型硬畫；要畫字的測試會略過。
 
+## 畫不出來的字
+
+字型沒有的字會畫成同一個「缺字方框」。每個字都畫出來和它比對，一樣就拒收（`unsupported_char`），不刪字、不畫方框。
+
+- 看不見的字元（組合 emoji 的連接符等）與畫出來是空白的字也拒收；空格與換行照收。
+- 這個字型比對不出方框時，當成沒有字型（`font_missing`），不用猜的。
+- 試過 macOS 的字型；Pi 上的 Noto Sans CJK **還沒試過**。
+
 ## 檔案
 
 | 檔案 | 內容 |
@@ -55,13 +63,6 @@ python -m duck_projector.preview --out docs/img   # 重新產生預覽圖
 - 子行程自己結束、被砍掉，或 duckd 整個被強制結束，畫面都會變黑（單元測試，畫面是檔案）。投影機的**電源**不在這個保證裡：duckd 被強制結束時不會有人去關它，真的電源後端要自己處理。
 - 每個接受的 `show` 剛好回報一次 `show_result`。讀回的是畫面記憶體，**不是地上的光**。
 - 內容只在記憶體。log 只有種類、大小、秒數與代號。
-
-### 和批次 1 文件不同的地方
-
-ADR 與提案在批次 3 一起改：
-
-- 位移的設定鍵改名為 `projector.shift_x`、`projector.shift_y`。設定頁不收含有 `offset` 的鍵名。
-- `ack` 的原因多了 `font_missing`（沒有中文字型）與 `bad_content`（種類或欄位不對；接上 schema 後大多會先被擋下）。
 
 ## 自訂的數字
 

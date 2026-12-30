@@ -2,11 +2,11 @@
 import base64
 
 import pytest
-from duck_projector.content import parse
+from duck_projector.content import ContentError, parse
 from duck_projector.floor_sim import Floor, tuned_settings
 from duck_projector.icons import ICONS
 from duck_projector.preview import sample_jpeg
-from duck_projector.render import THEMES, compose, draw_card, find_font, flat, wrap
+from duck_projector.render import THEMES, can_check, check_text, compose, draw_card, find_font, flat, font_problem, wrap
 from duck_projector.settings import CHOICES, RANGES, Settings
 from duck_projector.warp import apply, canvas_size, inverse, keystone, mul, placement
 
@@ -131,6 +131,28 @@ def test_every_icon_draws(icon):
     c = parse({"kind": "card", "title": "好", "icon": icon})
     plain = parse({"kind": "card", "title": "好"})
     assert draw_card(c, (320, 240), "dark").tobytes() != draw_card(plain, (320, 240), "dark").tobytes()
+
+
+@needs_font
+def test_missing_glyphs_are_found_not_guessed():
+    """先確認這台的字型比對得出缺字；比對不出來是失敗，不是略過。"""
+    assert can_check(find_font()) and font_problem() is None
+    check_text(parse({"kind": "card", "title": "晚餐吃什麼？", "lines": ["18～22℃，記得帶傘。", "Meeting at 3 pm!", "　全形空白"]}))
+    for where, card in (("title", {"title": "好\U0001f600"}), ("lines", {"title": "好", "lines": ["可以", "讚\U0001f44d"]})):
+        with pytest.raises(ContentError) as e:
+            check_text(parse({"kind": "card", **card}))
+        assert (e.value.cause, e.value.where) == ("unsupported_char", where)
+
+
+def test_missing_pillow_has_its_own_reason(monkeypatch):
+    monkeypatch.setitem(__import__("sys").modules, "PIL.ImageFont", None)
+    assert font_problem() == "renderer_missing"
+
+
+@needs_font
+def test_a_font_that_cannot_show_missing_glyphs_is_not_used(monkeypatch):
+    monkeypatch.setattr("duck_projector.render._picture", lambda path, ch: ((1, 1), (0, 0), 1.0, ch.encode("utf-8", "surrogatepass")))
+    assert font_problem() == "font_missing"
 
 
 @needs_font

@@ -4,9 +4,13 @@ from __future__ import annotations
 import base64
 import binascii
 import io
+import unicodedata
 from dataclasses import dataclass, field
 
 from .icons import ICONS
+
+#: 看不見的字元（組合 emoji 的連接符、變體選擇、方向控制）、沒有定義的與單獨的代理字：畫不出來，也查不出缺字
+UNDRAWABLE = {"Cf", "Cs", "Co", "Cn", "Mn", "Me"}
 
 KINDS = ("card", "image", "test")
 TITLE_CHARS, LINES, LINE_CHARS = 16, 4, 24
@@ -39,10 +43,12 @@ class Content:
 def _text(value, limit: int, where: str) -> str:
     if not isinstance(value, str):
         raise ContentError("bad_content", where)
-    text = " ".join("".join(c if c.isprintable() else " " for c in value).split())
-    if len(text) > limit:
+    if len(value) > limit:  # 收到的原文有幾個 Unicode code point；兩端同一種算法（protocol/examples/show-text.json）
         raise ContentError("too_long", where)
-    return text
+    text = unicodedata.normalize("NFC", value)
+    if any(unicodedata.category(c) in UNDRAWABLE for c in text):
+        raise ContentError("unsupported_char", where)
+    return " ".join("".join(" " if unicodedata.category(c) == "Cc" else c for c in text).split())
 
 
 def _card(p: dict) -> Content:

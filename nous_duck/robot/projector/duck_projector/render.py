@@ -2,19 +2,24 @@
 from __future__ import annotations
 
 import io
+import logging
 import os
+from functools import lru_cache
 from pathlib import Path
 
-from .content import Content
+from .content import Content, ContentError
 from .icons import draw_icon
 from .settings import Settings
 from .warp import canvas_size, warp
+
+log = logging.getLogger("duck_projector")
 
 THEMES = {"dark": ((0, 0, 0), (255, 255, 255), (255, 208, 96)), "light": ((255, 255, 255), (0, 0, 0), (150, 70, 0))}  # 底、字、標題與圖示
 FONTS = (
     "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc", "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
     "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc", "/System/Library/Fonts/PingFang.ttc", "/System/Library/Fonts/STHeiti Medium.ttc",
 )
+PROBES = ("\U0010ffff", "\ufffe", "\U0004ffff")  # 永遠不會有定義的碼位：畫出來一定是字型的缺字方框
 LINE_H = 1.25
 TITLE_X = 1.35  # 標題字比內文大多少
 
@@ -25,13 +30,61 @@ def find_font() -> str | None:
 
 
 def _font(size: float):
-    from PIL import ImageFont
-
     path = find_font()
     if path is None:
         raise RuntimeError("no CJK font")
+    return _load(path, max(1, round(size)))
+
+
+def _load(path: str, size: int):
+    from PIL import ImageFont
+
     index = 3 if "NotoSansCJK" in path else 0  # Noto CJK 的 .ttc：0 日、1 韓、2 簡、3 繁
-    return ImageFont.truetype(path, max(1, round(size)), index=index)
+    return ImageFont.truetype(path, size, index=index)
+
+
+@lru_cache(maxsize=2)
+def _font_at(path: str, size: int):
+    return _load(path, size)
+
+
+@lru_cache(maxsize=2048)
+def _picture(path: str, ch: str):
+    f = _font_at(path, 64)
+    mask, offset = f.getmask2(ch, mode="L")
+    return mask.size, offset, f.getlength(ch), bytes(mask)
+
+
+def can_check(path: str) -> bool:
+    """這個字型的缺字方框能不能拿來比對：幾個沒定義的碼位要畫成同一個、不是空白的圖。"""
+    boxes = {_picture(path, c) for c in PROBES}
+    return len(boxes) == 1 and any(next(iter(boxes))[3])
+
+
+def font_problem() -> str | None:
+    """不能畫的原因：沒裝 Pillow、沒有中文字型，或查不出缺字（不用猜的）。"""
+    try:
+        import PIL.ImageFont  # noqa: F401, PLC0415
+    except ImportError:
+        return "renderer_missing"
+    path = find_font()
+    if path is None:
+        return "font_missing"
+    if not can_check(path):
+        log.error("這個字型查不出缺字，不能用：%s", path)
+        return "font_missing"
+    return None
+
+
+def check_text(c: Content) -> None:
+    """有字型畫不出來的字就拒收（不刪字、不畫成方框）。空白以外畫出來是空的也算。"""
+    path = find_font()
+    box = _picture(path, PROBES[0])
+    for where, text in (("title", c.title), ("lines", "".join(c.lines))):
+        for ch in set(text) - {" "}:
+            pic = _picture(path, ch)
+            if pic == box or not (ch.isspace() or any(pic[3])):
+                raise ContentError("unsupported_char", where)
 
 
 def wrap(text: str, font, width: float) -> list[str]:
