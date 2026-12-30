@@ -14,7 +14,7 @@
 - POST /api/moves_enable      {id, enabled, base_revision}  啟用或停用
 - POST /api/moves_restore_previous {}
 - POST /api/voice_save        {voice: {settings, expressions}, base_revision}  語音辨識詞（`voice.json`，ADR-0021）
-- POST /api/projector         {action}                      請 duckd 投測試圖（test）或關掉投影（off）；不碰舵機
+- POST /api/projector         {action}                      請 duckd 投測試圖（test）、關掉投影（off）或只送一次遙控器的電源鍵（ir-power）；不碰舵機
 - POST /api/try_move          {id} 或 {move}                請 duckd 試播（**頭會動**；duckd 決定能不能接手）
 - POST /api/try_move_stop     {}
 - POST /api/rest_head         {}                            請 duckd 把頭慢慢放到休息姿勢再放鬆（**頭會動**；ADR-0014 §G）
@@ -450,8 +450,8 @@ class SettingsApp:
 
     def _projector(self, action) -> dict:
         """投測試圖或關掉。`test` 的成功只代表開始做；光有沒有照到地上，鴨子讀不到。"""
-        if action not in ("test", "off"):
-            raise SaveError({"_": "action 要是 test 或 off"})
+        if action not in ("test", "off", "ir-power"):
+            raise SaveError({"_": "action 要是 test、off 或 ir-power"})
         reply = status.duckd_request({"cmd": "projector", "action": action}, self.duckd_sockets, timeout=15.0)
         with self._status_lock:
             self._status = None
@@ -462,8 +462,12 @@ class SettingsApp:
             raise SaveError({"_": "執行中的 duckd 還沒有投影的功能（舊版）"}, code="unavailable")
         if not reply.get("ok"):
             raise SaveError({"_": err[:200] or "沒有說明原因"}, code="unavailable" if reply.get("cause") == "projector_disabled" else "try_failed")
-        log.info("投影：%s", "投測試圖" if action == "test" else "關掉")
+        log.info("投影：%s", {"test": "投測試圖", "off": "關掉", "ir-power": "送一次電源鍵"}[action])
+        if action == "ir-power":
+            return {"message": "送出一次電源鍵了。鴨子不知道投影機有沒有收到，請看投影機。"}
         if action == "off":
+            if reply.get("was_on") and (reply.get("projector") or {}).get("ir"):
+                return {"message": "畫面關掉了，接著用紅外線送關機鍵。鴨子不知道投影機有沒有收到，請看投影機。"}
             return {"message": "投影關掉了。" if reply.get("was_on") else "投影本來就關著。"}
         wait = reply.get("expect_s")
         return {"message": "開始投測試圖" + (f"，最多約 {wait:.0f} 秒" if isinstance(wait, (int, float)) else "") + "。鴨子不知道光有沒有照到地上，請看地面。"}

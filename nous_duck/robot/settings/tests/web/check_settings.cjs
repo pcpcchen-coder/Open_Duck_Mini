@@ -297,7 +297,17 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
     await scrollTo(proj);
     await page.screenshot({ path: path.join(outDir, "settings-desktop-projector.png") });
   }
-  ok("投影區寫明還不會開關電源、不知道光有沒有照到", /還不會開關投影機的電源/.test(await proj.innerText()) && /不知道光有沒有照到地上/.test(await proj.innerText()));
+  ok("投影區寫明讀不到投影機有沒有開、不知道光有沒有照到", /讀不到投影機有沒有開/.test(await proj.innerText()) && /不知道光有沒有照到地上/.test(await proj.innerText()));
+  ok("沒選紅外線時沒有「送一次電源鍵」", (await page.locator("#projector-ir-power").count()) === 0);
+  await card(page, "projector.power").locator("select").selectOption("ir");
+  await page.click("#save");
+  ok("選紅外線後出現「送一次電源鍵」", await until(async () => (await page.locator("#projector-ir-power").count()) === 1 && page.locator("#projector-ir-power").isEnabled(), 10000));
+  await scrollTo(proj);
+  await page.screenshot({ path: path.join(outDir, "settings-desktop-projector-ir.png") });
+  await page.click("#projector-ir-power");
+  ok("送一次電源鍵：說明不知道投影機有沒有收到（假的發射器）", await until(async () => /不知道投影機有沒有收到/.test(await page.locator("body").innerText()), 8000));
+  await until(async () => page.locator("#projector-ir-power").isEnabled(), 8000);
+  await card(page, "projector.power").locator("select").selectOption("none");
   await card(page, "projector.enabled").locator(SW).setChecked(false, { force: true });
   await page.click("#save");
   ok("關掉總開關", await until(async () => (await projOf()).enabled === false, 8000), await projOf());

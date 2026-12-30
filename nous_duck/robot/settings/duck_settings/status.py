@@ -148,7 +148,7 @@ def _projector(v) -> dict:
     return {"supported": True, "enabled_in_duckd": True, "ready": v.get("ready") is True, "on": v.get("on") is True, "mock": v.get("mock") is True,
             "phase_label": _PROJ_PHASE.get(v.get("phase"), "不知道"), "kind_label": _PROJ_KIND.get(v.get("kind")),
             "hdmi_label": _PROJ_HDMI.get(v.get("hdmi"), "不知道"), "why": text("why"), "last_error": text("last_error_text"),
-            "power_off_failed": v.get("power_off_failed") is True}
+            "power_off_failed": v.get("power_off_failed") is True, "ir": v.get("ir") is True}
 
 
 #: duckd 的 hold_watch.state → 給人看的話（ADR-0014 §G；A 線 PR #110）

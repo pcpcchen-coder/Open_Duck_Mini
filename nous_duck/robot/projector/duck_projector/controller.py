@@ -48,6 +48,7 @@ class Projector:
     def __init__(self, stage, hdmi, power, settings: Settings = Settings(), emit: Callable = lambda *a: None, clock=time.monotonic):
         self.stage, self.hdmi, self.power = stage, hdmi, power
         self.settings, self.emit, self.clock = settings, emit, clock
+        power.configure(settings)
         self.state = OFF
         self.last_error: str | None = None
         self.power_off_failed = False  # 到下一次電源操作成功才清掉
@@ -100,11 +101,12 @@ class Projector:
         log.info("投影：%s，大小 %d", content.kind, content.size)
         if self.state == OFF:
             self._on_at = now
-            self._ready_at = now + self.settings.warmup_s
+            self._ready_at = now
             self.state = WARMING
             try:
                 self.power.set(True)
                 self.power_off_failed = False
+                self._ready_at = now + self.power.ready_in(self.settings.warmup_s)
                 self.stage.start()
             except PowerError:
                 self._broken = "power_failed"  # 下一次 step 才回報，`ack` 才會排在結果前面
@@ -123,13 +125,21 @@ class Projector:
 
     def configure(self, settings: Settings) -> None:
         old, self.settings = self.settings, settings
+        self.power.configure(settings)
         if not settings.enabled:
             self.off("disabled")
         elif self.state in (DRAWING, SHOWING) and old.picture() != settings.picture():
             self._redraw = True  # 邊調邊看
 
     def step(self) -> None:
-        """每 0.1～0.5 秒叫一次。"""
+        """每 0.1～0.5 秒叫一次。關著也要叫：紅外線的關機鍵可能還沒送完。"""
+        try:
+            self.power.step()
+        except PowerError:
+            if self.state == OFF:
+                self._power_stuck()
+            else:
+                self._broken = "power_failed"
         if self.state == OFF:
             return
         now, s = self.clock(), self.settings
@@ -167,6 +177,20 @@ class Projector:
     def close(self) -> None:
         self.off("shutdown")
         self._closed = True
+        try:
+            self.power.flush()
+        except PowerError:
+            self._power_stuck()
+
+    def press_power(self) -> str | None:
+        """只送一次遙控器的電源鍵。成功是 None，不然是代號；投影機有沒有收到讀不到。"""
+        if self._closed or not self.settings.enabled:
+            return "projector_closed" if self._closed else "projector_disabled"
+        try:
+            self.power.press()
+        except PowerError as exc:
+            return str(exc)
+        return None
 
     def hello(self) -> dict | None:
         """`hello.projector`；功能關著就不帶。"""
@@ -190,6 +214,10 @@ class Projector:
     def _power(self) -> str:
         on = self.power.read()
         return "unknown" if on is None else "on" if on else "off"
+
+    def _power_stuck(self) -> None:
+        self.power_off_failed, self.last_error = True, "power_off_failed"
+        log.error("投影機的電源關不掉")
 
     def _draw(self, now: float) -> None:
         self.stage.draw(self._job.content, self.settings)
@@ -225,8 +253,7 @@ class Projector:
             self.power_off_failed = False
         except PowerError:
             data["power_off_failed"] = True
-            self.power_off_failed, self.last_error = True, "power_off_failed"
-            log.error("投影機的電源關不掉")
+            self._power_stuck()
         shown, on_s = self._shown, self.clock() - self._on_at
         self.state = OFF
         self._reset()

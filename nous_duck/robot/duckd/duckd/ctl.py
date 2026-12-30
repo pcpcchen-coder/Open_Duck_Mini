@@ -84,7 +84,7 @@ def main() -> int:
         "cmd",
         choices=["status", "engage", "release", "estop", "clear-estop", "reset-fallen", "engage-legs", "posture", "posture-stop",
                  "look", "rise", "head-look", "eyes-reinit", "rest", "light-on", "light-off", "light-status",
-                 "projector-test", "projector-off", "projector-status",
+                 "projector-test", "projector-off", "projector-ir-power", "projector-status",
                  "walk-start", "walk-cmd", "walk-resume", "walk-pause", "walk-stop", "walk-status", "walk-hold", "walk-release", "walk-recover",
                  "drive-start", "drive-cmd", "drive-stop", "drive-status", "drive-turn", "imu-status", "expressions"],
     )

@@ -697,6 +697,18 @@
 - **現況**：畫面模組、協定、duckd 與設定頁寫好了，都預設關（單元測試、模擬的地面、無頭瀏覽器），沒有上過 Pi；投影機沒有接過。
 - **深入**：[耗電與幾何推算](validation/projector-power-2026-12-30.md)、[投影機艙](../hardware/dome_shell/projector/README.md)。
 
+### 9.12 紅外線遙控
+
+- **要懂什麼**
+  - 遙控器用 38 kHz 閃爍的紅外線送碼，接收頭只認這個頻率，才不會被日光燈干擾。
+  - NEC 是常見的格式：先一段長的開頭，再送位址與命令，各跟一份反相的檢查碼。用間隔的長短分 0 和 1。
+  - 單向：送的人不知道對方有沒有收到。開和關是同一個鍵時，漏一次狀態就反過來。
+  - 紅外線 LED 要的電流比單晶片腳位能給的大，通常用電晶體推。
+  - 時間要準到幾十微秒。Linux 的 `gpio-ir-tx` 為此在送的時候關掉一顆核心的中斷，會影響同一顆核心上的其他工作。
+- **用在哪裡**：【我們】鴨子開關投影機，`robot/projector/duck_projector/ir.py`、[ADR-0040 §5](adr/ADR-0040-floor-projector.md#5-怎麼打開投影機)。
+- **現況**：單元測試，預設不用；沒有接過發射器，遙控碼是網路上查的。
+- **深入**：[Linux 的 LIRC 介面](https://docs.kernel.org/userspace-api/media/rc/lirc-dev.html)。
+
 ---
 
 ## 10. 專案方法
@@ -744,3 +756,4 @@
 | 2026-12-28 | 2.6 補罩在殼裡時的散熱、半短路時故障點的發熱；鴨子燈的現況改成裝在圓肚裡 | [#557](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/557) |
 | 2026-12-30 | 9.10 農曆與節日表（新月、閏月、近午夜的誤差） | [#566](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/566) |
 | 2026-12-30 | 9.11 HDMI 投影：畫面記憶體、HDMI 偵測、梯形修正（規劃中） | [ADR-0040](adr/ADR-0040-floor-projector.md) |
+| 2026-12-30 | 9.12 紅外線遙控：NEC 碼、單向的限制、送碼時關中斷 | [ADR-0040](adr/ADR-0040-floor-projector.md) |

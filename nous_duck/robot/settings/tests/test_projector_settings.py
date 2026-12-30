@@ -58,6 +58,10 @@ def test_buttons(served, duck):  # noqa: F811
     duck.projector["reply"] = {"ok": True, "was_on": False}
     assert "本來就關著" in c.call("/api/projector", {"action": "off"})[1]["message"]
     assert [q["action"] for q in duck.requests if q.get("cmd") == "projector"] == ["test", "off", "off"]
+    duck.projector["reply"] = {"ok": True, "was_on": True, "projector": {**VIEW, "ir": True}}
+    assert "不知道投影機有沒有收到" in c.call("/api/projector", {"action": "off"})[1]["message"]
+    duck.projector["reply"] = {"ok": True}
+    assert "請看投影機" in c.call("/api/projector", {"action": "ir-power"})[1]["message"]
     duck.projector["reply"] = {"ok": False, "cause": "hdmi_disconnected", "error": "HDMI 沒有偵測到投影機"}
     code, r = c.call("/api/projector", {"action": "test"})
     assert code == 409 and r["error"] == "HDMI 沒有偵測到投影機"

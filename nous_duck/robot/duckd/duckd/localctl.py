@@ -4,7 +4,7 @@
 `engage-legs`、`posture`（`{"cmd": "posture", "target": "crouch"|"stand", "duration_s": 3}`）、`posture-stop`
 （ADR-0020 草案；只有 `--legs` 啟動時有效），以及 `eyes-reinit`（`{"cmd": "eyes-reinit", "hard": true}`，重新初始化眼睛螢幕）。
 鴨子燈是 `{"cmd": "light", "on": true}`（不給 `on` 只看狀態；light.py）。
-地面投影是 `{"cmd": "projector", "action": "test"|"off"}`（不給 `action` 只看狀態；projector.py）。
+地面投影是 `{"cmd": "projector", "action": "test"|"off"|"ir-power"}`（不給 `action` 只看狀態；projector.py）。
 一行 JSON 請求、一行 JSON 回覆：`{"cmd": "engage"}` → `{"ok": true, ...}`。
 """
 from __future__ import annotations
@@ -50,13 +50,13 @@ def light_command(light, on) -> dict:
 
 
 def projector_command(projector, action) -> dict:
-    """地面投影：`test` 投測試圖，`off` 關掉，沒給只看狀態。`test` 的 `ok` 只代表開始做，有沒有顯示看狀態。"""
+    """地面投影：`test` 投測試圖，`off` 關掉，`ir-power` 只送一次遙控器的電源鍵，沒給只看狀態。`test` 的 `ok` 只代表開始做，有沒有顯示看狀態。"""
     if projector is None:
         return {"ok": False, "cause": "projector_disabled", "error": "duckd 沒有打開投影功能（要加 --projector fb）"}
     if action is None:
         return {"ok": True, "projector": projector.view()}
-    if action not in ("test", "off"):
-        return {"ok": False, "cause": "invalid", "error": "action 要是 test 或 off"}
+    if action not in ("test", "off", "ir-power"):
+        return {"ok": False, "cause": "invalid", "error": "action 要是 test、off 或 ir-power"}
     return projector.local(action)
 
 
