@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>鴨子手冊</title>
+<meta name="claude:search" content="Open Duck Mini 機器鴨的使用手冊：查鴨子現在會什麼、怎麼叫它做、設定在哪、以前決定過什麼。一個搜尋框同時查功能、設定、決定與合併過的 PR；也可以點黃色頁首裡鴨子的部位來篩選。另有等使用者處理的事項清單。">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#14120e);--ink:light-dark(#1b1712,#f3ecdc);--mute:light-dark(#675f51,#b3a88f);--band:light-dark(#ffcd2e,#2a2412);--bandink:light-dark(#1b1712,#ffe48a);--line:light-dark(#e6dfcf,#3a3427);--panel:light-dark(#fbf6e6,#1f1b14);--acc:light-dark(#c2410c,#ff8a4c);
+--use:light-dark(#17693a,#7fd79d);--try:light-dark(#8a5200,#ffc266);--off:light-dark(#1f56ad,#93bbff);--plan:light-dark(#6b3fa0,#c9a7f5);--drop:light-dark(#5f5a50,#a49c8b);
+--duck:light-dark(#fffaf0,#d9cda8);--dk:light-dark(#1b1712,#14120e);--beak:#f0701a;--trk:light-dark(#4a4438,#6d6552);--soft:light-dark(#f2b705,#4a3f1c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:76px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;overflow-x:clip}
+a{color:inherit;text-decoration-color:var(--acc);text-underline-offset:3px;overflow-wrap:anywhere}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.wrap{max-width:1240px;margin:0 auto}
+.band{background:var(--band);color:var(--bandink);padding:clamp(20px,3vw,36px) max(4vw,16px) 0}
+.top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px 40px;align-items:end}
+h1{font-size:clamp(34px,5vw,50px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px;font-weight:800}
+.lede{margin:0 0 16px;max-width:34em}
+.find{padding-bottom:clamp(20px,3vw,36px);align-self:center}
+#q{width:100%;font:inherit;font-size:19px;color:var(--ink);background:var(--bg);border:2px solid var(--bandink);border-radius:12px;padding:12px 16px;min-height:56px}
+#q::placeholder{color:var(--mute)}
+.tally{display:flex;flex-wrap:wrap;gap:4px 20px;margin:16px 0 0;padding:0;list-style:none}
+.tally b{font-size:26px;font-variant-numeric:tabular-nums;margin-right:6px}
+svg{display:block;width:100%;height:auto}
+.part{cursor:pointer;outline:none}
+.part text{font-size:20px;font-weight:700;fill:var(--bandink)}
+.part .n{font-weight:400}
+.part:hover text,.part:focus-visible text,.part[aria-pressed=true] text{text-decoration:underline;text-decoration-thickness:3px;text-underline-offset:5px}
+svg.has .part:not([aria-pressed=true]){opacity:.38}
+nav{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:0 max(4vw,16px)}
+nav .wrap{display:flex;gap:4px;overflow-x:auto}
+nav a{flex:none;padding:14px 12px;text-decoration:none;font-weight:600;border-bottom:3px solid transparent;white-space:nowrap}
+nav a[aria-current=page]{border-color:var(--acc);color:var(--acc)}
+nav a.zero{color:var(--mute);font-weight:400}
+nav span{font-variant-numeric:tabular-nums;font-weight:400;margin-left:4px}
+main{padding:20px max(4vw,16px) 64px;min-height:60vh}
+h2{font-size:26px;line-height:1.2;margin:28px 0 4px}h2:first-child{margin-top:4px}
+.note{color:var(--mute);font-size:15px;margin:0 0 12px;max-width:62em}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.chips button{border:1.5px solid var(--line);background:none;border-radius:22px;padding:8px 14px;min-height:44px}
+.chips button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.hint{background:var(--panel);border-radius:12px;padding:14px 16px;margin:0 0 16px}
+.hint button,.lk{border:0;background:none;padding:0;text-decoration:underline;text-decoration-color:var(--acc);text-underline-offset:3px;text-align:start}
+.hint button{min-height:44px;margin-right:16px;font-weight:600}
+.fs{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,25em),1fr));gap:0 40px}
+.f{border-top:1px solid var(--line);padding:16px 0 14px}
+.f.hit{background:var(--panel);box-shadow:0 0 0 10px var(--panel)}
+.f h3{font-size:19px;line-height:1.35;margin:0 0 4px;display:flex;flex-wrap:wrap;gap:2px 12px;align-items:baseline}
+.st{font-size:14px;font-weight:700;white-space:nowrap}
+.st::before{content:"";display:inline-block;width:10px;height:10px;border-radius:50%;background:currentColor;margin-right:6px}
+.use{color:var(--use)}.try{color:var(--try)}.off{color:var(--off)}.plan{color:var(--plan)}.drop{color:var(--drop)}
+.off::before,.plan::before{background:none!important;box-shadow:inset 0 0 0 3px currentColor}
+.f p{margin:4px 0}
+dl{margin:6px 0 0;display:grid;grid-template-columns:4.6em minmax(0,1fr);gap:4px 8px}
+dt{color:var(--mute)}dd{margin:0}
+details{margin-top:8px}summary{cursor:pointer;color:var(--mute);min-height:32px}
+details ul{margin:4px 0 8px;padding-left:1.2em}
+table{border-collapse:collapse;width:100%;table-layout:fixed}
+th,td{text-align:start;padding:9px 12px 9px 0;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:14px;color:var(--mute);font-weight:600}
+.set th:first-child{width:50%}.set th:nth-child(2){width:27%}.set small,.pr small{color:var(--mute);font-size:14px;display:block}
+.now{color:var(--acc);font-weight:700}
+.pr td:first-child{white-space:nowrap;font-variant-numeric:tabular-nums;width:8.5em}
+.dc{display:grid;grid-template-columns:7em 5em minmax(0,1fr);gap:2px 12px;border-top:1px solid var(--line);padding:12px 0}
+.dc time{color:var(--mute);font-variant-numeric:tabular-nums}.dc b.no{color:var(--acc)}.dc b.yes{color:var(--use)}.dc b.change{color:var(--off)}
+.dc p{margin:0}.dc small{font-size:15px;color:var(--mute)}
+.td{border-top:1px solid var(--line);padding:12px 0}.td b{font-size:18px}.td p{margin:2px 0}
+.more{border:1.5px solid var(--ink);background:none;border-radius:10px;padding:10px 18px;min-height:44px;margin-top:16px}
+footer{border-top:1px solid var(--line);padding:20px max(4vw,16px) 40px;color:var(--mute);font-size:15px}
+@media(max-width:760px){.top{grid-template-columns:minmax(0,1fr)}.find{padding-bottom:0}.part text{font-size:23px}.q #duck{display:none}.q .find{padding-bottom:20px}.q .tally{display:none}}
+@media(max-width:600px){.dc{grid-template-columns:7em minmax(0,1fr)}.dc>div{grid-column:1/-1}.stack thead{display:none}.stack tr{display:block;padding:10px 0;border-bottom:1px solid var(--line)}.stack td{display:block;width:auto!important;border:0;padding:1px 0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="wrap top">
+  <div class="find">
+    <h1>鴨子手冊</h1>
+    <p class="lede">想不起來有沒有做過、設定在哪，先在這裡查。功能、設定、決定和做過的 PR 一起找。</p>
+    <input id="q" type="search" placeholder="例如：音量、拍照、夜間、速度" aria-label="搜尋功能、設定、決定與 PR" autocomplete="off">
+    <ul class="tally" id="tally"></ul>
+  </div>
+  <svg id="duck" viewBox="0 0 600 400" role="group" aria-label="點鴨子的部位來篩選功能">
+    <path d="M0 372h600v28H0z" fill="var(--soft)"/>
+    <g class="part" data-g="power" tabindex="0" role="button">
+      <path d="M92 190q0-14 14-14h26q14 0 14 14v182H92z" fill="var(--trk)"/><path d="M92 322h120v50H92z" fill="var(--trk)"/><path d="M146 232h16v10h-16zM146 256h16v10h-16z" fill="var(--beak)"/>
+      <text x="4" y="150">充電與電量</text></g>
+    <g class="part" data-g="body" tabindex="0" role="button">
+      <path d="M176 214q-34-30-20-34 24-2 44 14 34-34 92-30 74 6 74 76 0 74-96 74-86 0-94-100z" fill="var(--duck)" stroke="var(--dk)" stroke-width="4"/><path d="M212 232q46 34 92 4-14 48-54 46-32-4-38-50z" fill="none" stroke="var(--dk)" stroke-width="4"/>
+      <text x="176" y="146">外殼</text></g>
+    <g class="part" data-g="move" tabindex="0" role="button">
+      <rect x="178" y="308" width="196" height="64" rx="32" fill="var(--trk)" stroke="var(--dk)" stroke-width="4"/><circle cx="212" cy="340" r="17" fill="var(--duck)" stroke="var(--dk)" stroke-width="4"/><circle cx="276" cy="340" r="11" fill="var(--duck)" stroke="var(--dk)" stroke-width="4"/><circle cx="340" cy="340" r="17" fill="var(--duck)" stroke="var(--dk)" stroke-width="4"/>
+      <text x="386" y="362">移動</text></g>
+    <g class="part" data-g="face" tabindex="0" role="button">
+      <path d="M300 190V132h50v64z" fill="var(--duck)" stroke="var(--dk)" stroke-width="4"/><path d="M268 96q0-60 62-60 66 0 66 58 0 50-64 50-64 0-64-48z" fill="var(--duck)" stroke="var(--dk)" stroke-width="4"/><path d="M286 44 262 10M306 38 294 4" stroke="var(--dk)" stroke-width="5" stroke-linecap="round"/><circle cx="352" cy="88" r="23" fill="var(--dk)"/><circle cx="352" cy="88" r="17" fill="none" stroke="#35c8d8" stroke-width="4"/><circle cx="357" cy="85" r="7" fill="#fff"/><path d="M392 92q44 2 48 18-8 16-54 12z" fill="var(--beak)" stroke="var(--dk)" stroke-width="4" stroke-linejoin="round"/>
+      <text x="126" y="80">眼睛與頭</text></g>
+    <g class="part" data-g="see" tabindex="0" role="button">
+      <rect x="352" y="34" width="38" height="20" rx="6" fill="var(--dk)"/><circle cx="378" cy="44" r="5" fill="#35c8d8"/><path d="M392 40 424 26M392 48l34 2" stroke="var(--bandink)" stroke-width="3" stroke-dasharray="5 6"/>
+      <text x="434" y="44">鏡頭</text></g>
+    <g class="part" data-g="talk" tabindex="0" role="button">
+      <path d="M462 84h112q14 0 14 14v44q0 14-14 14h-82l-26 20 4-22q-20-2-20-16V98q0-14 12-14z" fill="var(--bg)" stroke="var(--dk)" stroke-width="4"/>
+      <text x="470" y="128" style="fill:var(--ink)">對話聲音</text></g>
+    <g class="part" data-g="light" tabindex="0" role="button">
+      <path d="M368 262 590 268v52z" fill="var(--duck)" opacity=".5"/><circle cx="364" cy="262" r="9" fill="var(--bg)" stroke="var(--dk)" stroke-width="4"/>
+      <text x="486" y="294">投影與燈</text></g>
+    <g class="part" data-g="task" tabindex="0" role="button">
+      <circle cx="414" cy="212" r="17" fill="var(--bg)" stroke="var(--dk)" stroke-width="4"/><path d="M414 202v11l7 5" fill="none" stroke="var(--ink)" stroke-width="4" stroke-linecap="round"/>
+      <text x="440" y="219">交辦的事</text></g>
+    <g class="part" data-g="web" tabindex="0" role="button">
+      <rect x="22" y="196" width="44" height="76" rx="8" fill="var(--bg)" stroke="var(--dk)" stroke-width="4"/><path d="M32 214h24M32 228h24M32 242h14" stroke="var(--beak)" stroke-width="5" stroke-linecap="round"/>
+      <text x="4" y="300">網頁</text></g>
+  </svg>
+</div></header>
+<nav aria-label="分頁"><div class="wrap" id="tabs"></div></nav>
+<main><div class="wrap" id="out" aria-live="polite"></div></main>
+<footer><div class="wrap" id="foot"></div></footer>
+<script id="handbook-data" type="application/json">__HANDBOOK_DATA__</script>
+<script>
+{
+const D=JSON.parse(document.getElementById('handbook-data').textContent),$=i=>document.getElementById(i);
+const E=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const BLOB='https://github.com/pcpcchen-coder/Open_Duck_Mini/blob/v2/nous_duck/',PR='https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/';
+const F=Object.fromEntries(D.features.map(f=>[f.id,f])),S=Object.fromEntries(D.settings.map(s=>[s.k,s])),G=Object.fromEntries(D.groups.map(g=>[g.id,g.label]));
+const KIND={yes:'決定做',no:'決定不做',change:'改過'};
+const TABS=[['features','功能'],['settings','設定'],['decisions','決定過的事'],['todo','等你'],['prs','做過的 PR']];
+const st={q:'',g:'',s:'',tab:'features',n:40,hit:''};
+const words=()=>st.q.toLowerCase().split(/\s+/).filter(Boolean);
+const has=(...t)=>{const x=t.join(' ').toLowerCase();return words().every(w=>x.includes(w))};
+const link=(p,t)=>`<a href="${BLOB+encodeURI(p)}">${E(t)}</a>`;
+const go=id=>F[id]?`<button class="lk" data-go="${id}">${E(F[id].name)}</button>`:'';
+const later=D.prs.filter(p=>p[0]>D.through);
+const find={
+ features:()=>D.features.filter(f=>(!st.g||f.g==st.g)&&(!st.s||f.st==st.s)&&has(f.name,f.what,f.how,f.limit,f.kw||'',G[f.g],D.status[f.st].label,...f.s.map(k=>S[k].n))),
+ settings:()=>D.settings.filter(s=>(!st.g||F[s.f]?.g==st.g)&&has(s.n,s.k,s.x,s.sec,s.f?F[s.f].name+' '+(F[s.f].kw||''):'')),
+ decisions:()=>D.decisions.filter(d=>(!st.g||d.f.some(i=>F[i].g==st.g))&&has(d.t,d.why,d.d,KIND[d.k],...d.f.map(i=>F[i].name+' '+(F[i].kw||'')))),
+ todo:()=>D.todo.filter(t=>(!st.g||F[t.f].g==st.g)&&has(t.t,t.why,F[t.f].name,F[t.f].kw||'')),
+ prs:()=>D.prs.filter(p=>has('#'+p[0],p[1],p[2]))};
+const now=k=>D.overrides[k];
+const setRow=s=>{const o=now(s.k);return `<tr><td><b>${E(s.n)}</b>${s.on?'':' <span class="st drop">停用</span>'}<small>${E(s.x)}</small></td>
+ <td>預設 ${E(s.d)}${s.d.match(/[\d.]$/)?E(s.u):''}${o?`<br><span class="now">${o.date.slice(5)} 記錄是 ${E(o.value)}</span><small>${link(o.p,o.src)}</small>`:''}${s.r?`<small>${E(s.r)}${/\d$/.test(s.r)?E(s.u):''}</small>`:''}</td>
+ <td>${s.f?go(s.f):'還沒歸類'}</td></tr>`};
+const card=f=>`<article class="f${st.hit==f.id?' hit':''}" id="c-${f.id}"><h3>${E(f.name)} <span class="st ${f.st}">${D.status[f.st].label}</span></h3><p>${E(f.what)}</p>
+ <dl><dt>怎麼用</dt><dd>${E(f.how).replace(/https?:\/\/[^\s]+/g,u=>`<a href="${u}">${u}</a>`)}</dd>${f.limit?`<dt>要知道</dt><dd>${E(f.limit)}</dd>`:''}</dl>
+ <details><summary>${f.s.length?`${f.s.length} 項設定、`:''}紀錄與文件</summary>${f.s.length?`<ul>${f.s.map(k=>{const s=S[k],o=now(k);return `<li>${E(s.n)}：預設 ${E(s.d)}${/[\d.]$/.test(s.d)?E(s.u):''}${o?`，<span class="now">${o.date.slice(5)} 記錄是 ${E(o.value)}</span>`:''}${s.on?'':'（停用）'}</li>`}).join('')}</ul>`:''}
+ <ul>${f.docs.map(d=>`<li>${link(d[1],d[0])}</li>`).join('')}${f.adr.map(a=>`<li>${link(a[1],'設計決策 ADR-'+String(a[0]).padStart(4,'0'))}</li>`).join('')}</ul></details></article>`;
+const view={
+ features:l=>`<div class="chips" role="group" aria-label="依狀態篩選">${Object.entries(D.status).map(([k,v])=>`<button data-s="${k}" aria-pressed="${st.s==k}">${v.label}</button>`).join('')}${st.g?`<button data-g="" aria-pressed="true">${G[st.g]}　取消</button>`:''}</div>${st.s?`<p class="note">${D.status[st.s].label}：${D.status[st.s].note}。</p>`:''}`+
+  D.groups.map(g=>{const x=l.filter(f=>f.g==g.id);return x.length?`<h2>${g.label}</h2><div class="fs">${x.map(card).join('')}</div>`:''}).join(''),
+ settings:l=>`<p class="note">預設值和範圍是從程式讀的。鴨子上現在的實際值，以<a href="http://duck-pi4.local:8081/">鴨子設定頁</a>為準（要在家裡的 Wi-Fi 才打得開）；橘色是紀錄裡看到的值。</p>`+
+  [...new Set(l.map(s=>s.sec))].map(n=>`<h2>${E(n)}</h2><table class="set stack"><thead><tr><th>設定</th><th>值</th><th>屬於哪個功能</th></tr></thead><tbody>${l.filter(s=>s.sec==n).map(setRow).join('')}</tbody></table>`).join(''),
+ decisions:l=>`<p class="note">你決定過的事，新的在上面。要改之前先看當時為什麼這樣定。這裡只收和功能有關的，完整內容在連結的文件裡。</p>`+l.map(d=>`<div class="dc"><time>${d.d}</time><b class="${d.k}">${KIND[d.k]}</b><div><p><b>${E(d.t)}</b></p><small>${E(d.why)} ${link(d.p,'出處')}${d.f.length?'　'+d.f.map(go).join('、'):''}</small></div></div>`).join(''),
+ todo:l=>[['decide','要你決定'],['do','要你動手或在場']].map(([k,n])=>{const x=l.filter(t=>t.k==k);return x.length?`<h2>${n}</h2>${x.map(t=>`<div class="td"><b>${E(t.t)}</b><p>${E(t.why)} ${go(t.f)}</p></div>`).join('')}`:''}).join(''),
+ prs:l=>`<p class="note">合併進主線的所有 PR，新的在上面。只比對標題。</p><table class="pr"><tbody>${l.slice(0,st.n).map(p=>`<tr><td><a href="${PR+p[0]}">#${p[0]}</a><small>${p[1]}</small></td><td>${E(p[2])}</td></tr>`).join('')}</tbody></table>${l.length>st.n?`<button class="more" id="more">再顯示 80 個（還有 ${l.length-st.n} 個）</button>`:''}`};
+const draw=()=>{
+ const r=Object.fromEntries(TABS.map(([k])=>[k,find[k]()])),l=r[st.tab],o=TABS.filter(([k])=>k!=st.tab&&r[k].length&&(st.q||k!='prs'));
+ $('tabs').innerHTML=TABS.map(([k,n])=>`<a href="#${k}"${k==st.tab?' aria-current="page"':''} class="${r[k].length?'':'zero'}">${n}<span>${r[k].length}</span></a>`).join('');
+ const none=!l.length?`<div class="hint">${o.length?`「${TABS.find(t=>t[0]==st.tab)[1]}」裡沒有符合的。<br>${o.map(([k,n])=>`<button data-tab="${k}">看${n}（${r[k].length}）</button>`).join('')}`:'功能、設定、決定和 PR 標題裡都找不到。可能沒做過，也可能用了別的說法，換個詞再試一次。'}</div>`:'';
+ $('out').innerHTML=none+(l.length||st.tab=='features'?view[st.tab](l):'');
+ $('duck').classList.toggle('has',!!st.g);document.body.classList.toggle('q',!!st.q);
+ document.querySelectorAll('.part').forEach(p=>p.setAttribute('aria-pressed',p.dataset.g==st.g));
+};
+const tab=k=>{st.tab=TABS.some(t=>t[0]==k)?k:'features';st.n=40;draw()};
+const open=id=>{Object.assign(st,{q:'',g:'',s:'',hit:id,tab:'features'});$('q').value='';history.replaceState(null,'','#features');draw();const c=$('c-'+id);c.querySelector('details').open=true;c.scrollIntoView({block:'center'})};
+$('tally').innerHTML=Object.entries(D.status).map(([k,v])=>`<li><b>${D.features.filter(f=>f.st==k).length}</b>${v.label}</li>`).join('');
+document.querySelectorAll('.part').forEach(p=>{p.setAttribute('aria-label',G[p.dataset.g]);const f=()=>{st.g=st.g==p.dataset.g?'':p.dataset.g;st.hit='';draw()};p.addEventListener('click',f);p.addEventListener('keydown',e=>{if(e.key=='Enter'||e.key==' '){e.preventDefault();f()}})});
+$('q').addEventListener('input',e=>{st.q=e.target.value.trim();st.hit='';st.n=40;draw()});
+$('out').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
+ if(d.go)open(d.go);else if(d.tab)location.hash=d.tab;else if('s'in d){st.s=st.s==d.s?'':d.s;draw()}else if('g'in d){st.g='';draw()}else if(b.id=='more'){st.n+=80;draw()}});
+addEventListener('hashchange',()=>tab(location.hash.slice(1)));
+$('foot').innerHTML=`功能狀態依 repo 裡的紀錄整理，${D.checked} 核對，整理到 PR #${D.through}；不是即時讀鴨子。${later.length?`<br><b>之後又合併了 ${later.length} 個 PR，還沒整理進功能說明：</b>${later.map(p=>`<a href="${PR+p[0]}">#${p[0]} ${E(p[2])}</a>`).join('、')}`:''}<br>想看每天做了什麼，看<a href="https://claude.ai/artifact/WWgcRYUBpbnFQ6pyJgRfVb">開發日誌</a>。`;
+tab(location.hash.slice(1));
+}
+</script>
+</body>
+</html>

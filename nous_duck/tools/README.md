@@ -17,6 +17,7 @@
 | [`mac_launch_agents.sh`](mac_launch_agents.sh) | Mac 這一半的開機常駐（路線 2）：Nous 開發實例（8791）與到鴨子的 SSH 通道裝成使用者的 launchd LaunchAgent；`--status`、`--uninstall`。不動平常用的 Nous（8787）。2026-11-28 實機裝好 |
 | [`mac_duck_menubar/`](mac_duck_menubar/README.md) | 「鴨子 Nous」Mac 選單列 App：看 8791 的 Nous 與鴨子的狀態，在視窗裡打開 8791 的設定畫面與 Pi 上的鴨子設定頁；`install.sh`（`--status`、`--uninstall`）。不動平常用的 Nous（8787） | 第一版（已裝在使用者的 Mac、使用者試過；Pi 開機時的鴨子設定頁已補驗，視窗裡存設定沒試過） |
 | [`devlog/`](devlog/README.md) | 開發日誌網頁產生器：從 git 歷史、驗證紀錄、ADR、每日觀察與重建路徑產生 [`docs/devlog/index.html`](../docs/devlog/index.html)（只用標準函式庫） | 可用（單元測試） |
+| [`handbook/`](../docs/handbook/README.md) | 鴨子手冊網頁產生器：功能、設定、決定、做過的 PR 一起查，產生 [`docs/handbook/index.html`](../docs/handbook/index.html)（設定直接讀 `schema.py`） | 可用（單元測試、無頭瀏覽器） |
 
 ## 用法
 
