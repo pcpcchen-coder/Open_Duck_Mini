@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>鴨子手冊</title>
-<meta name="claude:search" content="Open Duck Mini 機器鴨的使用手冊：查鴨子現在會什麼、怎麼叫它做、設定在哪、以前決定過什麼。一個搜尋框同時查功能、設定、決定與合併過的 PR；也可以點黃色頁首裡鴨子的部位來篩選。另有等使用者處理的事項清單。">
+<meta name="claude:search" content="Open Duck Mini 機器鴨的使用手冊：查鴨子現在會什麼、怎麼叫它做、設定在哪、以前決定過什麼。一個搜尋框同時查功能、設定、決定與合併過的 PR；也可以點黃色頁首裡鴨子的部位來篩選。另有可以展開、拖曳、縮放的心智圖，以及等使用者處理的事項清單。">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#fff,#14120e);--ink:light-dark(#1b1712,#f3ecdc);--mute:light-dark(#675f51,#b3a88f);--band:light-dark(#ffcd2e,#2a2412);--bandink:light-dark(#1b1712,#ffe48a);--line:light-dark(#e6dfcf,#3a3427);--panel:light-dark(#fbf6e6,#1f1b14);--acc:light-dark(#c2410c,#ff8a4c);
 --use:light-dark(#17693a,#7fd79d);--try:light-dark(#8a5200,#ffc266);--off:light-dark(#1f56ad,#93bbff);--plan:light-dark(#6b3fa0,#c9a7f5);--drop:light-dark(#5f5a50,#a49c8b);
@@ -70,6 +70,25 @@ th{font-size:14px;color:var(--mute);font-weight:600}
 .dc time{color:var(--mute);font-variant-numeric:tabular-nums}.dc b.no{color:var(--acc)}.dc b.yes{color:var(--use)}.dc b.change{color:var(--off)}
 .dc p{margin:0}.dc small{font-size:15px;color:var(--mute)}
 .td{border-top:1px solid var(--line);padding:12px 0}.td b{font-size:18px}.td p{margin:2px 0}
+.map{position:relative;height:min(76svh,800px);border:1.5px solid var(--line);border-radius:14px;overflow:hidden;background:var(--panel)}
+.map svg{height:100%;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}.map svg:active{cursor:grabbing}
+.nd{cursor:pointer;outline:none}.nd text{font-size:16px;fill:var(--ink);dominant-baseline:central}
+.nd rect{fill:var(--bg);stroke:var(--line);stroke-width:1.5}
+.nd.root text{font-size:20px;font-weight:800;fill:var(--bandink)}.nd.root rect{fill:var(--band);stroke:var(--bandink);stroke-width:3}
+.nd.group text{font-size:18px;font-weight:700;fill:var(--bandink)}.nd.group rect{fill:var(--band);stroke:none}
+.nd.todo rect{stroke:var(--acc);stroke-width:2}.nd.todo text{fill:var(--acc);font-weight:700}
+.nd.dec text,.nd.set text{font-size:15px}.nd.dec rect{stroke-dasharray:4 4;stroke:var(--mute)}
+.nd .wait{fill:var(--acc);font-size:14px;font-weight:700}.nd .ct{fill:currentColor;font-size:14px;font-weight:400}
+.nd:hover rect,.nd:focus-visible rect{stroke:var(--ink);stroke-width:2.5}.nd.sel rect{stroke:var(--ink);stroke-width:3}
+.nd .dot{stroke:currentColor;stroke-width:3}.nd .use,.nd .try,.nd .drop{fill:currentColor}.nd .off,.nd .plan{fill:none}
+.ed{fill:none;stroke:var(--mute);stroke-width:2;opacity:.45}
+.zoom{position:absolute;inset-inline-end:10px;top:10px;display:flex;gap:6px}
+.zoom button,.pane .x{border:1.5px solid var(--line);background:var(--bg);border-radius:10px;min-width:44px;min-height:44px;padding:0 12px;font-weight:600}
+.mapw{display:grid;gap:14px;align-items:start}
+.pane{background:var(--bg);border:1.5px solid var(--ink);border-radius:14px;padding:0 16px 8px;scroll-margin:80px 0 12px}.pane .f{border:0;padding-top:14px}.pane .x{float:inline-end;margin:10px 0 4px 10px}.pane[hidden]{display:none}
+@media(min-width:900px){.mapw:has(.pane:not([hidden])){grid-template-columns:minmax(0,1fr) 23em}.pane{position:sticky;top:76px}}
+@media(max-width:760px){.map{height:min(62svh,560px)}}
+.chips .st{font-weight:400;font-size:16px}.chips button[aria-pressed=true] .st{color:inherit}
 .more{border:1.5px solid var(--ink);background:none;border-radius:10px;padding:10px 18px;min-height:44px;margin-top:16px}
 footer{border-top:1px solid var(--line);padding:20px max(4vw,16px) 40px;color:var(--mute);font-size:15px}
 @media(max-width:760px){.top{grid-template-columns:minmax(0,1fr)}.find{padding-bottom:0}.part text{font-size:23px}.q #duck{display:none}.q .find{padding-bottom:20px}.q .tally{display:none}}
@@ -126,7 +145,7 @@ const E=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const BLOB='https://github.com/pcpcchen-coder/Open_Duck_Mini/blob/v2/nous_duck/',PR='https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/';
 const F=Object.fromEntries(D.features.map(f=>[f.id,f])),S=Object.fromEntries(D.settings.map(s=>[s.k,s])),G=Object.fromEntries(D.groups.map(g=>[g.id,g.label]));
 const KIND={yes:'決定做',no:'決定不做',change:'改過'};
-const TABS=[['features','功能'],['settings','設定'],['decisions','決定過的事'],['todo','等你'],['prs','做過的 PR']];
+const TABS=[['features','功能'],['map','心智圖'],['settings','設定'],['decisions','決定過的事'],['todo','等你'],['prs','做過的 PR']];
 const st={q:'',g:'',s:'',tab:'features',n:40,hit:''};
 const words=()=>st.q.toLowerCase().split(/\s+/).filter(Boolean);
 const has=(...t)=>{const x=t.join(' ').toLowerCase();return words().every(w=>x.includes(w))};
@@ -135,6 +154,7 @@ const go=id=>F[id]?`<button class="lk" data-go="${id}">${E(F[id].name)}</button>
 const later=D.prs.filter(p=>p[0]>D.through);
 const find={
  features:()=>D.features.filter(f=>(!st.g||f.g==st.g)&&(!st.s||f.st==st.s)&&has(f.name,f.what,f.how,f.limit,f.kw||'',G[f.g],D.status[f.st].label,...f.s.map(k=>S[k].n))),
+ map:()=>find.features(),
  settings:()=>D.settings.filter(s=>(!st.g||F[s.f]?.g==st.g)&&has(s.n,s.k,s.x,s.sec,s.f?F[s.f].name+' '+(F[s.f].kw||''):'')),
  decisions:()=>D.decisions.filter(d=>(!st.g||d.f.some(i=>F[i].g==st.g))&&has(d.t,d.why,d.d,KIND[d.k],...d.f.map(i=>F[i].name+' '+(F[i].kw||'')))),
  todo:()=>D.todo.filter(t=>(!st.g||F[t.f].g==st.g)&&has(t.t,t.why,F[t.f].name,F[t.f].kw||'')),
@@ -147,19 +167,99 @@ const card=f=>`<article class="f${st.hit==f.id?' hit':''}" id="c-${f.id}"><h3>${
  <dl><dt>怎麼用</dt><dd>${E(f.how).replace(/https?:\/\/[^\s]+/g,u=>`<a href="${u}">${u}</a>`)}</dd>${f.limit?`<dt>要知道</dt><dd>${E(f.limit)}</dd>`:''}</dl>
  <details><summary>${f.s.length?`${f.s.length} 項設定、`:''}紀錄與文件</summary>${f.s.length?`<ul>${f.s.map(k=>{const s=S[k],o=now(k);return `<li>${E(s.n)}：預設 ${E(s.d)}${/[\d.]$/.test(s.d)?E(s.u):''}${o?`，<span class="now">${o.date.slice(5)} 記錄是 ${E(o.value)}</span>`:''}${s.on?'':'（停用）'}</li>`}).join('')}</ul>`:''}
  <ul>${f.docs.map(d=>`<li>${link(d[1],d[0])}</li>`).join('')}${f.adr.map(a=>`<li>${link(a[1],'設計決策 ADR-'+String(a[0]).padStart(4,'0'))}</li>`).join('')}</ul></details></article>`;
+const chips=()=>`<div class="chips" role="group" aria-label="依狀態篩選">${Object.entries(D.status).map(([k,v])=>`<button data-s="${k}" aria-pressed="${st.s==k}"><span class="st ${k}">${v.label}</span></button>`).join('')}${st.g?`<button data-g="" aria-pressed="true">${G[st.g]}　取消</button>`:''}</div>${st.s?`<p class="note">${D.status[st.s].label}：${D.status[st.s].note}。</p>`:''}`;
 const view={
- features:l=>`<div class="chips" role="group" aria-label="依狀態篩選">${Object.entries(D.status).map(([k,v])=>`<button data-s="${k}" aria-pressed="${st.s==k}">${v.label}</button>`).join('')}${st.g?`<button data-g="" aria-pressed="true">${G[st.g]}　取消</button>`:''}</div>${st.s?`<p class="note">${D.status[st.s].label}：${D.status[st.s].note}。</p>`:''}`+
+ features:l=>chips()+
   D.groups.map(g=>{const x=l.filter(f=>f.g==g.id);return x.length?`<h2>${g.label}</h2><div class="fs">${x.map(card).join('')}</div>`:''}).join(''),
  settings:l=>`<p class="note">預設值和範圍是從程式讀的。鴨子上現在的實際值，以<a href="http://duck-pi4.local:8081/">鴨子設定頁</a>為準（要在家裡的 Wi-Fi 才打得開）；橘色是紀錄裡看到的值。</p>`+
   [...new Set(l.map(s=>s.sec))].map(n=>`<h2>${E(n)}</h2><table class="set stack"><thead><tr><th>設定</th><th>值</th><th>屬於哪個功能</th></tr></thead><tbody>${l.filter(s=>s.sec==n).map(setRow).join('')}</tbody></table>`).join(''),
  decisions:l=>`<p class="note">你決定過的事，新的在上面。要改之前先看當時為什麼這樣定。這裡只收和功能有關的，完整內容在連結的文件裡。</p>`+l.map(d=>`<div class="dc"><time>${d.d}</time><b class="${d.k}">${KIND[d.k]}</b><div><p><b>${E(d.t)}</b></p><small>${E(d.why)} ${link(d.p,'出處')}${d.f.length?'　'+d.f.map(go).join('、'):''}</small></div></div>`).join(''),
  todo:l=>[['decide','要你決定'],['do','要你動手或在場']].map(([k,n])=>{const x=l.filter(t=>t.k==k);return x.length?`<h2>${n}</h2>${x.map(t=>`<div class="td"><b>${E(t.t)}</b><p>${E(t.why)} ${go(t.f)}</p></div>`).join('')}`:''}).join(''),
+ map:()=>`<div id="mchips"></div><p class="note" id="mnote"></p><div class="mapw"><div class="map" id="mbox"><svg id="mm" role="group" aria-label="鴨子功能心智圖"><g id="mv"><g id="me"></g><g id="mn"></g></g></svg><div class="zoom"><button id="zin" aria-label="放大">＋</button><button id="zout" aria-label="縮小">－</button><button id="zall">看全圖</button><button id="zex">全部展開</button></div></div><div class="pane" id="pane" hidden></div></div>`,
  prs:l=>`<p class="note">合併進主線的所有 PR，新的在上面。只比對標題。</p><table class="pr"><tbody>${l.slice(0,st.n).map(p=>`<tr><td><a href="${PR+p[0]}">#${p[0]}</a><small>${p[1]}</small></td><td>${E(p[2])}</td></tr>`).join('')}</tbody></table>${l.length>st.n?`<button class="more" id="more">再顯示 80 個（還有 ${l.length-st.n} 個）</button>`:''}`};
+const map=(()=>{
+ const cv=document.createElement('canvas').getContext('2d'),fam=getComputedStyle(document.body).fontFamily,still=matchMedia('(prefers-reduced-motion:reduce)');
+ const wide=(t,px,w=400)=>{cv.font=`${w} ${px}px ${fam}`;return cv.measureText(t).width},cut=(t,n)=>t.length>n?t.slice(0,n-1)+'…':t;
+ let shown=[],opened=new Set(),sel='',pos={},V={k:1,x:0,y:0},nodes=[],raf=0,key=null;
+ const kids=n=>{
+  if(n.t=='root')return D.groups.map(g=>({id:'g:'+g.id,t:'group',g:g.id,x:g.label,n:shown.filter(f=>f.g==g.id).length})).filter(c=>c.n);
+  if(n.t=='group')return shown.filter(f=>f.g==n.g).map(f=>({id:'f:'+f.id,t:'feat',f:f.id,x:f.name,st:f.st,wait:D.todo.some(t=>t.f==f.id)}));
+  if(n.t=='feat'){const f=F[n.f];return [...D.todo.map((t,i)=>[t,i]).filter(([t])=>t.f==f.id).map(([t,i])=>({id:'t:'+i,t:'todo',f:f.id,i,x:'等你：'+t.t})),
+   ...D.decisions.map((d,i)=>[d,i]).filter(([d])=>d.f.includes(f.id)).map(([d,i])=>({id:`d:${i}:${f.id}`,t:'dec',f:f.id,i,x:KIND[d.k]+'：'+d.t})),
+   ...(f.s.length?[{id:'s:'+f.id,t:'set',f:f.id,x:`${f.s.length} 項設定`,more:1}]:[])]}
+  if(n.t=='set'&&n.more)return F[n.f].s.map(k=>({id:'k:'+k,t:'set',f:n.f,k,x:S[k].n}));
+  return []};
+ const build=()=>{
+  const narrow=$('mm').clientWidth<760,out=[],root={id:'root',t:'root',x:'鴨子',d:0};
+  const add=(n,p,d,side)=>{n.p=p;n.d=d;n.side=side;const all=kids(n);n.has=all.length;n.o=n.t=='root'||opened.has(n.id);n.c=n.o?all:[];
+   const px={root:20,group:18,todo:16,dec:15,set:15}[n.t]||16;n.label=cut(n.x,narrow&&n.d>2?14:26);n.w=wide(n.label,px,n.t=='feat'||n.t=='dec'||n.t=='set'?400:800)+(n.t=='feat'?46:28)+(n.wait?wide(' 等你',14,700):0)+(n.t=='group'?wide(' '+n.n,14)+4:0);n.h=n.t=='root'?52:n.t=='group'?40:34;out.push(n);return n};
+  add(root,null,0,1);
+  const total=root.c.reduce((a,c)=>a+(opened.has(c.id)?kids(c).length:1),0);let acc=0;
+  root.c.forEach(c=>{const z=opened.has(c.id)?kids(c).length:1;c.side0=narrow||acc<total/2?1:-1;acc+=z});
+  const walk=(n,d,side)=>n.c.forEach(c=>{add(c,n,d,side);walk(c,d+1,side)});
+  root.c.forEach(c=>{add(c,root,1,c.side0);walk(c,2,c.side0)});
+  for(const side of [1,-1]){
+   const L=out.filter(n=>n.d&&n.side==side);if(!L.length)continue;
+   const col=[0,root.w/2+48];for(let d=1;d<5;d++)col[d+1]=col[d]+Math.max(0,...L.filter(n=>n.d==d).map(n=>n.w))+46;
+   let y=0;const place=n=>{n.X=side*(col[n.d]);if(n.c.length){n.c.forEach(place);n.Y=(n.c[0].Y+n.c.at(-1).Y)/2}else{n.Y=y;y+=n.h+8}if(n.d==1)y+=12};
+   const top=L.filter(n=>n.d==1);top.forEach(place);const mid=(Math.min(...L.map(n=>n.Y))+Math.max(...L.map(n=>n.Y)))/2;L.forEach(n=>n.Y-=mid)}
+  root.X=-root.w/2;root.Y=0;return out};
+ const box=l=>{const x=l.flatMap(n=>n.side>0?[n.X,n.X+n.w]:[n.X-n.w,n.X]),y=l.flatMap(n=>[n.Y-n.h/2,n.Y+n.h/2]);return [Math.min(...x),Math.min(...y),Math.max(...x),Math.max(...y)]};
+ const fit=(l,min,max=1.15)=>{const m=$('mm'),W=m.clientWidth,H=m.clientHeight,[a,b,c,d]=box(l),top=64,k=Math.max(min,Math.min(max,(W-32)/(c-a),(H-top-24)/(d-b)));
+  return {k,x:(c-a)*k>W-32?16-a*k:W/2-k*(a+c)/2,y:(d-b)*k>H-top-16?top-b*k:top+(H-top)/2-k*(b+d)/2}};
+ const allOpen=()=>D.groups.every(g=>opened.has('g:'+g.id)||!shown.some(f=>f.g==g.id));
+ const setV=()=>$('mv').setAttribute('transform',`translate(${V.x} ${V.y}) scale(${V.k})`);
+ const left=n=>n.side>0?0:-n.w;
+ const paint=(to)=>{
+  cancelAnimationFrame(raf);const old=pos,from={...V};nodes=build();const bb=box(nodes),mb=$('mbox');mb.style.height='';if(mb.clientWidth>=760)mb.style.height=Math.max(mb.clientHeight,Math.min(1500,(bb[3]-bb[1])*.85+90))+'px';$('zex').textContent=allOpen()?'全部收起':'全部展開';to=typeof to=='function'?to():to||V;
+  $('mn').innerHTML=nodes.map(n=>{const l=left(n),tx=l+(n.t=='feat'?32:14);return `<g class="nd ${n.t}${sel==n.id?' sel':''}" data-id="${E(n.id)}" tabindex="0" role="button"${n.has&&n.t!='root'?` aria-expanded="${!!n.o}"`:''} aria-label="${E(n.x)}${n.st?'，'+D.status[n.st].label:''}${n.wait?'，有事等你':''}${n.has&&n.t!='root'?`，${n.has} 項`:''}"><title>${E(n.x)}</title><rect x="${l}" y="${-n.h/2}" width="${n.w}" height="${n.h}" rx="${n.t=='root'?26:n.t=='group'?20:10}"/>${n.t=='feat'?`<g class="${n.st}"><circle class="dot ${n.st}" cx="${l+17}" cy="0" r="5"/></g>`:''}<text x="${tx}" y="1">${E(n.label)}${n.t=='group'?`<tspan class="ct"> ${n.n}</tspan>`:n.wait?'<tspan class="wait"> 等你</tspan>':''}</text></g>`}).join('');
+  $('me').innerHTML=nodes.slice(1).map(()=>'<path class="ed"/>').join('');
+  const N=[...$('mn').children],P=[...$('me').children],a=nodes.map(n=>{let q=n;while(q&&!old[q.id])q=q.p;return q?old[q.id]:[n.p?0:n.X,0]});
+  const at=t=>{const e=1-(1-t)**3;nodes.forEach((n,i)=>{n.cx=a[i][0]+(n.X-a[i][0])*e;n.cy=a[i][1]+(n.Y-a[i][1])*e;N[i].setAttribute('transform',`translate(${n.cx} ${n.cy})`);if(!old[n.id])N[i].style.opacity=e;
+    if(i){const p=n.p,x0=p.t=='root'?0:p.cx+n.side*p.w,x1=n.cx,m=(x0+x1)/2;P[i-1].setAttribute('d',`M${x0} ${p.cy}C${m} ${p.cy} ${m} ${n.cy} ${x1} ${n.cy}`)}});
+   V={k:from.k+(to.k-from.k)*e,x:from.x+(to.x-from.x)*e,y:from.y+(to.y-from.y)*e};setV()};
+  pos=Object.fromEntries(nodes.map(n=>[n.id,[n.X,n.Y]]));
+  if(still.matches||!Object.keys(old).length){V={...to};from.k=to.k;from.x=to.x;from.y=to.y;return at(1)}
+  const t0=performance.now();const step=t=>{const u=Math.min(1,Math.max(0,(t-t0)/380));at(u);if(u<1)raf=requestAnimationFrame(step)};at(0);raf=requestAnimationFrame(step)};
+ const under=(n,id)=>{for(;n;n=n.p)if(n.id==id)return true;return false};
+ const pane=n=>{const p=$('pane');sel=n?n.id:'';if(!n){p.hidden=true;return}
+  const f=F[n.f];let h='';
+  if(n.t=='todo'){const t=D.todo[n.i];h=`<div class="f"><h3>${E(t.t)}</h3><p>${E(t.why)}</p><p>${t.k=='decide'?'要你決定':'要你動手或在場'}。${go(n.f)}</p></div>`}
+  else if(n.t=='dec'){const d=D.decisions[n.i];h=`<div class="f"><h3>${E(d.t)}</h3><p>${d.d} ${KIND[d.k]}。${E(d.why)}</p><p>${link(d.p,'出處')}</p></div>`}
+  else if(n.k){const s=S[n.k],o=now(n.k);h=`<div class="f"><h3>${E(s.n)}</h3><p>${E(s.x)}</p><p>預設 ${E(s.d)}${/[\d.]$/.test(s.d)?E(s.u):''}${s.r?`，範圍 ${E(s.r)}`:''}${o?`。<span class="now">${o.date.slice(5)} 記錄是 ${E(o.value)}</span>`:''}</p><p>在設定頁的「${E(s.sec)}」。</p></div>`}
+  else if(f)h=card(f).replace(/ id="c-[^"]*"/,'');
+  p.innerHTML='<button class="x" id="px">關閉</button>'+h;p.hidden=!h;p.scrollTop=0};
+ const toggle=id=>{const n=nodes.find(n=>n.id==id);if(!n)return;if(n.t=='root')return paint(()=>fit(nodes,.3));
+  if(n.has)opened.has(id)?opened.delete(id):opened.add(id);
+  pane(n.t=='group'||(n.t=='set'&&n.more)?null:n);
+  paint(()=>{const small=$('mm').clientWidth<760,all=fit(nodes,.1);if(all.k>=.8)return all;const me=nodes.find(m=>m.id==id);if(!me)return V;
+   return fit(nodes.filter(m=>under(m,id)||(!small||n.t=='group')&&me.p&&m.id==me.p.id),small?.72:.8)});
+  if(!$('pane').hidden&&innerWidth<900)$('pane').scrollIntoView({block:'nearest',behavior:still.matches?'auto':'smooth'})};
+ const zoom=(f,cx,cy)=>{const m=$('mm');cx??=m.clientWidth/2;cy??=m.clientHeight/2;cancelAnimationFrame(raf);const k=Math.min(2.5,Math.max(.25,V.k*f));V={k,x:cx-(cx-V.x)*k/V.k,y:cy-(cy-V.y)*k/V.k};setV()};
+ const mount=()=>{pos={};key=null;sel='';const m=$('mm'),pt=new Map();let moved=0,down=null;
+  const loc=e=>{const b=m.getBoundingClientRect();return [e.clientX-b.left,e.clientY-b.top]};
+  m.addEventListener('pointerdown',e=>{pt.set(e.pointerId,loc(e));moved=0;down=e.target.closest('.nd')});
+  m.addEventListener('pointermove',e=>{const o=pt.get(e.pointerId);if(!o)return;const q=loc(e);
+   if(pt.size==2){const [r]=[...pt].filter(([i])=>i!=e.pointerId).map(x=>x[1]),d=p=>Math.hypot(p[0]-r[0],p[1]-r[1]);zoom(d(q)/(d(o)||1),(q[0]+r[0])/2,(q[1]+r[1])/2);moved=99}
+   else{moved+=Math.hypot(q[0]-o[0],q[1]-o[1]);if(moved>6){if(!m.hasPointerCapture(e.pointerId))m.setPointerCapture(e.pointerId);cancelAnimationFrame(raf);V.x+=q[0]-o[0];V.y+=q[1]-o[1];setV()}}
+   pt.set(e.pointerId,q)});
+  const up=e=>{if(!pt.delete(e.pointerId))return;if(e.type=='pointerup'&&moved<=6&&down)toggle(down.dataset.id);down=null};
+  m.addEventListener('pointerup',up);m.addEventListener('pointercancel',up);
+  m.addEventListener('wheel',e=>{if(!e.ctrlKey&&!e.metaKey)return;e.preventDefault();const [x,y]=loc(e);zoom(Math.exp(-e.deltaY/200),x,y)},{passive:false});
+  m.addEventListener('keydown',e=>{const n=e.target.closest('.nd');if(!n||(e.key!='Enter'&&e.key!=' '))return;e.preventDefault();const id=n.dataset.id;toggle(id);[...$('mn').children].find(x=>x.dataset.id==id)?.focus()});
+  $('zin').onclick=()=>zoom(1.25);$('zout').onclick=()=>zoom(.8);$('zall').onclick=()=>paint(()=>fit(nodes,.25));
+  $('zex').onclick=()=>{const all=allOpen();opened=new Set(all?[]:D.groups.map(g=>'g:'+g.id));pane(null);paint(()=>fit(nodes,.3))};
+  $('pane').addEventListener('click',e=>{if(e.target.id=='px'){pane(null);paint()}})};
+ const refresh=(l,none)=>{shown=l;const k=[st.q,st.g,st.s].join('|');$('mchips').innerHTML=none+chips();
+  $('mnote').innerHTML=st.s?`${D.status[st.s].label}：${D.status[st.s].note}。`:'點分類展開功能，再點功能看說明、設定、決定過的事和等你處理的事。拖曳移動，用按鈕或兩指縮放。';
+  if(k===key)return;const first=key===null;key=k;if(!first||k!='||')opened=new Set(k=='||'?[]:D.groups.map(g=>'g:'+g.id));pane(null);paint(()=>fit(nodes,k=='||'?.3:$('mm').clientWidth<760?.7:.5))};
+ let rt;addEventListener('resize',()=>{clearTimeout(rt);rt=setTimeout(()=>$('mm')&&paint(()=>fit(nodes,.3)),150)});
+ return {mount,refresh}})();
 const draw=()=>{
- const r=Object.fromEntries(TABS.map(([k])=>[k,find[k]()])),l=r[st.tab],o=TABS.filter(([k])=>k!=st.tab&&r[k].length&&(st.q||k!='prs'));
+ const r=Object.fromEntries(TABS.map(([k])=>[k,find[k]()])),l=r[st.tab],o=TABS.filter(([k])=>k!=st.tab&&r[k].length&&(st.q||k!='prs')&&!(k=='map'||(st.tab=='map'&&k=='features')));
  $('tabs').innerHTML=TABS.map(([k,n])=>`<a href="#${k}"${k==st.tab?' aria-current="page"':''} class="${r[k].length?'':'zero'}">${n}<span>${r[k].length}</span></a>`).join('');
  const none=!l.length?`<div class="hint">${o.length?`「${TABS.find(t=>t[0]==st.tab)[1]}」裡沒有符合的。<br>${o.map(([k,n])=>`<button data-tab="${k}">看${n}（${r[k].length}）</button>`).join('')}`:'功能、設定、決定和 PR 標題裡都找不到。可能沒做過，也可能用了別的說法，換個詞再試一次。'}</div>`:'';
- $('out').innerHTML=none+(l.length||st.tab=='features'?view[st.tab](l):'');
+ if(st.tab=='map'){if(!$('mm')){$('out').innerHTML=view.map();map.mount()}map.refresh(l,none)}else $('out').innerHTML=none+(l.length||st.tab=='features'?view[st.tab](l):'');
  $('duck').classList.toggle('has',!!st.g);document.body.classList.toggle('q',!!st.q);
  document.querySelectorAll('.part').forEach(p=>p.setAttribute('aria-pressed',p.dataset.g==st.g));
 };
