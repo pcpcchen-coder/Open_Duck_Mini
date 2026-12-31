@@ -140,7 +140,7 @@ def test_rejections_carry_no_content(rig, caplog):
     rig.hdmi.state = DISCONNECTED
     a, = pick(rig.go("show", CARD, rid="req_projector2"), "ack")
     assert (a["reason"], a["cause"]) == ("hardware_fault", "hdmi_disconnected")
-    rig.stage.ok = False
+    rig.hdmi.state, rig.stage.ok = "connected", False
     a, = pick(rig.go("show", CARD, rid="req_projector3"), "ack")
     assert (a["reason"], a["cause"]) == ("hardware_fault", "screen_unavailable")
     assert not [m for m in pick(rig.h.sent, "event") if m["event"].startswith("show_")]

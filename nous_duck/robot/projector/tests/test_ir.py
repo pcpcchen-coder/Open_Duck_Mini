@@ -138,7 +138,7 @@ def test_two_presses_to_switch_off():
 
 def test_hdmi_keys_are_sent_before_the_picture():
     r = Rig(replace(IR, ir_hdmi_keys=True))
-    assert r.show().expect_s == 42.5  # 8＋1.5＋1.5＋1.5 比暖機 10 秒久，再加畫圖最多 30 秒
+    assert r.show().expect_s == 52.5  # 8＋1.5＋1.5＋1.5 比暖機 10 秒久，再加等畫面最多 10 秒、畫圖最多 30 秒
     while r.p.state == "warming":
         r.run(0.5)
     assert r.codes() == [POWER, SOURCE, UP, OK] and r.times() == [0, 8, 9.5, 11] and r.now >= 12.5
@@ -168,7 +168,7 @@ def test_on_again_right_after_off_waits_and_starts_warmup_from_the_real_press():
     r.run(12)
     r.p.off()
     off_at = r.times()[-1]
-    assert r.show().expect_s == 48  # 等 8 秒才按得到＋暖機 10＋畫圖 30
+    assert r.show().expect_s == 58  # 等 8 秒才按得到＋暖機 10＋等畫面 10＋畫圖 30
     r.run(8)
     assert r.times()[-1] >= off_at + 8 and len(r.sent) == 3
     r.run(9)

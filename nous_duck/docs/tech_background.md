@@ -689,6 +689,7 @@
 
 - **要懂什麼**
   - 畫面記憶體（framebuffer，`/dev/fb0`）：把像素寫進一塊記憶體，HDMI 就會輸出，不用桌面系統。每列的長度可能比寬度多，要看 stride。
+  - 畫面記憶體不一定一開機就有：Linux 的顯示驅動找不到螢幕時會先不建立，等熱插拔偵測到才建立。所以「沒有 `/dev/fb0`」可能只是沒接螢幕（[核心原始碼](https://github.com/raspberrypi/linux/blob/rpi-6.12.y/drivers/gpu/drm/drm_fb_helper.c)）。
   - HDMI 有熱插拔偵測，核心把結果放在 `/sys/class/drm/`。偵測到裝置，不代表它開著。
   - 斜著投影時，長方形會變成梯形。用透視轉換（homography，四個角對四個角）先把畫面反向變形，照出來才是長方形。
   - 修梯形會浪費像素：遠端縮得越多，可用的畫面越小。
@@ -757,3 +758,4 @@
 | 2026-12-30 | 9.10 農曆與節日表（新月、閏月、近午夜的誤差） | [#566](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/566) |
 | 2026-12-30 | 9.11 HDMI 投影：畫面記憶體、HDMI 偵測、梯形修正（規劃中） | [ADR-0040](adr/ADR-0040-floor-projector.md) |
 | 2026-12-30 | 9.12 紅外線遙控：NEC 碼、單向的限制、送碼時關中斷 | [ADR-0040](adr/ADR-0040-floor-projector.md) |
+| 2026-12-31 | 9.11 補：畫面記憶體要偵測到螢幕才會建立 | [ADR-0040 §4.1](adr/ADR-0040-floor-projector.md) |
