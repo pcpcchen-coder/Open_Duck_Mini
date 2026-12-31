@@ -8,7 +8,12 @@
 
 1. 讀 [`nous_duck/README.md`](nous_duck/README.md)、[`nous_duck/docs/roadmap.md`](nous_duck/docs/roadmap.md)、[`nous_duck/docs/handoff/handoff_summary.md`](nous_duck/docs/handoff/handoff_summary.md)、[`nous_duck/docs/architecture.md`](nous_duck/docs/architecture.md) 與 [`nous_duck/docs/adr/`](nous_duck/docs/adr/README.md)。
 2. 讀要動的模組的 README，確認它的職責、輸入輸出與「目前狀態」。
-3. 一次只做一個可驗收的批次。
+3. **先查鴨子手冊，確認這件事以前沒做過、沒決定過**（使用者 2026-12-31 同意）。使用者要求新功能、新設定，或問某個設定時：
+   - 查 [`nous_duck/docs/handbook/features.json`](nous_duck/docs/handbook/features.json)（功能、限制、`decisions` 裡使用者決定過的事，包括決定**不做**的）、設定的定義 [`schema.py`](nous_duck/robot/settings/duck_settings/schema.py)，以及合併過的 PR 標題（`git log origin/v2 --first-parent --format='%s %b' | grep 關鍵字`）。換幾種說法各查一次。
+   - 已經有的，或和以前的決定衝突的：**先告訴使用者現況、怎麼用、當時為什麼這樣定，問他要不要改，再動手。**
+   - 查不到就說「手冊裡查不到」，不要說「一定沒做過」。手冊是照紀錄整理的，最後整理到哪個 PR 看檔案裡的 `reviewed_through`。
+   - 手冊每天早上由開發日誌的例行工作統一更新，各線不用自己改；PR 說明寫清楚功能怎麼用、預設開或關、驗證層級就好。
+4. 一次只做一個可驗收的批次。
 
 ## 1. 上游檔案不改
 
