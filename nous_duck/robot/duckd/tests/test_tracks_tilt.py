@@ -227,6 +227,8 @@ def test_duckd_always_wires_the_tilt_source_even_when_the_imu_cannot_open(tmp_pa
     t = core.tracks
     assert t.tilt_source is not None and t.tilt_stop_deg == 15.0
     assert t.tilt_problem(0.0, "mission")[0] == "tilt_unknown"
+    assert t.core.heading is core.imu.gyro is not None  # 之後連上了，履帶拿得到航向
+    core.imu.close()
 
 
 # ---------------------------------------------------------------- 用說的移動
