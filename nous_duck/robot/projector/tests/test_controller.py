@@ -56,7 +56,7 @@ class Rig:
 def test_normal_flow_waits_for_warmup_then_holds_then_turns_off():
     r = Rig()
     reply = r.p.show(CARD, "r1")
-    assert reply.ok and reply.expect_s == 40 and r.power.on and r.screen.on and r.screen.shown == 0
+    assert reply.ok and reply.expect_s == 50 and r.power.on and r.screen.on and r.screen.shown == 0
     assert r.p.view() == {"ready": True, "on": True, "kind": None, "request_id": None, "power_off_failed": False,
                           "hdmi": "connected", "power": "on", "mock": True}
     r.run(9)
@@ -154,9 +154,47 @@ def test_still_undetected_after_warmup_is_a_failure():
     r = Rig()
     r.hdmi.state = "disconnected"
     r.p.show(TEST, "r1")
-    r.run(14)
+    r.run(19)
+    assert not r.events and r.power.on
+    r.run(2)
     assert r.names() == [("show_result", "r1", "hdmi_disconnected")] and not r.power.on
     assert r.p.last_error == "hdmi_disconnected"
+
+
+def test_no_framebuffer_without_hdmi_is_reported_as_unplugged(monkeypatch):
+    r = Rig(power=NoPower())
+    monkeypatch.setattr(r.screen, "available", lambda: False)
+    r.hdmi.state = "disconnected"
+    assert r.p.show(TEST).cause == "hdmi_disconnected" == r.p.view()["reason"]
+
+
+@pytest.mark.parametrize("appears", [5, 15])  # 暖機中，或暖機完還在等的時候
+def test_power_key_goes_out_before_the_framebuffer_exists(monkeypatch, appears):
+    """關著的投影機可能不被偵測到，那時沒有畫面記憶體：先開機，等它出現再畫。"""
+    r = Rig()
+    there = []
+    monkeypatch.setattr(r.screen, "available", lambda: bool(there))
+    r.hdmi.state = "disconnected"
+    assert r.p.show(TEST, "r1").ok and r.power.on and not r.screen.on
+    r.run(appears)
+    r.hdmi.state = "connected"
+    assert r.p.show(TEST, "r2").ok  # 剛接上，畫面記憶體還沒好
+    there.append(1)
+    r.run(1)
+    assert r.screen.on, "一出現就先變黑"
+    r.run(6)
+    assert r.names() == [("show_result", "r1", "superseded"), ("show_result", "r2", None)]
+
+
+def test_connected_but_no_framebuffer_ever(monkeypatch):
+    r = Rig()
+    monkeypatch.setattr(r.screen, "available", lambda: False)
+    assert r.p.show(TEST).cause == "screen_unavailable" and not r.power.on
+    r.hdmi.state = "disconnected"
+    r.p.show(TEST, "r1")
+    r.hdmi.state = "connected"
+    r.run(21)
+    assert r.names() == [("show_result", "r1", "screen_unavailable")] and not r.power.on and not r.p.view()["on"]
 
 
 def test_unplugged_while_showing_but_a_blip_is_ignored():
@@ -400,3 +438,24 @@ def test_low_battery_turns_off_and_refuses_until_it_recovers():
     assert r.p.show(CARD, "r3").ok
     r.p.set_low_battery(True)  # 暖機中：從沒顯示過，只有 show_result
     assert r.names()[-1] == ("show_result", "r3", "low_battery") and not r.power.on
+
+
+def test_framebuffer_that_appears_late_with_a_real_child(tmp_path):
+    """真的子行程：檔案在暖機中才出現，之後照常畫、照常變黑。"""
+    (tmp_path / "stride").write_text(str(W * 4))
+    dev, hdmi, power, events = tmp_path / "fb0", MockHdmi("disconnected"), MockPower(), []
+    p = Projector(ProcessStage(FbScreen, str(dev), str(tmp_path), fake_ioctl), hdmi, power,
+                  Settings(enabled=True, warmup_s=0.3), lambda *a: events.append(a))
+    try:
+        assert p.show(TEST, "r1").ok and power.on
+        p.step()
+        dev.write_bytes(b"\xee" * W * H * 4)
+        hdmi.state = "connected"
+        end = time.monotonic() + 20
+        while not events and time.monotonic() < end:
+            p.step()
+            time.sleep(0.02)
+        assert [e[1:4] for e in events] == [("show_result", "r1", None)] and lit(dev)
+    finally:
+        p.close()
+    assert not lit(dev) and not power.on

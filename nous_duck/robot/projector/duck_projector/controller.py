@@ -20,6 +20,7 @@ from .settings import Settings
 log = logging.getLogger("duck_projector")
 
 DRAW_S = 15.0  # 自訂：畫一張加讀回最多等多久。Pi 上要多久還沒量
+SCREEN_WAIT_S = 10.0  # 自訂：暖機完還沒偵測到 HDMI、或畫面記憶體還沒出現，最多再等多久
 HDMI_LOST_S = 2.0  # 自訂：HDMI 連續這麼久沒有裝置才算斷線
 OFF, WARMING, DRAWING, SHOWING = "off", "warming", "drawing", "showing"
 
@@ -61,6 +62,7 @@ class Projector:
         self._shown: _Job | None = None  # 最後成功顯示的
         self._busy = False  # stage 還在畫
         self._redraw = False
+        self._opened = False  # stage 已經打開
         self._on_at = self._ready_at = self._shown_at = self._draw_at = 0.0
         self._lost_at: float | None = None
         self._broken: str | None = None  # 開電源或開畫面時就失敗了
@@ -78,15 +80,15 @@ class Projector:
             return "projector_disabled"
         if self.low_battery:
             return "low_battery"
-        if not self.stage.available():
-            return "screen_unavailable"
         why = font_problem()
         if why:
             return why
-        if self.state in (OFF, WARMING) and self.power.controls:
-            return None  # 還沒給電或正在開機的投影機可能偵測不到，等暖機完再看
         hdmi = self.hdmi.status()
-        return None if hdmi == CONNECTED else "hdmi_disconnected" if hdmi == DISCONNECTED else "hdmi_unknown"
+        if hdmi == CONNECTED:  # 有接卻沒有畫面記憶體才是畫面壞了；暖機中可能剛接上，等一下
+            return None if self.state == WARMING or self.stage.available() else "screen_unavailable"
+        if self.state in (OFF, WARMING) and self.power.controls:
+            return None  # 還沒給電或正在開機的投影機可能偵測不到，那時也沒有畫面記憶體；等暖機完再看
+        return "hdmi_disconnected" if hdmi == DISCONNECTED else "hdmi_unknown"
 
     def show(self, params: dict, request_id: str | None = None, origin: str = "nous") -> Reply:
         why = self.blocked()
@@ -110,14 +112,15 @@ class Projector:
                 self.power.set(True)
                 self.power_off_failed = False
                 self._ready_at = now + self.power.ready_in(self.settings.warmup_s)
-                self.stage.start()
+                self._open()
             except PowerError:
                 self._broken = "power_failed"  # 下一次 step 才回報，`ack` 才會排在結果前面
             except ScreenError as exc:
                 self._broken = exc.cause
         elif self.state != WARMING:
             self._redraw = True
-        return Reply(True, expect_s=round(max(0.0, self._ready_at - now) + 2 * DRAW_S, 1))
+        warm = max(0.0, self._ready_at - now) + SCREEN_WAIT_S if self.state == WARMING else 0.0
+        return Reply(True, expect_s=round(warm + 2 * DRAW_S, 1))
 
     def off(self, reason: str = "requested") -> bool:
         """關掉。本來就關著回 False，什麼都不做。"""
@@ -157,8 +160,17 @@ class Projector:
         if s.max_on_s and now - self._on_at >= s.max_on_s:
             return self._end("max_on", "timeout")
         if self.state == WARMING:
+            try:
+                self._open()  # 畫面記憶體要偵測到 HDMI 之後才會出現；一出現就先變黑
+            except ScreenError as exc:
+                return self._fail(exc.cause)
             if now < self._ready_at:
                 return
+            connected = self.hdmi.status() == CONNECTED
+            if not (connected and self._opened):
+                if now - self._ready_at < SCREEN_WAIT_S:
+                    return
+                return self._fail("screen_unavailable") if connected else self._end("hdmi_disconnected", "hdmi_disconnected")
             self._draw(now)
         if self._lost(now):
             return self._end("hdmi_disconnected", "hdmi_disconnected")
@@ -227,6 +239,11 @@ class Projector:
     def _power_stuck(self) -> None:
         self.power_off_failed, self.last_error = True, "power_off_failed"
         log.error("投影機的電源關不掉")
+
+    def _open(self) -> None:
+        if not self._opened and self.stage.available():
+            self._opened = True
+            self.stage.start()
 
     def _draw(self, now: float) -> None:
         self.stage.draw(self._job.content, self.settings)
