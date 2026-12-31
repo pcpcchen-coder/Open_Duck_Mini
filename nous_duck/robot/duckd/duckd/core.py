@@ -201,6 +201,9 @@ class Duckd:
         self.player = GesturePlayer()
         self.presence = PresenceState()
         self.presence_motion = False
+        #: 閒置小動作被什麼叫停："stop"、"manual"（手動接手，頭留在原地）到下次 presence 改變或
+        #: 自動接手為止；"link_lost" 到連回來為止。None＝沒有
+        self._idle_halt: str | None = None
         #: 頭部優先順序（ADR-0014 補充 §F）：look／具名動作的停留期間，presence 不接手。
         #: {"kind": "look"|"gesture", "until": 時間, "request_id": …}；None＝沒有
         self.head_hold: dict | None = None
@@ -797,6 +800,7 @@ class Duckd:
         d = self.arbiter.stop(now)
         self._cancel_gesture("stop")
         self.presence_motion = False
+        self._idle_halt = "stop"
         self._clear_hold("stop")
         self._end_tracking()
         return d
@@ -1019,6 +1023,7 @@ class Duckd:
             self._spoke_at = now
         if changed:
             self._presence_since = now
+            self._idle_halt = None
             if self.head_hold is None:  # 停留中不打開；停留結束時 _clear_hold 會交還
                 self.presence_motion = True
             self._state_dirty = True
@@ -1186,6 +1191,7 @@ class Duckd:
 
         借出前是停放或手動接手的不走這裡，照舊只在原地出力；緊急停止時 `engage` 已經拒絕。"""
         self._auto_engaged = True
+        self._idle_halt = None
         self._auto_idle_since = None
         self.auto_engage.update(state="engaged", reason="")
         if self._awake_hold_wants(now) and self._awake_veto(now, self.reading) is None:
@@ -1220,6 +1226,7 @@ class Duckd:
             self.arbiter.enable_head(actual)
             self._home = dict(actual)
             self._rise_again = None
+            self._idle_halt = "manual"  # 自動接手的呼叫端隨後清掉
             self.parked_since = None
             self.hold_watch.update(state="active", reason="", since=round(now, 2))
             self.reading = self.body.read(now)
@@ -1747,6 +1754,7 @@ class Duckd:
         except EngageError as exc:
             return str(exc)
         self._auto_engaged = True
+        self._idle_halt = None
         self._auto_idle_since = None
         self.auto_engage["engages"] += 1
         self.auto_engage.update(state="engaged", reason="local look")
@@ -2344,6 +2352,46 @@ class Duckd:
         return (self.features["awake_head_up"] and self.presence.state == "idle"
                 and self.awake.period(now)[0] == "awake")
 
+    def _idle_off(self, now: float) -> str | None:
+        """醒著閒置時為什麼沒有東張西望（None＝有，或正準備開始）。順序照 `tick` 的頭部仲裁鏈。"""
+        a, h = self.arbiter, self.head_hold
+        return (
+            "estop" if a.estop_reason else
+            "fallen" if a.fallen else
+            "parked" if self.parked else
+            "releasing" if self._releasing_until is not None else
+            "not_engaged" if not a.head_enabled or self.reading is None or not self.reading.engaged else
+            "rising" if self._rise is not None else
+            "gesture" if self.player.active or (h is not None and h["kind"] == "gesture") else
+            "photo" if self.photos.head_frozen() else
+            "tracking" if self.tracking != "none" else
+            "hold" if h is not None and now < h["until"] else
+            "conversation" if self.presence.state in CONVERSATION_STATES else
+            "nav_look" if self._nav_requested(now) or self._look_up_held else
+            "presence" if self.presence.state != "idle" else
+            "rest_period" if self.awake.period(now)[0] != "awake" else
+            "feature_off" if not (self.features["awake_head_up"] and self.features["presence_head_motion"]) else
+            None if self.presence_motion else
+            "stopped" if self._idle_halt == "stop" else
+            "link_lost" if self._idle_halt == "link_lost" and not a.lease_ok else
+            "rise_retry" if self._rise_again is not None else  # 什麼時候再抬、最多幾次由 `_rise_again_step` 決定
+            "manual" if not self._auto_engaged or self._idle_halt == "manual" else None)
+
+    def _glance_view(self, now: float) -> dict:
+        """`state`：on＝在動（含先看正前方的 20～40 秒），其他是沒在動的原因。`reach_deg`：左右實際轉得到的範圍，
+        接手視窗以接手時的位置為中心，接手時頭偏一邊就會比設定的小。"""
+        g, off = self.glance, self._idle_off(now)
+        p, y = g._current(now) if off is None else (0.0, 0.0)
+        reach = None
+        if self.arbiter.head_enabled:
+            lo, hi = self.arbiter.head_bounds("head_yaw")
+            reach = [round(math.degrees(max(lo, -g.yaw_max)), 1), round(math.degrees(min(hi, g.yaw_max)), 1)]
+        return {"state": off or "on",
+                "next_in_s": None if off or g._next is None else round(max(0.0, g._next - now), 1),
+                "yaw_max_deg": round(math.degrees(g.yaw_max), 1), "pitch_max_deg": round(math.degrees(g.pitch_max), 1),
+                "reach_deg": reach,
+                "now_deg": {"head_pitch": round(math.degrees(p), 1), "head_yaw": round(math.degrees(y), 1)}}
+
     def _awake_hold_wants(self, now: float) -> bool:
         """醒著時段整天抬頭（使用者 2026-12-21「抬到電壓偏低才放下」，整合線轉述）：醒著時段、開關開著就自己接手、
         閒置不放；在不在充電座上都一樣（不需要充電量測）。放下只靠 `_awake_veto`（電池預警、過熱、頭部保護），不看抬了多久。"""
@@ -2382,14 +2430,11 @@ class Duckd:
         period, reason = self.awake.period(now)
         r = self.reading
         veto = self._awake_veto(now, r) if r is not None else None
-        p, y = (self.glance._current(now) if self._awake_idle(now) else (0.0, 0.0))
         return {"rest_guard": self.rest_guard_view(now),
                 "enabled": self.features["awake_head_up"], "period": period, "reason": reason,
                 "clock_synced": self.awake.synced(now), "window": self.awake.window_text(),
                 "idle_pose": "talk" if self._awake_idle(now) else "level",
-                "glance": {"yaw_max_deg": round(math.degrees(self.glance.yaw_max), 1),
-                           "pitch_max_deg": round(math.degrees(self.glance.pitch_max), 1),
-                           "now_deg": {"head_pitch": round(math.degrees(p), 1), "head_yaw": round(math.degrees(y), 1)}},
+                "glance": self._glance_view(now),
                 "docked_charging": self.docked_charging,
                 "all_day": {"wants": self._awake_hold_wants(now), "veto": veto,
                                  "engaged_s": None if self._awake_engaged_since is None
@@ -2482,6 +2527,7 @@ class Duckd:
                 log.warning("對話時讓頭出力：接手失敗（%s），%d 秒後再試", why, AUTO_RETRY_S)
                 return
             self._auto_engaged = True
+            self._idle_halt = None
             self._awake_engaged_since = now if hold else None
             st["engages"] += 1
             st.update(state="engaged", reason="")
@@ -2984,6 +3030,10 @@ class Duckd:
             if self._look_up_held:
                 self._look_up_step(now)
 
+            if not self.presence_motion and self._idle_off(now) is None:
+                # 醒著閒置、頭是自己接手的、沒有別人在用：不必等 presence 改變（開機後可能一直沒有對話）。先看正前方一陣子
+                self.glance.reset()
+                self.presence_motion = True
             if r.engaged and a.head_enabled:
                 if self._releasing_until is not None:
                     # 沒出力就回不去：不等了，直接釋放
@@ -3068,6 +3118,7 @@ class Duckd:
                     if self.eyes is not None:  # 斷線：這段話的情緒、有時限的表情都不留（ADR-0023 §3）
                         self.eyes.presence_changed("idle")
                     self.presence_motion = False
+                    self._idle_halt = self._idle_halt or "link_lost"  # 先前喊過停的照舊算喊停
                     self._local_wake_until = None
                 self._event(name, **fields)
                 self._state_dirty = True

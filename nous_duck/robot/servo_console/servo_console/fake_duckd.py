@@ -356,7 +356,10 @@ class FakeDuckd:
                                "tail_s": 30.0, "blocked": dict(g["blocked"]), "last": g["last"]},
                 "enabled": a["enabled"], "period": a["period"], "reason": a["reason"], "clock_synced": a["clock_synced"],
                 "window": list(AWAKE_WINDOW), "idle_pose": "talk" if idle else "level",
-                "glance": {"yaw_max_deg": GLANCE_YAW_MAX_DEG, "pitch_max_deg": GLANCE_PITCH_MAX_DEG,
+                # state 簡化：真的 duckd 會分出更多沒在動的原因（core._idle_off）
+                "glance": {"state": "not_engaged" if not self.engaged else "on" if idle else "rest_period",
+                           "next_in_s": None, "reach_deg": [-GLANCE_YAW_MAX_DEG, GLANCE_YAW_MAX_DEG],
+                           "yaw_max_deg": GLANCE_YAW_MAX_DEG, "pitch_max_deg": GLANCE_PITCH_MAX_DEG,
                            "now_deg": {"head_pitch": p, "head_yaw": y}},
                 "docked_charging": None,  # 和真的 duckd 一樣：沒有充電量測
                 "all_day": {"wants": a["enabled"] and a["period"] == "awake", "veto": None, "engaged_s": None, "break_remaining_s": None, "last_rest": None},
