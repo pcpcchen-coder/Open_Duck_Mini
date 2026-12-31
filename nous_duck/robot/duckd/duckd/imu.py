@@ -18,8 +18,10 @@
   零點偏差由 `track_core` 重估，兩個都好之前履帶一律不能開；停掉的任務**不會**自動續走。
   `REINIT_WINDOW_S` 內前 `REINIT_MAX` 次立刻做；再重置就和上一次隔滿 `REINIT_COOLDOWN_S` 才做，一直重複、不放棄
   （2026-12-28；原本 3 次後停止重試，要重啟 duckd 才恢復，那是我們自訂的限制）。冷卻中沒有航向也沒有傾角，履帶照樣不能開。
-- 打不開（沒有函式庫、I2C 被占用、沒接）：照實記下原因，履帶一律 `imu_unavailable` 不能開；不自動重試
-  （重開 duckd 才會再試）。
+- **啟動時打不開也會自動重試**（2026-12-31；原本要重啟 duckd 才會再試，也是我們自訂的限制）：由讀取執行緒重開，
+  不占控制迴圈。次數與間隔和上面的重新初始化**共用同一套**（`_attempts`、`_cooldown_until`）：前 `REINIT_MAX` 次隔
+  `RESET_CONFIRM_S`，之後隔 `REINIT_COOLDOWN_S`，不放棄。連上之前沒有航向也沒有傾角，履帶照樣不能開；連上之後一樣要連續
+  `SETTLE_S` 都有效、零點偏差靜止估好才行。
 
 驗證層級：單元測試＋假的 BNO055（`FakeBno055`，mock）。**這個檔沒有在實機跑過**；實機讀法只有台架工具與
 A 線的實驗腳本驗過（陀螺儀 z 軸、單位、正負號）。
@@ -69,7 +71,18 @@ REINIT_LOG_EVERY = 20
 
 
 class ImuOpenError(Exception):
-    pass
+    """`code`：給狀態與 log 用的代碼（例外類別，有 errno 就加上），不放例外的原文。"""
+
+    def __init__(self, message: str, code: str = "open_failed"):
+        super().__init__(message)
+        self.code = code
+
+
+def error_code(exc: BaseException) -> str:
+    if isinstance(exc, ImuOpenError):
+        return exc.code
+    errno = getattr(exc, "errno", None)
+    return type(exc).__name__ + (f":{errno}" if isinstance(errno, int) else "")
 
 
 def chip_state(dev) -> dict:
@@ -91,17 +104,8 @@ def open_bno055():
         import board
         import busio
     except ImportError as exc:
-        raise ImuOpenError(f"沒有 adafruit_bno055／Blinka（{exc}）") from exc
-    try:
-        i2c = busio.I2C(board.SCL, board.SDA)
-        dev = adafruit_bno055.BNO055_I2C(i2c)
-        time.sleep(0.5)
-    except Exception as exc:  # noqa: BLE001
-        raise ImuOpenError(f"BNO055 打不開：{type(exc).__name__}: {exc}（控制台是不是開著 I2C？）") from exc
-    version = getattr(adafruit_bno055, "__version__", "?")
-    note = f"BNO055（adafruit_bno055 {version}）"
-    if version != CHECKED_VERSION:
-        note += f"；⚠ 單位 rad/s 只在 {CHECKED_VERSION} 核對過"
+        raise ImuOpenError(f"沒有 adafruit_bno055／Blinka（{exc}）", "no_library") from exc
+    i2c = None
 
     def close() -> None:
         try:
@@ -109,6 +113,17 @@ def open_bno055():
         except Exception:  # noqa: BLE001
             pass
 
+    try:
+        i2c = busio.I2C(board.SCL, board.SDA)
+        dev = adafruit_bno055.BNO055_I2C(i2c)
+        time.sleep(0.5)
+    except Exception as exc:  # noqa: BLE001
+        close()  # 會一直重試：這次開的匯流排要放掉，不能越積越多
+        raise ImuOpenError(f"BNO055 打不開：{type(exc).__name__}: {exc}", error_code(exc)) from exc
+    version = getattr(adafruit_bno055, "__version__", "?")
+    note = f"BNO055（adafruit_bno055 {version}）"
+    if version != CHECKED_VERSION:
+        note += f"；⚠ 單位 rad/s 只在 {CHECKED_VERSION} 核對過"
     return dev, close, note
 
 
@@ -140,7 +155,6 @@ class DuckdImu:
         self.clock = clock
         self._today = today
         self.calibration: ImuCalibrationStatus = load_imu_calibration(calibration_path)
-        self.gyro: BackgroundGyro | None = None
         self.error: str | None = None
         self.note = ""
         self._dev = None
@@ -152,10 +166,11 @@ class DuckdImu:
         self._gyro_valid_t: float | None = None  # 最近一次讀到有效陀螺儀值的時間（空值不算）
         self._tilt: tuple[float, float] | None = None  # (角度, 時間)：最近一筆有效的
         self.extra_errors = 0
+        self._opener = opener
         self._reinit = reinit
         self._bad_t0: float | None = None  # 這一串「有回應但不在 NDOF」從什麼時候開始、幾次
         self._bad_n = 0
-        self._attempts: list[float] = []  # REINIT_WINDOW_S 內重新初始化的時間
+        self._attempts: list[float] = []  # REINIT_WINDOW_S 內開啟與重新初始化的時間（兩條路共用）
         self._settling = False  # 重新初始化之後，還沒連續有效滿 SETTLE_S
         self._settle_t0: float | None = None
         self._settle_skips = 0  # 等穩定時故意不給航向的筆數（不算讀取錯誤）
@@ -164,17 +179,57 @@ class DuckdImu:
         self._resets_day: tuple[datetime.date, int] | None = None  # (日期, 那天重置幾次)
         # count＝重新初始化幾次；resets＝重置幾次（從重置到恢復算一次）。都從 duckd 啟動算起
         self.reinit = {"count": 0, "failed": 0, "last_t": None, "last_state": None, "resets": 0}
-        try:
-            self._dev, self._close, self.note = opener()
-        except ImuOpenError as exc:
-            self.error = str(exc)
-            log.error("IMU：%s；履帶不能開（移動一律要參考 BNO055）", self.error)
-            return
+        self.opens = {"attempts": 0, "failed": 0, "last_error": None}  # 開啟（含啟動那一次）
+        self._closed = False
+        # 打不開也要有來源：之後連上了，履帶才拿得到航向。連上之前 `read` 一律是 None
         self.gyro = BackgroundGyro(self._read_rate, scale=self.calibration.scale, clock=clock,
-                                   name=f"陀螺儀 z 軸積分（duckd 背景讀取，{self.note}）")
+                                   name="陀螺儀 z 軸積分（duckd 背景讀取，BNO055 還沒連上）")
+        if self._try_open():
+            self._settling = False  # 啟動就開好：照舊不用等，也不占重試次數
+            self._attempts.clear()
+        log.warning("IMU：%s", self.calibration.describe())
         if start_thread:
             self.gyro.start()
-        log.warning("IMU：%s；%s", self.note, self.calibration.describe())
+
+    def _cooldown_until(self, now: float) -> float | None:
+        """開啟與重新初始化共用的節流：`REINIT_WINDOW_S` 內滿 `REINIT_MAX` 次就要和上一次隔滿 `REINIT_COOLDOWN_S`。
+        回傳冷卻到什麼時候；None＝現在就可以做。"""
+        self._attempts = [t for t in self._attempts if now - t < REINIT_WINDOW_S]
+        if len(self._attempts) >= REINIT_MAX and now - self._attempts[-1] < REINIT_COOLDOWN_S:
+            return self._attempts[-1] + REINIT_COOLDOWN_S
+        return None
+
+    def _try_open(self) -> bool:
+        """開 BNO055：啟動時一次，失敗後由讀取執行緒照節流再試。回傳這次有沒有開成功。"""
+        now = self.clock()
+        if self._retry_at is not None and now < self._retry_at:
+            return False
+        self._attempts.append(now)
+        with self._lock:
+            self.opens["attempts"] += 1
+            n = self.opens["attempts"]
+        try:
+            dev, close, note = self._opener()
+        except Exception as exc:  # noqa: BLE001 開啟的錯誤種類很多，一律記代碼、之後再試
+            code, now = error_code(exc), self.clock()
+            with self._lock:
+                self.opens["failed"] += 1
+                self.opens["last_error"] = code
+            self.error = f"BNO055 打不開（{code}）"
+            self._retry_at = self._cooldown_until(now) or now + RESET_CONFIRM_S
+            log.log(logging.WARNING if n <= REINIT_MAX or n % REINIT_LOG_EVERY == 0 else logging.DEBUG,
+                    "IMU：打不開（%s），第 %d 次，%.1f s 後再試；連上之前履帶不能開", code, n, self._retry_at - now)
+            return False
+        self._close = close
+        if self._closed:  # 開到一半 duckd 要停了
+            close()
+            return False
+        self.note, self.error, self._retry_at = note, None, None
+        self.gyro.name = f"陀螺儀 z 軸積分（duckd 背景讀取，{note}）"
+        self._settling, self._settle_t0 = True, None
+        self._dev = dev
+        log.warning("IMU：%s 連上了（第 %d 次）", note, n)
+        return True
 
     @property
     def scale_source(self) -> str:
@@ -184,6 +239,10 @@ class DuckdImu:
 
     def _read_rate(self) -> float | None:
         """讀取執行緒每個週期呼叫：讀 gyro（z 給航向），再輪流讀一項畫面用的值。丟例外＝這一筆讀不到。"""
+        if self._dev is None:  # 還沒連上：不算讀取錯誤，狀態看 `open`
+            self._settle_skips += 1
+            self._try_open()
+            return None
         try:
             g = self._dev.gyro
             valid = g is not None and all(x is not None and math.isfinite(x) for x in g)
@@ -223,7 +282,7 @@ class DuckdImu:
                 return None
             self._settling = self._down = False
             self._retry_at = None
-            log.warning("IMU：重新初始化後連續 %g s 有效，恢復給航向（零點偏差要靜止重估才能開車）", SETTLE_S)
+            log.warning("IMU：連上或重新初始化後連續 %g s 有效，恢復給航向（零點偏差要靜止重估才能開車）", SETTLE_S)
         return float(g[2])
 
     def _check_reset(self) -> bool:
@@ -242,7 +301,7 @@ class DuckdImu:
             return False
         self._bad_t0, self._bad_n = None, 0
         regs = "操作模式 0x{mode:02X}、系統狀態 0x{sys_status:02X}、系統錯誤 0x{sys_error:02X}".format(**state)
-        self._attempts = [t for t in self._attempts if now - t < REINIT_WINDOW_S]
+        cooldown = self._cooldown_until(now)
         fresh = not self._down  # 這是新的一次重置，不是上一次還沒救回來
         with self._lock:
             self.reinit["last_state"] = state
@@ -251,13 +310,13 @@ class DuckdImu:
                 self.reinit["resets"] += 1
                 day = self._today()
                 self._resets_day = (day, 1 + (self._resets_day[1] if self._resets_day and self._resets_day[0] == day else 0))
-        if len(self._attempts) >= REINIT_MAX and now - self._attempts[-1] < REINIT_COOLDOWN_S:
+        if cooldown is not None:
             # 冷卻中也算「還沒恢復」：萬一晶片自己回來，照樣要連續有效滿 SETTLE_S、零點偏差重估
             self._settling, self._settle_t0 = True, None
-            self._retry_at = self._attempts[-1] + REINIT_COOLDOWN_S
+            self._retry_at = cooldown
             self.gyro.new_epoch()
             log.log(logging.WARNING if fresh or len(self._attempts) == REINIT_MAX else logging.DEBUG,
-                    "IMU：晶片又重置（%s），%g 分鐘內已經重新初始化 %d 次，冷卻 %.0f s 後再試；這段時間履帶不能開",
+                    "IMU：晶片又重置（%s），%g 分鐘內已經開啟或重新初始化 %d 次，冷卻 %.0f s 後再試；這段時間履帶不能開",
                     regs, REINIT_WINDOW_S / 60, len(self._attempts), self._retry_at - now)
             return False
         self._retry_at = None
@@ -288,19 +347,31 @@ class DuckdImu:
         """重置與重新初始化的現況（`imu-status` 的 `reinit`、`status` 的 `imu`）。
 
         `state`：`normal`＝沒有在處理重置（不代表有讀值，讀值看 `ok`）；`settling`＝剛重新初始化，等連續有效；
-        `cooldown`＝等 `retry_in_s` 秒後再試。`resets_today` 是今天、而且這次 duckd 啟動以來的次數。"""
+        `not_open`＝啟動後還沒連上（看 `open_view`）；`cooldown`＝等 `retry_in_s` 秒後再試。
+        `resets_today` 是今天、而且這次 duckd 啟動以來的次數。"""
         now = self.clock() if now is None else now
         with self._lock:
             out = dict(self.reinit)
             day = self._resets_day
         last_t, retry_at, settling = out.pop("last_t"), self._retry_at, self._settling
         # 冷卻時間到了、還在確認是不是重置（約 0.5 s）：照樣是 cooldown、0 秒
-        out.update(state="cooldown" if retry_at is not None else "settling" if settling else "normal",
+        out.update(state="not_open" if self._dev is None else "cooldown" if retry_at is not None
+                   else "settling" if settling else "normal",
                    retry_in_s=None if retry_at is None else round(max(0.0, retry_at - now), 1),
                    resets_today=day[1] if day is not None and day[0] == self._today() else 0,
                    settling=settling and retry_at is None,
                    last_age_s=None if last_t is None else round(now - last_t, 1))
         return out
+
+    def open_view(self, now: float | None = None) -> dict:
+        """啟動時開 BNO055 的現況（`imu-status` 的 `open`、`status` 的 `imu.open`）。`opened` 只表示開成功過，
+        現在有沒有讀值看 `ok`；`retries` 不含啟動那一次；`last_error` 是上次失敗的代碼，連上後留著。"""
+        now = self.clock() if now is None else now
+        with self._lock:
+            o = dict(self.opens)
+        opened, retry_at = self._dev is not None, self._retry_at
+        return {"opened": opened, "retries": max(0, o["attempts"] - 1), "failed": o["failed"], "last_error": o["last_error"],
+                "retry_in_s": None if opened or retry_at is None else round(max(0.0, retry_at - now), 1)}
 
     def summary(self, now: float | None = None) -> dict:
         """給 `duckd-ctl status` 的簡短版：有沒有讀值、重置處理到哪裡。"""
@@ -308,7 +379,7 @@ class DuckdImu:
         with self._lock:
             valid_t = self._gyro_valid_t
         return {"ok": valid_t is not None and now - valid_t <= STALE_S and not self._settling,
-                "error": self.error, "reinit": self.reinit_view(now)}
+                "error": self.error, "open": self.open_view(now), "reinit": self.reinit_view(now)}
 
     def status(self, now: float | None = None, heading: dict | None = None) -> dict:
         """imu-status：J 線計畫 §3 的欄位。`heading` 是 track_core 的 heading_snapshot（有的話補 bias_ready）。"""
@@ -318,13 +389,11 @@ class DuckdImu:
                 "bias_ready": None if heading is None else heading.get("bias_ready"),
                 "verification": "unit tests + fake BNO055 only (duckd); gyro z read method verified on hardware "
                                 "by the bench tools / A-line experiments"}
-        if self.gyro is None:
-            return {"ok": False, "error": self.error or "IMU 沒有打開", **base}
         with self._lock:
             g3 = self._gyro3
             valid_t = self._gyro_valid_t
             extra = dict(self._extra)
-        reinit = self.reinit_view(now)
+        reinit, opens = self.reinit_view(now), self.open_view(now)
 
         def field(name, nd):
             got = extra.get(name)
@@ -352,6 +421,7 @@ class DuckdImu:
             "temperature_c": None if temp is None else int(temp),
             "samples": self.gyro.samples,
             "read_errors": self.gyro.errors - self._settle_skips,
+            "open": opens,
             "reinit": reinit,
             "last_error": self.gyro.last_error or None,
             "extra_errors": self.extra_errors,
@@ -359,8 +429,12 @@ class DuckdImu:
             **base,
         }
         if not fresh:
-            if reinit["state"] == "cooldown":
+            if not opens["opened"]:
+                out["error"] = f"{self.error or 'BNO055 還沒連上'}，已重試 {opens['retries']} 次，{opens['retry_in_s'] or 0:.0f} 秒後再試"
+            elif reinit["state"] == "cooldown":
                 out["error"] = f"IMU 一直重置（累計 {reinit['resets']} 次），冷卻中，{reinit['retry_in_s']:.0f} 秒後再試"
+            elif reinit["settling"] and not reinit["resets"]:
+                out["error"] = f"BNO055 剛連上，等連續 {SETTLE_S:g} s 有效"
             elif reinit["settling"]:
                 out["error"] = f"IMU 重置過（累計 {reinit['resets']} 次），重新初始化後等連續 {SETTLE_S:g} s 有效"
             elif g3 is not None and now - g3[0] <= STALE_S:
@@ -370,7 +444,7 @@ class DuckdImu:
         return out
 
     def close(self) -> None:
-        if self.gyro is not None:
-            self.gyro.close()
+        self._closed = True
+        self.gyro.close()
         if self._close is not None:
             self._close()

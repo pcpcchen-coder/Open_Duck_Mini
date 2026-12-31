@@ -578,10 +578,10 @@ def test_imu_open_failure_reported(tmp_path):
     def opener():
         raise ImuOpenError("BNO055 打不開（fixture）")
     imu = DuckdImu(opener=opener, calibration_path=tmp_path / "none.json", start_thread=False)
-    assert imu.gyro is None
     st = imu.status(0.0)
     assert not st["ok"] and "打不開" in st["error"]
-    t, bus, _ = rig(tmp_path, gyro=False)  # __main__ 照樣 required=True、heading=None
+    t, bus, _ = rig(tmp_path, gyro=False)
+    t.core.set_heading(imu.gyro, required=True)  # 和 __main__ 一樣：來源照接，還沒有讀值
     now = run(t, 0.0, 1.2)
     assert t.start(now)["reason"] == "imu_unavailable"
 
