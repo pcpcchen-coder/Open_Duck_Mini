@@ -46,8 +46,8 @@ SPEED_CAP_MPS = 0.11
 #: 設定頁的 key：整數公分／秒（除以 100 就是 m/s）。E 線與 A 線 2026-12-27 對齊
 SPEED_KEY = "motion.voice_speed_cm_s"
 #: 出發前的電壓（濾波後，頭出力中）至少要多少。使用者 2026-12-25：「把門檻降低到7.2V」（原本和導航同一個 7.8 V）。
-#: 只用在這裡；導航與委託單的出發門檻不變（voice_mission.START_MIN_V）。行駛中 `TrackDrive` 的低電壓停車（預設 7.3 V）
-#: 也不變，所以接近 7.2 V 時可能受理了、走沒幾步就停（`failed`、`low_voltage`）。
+#: 只用在這裡；導航與委託單是 voice_mission.START_MIN_V。2027-01-01 起都是預設值，設定頁可調（`volt_limits`）。
+#: 行駛中 `TrackDrive` 的低電壓停車（預設 7.3 V）比它高，所以接近 7.2 V 時可能受理了、走沒幾步就停（`failed`、`low_voltage`）。
 START_MIN_V = 7.2
 #: 等「停止句在聽」與履帶可以開始，最多多久（Nous 的 ack 逾時是 1.5 s）
 ARM_MAX_S = 1.0
@@ -170,7 +170,7 @@ class VoiceMoves:
         code = c.missions._presence_code(now) or self._busy_code(now)
         if code is None and c._releasing_until is not None:
             code = "head_not_engaged"  # 頭正在放下：等一下履帶會被一起停掉
-        code = code or c.missions._body_code(now, START_MIN_V)
+        code = code or c.missions._body_code(now, c.volts.voice_start_v)
         if code is not None:
             return Decision(False, ack_reason(code), code, cause=code)
         return None
@@ -195,7 +195,7 @@ class VoiceMoves:
             return a.block[0]
         if c._releasing_until is not None:
             return "head_not_engaged"
-        code = c.missions._body_code(now, START_MIN_V)
+        code = c.missions._body_code(now, c.volts.voice_start_v)
         if code is not None:
             return code
         # 開履帶時才查的（`_arm_step`）：航向的 imu_* 會以 not_started 拒絕，detail 是這個代碼

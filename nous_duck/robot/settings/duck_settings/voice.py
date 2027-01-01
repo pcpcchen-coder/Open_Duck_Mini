@@ -131,6 +131,8 @@ def not_voice_reason(s: schema.Setting) -> str:
         return "各軸的上下限要在設定頁一軸一軸調"
     if s.key.startswith("privacy."):
         return "隱私設定還沒開放語音收緊這一項"
+    if s.key in schema.VOLT_KEYS:
+        return "電壓門檻只能在設定頁改"
     if s.type == "enum":
         return "選項類的設定還不能用語音改"
     if s.key.startswith("hearing.") or s.advanced:

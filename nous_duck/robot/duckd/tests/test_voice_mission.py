@@ -16,6 +16,8 @@ from duckd.voice_mission import NavConfig
 
 
 class FakeTracks:
+    low_v_stop_v = 7.3  # 設定頁回報用
+
     def __init__(self):
         self.stops = []
         self.last_stop = None

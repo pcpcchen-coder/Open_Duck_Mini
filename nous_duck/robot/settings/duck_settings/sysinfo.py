@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 # ---- 門檻（照抄，出處見右邊；tests/test_sysinfo.py 會讀原檔核對沒有走樣）
-VOLT_WARN_V = 6.6   # duckd/limits.py VOLT_REFUSE_V（duckd 不接新動作）＝ servo_console VOLT_WARN_V
+VOLT_WARN_V = 6.6   # 預設值（設定頁 power.refuse_volt 可調）：duckd/limits.py VOLT_REFUSE_V（duckd 不接新動作）＝ servo_console VOLT_WARN_V
 VOLT_STOP_V = 6.0   # servo_console/controller.py VOLT_STOP_V（控制台停機）
 LOW_BATTERY_WARN_DEFAULT_V = 7.2  # 快沒電預警線預設（duckd/battery_watch.py WARN_DEFAULT_V；設定頁 eyes.low_battery_warn_v）
 TEMP_WARN_C = 55    # duckd/limits.py TEMP_REFUSE_C（duckd 不接新動作）＝ servo_console TEMP_WARN_C
@@ -229,7 +229,7 @@ def _item(key: str, label: str, value: str, level: str = "info", detail: str = "
 
 
 def view(duckd: dict, pi: dict, seen: ServoSeen, walk_state: str | None = None, version: str = "",
-         low_battery_v: float = LOW_BATTERY_WARN_DEFAULT_V) -> list[dict]:
+         low_battery_v: float = LOW_BATTERY_WARN_DEFAULT_V, refuse_v: float = VOLT_WARN_V) -> list[dict]:
     """頁面最上方那一列，依固定順序。level：ok／warn／bad＝照現成門檻判斷；none＝沒有讀值；info＝沒有門檻、只顯示數字。"""
     now = seen.clock()
     items: list[dict] = []
@@ -238,11 +238,11 @@ def view(duckd: dict, pi: dict, seen: ServoSeen, walk_state: str | None = None, 
     # 舵機電壓
     v = _num(duckd.get("servo_voltage_v")) if reach else None
     if v is not None:
-        lvl = "bad" if v < VOLT_STOP_V else "warn" if v < max(VOLT_WARN_V, low_battery_v) else "ok"
+        lvl = "bad" if v < VOLT_STOP_V else "warn" if v < max(refuse_v, low_battery_v) else "ok"
         if lvl == "bad":
             note = f"低於 {VOLT_STOP_V:g} V：舵機控制台會停機，電池快沒電"
-        elif v < VOLT_WARN_V:
-            note = f"低於 {VOLT_WARN_V:g} V：duckd 不接新動作"
+        elif v < refuse_v:
+            note = f"低於 {refuse_v:g} V：duckd 不接新動作"
         elif lvl == "warn":
             note = (f"低於快沒電預警線 {low_battery_v:g} V（設定頁可調）：該充電了。"
                     "這裡是單次讀值；眼睛的「沒電了」用 10 秒中位數、持續 30 秒才觸發")

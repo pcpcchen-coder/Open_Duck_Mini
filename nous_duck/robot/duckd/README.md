@@ -142,7 +142,7 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 | 租約 | 1.5 s 沒收到 `heartbeat`（或 socket 關了）：停下、送 `link_lost`；恢復後只送 `link_restored`，**不自動繼續** |
 | `stop` | 永遠接受（沒有租約、鎖定中也接受） |
 | 緊急停止 | 鎖住，拒絕所有動作。來源：本機 `duckd-ctl estop`、`SIGUSR1`、後端自動（過熱、低電壓）。**duck-link 沒有解除的指令**，只能在 Pi 上 `duckd-ctl clear-estop`；解除後要 `release` 再 `engage` 才會再出力 |
-| 過熱、低電壓、讀取失敗 | 頭部舵機 ≥ 55 °C、電壓 < 6.6 V、匯流排連續讀取失敗：停下並拒絕新動作（`overheat`／`low_battery`／`hardware_fault`）。≥ 65 °C 或 < 6.0 V 由舵機控制台的核心自動緊急停止（只關頭部扭力） |
+| 過熱、低電壓、讀取失敗 | 頭部舵機 ≥ 55 °C、電壓低於安全門檻（預設 6.6 V，設定頁 `power.refuse_volt` 可調 6.4～7.2）、匯流排連續讀取失敗：停下並拒絕新動作（`overheat`／`low_battery`／`hardware_fault`）。≥ 65 °C 或 < 6.0 V 由舵機控制台的核心自動緊急停止（只關頭部扭力） |
 | 動作庫 | 定義檔超出範圍、插值後超過角速度上限、沒有回到中立：**整個動作拒絕載入**，不偷偷夾限（ADR-0015 §2.4）。只有實機驗證過、硬體設定相符的動作才列給 Nous |
 | 協定以外的操作 | 接手／釋放硬體、扭力、解除緊急停止都只有本機入口；`tests/test_core.py` 檢查指令處理的程式裡沒有這些呼叫 |
 
@@ -183,7 +183,7 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 - 其他啟動參數：`--nav-dir`、`--nav-state-dir`、`--nav-odom-cal`、`--nav-front-camera`（同控制台）；`--dock-installed`（預設關：`return_home` 直接拒絕，`dock_not_installed`；實機回充驗過才加）。
 - 收到指令：
   1. 在場檢查（§3.2）：本機喚醒詞開始的對話還沒結束、這段裡 Nous 送過 presence、心跳租約正常。**不限對話多久**：「本機喚醒後 10 分鐘」的上限 2026-12-28 依使用者決定拿掉（ADR-0032 §1.4）。短距離移動（`move`）與「現在去叫」用同一個檢查，也一起沒有這個上限；
-  2. 身體檢查：頭出力、`filtered_v` ≥ 7.8 V 而且讀值新、throttled 目前位是 0；
+  2. 身體檢查：頭出力、`filtered_v` ≥ 導航的出發門檻（預設 7.8 V，設定頁 `power.nav_start_volt`）而且讀值新、throttled 目前位是 0；
   3. 背景跑 `tapgo check --place`／`--return-home`，**ack 等檢查完才送**（主迴圈不等）。
 - **TTL 與 ack 的時間**：`ttl_ms` 在 duckd **收到指令開始處理時**判斷一次（和其他指令一樣），不是等 `tapgo check` 跑完才判斷；過了 TTL 的指令回 `expired`，不會跑檢查。檢查通常 1～3 s（沒在 Pi 上量過），最久等到 `CHECK_TIMEOUT_S` 20 s，逾時回 `internal`（`detail: check_timeout`）。所以 Nous 等 `go_to`／`return_home` 的 ack 要等得比 `ttl_ms`（5 s）久，最長約 20 s。
 - 拒絕時 ack 的 `reason` 用 duck-link `$defs/reason` 的值，ADR-0032 新增 `not_present`、`no_path`、`forbidden`、`too_far_distance`、`too_far_uncertain`、`dock_not_installed`、`no_dock`、`already_there` 等（protocol PR #317，B／C／A 三方定的對應表在 [protocol README](../../protocol/README.md)）；tapgo 或 duckd 的精確代碼放 `detail`。
@@ -233,7 +233,7 @@ ssh duck-pi4 'sudo systemctl stop duckd'
 - **開關 `features.voice_move` 預設開**（使用者 2026-12-24 決定）。**鴨子放在桌上時請先關掉**：沒有防撞、不會避開桌邊，行駛噪音下停止句的漏聽率也沒量過，聽錯一句就可能開下桌。在地上、旁邊有人時才用。改了立刻生效並重送 hello；行駛中關掉就停車（`walk_done` 是 `stopped`、`operator`）。開關在設定頁的「功能開關」；關掉之後不能用說的打開。
 - **上限**：超過一律拒絕（`out_of_range`），不夾限。只有速度會夾。
 - **直行速度可以設**（使用者 2026-12-27 要求）：設定 `motion.voice_speed_cm_s`，整數公分／秒，預設 6，duckd 夾在 3～11；讀不到就用 6。只管前進、後退，下一次移動生效，正在走的不變。Nous 可以指定更慢，指定更快會夾到設定值（ack `clamped: true`）。原地轉不受影響，維持最多 0.5 rad/s。越快，喊停後走得越遠：推算 0.06 約 6 公分、0.11 約 12 公分（計算值，假設開口到停車指令 1 秒，沒量過）；電量低時也比較容易走沒幾步就因低電壓停車（`failed`、`low_voltage`，`data.cause` 寫哪一種）。0.06 以外的速度**只有單元測試，沒有在語音移動上實機試過**。算法與所有速度上限見[盤點](../../docs/validation/track-speed-limits-2026-12-27.md)。
-- **開始前的檢查**：在場（和用說的出發同一套）、急停、跌倒、`filtered_v` ≥ 7.2 V（使用者 2026-12-25 決定，原本 7.8 V；用說的出發與委託單仍是 7.8 V。行駛中的停車門檻仍是 7.3 V，所以接近 7.2 V 時可能受理了、走沒幾步就停）、throttled 是 0、沒有導航任務（`busy_mission`，語音或控制台開的都算）、控制台沒有在開車（`controller_active`）。不複誦。
+- **開始前的檢查**：在場（和用說的出發同一套）、急停、跌倒、`filtered_v` ≥ 7.2 V（使用者 2026-12-25 決定的預設值，設定頁 `power.voice_start_volt` 可調；用說的出發與委託單是另一項，預設 7.8 V。行駛中的停車門檻預設 7.3 V，所以接近 7.2 V 時可能受理了、走沒幾步就停）、throttled 是 0、沒有導航任務（`busy_mission`，語音或控制台開的都算）、控制台沒有在開車（`controller_active`）。不複誦。
 - **先確定停止句在聽才動**：送任務心跳給 duck-voice，收到 `listening: true` 才開履帶；1 s 內沒收到就拒絕（`voice_not_listening`）。ack 等這一步與開履帶都成功才送，所以 `accepted` 就是已經開始動；履帶開不起來是拒絕（`hardware_fault`、`cause: not_started`，`detail` 是細原因，例如 `imu_unavailable`）。
 - **怎麼動**：直行用陀螺儀維持出發時的方向，距離是鏈輪里程（打滑、跳齒量不到）；原地轉用 `drive-turn` 同一套（BNO055）。左右是鴨子自己的左右，`turn_deg` 正＝左。
 - **停**：停止句、Nous 的 `stop`、控制台（搖桿或停止鈕，一定蓋過）、停止句約 1 s 沒在聽、低電壓停車、急停、跌倒、IMU 讀不到。新的 `move` 會先停下舊的再開始；被拒絕的新 `move` 不影響正在跑的。這時新 `move` 的 ack 要等舊的停穩（最多 2 s）再等停止句（最多 1 s），可能比一般的 1 s 久；超過指令的 `ttl_ms` 就回 `expired`、不動。行駛中受理了 `go_to` 或控制台開始導航，`move` 就停。
@@ -322,7 +322,7 @@ ssh duck-pi4 'sudo systemctl stop duckd'
   - **保護照舊在看**，和行駛中一樣：驅動舵機連續兩筆低於 7.3 V、Pi 欠壓、舵機過熱、傾斜、停止句沒在聽，都會停車、關扭力，單子結束。
   - **控制台接手**：行駛中（包括等對話時）由導航讓開，單子失敗，記 `operator_preempted`；借走匯流排時導航可能只看得到車被停下，記 `stopped_externally`。準備、叫人、回程前這些車停著的階段由 duckd 自己看，記 `operator_took_over`。
   - 導航當掉、不再送指令：10 秒後關扭力；5 秒沒有任務心跳就結束單子（`nav_silent`）。
-- **低電壓的原因**：行駛中頭部的低電壓保護（6.6 V）先發生時，單子也記 `low_voltage`，不會記成被人接手。
+- **低電壓的原因**：行駛中頭部的低電壓保護（安全門檻，預設 6.6 V）先發生時，單子也記 `low_voltage`，不會記成被人接手。
 - **出發流程自己出錯**：停車、收掉 tapgo、停止叫人，記 `internal_error`。例外不會傳進控制迴圈，同一圈的行駛控制與緊急停止照常。
 - **紀錄**：先寫這一趟的紀錄、再結束單子。寫不進去就兩個一起留著，每一圈再試；存好之前不出發下一張，`returns_to_dock` 是 false。
 - **和 Nous 斷線不會停**：出發後照走（使用者 2026-12-24 的決定）。
@@ -714,13 +714,27 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
   - `imu-status`：`{ok, age_s, euler_deg, accel, gyro, calibration, temperature_c, scale, scale_source, bias_ready, …}`（控制台畫面用）。
   - 驗證層級：單元測試＋模擬匯流排＋假陀螺儀、假 BNO055（mock），**沒有上過實機**。實機讀法（z 軸、單位、正負號）只有台架工具與 A 線實驗腳本驗過。
   - 還沒做：給導航的 gyro_z（ADR-0027 §2.4 E）要等 duck-link schema 升版那一批，duckd 現在沒有送 SensorFrame。
+- **電壓門檻可以在設定頁調**（使用者 2027-01-01 要求，[ADR-0019 補充](../../docs/adr/ADR-0019-duck-settings-page.md)；程式在 `duckd/volt_limits.py`）：
+
+  | 設定 | 用途 | 預設 | 範圍（自訂） |
+  |---|---|---|---|
+  | `power.voice_start_volt` | 用說的短距離移動，出發前 | 7.2 V | 6.8～8.0 |
+  | `power.nav_start_volt` | 用說的出發、委託單、控制台點地圖，出發前 | 7.8 V | 6.8～8.0 |
+  | `power.drive_stop_volt` | 行駛中停車 | 7.3 V | 6.8～7.8 |
+  | `power.refuse_volt` | 安全門檻：不接新動作、頭放下 | 6.6 V | 6.4～7.2 |
+
+  - 存檔後約 1 秒內生效，不用重啟。讀不到設定檔就回到預設值。用說的不能改。
+  - 控制台點地圖用 duckd 在 `rise` 回覆的 `start_min_v`；舊版控制台仍用 7.8 V。
+  - 比安全門檻低的項目不會起作用，設定頁會標出來。
+  - 不能調：< 6.0 V 自動緊急停止、履帶舵機自己的 6.6 V、Pi 欠壓、過熱、傾斜。
+  - 驗證層級：單元測試（mock，`tests/test_volt_limits.py`）。**沒有實機。**
 - **行駛中低電壓停車**（2026-12-20，使用者同意做進 duckd，取代台架腳本 guard.sh 的電壓部分）：
   - 讀值：兩顆驅動舵機（校正檔的左右 ID，預設 40、41）自己回報的電壓，和安全監看同一筆，每 0.25 s 一次；只在扭力開著（`ready`）時算。
   - 同一次讀值任一顆 < 門檻算一筆低；**連續兩筆**低就照減速斜坡停車（約 0.25～0.5 s）。中間有一筆不低就歸零（單筆雜訊不停，12-20 nav5 就是單筆 6.9 V）。
-  - 門檻預設 7.3 V，duckd 啟動參數 `--drive-low-voltage-stop-v` 可改（夾在 6.8～7.8 V）。不放設定頁（ADR-0019 §2.6：安全門檻不上設定頁）。
+  - 門檻預設 7.3 V，設定頁 `power.drive_stop_volt` 可改、馬上生效；設定檔沒寫時照啟動參數 `--drive-low-voltage-stop-v`。都夾在 6.8～7.8 V。
   - **不看來源、不看擁有權**：搖桿、`duckd-ctl`、導航任務都一樣停；擁有權清掉。停車後 **10 s** 內任何來源的 `drive-start`／`drive-cmd`／`drive-turn`（新的）都回 `{ok:false, reason:"low_voltage", retry_after_s, low_voltage}`，過了照常可以再出發（電壓還撐不住就會再停一次）。
   - 分得出原因：`drive-status.last_stop` 是 `{source:null, cause:"low_voltage", why, t}`；`fault` 有一條 `low_voltage：…`；正在跑的 `drive-turn` 結果是 `low_voltage`（不是 safety）；`drive-status.low_voltage` 是 `{stop_v, confirm, hold_s, consecutive, hold_remaining_s, last_trip{t, threshold_v, consecutive, readings[{id, voltage}], why}}`。
-  - 這是電池撐不住大電流的早期停車，不鎖住；duck_tracks 安全監看的電壓門檻（6.6 V，舵機保護，鎖住）、duckd 的 6.6 V 電池門檻照舊。Pi 的 throttled 不在這裡（台架腳本照舊「非 0x0 就停」）。
+  - 這是電池撐不住大電流的早期停車，不鎖住；duck_tracks 安全監看的電壓門檻（6.6 V，舵機保護，鎖住）、duckd 的安全門檻照舊。duck_tracks 那個 6.6 V 不能調，安全門檻改了也不會跟著變。Pi 的 throttled 不在這裡（台架腳本照舊「非 0x0 就停」）。
   - 驗證層級：單元測試（SpyBus 模擬匯流排＋假陀螺儀，mock，`tests/test_tracks_low_voltage.py`）。假 duckd 只有欄位形狀、不會觸發。**沒有實機**。
 - **任務行駛中 Pi 欠壓停車**（2026-12-24，整合線的決定，使用者還沒表示意見）：`duckd/pi_power.py`。
   - 背景執行緒每秒跑一次 `vcgencmd get_throttled` 放進快取，控制迴圈與出發前的檢查只看快取，不會等。超過 5 s 沒更新就是「不知道」。

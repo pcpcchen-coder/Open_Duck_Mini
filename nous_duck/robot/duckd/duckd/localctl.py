@@ -295,6 +295,8 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
             r["actual_deg"] = core.head_view(t).get("actual_deg")
             b = core.battery.status(t) if hasattr(core, "battery") else {}
             r["filtered_v"], r["filtered_v_age_s"] = b.get("filtered_v"), b.get("reading_age_s")
+            if hasattr(core, "volts"):
+                r["start_min_v"] = core.volts.nav_start_v  # 控制台點地圖的出發門檻用這個（設定 power.nav_start_volt）
             r["throttled"] = core.read_throttled()  # 背景讀的快取；讀不到（不是 Pi）是 null
             return r
         if cmd == "mission":

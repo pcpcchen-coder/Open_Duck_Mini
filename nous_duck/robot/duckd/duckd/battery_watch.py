@@ -5,8 +5,9 @@ Pi 的電源沒有電量偵測。
 
 - **過濾**：最近 `WINDOW_S` 秒讀值的中位數。舵機出力時的瞬間壓降只占少數讀值，不會拉低中位數。
 - **預警（warn）**：過濾值連續 `SUSTAIN_S` 秒低於門檻才成立；要連續 `SUSTAIN_S` 秒回到「門檻＋`HYSTERESIS_V`」以上才解除。
-- **低電壓（critical）**：duckd 已經因低電壓擋下動作（`low_voltage`，安全門檻 6.6 V，`limits.VOLT_REFUSE_V`，不能調）。
-  解除條件同上，但門檻是 6.6 V＋遲滯。
+- **低電壓（critical）**：duckd 已經因低電壓擋下動作（`low_voltage`，安全門檻 `refuse_v`，預設 6.6 V，設定頁
+  `power.refuse_volt` 可調）。
+  解除條件同上，但門檻是安全門檻＋遲滯。
 - **沒有讀值時**（頭放鬆、放開匯流排）：計時暫停，不會**新觸發**；已經成立的等級保留到再讀到恢復為止
   （電池放著不會自己回升，除非在充電；放鬆後沒負載電壓會回升一點，下一次讀到就可能解除）。
 """
@@ -58,6 +59,7 @@ class _Latch:
 class BatteryWatch:
     def __init__(self, warn_v: float = WARN_DEFAULT_V) -> None:
         self.warn_v = warn_v
+        self.refuse_v = VOLT_REFUSE_V  # 安全門檻；core 套用設定時和身體後端一起改
         self._samples: deque[tuple[float, float]] = deque()
         self._warn = _Latch()
         self._critical = _Latch()
@@ -70,7 +72,7 @@ class BatteryWatch:
         return self.warn_v
 
     def update(self, now: float, voltage_v: float | None, low_voltage_fault: bool = False) -> str:
-        """每一拍呼叫一次。`low_voltage_fault`：duckd 這一拍因低電壓擋下動作（舵機控制器連續讀到低於 6.6 V）。"""
+        """每一拍呼叫一次。`low_voltage_fault`：duckd 這一拍因低電壓擋下動作（舵機控制器連續讀到低於安全門檻）。"""
         if voltage_v is not None and voltage_v > 0:
             self._samples.append((now, float(voltage_v)))
             self.last_reading_at = now
@@ -83,7 +85,7 @@ class BatteryWatch:
             self.filtered_v = statistics.median(v for _, v in self._samples)
             self._warn.update(now, self.filtered_v, self.warn_v)
             if not low_voltage_fault:
-                self._critical.update(now, self.filtered_v, VOLT_REFUSE_V)
+                self._critical.update(now, self.filtered_v, self.refuse_v)
         else:
             self._warn.pause()
             self._critical.pause()
@@ -99,7 +101,7 @@ class BatteryWatch:
         return {
             "level": self.level,
             "warn_v": self.warn_v,
-            "refuse_v": VOLT_REFUSE_V,
+            "refuse_v": self.refuse_v,
             "filtered_v": None if self.filtered_v is None else round(self.filtered_v, 2),
             "reading_age_s": None if self.last_reading_at is None else round(now - self.last_reading_at, 1),
         }
@@ -119,7 +121,7 @@ class BatteryNotifier:
 
     @staticmethod
     def _below(w: BatteryWatch, margin: float = 0.0) -> str:
-        if w.filtered_v < VOLT_REFUSE_V + margin:
+        if w.filtered_v < w.refuse_v + margin:
             return "critical"
         return "warn" if w.filtered_v < w.warn_v + margin else "ok"
 

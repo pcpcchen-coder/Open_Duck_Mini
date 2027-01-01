@@ -37,11 +37,13 @@ from .posture import PostureMotion
 from .presence import CONVERSATION_STATES, EXPRESSION, PresenceState, head_target
 from .protocol import PROTOCOL_VERSION, Protocol
 from .track import SoundTrackConfig, SoundTracker
-from .voice_mission import VoiceMissions, ack_reason
+from .tracks import LOW_V_RANGE_V, LOW_V_STOP_DEFAULT_V
+from .voice_mission import START_MIN_V as NAV_START_MIN_V, VoiceMissions, ack_reason
 from .dock_plug import DockPlug
 from .festive_eyes import FestiveEyes
 from .places import Places
-from .voice_move import SPEED_KEY, VoiceMoves, limits_view
+from .voice_move import SPEED_KEY, START_MIN_V as VOICE_START_MIN_V, VoiceMoves, limits_view
+from .volt_limits import DRIVE_STOP_KEY, NAV_START_KEY, REFUSE_KEY, VOICE_START_KEY, VoltLimits, volts as volts_in
 from .voice_photo import VoicePhotos
 
 ensure_sibling_packages()
@@ -236,6 +238,8 @@ class Duckd:
                          # 漏聽率沒量過；鴨子放在桌上時要先在設定頁關掉
                          "voice_move": True}
         self.battery = BatteryWatch()
+        self.volts = VoltLimits(VOICE_START_MIN_V, NAV_START_MIN_V)  # 設定頁可調的電壓門檻
+        self._drive_stop_unused: float | None = None  # 沒有履帶時收到的行駛停車電壓：照樣回報，但寫明沒有效果
         self.battery_notifier = BatteryNotifier()
         self.awake = AwakeSchedule()
         self.glance = Glance()
@@ -1961,6 +1965,7 @@ class Duckd:
                 v = values.get(f"features.{name}")
                 if isinstance(v, bool):
                     self.features[name] = v
+            self._apply_volts(values)
             self.drive_moves.set_speed_cm_s(values.get(SPEED_KEY))  # 用說的前進、後退；沒有這個 key 就用預設
             neck, head = values.get("head.rest.neck_pitch_deg"), values.get("head.rest.head_pitch_deg")
             if all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in (neck, head)):
@@ -2049,6 +2054,20 @@ class Duckd:
             self._state_dirty = True
             return self.settings_applied()
 
+    def _apply_volts(self, values: dict) -> None:
+        """電壓門檻（`volt_limits`）。安全門檻同時給電池監看與身體後端，兩邊一定一樣。"""
+        self.volts.configure(values)
+        self.battery.refuse_v = self.volts.refuse_v
+        if hasattr(self.body, "volt_refuse_v"):
+            self.body.volt_refuse_v = self.volts.refuse_v
+        if values.get(DRIVE_STOP_KEY) is None:
+            return  # 沒給就維持啟動參數的值
+        v = volts_in(values[DRIVE_STOP_KEY], LOW_V_RANGE_V, LOW_V_STOP_DEFAULT_V)
+        if self.tracks is not None:
+            self.tracks.set_low_voltage_stop_v(v)
+        else:
+            self._drive_stop_unused = v
+
     def settings_applied(self) -> dict:
         cfg = self.sound.cfg
         out = {f"features.{k}": v for k, v in self.features.items()}
@@ -2057,6 +2076,10 @@ class Duckd:
             out["head.rest.head_pitch_deg"] = round(math.degrees(self.rest_pose["head_pitch"]), 1)
         out.update({
             SPEED_KEY: self.drive_moves.speed_cm_s,
+            VOICE_START_KEY: self.volts.voice_start_v,
+            NAV_START_KEY: self.volts.nav_start_v,
+            REFUSE_KEY: self.volts.refuse_v,
+            DRIVE_STOP_KEY: round(self.tracks.low_v_stop_v, 2) if self.tracks is not None else self._drive_stop_unused,
             "camera.photo": self.photos.enabled,
             "camera.photo_per_talk": self.photos.limit,
             "head.presence_amplitude": self.presence_amplitude,
@@ -2118,6 +2141,7 @@ class Duckd:
                 + "：背後的聲音照舊會跟著轉")
         if self.features["voice_move"] and not self.drive_moves.available:
             out["features.voice_move"] = "duckd 沒有開履帶（--tracks）或沒有和 duck-voice 的通道：不能用說的移動"
+        out.update(self.volts.inactive(self.battery.warn_v, None if self.tracks is None else self.tracks.low_v_stop_v))
         if self.features["low_battery_alert"]:
             if self.eyes is None:
                 out["features.low_battery_alert"] = "duckd 沒有開眼睛渲染：不會顯示"

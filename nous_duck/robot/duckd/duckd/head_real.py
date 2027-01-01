@@ -428,6 +428,9 @@ class HeadBody:
         a = self.controller.alarms.get("comm")
         return None if a is None else a[1]
 
+    #: 安全門檻（V）：不接新動作、頭放下。core 套用設定 `power.refuse_volt` 時改
+    volt_refuse_v: float = VOLT_REFUSE_V
+
     #: 拆腿版：duckd 長時間持有匯流排（開履帶），定期確認髖部還是關扭力（控制台是每次讀狀態都查）
     LOCKED_CHECK_S = 2.0
 
@@ -453,7 +456,7 @@ class HeadBody:
         if hot and hot[0] >= TEMP_REFUSE_C:
             block = block or ("overheat", f"servo ID {hot[1]} {hot[0]} C")
             faults.append("servo_overheat")
-        if low_v is not None and low_v < VOLT_REFUSE_V:
+        if low_v is not None and low_v < self.volt_refuse_v:
             block = block or ("low_battery", f"servo bus {low_v:.1f} V")
             faults.append("low_voltage")
         return BodyReading(

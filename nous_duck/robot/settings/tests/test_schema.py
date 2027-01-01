@@ -37,13 +37,17 @@ def test_no_safety_items_can_be_settings():
     """關安全保護、安全上限、扭力、緊急停止不上設定頁（ADR-0019 §2.6）。
 
     例外（ADR-0019 補充，使用者 2026-12-01）：腿的**上下限**可以在設定頁「只收緊」（`legs.limit.*`）；
-    腿的扭力、kp、零點偏移仍然只在舵機控制台。"""
+    腿的扭力、kp、零點偏移仍然只在舵機控制台。
+    第二個例外（使用者 2027-01-01）：四個電壓門檻（`VOLT_KEYS`），一項都不能多。"""
+    assert [s.key for s in SETTINGS if "volt" in s.key] == list(schema.VOLT_KEYS) and len(schema.VOLT_KEYS) == 4
     for s in SETTINGS:
         for part in schema.FORBIDDEN_KEY_PARTS:
             if part == "leg" and s.key.startswith("legs.limit."):
                 continue
+            if part == "volt" and s.key in schema.VOLT_KEYS:
+                continue
             assert part not in s.key, (s.key, part)
-    text = " ".join(s.key for s in SETTINGS if not s.key.startswith("legs.limit."))
+    text = " ".join(s.key for s in SETTINGS if not s.key.startswith("legs.limit.") and s.key not in schema.VOLT_KEYS)
     for word in ("estop", "torque", "leg", "safety", "temp", "volt"):
         assert word not in text
     for s in SETTINGS:  # 上下限：範圍的兩端是機構模型的極限；腿的預設＝極限，頭的預設＝原本的安全值（2026-12-01 起可以放大）
@@ -284,3 +288,25 @@ def test_camera_defaults_match_the_constants_in_the_programs():
         ("face_miss_s", p + "face_state.py", r"^    miss_s: float = ([\d.]+)"), ("face_center_deg", p + "face_state.py", r"^    center_deg: float = ([\d.]+)"),
     ):
         assert float(BY_KEY["camera." + key].default) == const(path, pattern), key
+
+
+# ------------------------------------------------------------ 電壓門檻（使用者 2027-01-01；ADR-0019 補充）
+def test_voltage_thresholds_match_duckd_defaults_and_ranges():
+    """預設值＝原本寫死的數字，範圍＝duckd 自己會再夾一次的範圍。"""
+    d = ROBOT / "duckd" / "duckd"
+    num = lambda name, pat: tuple(map(float, re.search(pat, (d / name).read_text(encoding="utf-8"), re.M).groups()))  # noqa: E731
+    rng = lambda k: (BY_KEY[k].min, BY_KEY[k].max)  # noqa: E731
+    voice, nav, stop, refuse = schema.VOLT_KEYS
+    assert (BY_KEY[voice].default,) == num("voice_move.py", r"^START_MIN_V = ([\d.]+)") == (7.2,)
+    assert (BY_KEY[nav].default,) == num("voice_mission.py", r"^START_MIN_V = ([\d.]+)") == (7.8,)
+    assert (BY_KEY[stop].default,) == num("tracks.py", r"^LOW_V_STOP_DEFAULT_V = ([\d.]+)") == (7.3,)
+    assert (BY_KEY[refuse].default,) == num("limits.py", r"^VOLT_REFUSE_V = ([\d.]+)") == (6.6,)
+    assert rng(voice) == rng(nav) == num("volt_limits.py", r"^START_RANGE_V = \(([\d.]+), ([\d.]+)\)")
+    assert rng(stop) == num("tracks.py", r"^LOW_V_RANGE_V = \(([\d.]+), ([\d.]+)\)")
+    assert rng(refuse) == num("volt_limits.py", r"^REFUSE_RANGE_V = \(([\d.]+), ([\d.]+)\)")
+    stop_v = num("../../servo_console/servo_console/controller.py", r"^VOLT_STOP_V = ([\d.]+)")[0]
+    assert BY_KEY[refuse].min >= stop_v + 0.4 - 1e-9  # 一定比「自動關掉出力」早，頭才放得下來
+    for k in schema.VOLT_KEYS:
+        s = BY_KEY[k]
+        assert s.section == "power" and s.consumer == "duckd" and s.apply == "live" and s.unit == " V" and "自訂" in s.description
+        assert s.validate(7.0) == 7.0

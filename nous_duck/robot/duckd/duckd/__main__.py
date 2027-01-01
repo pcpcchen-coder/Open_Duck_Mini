@@ -132,7 +132,8 @@ def check_errand_args(p, args) -> None:
 def build(args) -> tuple[Duckd, LinkRunner]:
     profile, profile_notes = load_profile(args)
     # 頭部限制：命令列有給就用命令列；否則用鴨子設定（ADR-0019）；都沒有就是 30°/s、不設視窗（原本的預設）
-    settings = SettingsInput(args.settings_dir, photo_arg=getattr(args, "photo", False)) if getattr(args, "settings_dir", None) else None
+    settings = SettingsInput(args.settings_dir, photo_arg=getattr(args, "photo", False),
+                             drive_stop_arg=getattr(args, "drive_low_voltage_stop_v", None)) if getattr(args, "settings_dir", None) else None
     if settings is not None:
         if args.head_speed_deg is None:
             args.head_speed_deg = settings.startup["head.speed_deg_s"]
