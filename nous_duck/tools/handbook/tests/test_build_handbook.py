@@ -69,3 +69,12 @@ def test_render_embeds_json_safely(data):
     html = b.render(d)
     assert "__HANDBOOK_DATA__" not in html
     assert "</script><b>" not in html
+
+
+def test_page_links_back_to_devlog():
+    """手冊的標題旁與分頁列都能回到開發日誌（使用者 2027-01-01 要求）。"""
+    html = (HERE.parent / "template.html").read_text(encoding="utf-8")
+    url = "https://claude.ai/artifact/WWgcRYUBpbnFQ6pyJgRfVb"
+    assert f'<a href="{url}">← 回開發日誌</a>' in html
+    assert f"LOG='{url}'" in html
+    assert '<a href="${LOG}">開發日誌 ↗</a>' in html
