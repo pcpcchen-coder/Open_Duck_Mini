@@ -75,8 +75,10 @@ MEMORY_STATUS_WHY = {
     "no_layer": "這個 Nous 還沒有記憶功能",
     "route_off": "Nous 的設定把鴨子的記憶關掉了（NOUS_DUCK_MEMORY=off）",
     "not_setup": "Nous 的記憶還沒設定",
-    "disabled": "Nous 的記憶總開關關著",
-    "no_consent": "還沒同意把記憶送到雲端的語音模型",
+    "disabled": "Nous 的記憶總開關關著，要在 Mac 的記憶管理打開",
+    "no_account": "Nous 還沒登入語音用的帳號",
+    "no_consent": "現在登入的帳號還沒同意用記憶，要在 Mac 的記憶管理允許",
+    "route_disabled": "Nous 現在用的語音路徑沒有開放記憶",
     "unavailable": "Nous 打不開記憶檔或金鑰",
 }
 #: 快沒電時眼睛插播 low_battery（2026-12-05，ADR-0012 補充）：每次顯示幾秒、多久插一次

@@ -162,7 +162,7 @@ def test_memory_is_additive_two_switches_and_open_status():
         assert not errors(role, {"use": False, "write": True})
         for bad in ({"use": True}, {"write": True}, {"use": 1, "write": True}, {"use": True, "write": None}, True, []):
             assert errors(role, bad), bad
-    for status in ("ready", "no_layer", "route_off", "not_setup", "disabled", "no_consent", "unavailable", "added_later"):
+    for status in ("ready", "no_layer", "route_off", "not_setup", "disabled", "no_account", "no_consent", "route_disabled", "unavailable", "added_later"):
         assert not errors("nous", {"use": True, "write": True, "status": status}), status
     assert errors("nous", {"use": True, "write": True, "status": "有空白 的字"})
     assert not errors("nous", {"use": True, "write": True, "added_later": 1})  # 開放物件：之後加欄位，舊的一端忽略

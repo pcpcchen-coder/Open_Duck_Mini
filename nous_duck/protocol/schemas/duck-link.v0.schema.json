@@ -42,7 +42,7 @@
           "properties": {
             "use": { "type": "boolean", "description": "Conversations next to the duck may use memory. False also stops writing." },
             "write": { "type": "boolean", "description": "The user may add or correct memories by speaking. Forgetting stays possible while use is true." },
-            "status": { "$ref": "#/$defs/name", "description": "Nous only: whether memory works for the duck, apart from these two switches. Known values: ready, no_layer (this Nous has no memory), route_off (switched off by NOUS_DUCK_MEMORY=off), not_setup, disabled (turned off in Nous), no_consent, unavailable (store or key cannot be opened). Treat unknown values as not usable." }
+            "status": { "$ref": "#/$defs/name", "description": "Nous only: whether memory works for the duck, apart from these two switches. Known values: ready, no_layer (this Nous has no memory), route_off (switched off by NOUS_DUCK_MEMORY=off), not_setup, disabled (turned off in Nous), no_account (not signed in to the voice account), no_consent, route_disabled (the voice route in use does not allow memory), unavailable (store or key cannot be opened). Treat unknown values as not usable." }
           }
         },
         "dock_power": { "type": "boolean", "description": "Duck only (added 2026-12-24, optional, ADR-0033): true when the duck accepts the dock_power command. Nous sends dock_power only to a duck whose hello carries dock_power: true. Peers that predate this field ignore it." },

@@ -580,7 +580,7 @@ v0 的重點：
 
 - **鴨子送**：使用者設的值。設定頁改了之後，duckd 約 1 秒內重送 `hello`，重連時也帶。鴨子沒帶＝兩項都當成開。
 - **Nous 送**：它現在在用的值（回讀）與 `status`。關掉要**立刻**套用，正在進行的通話也停用；打開從**下一次喚醒**開始。套用後重送自己的 `hello`。Nous 沒帶＝不支援。
-- **`status`** 的已知值：`ready`、`no_layer`（這個 Nous 沒有記憶功能）、`route_off`（被 `NOUS_DUCK_MEMORY=off` 關掉）、`not_setup`、`disabled`、`no_consent`、`unavailable`（打不開記憶檔或金鑰）。這個清單是開放的，不認得的值當成不能用。
+- **`status`** 的已知值：`ready`、`no_layer`（這個 Nous 沒有記憶功能）、`route_off`（被 `NOUS_DUCK_MEMORY=off` 關掉）、`not_setup`、`disabled`、`no_account`（還沒登入語音用的帳號）、`no_consent`、`route_disabled`（現在用的語音路徑沒有開放記憶）、`unavailable`（打不開記憶檔或金鑰）。這個清單是開放的，不認得的值當成不能用。
 - **生效判斷**：Nous 回報的值和鴨子送出的一樣，而且（開著時）`status` 是 `ready`，設定頁才顯示「已生效」；其他情況照實寫原因。
 - **為什麼不放進 `privacy_mode`**：那是「現在是哪一種模式」，由人切換；這是使用者的固定偏好。兩個分開判斷，任何一個說不行就不用記憶。
 
