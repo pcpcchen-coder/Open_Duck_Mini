@@ -215,3 +215,12 @@ def test_main_fails_without_writing_when_tech_unreadable(tmp_path, monkeypatch, 
     assert b.main(["--repo", str(tmp_path), "--ref", "HEAD", "--out", str(out)]) == 1
     assert problem in capsys.readouterr().err
     assert not out.exists()
+
+
+def test_page_links_to_handbook():
+    """日誌的頁首與導覽列都連到鴨子手冊（使用者 2027-01-01 要求）。"""
+    html = (HERE.parent / "template.html").read_text(encoding="utf-8")
+    nav = html[html.index("<nav>"):html.index("</nav>")]
+    assert html.count("https://claude.ai/artifact/9GZaH2qEqDtnRKFVRM3RNL") == 2
+    assert "鴨子手冊" in nav
+    assert (REPO / "nous_duck/docs/handbook/index.html").exists()

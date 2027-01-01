@@ -24,11 +24,12 @@ a:hover{color:var(--acc)}
 .band{background:var(--band);color:var(--bandink);padding:clamp(24px,4vw,48px) max(4vw,16px) 20px}
 h1{font-size:clamp(32px,5vw,48px);line-height:1.05;letter-spacing:-.02em;margin:0 0 8px;font-weight:800;text-wrap:balance}
 .lede{margin:0 0 18px;max-width:62ch}
+.hb{margin:-6px 0 18px}.hb>a{display:inline-block;font-weight:700;background:var(--bandink);color:var(--band);text-decoration:none;border-radius:10px;padding:9px 16px;margin:4px 10px 4px 8px}.hb>a:hover{text-decoration:underline}.hb span{font-size:14px}
 .figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(8.5em,1fr));gap:4px 20px;margin:0 0 18px}
 .figs b{display:block;font-size:clamp(26px,3.4vw,36px);line-height:1.1;font-variant-numeric:tabular-nums;font-weight:800}
 .figs span{font-size:14px}
 .strip{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:2px;align-items:end;height:230px;border-bottom:2px solid var(--bandink);padding-top:22px;position:relative}
-.day{display:flex;flex-direction:column-reverse;gap:1px;height:100%;cursor:pointer;position:relative;border-radius:2px;padding:0;border:0;background:none;color:inherit}
+.day{display:flex;flex-direction:column-reverse;gap:var(--g,1px);height:100%;cursor:pointer;position:relative;border-radius:2px;padding:0;border:0;background:none;color:inherit}
 .day:hover,.day:focus-visible{background:color-mix(in srgb,var(--bandink) 10%,transparent);outline:none}
 .day.sel{background:color-mix(in srgb,var(--bandink) 16%,transparent)}
 .blk{height:var(--h);border-radius:2px;flex:none}
@@ -101,7 +102,7 @@ td.d{white-space:nowrap;font-variant-numeric:tabular-nums}
 .empty{color:var(--mute);padding:20px 0}
 footer{border-top:1px solid var(--line);padding:20px max(4vw,16px) 40px;font-size:14px;color:var(--mute)}
 @media (prefers-reduced-motion:no-preference){.blk{animation:rise .5s ease-out both}@keyframes rise{from{transform:scaleY(0);transform-origin:bottom}to{transform:none}}}
-@media(max-width:600px){.strip{height:170px}nav a{padding-inline:8px}.axis span:not(.k){visibility:hidden}.stage{grid-template-columns:1fr;gap:4px}.stage .n b{display:inline;font-size:22px;margin-right:6px}table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:8px}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:2px 0}.stack td::before{content:attr(data-l);color:var(--mute);flex:none}}
+@media(max-width:600px){.strip{height:170px}.hb>a{margin-left:0}nav a{padding-inline:8px}.axis span:not(.k){visibility:hidden}.stage{grid-template-columns:1fr;gap:4px}.stage .n b{display:inline;font-size:22px;margin-right:6px}table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:8px}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:2px 0}.stack td::before{content:attr(data-l);color:var(--mute);flex:none}}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
@@ -109,6 +110,7 @@ footer{border-top:1px solid var(--line);padding:20px max(4vw,16px) 40px;font-siz
 <div class="band"><div class="wrap">
   <h1>Nous Duck 開發日誌</h1>
   <p class="lede">這隻 Open Duck Mini v2 從 fork 那天起的每一個合併，依日期排在下面。一格是一個 PR，顏色是它主要改到的模組；點某一天看那天做了什麼。</p>
+  <p class="hb">想知道鴨子現在會什麼、怎麼叫牠做、設定在哪？<a href="https://claude.ai/artifact/9GZaH2qEqDtnRKFVRM3RNL">打開鴨子手冊</a><span>（打不開時，用 <a href="https://github.com/pcpcchen-coder/Open_Duck_Mini/blob/v2/nous_duck/docs/handbook/index.html">GitHub 上的版本</a>，下載後用瀏覽器開）</span></p>
   <div class="figs" id="figs"></div>
   <div class="strip" id="strip" role="list" aria-label="每天合併的 PR"></div>
   <div class="axis" id="axis" aria-hidden="true"></div>
@@ -116,7 +118,7 @@ footer{border-top:1px solid var(--line);padding:20px max(4vw,16px) 40px;font-siz
   <div class="miles" id="miles" aria-label="里程碑"></div>
 </div></div>
 <nav><div class="wrap">
-  <a href="#timeline">時間軸</a><a href="#rebuild">重建路徑</a><a href="#tech">背景技術</a><a href="#validation">驗證紀錄</a><a href="#adr">決策紀錄</a><a href="#daily">每日觀察</a>
+  <a href="#timeline">時間軸</a><a href="#rebuild">重建路徑</a><a href="#tech">背景技術</a><a href="#validation">驗證紀錄</a><a href="#adr">決策紀錄</a><a href="#daily">每日觀察</a><a href="https://claude.ai/artifact/9GZaH2qEqDtnRKFVRM3RNL">鴨子手冊 ↗</a>
   <span class="sp"></span>
   <label for="linkmode">檔案連結</label><select id="linkmode"><option value="gh">GitHub</option><option value="local">本機 clone</option></select>
 </div></nav>
@@ -195,7 +197,7 @@ const mileDay={};miles.forEach(m=>{mileDay[m.date]=(mileDay[m.date]||[]).concat(
 function drawStrip(){
   const max=Math.max(1,...days.map(d=>(byDay[d]||[]).length));
   const strip=$('#strip');const H=strip.clientHeight-24;
-  const h=Math.max(2,Math.min(14,Math.floor((H-max)/max)));
+  const g=H/max<4?0:1,h=Math.min(14,H/max-g);strip.style.setProperty('--g',g+'px');
   strip.innerHTML=days.map(d=>{const es=byDay[d]||[];const title=`${d}（${WD[parseDay(d).getDay()]}）${es.length} 筆`+(mileDay[d]?'｜'+mileDay[d].join('、'):'')+(soByDay[d]?'｜FB：'+soByDay[d].map(p=>p.title).join('、'):'');
     return `<button class="day${state.d===d?' sel':''}" role="listitem" data-d="${d}" title="${esc(title)}" aria-label="${esc(title)}">${es.map((e,i)=>`<span class="blk" style="--h:${h}px;background:${col(e.module)};animation-delay:${Math.min(i*20,400)}ms;${state.off.has(e.module)?'opacity:.15':''}"></span>`).join('')}${mileDay[d]?'<span class="pin"></span>':''}${soByDay[d]?'<span class="fbm"></span>':''}</button>`}).join('');
   $('#axis').innerHTML=days.map((d,i)=>{const dd=parseDay(d);const k=i===0||dd.getDate()===1||i===days.length-1;const show=k||(dd.getDay()===1);return `<span class="${k?'k':''}">${show?esc((dd.getDate()===1||i===0?(dd.getMonth()+1)+'/':'')+dd.getDate()):''}</span>`}).join('');
