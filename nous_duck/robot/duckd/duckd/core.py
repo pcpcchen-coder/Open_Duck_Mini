@@ -42,7 +42,7 @@ from .voice_mission import START_MIN_V as NAV_START_MIN_V, VoiceMissions, ack_re
 from .dock_plug import DockPlug
 from .festive_eyes import FestiveEyes
 from .places import Places
-from .voice_move import SPEED_KEY, START_MIN_V as VOICE_START_MIN_V, VoiceMoves, limits_view
+from .voice_move import SPEED_KEY, START_MIN_V as VOICE_START_MIN_V, VoiceMoves
 from .volt_limits import DRIVE_STOP_KEY, NAV_START_KEY, REFUSE_KEY, VOICE_START_KEY, VoltLimits, volts as volts_in
 from .voice_photo import VoicePhotos
 
@@ -492,7 +492,7 @@ class Duckd:
             wake_silence_s=self.wake_silence_s,
             look_relative=True,
             dock_power=True,
-            **({"move_limits": limits_view(self.drive_moves.speed_mps)} if self.drive_moves.supported else {}),
+            **({"move_limits": self.drive_moves.limits_view()} if self.drive_moves.supported else {}),
             **({"errands": self.errand_link.hello()} if self.errand_link is not None else {}),
             **({"photo": True} if self.photos.enabled else {}),
             **({"light": self._light_hello()} if self.light is not None else {}),
@@ -628,7 +628,7 @@ class Duckd:
     # ================================================================ 連線
     def _hello_signature(self):
         return (tuple(self.listed_gestures()), repr(self.public_moves()), repr(self._voice_hello()), self.wake_silence_s,
-                self.drive_moves.supported, self.drive_moves.speed_mps, self.errand_link is not None, self.photos.enabled,
+                self.drive_moves.supported, repr(self.drive_moves.limits_view()), self.errand_link is not None, self.photos.enabled,
                 repr(self._light_hello()), repr(self._projector_hello()))
 
     def _maybe_resend_hello(self, now: float) -> None:
@@ -1967,6 +1967,7 @@ class Duckd:
                     self.features[name] = v
             self._apply_volts(values)
             self.drive_moves.set_speed_cm_s(values.get(SPEED_KEY))  # 用說的前進、後退；沒有這個 key 就用預設
+            self.drive_moves.set_limits(values)  # 用說的每次最多走多遠、轉多少
             neck, head = values.get("head.rest.neck_pitch_deg"), values.get("head.rest.head_pitch_deg")
             if all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in (neck, head)):
                 # 休息姿勢（設定頁「機體量測值」）：範圍由 schema 檢查過，這裡再夾一次到 rest_range
@@ -2076,6 +2077,7 @@ class Duckd:
             out["head.rest.head_pitch_deg"] = round(math.degrees(self.rest_pose["head_pitch"]), 1)
         out.update({
             SPEED_KEY: self.drive_moves.speed_cm_s,
+            **self.drive_moves.limits_applied(),
             VOICE_START_KEY: self.volts.voice_start_v,
             NAV_START_KEY: self.volts.nav_start_v,
             REFUSE_KEY: self.volts.refuse_v,

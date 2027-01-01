@@ -352,6 +352,18 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   await scrollTo(card(page, "power.voice_start_volt"));
   await page.screenshot({ path: path.join(outDir, "settings-desktop-power.png") });
 
+  // 用說的移動，一次最多多遠（使用者 2027-01-01）：即時套用；超出範圍拒絕
+  const capKeys = ["motion.voice_forward_limit_cm", "motion.voice_backward_limit_cm", "motion.voice_turn_limit_deg"];
+  const saveCaps = (v) => volt(Object.fromEntries(capKeys.map((k, i) => [k, v[i]])));
+  ok("用說的移動上限可以存，duckd 即時套用", (await saveCaps([100, 40, 270])) === 200
+    && await until(async () => { for (const k of capKeys) if ((await voltEff(k)).state !== "applied") return false; return true; }, 8000), await voltEff(capKeys[0]));
+  ok("用說的移動上限超出範圍被拒絕", (await saveCaps([181, 20, 180])) === 400 && (await saveCaps([50, 101, 180])) === 400 && (await saveCaps([50, 20, 361])) === 400);
+  ok("用說的移動上限回到預設", (await saveCaps([50, 20, 180])) === 200);
+  await page.reload();
+  await page.locator("#sec-motion").waitFor({ timeout: 8000 });
+  await scrollTo(card(page, capKeys[0]));
+  await page.screenshot({ path: path.join(outDir, "settings-desktop-move-limits.png") });
+
   // 眼睛螢幕自動恢復的間隔（進階）：duckd 即時套用；模擬的 duckd 沒有實體螢幕，頁面要說「不會動」
   const refreshSaved = await page.evaluate(async () => (await fetch("/api/save", { method: "POST", headers: { "Content-Type": "application/json", "X-Duck-Settings": "1" },
     body: JSON.stringify({ changes: { "eyes.panel.refresh_s": 120, "eyes.panel.hard_refresh_s": 300 } }) })).status);

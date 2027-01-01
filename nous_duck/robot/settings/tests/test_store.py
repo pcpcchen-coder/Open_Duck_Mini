@@ -219,3 +219,16 @@ def test_voltage_thresholds_can_be_saved_on_the_page_but_not_by_the_model(store)
         with pytest.raises(SaveError):
             store.apply({k: 7.0}, "duck_link")
         assert "設定頁" in voice.not_voice_reason(schema.BY_KEY[k])
+
+
+def test_voice_move_limits_can_be_saved_on_the_page_but_not_by_the_model(store):
+    from duck_settings import schema, voice
+
+    store.apply(dict(zip(schema.MOVE_LIMIT_KEYS, (100, 40, 360))), "web")
+    assert [store.load().values[k] for k in schema.MOVE_LIMIT_KEYS] == [100, 40, 360]
+    for k, over in zip(schema.MOVE_LIMIT_KEYS, (181, 101, 361)):
+        with pytest.raises(SaveError):
+            store.apply({k: over}, "web")
+        with pytest.raises(SaveError):
+            store.apply({k: 50}, "duck_link")
+        assert "設定頁" in voice.not_voice_reason(schema.BY_KEY[k])
