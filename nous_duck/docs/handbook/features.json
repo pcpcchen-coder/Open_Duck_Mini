@@ -1,7 +1,7 @@
 {
   "_說明": "鴨子手冊的手寫資料。設定、PR、ADR 不寫在這裡，由 tools/handbook/build_handbook.py 從程式與 git 讀。欄位說明見 docs/handbook/README.md。",
-  "checked": "2027-01-01",
-  "reviewed_through": 581,
+  "checked": "2027-01-02",
+  "reviewed_through": 592,
   "status": {
     "use": {"label": "現在能用", "note": "在真的鴨子（或它的網頁）上用過，有紀錄。次數大多很少，不代表穩定"},
     "try": {"label": "裝了，還沒驗過", "note": "已經在鴨子上或 Mac 上，但沒實際試過、只試過一點，或還不穩定"},
@@ -21,6 +21,11 @@
     {"id": "body", "label": "外殼與機構"}
   ],
   "overrides": {
+    "power.voice_start_volt": {"value": "7.0", "date": "2027-01-01", "src": "更新時照你的要求寫入", "p": "docs/companion/progress/a-body.md"},
+    "power.nav_start_volt": {"value": "7.0", "date": "2027-01-01", "src": "更新時照你的要求寫入", "p": "docs/companion/progress/a-body.md"},
+    "power.drive_stop_volt": {"value": "7.0", "date": "2027-01-01", "src": "更新時照你的要求寫入", "p": "docs/companion/progress/a-body.md"},
+    "power.refuse_volt": {"value": "6.6", "date": "2027-01-01", "src": "你說維持 6.6 V", "p": "docs/companion/progress/a-body.md"},
+    "eyes.low_battery_warn_v": {"value": "7.0", "date": "2027-01-01", "src": "你原本設的", "p": "docs/companion/progress/a-body.md"},
     "audio.wake_sensitivity": {"value": "1.5", "date": "2026-12-28", "src": "使用者口述，還在測試", "p": "docs/validation/wake-word-live-2026-12-26.md"},
     "camera.photo": {"value": "開", "date": "2026-12-28", "src": "duckd 與鏡頭服務都回報讀到「開」", "p": "docs/companion/progress/a-body.md"},
     "motion.joystick_speed_cm_s": {"value": "6", "date": "2026-12-27", "src": "更新當天的紀錄", "p": "docs/companion/progress/a-body.md"},
@@ -36,7 +41,7 @@
     {"id": "expr-sound", "g": "talk", "st": "off", "name": "表情音效", "what": "換到某些表情時播一個短音效，例如開心時呱呱叫。", "how": "設定頁「功能開關」的「表情音效」，預設關。", "limit": "沒有在鴨子喇叭上播過。對話中一律不播，夜間時段也不播。", "s": ["features.expression_sounds", "audio.expression_volume", "audio.expression_night_quiet", "audio.night_start", "audio.night_end"], "adr": [24], "docs": [["驗證紀錄", "docs/validation/expression-sounds-2026-12-04.md"]], "kw": "呱呱 叫聲 音效 夜間"},
     {"id": "voice-changer", "g": "talk", "st": "drop", "name": "變聲（鴨子聲音）", "what": "把 Nous 的聲音變成鴨子的聲音。", "how": "現在不能用，設定頁上是停用的。", "limit": "11-26 選了「鴨子當終端」的做法，對話聲音由瀏覽器直接播，不經過變聲。", "s": ["audio.voice_changer", "audio.voice_semitones", "audio.voice_formant_ratio"], "adr": [10], "docs": [["設定頁盤點", "robot/settings/README.md"]], "kw": "音高 變聲 半音"},
     {"id": "voice-settings", "g": "talk", "st": "try", "name": "用說的改設定、換表情", "what": "開口就能調設定或叫鴨子換表情。", "how": "例如「眼睛給我愛心」。每一項能說什麼，看設定頁該項下面的「語音辨識詞」，可以自己改。", "limit": "換表情你 12-25 試過、說正常；改設定沒有實機紀錄。隱私只能用說的關，不能開。", "s": [], "adr": [21], "docs": [["換表情的實機結果", "docs/validation/voice-look-and-dock-plug-2026-12-25.md"], ["規則與測試", "docs/validation/voice-settings-2026-12-04.md"]], "kw": "語音辨識詞 愛心 表情"},
-    {"id": "memory", "g": "talk", "st": "off", "name": "記憶", "what": "在鴨子旁邊說「記住…」，之後在鴨子旁邊的對話會用到。資料存在 Mac 上，不存在鴨子上。", "how": "說「記住…」，再說「確認記住」；問「你記得我什麼？」會念出來。設定頁的「記憶」可以開關。", "limit": "現在還記不住：鴨子連的 Nous 還沒有記憶功能，2027-01-01 決定替它另做一份，還在做。", "s": ["memory.use", "memory.write"], "adr": [11], "docs": [], "kw": "記住 忘記 家人"},
+    {"id": "memory", "g": "talk", "st": "off", "name": "記憶", "what": "在鴨子旁邊說「記住…」，之後在鴨子旁邊的對話會用到。資料存在 Mac 上，不存在鴨子上。", "how": "說「記住…」，再說「確認記住」；問「你記得我什麼？」會念出來。設定頁的「記憶」可以開關。", "limit": "現在還記不住，就算牠口頭說會記得。鴨子連的 Nous 還沒有記憶功能，2027-01-01 決定替它另做一份；設定頁的開關已做好，還沒有作用。", "s": ["memory.use", "memory.write"], "adr": [11], "docs": [["設定頁的開關", "docs/validation/duck-memory-settings-2027-01-01.md"]], "kw": "記住 忘記 家人"},
     {"id": "home-control", "g": "talk", "st": "try", "name": "用說的查詢、控制家電", "what": "經過家裡的中控查家電狀態、開關家電。", "how": "對話中直接說。", "limit": "中控 12-25 已接上、能力已打開，但還沒有實際試過。", "s": [], "adr": [], "docs": [["當天的紀錄", "docs/validation/voice-look-and-dock-plug-2026-12-25.md"]], "kw": "家電 開燈 冷氣 中控 智慧插座"},
 
     {"id": "eyes", "g": "face", "st": "use", "name": "眼睛表情", "what": "兩片圓形螢幕，25 個表情，會跟著對話狀態變。", "how": "設定頁「眼睛」可以改每個狀態用哪個表情、亮度、每秒幾幀。", "limit": "亮度是把畫面調暗，背光一直全亮，不省電。頭往左轉時眼睛花過屏，原因還沒查到。", "s": ["eyes.presence.*", "eyes.brightness", "eyes.fps", "eyes.fps_rest", "eyes.panel.*"], "adr": [5, 31], "docs": [["眼睛說明", "robot/eyes/README.md"], ["上機紀錄", "docs/validation/eyes-render-speed-2026-11-27.md"]], "kw": "螢幕 表情 亮度 花屏 幀率 fps gc9a01"},
@@ -50,18 +55,18 @@
     {"id": "voice-moves", "g": "face", "st": "try", "name": "自訂語音動作", "what": "自己定一句話對應一串頭部動作，可以試播。", "how": "設定頁「語音動作」分區。內建 8 個，可以新增。", "limit": "沒有實機試過。內建的角度是暫定值，還沒調。", "s": [], "adr": [], "docs": [["怎麼設定", "robot/settings/README.md"]], "kw": "moves 自訂動作 試播"},
     {"id": "talk-motion", "g": "face", "st": "use", "name": "對話時的頭部動作", "what": "被叫醒抬頭、聽的時候歪頭、說話時跟著音量點頭。", "how": "設定頁「功能開關」分別開關，「頭部動作」調幅度和角度。", "limit": "跟著音量點頭實機看過。", "s": ["features.presence_head_motion", "features.speaking_bob", "features.head_auto_engage", "head.presence_amplitude", "head.talk_neck_pitch_deg", "head.talk_pitch_deg"], "adr": [14], "docs": [["說話點頭實機紀錄", "docs/validation/duck-speech-level-2026-11-29.md"]], "kw": "歪頭 點頭 出力 接手"},
     {"id": "awake-head", "g": "face", "st": "use", "name": "醒著時整天抬頭", "what": "醒著時段頭自己抬在對話姿勢，直到電池預警才放下。", "how": "設定頁「頭部動作」改醒著時段，預設 06:00～23:00。", "limit": "連續抬頭超過 2 小時的舵機溫度沒有量過。", "s": ["features.awake_head_up", "head.awake_start", "head.awake_end", "head.rest_after_min"], "adr": [31], "docs": [["重開機後自己抬頭", "docs/validation/pi-reboot-2026-12-25.md"]], "kw": "休息時段 放下 睡覺 夜間"},
-    {"id": "glance", "g": "face", "st": "try", "name": "東張西望", "what": "醒著沒事時，每 20～40 秒看別的方向。", "how": "設定頁「頭部動作」調左右、上下幅度。", "limit": "12-31 修好並裝上鴨子（以前開機後要先對話過才會動）。程式讀到頭會左右轉約 ±28°，還沒有人親眼確認。", "s": ["head.glance_yaw_deg", "head.glance_pitch_deg"], "adr": [31], "docs": [["設計與規則", "docs/adr/ADR-0031-awake-head-up.md"]], "kw": "左右看 閒置 張望 沒在動"},
+    {"id": "glance", "g": "face", "st": "try", "name": "東張西望", "what": "醒著沒事時，每 20～40 秒看別的方向。", "how": "設定頁「頭部動作」調左右、上下幅度。", "limit": "12-31 修好並裝上鴨子（以前開機後要先對話過才會動）。程式讀到頭會左右轉，還沒有人親眼確認。", "s": ["head.glance_yaw_deg", "head.glance_pitch_deg"], "adr": [31], "docs": [["設計與規則", "docs/adr/ADR-0031-awake-head-up.md"]], "kw": "左右看 閒置 張望 沒在動"},
     {"id": "head-limits", "g": "face", "st": "use", "name": "頭部範圍與速度", "what": "每一軸能轉到哪裡、最快多快、休息姿勢。", "how": "設定頁「舵機」。只能在程式的安全上限內調。", "limit": "超過實機試過的角度會標「還沒在實機試過」。", "s": ["head.speed_deg_s", "head.window_deg", "head.limit.*", "head.rest*deg"], "adr": [9, 14, 19], "docs": [["實機頭部測試", "docs/validation/duckd-head-hardware-2026-11-26.md"]], "kw": "舵機 角度 上限 速度 休息姿勢"},
 
     {"id": "tracks", "g": "move", "st": "use", "name": "履帶底盤", "what": "拆掉腿，坐在兩條履帶上。12-11 起的移動主線。", "how": "用控制台、用說的，或導航來開。", "limit": "沒有防撞。原地轉會打滑，航向靠陀螺儀。控制程式斷掉時，輪子會照最後速度繼續轉，要有能直接斷電的開關。", "s": [], "adr": [26, 27], "docs": [["台架測試", "hardware/tracks/bench-test.md"], ["底盤說明", "hardware/tracks/README.md"]], "kw": "輪子 打滑 底盤 拆腿 防撞"},
-    {"id": "voice-move", "g": "move", "st": "use", "name": "用說的短距離移動", "what": "叫鴨子前進、後退、原地轉。", "how": "先叫醒，再說「往前 10 公分」「右轉 90 度」。上限：前進 50 公分、後退 20 公分、轉 180°。", "limit": "方向感測器連不上時會拒絕移動：12-28 有 11 次指令，5 次被拒。現在會自動重試，但時好時壞的原因還沒證實。12-31 更新後還沒有移動過；後退、左轉沒試過。鴨子放桌上時請先關掉。", "s": ["features.voice_move", "motion.voice_speed_cm_s"], "adr": [34], "docs": [["第一次實機移動", "docs/validation/voice-move-first-2026-12-25.md"], ["常被拒絕的原因", "docs/companion/progress/a-body.md"]], "kw": "往前 後退 左轉 右轉 走路 無法移動 速度"},
+    {"id": "voice-move", "g": "move", "st": "use", "name": "用說的短距離移動", "what": "叫鴨子前進、後退、原地轉。", "how": "先叫醒，再說「往前 10 公分」「右轉 90 度」。一次最多前進 50 公分、後退 20 公分、轉 180°，可以在設定頁「移動」調。", "limit": "你 12-31 回報走的距離不準，原因還沒確定；鴨子報的是鏈輪里程，量不到打滑。電壓低時會停：01-01 有 10 次，2 次原地轉到一半停。方向感測器連不上時也會拒絕。鴨子放桌上時請先關掉。", "s": ["features.voice_move", "motion.voice_speed_cm_s", "motion.voice_*_limit_*", "power.voice_start_volt"], "adr": [34], "docs": [["第一次實機移動", "docs/validation/voice-move-first-2026-12-25.md"], ["常被拒絕的原因", "docs/companion/progress/a-body.md"]], "kw": "往前 後退 左轉 右轉 走路 無法移動 速度"},
     {"id": "joystick", "g": "move", "st": "try", "name": "搖桿開車", "what": "在控制台用搖桿或方向鍵開鴨子。", "how": "設定頁 →「舵機控制台」→「操控」。速度可在同一頁調。", "limit": "12-19 架空試開過；12-26 更新後的版本沒有開過。", "s": ["motion.joystick_speed_cm_s"], "adr": [26, 27], "docs": [["台架測試", "hardware/tracks/bench-test.md"], ["控制台說明", "robot/servo_console/README.md"]], "kw": "遙控 方向鍵 手動 操控"},
     {"id": "tap-go", "g": "move", "st": "try", "name": "點地圖出發", "what": "在家裡地圖上點一個位置，鴨子走過去。", "how": "控制台「家」分頁點目的地，勾完檢查再出發。", "limit": "鴨子上的版本已經能按，但實機沒試過，也沒有防撞。第一次要你在場。", "s": [], "adr": [30], "docs": [["鴨子上的導航更新", "docs/validation/nav-update-2026-12-26.md"]], "kw": "地圖 家 目的地 點選"},
-    {"id": "nav", "g": "move", "st": "try", "name": "家中導航", "what": "用事先建好的地圖規劃路線，靠里程和陀螺儀走。", "how": "目前經由點地圖或測試指令啟動。", "limit": "實機只走過直線：目標 3 m 走三趟，捲尺量約 2.9 m。轉彎、地毯、真的房間只有模擬。", "s": ["motion.nav_speed_cm_s"], "adr": [28, 16, 2], "docs": [["導航首跑", "docs/validation/nav-firstrun-line-2026-12-20.md"], ["導航說明", "robot/navigation/README.md"]], "kw": "地圖 路線 定位 里程 速度"},
+    {"id": "nav", "g": "move", "st": "try", "name": "家中導航", "what": "用事先建好的地圖規劃路線，靠里程和陀螺儀走。", "how": "目前經由點地圖或測試指令啟動。", "limit": "實機只走過直線：目標 3 m 走三趟，捲尺量約 2.9 m。轉彎、地毯、真的房間只有模擬。", "s": ["motion.nav_speed_cm_s", "power.nav_start_volt"], "adr": [28, 16, 2], "docs": [["導航首跑", "docs/validation/nav-firstrun-line-2026-12-20.md"], ["導航說明", "robot/navigation/README.md"]], "kw": "地圖 路線 定位 里程 速度"},
     {"id": "voice-goto", "g": "move", "st": "off", "name": "用說的叫牠去某處", "what": "說要去哪個房間，鴨子複誦後就出發。", "how": "開關還沒打開。Mac 選單列的「地點叫法…」可以先設地點怎麼叫。", "limit": "只有單元測試和模擬。", "s": [], "adr": [32], "docs": [["設計（11 題都已決定）", "docs/adr/ADR-0032-voice-go-to-attended.md"]], "kw": "去房間 go_to 地點 回家"},
     {"id": "obstacle", "g": "move", "st": "off", "name": "前方障礙偵測", "what": "用雙目鏡頭看前面，有東西就停、試著繞過去。", "how": "還不能用。", "limit": "卡在雙目鏡頭還沒校正，要你拿棋盤格照。目前只有合成畫面的測試。", "s": [], "adr": [29], "docs": [["校正程式", "docs/validation/front-calib-run-synthetic-2026-12-21.md"]], "kw": "防撞 避障 繞路 校正 棋盤格"},
     {"id": "tags", "g": "move", "st": "off", "name": "看牆上標籤修正位置", "what": "停車抬頭找標籤，修正自己在哪裡。", "how": "設定頁顯示但還不能開。", "limit": "充電座上的兩張標籤，實機在兩個距離都認得到。拿來導航只有模擬。", "s": ["camera.tags"], "adr": [37, 2], "docs": [["實機看標籤", "docs/validation/dock-tag-onsite-2026-12-25.md"], ["貼法模擬", "docs/validation/tag-placement-sim-2026-12-24.md"]], "kw": "apriltag 定位 標籤"},
-    {"id": "tilt-stop", "g": "move", "st": "try", "name": "傾斜與低電壓自動停車", "what": "車身傾斜、讀不到傾角，或電壓太低時不准開或立刻停。", "how": "自動，不能關。", "limit": "讀不到傾角會拒絕移動，實機發生過好幾次；12-31 起連不上會自動重試，不用重啟。門檻沒有在實機校準：平放靜止時讀到 6.6°。", "s": [], "adr": [26, 34], "docs": [["安全規則", "robot/duckd/README.md"]], "kw": "翻倒 傾角 bno055 陀螺儀 imu 欠壓 安全 tilt_unknown"},
+    {"id": "tilt-stop", "g": "move", "st": "try", "name": "傾斜與低電壓自動停車", "what": "車身傾斜、讀不到傾角，或電壓太低時不准開或立刻停。", "how": "自動，不能關。電壓門檻可以在設定頁「電壓門檻」調。", "limit": "低電壓停車 01-01 在實機上觸發過兩次。現在出發和停車都設 7.0 V，一出力約掉 0.3 V，可能走沒幾步就停。讀不到傾角會拒絕移動，感測器會自己重試。傾斜的門檻沒有在實機校準：平放靜止時讀到 6.6°。", "s": ["power.drive_stop_volt", "power.refuse_volt"], "adr": [26, 34], "docs": [["安全規則", "robot/duckd/README.md"]], "kw": "翻倒 傾角 bno055 陀螺儀 imu 欠壓 安全 tilt_unknown"},
     {"id": "walk", "g": "move", "st": "drop", "name": "雙足走路", "what": "用兩條腿走。", "how": "現在是拆腿版，不能用。", "limit": "往前走和右轉會倒，原因還沒找到。12-11 決定改以履帶為主。", "s": ["legs.limit.*"], "adr": [26, 20, 22], "docs": [["最後一次試走", "docs/validation/walk-turnR-2026-12-09-11.md"], ["蹲低與起立", "docs/validation/duckd-posture-2026-11-28.md"]], "kw": "走路 腿 步態 蹲下 起立 跌倒"},
     {"id": "follow", "g": "move", "st": "plan", "name": "跟著我、在這等我、找人", "what": "跟在你後面走、原地等、去找某個人。", "how": "還不能用。", "limit": "只有設計和幾何推算。", "s": [], "adr": [7, 3], "docs": [["跟隨的幾何推算", "docs/validation/follow-geometry-2026-11-19.md"]], "kw": "跟隨 follow 等待 找人"},
 
@@ -102,6 +107,8 @@
     {"id": "feet", "g": "body", "st": "drop", "name": "鴨掌", "what": "套在原版腳掌上的蹼。", "how": "設計完成，沒有列印。", "limit": "拆腿之後用不到。", "s": [], "adr": [], "docs": [["鴨掌", "hardware/duck_feet/README.md"]], "kw": "腳 蹼"}
   ],
   "decisions": [
+    {"d": "2027-01-01", "k": "change", "t": "四個電壓門檻放上設定頁，出發和停車都設 7.0 V，安全門檻維持 6.6 V", "why": "原本低電壓門檻不能在設定頁調。過熱、傾斜等其他保護仍然不能調。", "f": ["voice-move", "nav", "tilt-stop"], "p": "docs/adr/ADR-0019-duck-settings-page.md"},
+    {"d": "2027-01-01", "k": "change", "t": "用說的移動，一次最多走多遠可以在設定頁調", "why": "預設仍是 12-24 定的 50、20 公分、180°。", "f": ["voice-move"], "p": "docs/adr/ADR-0019-duck-settings-page.md"},
     {"d": "2027-01-01", "k": "change", "t": "鴨子的記憶另做一份，和 Mac 上的 Nous App 不互通", "why": "原本決定鴨子改連 Nous App。另做一份，鴨子的記憶比較獨立，也不用搬到 App。預設打開，設定放在設定頁。", "f": ["memory"], "p": "docs/adr/ADR-0011-duck-memory.md"},
     {"d": "2026-12-28", "k": "change", "t": "用說的出發，不限制「對話 10 分鐘內」", "why": "你說「拿掉」。那是我們自訂的上限。", "f": ["voice-move", "voice-goto"], "p": "docs/adr/ADR-0032-voice-go-to-attended.md"},
     {"d": "2026-12-28", "k": "change", "t": "送給模型的照片在 Mac 上存一份，不寄信箱", "why": "原本打算寄到自己的信箱，改用本機存檔取代。", "f": ["photo"], "p": "docs/adr/ADR-0039-look-and-tell-photo.md"},
@@ -138,6 +145,8 @@
     {"d": "2026-11-12", "k": "yes", "t": "充電觸點放背後，倒退進座", "why": "", "f": ["dock"], "p": "docs/adr/ADR-0004-docking-and-charging.md"}
   ],
   "todo": [
+    {"k": "decide", "t": "要不要合併鴨子記憶的 Nous 端程式", "why": "01-01 的紀錄是等你決定。合併、更新、重啟之後，鴨子才記得住。", "f": "memory"},
+    {"k": "do", "t": "用捲尺量一次用說的移動距離", "why": "平地走和從充電座出發各量一次，才分得出是打滑還是聽錯數字。", "f": "voice-move"},
     {"k": "decide", "t": "影子模式要不要繼續跑、要不要換新版", "why": "兩次三天、113 輪都是「什麼都不做」，同一版再跑大概也一樣。", "f": "autonomy"},
     {"k": "decide", "t": "要不要在 Pi 上安裝投影用的 Pillow", "why": "沒有它，投影畫不出字卡。", "f": "projector"},
     {"k": "do", "t": "換 40pin 排線", "why": "方向感測器會重置，12-31 重啟時也有兩次連不上，這時不能移動。接頭不穩是推測，換了才知道。", "f": "voice-move"},
