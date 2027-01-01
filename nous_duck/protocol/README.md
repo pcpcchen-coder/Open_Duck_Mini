@@ -566,6 +566,24 @@ v0 的重點：
 - **電池電壓偏低會自動關**（使用者 2026-12-30 決定）：`state.battery.alert_level` 是 `warn` 或 `critical` 時，正在投的關掉，新的回 `low_battery`，回到 `ok` 才能再投。讀不到舵機電壓時等級不會變。
 - **舊的一端**：舊的 Nous 忽略 `hello.projector` 與 `state.projector`，不會送指令，也就收不到兩個新事件。舊的 duckd 對兩個指令回 `rejected`、`invalid`。沒有放進 `capabilities`，理由和鴨子燈相同。
 
+## 記憶的開關（2027-01-01，不升版號）
+
+使用者在鴨子設定頁開關記憶（`memory.use`、`memory.write`，都預設開，[ADR-0011](../docs/adr/ADR-0011-duck-memory.md)）。記憶在 Nous，執行的也是 Nous，鴨子只轉達開關，**不傳任何記憶內容**。做法和 `wake_silence_s` 一樣，`protocol_version` 維持 `"0.1"`。鴨子端寫好，只有單元測試；**Nous 端還沒做**。
+
+- **`hello.memory`**（兩端都可以帶、可省略）：
+
+| 欄位 | 誰送 | 意思 |
+|---|---|---|
+| `use` | 兩端，必填 | 鴨子旁邊的對話可以用記憶。`false` 時也不能記新的 |
+| `write` | 兩端，必填 | 可以用說的記住與更正。`false` 時照樣可以說「忘記…」 |
+| `status` | 只有 Nous | 不看這兩個開關，記憶本身能不能用 |
+
+- **鴨子送**：使用者設的值。設定頁改了之後，duckd 約 1 秒內重送 `hello`，重連時也帶。鴨子沒帶＝兩項都當成開。
+- **Nous 送**：它現在在用的值（回讀）與 `status`。關掉要**立刻**套用，正在進行的通話也停用；打開從**下一次喚醒**開始。套用後重送自己的 `hello`。Nous 沒帶＝不支援。
+- **`status`** 的已知值：`ready`、`no_layer`（這個 Nous 沒有記憶功能）、`route_off`（被 `NOUS_DUCK_MEMORY=off` 關掉）、`not_setup`、`disabled`、`no_consent`、`unavailable`（打不開記憶檔或金鑰）。這個清單是開放的，不認得的值當成不能用。
+- **生效判斷**：Nous 回報的值和鴨子送出的一樣，而且（開著時）`status` 是 `ready`，設定頁才顯示「已生效」；其他情況照實寫原因。
+- **為什麼不放進 `privacy_mode`**：那是「現在是哪一種模式」，由人切換；這是使用者的固定偏好。兩個分開判斷，任何一個說不行就不用記憶。
+
 ## 變更紀錄
 
 v0 之後的變更（都沒有升版號；規則見[版本規則](#版本規則什麼時候可以不升版號2026-12-21-寫明)）：
@@ -594,6 +612,7 @@ v0 之後的變更（都沒有升版號；規則見[版本規則](#版本規則�
 | 2026-12-28 | `state.move` `{ready, reason}`：現在能不能開始短距離移動，只供說明原因；同時把 `hello.move_limits` 的說明改清楚（有這個功能而且打開了，不是這一刻一定能動；鴨子送的時機沒變）（鴨子端只有單元測試；Nous 端還沒做） | 忽略新欄位（`state` 是開放的）；舊的鴨子不送，新的 Nous 當成不知道，照樣送 `move`、以 `ack` 為準 |
 | 2026-12-30（修訂） | 投影的 `low_battery`：`show` 的 `reason` 與 `cause`、`show_result` 與 `show_ended` 的 `reason`、`state.projector.reason`（單元測試） | `reason` 沿用現有的值；`cause` 與事件的 `reason` 是開放的，不認得就說原因不明 |
 | 2026-12-30 | `hello.projector`、指令 `show`、`show_off`、事件 `show_result`、`show_ended`、`state.projector` 與對應的 `cause`（ADR-0040；只有單元測試；duckd 端預設關，Nous 端還沒做） | 忽略兩個新欄位；指令只送給帶了 `hello.projector` 的鴨子，舊的 duckd 回 `rejected invalid`；事件只在送過 `show` 後才有 |
+| 2027-01-01 | `hello.memory` `{use, write, status?}`（ADR-0011；鴨子端只有單元測試；Nous 端還沒做） | 忽略；鴨子看到 Nous 沒帶，設定頁就寫「Nous 還是舊版，沒有作用」 |
 
 ## 職責
 

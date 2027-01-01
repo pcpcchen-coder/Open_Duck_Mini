@@ -150,6 +150,24 @@ def test_wake_silence_is_additive_integer_10_to_60():
             assert list(VALIDATOR.iter_errors({**base, "role": role, "wake_silence_s": bad})), bad
 
 
+# ------------------------------------------------------------ 記憶的開關（2027-01-01）
+def test_memory_is_additive_two_switches_and_open_status():
+    assert SCHEMA["properties"]["protocol_version"] == {"const": "0.1"}
+    base = {"protocol_version": "0.1", "type": "hello", "sent_at_ms": 1, "software": "t"}
+
+    def errors(role, memory):
+        return list(VALIDATOR.iter_errors({**base, "role": role, "memory": memory}))
+
+    for role in ("duck", "nous"):
+        assert not errors(role, {"use": False, "write": True})
+        for bad in ({"use": True}, {"write": True}, {"use": 1, "write": True}, {"use": True, "write": None}, True, []):
+            assert errors(role, bad), bad
+    for status in ("ready", "no_layer", "route_off", "not_setup", "disabled", "no_consent", "unavailable", "added_later"):
+        assert not errors("nous", {"use": True, "write": True, "status": status}), status
+    assert errors("nous", {"use": True, "write": True, "status": "有空白 的字"})
+    assert not errors("nous", {"use": True, "write": True, "added_later": 1})  # 開放物件：之後加欄位，舊的一端忽略
+
+
 # ADR-0032「用說的叫鴨子去家裡某處（在場版）」的 ack 原因（2026-12-21，不升版號，見 README「版本規則」）。
 VOICE_GO_TO_REASONS = ("not_present", "voice_not_listening", "no_path", "forbidden", "too_far_distance",
                        "too_far_uncertain", "dock_not_installed", "no_dock", "already_there", "cancelled")

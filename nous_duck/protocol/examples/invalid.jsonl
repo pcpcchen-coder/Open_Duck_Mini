@@ -148,3 +148,5 @@
 {"protocol_version":"0.1","sent_at_ms":1798600000000,"type":"state","mock":true,"mode":"limp","control_source":"none","capabilities":{},"faults":[],"projector":{"ready":false,"on":true,"kind":"card","request_id":"req_show_0001","hdmi":"connected","power":"unknown","power_off_failed":false,"mock":true}}
 {"protocol_version":"0.1","sent_at_ms":1798600000000,"type":"state","mock":true,"mode":"limp","control_source":"none","capabilities":{},"faults":[],"projector":{"ready":true,"on":true,"kind":"card","hdmi":"connected","power":"unknown","power_off_failed":false,"mock":true}}
 {"protocol_version":"0.1","sent_at_ms":1798600000000,"type":"state","mock":true,"mode":"limp","control_source":"none","capabilities":{},"faults":[],"projector":{"ready":true,"on":true,"kind":"card","request_id":"req_show_0001","hdmi":"connected","power":"maybe","power_off_failed":false,"mock":true}}
+{"protocol_version":"0.1","type":"hello","sent_at_ms":1,"role":"duck","software":"t","memory":{"use":true}}
+{"protocol_version":"0.1","type":"hello","sent_at_ms":1,"role":"duck","software":"t","memory":{"use":"on","write":true}}

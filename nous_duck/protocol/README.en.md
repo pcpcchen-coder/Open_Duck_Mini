@@ -567,6 +567,24 @@ A projector is plugged into the Pi's HDMI port and the duck shows a card, a pict
 - **A low battery switches it off** (decided by the user on 2026-12-30): while `state.battery.alert_level` is `warn` or `critical`, a running projection goes off and a new one gets `low_battery`, until the level is `ok` again. The level does not change while the servo voltage cannot be read.
 - **Old ends**: an old Nous ignores `hello.projector` and `state.projector`, sends no command and so never gets the two new events. An old duckd answers both commands with `rejected`, `invalid`. Not listed in `capabilities`, for the same reason as the lamp.
 
+## Memory switches (2027-01-01, no version bump)
+
+The user switches memory on and off on the duck settings page (`memory.use`, `memory.write`, both on by default, [ADR-0011](../docs/adr/ADR-0011-duck-memory.md)). Memory lives in Nous and Nous enforces the switches; the duck only passes them on and **no memory content is ever sent**. It works the same way as `wake_silence_s`, and `protocol_version` stays `"0.1"`. The duck side is written, with unit tests only; **the Nous side is not done yet**.
+
+- **`hello.memory`** (either side, optional):
+
+| Field | Sent by | Meaning |
+|---|---|---|
+| `use` | both, required | Conversations next to the duck may use memory. `false` also stops new memories |
+| `write` | both, required | The user may add and correct memories by speaking. With `false`, saying "forget…" still works |
+| `status` | Nous only | Whether memory itself works, apart from these two switches |
+
+- **From the duck**: the values the user set. When they change on the settings page, duckd re-sends `hello` within about 1 s; they are also sent on every reconnect. Absent from the duck: both count as on.
+- **From Nous**: the values it is using now (read-back) and `status`. Switching off must apply **at once**, also to a call in progress; switching on applies from the **next wake**. Nous then re-sends its own `hello`. Absent from Nous: it does not support this setting.
+- Known values of **`status`**: `ready`, `no_layer` (this Nous has no memory), `route_off` (switched off by `NOUS_DUCK_MEMORY=off`), `not_setup`, `disabled`, `no_consent`, `unavailable` (the memory file or the key cannot be opened). The list is open; treat an unknown value as not usable.
+- **When it counts as applied**: the settings page shows "applied" only when the values Nous reports equal the values the duck sent and, for a switch that is on, `status` is `ready`. Otherwise it shows the reason.
+- **Why this is not part of `privacy_mode`**: that field says which mode is active now and is switched by a person; this is the user's standing preference. The two are checked separately, and memory is not used if either says no.
+
 ## Change log
 
 Changes since v0 (none bumped the version; see the [version rule](#version-rule-when-a-change-may-skip-the-version-bump-written-down-2026-12-21)):
@@ -595,6 +613,7 @@ Changes since v0 (none bumped the version; see the [version rule](#version-rule-
 | 2026-12-28 | `state.move` `{ready, reason}`: whether a short move could start now, for explaining the cause only; the description of `hello.move_limits` is also clarified (the function exists and is switched on, not a guarantee for this moment; when the duck sends it is unchanged) (duck side unit tests only; Nous side not written yet) | Ignores the new field (`state` is open); an older duck does not send it, and a newer Nous treats that as unknown, still sends `move` and goes by the `ack` |
 | 2026-12-30 (revised) | `low_battery` for projecting: `reason` and `cause` of `show`, `reason` of `show_result` and `show_ended`, `state.projector.reason` (unit tests) | `reason` is an existing value; `cause` and the event `reason` are open, an unknown one is reported as an unknown cause |
 | 2026-12-30 | `hello.projector`, commands `show` and `show_off`, events `show_result` and `show_ended`, `state.projector` and the related `cause` values (ADR-0040; unit tests only; the duckd side is off by default, the Nous side is not done) | Ignores the two new fields; the commands go only to a duck whose `hello` has `projector`, and an old duckd answers `rejected invalid`; the events come only after a `show` |
+| 2027-01-01 | `hello.memory` `{use, write, status?}` (ADR-0011; duck side has unit tests only; Nous side not done yet) | Ignores it; when Nous does not send it, the duck settings page says Nous is an older version and the switches have no effect |
 
 ## Responsibility
 

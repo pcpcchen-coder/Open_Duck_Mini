@@ -33,7 +33,7 @@ def test_every_rule_points_at_a_writable_preference():
 
 def test_privacy_only_tightens():
     for r in vc.RULES:
-        if r.key.startswith("privacy."):
+        if r.key.startswith(("privacy.", "memory.")):
             s = schema.BY_KEY[r.key]
             assert s.tighten and r.directions == ("off",) and s.tighten.index(False) > s.tighten.index(True), r.key
 

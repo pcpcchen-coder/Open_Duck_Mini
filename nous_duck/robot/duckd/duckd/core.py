@@ -68,6 +68,17 @@ REST_AFTER_MIN_RANGE = (1.0, 60.0)
 #: 喚醒後等人開口的秒數（設定頁 audio.wake_silence_s；用 hello.wake_silence_s 告訴 Nous，真正計時的是 Nous）
 WAKE_SILENCE_DEFAULT_S = 10
 WAKE_SILENCE_RANGE_S = (10, 60)
+#: 記憶的開關（設定頁 memory.use／memory.write；用 hello.memory 告訴 Nous，真正執行的是 Nous，記憶不在鴨子上）
+MEMORY_KEYS = {"memory.use": "use", "memory.write": "write"}
+#: Nous 回報的 hello.memory.status → 為什麼現在不能用（ready 以外）。不認得的值當成不能用。
+MEMORY_STATUS_WHY = {
+    "no_layer": "這個 Nous 還沒有記憶功能",
+    "route_off": "Nous 的設定把鴨子的記憶關掉了（NOUS_DUCK_MEMORY=off）",
+    "not_setup": "Nous 的記憶還沒設定",
+    "disabled": "Nous 的記憶總開關關著",
+    "no_consent": "還沒同意把記憶送到雲端的語音模型",
+    "unavailable": "Nous 打不開記憶檔或金鑰",
+}
 #: 快沒電時眼睛插播 low_battery（2026-12-05，ADR-0012 補充）：每次顯示幾秒、多久插一次
 BATTERY_ALERT_SHOW_S = 5.0
 BATTERY_ALERT_EVERY_S = {"warn": 60.0, "critical": 20.0}
@@ -286,6 +297,7 @@ class Duckd:
         self.talk_neck = math.radians(TALK_NECK_DEFAULT_DEG)
         #: 喚醒後等人開口幾秒（只是轉給 Nous；Nous 在自己的 hello 回報它在用的值才算生效）
         self.wake_silence_s = WAKE_SILENCE_DEFAULT_S
+        self.memory = {"use": True, "write": True}
         self._rise: dict | None = None  # 叫醒後正在抬到對話姿勢：{goal, until, t0, kind}；kind=nav 是低頭到看路姿勢
         self._nav_look: dict | None = None  # 看路請求：{until, since, source}（ADR-0029 §2.1）
         self._nav_pose_held = False  # 頭已經往看路姿勢走（接手視窗改以看路姿勢為中心）；結束或對話時要抬回對話姿勢
@@ -490,6 +502,7 @@ class Duckd:
             **({"speech_emotions": self.eyes.speech_emotions} if self.eyes else {}),
             sounds=[],
             wake_silence_s=self.wake_silence_s,
+            memory=dict(self.memory),
             look_relative=True,
             dock_power=True,
             **({"move_limits": self.drive_moves.limits_view()} if self.drive_moves.supported else {}),
@@ -627,12 +640,12 @@ class Duckd:
 
     # ================================================================ 連線
     def _hello_signature(self):
-        return (tuple(self.listed_gestures()), repr(self.public_moves()), repr(self._voice_hello()), self.wake_silence_s,
+        return (tuple(self.listed_gestures()), repr(self.public_moves()), repr(self._voice_hello()), self.wake_silence_s, repr(self.memory),
                 self.drive_moves.supported, repr(self.drive_moves.limits_view()), self.errand_link is not None, self.photos.enabled,
                 repr(self._light_hello()), repr(self._projector_hello()))
 
     def _maybe_resend_hello(self, now: float) -> None:
-        """動作清單、語音辨識詞或喚醒後等待秒數變了（對應表改了、頭接手或放開、功能開關、設定頁）→ 重送 hello
+        """動作清單、語音辨識詞、喚醒後等待秒數或記憶的開關變了（對應表改了、頭接手或放開、功能開關、設定頁）→ 重送 hello
         （協定 2026-11-29：沒有 moves_changed 事件）。"""
         if not self.connected or now < self._hello_check_at:
             return
@@ -642,8 +655,8 @@ class Duckd:
             self._hello_sig = sig
             self._out.append(self._hello())
             self.hello_resends += 1
-            log.info("動作清單、語音辨識詞或喚醒後等待秒數變了，重送 hello：%s；wake_silence_s=%s",
-                     ", ".join(sig[0]) or "（沒有）", self.wake_silence_s)
+            log.info("動作清單、語音辨識詞、喚醒後等待秒數或記憶的開關變了，重送 hello：%s；wake_silence_s=%s；memory=%s",
+                     ", ".join(sig[0]) or "（沒有）", self.wake_silence_s, self.memory)
 
     def on_open(self, now: float) -> list[dict]:
         with self.lock:
@@ -691,6 +704,7 @@ class Duckd:
                     # Nous 回報它在用的喚醒後等待秒數（回讀）；沒帶＝舊版 Nous，不知道這個設定
                     self.peer = {"software": msg.get("software"), "mock": msg.get("mock", False),
                                  "wake_silence_s": ws if isinstance(ws, int) and not isinstance(ws, bool) else None,
+                                 "memory": msg.get("memory"),  # 它在用的記憶開關與狀態（回讀）；沒帶＝舊版 Nous
                                  "errands": "errands" in msg}  # 看得懂委託單的事件
             elif kind == "command":
                 self._command(msg, now, now if received_at is None else received_at)
@@ -2000,6 +2014,9 @@ class Duckd:
             ws = values.get("audio.wake_silence_s")
             if isinstance(ws, (int, float)) and not isinstance(ws, bool) and math.isfinite(ws):
                 self.wake_silence_s = int(min(max(round(ws), WAKE_SILENCE_RANGE_S[0]), WAKE_SILENCE_RANGE_S[1]))
+            for key, name in MEMORY_KEYS.items():
+                if isinstance(values.get(key), bool):
+                    self.memory[name] = values[key]
             tp = values.get("head.talk_pitch_deg")
             if isinstance(tp, (int, float)) and not isinstance(tp, bool) and math.isfinite(tp):
                 self.talk_pitch = math.radians(min(max(float(tp), 0.0), 30.0))
@@ -2090,6 +2107,7 @@ class Duckd:
             "head.talk_neck_pitch_deg": round(math.degrees(self.talk_neck), 1),
             "head.rest_after_min": round((self.auto_release_idle_s + self.park_idle_s) / 60.0, 2),
             "audio.wake_silence_s": self.wake_silence_s,
+            **{key: self.memory[name] for key, name in MEMORY_KEYS.items()},
             "eyes.low_battery_warn_v": round(self.battery.warn_v, 2),
             "head.awake_start": self.awake.window_text()[0],
             "head.awake_end": self.awake.window_text()[1],
@@ -2160,6 +2178,7 @@ class Duckd:
         why_ws = self.wake_silence_inactive()
         if why_ws:
             out["audio.wake_silence_s"] = why_ws
+        out.update(self.memory_inactive())
         if self.eyes is not None and self.eyes.panel_kind != "gc9a01":
             for key in self.eyes.REFRESH_KEYS:
                 out[key] = f"實體眼睛螢幕沒有在用（{self.eyes.panel_kind}），重新初始化不會做"
@@ -2179,6 +2198,29 @@ class Duckd:
         if nous != self.wake_silence_s:
             return f"已送出 {self.wake_silence_s} 秒給 Nous，Nous 回報現在用 {nous} 秒（等它套用）"
         return None
+
+    def memory_inactive(self) -> dict[str, str]:
+        """記憶的開關還沒在 Nous 生效、或開著但現在不能用的原因。
+
+        執行的是 Nous：它在自己的 hello 帶回同樣的值才算套用；開著的時候，還要它說記憶能用（status＝ready）。"""
+        word = lambda on: "開" if on else "關"  # noqa: E731
+        nous = (self.peer or {}).get("memory")
+        out: dict[str, str] = {}
+        for key, name in MEMORY_KEYS.items():
+            want = self.memory[name]
+            if not self.connected:
+                out[key] = f"Nous 沒有連上：連上時會送出「{word(want)}」，要等 Nous 回報才算生效"
+            elif self.peer is None:
+                out[key] = f"已送出「{word(want)}」，還沒收到 Nous 的 hello，不知道它有沒有套用"
+            elif nous is None:
+                out[key] = "Nous 沒有回報支援這個設定（還是舊版）：在這裡開或關都不會有作用"
+            elif nous[name] != want:
+                out[key] = f"已送出「{word(want)}」給 Nous，Nous 回報現在是「{word(nous[name])}」（等它套用）"
+            elif name == "write" and want and not self.memory["use"]:
+                out[key] = "「在鴨子旁邊使用記憶」關著，所以現在也不能記"
+            elif want and nous.get("status") != "ready":
+                out[key] = "現在不能用記憶：" + MEMORY_STATUS_WHY.get(nous.get("status"), "Nous 沒有說明原因")
+        return out
 
     def _battery_step(self, now: float, r) -> None:
         """快沒電預警（2026-12-05）：過濾後的舵機電壓到預警線、或已經因低電壓擋下動作，就定時讓眼睛插播 low_battery。

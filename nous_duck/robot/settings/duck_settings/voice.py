@@ -8,7 +8,7 @@ duckd 收到 Nous 的 `settings_change` 時用 `plan_change` 算出新值，再�
 
 | 類別 | 語音能做的 |
 |---|---|
-| 隱私設定（`privacy.*`） | 只能收緊（關掉） |
+| 隱私設定（`privacy.*`）、記憶（`memory.*`） | 只能收緊（關掉） |
 | 安全門檻與上限（音量上限、頭部角速度、活動範圍、小動作幅度） | 只能調小 |
 | 會讓舵機動、或會用到麥克風／鏡頭的功能 | 只能關，不能開 |
 | 其他偏好（喇叭音量、眼睛亮度、提示音…） | 可以調大、調小、開、關；超出範圍就拒絕，不夾限 |
@@ -101,6 +101,8 @@ RULES: tuple[VoiceRule, ...] = (
     # 隱私：只能收緊
     _r("privacy.sound_direction", "讀取聲源方向", ("off",), why=_PRIVACY),
     _r("privacy.wake_listening", "常駐喚醒聆聽", ("off",), why=_PRIVACY + "；關掉之後叫不醒鴨子"),
+    _r("memory.use", "使用記憶", ("off",), why=_PRIVACY),
+    _r("memory.write", "用說的記住", ("off",), why=_PRIVACY),
 )
 BY_KEY: dict[str, VoiceRule] = {r.key: r for r in RULES}
 
@@ -433,7 +435,7 @@ def plan_change(values: dict[str, Any], key: Any, direction: Any, value: Any = N
         raise VoiceReject("unsupported", f"{key}: {s.status} ({s.blocked_by})"[:200])
     if direction not in rule.directions:
         allowed = ", ".join(rule.directions)
-        reason = "privacy" if key.startswith("privacy.") else "not_allowed"
+        reason = "privacy" if s.tighten else "not_allowed"
         raise VoiceReject(reason, f"{key}: voice may only {allowed} ({rule.why or 'rule'}); asked {direction}"[:200])
     old = values[key]
     if s.type == "bool":
