@@ -38,13 +38,17 @@ def test_no_safety_items_can_be_settings():
 
     例外（ADR-0019 補充，使用者 2026-12-01）：腿的**上下限**可以在設定頁「只收緊」（`legs.limit.*`）；
     腿的扭力、kp、零點偏移仍然只在舵機控制台。
-    第二個例外（使用者 2027-01-01）：四個電壓門檻（`VOLT_KEYS`），一項都不能多。"""
+    第二個例外（使用者 2027-01-01）：四個電壓門檻（`VOLT_KEYS`），一項都不能多。
+    第三個例外（同一天）：用說的移動每次的上限（`MOVE_LIMIT_KEYS`），只有三項。"""
+    assert [s.key for s in SETTINGS if "limit_" in s.key] == list(schema.MOVE_LIMIT_KEYS) and len(schema.MOVE_LIMIT_KEYS) == 3
     assert [s.key for s in SETTINGS if "volt" in s.key] == list(schema.VOLT_KEYS) and len(schema.VOLT_KEYS) == 4
     for s in SETTINGS:
         for part in schema.FORBIDDEN_KEY_PARTS:
             if part == "leg" and s.key.startswith("legs.limit."):
                 continue
             if part == "volt" and s.key in schema.VOLT_KEYS:
+                continue
+            if part == "limit_" and s.key in schema.MOVE_LIMIT_KEYS:
                 continue
             assert part not in s.key, (s.key, part)
     text = " ".join(s.key for s in SETTINGS if not s.key.startswith("legs.limit.") and s.key not in schema.VOLT_KEYS)
@@ -212,7 +216,7 @@ def test_page_text_has_no_markdown_bold():
 
 def test_motion_speeds_default_to_the_speed_that_was_hard_coded():
     """不改就和以前一樣快；範圍不超過使用者訂的最高速 0.11 m/s（ADR-0027 §1）。"""
-    speeds = [s for s in SETTINGS if s.section == "motion"]
+    speeds = [s for s in SETTINGS if s.section == "motion" and s.key not in schema.MOVE_LIMIT_KEYS]
     assert [s.key for s in speeds] == ["motion.joystick_speed_cm_s", "motion.voice_speed_cm_s", "motion.nav_speed_cm_s"]
     for s in speeds:
         assert (s.type, s.default) == ("int", 6), s.key
@@ -228,6 +232,22 @@ def test_motion_speed_ranges_match_the_programs_that_read_them():
     assert 'SPEED_KEY = "motion.voice_speed_cm_s"' in voice
     lo, hi = (round(100 * float(re.search(rf"^{n} = ([\d.]+)", voice, re.M).group(1))) for n in ("SPEED_MIN_MPS", "SPEED_CAP_MPS"))
     assert (lo, hi) == (BY_KEY["motion.voice_speed_cm_s"].min, BY_KEY["motion.voice_speed_cm_s"].max)
+
+
+def test_voice_move_limits_default_to_the_hard_coded_values_and_match_duckd():
+    """不改就和以前一樣；頁面能選的值 duckd 都照用，而且在協定的格式界限內。"""
+    items = [BY_KEY[k] for k in schema.MOVE_LIMIT_KEYS]
+    assert [(s.min, s.max, s.default) for s in items] == [(10, 180, 50), (10, 100, 20), (45, 360, 180)]
+    voice = (ROBOT / "duckd" / "duckd" / "voice_move.py").read_text(encoding="utf-8")
+    assert all(f'"{s.key}"' in voice for s in items)
+    assert "{FORWARD_KEY: (10, 180, 50), BACKWARD_KEY: (10, 100, 20), TURN_KEY: (45, 360, 180)}" in voice
+    link = json.loads((ROBOT.parent / "protocol" / "schemas" / "duck-link.v0.schema.json").read_text(encoding="utf-8"))
+    caps = link["$defs"]["hello"]["properties"]["move_limits"]["properties"]
+    assert items[0].max / 100 <= caps["forward_m"]["maximum"] and items[1].max / 100 <= caps["backward_m"]["maximum"]
+    assert items[2].max <= caps["turn_deg"]["maximum"]
+    for s in items:
+        assert (s.type, s.consumer, s.apply, s.writable) == ("int", "duckd", "live", True) and "自訂" in s.description and "不會避開" in s.description
+    assert "看不到後面" in items[1].description
 
 
 def test_navigation_speed_never_claims_to_be_applied(tmp_path):

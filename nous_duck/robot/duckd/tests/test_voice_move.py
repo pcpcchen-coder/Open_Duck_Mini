@@ -394,6 +394,69 @@ def test_hello_announces_the_limits(r):
     assert hello["look_relative"] is True
 
 
+# ------------------------------------------------------------ 每次的上限（設定頁，使用者 2027-01-01）
+CAPS = ("motion.voice_forward_limit_cm", "motion.voice_backward_limit_cm", "motion.voice_turn_limit_deg")
+
+
+def test_limits_follow_the_settings_and_hello_is_sent_again(r):
+    r.run(1.2)
+    n = len([m for m in r.h.sent if m["type"] == "hello"])
+    out = r.core.apply_settings(dict(zip(CAPS, (100, 40, 270))))
+    assert [out[k] for k in CAPS] == [100, 40, 270]
+    r.run(1.2)
+    hellos = [m for m in r.h.sent if m["type"] == "hello"]
+    assert len(hellos) == n + 1
+    assert hellos[-1]["move_limits"] == {"forward_m": 1.0, "backward_m": 0.4, "turn_deg": 270.0, "speed_mps": 0.06}
+
+
+@pytest.mark.parametrize("ok,over,name", [({"distance_m": 1.0}, {"distance_m": 1.01}, "forward_m limit is 1"),
+                                          ({"distance_m": -0.4}, {"distance_m": -0.41}, "backward_m limit is 0.4"),
+                                          ({"turn_deg": -270}, {"turn_deg": -271}, "turn_deg limit is 270")])
+def test_requests_up_to_the_set_limit_run_and_beyond_it_are_refused_not_shortened(r, ok, over, name):
+    r.core.apply_settings(dict(zip(CAPS, (100, 40, 270))))
+    r.converse().send(over)
+    r.run(0.5)
+    assert r.ack()["reason"] == "out_of_range" and name in r.ack()["detail"] and r.tracks.state == "off"
+    r.go(ok, "req_move_00002")
+    assert r.ack("req_move_00002")["status"] == "accepted"
+
+
+def test_lower_limits_refuse_what_used_to_be_allowed(r):
+    r.core.apply_settings(dict(zip(CAPS, (10, 10, 45))))
+    r.converse()
+    for i, p in enumerate(({"distance_m": 0.11}, {"distance_m": -0.11}, {"turn_deg": 46})):
+        r.send(p, f"req_move_0001{i}")
+        assert r.ack(f"req_move_0001{i}")["reason"] == "out_of_range"
+
+
+def test_bad_or_missing_limits_use_the_defaults_and_the_range_is_enforced(r):
+    for bad in ({}, dict.fromkeys(CAPS), dict.fromkeys(CAPS, "x"), dict.fromkeys(CAPS, float("nan")), dict.fromkeys(CAPS, True)):
+        r.core.drive_moves.set_limits(dict.fromkeys(CAPS, 60))
+        r.core.drive_moves.set_limits(bad)
+        assert list(r.core.drive_moves.limits_applied().values()) == [50, 20, 180]
+    r.core.drive_moves.set_limits(dict.fromkeys(CAPS, 9999))
+    assert list(r.core.drive_moves.limits_applied().values()) == [180, 100, 360]
+    r.core.drive_moves.set_limits(dict.fromkeys(CAPS, 0))
+    assert list(r.core.drive_moves.limits_applied().values()) == [10, 10, 45]
+
+
+def test_lowering_the_limit_does_not_stop_the_move_that_is_running(r):
+    r.converse().go({"distance_m": 0.3})
+    r.run(1)
+    r.core.apply_settings(dict(zip(CAPS, (10, 10, 45))))
+    r.run(7)
+    assert r.done()["data"]["result"] == "done" and r.done()["data"]["actual"]["distance_m"] == pytest.approx(0.3, abs=0.02)
+
+
+@pytest.mark.parametrize("params,max_s", [({"distance_m": 1.8}, 40), ({"turn_deg": 360}, 40)])
+def test_the_largest_moves_finish_before_nous_stops_waiting(r, params, max_s):
+    """Nous 最多等 50 秒（B 線 2027-01-01）。預設速度、模擬匯流排；打滑或低電壓時實際會更久。"""
+    r.core.apply_settings(dict(zip(CAPS, (180, 100, 360))))
+    r.converse().go(params)
+    r.run(max_s)
+    assert r.done()["data"]["result"] == "done" and r.done()["data"]["duration_s"] < max_s
+
+
 # ------------------------------------------------------------ 開關（features.voice_move，預設開）
 def test_is_on_by_default_in_duckd_and_the_settings_page(r):
     """使用者 2026-12-24 決定預設開。"""

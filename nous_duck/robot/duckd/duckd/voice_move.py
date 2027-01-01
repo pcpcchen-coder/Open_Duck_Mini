@@ -32,10 +32,15 @@ from .voice_mission import LISTEN_MAX_AGE_S, ack_reason
 
 log = logging.getLogger("duckd.voice_move")
 
-#: 每次的上限（使用者 2026-12-24）
+#: 每次上限的預設值（使用者 2026-12-24）。2027-01-01 使用者要求可以自己設：設定頁的值經 `VoiceMoves.set_limits` 進來
 FORWARD_MAX_M = 0.5
 BACKWARD_MAX_M = 0.2
 TURN_MAX_DEG = 180.0
+#: 設定頁的 key → (最小, 最大, 預設)，整數公分或度。範圍是自訂的（ADR-0034 §8），都在協定的格式界限內（2 m、360°）。
+#: 前進 180 公分：預設速度要走 30 秒，再久 Nous 會等不到結果。後退 100：看不到後面。轉向 360：協定的格式界限。
+#: 下限是 Nous 沒聽到數字時用的量（10 公分、45 度）：再低，「往前一點」也會被拒絕
+FORWARD_KEY, BACKWARD_KEY, TURN_KEY = "motion.voice_forward_limit_cm", "motion.voice_backward_limit_cm", "motion.voice_turn_limit_deg"
+LIMIT_RANGES = {FORWARD_KEY: (10, 180, 50), BACKWARD_KEY: (10, 100, 20), TURN_KEY: (45, 360, 180)}
 #: 直行速度的預設值（使用者 2026-12-24 選「慢速」，和導航第一階段相同）。2026-12-27 使用者要求可以自己設：
 #: 設定頁的值經 `VoiceMoves.set_speed` 進來，讀不到設定就用這個。原地轉不受影響（`heading.TURN_MAX_RATE`）。
 SPEED_MPS = 0.06
@@ -70,10 +75,6 @@ _TURN = {"reached": ("done", None), "preempted": ("stopped", "operator"), "low_v
          "safety": ("failed", "hardware_fault"), "cancelled": ("stopped", "operator")}
 
 
-def limits_view(speed_mps: float = SPEED_MPS) -> dict:
-    return {"forward_m": FORWARD_MAX_M, "backward_m": BACKWARD_MAX_M, "turn_deg": TURN_MAX_DEG, "speed_mps": speed_mps}
-
-
 class VoiceMoves:
     """一次最多一個 `move`。所有方法都在 core.lock 裡呼叫。"""
 
@@ -84,6 +85,7 @@ class VoiceMoves:
         self.last: dict | None = None
         self._n = 0
         self.speed_mps = SPEED_MPS  # 直行速度：預設值，也是 Nous 指定速度時的上限（設定頁）
+        self.forward_m, self.backward_m, self.turn_deg = FORWARD_MAX_M, BACKWARD_MAX_M, TURN_MAX_DEG  # 每次上限（設定頁）
         self.stats = {"requested": 0, "accepted": 0, "rejected": 0, "done": 0, "stopped": 0, "failed": 0}
 
     def set_speed(self, mps) -> None:
@@ -96,6 +98,23 @@ class VoiceMoves:
         """設定 `SPEED_KEY`。沒有這個 key（None）、型別不對、不是有限的數字：用預設的 6 公分／秒。"""
         ok = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
         self.set_speed(round(value) / 100.0 if ok else SPEED_MPS)
+
+    def set_limits(self, values: dict) -> None:
+        """設定頁的每次上限，夾在 LIMIT_RANGES。沒有、型別不對、不是有限的數字：用預設。下一個請求生效，正在走的不變。"""
+        got = []
+        for key, (lo, hi, default) in LIMIT_RANGES.items():
+            v = values.get(key)
+            ok = isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+            got.append(min(max(round(v), lo), hi) if ok else default)
+        self.forward_m, self.backward_m, self.turn_deg = got[0] / 100.0, got[1] / 100.0, float(got[2])
+
+    def limits_applied(self) -> dict:
+        """實際在用的上限，單位同設定頁。"""
+        return {FORWARD_KEY: round(self.forward_m * 100), BACKWARD_KEY: round(self.backward_m * 100), TURN_KEY: round(self.turn_deg)}
+
+    def limits_view(self) -> dict:
+        """`hello.move_limits`。受理檢查用的是同一份值。"""
+        return {"forward_m": self.forward_m, "backward_m": self.backward_m, "turn_deg": self.turn_deg, "speed_mps": self.speed_mps}
 
     @property
     def speed_cm_s(self) -> int:
@@ -156,12 +175,12 @@ class VoiceMoves:
         value = params.get("turn_deg", params.get("distance_m"))
         if value is None or not math.isfinite(float(value)) or not math.isfinite(float(params.get("speed_mps", self.speed_mps))):
             return Decision(False, "invalid", "non-finite value")
-        for key, cap, name in (("distance_m", FORWARD_MAX_M, "forward_m"), ("turn_deg", TURN_MAX_DEG, "turn_deg")):
+        for key, cap, name in (("distance_m", self.forward_m, "forward_m"), ("turn_deg", self.turn_deg, "turn_deg")):
             if key not in params:
                 continue
             v = float(params[key])
             if key == "distance_m" and v < 0:
-                cap, name = BACKWARD_MAX_M, "backward_m"
+                cap, name = self.backward_m, "backward_m"
             if abs(v) > cap + 1e-9:
                 return Decision(False, "out_of_range", f"{key} {v:g}: {name} limit is {cap:g}")
         gate = c.arbiter.check_motion(now)
@@ -413,6 +432,6 @@ class VoiceMoves:
 
     def view(self, now: float) -> dict:
         m = self.m
-        return {"supported": self.supported, "available": self.available, "enabled": self.enabled, "limits": limits_view(self.speed_mps), "stats": dict(self.stats), "last": self.last,
+        return {"supported": self.supported, "available": self.available, "enabled": self.enabled, "limits": self.limits_view(), "stats": dict(self.stats), "last": self.last,
                 "active": None if m is None else {"id": m["id"], "state": m["state"],
                                                   "turn_deg" if m["turn"] else "distance_m": m["target"]}}

@@ -108,8 +108,8 @@ class Store:
                 if s.kind == "measurement" and source == "duck_link":
                     errors[key] = f"{s.label}：機體量測值不能經 duck-link 改"
                     continue
-                if key in schema.VOLT_KEYS and source == "duck_link":
-                    errors[key] = f"{s.label}：電壓門檻只能在設定頁改"
+                if key in schema.PAGE_ONLY and source == "duck_link":
+                    errors[key] = f"{s.label}：{schema.PAGE_ONLY[key]}只能在設定頁改"
                     continue
                 if s.kind == "measurement" and source == "web" and not confirm_measurements:
                     errors[key] = f"{s.label}：這是機體量測值，要先勾選「我確定要改量測值」"

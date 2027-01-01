@@ -26,13 +26,17 @@ STATUS_LABEL = {"implemented": "已實作", "planned": "規劃中", "hardware_mi
 
 #: 設定的 key 不能含這些字（安全保護、安全上限、腿、扭力、緊急停止不上設定頁）。`tests/test_schema.py` 會檢查。
 #: 例外：`legs.limit.*`（腿的上下限，只能收緊；ADR-0019 補充 2026-12-01）可以有 "leg"；
-#: `VOLT_KEYS` 這四項可以有 "volt"（使用者 2027-01-01 決定；ADR-0019 補充）。其他項目照擋。
+#: `VOLT_KEYS` 這四項可以有 "volt"、`MOVE_LIMIT_KEYS` 這三項可以有 "limit_"（使用者 2027-01-01 決定；ADR-0019 補充）。其他項目照擋。
 FORBIDDEN_KEY_PARTS = (
     "safety", "estop", "torque", "leg", "kp", "offset", "temp", "volt", "lease", "fall", "limit_", "hard_cap", "walk", "gait",
 )
 
 #: 可以調的電壓門檻，只有這四項。過熱、傾斜、Pi 欠壓等保護仍然不上設定頁。
 VOLT_KEYS = ("power.voice_start_volt", "power.nav_start_volt", "power.drive_stop_volt", "power.refuse_volt")
+#: 用說的移動，每次最多走多遠、轉多少。只有這三項；搖桿、導航、速度的硬上限不在這裡。
+MOVE_LIMIT_KEYS = ("motion.voice_forward_limit_cm", "motion.voice_backward_limit_cm", "motion.voice_turn_limit_deg")
+#: 只能在設定頁改、用說的與模型都不能改的項目 → 顯示的名稱
+PAGE_ONLY = {**{k: "電壓門檻" for k in VOLT_KEYS}, **{k: "用說的移動上限" for k in MOVE_LIMIT_KEYS}}
 
 #: 眼睛表情代號（`duck_eyes.EXPRESSIONS`）。duck_eyes 需要 numpy，這裡不匯入；測試會核對兩邊一致。
 EXPRESSIONS = (
@@ -66,7 +70,7 @@ SECTIONS = (
     ("servos", "舵機", "所有舵機的設定都在這裡：每一軸最多轉到哪裡、頭轉多快、接手後能離開多遠、休息姿勢。"
                        "各軸的上下限只能在程式的安全上限內調小（ADR-0009 §2.5、ADR-0019）；要放大得改程式。"),
     ("head", "頭部動作", "對話時頭部小動作的幅度。"),
-    ("motion", "移動", "鴨子走多快，分成搖桿、用說的、導航三種，只管前進與後退，不改原地轉的速度（搖桿的轉向上限例外，會跟著變）。傾斜、前方有東西時的停車寫在程式裡，"
+    ("motion", "移動", "鴨子走多快，以及用說的一次最多走多遠。速度分成搖桿、用說的、導航三種，只管前進與後退，不改原地轉的速度（搖桿的轉向上限例外，會跟著變）。傾斜、前方有東西時的停車寫在程式裡，"
                        "不能從這裡關掉或調整；低電壓停車的門檻在「電壓門檻」。控制台的「操控」頁也能改，改的是同一個值。"),
     ("power", "電壓門檻", "舵機電池低到多少時，鴨子不出發、停車、把頭放下。由高到低通常是：出發前 → 行駛中停車 → 安全門檻。"
                        "出力時電壓會往下掉（實機約 0.3 V），所以出發前的電壓最好比行駛中停車高 0.3 V 以上，不然剛出發就會停。"
@@ -466,6 +470,24 @@ def _build() -> tuple[Setting, ...]:
                 "比 6 快的速度還沒有在用說的移動上實機試過。",
                 consumer=DUCKD, apply="next",
                 min=3, max=11, step=1, unit=" 公分／秒", basis=_speed_basis))
+    # 一次最多走多遠（使用者 2027-01-01：「移動距離前進後退等等上限，也讓我在設定頁面中可以設定」）。duckd 的 voice_move 再夾一次
+    _cap = ("超過時鴨子不動，並說出上限，不會自己改成走短一點。約 1 秒內生效，正在走的那一次不變。"
+            "用說的移動不會避開東西，鴨子也不知道自己是不是在充電座上，要有人在旁邊。")
+    _cap_basis = "使用者 2027-01-01 要求能在設定頁調。預設是使用者 2026-12-24 決定的值。可調範圍是自訂的；下限是沒說數字時走的量（10 公分、45 度）"
+    add(Setting("motion.voice_forward_limit_cm", "motion", "用說的前進：一次最多", "int", 50,
+                "對鴨子說「往前走」時，一次最多走幾公分。" + _cap +
+                "範圍是自訂的：上限 180，因為每秒 6 公分要走 30 秒，再久 Nous 會等不到結果、先說不知道有沒有走完；"
+                "速度調慢又走很遠時也會這樣，但鴨子會照走。距離照鏈輪計算，打滑時不準，走越遠差越多。"
+                "用說的實機只走過 30 公分左右。",
+                consumer=DUCKD, min=10, max=180, step=5, unit=" 公分", basis=_cap_basis))
+    add(Setting("motion.voice_backward_limit_cm", "motion", "用說的後退：一次最多", "int", 20,
+                "對鴨子說「後退」時，一次最多退幾公分。後退時看不到後面。" + _cap +
+                "範圍是自訂的：上限 100，比前進短，因為後面完全沒有鏡頭或感測器。用說的實機只退過 20 公分。",
+                consumer=DUCKD, min=10, max=100, step=5, unit=" 公分", basis=_cap_basis))
+    add(Setting("motion.voice_turn_limit_deg", "motion", "用說的轉向：一次最多", "int", 180,
+                "對鴨子說「左轉」「右轉」時，一次最多轉幾度，左右相同。" + _cap +
+                "範圍是自訂的：上限 360 是一整圈，也是鴨子和 Nous 約定的格式最多能寫的角度。用說的實機轉過約 90 度。",
+                consumer=DUCKD, min=45, max=360, step=5, unit=" 度", basis=_cap_basis))
     add(Setting("motion.nav_speed_cm_s", "motion", "導航速度", "int", 6,
                 "鴨子自己走去某個地方時，每秒走幾公分。套用到所有導航任務：點地圖出發、用說的出發、回充電座、叫人起床與預約。"
                 "只管前進、後退，原地轉不變。下一趟出發才生效，走到一半不變。離開充電座、最後 30 公分、對準與進座維持慢速，"
