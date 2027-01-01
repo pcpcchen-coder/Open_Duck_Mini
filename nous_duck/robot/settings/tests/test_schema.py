@@ -104,7 +104,9 @@ def test_privacy_settings_declare_which_way_is_tighter():
     m = BY_KEY["privacy.mode"]
     assert m.is_looser("full", "guest") and not m.is_looser("guest", "night")
     # 鏡頭分區只有「鏡頭什麼時候會開、照片會不會離開鴨子」這三項算隱私，而且預設都是最嚴的
-    others = {s.key: s for s in SETTINGS if s.tighten and s.section != "privacy"}
+    memory = [s for s in SETTINGS if s.section == "memory"]  # 預設開（使用者 2027-01-01 決定），用說的只能關
+    assert {s.key for s in memory} == {"memory.use", "memory.write"} and all(s.tighten == (True, False) and s.default is True for s in memory)
+    others = {s.key: s for s in SETTINGS if s.tighten and s.section not in ("privacy", "memory")}
     assert set(others) == {"camera.photo", "camera.face", "camera.face_resting"}
     assert all(s.default == s.tighten[-1] for s in others.values())
 

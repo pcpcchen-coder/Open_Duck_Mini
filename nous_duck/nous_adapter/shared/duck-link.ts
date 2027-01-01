@@ -90,6 +90,11 @@ export interface HelloMessage extends Base {
    * Nous 送：它現在在用的值（回讀）；收到不同值後從下一次喚醒開始用，並重送自己的 hello。沒帶＝Nous 不支援。
    */
   wake_silence_s?: number;
+  /**
+   * 記憶的開關（2027-01-01）。鴨子送：使用者在設定頁設的值，沒帶＝都是開。Nous 送：它現在在用的值（回讀）與 status；
+   * 關掉立刻套用（正在進行的通話也停用），打開從下一次喚醒開始。沒帶＝Nous 不支援。不含任何記憶內容。
+   */
+  memory?: { use: boolean; write: boolean; status?: string };
 }
 
 export interface HeartbeatMessage extends Base {

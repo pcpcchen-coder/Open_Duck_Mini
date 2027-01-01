@@ -111,7 +111,7 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
 
   // ---------------------------------------------------------------- 桌面
   const page = await open({ width: 1280, height: 900 });
-  ok("走路、叫人起床、十二個分區加系統狀態都在", (await page.locator("nav a").allInnerTexts()).join("|") === "走路|叫人起床|功能開關|語音與聲音|聽聲轉頭門檻|舵機|頭部動作|移動|電壓門檻|眼睛|鏡頭|投影|隱私|機體量測值|語音動作|系統狀態|舵機控制台");
+  ok("走路、叫人起床、十三個分區加系統狀態都在", (await page.locator("nav a").allInnerTexts()).join("|") === "走路|叫人起床|功能開關|語音與聲音|聽聲轉頭門檻|舵機|頭部動作|移動|電壓門檻|眼睛|鏡頭|投影|記憶|隱私|機體量測值|語音動作|系統狀態|舵機控制台");
   // 2026-12-04 使用者回報寬螢幕上分區按鈕被截斷（最後一顆「舵機控制台」只露出一半）：桌面寬度要全部看得到、沒有被藏起來的
   for (const w of [1280, 1920]) {
     await page.setViewportSize({ width: w, height: 900 });
@@ -141,6 +141,9 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   ok("規劃中的項目停用、標示原因", (await blocked.locator("input").first().isDisabled()) && /規劃中/.test(await blocked.innerText()) && /還不能設定/.test(await blocked.innerText()));
   ok("「看著說話的人」停用，不再說鏡頭還沒裝", (await card(page, "features.track_face").locator(SW).isDisabled()) && /規劃中/.test(await card(page, "features.track_face").innerText()) && !/還沒裝/.test(await card(page, "features.track_face").innerText()));
   ok("鏡頭開關可以用；沒有服務回報時不寫「已生效」", (await card(page, "privacy.camera").locator(SW).isEnabled()) && !/已生效|硬體未到/.test(await card(page, "privacy.camera").innerText()));
+  const memChips = [await chip(page, "memory.use"), await chip(page, "memory.write")];
+  ok("記憶兩項預設開、可以用；Nous 沒連上時不寫「已生效」", (await card(page, "memory.use").locator(SW).isChecked()) && (await card(page, "memory.write").locator(SW).isEnabled())
+    && memChips.every((c) => /現在沒有效果/.test(c) && /Nous 沒有連上/.test(c)), memChips);
   ok("量測值沒勾確認前不能改", await card(page, "calibration.mic.front_angle_deg").locator("input[type=number]").isDisabled());
   ok("休息姿勢（量測值）沒勾確認前也不能改", await card(page, "head.rest.neck_pitch_deg").locator("input[type=number]").isDisabled()
     && await card(page, "head.rest.head_pitch_deg").locator("input[type=number]").isDisabled());
