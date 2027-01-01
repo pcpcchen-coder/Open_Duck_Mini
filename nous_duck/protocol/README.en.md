@@ -581,7 +581,7 @@ The user switches memory on and off on the duck settings page (`memory.use`, `me
 
 - **From the duck**: the values the user set. When they change on the settings page, duckd re-sends `hello` within about 1 s; they are also sent on every reconnect. Absent from the duck: both count as on.
 - **From Nous**: the values it is using now (read-back) and `status`. Switching off must apply **at once**, also to a call in progress; switching on applies from the **next wake**. Nous then re-sends its own `hello`. Absent from Nous: it does not support this setting.
-- Known values of **`status`**: `ready`, `no_layer` (this Nous has no memory), `route_off` (switched off by `NOUS_DUCK_MEMORY=off`), `not_setup`, `disabled`, `no_consent`, `unavailable` (the memory file or the key cannot be opened). The list is open; treat an unknown value as not usable.
+- Known values of **`status`**: `ready`, `no_layer` (this Nous has no memory), `route_off` (switched off by `NOUS_DUCK_MEMORY=off`), `not_setup`, `disabled`, `no_account` (not signed in to the voice account), `no_consent`, `route_disabled` (the voice route in use does not allow memory), `unavailable` (the memory file or the key cannot be opened). The list is open; treat an unknown value as not usable.
 - **When it counts as applied**: the settings page shows "applied" only when the values Nous reports equal the values the duck sent and, for a switch that is on, `status` is `ready`. Otherwise it shows the reason.
 - **Why this is not part of `privacy_mode`**: that field says which mode is active now and is switched by a person; this is the user's standing preference. The two are checked separately, and memory is not used if either says no.
 

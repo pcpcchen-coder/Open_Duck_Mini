@@ -56,7 +56,7 @@ def test_off_counts_only_when_nous_reports_it():
 
 @pytest.mark.parametrize("status, why", [
     ("no_layer", "還沒有記憶功能"), ("route_off", "NOUS_DUCK_MEMORY=off"), ("not_setup", "還沒設定"), ("disabled", "總開關關著"),
-    ("no_consent", "還沒同意"), ("unavailable", "打不開"), ("added_later", "沒有說明原因"), (None, "沒有說明原因"),
+    ("no_account", "還沒登入"), ("no_consent", "還沒同意"), ("route_disabled", "語音路徑"), ("unavailable", "打不開"), ("added_later", "沒有說明原因"), (None, "沒有說明原因"),
 ])
 def test_on_but_not_usable_says_why(status, why):
     h = make_harness()
