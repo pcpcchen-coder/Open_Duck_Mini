@@ -632,7 +632,7 @@ class ErrandLauncher:
         if bad is None and s is not None and s.get("t", 0.0) >= round(m["t_spawn"], 3) and s.get("cause") in SAFETY:
             bad = s["cause"]
         v = c.read_throttled()
-        # 頭部的低電壓保護（6.6 V）先發生時，履帶是跟著頭放開而停的，導航只看得到「被操作者停」：原因在這裡記對
+        # 頭部的低電壓保護（安全門檻，預設 6.6 V）先發生時，履帶是跟著頭放開而停的，導航只看得到「被操作者停」：原因在這裡記對
         if bad is None and ((v is not None and v & 0x1) or (c.reading is not None and "low_voltage" in (c.reading.faults or ()))):
             bad = "low_voltage"
         return bad

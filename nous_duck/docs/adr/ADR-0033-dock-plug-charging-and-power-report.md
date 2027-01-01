@@ -46,7 +46,7 @@ Tuya 插座 ──(區網或 Tuya 雲端)──► 中控（Mac 上，自己背�
 | 項目 | 現況 |
 |---|---|
 | 舵機那一路 | duck-link `state.battery.voltage_v`：舵機控制器過濾後的各顆中位數，0.1 V 一格，負載下讀的。**只有 duckd 握著舵機匯流排時才有**；頭放鬆、放開匯流排、控制台借走時是 `source: none` |
-| 電量預警 | duckd `battery_watch.py`：10 s 中位數、持續 30 s、遲滯 0.15 V；預警 7.2 V（設定頁可調 6.8～7.8）、拒絕 6.6 V（不能調）。**只在 duckd-ctl 看得到，duck-link 沒有** |
+| 電量預警 | duckd `battery_watch.py`：10 s 中位數、持續 30 s、遲滯 0.15 V；預警 7.2 V（設定頁可調 6.8～7.8）、拒絕 6.6 V（2027-01-01 起設定頁可調 6.4～7.2）。**只在 duckd-ctl 看得到，duck-link 沒有** |
 | 履帶驅動舵機 | 每顆的電壓只在 duckd 裡；低電壓停車預設 7.3 V（`--drive-low-voltage-stop-v`） |
 | 充電 | `battery.charging` 與 `awake.docked_charging` 永遠是 null（鴨子側沒有充電量測） |
 | Pi 那一路 | **沒有電壓數值**。Pi 4 只有韌體的欠壓／降頻旗標（`get_throttled`：bit 0 現在欠壓、bit 16 開機以來欠壓過、bit 2／18 降頻）。`vcgencmd measure_volts` 量的是晶片的核心電壓，不是 5 V 輸入；能讀 5 V 輸入的 `pmic_read_adc` 是 Pi 5 才有。duck-link 目前沒有這些旗標，只有 duckd-ctl 與設定頁有 |

@@ -418,6 +418,15 @@ def test_rise_and_power_texts():
     assert power_check({"filtered_v": 8.0, "filtered_v_age_s": 0.5, "throttled": 0})[0] is None
 
 
+def test_start_voltage_comes_from_duckd_and_old_duckd_keeps_7_8():
+    r = {"filtered_v": 7.1, "filtered_v_age_s": 0.5, "throttled": 0}
+    why, view = power_check({**r, "start_min_v": 7.0})
+    assert why is None and view["min_v"] == 7.0
+    for old in ({}, {"start_min_v": None}, {"start_min_v": True}):
+        why, view = power_check({**r, **old})
+        assert "低於 7.8 V" in why and view["min_v"] == 7.8
+
+
 def test_fake_duckd_low_voltage_stop(rig):
     """假 duckd 的行駛中低電壓停車（A 線 #288 的規則；電壓是 mock）：操控頁顯示原因，不是「被人接手」。"""
     rig.app.command("drive_torque", {"on": True})

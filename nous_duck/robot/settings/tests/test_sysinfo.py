@@ -232,3 +232,9 @@ def test_low_battery_line_follows_setting_and_explains():
     assert it["level"] == "warn" and "duckd 不接新動作" in it["detail"]
     it = by_key(si.view(duck(servo_voltage_v=7.5), {}, si.ServoSeen(Clock()), low_battery_v=7.4))["servo_v"]
     assert it["level"] == "ok"
+
+
+def test_refuse_line_follows_setting():
+    """安全門檻（設定頁 power.refuse_volt）改了，頁面頂端的說明跟著改。"""
+    it = by_key(si.view(duck(servo_voltage_v=6.9), {}, si.ServoSeen(Clock()), low_battery_v=6.8, refuse_v=7.0))["servo_v"]
+    assert it["level"] == "warn" and "低於 7 V：duckd 不接新動作" in it["detail"]

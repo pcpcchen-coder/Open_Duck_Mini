@@ -111,7 +111,7 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
 
   // ---------------------------------------------------------------- 桌面
   const page = await open({ width: 1280, height: 900 });
-  ok("走路、叫人起床、十一個分區加系統狀態都在", (await page.locator("nav a").allInnerTexts()).join("|") === "走路|叫人起床|功能開關|語音與聲音|聽聲轉頭門檻|舵機|頭部動作|移動|眼睛|鏡頭|投影|隱私|機體量測值|語音動作|系統狀態|舵機控制台");
+  ok("走路、叫人起床、十二個分區加系統狀態都在", (await page.locator("nav a").allInnerTexts()).join("|") === "走路|叫人起床|功能開關|語音與聲音|聽聲轉頭門檻|舵機|頭部動作|移動|電壓門檻|眼睛|鏡頭|投影|隱私|機體量測值|語音動作|系統狀態|舵機控制台");
   // 2026-12-04 使用者回報寬螢幕上分區按鈕被截斷（最後一顆「舵機控制台」只露出一半）：桌面寬度要全部看得到、沒有被藏起來的
   for (const w of [1280, 1920]) {
     await page.setViewportSize({ width: w, height: 900 });
@@ -336,6 +336,21 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   ok("外環亮度最低 0.3（不能調到看不見）", (await page.evaluate(async () => (await fetch("/api/save", { method: "POST", headers: { "Content-Type": "application/json", "X-Duck-Settings": "1" }, body: JSON.stringify({ changes: { "eyes.ring.level": 0 } }) })).status)) === 400);
   await scrollTo(card(page, "eyes.ring.width"));
   await page.screenshot({ path: path.join(outDir, "settings-desktop-eyes-ring.png") });
+
+  // 電壓門檻（使用者 2027-01-01）：存了 duckd 即時套用；比安全門檻低的照實寫沒有效果；超出範圍拒絕
+  const volt = async (changes) => page.evaluate(async (c) => (await fetch("/api/save", { method: "POST", headers: { "Content-Type": "application/json", "X-Duck-Settings": "1" }, body: JSON.stringify({ changes: c }) })).status, changes);
+  const voltEff = async (k) => (await api("/api/state")).settings.find((s) => s.key === k).effect;
+  ok("電壓門檻可以存 7.0", (await volt({ "power.voice_start_volt": 7.0, "power.nav_start_volt": 7.0, "power.drive_stop_volt": 7.0 })) === 200);
+  ok("出發前的電壓 duckd 即時套用", await until(async () => (await voltEff("power.voice_start_volt")).state === "applied" && (await voltEff("power.nav_start_volt")).state === "applied", 8000), await voltEff("power.voice_start_volt"));
+  ok("模擬的 duckd 沒開履帶：行駛中停車寫「沒有效果」", /沒有開履帶/.test((await voltEff("power.drive_stop_volt")).label), await voltEff("power.drive_stop_volt"));
+  ok("安全門檻低於 6.4 被拒絕", (await volt({ "power.refuse_volt": 6.3 })) === 400);
+  ok("安全門檻調到 7.2：比它低的出發電壓標「沒有效果」", (await volt({ "power.refuse_volt": 7.2 })) === 200
+    && await until(async () => { const e = await voltEff("power.voice_start_volt"); return e.state === "inactive" && /安全門檻 7.2 V/.test(e.label); }, 8000), await voltEff("power.voice_start_volt"));
+  ok("電壓門檻回到預設", (await volt({ "power.voice_start_volt": 7.2, "power.nav_start_volt": 7.8, "power.drive_stop_volt": 7.3, "power.refuse_volt": 6.6 })) === 200);
+  await page.reload();
+  await page.locator("#sec-power").waitFor({ timeout: 8000 });
+  await scrollTo(card(page, "power.voice_start_volt"));
+  await page.screenshot({ path: path.join(outDir, "settings-desktop-power.png") });
 
   // 眼睛螢幕自動恢復的間隔（進階）：duckd 即時套用；模擬的 duckd 沒有實體螢幕，頁面要說「不會動」
   const refreshSaved = await page.evaluate(async () => (await fetch("/api/save", { method: "POST", headers: { "Content-Type": "application/json", "X-Duck-Settings": "1" },

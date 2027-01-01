@@ -112,8 +112,8 @@ READY_IDLE_S = 10.0
 #: 和安全監看同一筆、每 SLOW_EVERY_S（0.25 s）讀一次；只在扭力開著（ready）時算。
 #: 同一次讀值裡任一顆 < 門檻算一筆「低」；**連續兩筆**低就停車（約 0.25～0.5 s），中間有一筆不低就歸零。
 #: 這和 2026-12-20 台架 guard.sh 的去抖動一樣（單筆 6.9 V 雜訊曾把 nav5 停下）。
-#: 門檻預設 7.3 V，duckd 啟動參數 `--drive-low-voltage-stop-v` 可改（夾在 LOW_V_RANGE_V）。
-#: 不放設定頁：安全門檻不上設定頁（ADR-0019 §2.6）。
+#: 門檻預設 7.3 V，設定頁 `power.drive_stop_volt` 可改、馬上生效（使用者 2027-01-01 要求，ADR-0019 補充）；
+#: 設定檔沒寫時用啟動參數 `--drive-low-voltage-stop-v`。都夾在 LOW_V_RANGE_V。
 #: 這比 duck_tracks 安全監看的電壓門檻（舵機保護，鎖住）高：這是「電池快撐不住大電流」的早期停車，不鎖住。
 LOW_V_STOP_DEFAULT_V = 7.3
 LOW_V_RANGE_V = (6.8, 7.8)

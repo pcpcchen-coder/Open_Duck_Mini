@@ -24,7 +24,7 @@
 出發前（按「啟動」之後、開 run 之前，背景執行緒；任一項不過就不出發，原因照實給頁面）：
 1. duckd `rise {auto: true, hold_s: 60}`：頭抬到對話姿勢。`reached` 是 true（或本來就在：already／renewed）才算過。
 2. 抬好之後等 6 s（battery_alert 的 10 s 中位數大約慢 5 s），再送一次 rise（續約）讀電壓：
-   `filtered_v_age_s` < 2 而且 `filtered_v` ≥ 7.8 V。
+   `filtered_v_age_s` < 2 而且 `filtered_v` ≥ duckd 回的 `start_min_v`（設定頁可調，預設 7.8 V）。
 3. throttled（整合線定）：`throttled & 0xF`（目前的欠壓、降頻）有任一位就不出發；讀不到也不出發。
    歷史位（0x10000 以上，「開機以來發生過」）不擋，但頁面明顯提醒。
 
@@ -64,6 +64,7 @@ HEAD_END_WAIT_S = 3.0
 NO_LOOK = object()  # duckd 沒有看路請求（A 線 #295 之前的版本）：不記 head_end
 #: 抬好之後等多久再讀電壓（battery_alert.filtered_v 是 10 s 中位數，大約慢 5 s；A 線 2026-12-20）
 POWER_SETTLE_S = 6.0
+#: duckd 沒有回 `start_min_v`（舊版）時用的門檻。新版的值在設定頁調（`power.nav_start_volt`，預設也是 7.8）
 POWER_MIN_V = 7.8
 POWER_MAX_AGE_S = 2.0
 #: throttled：目前的欠壓與降頻（不出發）；歷史位（開機以來發生過，只提醒）
@@ -136,7 +137,9 @@ def rise_text(r: dict | None) -> str:
 def power_check(r: dict) -> tuple[str | None, dict]:
     """抬好之後的電壓與降頻檢查。回 (不出發的原因或 None, 給頁面看的數字)。"""
     v, age, thr = r.get("filtered_v"), r.get("filtered_v_age_s"), r.get("throttled")
-    view = {"filtered_v": v, "filtered_v_age_s": age, "throttled": thr, "min_v": POWER_MIN_V,
+    low = r.get("start_min_v")
+    low = float(low) if isinstance(low, (int, float)) and not isinstance(low, bool) else POWER_MIN_V
+    view = {"filtered_v": v, "filtered_v_age_s": age, "throttled": thr, "min_v": low,
             "throttled_history": isinstance(thr, int) and bool(thr & THROTTLED_HISTORY)}
     if not isinstance(thr, int):
         return "讀不到 Pi 的欠壓與降頻狀態（throttled），不知道有沒有欠壓，不出發", view
@@ -144,8 +147,8 @@ def power_check(r: dict) -> tuple[str | None, dict]:
         return f"Pi 現在有欠壓或降頻（throttled=0x{thr:x}），不出發", view
     if not isinstance(v, (int, float)) or not isinstance(age, (int, float)) or age >= POWER_MAX_AGE_S:
         return "讀不到夠新的電池電壓（filtered_v），不出發", view
-    if v < POWER_MIN_V:
-        return f"電池電壓 {v:.2f} V 低於 {POWER_MIN_V} V（頭抬著、出力中量的），不出發", view
+    if v < low:
+        return f"電池電壓 {v:.2f} V 低於 {low:g} V（頭抬著、出力中量的），不出發", view
     return None, view
 
 

@@ -204,3 +204,18 @@ def test_two_processes_saving_at_once_do_not_lose_each_other(tmp_path):
     assert [j.wait(timeout=60) for j in jobs] == [0, 0]
     view = load(tmp_path)
     assert (view["motion.joystick_speed_cm_s"], view["eyes.fps"], view.revision["preference"]) == (8, 10, 80)
+
+
+def test_voltage_thresholds_can_be_saved_on_the_page_but_not_by_the_model(store):
+    from duck_settings import schema, voice
+
+    store.apply({"eyes.low_battery_warn_v": 7.0}, "web")
+    store.apply({"power.voice_start_volt": 7.0, "power.nav_start_volt": 7.0, "power.drive_stop_volt": 7.0}, "web")
+    v = store.load().values
+    assert [v[k] for k in schema.VOLT_KEYS] == [7.0, 7.0, 7.0, 6.6] and v["eyes.low_battery_warn_v"] == 7.0
+    with pytest.raises(SaveError):
+        store.apply({"power.refuse_volt": 6.3}, "web")
+    for k in schema.VOLT_KEYS:
+        with pytest.raises(SaveError):
+            store.apply({k: 7.0}, "duck_link")
+        assert "設定頁" in voice.not_voice_reason(schema.BY_KEY[k])

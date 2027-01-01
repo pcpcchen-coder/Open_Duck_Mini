@@ -237,6 +237,7 @@ class FakeDuckd:
         self.sim_nav_look = False  # fake-head：模擬導航程式送看路請求（mock）
         # 電壓與降頻（mock，fake-power 改）
         self.pack_v = 8.1
+        self.start_min_v = 7.8  # mock：真的 duckd 是設定 power.nav_start_volt
         self.charging: bool | None = None  # mock：True／False／None（不知道），`fake-power {charging}` 改
         self.throttled: int | None = 0
         self.drive_v = 8.0
@@ -664,6 +665,7 @@ class FakeDuckd:
                                  else round(max(self.hold_until - now, 0.0), 2))
             r["actual_deg"] = {n: round(v, 1) for n, v in self.head_actual.items()}
             r["filtered_v"], r["filtered_v_age_s"], r["throttled"] = self.pack_v, 0.4, self.throttled
+            r["start_min_v"] = self.start_min_v
         r["mock"] = True
         return r
 
@@ -1073,6 +1075,8 @@ class FakeDuckd:
             self.dock_power = None if w is None else {"state": "drawing" if w >= 2 else "idle", "watts": float(w), "usable": True}
         if "warn_v" in req:  # 設定頁的 eyes.low_battery_warn_v（mock）
             self.warn_v = float(req["warn_v"])
+        if "start_min_v" in req:  # 設定頁的 power.nav_start_volt（mock）
+            self.start_min_v = float(req["start_min_v"])
         return {"ok": True, "mock": True, "pack_v": self.pack_v, "throttled": self.throttled, "drive_v": self.drive_v,
                 "warn_v": self.warn_v, "charging": self.charging}
 

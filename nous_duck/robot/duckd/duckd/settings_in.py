@@ -3,6 +3,7 @@
 - 啟動時讀一次：頭部最高角速度、活動範圍（這兩項改了要重啟 duckd 才生效）。
 - 之後每秒看一次檔案有沒有變：功能開關、聽聲轉頭的時間與死區、對話小動作幅度、presence 對應的表情，即時套用。
 - 對話裡拍一張（`camera.photo`、`camera.photo_per_talk`）也是即時；開關沒寫在設定檔時照啟動參數 `--photo`，寫壞或整個檔不能用就是關。
+- 電壓門檻（`power.*`，2027-01-01）也是即時；行駛中停車沒寫在設定檔時照啟動參數 `--drive-low-voltage-stop-v`。
 - 每次套用後回報「實際在用的值」，設定頁用它顯示「已生效／要重啟」。
 
 設定只能在 schema 允許的範圍內改（範圍檢查在 `duck_settings.schema`，讀檔時再檢查一次）；
@@ -26,12 +27,14 @@ LIMIT_KEYS = tuple(f"head.limit.{j}.{e}_deg" for j in ("neck_pitch", "head_pitch
 RESTART_KEYS = tuple(CONSERVATIVE)
 SERVICE = "duckd"
 PHOTO_KEY = "camera.photo"
+DRIVE_STOP_KEY = "power.drive_stop_volt"
 
 
 class SettingsInput:
-    def __init__(self, directory: Path | None, photo_arg: bool = False):
+    def __init__(self, directory: Path | None, photo_arg: bool = False, drive_stop_arg: float | None = None):
         self.watcher = None
         self.photo_arg = bool(photo_arg)  # `--photo`：設定檔沒寫 `camera.photo` 時用
+        self.drive_stop_arg = drive_stop_arg
         self.error = ""
         self._last_inactive: dict | None = None
         self.startup = dict(CONSERVATIVE)
@@ -68,6 +71,13 @@ class SettingsInput:
         except KeyError:
             return self.photo_arg
 
+    def drive_stop_v(self, view) -> float | None:
+        """行駛中停車電壓。`duck_settings` 是舊版（不認得這一項）時照啟動參數。"""
+        try:
+            return view.values[DRIVE_STOP_KEY] if self.drive_stop_arg is None else view.pick(DRIVE_STOP_KEY, self.drive_stop_arg)
+        except (AttributeError, KeyError):
+            return self.drive_stop_arg
+
     def poll(self, core, force: bool = False) -> bool:
         """檔案有變就套用到 core。回傳有沒有套用。
 
@@ -83,7 +93,7 @@ class SettingsInput:
                 if inactive != self._last_inactive:
                     self._report(core.settings_applied(), inactive)
                 return False
-            applied = core.apply_settings({**view.values, PHOTO_KEY: self.photo_on(view)})
+            applied = core.apply_settings({**view.values, PHOTO_KEY: self.photo_on(view), DRIVE_STOP_KEY: self.drive_stop_v(view)})
             self._report(applied, core.settings_inactive() if hasattr(core, "settings_inactive") else {})
             return True
         except Exception:  # noqa: BLE001

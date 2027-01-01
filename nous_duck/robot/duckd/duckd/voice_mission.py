@@ -32,7 +32,7 @@ from typing import Callable
 
 log = logging.getLogger("duckd.voice_mission")
 
-#: 出發前的身體檢查（同控制台，ADR-0030 §7）
+#: 出發前的身體檢查（同控制台，ADR-0030 §7）。電壓是預設值，設定頁 `power.nav_start_volt` 可調（`volt_limits`）
 START_MIN_V = 7.8
 VOLTAGE_FRESH_S = 2.0
 #: 等複誦播完最多多久；播完後再等多久才開 tapgo run（第 8 題）
@@ -265,7 +265,7 @@ class VoiceMissions:
             return "not_present"
         return None
 
-    def _body_code(self, now: float, min_v: float = START_MIN_V) -> str | None:
+    def _body_code(self, now: float, min_v: float | None = None) -> str | None:
         c = self.core
         if c.arbiter.estop_reason:
             return "estop"
@@ -274,7 +274,7 @@ class VoiceMissions:
         b = c.battery
         if b.filtered_v is None or b.last_reading_at is None or now - b.last_reading_at > VOLTAGE_FRESH_S:
             return "voltage_unknown"
-        if b.filtered_v < min_v:
+        if b.filtered_v < (c.volts.nav_start_v if min_v is None else min_v):
             return "low_voltage"
         t = _throttled(c)
         if t is None or (t & 0xF):
