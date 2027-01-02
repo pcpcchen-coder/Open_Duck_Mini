@@ -589,7 +589,7 @@ v0 的重點：
 
 ## 記憶的開關（2027-01-01，不升版號）
 
-使用者在鴨子設定頁開關記憶（`memory.use`、`memory.write`，都預設開，[ADR-0011](../docs/adr/ADR-0011-duck-memory.md)）。記憶在 Nous，執行的也是 Nous，鴨子只轉達開關，**不傳任何記憶內容**。做法和 `wake_silence_s` 一樣，`protocol_version` 維持 `"0.1"`。鴨子端寫好，只有單元測試；**Nous 端還沒做**。
+使用者在鴨子設定頁開關記憶（`memory.use`、`memory.write`，都預設開，[ADR-0011](../docs/adr/ADR-0011-duck-memory.md)）。記憶在 Nous，執行的也是 Nous，鴨子只轉達開關，**不傳任何記憶內容**。做法和 `wake_silence_s` 一樣，`protocol_version` 維持 `"0.1"`。兩端都寫好並合併；Nous 端 2027-01-01 晚上已上線（AIOS #210）。**鴨子端還沒更新到鴨子上**，所以這個欄位在兩端之間只有單元測試與本機接線測試，沒有實機（2027-01-02 更新）。記憶本身當晚在實機上記住了（[紀錄](../docs/validation/duck-memory-live-2027-01-01.md)）。
 
 - **`hello.memory`**（兩端都可以帶、可省略）：
 
@@ -633,7 +633,7 @@ v0 之後的變更（都沒有升版號；規則見[版本規則](#版本規則�
 | 2026-12-28 | `state.move` `{ready, reason}`：現在能不能開始短距離移動，只供說明原因；同時把 `hello.move_limits` 的說明改清楚（有這個功能而且打開了，不是這一刻一定能動；鴨子送的時機沒變）（鴨子端只有單元測試；Nous 端還沒做） | 忽略新欄位（`state` 是開放的）；舊的鴨子不送，新的 Nous 當成不知道，照樣送 `move`、以 `ack` 為準 |
 | 2026-12-30（修訂） | 投影的 `low_battery`：`show` 的 `reason` 與 `cause`、`show_result` 與 `show_ended` 的 `reason`、`state.projector.reason`（單元測試） | `reason` 沿用現有的值；`cause` 與事件的 `reason` 是開放的，不認得就說原因不明 |
 | 2026-12-30 | `hello.projector`、指令 `show`、`show_off`、事件 `show_result`、`show_ended`、`state.projector` 與對應的 `cause`（ADR-0040；只有單元測試；duckd 端預設關，Nous 端還沒做） | 忽略兩個新欄位；指令只送給帶了 `hello.projector` 的鴨子，舊的 duckd 回 `rejected invalid`；事件只在送過 `show` 後才有 |
-| 2027-01-01 | `hello.memory` `{use, write, status?}`（ADR-0011；鴨子端只有單元測試；Nous 端還沒做） | 忽略；鴨子看到 Nous 沒帶，設定頁就寫「Nous 還是舊版，沒有作用」 |
+| 2027-01-01 | `hello.memory` `{use, write, status?}`（ADR-0011；2027-01-02 更新：兩端都已合併，Nous 端已上線，鴨子端還沒更新到鴨子上；這個欄位沒有實機） | 忽略；鴨子看到 Nous 沒帶，設定頁就寫「Nous 還是舊版，沒有作用」 |
 | 2027-01-02 | 事件 `battery_low` 的 `data.action`（`power_off`）、`data.action_in_s`；休息時也會送 `battery_low`（鴨子端只有單元測試） | schema 不變；不認得的 Nous 當成一般的 `critical` |
 | 2027-01-02 | `state.battery` 的 `rest_voltage_v`、`rest_reading_age_s`（一起帶或一起不帶；鴨子端只有單元測試） | 都是選填；不認得的 Nous 忽略，沒有這兩個欄位的鴨子等於沒有休息讀值 |
 

@@ -51,7 +51,7 @@
 | **設定頁與控制台** | 用手機或電腦的瀏覽器調設定、看電壓與溫度、動頭和履帶。[設定頁](robot/settings/README.md)、[控制台](robot/servo_console/README.md) | **實機**：連線、頭部小幅動作、電壓與充電紀錄（[11-25](docs/validation/servo-console-2026-11-25.md)、[12-26](docs/validation/console-update-2026-12-26.md)）；「履帶」分頁 12-19 架空試開過（[紀錄](hardware/tracks/bench-test.md)）。12-26 更新後的版本，搖桿、表情和「家」分頁沒有實機操作紀錄 |
 | **3D 組裝檢視器** | 單一 HTML，離線可開：138 個零件、14 顆舵機 ID、15 步組裝順序。[說明](assembly_viewer/README.md) | 單元測試、無頭瀏覽器（[紀錄](docs/validation/viewer-web-2026-11-15.md)）。還沒有人照著步驟實際組過 |
 | Nous 端的工具 | 19 個 `app.duck.*` 工具，經 [duck-link 協定](protocol/README.md)和鴨子溝通。[說明](nous_adapter/README.md) | 整合測試（對模擬的鴨子）；**實機**用過的有對話、轉頭、換表情、短距離移動、問充電、拍照 |
-| 記憶 | 沿用 Nous 的記憶層，鴨子不另外存一份。[ADR-0011](docs/adr/ADR-0011-duck-memory.md) | 程式在 AIOS；這個 repo 沒有在鴨子旁邊使用的實機紀錄 |
+| 記憶 | 對鴨子說「記住…」，再說「確認記住」。用 Nous 的記憶程式，資料另存一份在 Mac 上，鴨子上不存。[ADR-0011](docs/adr/ADR-0011-duck-memory.md) | 程式在 AIOS；**實機** 2027-01-01：使用者說「記住了」，共 2 筆（[紀錄](docs/validation/duck-memory-live-2027-01-01.md)） |
 
 ### 硬體設計
 
