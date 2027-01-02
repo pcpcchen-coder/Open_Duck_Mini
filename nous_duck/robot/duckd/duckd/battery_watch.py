@@ -92,6 +92,7 @@ class BatteryWatch:
         self._fault = False
         self.filtered_v: float | None = None
         self.last_reading_at: float | None = None
+        self._filtered_at: float | None = None  # 過濾值裡最新一筆的時間
         self.rest_v: float | None = None  # 頭放鬆時最近一筆
         self.rest_at: float | None = None
         self._rest = {self._warn: Consecutive(), self._critical: Consecutive()}
@@ -112,6 +113,7 @@ class BatteryWatch:
         fresh = self.last_reading_at is not None and now - self.last_reading_at <= STALE_S
         if fresh and len(self._samples) >= MIN_SAMPLES:
             self.filtered_v = statistics.median(v for _, v in self._samples)
+            self._filtered_at = self.last_reading_at
             self._warn.update(now, self.filtered_v, self.warn_v)
             if not low_voltage_fault:
                 self._critical.update(now, self.filtered_v, self.refuse_v)
@@ -132,8 +134,8 @@ class BatteryWatch:
 
     @property
     def resting(self) -> bool:
-        """最新的一筆是頭放鬆時讀的。"""
-        return self.rest_at is not None and (self.last_reading_at is None or self.rest_at > self.last_reading_at)
+        """現在能用的最新值是頭放鬆時讀的。頭剛出力、過濾值還沒算出來的那幾拍仍然用休息時那一筆。"""
+        return self.rest_at is not None and (self._filtered_at is None or self.rest_at > self._filtered_at)
 
     @property
     def latest_v(self) -> float | None:

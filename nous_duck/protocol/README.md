@@ -152,6 +152,10 @@ v0 的重點：
   - **沒有**設備 ID、插座名稱、中控位址的欄位：那些只放 Nous 本機設定。
   - 分類的門檻全部是 Nous 端的設定值，**暫定、未量測**。
 - **`state.battery` 新增欄位**（都可省略）：`reading_age_s`、`alert_level`（`ok`／`warn`／`critical`／null，鴨子本機的快沒電預警；故意不叫 `level`，ADR-0012 §8 的 `level` 是還沒做的 L0～L4）、`warn_v`、`refuse_v`、`charging_source`（`dock_plug`；`contacts` 留給將來鴨子身上的量測）、`charging_age_s`、`charging_why`（`charging` 是 null 的原因，見下一點）、`dock_power`（最後收到的報告：`state`、`watts`、`plug_on`、`source`、`why`，加上鴨子收到後經過的 `received_age_s`；報告裡的 `reading_age_s` 不照抄，讀值的總年齡看 `charging_age_s`）。
+  - **休息時的讀值**（2027-01-02）：`rest_voltage_v`、`rest_reading_age_s`。頭放鬆、匯流排沒有借出，而且最新一筆是休息時讀的才帶；這時沒有 `voltage_v`（`source` 是 `none`）。頭一出力就不帶。
+    - 兩個欄位**一起帶或一起不帶**。沒有讀值就省略，不送 null 或 0。
+    - `rest_reading_age_s` 算到送出這則 `state` 的當下，和 `reading_age_s` 一樣；Nous 再加上收到之後經過的時間。平常約 3 分鐘讀一次。
+    - 讀值太舊也照實帶年齡，由 Nous 判斷：**超過 10 分鐘當作不知道**。
   - `charging_why` 是開放的 name 字串，不是封閉列舉（和 `event.reason` 同一種做法）：它只是說明用的，多一個原因不該讓舊的 Nous 丟掉整則 state。目前已知的值（舉例，之後可能增加）：`not_supported`、`no_report`、`expired`、`plug_unknown`、`foreign_load`、`away_from_dock`（離座 1 m 以外）、`in_mission`（任務進行中，還沒判定）、`await_reading`（動過之後，還在等停下之後的讀值）。接收端遇到不認得的值，要當成「不知道原因」，**不是拒收**。
   - `charging` 的意思不變，仍是 true／false／null，**null＝不知道，不是沒在充**。鴨子 30 s 沒收到 `dock_power` 或與 Nous 斷線就是 null（`charging_why: expired`）。
   - **讀值過期**：Nous 讀到的讀值超過它自己給的 `valid_s` 就送 `unknown`／`stale`。鴨子這端也自己檢查：就算收到的是 `drawing`，只要 `charging_age_s`（接收後經過的時間＋`reading_age_s`）超過 `valid_s`，就當 null（`plug_unknown`）。
@@ -631,6 +635,7 @@ v0 之後的變更（都沒有升版號；規則見[版本規則](#版本規則�
 | 2026-12-30 | `hello.projector`、指令 `show`、`show_off`、事件 `show_result`、`show_ended`、`state.projector` 與對應的 `cause`（ADR-0040；只有單元測試；duckd 端預設關，Nous 端還沒做） | 忽略兩個新欄位；指令只送給帶了 `hello.projector` 的鴨子，舊的 duckd 回 `rejected invalid`；事件只在送過 `show` 後才有 |
 | 2027-01-01 | `hello.memory` `{use, write, status?}`（ADR-0011；鴨子端只有單元測試；Nous 端還沒做） | 忽略；鴨子看到 Nous 沒帶，設定頁就寫「Nous 還是舊版，沒有作用」 |
 | 2027-01-02 | 事件 `battery_low` 的 `data.action`（`power_off`）、`data.action_in_s`；休息時也會送 `battery_low`（鴨子端只有單元測試） | schema 不變；不認得的 Nous 當成一般的 `critical` |
+| 2027-01-02 | `state.battery` 的 `rest_voltage_v`、`rest_reading_age_s`（一起帶或一起不帶；鴨子端只有單元測試） | 都是選填；不認得的 Nous 忽略，沒有這兩個欄位的鴨子等於沒有休息讀值 |
 
 ## 職責
 

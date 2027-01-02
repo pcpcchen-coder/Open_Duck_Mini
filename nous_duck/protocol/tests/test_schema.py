@@ -260,6 +260,19 @@ def test_battery_fields_are_additive_and_charging_stays_tri_state():
     assert "charge_percent" not in props and "percent" not in props
 
 
+def test_rest_reading_fields_come_together_and_never_empty():
+    rows = (ROOT / "examples" / "valid.jsonl").read_text(encoding="utf-8").splitlines()
+    msg = next(m for m in map(json.loads, rows) if "rest_voltage_v" in (m.get("battery") or {}))
+    assert not list(VALIDATOR.iter_errors(msg)) and "voltage_v" not in msg["battery"]
+    for key in ("rest_voltage_v", "rest_reading_age_s"):
+        alone = {**msg, "battery": {k: v for k, v in msg["battery"].items() if k != key}}
+        assert list(VALIDATOR.iter_errors(alone)), key
+        assert list(VALIDATOR.iter_errors({**msg, "battery": {**msg["battery"], key: None}})), key
+    assert list(VALIDATOR.iter_errors({**msg, "battery": {**msg["battery"], "rest_voltage_v": 0}}))
+    # 太舊也照實帶，由 Nous 判斷
+    assert not list(VALIDATOR.iter_errors({**msg, "battery": {**msg["battery"], "rest_reading_age_s": 36000}}))
+
+
 def test_dock_power_classified_reading_needs_numeric_age():
     # 有分類的讀值，鴨子要用 reading_age_s 算 charging_age_s：不能是 null；unknown 時可以是 null
     for s in ("drawing", "idle", "plug_off", "foreign_load"):

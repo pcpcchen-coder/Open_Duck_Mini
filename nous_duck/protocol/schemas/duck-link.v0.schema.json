@@ -393,10 +393,13 @@
         "velocity_cmd": { "type": "object", "properties": { "vx": { "type": "number" }, "vy": { "type": "number" }, "yaw_rate": { "type": "number" }, "remaining_s": { "type": "number" } } },
         "battery": {
           "type": "object",
+          "dependentRequired": { "rest_voltage_v": ["rest_reading_age_s"], "rest_reading_age_s": ["rest_voltage_v"] },
           "description": "The servo bus side of the battery. Fields after charging were added 2026-12-24 (ADR-0033, proposed, all optional); peers that predate them ignore them.",
           "properties": {
             "voltage_v": { "type": "number" }, "source": { "enum": ["servo_bus", "sensor", "none"] }, "charging": { "type": ["boolean", "null"] },
             "reading_age_s": { "type": ["number", "null"], "minimum": 0, "description": "Seconds since the last servo voltage reading; null when there has been none (the duck reads it only while it holds the servo bus)." },
+            "rest_voltage_v": { "type": "number", "exclusiveMinimum": 0, "description": "Added 2027-01-02, optional: the latest servo voltage read while the head is relaxed (about one reading every 3 minutes). Sent only while the head is relaxed, the bus is not lent out and this is the newest reading; voltage_v is absent then. Always together with rest_reading_age_s. With no reading both are omitted, never null or 0." },
+            "rest_reading_age_s": { "type": "number", "minimum": 0, "description": "Seconds from that reading until this state is sent, on the duck's clock, like reading_age_s; the receiver adds the time since receipt. An old reading is still sent with its real age: Nous decides (over 10 minutes counts as unknown)." },
             "alert_level": { "enum": ["ok", "warn", "critical", null], "description": "The duck's local low-battery alert (filtered voltage, sustain and hysteresis). Not the L0-L4 return-home levels of ADR-0012, which do not exist yet." },
             "warn_v": { "type": "number", "description": "Alert threshold in V (settings page)." },
             "refuse_v": { "type": "number", "description": "Safety threshold in V below which the duck refuses motion. Adjustable only on the duck's own settings page (default 6.6), never over duck-link." },

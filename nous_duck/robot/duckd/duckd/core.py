@@ -613,6 +613,8 @@ class Duckd:
         now = self._last_tick or 0.0
         b = self.battery.status(now)
         volt = {"voltage_v": self.reading.voltage_v, "source": "servo_bus"} if self.reading.voltage_v else {"source": "none"}
+        if self.battery.resting and not self.reading.engaged and self.bus_lent is None:  # 太舊也照實帶年齡，由 Nous 判斷
+            volt |= {"rest_voltage_v": round(b["rest_v"], 2), "rest_reading_age_s": max(b["rest_age_s"], 0.0)}
         return {**volt, "reading_age_s": b["reading_age_s"], "alert_level": b["level"], "warn_v": b["warn_v"],
                 "refuse_v": b["refuse_v"], **self.dock.battery_fields(now)}
 
