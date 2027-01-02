@@ -21,6 +21,7 @@ import time
 from pathlib import Path
 
 from .arbiter import SafetyArbiter
+from .auto_off import add_args as add_auto_off_args, from_args as auto_off_from_args
 from .body import EngageError, MockBody
 from .core import Duckd
 from .gestures import GestureLibrary
@@ -265,6 +266,7 @@ def build(args) -> tuple[Duckd, LinkRunner]:
         else:
             logging.warning("履帶驅動啟用（%s；duckd 的履帶驅動只有單元測試＋模擬匯流排驗證過）", cal.describe())
     apply_nav(core, args)
+    core.auto_off = auto_off_from_args(args)  # 要在套用設定之前
     core.light = light_from_args(args)
     core.projector = projector_from_args(args, core)  # 要在套用設定之前
     # 有設定來源時由 settings.poll 決定（沒寫才照 --photo）；`duck_settings` 匯入不了就不知道使用者有沒有關掉，當成關
@@ -350,6 +352,7 @@ def main() -> int:
     p.add_argument("--nav-state-dir", type=Path, default=None, help="用說的出發：位姿檔與任務鎖的目錄（預設 duck_nav 的 ~/duck/nav/state）")
     p.add_argument("--nav-odom-cal", type=Path, default=None, help="用說的出發：鏈輪里程比例的校正檔（同控制台）")
     p.add_argument("--nav-front-camera", action="store_true", help="用說的出發：tapgo run 加 --front-camera")
+    add_auto_off_args(p)
     add_light_args(p)
     add_projector_args(p)
     p.add_argument("--photo", action="store_true",

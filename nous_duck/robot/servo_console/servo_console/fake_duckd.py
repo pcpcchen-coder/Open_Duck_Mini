@@ -715,7 +715,7 @@ class FakeDuckd:
             } if "look" in self.cmds and "drive-turn" in self.cmds else None,
             "rise_last": self.rise_last,
             **({"light": self._light_view()} if "light" in self.cmds else {}),
-            "battery_alert": {"level": self._battery_level(), "warn_v": self.warn_v, "refuse_v": BATTERY_REFUSE_V,
+            "battery_alert": {"level": self._battery_level(), "warn_v": self.warn_v, "refuse_v": BATTERY_REFUSE_V, "rest_v": None, "rest_age_s": None,
                               "filtered_v": self.pack_v, "reading_age_s": 0.4, "alerts": 0, "mock": True},
             **({"awake": self._awake_status(now)} if self.awake["present"] and "fake-awake" in self.cmds else {}),
             "eyes": {"panel": "mock", "expression": self.expression,

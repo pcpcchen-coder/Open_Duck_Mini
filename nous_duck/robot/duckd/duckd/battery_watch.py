@@ -8,8 +8,10 @@ Pi 的電源沒有電量偵測。
 - **低電壓（critical）**：duckd 已經因低電壓擋下動作（`low_voltage`，安全門檻 `refuse_v`，預設 6.6 V，設定頁
   `power.refuse_volt` 可調）。
   解除條件同上，但門檻是安全門檻＋遲滯。
-- **沒有讀值時**（頭放鬆、放開匯流排）：計時暫停，不會**新觸發**；已經成立的等級保留到再讀到恢復為止
-  （電池放著不會自己回升，除非在充電；放鬆後沒負載電壓會回升一點，下一次讀到就可能解除）。
+- **沒有讀值時**：計時暫停，不會**新觸發**；已經成立的等級保留到再讀到恢復為止。
+- **頭放鬆時**（2027-01-02）：舵機控制台每 3 分鐘讀一次、交給 `rest_update`。沒有負載、讀值穩，所以不算中位數，
+  連續 `REST_NEED` 筆低於門檻就成立。解除要高出 `REST_CLEAR_V`：放鬆時讀到的比出力時高約 0.3 V，
+  只高一點就解除的話，頭會抬起來、掉回預警線、又放下，一直重複。
 """
 from __future__ import annotations
 
@@ -31,8 +33,32 @@ WARN_DEFAULT_V = 7.2
 WARN_RANGE_V = (6.8, 7.8)
 #: 讀值超過這麼久沒更新，就當作「沒有讀值」（秒）
 STALE_S = 5.0
+#: 頭放鬆時的讀值：連續幾筆才算數、兩筆最少與最多隔多久才算「連續」（秒）。控制台每 180 s 讀一次，漏一、兩次還算
+REST_NEED = 2
+REST_GAP_S = (60.0, 600.0)
+#: 放鬆時要回到門檻以上多少才解除（V）＝出力約掉 0.3 V（2027-01-01 實機）＋遲滯
+REST_CLEAR_V = 0.3 + HYSTERESIS_V
 
 LEVELS = ("ok", "warn", "critical")
+
+
+class Consecutive:
+    """頭放鬆時的讀值要連續 `REST_NEED` 筆符合才算。"""
+
+    def __init__(self) -> None:
+        self.n, self._at = 0, -float("inf")
+
+    def reset(self) -> None:
+        self.n = 0
+
+    def add(self, now: float, hit: bool) -> bool:
+        if not hit:
+            self.n = 0
+        elif self.n == 0 or now - self._at > REST_GAP_S[1]:
+            self.n, self._at = 1, now
+        elif now - self._at >= REST_GAP_S[0]:
+            self.n, self._at = self.n + 1, now
+        return hit and self.n >= REST_NEED
 
 
 class _Latch:
@@ -66,6 +92,9 @@ class BatteryWatch:
         self._fault = False
         self.filtered_v: float | None = None
         self.last_reading_at: float | None = None
+        self.rest_v: float | None = None  # 頭放鬆時最近一筆
+        self.rest_at: float | None = None
+        self._rest = {self._warn: Consecutive(), self._critical: Consecutive()}
 
     def set_warn_v(self, v: float) -> float:
         self.warn_v = min(max(float(v), WARN_RANGE_V[0]), WARN_RANGE_V[1])
@@ -91,6 +120,25 @@ class BatteryWatch:
             self._critical.pause()
         return self.level
 
+    def rest_update(self, now: float, v: float, hold: bool = False) -> None:
+        """頭放鬆時的一筆電壓。`hold`：呼叫端說這段時間不要新觸發（解除照常）。"""
+        self.rest_v, self.rest_at = float(v), now
+        for latch, line in ((self._warn, self.warn_v), (self._critical, self.refuse_v)):
+            hit = v >= line + REST_CLEAR_V - 1e-9 if latch.on else v < line and not hold
+            if self._rest[latch].add(now, hit):
+                latch.on = not latch.on
+                latch.pause()
+                self._rest[latch].reset()
+
+    @property
+    def resting(self) -> bool:
+        """最新的一筆是頭放鬆時讀的。"""
+        return self.rest_at is not None and (self.last_reading_at is None or self.rest_at > self.last_reading_at)
+
+    @property
+    def latest_v(self) -> float | None:
+        return self.rest_v if self.resting else self.filtered_v
+
     @property
     def level(self) -> str:
         if self._critical.on:
@@ -104,6 +152,8 @@ class BatteryWatch:
             "refuse_v": self.refuse_v,
             "filtered_v": None if self.filtered_v is None else round(self.filtered_v, 2),
             "reading_age_s": None if self.last_reading_at is None else round(now - self.last_reading_at, 1),
+            "rest_v": self.rest_v,
+            "rest_age_s": None if self.rest_at is None else round(now - self.rest_at, 1),
         }
 
 
@@ -121,14 +171,15 @@ class BatteryNotifier:
 
     @staticmethod
     def _below(w: BatteryWatch, margin: float = 0.0) -> str:
-        if w.filtered_v < w.refuse_v + margin:
+        v = w.latest_v
+        if v < w.refuse_v + margin:
             return "critical"
-        return "warn" if w.filtered_v < w.warn_v + margin else "ok"
+        return "warn" if v < w.warn_v + margin else "ok"
 
     def step(self, now: float, w: BatteryWatch, level: str) -> str | None:
         """每一拍在 `BatteryWatch.update` 之後呼叫。回傳要通知的等級，或 None。"""
         if self.known is None:
-            if w.filtered_v is None:
+            if w.latest_v is None:
                 return None
             if self._first_at is None:
                 self._first_at = now

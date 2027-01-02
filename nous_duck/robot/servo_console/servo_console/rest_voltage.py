@@ -2,7 +2,7 @@
 
 duckd 把頭放鬆後會關掉序列埠，整個休息時段就沒有人讀電壓，歷史會空白好幾個小時。這裡補上：
 打開序列埠 → 讀頭部幾顆的「目前電壓」一次 → 馬上關掉。**只讀**：不 ping、不寫任何暫存器，不開關扭力，不動頭與履帶。
-讀值只進歷史紀錄，來源標 `rest`；任何保護判斷都不用它。
+讀值進歷史紀錄，來源標 `rest`，也交給 duckd（2027-01-02）：休息時要不要通知快沒電、要不要關機由 duckd 判斷，這裡不判斷。
 
 不和 duckd 搶（A 線 2026-12-26 看過做法）：
 - 先載入 pypot、掃一次誰開著序列埠，再**當場問 duckd**（它接手時拿著鎖，回覆就會是接手後的狀態），確定沒人用才開。
@@ -58,13 +58,16 @@ def blocked_by_duckd(status: dict | None, wall: float) -> str | None:
 class RestVoltage:
     def __init__(self, bus_factory: Callable[[], object], ids: list[int], ask_duckd: Callable[[], dict | None],
                  port_users: Callable[[], list[tuple[int, str]]] = lambda: [],
-                 clock: Callable[[], float] = time.monotonic, wall: Callable[[], float] = time.time):
+                 clock: Callable[[], float] = time.monotonic, wall: Callable[[], float] = time.time,
+                 tell_duckd: Callable[[float], object] | None = None):
         self.bus_factory = bus_factory
         self.ids = list(ids)
         self.ask_duckd = ask_duckd
         self.port_users = port_users
         self.clock = clock
         self.wall = wall
+        #: 把讀值交給 duckd；模擬匯流排一定是 None（假的電壓不能讓真的 Pi 關機）
+        self.tell_duckd = tell_duckd
         self._next_try = float("-inf")
         #: 最近一次讀不到的原因；讀到了是 None
         self.why: str | None = None

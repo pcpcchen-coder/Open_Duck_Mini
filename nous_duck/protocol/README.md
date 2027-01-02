@@ -234,8 +234,25 @@ v0 的重點：
 
 - **只在變嚴重時送一次**：正常→`warn`、正常→`critical`、`warn`→`critical`。回升不送；回升超過門檻 0.15 V 以上之後再變低才會再送。
 - **不補送**：斷線時發生的不留著。duckd 重啟時電壓本來就低，也不送；**啟動後有電壓讀值的頭 10 秒都算「本來就這樣」**，這段時間裡動作因低電壓被擋下也不送。Nous 連上時看 `state.battery.alert_level`。
-- 頭放鬆或匯流排借出時讀不到電壓，那段時間不會有新的事件。
+- 頭放鬆時（2027-01-02 起）用每 3 分鐘一次的讀值，沒有在充電而且連續兩筆低於門檻才送；這時 `voltage_v` 是那一筆讀值，回升要超過門檻 0.45 V 才算恢復。匯流排借出時讀不到電壓，不會有新的事件。
 - ADR-0012 §8 規劃的 `L0`～`L4`、餘裕倍數、回家時間都還沒做，不在這裡。
+
+### 電量過低要關機（2027-01-02，不升版號）
+
+鴨子休息時電池低於關機線，會在關機前再送一次 `battery_low`，`level` 是 `critical`，多兩個選填欄位：
+
+| 欄位 | 內容 |
+|---|---|
+| `action` | 固定 `power_off`：鴨子要讓自己的 Pi 關機。沒有這個欄位就是一般的快沒電通知 |
+| `action_in_s` | 大約幾秒後關（現在是 60）。正在對話會再等，最多多 5 分鐘 |
+
+- `threshold_v` 是關機線，`voltage_v` 是最近一筆休息時的讀值。
+- 這是**通知，不是請求**：不等 Nous 回覆，斷線也照關。之後連線會中斷，鴨子要人重新上電才會回來。
+- 可能取消（頭又出力、開始充電、使用者關掉功能），取消**不另外送事件**；過了時間連線還在，就是沒有關成。每次放電只送一次。
+- 沒有關機權限的鴨子不送帶 `action` 的事件。
+- 同一時間可能先收到一則沒有 `action` 的 `critical`。
+- 舊的 Nous 不認得 `action`，會當成一般的 `critical`。
+- 休息時段（23:00～06:00）鴨子自己不出聲；Nous 收到時也不要用鴨子的喇叭說。
 
 ## 隱私模式回報（2026-12-24，不升版號）
 
@@ -613,6 +630,7 @@ v0 之後的變更（都沒有升版號；規則見[版本規則](#版本規則�
 | 2026-12-30（修訂） | 投影的 `low_battery`：`show` 的 `reason` 與 `cause`、`show_result` 與 `show_ended` 的 `reason`、`state.projector.reason`（單元測試） | `reason` 沿用現有的值；`cause` 與事件的 `reason` 是開放的，不認得就說原因不明 |
 | 2026-12-30 | `hello.projector`、指令 `show`、`show_off`、事件 `show_result`、`show_ended`、`state.projector` 與對應的 `cause`（ADR-0040；只有單元測試；duckd 端預設關，Nous 端還沒做） | 忽略兩個新欄位；指令只送給帶了 `hello.projector` 的鴨子，舊的 duckd 回 `rejected invalid`；事件只在送過 `show` 後才有 |
 | 2027-01-01 | `hello.memory` `{use, write, status?}`（ADR-0011；鴨子端只有單元測試；Nous 端還沒做） | 忽略；鴨子看到 Nous 沒帶，設定頁就寫「Nous 還是舊版，沒有作用」 |
+| 2027-01-02 | 事件 `battery_low` 的 `data.action`（`power_off`）、`data.action_in_s`；休息時也會送 `battery_low`（鴨子端只有單元測試） | schema 不變；不認得的 Nous 當成一般的 `critical` |
 
 ## 職責
 

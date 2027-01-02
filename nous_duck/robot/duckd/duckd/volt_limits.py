@@ -8,6 +8,7 @@
 | `power.refuse_volt` | 安全門檻：不接新動作、頭放下（`head_real`、`battery_watch`） | 頭部各顆中位數，連續低 |
 
 預設值就是原本寫死的數字。範圍由 `duck_settings.schema` 檢查過，這裡再夾一次。
+電池快放光時關機的門檻 `power.auto_off_volt` 在 `auto_off`。
 不能調的照舊：< 6.0 V 自動緊急停止（舵機控制台的核心）、履帶舵機自己的 6.6 V 鎖住、Pi 欠壓停車。
 """
 from __future__ import annotations

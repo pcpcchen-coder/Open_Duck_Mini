@@ -234,13 +234,15 @@ def main() -> None:
         charge_dir = Path(tempfile.mkdtemp(prefix="duck-charge-mock-"))
         write_mock_charges(charge_dir)
         logging.warning("充電紀錄：模擬資料（mock），在 %s", charge_dir)
-    from .handoff import duckd_status_now  # noqa: PLC0415
+    from .handoff import duckd_request, duckd_status_now  # noqa: PLC0415
     from .rest_voltage import RestVoltage  # noqa: PLC0415
 
     # 只讀頭部那幾顆；只看序列埠有沒有人開著（GPIO、I2C 平常就是 duckd 在用，和這裡無關）
     rest_voltage = RestVoltage(bus_factory, [j.servo_id for j in joints if 30 <= j.servo_id <= 33],
                                lambda: duckd_status_now(args.duckd_socket or DEFAULT_SOCKET),
-                               (lambda: []) if args.mock else (lambda: scan_port_users([args.serial])))
+                               (lambda: []) if args.mock else (lambda: scan_port_users([args.serial])),
+                               tell_duckd=None if args.mock else
+                               (lambda v: duckd_request(args.duckd_socket or DEFAULT_SOCKET, {"cmd": "rest-voltage", "v": v}, 0.5)))
     motion = None
     if tracks is not None:
         from .motion_settings import MotionSettings  # noqa: PLC0415
