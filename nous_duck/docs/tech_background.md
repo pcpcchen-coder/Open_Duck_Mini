@@ -777,4 +777,4 @@
 | 2026-12-30 | 9.12 紅外線遙控：NEC 碼、單向的限制、送碼時關中斷 | [ADR-0040](adr/ADR-0040-floor-projector.md) |
 | 2026-12-31 | 9.11 補：畫面記憶體要偵測到螢幕才會建立 | [ADR-0040 §4.1](adr/ADR-0040-floor-projector.md) |
 | 2027-01-01 | 9.13 本機資料加密與金鑰保存：AES-256-GCM、信封加密、用 `security` 指令把金鑰放鑰匙圈；8.3 補開發版的記憶 | [AIOS #211](https://github.com/pcpcchen-coder/AIOS/pull/211) |
-| 2027-01-02 | 2.2 補放電尾端、軟體關機與斷電的差別；3.2 補服務關機的權限 | [#0](PRURL) |
+| 2027-01-02 | 2.2 補放電尾端、軟體關機與斷電的差別；3.2 補服務關機的權限 | [#594](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/594) |
