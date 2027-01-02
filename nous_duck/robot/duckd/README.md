@@ -731,6 +731,14 @@ ssh duck-pi4 'cd ~/duck/duckd && ~/duck/duckd-venv/bin/python -m duckd.mock_hub 
   - 比安全門檻低的項目不會起作用，設定頁會標出來。
   - 不能調：< 6.0 V 自動緊急停止、履帶舵機自己的 6.6 V、Pi 欠壓、過熱、傾斜。
   - 驗證層級：單元測試（mock，`tests/test_volt_limits.py`）。**沒有實機。**
+- **休息時的低電壓通知與自動關機**（使用者 2027-01-02；[ADR-0012 補充](../../docs/adr/ADR-0012-low-battery-return-interaction.md)；`duckd/auto_off.py`、`battery_watch.py`）：
+  - 頭放鬆時電壓由舵機控制台每 3 分鐘讀一次，用本機指令 `rest-voltage {v}` 交過來。連續兩筆低於預警線（或安全門檻）就照原本的快沒電流程：眼睛插播、送 `battery_low`。休息時段不出聲。
+  - 連續兩筆低於 `power.auto_off_volt`（預設 6.2 V）→ 送帶 `action: power_off` 的 `battery_low` → 60 秒後 `sudo -n systemctl poweroff`。
+  - 插座確定在取電就不新觸發通知、也不關機；不知道就只看電壓。
+  - 取消：頭又出力、匯流排借出、插座開始取電、開關關掉、電壓回升。對話中最多再等 5 分鐘。
+  - **預設不會關機**：啟動參數要加 `--auto-off systemctl`，而且系統要准許（[部署步驟](../deploy/pi4/README.md#電量過低時自動關機2027-01-02)）。沒有的話只通知，設定頁照實寫。
+  - 狀態：`duckd-ctl status` 的 `auto_off`、`battery_alert.rest_v`／`rest_age_s`。
+  - 驗證層級：單元測試（mock，`tests/test_auto_off.py`）。**沒有在 Pi 上關過機。**
 - **行駛中低電壓停車**（2026-12-20，使用者同意做進 duckd，取代台架腳本 guard.sh 的電壓部分）：
   - 讀值：兩顆驅動舵機（校正檔的左右 ID，預設 40、41）自己回報的電壓，和安全監看同一筆，每 0.25 s 一次；只在扭力開著（`ready`）時算。
   - 同一次讀值任一顆 < 門檻算一筆低；**連續兩筆**低就照減速斜坡停車（約 0.25～0.5 s）。中間有一筆不低就歸零（單筆雜訊不停，12-20 nav5 就是單筆 6.9 V）。

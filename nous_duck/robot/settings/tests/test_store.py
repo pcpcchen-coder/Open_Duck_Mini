@@ -212,12 +212,15 @@ def test_voltage_thresholds_can_be_saved_on_the_page_but_not_by_the_model(store)
     store.apply({"eyes.low_battery_warn_v": 7.0}, "web")
     store.apply({"power.voice_start_volt": 7.0, "power.nav_start_volt": 7.0, "power.drive_stop_volt": 7.0}, "web")
     v = store.load().values
-    assert [v[k] for k in schema.VOLT_KEYS] == [7.0, 7.0, 7.0, 6.6] and v["eyes.low_battery_warn_v"] == 7.0
+    assert [v[k] for k in schema.VOLT_KEYS] == [7.0, 7.0, 7.0, 6.6, 6.2] and v["eyes.low_battery_warn_v"] == 7.0
     with pytest.raises(SaveError):
         store.apply({"power.refuse_volt": 6.3}, "web")
-    for k in schema.VOLT_KEYS:
+    with pytest.raises(SaveError):
+        store.apply({"power.auto_off_volt": 6.5}, "web")
+    store.apply({"power.auto_off": False, "power.auto_off_volt": 6.3}, "web")
+    for k in (*schema.VOLT_KEYS, "power.auto_off"):
         with pytest.raises(SaveError):
-            store.apply({k: 7.0}, "duck_link")
+            store.apply({k: schema.BY_KEY[k].default}, "duck_link")
         assert "設定頁" in voice.not_voice_reason(schema.BY_KEY[k])
 
 

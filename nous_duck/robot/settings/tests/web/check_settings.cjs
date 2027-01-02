@@ -349,6 +349,8 @@ const SW = 'input[role="switch"]';  // 開關（卡片裡還有語音辨識詞�
   ok("安全門檻低於 6.4 被拒絕", (await volt({ "power.refuse_volt": 6.3 })) === 400);
   ok("安全門檻調到 7.2：比它低的出發電壓標「沒有效果」", (await volt({ "power.refuse_volt": 7.2 })) === 200
     && await until(async () => { const e = await voltEff("power.voice_start_volt"); return e.state === "inactive" && /安全門檻 7.2 V/.test(e.label); }, 8000), await voltEff("power.voice_start_volt"));
+  ok("自動關機：模擬的 duckd 不能關機，照實寫只會通知", await until(async () => { const e = await voltEff("power.auto_off"); return e.state === "inactive" && /不會關機/.test(e.label); }, 8000), await voltEff("power.auto_off"));
+  ok("自動關機的電壓高於 6.4 被拒絕", (await volt({ "power.auto_off_volt": 6.5 })) === 400);
   ok("電壓門檻回到預設", (await volt({ "power.voice_start_volt": 7.2, "power.nav_start_volt": 7.8, "power.drive_stop_volt": 7.3, "power.refuse_volt": 6.6 })) === 200);
   await page.reload();
   await page.locator("#sec-power").waitFor({ timeout: 8000 });

@@ -129,9 +129,11 @@
   - 出力時電壓會往下掉（內阻造成），放鬆後又回來，所以判斷低電量要看一段時間，不能看單一讀值。
   - 保護板（BMS）負責過充、過放、短路與均衡。它跳脫的電流可能很大，擋不住細線半短路發熱。
   - 充電器的串數一定要對，1S 與 2S 不能混用。
-- **用在哪裡**：【上游】2S 18650。【我們】改用 Molicel INR21700-P50B 兩顆，保護板 HW-391。低電量判斷在 `robot/duckd/duckd/battery_watch.py`。
+  - 放電曲線的尾端很陡：這隻鴨子實機從 6.6 V 掉到 6.0 V 花了 51 分鐘，6.0 V 掉到 5.0 V 只要 18 分鐘。放得太深會傷電芯，所以要在還有餘裕時就關機。
+  - 軟體關機只是少耗電，不是斷電：降壓板與舵機還接著電池。最後一道仍然是保護板。
+- **用在哪裡**：【上游】2S 18650。【我們】改用 Molicel INR21700-P50B 兩顆，保護板 HW-391。低電量判斷在 `robot/duckd/duckd/battery_watch.py`，電量過低時關機在 `auto_off.py`（只有單元測試）。
 - **現況**：電池是實機在用；保護板的跳脫電流與過放電壓沒量過。[新電池盒](../hardware/battery_box/README.md)是設計，未列印。
-- **深入**：[供電接線 v1](../hardware/wiring/README.md)、[ADR-0012](adr/ADR-0012-low-battery-return-interaction.md)。
+- **深入**：[供電接線 v1](../hardware/wiring/README.md)、[ADR-0012](adr/ADR-0012-low-battery-return-interaction.md)、[一次放到 4.4 V 的紀錄](validation/rest-battery-drain-2027-01-01.md)。
 
 ### 2.3 供電分配與欠壓判讀
 
@@ -226,6 +228,7 @@
   - 每個常駐程式是一個服務：`enable` 是開機啟動，`start` 是現在啟動，兩件事不一樣。
   - 程式當掉由 systemd 重開；停止時要先把硬體放到安全狀態。
   - 可以限制服務的權限，例如檔案系統唯讀、只准連本機。
+  - 一般帳號的服務要關機，得有人給權限。做法是 sudoers 只准那一個指令（`systemctl poweroff`），不給全部。
   - 查問題先看 `systemctl status` 與 `journalctl`。
 - **用在哪裡**：【我們】`duckd`（身體主程式）、`duck-console`、`duck-settings`、`duck-voice`、`duck-doa`、`duck-terminal`、`duck-camera`；導航服務 `duck-nav` 裝了但沒有啟用。
 - **現況**：實機。前六個服務開機自動啟動，重開機驗過一次（[紀錄](validation/pi-reboot-2026-12-25.md)）。`duck-camera` 2026-12-27 才設成開機啟動，還沒有實際重開機驗證。用 CPU 核心與記憶體上限隔開各服務是設計，數字待量測。
@@ -774,3 +777,4 @@
 | 2026-12-30 | 9.12 紅外線遙控：NEC 碼、單向的限制、送碼時關中斷 | [ADR-0040](adr/ADR-0040-floor-projector.md) |
 | 2026-12-31 | 9.11 補：畫面記憶體要偵測到螢幕才會建立 | [ADR-0040 §4.1](adr/ADR-0040-floor-projector.md) |
 | 2027-01-01 | 9.13 本機資料加密與金鑰保存：AES-256-GCM、信封加密、用 `security` 指令把金鑰放鑰匙圈；8.3 補開發版的記憶 | [AIOS #211](https://github.com/pcpcchen-coder/AIOS/pull/211) |
+| 2027-01-02 | 2.2 補放電尾端、軟體關機與斷電的差別；3.2 補服務關機的權限 | [#594](https://github.com/pcpcchen-coder/Open_Duck_Mini/pull/594) |

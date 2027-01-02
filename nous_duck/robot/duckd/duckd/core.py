@@ -26,7 +26,8 @@ from . import SOFTWARE
 from ._paths import ensure_sibling_packages
 from .awake import AwakeSchedule, Glance
 from .arbiter import Decision, SafetyArbiter
-from .battery_watch import BatteryNotifier, BatteryWatch
+from .auto_off import ENABLED_KEY as AUTO_OFF_KEY, NOTICE_S as AUTO_OFF_NOTICE_S, VOLT_KEY as AUTO_OFF_VOLT_KEY, AutoOff
+from .battery_watch import REST_GAP_S, BatteryNotifier, BatteryWatch
 from .body import BodyReading, EngageError
 from .gestures import GestureLibrary, GesturePlayer
 from .light import LightError
@@ -254,6 +255,9 @@ class Duckd:
         self.volts = VoltLimits(VOICE_START_MIN_V, NAV_START_MIN_V)  # 設定頁可調的電壓門檻
         self._drive_stop_unused: float | None = None  # 沒有履帶時收到的行駛停車電壓：照樣回報，但寫明沒有效果
         self.battery_notifier = BatteryNotifier()
+        self.auto_off = AutoOff()  # 快放光時關機；__main__ 給了 --auto-off systemctl 才真的會關
+        self._estop_volt_at = -math.inf  # 緊急停止中，上一次把自己的電壓當成休息讀值的時間
+        self._relaxed_since: float | None = None  # 匯流排放開（頭放鬆）的時間
         self.awake = AwakeSchedule()
         self.glance = Glance()
         #: 充電座插座的報告（ADR-0033）；鴨子身上沒有充電量測（INA219 沒裝）
@@ -2077,6 +2081,7 @@ class Duckd:
     def _apply_volts(self, values: dict) -> None:
         """電壓門檻（`volt_limits`）。安全門檻同時給電池監看與身體後端，兩邊一定一樣。"""
         self.volts.configure(values)
+        self.auto_off.configure(values)
         self.battery.refuse_v = self.volts.refuse_v
         if hasattr(self.body, "volt_refuse_v"):
             self.body.volt_refuse_v = self.volts.refuse_v
@@ -2100,6 +2105,8 @@ class Duckd:
             VOICE_START_KEY: self.volts.voice_start_v,
             NAV_START_KEY: self.volts.nav_start_v,
             REFUSE_KEY: self.volts.refuse_v,
+            AUTO_OFF_KEY: self.auto_off.enabled,
+            AUTO_OFF_VOLT_KEY: self.auto_off.off_v,
             DRIVE_STOP_KEY: round(self.tracks.low_v_stop_v, 2) if self.tracks is not None else self._drive_stop_unused,
             "camera.photo": self.photos.enabled,
             "camera.photo_per_talk": self.photos.limit,
@@ -2167,8 +2174,14 @@ class Duckd:
         if self.features["low_battery_alert"]:
             if self.eyes is None:
                 out["features.low_battery_alert"] = "duckd 沒有開眼睛渲染：不會顯示"
-            elif self.battery.last_reading_at is None or self.reading.voltage_v is None:
-                out["features.low_battery_alert"] = "現在讀不到舵機電壓（頭沒有出力或放開了匯流排）：這段時間不會新觸發警示"
+            elif self._rest_blind():
+                out["features.low_battery_alert"] = self._rest_blind() + "：這段時間不會新觸發警示"
+        if self.auto_off.enabled:
+            why_off = self.auto_off.unavailable() or self._rest_blind()
+            if why_off:
+                out[AUTO_OFF_KEY] = out[AUTO_OFF_VOLT_KEY] = why_off
+        else:
+            out[AUTO_OFF_VOLT_KEY] = "「電量過低時自動關機」關著"
         if self.projector is not None and self.projector.settings.enabled:
             why = self.projector.view()["why"]
             if why:
@@ -2224,6 +2237,56 @@ class Duckd:
                 out[key] = "現在不能用記憶：" + MEMORY_STATUS_WHY.get(nous.get("status"), "Nous 沒有說明原因")
         return out
 
+    # ---------------------------------------------------------------- 頭放鬆時的電壓（2027-01-02，ADR-0012 補充）
+    def _at_rest(self) -> bool:
+        """頭沒有出力、匯流排沒有借出去。緊急停止時扭力已經關了，也算。"""
+        return self.bus_lent is None and (not self.reading.engaged or bool(self.reading.estop))
+
+    def rest_voltage(self, v, now: float) -> dict:
+        """舵機控制台在頭放鬆時讀到的電壓（本機 `rest-voltage`）。"""
+        ok = isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and 2.0 <= v <= 10.0
+        if not ok:
+            return {"ok": False, "code": "invalid", "error": "v 要是 2～10 的電壓"}
+        with self.lock:
+            if self.reading.engaged or self.bus_lent is not None:
+                return {"ok": False, "code": "not_resting", "error": "頭在出力或匯流排借出去了：不用這筆"}
+            self._rest_reading(float(v), now)
+            return {"ok": True, "level": self.battery.level, "auto_off": self.auto_off.view(now)}
+
+    def _rest_reading(self, v: float, now: float) -> None:
+        # 插座確定在取電時不新觸發預警、不算進關機；不知道就只看電壓。出力中的所有低電壓保護都不看插座（ADR-0033 §5）
+        plugged = self.docked_charging is True
+        self.battery.rest_update(now, v, hold=plugged)
+        if not plugged:
+            self.auto_off.reading(now, v)
+
+    def _rest_blind(self) -> str | None:
+        """現在判斷不了電池電壓的原因；有新的讀值是 None。剛放鬆、還沒輪到控制台讀的那幾分鐘不算。"""
+        if self.reading.voltage_v is not None:
+            return None
+        if self.reading.engaged:
+            return "現在讀不到舵機電壓"
+        if self.bus_lent is not None:
+            return "匯流排借出去了（調校模式），duckd 讀不到電池電壓"
+        if self._relaxed_since is None:
+            return None  # 剛啟動
+        now = self._last_tick or 0.0
+        since = max(self._relaxed_since, self.battery.rest_at or -math.inf)
+        return None if now - since <= REST_GAP_S[1] else "頭放鬆了，超過 10 分鐘沒有收到電池電壓（由舵機控制台讀）"
+
+    def _auto_off_step(self, now: float) -> None:
+        r, rest = self.reading, self._at_rest()
+        if r.engaged:
+            self._relaxed_since = None
+            if rest and self.battery.filtered_v is not None and r.voltage_v and now - self._estop_volt_at >= 180.0:
+                self._estop_volt_at = now  # 緊急停止：匯流排還開著，控制台不會來讀
+                self._rest_reading(self.battery.filtered_v, now)
+        elif self._relaxed_since is None:
+            self._relaxed_since = now
+        if self.auto_off.step(now, resting=rest, charging=self.docked_charging, talking=self.presence.state in ACTIVE_STATES) and self.connected:
+            self._event("battery_low", data={**self._battery_low_data(now, "critical", self.battery.latest_v),
+                                             "threshold_v": self.auto_off.off_v, "action": "power_off", "action_in_s": AUTO_OFF_NOTICE_S})
+
     def _battery_step(self, now: float, r) -> None:
         """快沒電預警（2026-12-05）：過濾後的舵機電壓到預警線、或已經因低電壓擋下動作，就定時讓眼睛插播 low_battery。
 
@@ -2235,7 +2298,7 @@ class Duckd:
             self.projector.battery(level != "ok")
         worse = self.battery_notifier.step(now, self.battery, level)
         if worse is not None and self.connected:  # 斷線時不留著補送：Nous 連上後看 state.battery.alert_level
-            self._event("battery_low", data=self._battery_low_data(now, worse, r.voltage_v if fault else self.battery.filtered_v))
+            self._event("battery_low", data=self._battery_low_data(now, worse, r.voltage_v if fault else self.battery.latest_v))
         if level == "ok":
             self._battery_shown_level = "ok"
             if self.eyes is not None and self.eyes.alert == "low_battery":
@@ -2255,9 +2318,10 @@ class Duckd:
         self._battery_next = now + BATTERY_ALERT_EVERY_S[level]
         self.battery_alerts += 1
         if escalated:
-            log.warning("舵機電池%s：過濾後 %s V（預警線 %.1f V）", "低電壓" if level == "critical" else "快沒電",
-                        self.battery.filtered_v, self.battery.warn_v)
-            self._cue_expression_sound("low_battery", "low_battery")
+            log.warning("舵機電池%s：%s V（預警線 %.1f V）", "低電壓" if level == "critical" else "快沒電",
+                        self.battery.latest_v, self.battery.warn_v)
+            if not self.battery.resting or self.awake.period(now)[0] == "awake":  # 休息時段頭放鬆著：只有眼睛和通知，不出聲
+                self._cue_expression_sound("low_battery", "low_battery")
         self._battery_shown_level = level
 
     def _battery_low_data(self, now: float, level: str, volts: float | None) -> dict:
@@ -2266,8 +2330,9 @@ class Duckd:
         data = {"level": level, "threshold_v": st["refuse_v"] if level == "critical" else st["warn_v"], "source": "servo_bus"}
         if volts:
             data["voltage_v"] = round(volts, 2)
-        if st["reading_age_s"] is not None:
-            data["reading_age_s"] = st["reading_age_s"]
+        age = st["rest_age_s"] if self.battery.resting else st["reading_age_s"]
+        if age is not None:
+            data["reading_age_s"] = age
         return data
 
     def _talk_pose(self) -> dict[str, float]:
@@ -3203,6 +3268,7 @@ class Duckd:
             self._prev_head_out = out.head
             self._sync_eyes(now)
             self._battery_step(now, self.reading)
+            self._auto_off_step(now)
             if self.voice is not None:
                 self.voice.presence(self.presence.state, now)
 

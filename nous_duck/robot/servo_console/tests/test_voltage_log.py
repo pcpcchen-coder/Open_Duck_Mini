@@ -326,6 +326,13 @@ def test_rest_read_leaves_when_someone_has_the_port(rest, vlog, clock):
     assert rest.bus.log == [] and "其他程式" in vlog.view("24h")["why"]
 
 
+def test_rest_reading_is_also_handed_to_duckd_once_per_slot(rest, vlog, clock):
+    told = []
+    rest.rest_voltage.tell_duckd = told.append
+    run(rest, clock, 541)
+    assert told == [8.1] * 3 and len(rows_on_disk(vlog)) == 3
+
+
 def test_rest_read_is_dropped_if_duckd_opened_meanwhile(rest, clock):
     seen = iter([[], [(1, "duckd")]])  # 開之前沒人，關掉後掃到 duckd
     rest.rest_voltage.port_users = lambda: next(seen)

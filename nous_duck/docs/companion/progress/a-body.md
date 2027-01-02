@@ -1,8 +1,17 @@
 # A 線（身體）進度
 
-分支：`claude/duck-a-body-8fca8a`（只有本機提交）。程式：[`robot/duckd/`](../../../robot/duckd/README.md)。驗證：[duckd-2026-11-25](../../validation/duckd-2026-11-25.md)。設計：[ADR-0014](../../adr/ADR-0014-duckd-head-direct-and-single-process.md)。最後更新：2027-01-01。
+分支：`claude/duck-a-body-8fca8a`（只有本機提交）。程式：[`robot/duckd/`](../../../robot/duckd/README.md)。驗證：[duckd-2026-11-25](../../validation/duckd-2026-11-25.md)。設計：[ADR-0014](../../adr/ADR-0014-duckd-head-direct-and-single-process.md)。最後更新：2027-01-02。
 
 > 先看下面最新的幾段（2026-12-25 起）。再往下是 2026-11-26～27 的舊紀錄，保留當時的寫法；中間一個月的進度沒有寫在這裡，見[驗證紀錄索引](../../validation/README.md)與 duckd 的 README。
+
+## 2027-01-02
+
+### 休息時的低電壓通知與自動關機（只有程式，沒有更新到鴨子）
+
+- **起因**：前一晚休息時充電中斷，電池放到 4.4 V，沒有任何通知（[紀錄](../../validation/rest-battery-drain-2027-01-01.md)）。使用者同意做。
+- **做法**：控制台休息時讀到的電壓也交給 duckd。沒在充電、連續兩筆低於預警線就通知；低於關機線（預設 6.2 V）就先告訴 Nous，60 秒後讓 Pi 關機（[ADR-0012 補充](../../adr/ADR-0012-low-battery-return-interaction.md)）。
+- **驗證層級**：單元測試與設定頁的無頭瀏覽器（模擬）。沒有連 Pi，沒有真的關過機。
+- **還要使用者在 A 線同意**：更新設定頁、duckd、控制台並重啟；看 Pi 的關機權限，缺的話加一條系統設定；打開 `--auto-off systemctl`；真的關機一次的測試。
 
 ## 2027-01-01
 

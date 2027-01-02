@@ -72,6 +72,8 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
         return light_command(getattr(core, "light", None), request.get("on"))
     if cmd == "projector":  # 會等投影的執行緒，不能拿著 core.lock
         return projector_command(getattr(core, "projector", None), request.get("action"))
+    if cmd == "rest-voltage":  # 舵機控制台：頭放鬆時讀到的電池電壓
+        return core.rest_voltage(request.get("v"), now)
     if cmd == "status":
         with core.lock:
             s = core.state_fields()
@@ -132,6 +134,7 @@ def handle(core, link, request: dict, now: float | None = None) -> dict:
                 "hello_resends": getattr(core, "hello_resends", None),
                 "awake": core.awake_view(now) if hasattr(core, "awake_view") else None,
                 "battery_alert": {**core.battery.status(now), "alerts": getattr(core, "battery_alerts", None)} if hasattr(core, "battery") else None,
+                "auto_off": core.auto_off.view(now) if hasattr(core, "auto_off") else None,
                 "wake_silence_s": {"sent": getattr(core, "wake_silence_s", None),
                                    "nous": (getattr(core, "peer", None) or {}).get("wake_silence_s")},
                 "memory": {"sent": dict(getattr(core, "memory", {})), "nous": (getattr(core, "peer", None) or {}).get("memory")},

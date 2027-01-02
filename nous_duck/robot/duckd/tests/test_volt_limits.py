@@ -12,6 +12,7 @@ from test_tracks_low_voltage import feed_voltages
 from test_voice_move import Rig
 
 from duckd import localctl
+from duckd.auto_off import AutoOff
 from duckd.battery_watch import SUSTAIN_S, BatteryWatch
 from duckd.settings_in import SettingsInput
 from duckd.volt_limits import DRIVE_STOP_KEY, NAV_START_KEY, REFUSE_KEY, VOICE_START_KEY
@@ -119,6 +120,7 @@ def test_critical_clears_by_itself_after_the_threshold_is_lowered():
 
 
 def test_page_says_which_thresholds_have_no_effect(r):
+    r.core.auto_off = AutoOff(lambda: None)  # 假的關機指令
     no = lambda: {k: v for k, v in r.core.settings_inactive().items() if k.startswith("power.") or k == WARN}  # noqa: E731
     assert no() == {}
     r.core.apply_settings({VOICE_START_KEY: 7.0, NAV_START_KEY: 7.0, DRIVE_STOP_KEY: 7.0, WARN: 7.0})

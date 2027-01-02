@@ -300,3 +300,28 @@ DUCKD_EXTRA_ARGS="--tracks --nav-places --nav-map ~/duck/nav/maps/home.duckmap.j
 ## 可調整的環境變數
 
 `PI_HOSTNAME`（預設 `duck-pi4`）、`PI_USER`（`duck`）、`WIFI_COUNTRY`（`TW`）、`TIMEZONE`（`Asia/Taipei`），例如 `PI_HOSTNAME=duck-pi4b bash flash_sd_macos.sh`。
+
+## 電量過低時自動關機（2027-01-02）
+
+程式部署後預設**只通知、不關機**。要真的關機，還要做下面三步，**每一步都要使用者當場同意**。都還沒在 Pi 上做過。
+
+1. **看權限（只讀）**。燒卡腳本建立的帳號本來就是 sudo 免密碼（`check_pi4.sh` 有檢查），所以很可能不用再加設定。列出來的內容要有 `NOPASSWD: ALL` 或下一步那一行：
+
+   ```bash
+   ssh duck-pi4 'sudo -n -l'
+   ```
+
+2. **沒有權限才做**：加一條只准關機的 sudoers 設定（`duck` 換成跑 duckd 的帳號）。先寫到暫存檔，語法檢查通過才放進去：
+
+   ```bash
+   ssh duck-pi4 'echo "duck ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff" > /tmp/duck-off && sudo visudo -cf /tmp/duck-off && sudo install -m 0440 -o root -g root /tmp/duck-off /etc/sudoers.d/duck-auto-off'
+   ```
+
+   移除：`sudo rm /etc/sudoers.d/duck-auto-off`。
+
+3. **打開**：在 duckd 的啟動參數加 `--auto-off systemctl`，重啟 duckd。`DUCKD_EXTRA_ARGS` 會**取代**原本的參數，要把現在用的全部寫回去再加這一個。設定頁「電壓門檻」的「電量過低時自動關機」顯示「已生效」才算打開。
+
+- **關機後不會自己開機**：要手動重新上電。Pi 關機後 5 V 還在，放回充電座也不會讓它開機。例外（推論，沒試過）：電池放到保護板切斷、充電後又恢復供電時，Pi 會因為重新來電而開機。
+- **關機後還是會耗電**：Pi 的待機、降壓板和舵機都還接著電池，只是少很多，沒有量過。它不能取代電池保護板。
+- 舵機控制台要在跑：休息時的電壓是它讀的。
+- 真的關機一次的測試：沒有做過。

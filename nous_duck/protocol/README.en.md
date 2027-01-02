@@ -234,8 +234,25 @@ The event name `battery_low` already existed; this section defines its `data`. I
 
 - **Sent once, only when it gets worse**: normal→`warn`, normal→`critical`, `warn`→`critical`. Recovery is not sent; the event can fire again only after the voltage has risen more than 0.15 V above the line and then dropped.
 - **Never sent late**: an event that happens while disconnected is not kept. If the voltage is already low when duckd restarts, nothing is sent either: **the first 10 seconds of voltage readings after startup count as the starting state**, so a movement blocked for low voltage in that time is not sent. On connecting, Nous reads `state.battery.alert_level`.
-- While the head is relaxed or the bus is lent out, the voltage cannot be read, so no new event fires.
+- While the head is relaxed (since 2027-01-02) the duck uses one reading every 3 minutes, and sends the event only when it is not charging and two readings in a row are below the line. `voltage_v` is then that reading, and recovery means rising more than 0.45 V above the line. While the bus is lent out the voltage cannot be read, so no new event fires.
 - The `L0`–`L4` levels, margin and time to get home planned in ADR-0012 §8 are not implemented and are not part of this.
+
+### Shutting down because the battery is too low (2027-01-02, no version bump)
+
+When the duck is resting and its battery falls below the shutdown line, it sends `battery_low` once more before shutting down. `level` is `critical`, with two extra optional fields:
+
+| Field | Content |
+|---|---|
+| `action` | Always `power_off`: the duck is about to shut down its own Pi. Without this field the event is an ordinary low battery notice |
+| `action_in_s` | Roughly how many seconds until it does (60 for now). During a conversation it waits longer, at most 5 more minutes |
+
+- `threshold_v` is the shutdown line; `voltage_v` is the latest reading taken at rest.
+- It is **a notice, not a request**: the duck does not wait for a reply and shuts down even when disconnected. The connection then drops, and the duck comes back only after a person powers it on again.
+- It can be cancelled (the head is powered again, charging starts, the user turns the feature off). **No event is sent for a cancellation**; if the connection is still up after that time, the shutdown did not happen. It is sent once per discharge.
+- A duck without permission to shut down never sends an event with `action`.
+- A `critical` event without `action` may arrive at the same moment.
+- An older Nous does not know `action` and treats the event as an ordinary `critical`.
+- During the rest period (23:00–06:00) the duck makes no sound by itself; Nous must not speak through the duck's speaker then either.
 
 ## Privacy mode report (2026-12-24, no version bump)
 
@@ -614,6 +631,7 @@ Changes since v0 (none bumped the version; see the [version rule](#version-rule-
 | 2026-12-30 (revised) | `low_battery` for projecting: `reason` and `cause` of `show`, `reason` of `show_result` and `show_ended`, `state.projector.reason` (unit tests) | `reason` is an existing value; `cause` and the event `reason` are open, an unknown one is reported as an unknown cause |
 | 2026-12-30 | `hello.projector`, commands `show` and `show_off`, events `show_result` and `show_ended`, `state.projector` and the related `cause` values (ADR-0040; unit tests only; the duckd side is off by default, the Nous side is not done) | Ignores the two new fields; the commands go only to a duck whose `hello` has `projector`, and an old duckd answers `rejected invalid`; the events come only after a `show` |
 | 2027-01-01 | `hello.memory` `{use, write, status?}` (ADR-0011; duck side has unit tests only; Nous side not done yet) | Ignores it; when Nous does not send it, the duck settings page says Nous is an older version and the switches have no effect |
+| 2027-01-02 | `data.action` (`power_off`) and `data.action_in_s` of the `battery_low` event; `battery_low` is now also sent at rest (duck side: unit tests only) | schema unchanged; a Nous that does not know them treats the event as an ordinary `critical` |
 
 ## Responsibility
 

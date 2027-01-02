@@ -158,6 +158,8 @@ class ConsoleApp:
                 return None
             v = self.rest_voltage.read()
         self.voltage_log.why = self.rest_voltage.why
+        if v is not None and self.rest_voltage.tell_duckd is not None:
+            self.rest_voltage.tell_duckd(v)  # 沒在跑、舊版不認得：回覆不用管，歷史照記
         return None if v is None else {"v": v, "src": "rest", "chg": charging_from_duckd(self._duckd_status())}
 
     def stop(self) -> None:

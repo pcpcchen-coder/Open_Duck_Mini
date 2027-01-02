@@ -38,10 +38,10 @@ def test_no_safety_items_can_be_settings():
 
     例外（ADR-0019 補充，使用者 2026-12-01）：腿的**上下限**可以在設定頁「只收緊」（`legs.limit.*`）；
     腿的扭力、kp、零點偏移仍然只在舵機控制台。
-    第二個例外（使用者 2027-01-01）：四個電壓門檻（`VOLT_KEYS`），一項都不能多。
+    第二個例外（使用者 2027-01-01 四個、01-02 加自動關機）：五個電壓門檻（`VOLT_KEYS`），一項都不能多。
     第三個例外（同一天）：用說的移動每次的上限（`MOVE_LIMIT_KEYS`），只有三項。"""
     assert [s.key for s in SETTINGS if "limit_" in s.key] == list(schema.MOVE_LIMIT_KEYS) and len(schema.MOVE_LIMIT_KEYS) == 3
-    assert [s.key for s in SETTINGS if "volt" in s.key] == list(schema.VOLT_KEYS) and len(schema.VOLT_KEYS) == 4
+    assert [s.key for s in SETTINGS if "volt" in s.key] == list(schema.VOLT_KEYS) and len(schema.VOLT_KEYS) == 5
     for s in SETTINGS:
         for part in schema.FORBIDDEN_KEY_PARTS:
             if part == "leg" and s.key.startswith("legs.limit."):
@@ -318,7 +318,7 @@ def test_voltage_thresholds_match_duckd_defaults_and_ranges():
     d = ROBOT / "duckd" / "duckd"
     num = lambda name, pat: tuple(map(float, re.search(pat, (d / name).read_text(encoding="utf-8"), re.M).groups()))  # noqa: E731
     rng = lambda k: (BY_KEY[k].min, BY_KEY[k].max)  # noqa: E731
-    voice, nav, stop, refuse = schema.VOLT_KEYS
+    voice, nav, stop, refuse, off = schema.VOLT_KEYS
     assert (BY_KEY[voice].default,) == num("voice_move.py", r"^START_MIN_V = ([\d.]+)") == (7.2,)
     assert (BY_KEY[nav].default,) == num("voice_mission.py", r"^START_MIN_V = ([\d.]+)") == (7.8,)
     assert (BY_KEY[stop].default,) == num("tracks.py", r"^LOW_V_STOP_DEFAULT_V = ([\d.]+)") == (7.3,)
@@ -328,7 +328,12 @@ def test_voltage_thresholds_match_duckd_defaults_and_ranges():
     assert rng(refuse) == num("volt_limits.py", r"^REFUSE_RANGE_V = \(([\d.]+), ([\d.]+)\)")
     stop_v = num("../../servo_console/servo_console/controller.py", r"^VOLT_STOP_V = ([\d.]+)")[0]
     assert BY_KEY[refuse].min >= stop_v + 0.4 - 1e-9  # 一定比「自動關掉出力」早，頭才放得下來
+    assert (BY_KEY[off].default,) == num("auto_off.py", r"^DEFAULT_V = ([\d.]+)") == (6.2,)
+    assert rng(off) == num("auto_off.py", r"^RANGE_V = \(([\d.]+), ([\d.]+)\)")
+    assert stop_v <= BY_KEY[off].min and BY_KEY[off].max <= BY_KEY[refuse].min  # 一定是頭先放下，才可能關機
+    sw = BY_KEY["power.auto_off"]
+    assert sw.default is True and sw.section == "power" and sw.consumer == "duckd" and "不會自己開機" in sw.description
     for k in schema.VOLT_KEYS:
         s = BY_KEY[k]
         assert s.section == "power" and s.consumer == "duckd" and s.apply == "live" and s.unit == " V" and "自訂" in s.description
-        assert s.validate(7.0) == 7.0
+        assert s.validate(s.max) == s.max
