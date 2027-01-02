@@ -13,7 +13,7 @@
 - 相關：
   - [ADR-0001](ADR-0001-duck-role-in-nous.md)：安全判斷在鴨子本機。
   - [ADR-0014](ADR-0014-duckd-head-direct-and-single-process.md)：頭直接控制、接手視窗、限速。
-  - [ADR-0026](ADR-0026-tracks-legless.md)：拆腿版。
+  - [ADR-0026](ADR-0026-tracks-legless-main-locomotion.md)：拆腿版。
   - [ADR-0028](ADR-0028-home-nav-tracks-stage1.md)：履帶第一階段。
   - [ADR-0031](ADR-0031-awake-head-up.md)：醒著時段與休息時段。
   - [ADR-0032](ADR-0032-voice-go-to-attended.md)：在場檢查、停止句、任務心跳。
