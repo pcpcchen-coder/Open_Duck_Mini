@@ -14,8 +14,11 @@ from duckd.auto_off import BUSY_MAX_S, NOTICE_S, AutoOff
 from duckd.battery_watch import BatteryNotifier, BatteryWatch
 
 OFF, LINE, WARN = "power.auto_off", "power.auto_off_volt", "eyes.low_battery_warn_v"
-#: 2027-01-01 晚上的紀錄（休息時、沒在充電）
-NIGHT = (7.4, 7.0, 6.6, 6.0, 5.7, 5.0, 4.4)
+#: 2027-01-01 23:18～02:21 的紀錄（休息、沒在充電，每 3 分鐘一筆）；docs/validation/rest-battery-drain-2027-01-01.md
+NIGHT = [v for v, n in ((7.4, 1), (7.3, 4), (7.25, 2), (7.2, 3), (7.15, 1), (7.1, 2), (7.05, 1), (7.0, 5), (6.9, 4), (6.8, 3),
+                        (6.75, 1), (6.7, 3), (6.65, 1), (6.6, 3), (6.5, 3), (6.4, 3), (6.3, 2), (6.2, 2), (6.15, 2), (6.1, 1),
+                        (6.05, 1), (6.0, 2), (5.9, 1), (5.8, 2), (5.7, 1), (5.0, 2), (4.9, 1), (4.8, 1), (4.75, 1), (4.7, 1),
+                        (4.5, 1), (4.4, 1)) for _ in range(n)]
 
 
 class FakeVoice:
@@ -66,6 +69,26 @@ class Rig:
         return [e["data"] for e in self.h.events("battery_low")]
 
 
+# ------------------------------------------------------------ state.battery
+def test_state_carries_the_rest_reading_only_while_relaxed():
+    r = Rig()
+    keys = {"rest_voltage_v", "rest_reading_age_s"}
+    assert not keys & set(r.core._battery_fields())  # 還沒讀過：省略，不是 null
+    r.read(6.93, then=60)
+    b = r.core._battery_fields()
+    assert b["rest_voltage_v"] == 6.93 and 59 <= b["rest_reading_age_s"] <= 61
+    assert b["source"] == "none" and "voltage_v" not in b
+    r.run(900)
+    assert r.core._battery_fields()["rest_reading_age_s"] > 900  # 太舊照實帶
+    r.core.bus_lent = {"reason": "test"}
+    assert not keys & set(r.core._battery_fields())
+    r.core.bus_lent = None
+    r.h.body.engage()
+    r.run(1)
+    b = r.core._battery_fields()
+    assert not keys & set(b) and b["voltage_v"]
+
+
 # ------------------------------------------------------------ 通知
 def test_resting_low_voltage_warns_then_escalates():
     r = Rig()
@@ -81,15 +104,22 @@ def test_resting_low_voltage_warns_then_escalates():
 
 
 def test_the_night_of_2027_01_01_would_have_been_noticed_and_switched_off():
-    r = Rig()
-    for v in NIGHT[:3]:
-        for _ in range(3):
-            r.read(v)
-    assert [e["level"] for e in r.events()] == ["warn"] and r.calls == []
-    r.read(6.0), r.read(6.0)
-    last = r.events()[-1]
-    assert (last["action"], last["action_in_s"], last["threshold_v"], last["voltage_v"]) == ("power_off", NOTICE_S, 6.2, 6.0)
-    assert len(r.calls) == 1
+    assert len(NIGHT) == 62
+    w, n, a, seen = BatteryWatch(7.0), BatteryNotifier(), AutoOff(lambda: None), []
+    w.update(-20, 7.5)
+    for t in range(-15, 62 * 180):
+        if t >= 0 and t % 180 == 30:
+            w.rest_update(t, NIGHT[t // 180])
+            a.reading(t, NIGHT[t // 180])
+        minute = (23 * 60 + 18 + t // 60) % 1440
+        if level := n.step(t, w, w.update(t, None)):
+            seen.append((level, divmod(minute, 60), w.rest_v))
+        if a.step(t, resting=True, charging=False, talking=False):
+            seen.append(("notice", divmod(minute, 60), w.rest_v))
+        if a.issued:
+            seen.append(("off", divmod(minute, 60), w.rest_v))
+            break
+    assert seen == [("warn", (0, 18), 6.9), ("critical", (1, 3), 6.5), ("notice", (1, 33), 6.15), ("off", (1, 34), 6.15)]
 
 
 def test_plug_drawing_means_no_new_warning_and_no_power_off():
@@ -116,6 +146,16 @@ def test_resting_level_clears_only_with_a_real_margin():
     for i in range(6, 8):
         w.rest_update(i * 180.0, 7.45, hold=True)
     assert w.level == "ok"
+
+
+def test_head_comes_up_after_duckd_started_at_rest_with_a_low_battery():
+    """duckd 在休息中啟動、第一筆就低於預警線，接著頭出力：過濾值還沒算出來，控制迴圈不能壞掉。"""
+    r = Rig()
+    r.read(7.0)
+    assert r.core.battery.filtered_v is None
+    r.h.body.engage()
+    r.run(30)
+    assert r.core.battery.filtered_v and not r.core.battery.resting
 
 
 def test_readings_must_be_consecutive():
